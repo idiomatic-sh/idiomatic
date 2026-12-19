@@ -1,0 +1,60 @@
+description = "An independently selectable replay for a domain service."
+why = "Restore the request and an independent answer before the sample. Run the production contract with the supplied recorder. The runner challenges the named comparison with a changed answer."
+content = '''
+{% if scaffold | default(false) -%}
+//! Replay {{ concept }} from a checked input and an independent answer.
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError};
+
+/// Register this case in the performance target.
+pub(crate) struct {{ concept | pascal }}Replay;
+
+impl ReplayCase<RecordingKit> for {{ concept | pascal }}Replay {
+    const OPERATION: OperationId = OperationId::new(compile_error!("TM: use the selector declared in case.toml"));
+    type Prepared = compile_error!("TM: name the restored production inputs and injected dependencies");
+    type Expected = compile_error!("TM: name the independent answer type with Counterexample support");
+    type Output<'a> = compile_error!("TM: name the observable production result");
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let point = compile_error!("TM: name the measured production point from case.toml");
+        let recorder = kit.at_point(point);
+        let prepared = compile_error!("TM: restore the input from capture and bind the recorder at the factory");
+        let expected = compile_error!("TM: decode the independent expected artifact from capture");
+        Ok(Preparation { prepared, expected })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        compile_error!("TM: execute the production operation on the restored inputs")
+    }
+
+    fn verify<'a>(
+        expected: &Self::Expected,
+        actual: Self::Output<'a>,
+        checks: &mut OracleChecks,
+    ) where Self::Prepared: 'a {
+        checks.check(
+            compile_error!("TM: use the comparison name from expected_outputs"),
+            (actual == *expected)
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("production result differs from the recorded answer")),
+        );
+    }
+}
+{% endif -%}
+'''
+
+[given]
+file = "benches/suites/{concept}.rs"
+count = { min = 1 }
+
+[[scenarios]]
+id = "module"
+scenario = "A replay module can implement more than one operation."
+given.files.'benches/suites/read.rs' = "impl ReplayCase for ReadReplay {} impl ReplayCase for RefusalReplay {}"
+
+[[scenarios]]
+id = "missing"
+scenario = "A required module cannot be absent."
+then.findings = [{ rule = "replay#count", path = "." }]

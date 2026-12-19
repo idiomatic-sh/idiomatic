@@ -12,6 +12,10 @@ description = "Ryo development tool for sampling and verifying captured producti
 [lib]
 name = "ryo_replay"
 
+[[bin]]
+name = "ryo-replay"
+path = "src/bin/ryo_replay.rs"
+
 [features]
 paired-inputs = ["dep:divan"]
 
@@ -20,11 +24,9 @@ divan = { version = "=0.1.21", optional = true }
 instrumentation = { package = "idiomatic-instrumentation", path = "../../instrumentation/interface", features = ["recording"] }
 sha2.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 toml = "=1.1.4"
 cpu-time.workspace = true
-
-[dev-dependencies]
-serde_json.workspace = true
 
 [[bench]]
 name = "archive"

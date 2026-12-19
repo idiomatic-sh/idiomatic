@@ -1,29 +1,45 @@
 //! Verify physical provider demand collection across rules.
-use super::service::collect_demands;
-use crate::prepare::service::logical_program;
-use crate::prepare::types::PreparedProgram;
+use super::interface::DemandsServicePort;
+use crate::compare::types::{
+    Comparator, ExpressionColumn, ExpressionPair, Function, PlanConstant, PlanExpression,
+    RowComparison, SourceAlias,
+};
+use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
+use crate::operator_catalog::types::SelectArguments;
+use crate::operator_catalog::types::{OperatorCall, UnionArguments};
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use crate::prepare::types::LogicalProgram;
+use crate::prepare::types::{Gate, InputSet, StepScope, StepTest};
+use crate::prepare::types::{PreparedProgram, Producer};
+use crate::prepare::types_test as prepared;
+use crate::run::service_test::Calls;
+use crate::{operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorName};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use rustc_hash::FxHashMap;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 #[test]
 fn collects_empty_demands_for_empty_program() {
-    let logical = logical_program();
+    let logical = LogicalProgram::default();
     let mut prepared = PreparedProgram::default();
     let faults = FxHashMap::default();
-    collect_demands(&mut prepared, &logical, &faults).expect("empty program collects");
+    let recorder = Recorder::default();
+    let observation = super::factory::new(crate::kernel_fixture::symbols(Off), recorder.clone());
+    observation
+        .collect_demands(&mut prepared, &logical, &faults)
+        .expect("empty program collects");
+    let snapshot = recorder.snapshot().unwrap();
+    let entry = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::demands::service::collect_demands"];
+    assert_eq!(entry.calls, 1);
     assert!(prepared.as_ref().demands.is_empty());
 }
 
-fn test_select_fixture() -> (
-    ryo_table::Shape,
-    crate::operator_catalog::collections::operators::select::types::SelectArguments,
-) {
-    use crate::compare::types::SourceAlias;
-    use crate::operator_catalog::collections::operators::select::types::SelectArguments;
-    use crate::operator_catalog::concepts::arguments::types::{
-        CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
-    };
-    use ryo_table::{CellKind, Shape, ShapeColumn};
-
+fn test_select_fixture() -> (Shape, SelectArguments) {
     let shape = Shape::from(vec![
         ShapeColumn {
             name: String::from("kind").into(),
@@ -53,12 +69,8 @@ fn test_select_fixture() -> (
 
 #[test]
 fn extracts_wildcard_free_equal_and_in_tests() {
-    use super::service::tests;
-    use crate::compare::types::{
-        Comparator, ExpressionColumn, ExpressionPair, Function, PlanConstant, PlanExpression,
-        RowComparison, SourceAlias,
-    };
-    use ryo_symbols::{FrozenDictionary, Lookup as _, intern::service::layer};
+    let words = crate::kernel_fixture::symbols(Off);
+    let binder = crate::prepare::concepts::demands::factory::new(words, Off);
 
     let (shape, select) = test_select_fixture();
     let col = |name: &str| {
@@ -83,7 +95,7 @@ fn extracts_wildcard_free_equal_and_in_tests() {
             )),
         })
     };
-    let mut symbols = layer(&FrozenDictionary::default());
+    let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let expr = PlanExpression::And(ExpressionPair {
         left: Box::new(PlanExpression::And(ExpressionPair {
             left: Box::new(eq(col("kind"), lit("function_definition"))),
@@ -95,7 +107,7 @@ fn extracts_wildcard_free_equal_and_in_tests() {
         })),
     });
     let mut out = Vec::new();
-    tests(&select, &[&shape], &expr, &mut symbols, &mut out);
+    binder.tests(&select, &[&shape], &expr, &mut symbols, &mut out);
     assert_eq!(out.len(), 3);
     assert_eq!(out[0].function, Function::GlobAny);
     assert_eq!(out[0].column, 0.into());
@@ -103,7 +115,7 @@ fn extracts_wildcard_free_equal_and_in_tests() {
         out[0]
             .literals
             .iter()
-            .map(|id| <&[u8]>::from(symbols.text(*id)))
+            .map(|id| <&[u8]>::from(TextBytes::from(&symbols[*id])))
             .collect::<Vec<_>>(),
         vec![b"function_definition".as_slice()]
     );
@@ -113,7 +125,7 @@ fn extracts_wildcard_free_equal_and_in_tests() {
         out[1]
             .literals
             .iter()
-            .map(|id| <&[u8]>::from(symbols.text(*id)))
+            .map(|id| <&[u8]>::from(TextBytes::from(&symbols[*id])))
             .collect::<Vec<_>>(),
         vec![b"name".as_slice(), b"body".as_slice()]
     );
@@ -123,7 +135,7 @@ fn extracts_wildcard_free_equal_and_in_tests() {
         out[2]
             .literals
             .iter()
-            .map(|id| <&[u8]>::from(symbols.text(*id)))
+            .map(|id| <&[u8]>::from(TextBytes::from(&symbols[*id])))
             .collect::<Vec<_>>(),
         vec![b"foo".as_slice(), b"bar".as_slice()]
     );
@@ -131,12 +143,8 @@ fn extracts_wildcard_free_equal_and_in_tests() {
 
 #[test]
 fn skips_wildcard_literals_in_equal_and_in() {
-    use super::service::tests;
-    use crate::compare::types::{
-        Comparator, ExpressionColumn, ExpressionPair, PlanConstant, PlanExpression, RowComparison,
-        SourceAlias,
-    };
-    use ryo_symbols::{FrozenDictionary, intern::service::layer};
+    let words = crate::kernel_fixture::symbols(Off);
+    let binder = crate::prepare::concepts::demands::factory::new(words, Off);
 
     let (shape, select) = test_select_fixture();
     let col = |name: &str| {
@@ -161,10 +169,10 @@ fn skips_wildcard_literals_in_equal_and_in() {
             )),
         })
     };
-    let mut symbols = layer(&FrozenDictionary::default());
+    let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     for wildcard in ["a*b", "a?b", "a[0]", "a]b", "{a,b}", "a\\b"] {
         let mut rejected = Vec::new();
-        tests(
+        binder.tests(
             &select,
             &[&shape],
             &eq(col("text"), lit(wildcard)),
@@ -172,7 +180,7 @@ fn skips_wildcard_literals_in_equal_and_in() {
             &mut rejected,
         );
         assert!(rejected.is_empty(), "wildcard {wildcard} must not emit");
-        tests(
+        binder.tests(
             &select,
             &[&shape],
             &in_list("text", &["plain", wildcard]),
@@ -184,4 +192,182 @@ fn skips_wildcard_literals_in_equal_and_in() {
             "In list containing {wildcard} must not emit"
         );
     }
+}
+
+#[test]
+fn collect_demands_rejects_missing_graph_inputs_and_retains_admission_faults() {
+    let kit = Recorder::default();
+    let planner = super::factory::new(crate::kernel_fixture::symbols(Off), kit.clone());
+    let mut work = crate::test_operations::workload(OperatorName::Words, 2, Off).unwrap();
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    let missing = u32::MAX.into();
+    builder.emit(&mut logical, 0.into(), work.node, 0.into());
+    let faults = FxHashMap::default();
+    assert_eq!(
+        planner.collect_demands(&mut PreparedProgram::default(), &logical, &faults),
+        Err(OperatorFault::MissingInput)
+    );
+    let refused = FxHashMap::from_iter([(work.node, OperatorFault::ShapeMismatch)]);
+    planner
+        .collect_demands(&mut work.plan, &logical, &refused)
+        .unwrap();
+    assert_eq!(work.plan.as_ref().refused.len(), 1);
+    assert_eq!(
+        work.plan.as_ref().refused[0].fault,
+        OperatorFault::ShapeMismatch
+    );
+    assert!(work.plan.as_ref().demands.is_empty());
+    prepared::edit_graph(&mut work.plan).nodes[0].producers[0] = Producer::Node(missing);
+    assert_eq!(
+        planner.collect_demands(&mut work.plan, &logical, &faults),
+        Err(OperatorFault::MissingInput)
+    );
+    prepared::edit_graph(&mut work.plan).nodes[0].producers[0] = Producer::Relation(0.into());
+    prepared::edit_graph(&mut work.plan).nodes[0]
+        .sources
+        .clear();
+    assert_eq!(
+        planner.collect_demands(&mut work.plan, &logical, &faults),
+        Err(OperatorFault::MissingInput)
+    );
+    prepared::edit_graph(&mut work.plan).nodes[0]
+        .source_shapes
+        .clear();
+    assert_eq!(
+        planner.collect_demands(&mut work.plan, &logical, &faults),
+        Err(OperatorFault::MissingInput)
+    );
+    let snapshot = kit
+        .snapshot()
+        .expect("all demand collection attempts closed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    let measured = &points["ryo_operators::prepare::concepts::demands::service::collect_demands"];
+    assert_eq!(measured.calls, 5);
+    assert_eq!(measured.outcomes["Failed"], 4);
+    assert_eq!(measured.outcomes["Succeeded"], 1);
+}
+
+#[test]
+fn demanded_inputs_and_tests_follow_the_declared_operation() {
+    let words = crate::kernel_fixture::symbols(Off);
+    let mut reference = words.layer(&FrozenDictionary::default());
+    let first = words.intern(&mut reference, b"ident".as_slice().into());
+    let mut fresh = words.layer(&FrozenDictionary::default());
+    check(
+        &super::factory::new(words.clone(), Off),
+        &mut fresh,
+        first,
+        None,
+    );
+
+    let mut seeded = words.layer(&FrozenDictionary::default());
+    let prior = words.intern(&mut seeded, b"unrelated".as_slice().into());
+    let ident = words.intern(&mut seeded, b"ident".as_slice().into());
+    assert_ne!(prior, ident);
+    assert_ne!(first, ident);
+    let kit = Recorder::default();
+    check(
+        &super::factory::new(words, kit.clone()),
+        &mut seeded,
+        ident,
+        Some(prior),
+    );
+    assert_eq!(
+        kit,
+        Calls(
+            "ryo_operators::prepare::concepts::demands::service::collect_demands",
+            2
+        )
+    );
+}
+
+fn check(
+    service: &impl DemandsServicePort,
+    dictionary: &mut Dictionary,
+    literal: TextId,
+    prior: Option<TextId>,
+) {
+    let mut graph = PreparedProgram::default();
+    let mut program = LogicalProgram::default();
+    let faults = FxHashMap::default();
+    assert_eq!(
+        service.collect_demands(&mut graph, &program, &faults),
+        Ok(())
+    );
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    builder.emit(&mut program, 0.into(), 0.into(), 0.into());
+    assert_eq!(
+        service.collect_demands(&mut graph, &program, &faults),
+        Err(OperatorFault::MissingInput)
+    );
+
+    let (shape, select) = test_select_fixture();
+    let condition = PlanExpression::Compare(RowComparison {
+        comparator: Comparator::Equal,
+        left: Box::new(PlanExpression::Column(ExpressionColumn {
+            alias: SourceAlias::Unwritten,
+            column: "kind".to_owned().into(),
+        })),
+        right: Box::new(PlanExpression::Literal(PlanConstant::Text(
+            "ident".to_owned().into(),
+        ))),
+    });
+    let earlier = prior.map(|word| StepTest {
+        input: 0.into(),
+        column: 1.into(),
+        function: Function::StartsWith,
+        literals: Box::new([word]),
+    });
+    let mut available: Vec<_> = earlier.iter().cloned().collect();
+    let appended = StepTest {
+        input: 0.into(),
+        column: 0.into(),
+        function: Function::GlobAny,
+        literals: Box::new([literal]),
+    };
+    let expected = match earlier {
+        Some(first) => vec![first, appended],
+        None => vec![appended],
+    };
+    let mut tests = Vec::new();
+    // The same comparison cannot screen rows until its source shape is known.
+    service.tests(&select, &[], &condition, dictionary, &mut tests);
+    assert_eq!(tests.len(), 0);
+    // Appending a second test must preserve the earlier predicate.
+    assert_ne!(available, expected);
+    service.tests(&select, &[&shape], &condition, dictionary, &mut available);
+    assert_eq!(available, expected);
+    let actual = available.last().expect("appended test").literals[0];
+    assert_eq!(
+        <&[u8]>::from(TextBytes::from(&dictionary[actual])),
+        b"ident"
+    );
+
+    let base = OperatorCall::Base(0.into());
+    let union = OperatorCall::Union(UnionArguments {
+        left: 0.into(),
+        right: 1.into(),
+        extra: Vec::new(),
+    });
+    let required = Gate::AllOf(InputSet(Box::new([0.into()])));
+    let alternatives = Gate::AnyOf(InputSet(Box::new([0.into(), 1.into()])));
+    assert_eq!(
+        service
+            .describe(&base, &[&shape], &shape, StepScope::PerFile, dictionary)
+            .gate,
+        required
+    );
+    assert_eq!(
+        service
+            .describe(
+                &union,
+                &[&shape, &shape],
+                &shape,
+                StepScope::PerFile,
+                dictionary
+            )
+            .gate,
+        alternatives
+    );
 }

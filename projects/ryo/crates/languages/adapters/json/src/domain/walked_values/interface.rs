@@ -1,12 +1,20 @@
 //! Contract for interpreting walked JSON syntax elements as relation column values.
-
 use crate::domain::file_view::types::{JsonFile, JsonSyntax, ModelledFile};
 use crate::domain::model::types::JsonModel;
 use crate::domain::syntax::types::Keyness;
-use ryo_language::{Dictionary, Flag, Integer, MappingKind, Position, Symbol, ValueKind};
+use ryo_language::Dictionary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::MappingKind;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::ValueKind;
 
 /// Value, container, and ordinal queries over a walked JSON syntax tree.
-pub(crate) trait WalkedValues {
+pub(crate) trait WalkedValuesServicePort<I: Instruments>:
+    Clone + Send + Sync + 'static
+{
     /// Populates the container model lazily on first call and returns immutable views.
     fn modelled<'a>(&self, file: &'a mut JsonFile<'_>) -> ModelledFile<'a>;
 
@@ -53,9 +61,6 @@ pub(crate) trait WalkedValues {
     /// The text of the comment at `at` between its delimiters, interned as a symbol.
     fn comment_text(&self, syntax: &JsonSyntax<'_>, words: &mut Dictionary, at: Position)
     -> Symbol;
-
-    /// Populates `model.places` with the ordinal of every object member and array value once per file.
-    fn places(&self, syntax: &JsonSyntax<'_>, model: &mut JsonModel);
 
     /// The place the member or value at `at` holds in its container.
     fn place(&self, model: &JsonModel, at: Position) -> Integer;

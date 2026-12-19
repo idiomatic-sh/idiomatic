@@ -1,0 +1,64 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.ts"
+roles = ["input"]
+sha256 = "08533da56f4cb5c33b9da5a440e38cd8f2bfa21864adefb1a3797c62ab6bc6c0"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "9fcf08b7538bf9309a1e597478ed5c939050ca138ed061ea78ab0ac92b182c67"
+
+[components]
+"rows.syntax_error" = "src/domain/file_view/service.rs"
+"fill.syntax_error" = "src/domain/relations/collections/relations/syntax_error/item.rs"
+
+[operations]
+"rows.syntax_error" = 1
+"fill.syntax_error" = 1
+
+[[points]]
+operation = "fill.syntax_error"
+point = "ryo_typescript::domain::relations::collections::relations::syntax_error::item::SyntaxErrorItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.syntax_error"
+point = "language.diagnostics.rows"
+calls = 1
+counts = { rows = 1 }
+
+[expected_outputs]
+"rows.syntax_error" = ["decoded-rows"]
+"fill.syntax_error" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.syntax_error" = "ryo_typescript::domain::file_view::service::DiagnosticWriter.syntax_error_rows"
+
+[[points]]
+operation = "rows.syntax_error"
+point = "ryo_typescript::domain::file_view::service::DiagnosticWriter.syntax_error_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.syntax_error"
+point = "ryo_typescript::domain::file_view::service::DiagnosticWriter.syntax_error_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.syntax_error"
+point = "symbols.intern"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "fill.syntax_error"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

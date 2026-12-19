@@ -1,16 +1,36 @@
 //! Keyed antijoin right-side recognition and restricted union/antijoin helpers.
-use super::schema::{AntiStep, Form, PendingAnti, ProbeTarget, RestrictedTarget, SelectedKey};
-use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
-use crate::operator_catalog::collections::operators::{antijoin, select, union};
-use crate::operator_catalog::concepts::arguments::types::CountMark;
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
+use super::interface::{KeyedProbeServicePort, KeyedServicePort};
+use super::schema::{
+    Form, PairEquijoinColumns, PairTarget, ProbeEligibility, ProbePlan, ProbeTarget, SelectedKey,
+};
+use crate::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
+use crate::kernels::concepts::partition_binding::schema::PartitionLookup;
+use crate::kernels::concepts::partition_probe::interface::PartitionProbeServicePort;
+use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::operands::types::{CountMark, ProbeMark};
+use crate::operator_catalog::collections::operators::select::types::Candidates;
+use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
+use crate::prepare::constants::{
+    HEAVY_PARTITION_MIN_NODES, SHARED_PROBE_MAX_CONSUMERS, SHARED_PROBE_MAX_DRIVER_ROWS,
+    SHARED_PROBE_MIN_WEIGHT,
+};
+use crate::prepare::schema::EquijoinKey;
+
+use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
+use crate::operator_catalog::concepts::select_execution::schema::ProjectionKey;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::steps::types::PlanNodeId;
-use crate::prepare::types::{BoundNode, PreparedProgram, Producer, StepScope};
-use crate::run::concepts::writers::service::{finish, gather_keys, output_shape, temporary_writer};
-use crate::run::types::{FileBuffers, NodeRows, RunPhase, SourceSlot, WriterSlot};
-use ryo_table::{ColumnNumber, StoredRead as _, TableRead, Tables};
+use crate::operator_catalog::types::{AntijoinArguments, OperatorCall};
+use crate::prepare::types::PreparedNode;
+use crate::prepare::types::{
+    BoundNode, Consumers, FaultRisk, PreparedProgram, ProbeReachability, Producer, StepScope,
+};
+use crate::run::types::{FileBuffers, NodeRows, RunPhase};
+use crate::steps::schema::NodeAddress;
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use instrumentation::Instruments;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, RowCount};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Resolve a key column through supported producer shapes.
 fn form<'a>(
@@ -18,454 +38,298 @@ fn form<'a>(
     node: &'a BoundNode,
     column: ColumnNumber,
 ) -> Option<Form<'a>> {
-    use crate::kernels::concepts::recipe::types::BoundOperation;
-    match (&node.call, &node.binding.as_deref()?.as_ref().data) {
+    match (&node.call, &node.binding.as_deref()?.0.data) {
         (OperatorCall::Select(arguments), BoundOperation::Select(bound))
             if arguments.count != CountMark::Counted
                 && (1..=2).contains(&node.producers.len())
                 && !node.producers.iter().any(|producer| {
-                    matches!(producer, Producer::Node(id) if matches!(crate::prepare::service::call(program, *id), OperatorCall::Closure(_)))
+                    matches!(producer, Producer::Node(id) if matches!(PreparedNode::from((program, *id)).call, OperatorCall::Closure(_)))
                 })
                 && !matches!(node.producers.as_slice(), [Producer::Node(first), Producer::Node(other)] if first == other) =>
         {
-            select::item::mapped(bound, column)
-                .map(|term| Form::Select(SelectedKey { arguments, term }))
+            let term = Option::<ProjectedColumn>::from(ProjectionKey(bound, column))?;
+            if let ProbeMark::Probed(probed) = arguments.probe
+                && term.source == probed
+            {
+                let equijoined = node.producers.len() == 2
+                    && Option::<ColumnNumber>::from(EquijoinKey(
+                        bound,
+                        term.source,
+                        term.column,
+                    ))
+                    .is_some();
+                if !equijoined {
+                    return None;
+                }
+            }
+            Some(Form::Select(SelectedKey { arguments, term }))
         }
-        (OperatorCall::Union(_), BoundOperation::Columns(mapping)) => Some(Form::Union(mapping)),
+        (OperatorCall::Union(args), BoundOperation::Columns(mapping)) if args.extra.is_empty() => {
+            Some(Form::Union(mapping))
+        }
         (OperatorCall::Antijoin(arguments), _) => Some(Form::Anti(arguments)),
         _ => None,
     }
 }
 
-/// Check whether the right side of an antijoin admits keyed restriction for `left`.
-pub(crate) fn probe_target<'a, S>(
-    program: &'a PreparedProgram,
-    buffers: &FileBuffers<S>,
-    phase: &RunPhase<'_>,
-    owner: PlanNodeId,
-    arguments: &AntijoinArguments,
-    left: &S::Table,
-) -> Result<Option<ProbeTarget<'a, S>>, OperatorFault>
-where
-    S: Tables,
-{
-    let parent = program
-        .as_ref()
-        .nodes
-        .get(crate::prepare::concepts::demands::service::plan_index(owner).0)
-        .ok_or(OperatorFault::MissingInput)?;
-    let (Some(left_name), Some(right_name), Some(Producer::Node(id)), RunPhase::File(_)) = (
-        arguments.left_on.first(),
-        arguments.right_on.first(),
-        parent.producers.get(1),
-        phase,
-    ) else {
-        return Ok(None);
-    };
-    let producer = program
-        .as_ref()
-        .nodes
-        .get(crate::prepare::concepts::demands::service::plan_index(*id).0)
-        .ok_or(OperatorFault::MissingInput)?;
-    if producer.consumers != crate::prepare::types::Consumers::Single
-        || producer.lifetime != StepScope::PerFile
-        || producer.fault.is_some()
-        || buffers
-            .as_ref()
-            .protected
-            .get(crate::prepare::concepts::demands::service::plan_index(*id).0)
-            == Some(&crate::run::types::Retention::Complete)
-        || !matches!(crate::run::service::rows(buffers, *id), NodeRows::Absent)
-    {
-        return Ok(None);
-    }
-    let column =
-        crate::operator_catalog::concepts::columns::service::ordinal(&producer.shape, right_name)?;
-    let Some(form) = form(program, producer, column) else {
-        return Ok(None);
-    };
-    let key = crate::operator_catalog::concepts::columns::service::ordinal(
-        parent
-            .source_shapes
-            .first()
-            .ok_or(OperatorFault::MissingInput)?,
-        left_name,
-    )?;
-    let keys = buffers.as_ref().store.each_key(left, key);
-    Ok(Some(ProbeTarget {
-        id: *id,
-        node: producer,
-        form,
-        column,
-        keys,
-    }))
+/// Minimum static subgraph weight required before attempting two-source `Select` keyed pushdown.
+const PAIR_PROBE_MIN_WEIGHT: u16 = 48;
+
+/// The selected probe policy, optionally bound to one read-only scan.
+#[derive(Clone)]
+pub(super) struct KeyedService<I, Frame = (), Q = ()> {
+    /// Recorder supplied by the caller.
+    kit: I,
+    /// Materializations and protected nodes for a borrowed scan.
+    buffers: Frame,
+    /// Selected closed-partition reader.
+    partitions: Q,
 }
 
-/// Restrict both aligned union inputs before combining their retained rows.
-pub(crate) fn finish_restricted_union<S>(
-    buffers: &mut FileBuffers<S>,
-    target: RestrictedTarget<'_, S>,
-    mapping: &[ColumnNumber],
-    lhs: &S::Reader<'_>,
-    rhs: &S::Reader<'_>,
-) -> Result<Option<S::Table>, OperatorFault>
-where
-    S: Tables,
-{
-    let RestrictedTarget {
-        id,
-        node,
-        column,
-        keys,
-    } = target;
-    let source_rows = usize::from(lhs.rows()).saturating_add(usize::from(rhs.rows()));
-    if source_rows != 0 && keys.len() >= source_rows {
-        return Ok(None);
-    }
-    let [left_shape, right_shape] = node.source_shapes.as_slice() else {
-        return Err(OperatorFault::MissingInput);
-    };
-    let right_column = *mapping
-        .get(usize::try_from(u32::from(column)).map_err(|_overflow| OperatorFault::ShapeMismatch)?)
-        .ok_or(OperatorFault::ShapeMismatch)?;
-    let left = gather_keys(
-        buffers,
-        SourceSlot {
-            node: id,
-            input: 0.into(),
-        },
-        left_shape,
-        lhs,
-        column,
-        keys.clone(),
-    )?;
-    let result = match gather_keys(
-        buffers,
-        SourceSlot {
-            node: id,
-            input: 1.into(),
-        },
-        right_shape,
-        rhs,
-        right_column,
-        keys,
-    ) {
-        Ok(right) => {
-            let state = buffers.as_mut();
-            let combined = output_shape(&mut state.store, &mut state.prepared, id, &node.shape)
-                .and_then(|prepared| {
-                    let left_read = state.store.read(&left);
-                    let right_read = state.store.read(&right);
-                    union::item::union(
-                        &mut state.store,
-                        prepared,
-                        &left_read,
-                        &right_read,
-                        mapping,
-                        &mut state.numbers,
-                    )
-                });
-            state.store.release(right);
-            combined
+impl<I: Instruments> KeyedService<I> {
+    /// Bind the recorder once, before any file is opened.
+    pub(super) const fn new(kit: I) -> Self {
+        Self {
+            kit,
+            buffers: (),
+            partitions: (),
         }
-        Err(fault) => Err(fault),
-    };
-    buffers.as_mut().store.release(left);
-    result.map(Some)
-}
-
-/// Gather the restricted left table for a nested antijoin if keys are smaller than `whole`.
-pub(crate) fn gather_anti_left<S>(
-    buffers: &mut FileBuffers<S>,
-    id: PlanNodeId,
-    node: &BoundNode,
-    column: ColumnNumber,
-    keys: S::DistinctKeys,
-    whole: &S::Reader<'_>,
-) -> Result<Option<S::Table>, OperatorFault>
-where
-    S: Tables,
-{
-    let source_rows = usize::from(whole.rows());
-    if source_rows != 0 && keys.len() >= source_rows {
-        return Ok(None);
-    }
-    let [left_shape, _] = node.source_shapes.as_slice() else {
-        return Err(OperatorFault::MissingInput);
-    };
-    let left = gather_keys(
-        buffers,
-        SourceSlot {
-            node: id,
-            input: 0.into(),
-        },
-        left_shape,
-        whole,
-        column,
-        keys,
-    )?;
-    Ok(Some(left))
-}
-
-/// Complete a nested restricted antijoin once its right reader is available.
-pub(crate) fn finish_restricted_anti<S>(
-    buffers: &mut FileBuffers<S>,
-    id: PlanNodeId,
-    node: &BoundNode,
-    args: &AntijoinArguments,
-    left: &S::Table,
-    right: &impl TableRead,
-) -> Result<S::Table, OperatorFault>
-where
-    S: Tables,
-{
-    let [left_shape, right_shape] = node.source_shapes.as_slice() else {
-        return Err(OperatorFault::MissingInput);
-    };
-    let left_read = buffers.as_ref().store.read(left);
-    let mut writer = temporary_writer(
-        buffers,
-        WriterSlot::Output(id),
-        &node.shape,
-        left_read.rows(),
-    )?;
-    let outcome = antijoin::item::run(
-        args,
-        &left_read,
-        right,
-        left_shape,
-        right_shape,
-        &mut writer,
-    );
-    finish(&mut buffers.as_mut().store, writer, outcome)
-}
-
-/// Complete a nested restricted antijoin against an owned right table, releasing that right table.
-pub(crate) fn finish_restricted_anti_owned<S>(
-    buffers: &mut FileBuffers<S>,
-    id: PlanNodeId,
-    node: &BoundNode,
-    args: &AntijoinArguments,
-    left: &S::Table,
-    right: S::Table,
-) -> Result<S::Table, OperatorFault>
-where
-    S: Tables,
-{
-    let outcome = {
-        let right_read = buffers.as_ref().store.read(&right);
-        finish_restricted_anti(buffers, id, node, args, left, &right_read)
-    };
-    buffers.as_mut().store.release(right);
-    outcome
-}
-
-/// Gather the restricted table for one select input using already-opened readers (zero extra `read`).
-pub(crate) fn gather_select_input<S>(
-    buffers: &mut FileBuffers<S>,
-    id: PlanNodeId,
-    node: &BoundNode,
-    term: select::types::ProjectedColumn,
-    keys: S::DistinctKeys,
-    readers: &[S::Reader<'_>],
-) -> Result<Option<S::Table>, OperatorFault>
-where
-    S: Tables,
-{
-    let source = usize::from(term.source);
-    let source_rows = readers
-        .iter()
-        .map(|reader| usize::from(reader.rows()))
-        .min()
-        .ok_or(OperatorFault::MissingInput)?;
-    if source_rows != 0 && keys.len() >= source_rows {
-        return Ok(None);
-    }
-    let selected = readers.get(source).ok_or(OperatorFault::MissingInput)?;
-    let shape = node
-        .source_shapes
-        .get(source)
-        .ok_or(OperatorFault::MissingInput)?;
-    gather_keys(
-        buffers,
-        SourceSlot {
-            node: id,
-            input: term.source,
-        },
-        shape,
-        selected,
-        term.column,
-        keys,
-    )
-    .map(Some)
-}
-
-/// Gather a nested antijoin's restricted left input and push it onto `stack` when non-empty.
-pub(crate) fn push_anti_frame<'a, S>(
-    buffers: &mut FileBuffers<S>,
-    target: RestrictedTarget<'a, S>,
-    inner_args: &'a AntijoinArguments,
-    whole: &S::Reader<'_>,
-    stack: &mut Vec<PendingAnti<'a, S>>,
-) -> Result<AntiStep<S::Table>, OperatorFault>
-where
-    S: Tables,
-{
-    let RestrictedTarget {
-        id,
-        node,
-        column,
-        keys,
-    } = target;
-    let Some(inner_left) = gather_anti_left(buffers, id, node, column, keys, whole)? else {
-        return Ok(AntiStep::Fallback);
-    };
-    if usize::from(buffers.as_ref().store.read(&inner_left).rows()) == 0 {
-        crate::run::service::counted(buffers, id);
-        return Ok(AntiStep::Empty(inner_left));
-    }
-    stack.push(PendingAnti {
-        id,
-        node,
-        args: inner_args,
-        left: inner_left,
-    });
-    Ok(AntiStep::Pushed)
-}
-
-/// Release any remaining left tables on an unwound antijoin stack.
-pub(crate) fn release_pending<S>(buffers: &mut FileBuffers<S>, stack: Vec<PendingAnti<'_, S>>)
-where
-    S: Tables,
-{
-    for frame in stack {
-        buffers.as_mut().store.release(frame.left);
     }
 }
 
-/// Complete one popped antijoin frame against either an owned restricted right table or a fallback reader,
-/// releasing the frame's restricted left table and counting the producer node.
-pub(crate) fn unwind_anti_frame<S>(
-    buffers: &mut FileBuffers<S>,
-    frame: PendingAnti<'_, S>,
-    right_owned: Option<S::Table>,
-    right_fallback: Option<&S::Reader<'_>>,
-) -> Result<S::Table, OperatorFault>
-where
-    S: Tables,
+impl<I: Instruments> KeyedServicePort for KeyedService<I> {
+    type Kit = I;
+    fn observer(&self) -> &I {
+        &self.kit
+    }
+    type Probe<'a, S, B>
+        = KeyedService<&'a I, &'a FileBuffers<S>, B::Probe<'a, S>>
+    where
+        Self: 'a,
+        S: Tables + 'a,
+        B: PartitionBindingServicePort + 'a;
+}
+
+impl<'a, W: KeyedServicePort, S: Tables, B: PartitionBindingServicePort>
+    From<(&'a W, &'a FileBuffers<S>, &'a B)>
+    for KeyedService<&'a W::Kit, &'a FileBuffers<S>, B::Probe<'a, S>>
 {
-    let next = match (right_owned, right_fallback) {
-        (Some(inner_right), _) => finish_restricted_anti_owned(
+    fn from((worker, buffers, partitions): (&'a W, &'a FileBuffers<S>, &'a B)) -> Self {
+        Self {
+            kit: worker.observer(),
             buffers,
-            frame.id,
-            frame.node,
-            frame.args,
-            &frame.left,
-            inner_right,
-        ),
-        (None, Some(fallback)) => finish_restricted_anti(
-            buffers,
-            frame.id,
-            frame.node,
-            frame.args,
-            &frame.left,
-            fallback,
-        ),
-        (None, None) => Err(OperatorFault::MissingInput),
-    };
-    buffers.as_mut().store.release(frame.left);
-    let table = next?;
-    crate::run::service::counted(buffers, frame.id);
-    Ok(table)
-}
-
-/// Complete a restricted union probe and transition into unwind.
-pub(crate) fn apply_union_probe<'r, S>(
-    buffers: &mut FileBuffers<S>,
-    target: RestrictedTarget<'r, S>,
-    mapping: &[ColumnNumber],
-    lhs: &S::Reader<'_>,
-    rhs: &S::Reader<'_>,
-) -> Result<crate::kernels::concepts::execute::schema::AntiPhase<'r, S>, OperatorFault>
-where
-    S: Tables,
-{
-    let id = target.id;
-    let ans = finish_restricted_union(buffers, target, mapping, lhs, rhs)?;
-    if ans.is_some() {
-        crate::run::service::counted(buffers, id);
+            partitions: B::Probe::from((partitions, buffers)),
+        }
     }
-    Ok(crate::kernels::concepts::execute::schema::AntiPhase::Unwind { current: ans })
 }
 
-/// Complete one nested antijoin probe step and return the next `AntiPhase`.
-pub(crate) fn apply_anti_probe<'r, S>(
-    buffers: &mut FileBuffers<S>,
-    target: RestrictedTarget<'r, S>,
-    inner_args: &'r AntijoinArguments,
-    whole: &S::Reader<'_>,
-    stack: &mut Vec<PendingAnti<'r, S>>,
-) -> Result<crate::kernels::concepts::execute::schema::AntiPhase<'r, S>, OperatorFault>
-where
-    S: Tables,
-{
-    use crate::kernels::concepts::execute::schema::AntiPhase;
-    let id = target.id;
-    Ok(
-        match push_anti_frame(buffers, target, inner_args, whole, stack)? {
-            AntiStep::Fallback => AntiPhase::Unwind { current: None },
-            AntiStep::Empty(empty) => AntiPhase::Unwind {
-                current: Some(empty),
-            },
-            AntiStep::Pushed => AntiPhase::Probe {
-                owner: id,
-                args: inner_args,
-            },
-        },
-    )
-}
-
-/// Finish an antijoin against an owned restricted right table, always releasing `owned`.
-pub(crate) fn finish_anti_owned<D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    node: &BoundNode,
-    args: &AntijoinArguments,
-    left: &S::Reader<'_>,
-    owned: S::Table,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-{
-    let outcome = {
-        let right = run.buffers.as_ref().store.read(&owned);
-        crate::kernels::concepts::ordered_sets::service::finish_antijoin(
-            run, node, args, left, &right,
-        )
-    };
-    run.buffers.as_mut().store.release(owned);
-    outcome
-}
-
-/// Open readers for every select input handle, substituting `filtered` at `source`.
-pub(crate) fn open_restricted_readers<'a, S>(
-    store: &'a S,
-    handles: &'a [std::cell::OnceCell<S::Table>],
-    source: SourceOrdinal,
-    filtered: &'a S::Table,
-) -> Vec<S::Reader<'a>>
-where
-    S: Tables,
-{
-    let target = usize::from(source);
-    let mut readers = Vec::with_capacity(handles.len());
-    for (index, slot) in handles.iter().enumerate() {
-        if index == target {
-            readers.push(store.read(filtered));
-        } else if let Some(tbl) = slot.get() {
-            readers.push(store.read(tbl));
+impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedService<&I, &FileBuffers<S>, Q> {
+    /// Decide cheaply whether `(target_id, target_col)` merits keyed pushdown for `driver_rows`.
+    fn probe_decision(
+        &self,
+        program: &PreparedProgram,
+        phase: &RunPhase<'_>,
+        target_id: PlanNodeId,
+        target_col: ColumnNumber,
+        driver_rows: RowCount,
+    ) -> Result<ProbeEligibility, OperatorFault> {
+        const DIRECT_PROBE_MAX_DRIVER_ROWS: usize = 64;
+        const SUBGRAPH_MAX_DRIVER_ROWS: usize = 128;
+        let driver_count = usize::from(driver_rows);
+        if driver_count > SUBGRAPH_MAX_DRIVER_ROWS {
+            return Ok(ProbeEligibility::Skip);
+        }
+        let Some(node) = program.as_ref().nodes.get(NodeAddress::from(target_id).0) else {
+            return Err(OperatorFault::MissingInput);
+        };
+        if node.profile.probe_reachable != ProbeReachability::HeavyPartition
+            || node.profile.subgraph_weight.0 < PAIR_PROBE_MIN_WEIGHT
+        {
+            return Ok(ProbeEligibility::Skip);
+        }
+        if driver_count <= DIRECT_PROBE_MAX_DRIVER_ROWS
+            && let ProbePlan::Keyed(_) =
+                self.pair_probe_target(program, phase, target_id, target_col, driver_rows)?
+        {
+            return Ok(ProbeEligibility::Eligible);
+        }
+        if let PartitionLookup::Ready(entry) =
+            self.partitions
+                .lookup(program, phase, target_id, target_col, driver_rows)
+            && entry.subgraph_nodes.len() >= HEAVY_PARTITION_MIN_NODES
+        {
+            Ok(ProbeEligibility::Eligible)
         } else {
-            // Unpopulated slots are excluded from the restricted select inputs.
+            Ok(ProbeEligibility::Skip)
         }
     }
-    readers
+}
+impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedProbeServicePort<S>
+    for KeyedService<&I, &FileBuffers<S>, Q>
+{
+    /// Check whether the right side of an antijoin admits keyed restriction for `left`.
+    fn probe_target<'a>(
+        &self,
+        program: &'a PreparedProgram,
+        phase: &RunPhase<'_>,
+        owner: PlanNodeId,
+        arguments: &AntijoinArguments,
+        left: &S::Table,
+    ) -> Result<ProbePlan<ProbeTarget<'a, S>>, OperatorFault> {
+        let Some(parent) = program.as_ref().nodes.get(NodeAddress::from(owner).0) else {
+            return Err(OperatorFault::MissingInput);
+        };
+        let (Some(left_name), Some(right_name), Some(Producer::Node(id)), RunPhase::File(_)) = (
+            arguments.left_on.first(),
+            arguments.right_on.first(),
+            parent.producers.get(1),
+            phase,
+        ) else {
+            return Ok(ProbePlan::Fallback);
+        };
+        let Some(producer) = program.as_ref().nodes.get(NodeAddress::from(*id).0) else {
+            return Err(OperatorFault::MissingInput);
+        };
+        if producer.consumers != Consumers::Single
+            || producer.lifetime != StepScope::PerFile
+            || producer.fault.is_some()
+            || self.buffers.scratch.protected.contains(id)
+            || !matches!(NodeRows::from((self.buffers, *id)), NodeRows::Absent)
+        {
+            return Ok(ProbePlan::Fallback);
+        }
+        let column =
+            ColumnNumber::from(DeclaredFieldIndex::try_from((&producer.shape, right_name))?);
+        let Some(form) = form(program, producer, column) else {
+            return Ok(ProbePlan::Fallback);
+        };
+        let Some(left_shape) = parent.source_shapes.first() else {
+            return Err(OperatorFault::MissingInput);
+        };
+        let key = ColumnNumber::from(DeclaredFieldIndex::try_from((left_shape, left_name))?);
+        let keys = self.buffers.store.each_key(left, key);
+        Ok(ProbePlan::Keyed(ProbeTarget {
+            id: *id,
+            node: producer,
+            form,
+            column,
+            keys,
+        }))
+    }
+
+    /// Extract oriented non-`File` equijoin columns `(kept, partner)` for a two-source `Select`.
+    fn pair_equijoin_columns(
+        &self,
+        candidates: &Candidates,
+        partner: SourceOrdinal,
+        source_shapes: &[Shape],
+    ) -> ProbePlan<PairEquijoinColumns> {
+        let Candidates::Pair { left, right } = *candidates else {
+            return ProbePlan::Fallback;
+        };
+        let (kept_ord, kept_col, partner_col) = if usize::from(partner) == 0 {
+            (1_usize, right, left)
+        } else {
+            (0_usize, left, right)
+        };
+        let Some(kept_kind) = source_shapes
+            .get(kept_ord)
+            .and_then(|shape| {
+                shape
+                    .as_ref()
+                    .get(usize::try_from(u32::from(kept_col)).unwrap_or(usize::MAX))
+            })
+            .map(|col| col.kind)
+        else {
+            return ProbePlan::Fallback;
+        };
+        let Some(partner_kind) = source_shapes
+            .get(usize::from(partner))
+            .and_then(|shape| {
+                shape
+                    .as_ref()
+                    .get(usize::try_from(u32::from(partner_col)).unwrap_or(usize::MAX))
+            })
+            .map(|col| col.kind)
+        else {
+            return ProbePlan::Fallback;
+        };
+        if kept_kind != partner_kind || kept_kind == CellKind::File {
+            return ProbePlan::Fallback;
+        }
+        ProbePlan::Keyed(PairEquijoinColumns {
+            kept: kept_col,
+            partner: partner_col,
+        })
+    }
+
+    /// Check whether derived producer `target_id` supports keyed restriction on `target_col`.
+    fn pair_probe_target<'a>(
+        &self,
+        program: &'a PreparedProgram,
+        phase: &RunPhase<'_>,
+        target_id: PlanNodeId,
+        target_col: ColumnNumber,
+        driver_rows: RowCount,
+    ) -> Result<ProbePlan<PairTarget<'a>>, OperatorFault> {
+        if !matches!(phase, RunPhase::File(_)) {
+            return Ok(ProbePlan::Fallback);
+        }
+        let Some(producer) = program.as_ref().nodes.get(NodeAddress::from(target_id).0) else {
+            return Err(OperatorFault::MissingInput);
+        };
+        let consumer_ok = producer.consumers == Consumers::Single
+            || (producer.consumers == Consumers::Shared
+                && usize::from(producer.consumer_count) <= SHARED_PROBE_MAX_CONSUMERS
+                && producer.profile.subgraph_weight.0 >= SHARED_PROBE_MIN_WEIGHT
+                && usize::from(driver_rows) <= SHARED_PROBE_MAX_DRIVER_ROWS);
+        if !consumer_ok
+            || producer.lifetime != StepScope::PerFile
+            || producer.fault.is_some()
+            || producer.profile.subgraph_may_fault != FaultRisk::Clean
+            || self.buffers.scratch.protected.contains(&target_id)
+            || !matches!(NodeRows::from((self.buffers, target_id)), NodeRows::Absent)
+        {
+            return Ok(ProbePlan::Fallback);
+        }
+        let Some(form) = form(program, producer, target_col) else {
+            return Ok(ProbePlan::Fallback);
+        };
+        let supported = match form {
+            Form::Anti(_) => true,
+            Form::Select(_) => producer.producers.len() == 2,
+            Form::Union(_) => false,
+        };
+        if !supported {
+            return Ok(ProbePlan::Fallback);
+        }
+        Ok(ProbePlan::Keyed(PairTarget {
+            id: target_id,
+            node: producer,
+            form,
+        }))
+    }
+
+    /// Decide whether keyed pushdown is eligible for the supplied driver size.
+    fn pair_probe_eligibility(
+        &self,
+        program: &PreparedProgram,
+        phase: &RunPhase<'_>,
+        target_id: PlanNodeId,
+        target_col: ColumnNumber,
+        driver_rows: RowCount,
+    ) -> Result<ProbeEligibility, OperatorFault> {
+        let kit = self.kit;
+        let point = concat!(module_path!(), stringify!(::pair_probe_eligibility)).into();
+        let start = kit.enter(point);
+        let answer = self.probe_decision(program, phase, target_id, target_col, driver_rows);
+        let outcome = match &answer {
+            Ok(ProbeEligibility::Eligible) => stringify!(Eligible),
+            Ok(ProbeEligibility::Skip) => stringify!(Skip),
+            Err(_fault) => stringify!(Failed),
+        };
+        kit.outcome(point, outcome.into());
+        kit.leave(start, &[]);
+        answer
+    }
 }

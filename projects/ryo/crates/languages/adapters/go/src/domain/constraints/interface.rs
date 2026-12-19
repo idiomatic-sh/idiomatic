@@ -1,19 +1,27 @@
 //! Contract for the `constraints` domain concept.
 
 use super::types::{At, Constraint, ConstraintBytes};
-use crate::domain::file_view::types::WalkedTree;
+use crate::domain::file_view::types::{WalkWords, WalkedTree};
+use ryo_language::DirectiveRow;
+use ryo_language::NameText;
 use ryo_language::Position;
-
 /// Operations for classifying Go build constraint comment directives.
-pub(crate) trait Constraints {
+pub(crate) trait ConstraintsServicePort {
     /// Classifies a single comment line as `GoBuild`, `PlusBuild`, or `Other`.
     fn written(&self, line: ConstraintBytes<'_>) -> Constraint;
     /// Classifies a comment starting at `start` of `source` according to `go/build` header rules.
     fn constraint(&self, source: ConstraintBytes<'_>, start: At) -> Constraint;
-    /// Returns the directive kind bytes (`go:build`, `+build`, or empty) for `constraint`.
-    fn kind_of(&self, constraint: Constraint) -> ConstraintBytes<'static>;
+    /// Returns the directive kind (`go:build`, `+build`, or empty) for `constraint`.
+    fn kind_of(&self, constraint: Constraint) -> NameText<'static>;
     /// Extracts the trimmed constraint expression following the directive prefix.
-    fn argument<'a>(&self, line: ConstraintBytes<'a>) -> ConstraintBytes<'a>;
+    fn argument<'a>(&self, line: NameText<'a>) -> NameText<'a>;
     /// Classifies the comment token at `at` in `tree`.
     fn constraint_at(&self, tree: &WalkedTree<'_>, at: Position) -> Constraint;
+    /// Stream recognized header constraints in file order.
+    /// The iterator holds the measurement span until the caller drops it.
+    fn directive_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_>,
+        words: &'a WalkWords<'_>,
+    ) -> impl Iterator<Item = DirectiveRow> + 'a;
 }

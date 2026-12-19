@@ -1,6 +1,12 @@
 //! Bind scalar expressions to source columns and worker words.
-pub(crate) mod interface;
-pub(crate) mod schema;
-pub(crate) mod service;
+pub mod factory;
+pub mod interface;
+pub mod schema;
 #[cfg(test)]
-mod service_test;
+mod schema_test;
+mod service;
+#[cfg(test)]
+pub(crate) mod service_test;
+mod types;
+#[cfg(test)]
+mod types_test;

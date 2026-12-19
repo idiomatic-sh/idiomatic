@@ -1,0 +1,39 @@
+description = "The provider contract forwards named data and ports from the host contracts."
+why = "Provider implementations use these types through the host. A local module, tool or implementation cannot become a second runtime dependency."
+query = '''
+let uses = select id from "syntax-tree" where kind="use";
+let visibility = select id from "syntax-tree" where kind="visibility";
+let limited = select id from "syntax-tree" where kind="visibility-inner";
+let scoped = select c.parent as id from "syntax-child" as c join limited as r on c.child=r.id;
+let external = antijoin(left=visibility,right=scoped,left-on=["id"],right-on=["id"]);
+let visible = select c.parent as id from "syntax-child" as c join external as v on c.child=v.id;
+let exports = select u.id as id from uses as u join visible as v on u.id=v.id;
+let bindings = select occurrence as id, file, target as path from "static-import";
+let children = axis(from=exports,relation="syntax-child",direction=descendant,domain=bindings);
+let imports = select b.id as id,b.file as file,b.path as path from children as c join bindings as b on c.related=b.id;
+let admitted = select id, path from imports where matches(path,"^(instrumentation::[A-Z][A-Za-z0-9_]*|ryo_(operators|relations|symbols|table|tree)::[a-z0-9_]+::(interface|types|errors|schema)::[A-Z][A-Za-z0-9_]*)$");
+let names = antijoin(left=imports,right=admitted,left-on=["id","path"],right-on=["id","path"]);
+let faults = select n.file as file,s.span as span,n.path as path from names as n join "syntax-tree" as s on n.id=s.id;
+emit faults subject "file" key("span");
+'''
+[diagnostic]
+primary = "span"
+message = "The provider contract does not admit {path}."
+help = "Use a host port or data type. Select implementations at the edge."
+
+[given]
+include = ["src/lib.rs"]
+
+[[scenarios]]
+id = "host-types"
+scenario = "The named cells and instruments belong to the host contracts."
+given.files."src/lib.rs" = 'use std::fmt; pub(crate) use private::Thing; pub use ryo_relations::cells::types::{FileId, NodeId}; pub use instrumentation::Instruments;'
+
+[[scenarios]]
+id = "unrelated-names"
+scenario = "A local type and a concrete host service cannot join the vocabulary."
+given.files."src/lib.rs" = '''
+pub use local::types::Secret;
+pub use ryo_relations::cells::service::CellsService;
+'''
+then.findings = [{ path = "src/lib.rs", line = 1 }, { path = "src/lib.rs", line = 2 }]

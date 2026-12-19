@@ -1,47 +1,50 @@
 //! Project the frontend-owned module flag; no linter visitation or source-order snapshots.
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::model_view::types::PythonWalk;
+use crate::domain::model_names::interface::NameBatchServicePort;
+use crate::domain::model_view::types::PythonFile;
+use crate::domain::syntax::{constants::MODULE_FUTURE_ANNOTATIONS, types::RecordedAnnotations};
+use ryo_language::CompilerFeature;
+use ryo_language::TreeLookupServicePort as TreeLookup;
 
-use crate::domain::syntax::constants::{
-    MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_DISABLED,
-    MODULE_FUTURE_ANNOTATIONS_ENABLED,
-};
-use ryo_language::{PropertyText, TreeText as _};
 /// Read one explicit Python future-annotations flag, independent of native deferred annotations.
-pub(crate) struct CompilerFeatureItem;
-/// Decode only the centralized syntax property vocabulary; missing/invalid remains unknown.
-pub(crate) fn feature_flag(mode: PropertyText<'_>) -> Option<ryo_language::Flag> {
-    match mode {
-        PropertyText::Recorded(text) => match <&str>::from(text) {
-            MODULE_FUTURE_ANNOTATIONS_ENABLED => Some(ryo_language::Flag::Raised),
-            MODULE_FUTURE_ANNOTATIONS_DISABLED => Some(ryo_language::Flag::Lowered),
-            _ => None,
-        },
-        PropertyText::Unrecorded => None,
-    }
+pub(super) struct CompilerFeatureItem<I, Voc, Q> {
+    /// Resolves syntax properties on the current file.
+    lookup: Q,
+    /// Worker-selected spelling operations.
+    spelling: Voc,
+    /// Recorder selected by the worker.
+    instruments: I,
 }
 
-// The engine fills `compiler-feature` from the walked file: every row of the file, once.
-ryo_language::fills! {
-    CompilerFeatureItem => ryo_language::CompilerFeature, walk(PythonWalk) |file, words, rows| {
-        /// One row of the relation.
-        type Row = <ryo_language::CompilerFeature as ryo_language::RelationsItem>::Row;
-        let memo = &mut file.model.words.get_mut().fixed;
-        let mode = file.syntax.table.property_of(
-            ryo_language::Position::from(0),
-            MODULE_FUTURE_ANNOTATIONS,
-        );
-        match feature_flag(mode) {
-            Some(enabled) => rows.write(Row {
-                file: file.syntax.file,
-                feature: ModelNamesService.fixed_word(words, memo, ryo_language::NameText::from(super::constants::FUTURE_ANNOTATIONS)),
-                enabled,
-            }),
-            None => rows.partial(
-                ryo_language::ReportText::from(super::constants::INCOMPLETE),
-                ryo_language::Missing::Any,
-            ),
+impl<I, Voc, Q> CompilerFeatureItem<I, Voc, Q> {
+    /// Bind the reader at worker construction.
+    pub(super) const fn new(lookup: Q, spelling: Voc, instruments: I) -> Self {
+        Self {
+            lookup,
+            spelling,
+            instruments,
         }
     }
+}
+// The engine fills `compiler-feature` from the walked file: every row of the file, once.
+ryo_language::fills! {
+    CompilerFeatureItem<I, Voc: NameBatchServicePort, Q: TreeLookup> => CompilerFeature, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
+            /// One row of the relation.
+            type Row = <CompilerFeature as ryo_language::RelationsItem>::Row;
+            let memo = &mut file.model.words.get_mut().fixed;
+            let mode = owner.lookup.property_of(file.syntax.table,
+                ryo_language::Position::from(0),
+                MODULE_FUTURE_ANNOTATIONS,
+            );
+            match RecordedAnnotations::from(mode).0 {
+                Some(enabled) => rows.write(Row {
+                    file: file.syntax.file,
+                    feature: owner.spelling.fixed_word(words, memo, ryo_language::NameText::from(super::constants::FUTURE_ANNOTATIONS)),
+                    enabled,
+                }),
+                None => rows.partial(
+                    ryo_language::ReportText::from(super::constants::INCOMPLETE),
+                    ryo_language::Missing::Any,
+                ),
+            }
+        }
 }

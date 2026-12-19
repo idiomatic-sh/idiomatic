@@ -1,0 +1,39 @@
+description = "A Rust crate README introduces the package and demonstrates its public API."
+why = "The package name may differ from its directory. Match Cargo.toml and replace both prompts so readers can run the same example that rustdoc tests."
+params.name = { type = "identifier", from = "directory-name", description = "Initial package name for a new crate." }
+content = '''
+{% if scaffold | default(false) -%}
+# {{ name }}
+
+<!-- TM: Explain what this crate does and why a caller needs it. -->
+
+## Usage example
+
+```rust
+compile_error!("TM: demonstrate the public API with a runnable example");
+```
+{%- endif %}
+'''
+
+[given]
+file = "maps/README.md"
+
+[[scenarios]]
+id = "package-differs-from-directory"
+scenario = "Cargo owns the package name when an author fills the template."
+given.files."maps/README.md" = '''
+# frost-map
+
+Maps frost dates to fields so growers can plan their planting.
+
+## Usage example
+
+```rust
+assert!(frost_map::ready(12));
+```
+'''
+
+[[scenarios]]
+id = "missing-readme"
+scenario = "Every crate requires a README."
+then.findings = [{ rule = "crate-readme#count", path = "tastemaker.toml" }]

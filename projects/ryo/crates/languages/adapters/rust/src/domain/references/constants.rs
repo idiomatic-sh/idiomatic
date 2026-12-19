@@ -24,3 +24,6 @@ pub(crate) const CLOSERS: [Kind; 3] = [
     Kind::Token(Token::RBrack),
     Kind::Token(Token::RCurly),
 ];
+
+/// The argument spelling of a path-only attribute.
+pub(crate) const NO_ARGUMENTS: &str = "";

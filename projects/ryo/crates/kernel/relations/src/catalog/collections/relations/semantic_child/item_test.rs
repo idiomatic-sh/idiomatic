@@ -1,10 +1,10 @@
 //! The `semantic_child` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{SemanticChild, SemanticChildRow};
-use crate::Symbol;
-use crate::{FileId, Integer, NodeId};
-use ryo_table::CellWord;
+use super::item::Declaration;
+use crate::catalog::schema::SemanticChildRow;
+use crate::cells::types::{FileId, Integer, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::CellWord;
 
 fn row() -> SemanticChildRow {
     SemanticChildRow {
@@ -25,6 +25,6 @@ fn a_row_is_5_numbers_in_column_order() {
         CellWord::from(11_u64),
         CellWord::from(13_u64),
     ];
-    let actual = SemanticChild::words(row());
+    let actual = crate::cells::service_test::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

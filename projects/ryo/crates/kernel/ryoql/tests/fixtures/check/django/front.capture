@@ -806,3 +806,9 @@ operation_shapes	E902	select
 observation_inputs	E902	invalid observation inputs: observation input `function` repeats or shadows an existing source
 validation	E902	no relation named `unregistered-capture-source` (from `E902` at byte 0)
 program_text	E902	expected an `import`, `param`, `let`, `observe` or `emit` line at byte 0
+locate	python/ruff/noqa-line-map	118	140
+input-columns	invalid observation inputs: observation input `observed` has a blank or repeated column `id`
+invocation	invoke	shared/filter	0	33
+invocation	invoke	shared/filter	45	87
+bound-call	nodes	syntax-tree	hits	syntax-tree	module
+written-call	keep	nodes	syntax-tree	wanted	module	45	87

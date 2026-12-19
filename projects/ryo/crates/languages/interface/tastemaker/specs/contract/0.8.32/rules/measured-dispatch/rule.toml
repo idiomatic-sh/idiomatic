@@ -1,0 +1,457 @@
+description = "Measure a production dispatch and check its rows in the fills service test."
+why = "A coverage assertion alone can pass when the worker bypasses the service. Measure the read with the same probe that supplied the worker and storage, then check the returned rows against an independent count."
+query = '''
+let files = select path as file from "filesystem.file" where glob_any(path, "{readers/fills/service_test.rs,**/readers/fills/service_test.rs}");
+let nodes = select id, kind from "syntax-tree" where text = "";
+let edges = select e.parent as parent, n.id as id, n.kind as kind from "syntax-child" as e join nodes as n on e.child = n.id;
+let roots = select id from nodes where kind = "source-file";
+let inner-attributes = select r.id as root, e.id as id from roots as r join edges as e on r.id = e.parent where e.kind = "attr";
+let conditions = select id from "syntax-tree" where glob_any(text, "{cfg,cfg_attr}");
+let conditional = axis(from=inner-attributes, relation="syntax-child", direction=descendant, domain=conditions);
+let enabled = antijoin(left=roots, right=conditional, left-on=["id"], right-on=["root"]);
+let top = select e.id as id from enabled as r join edges as e on r.id = e.parent where e.kind = "fn";
+let functions = select f.id as id, f.file as file, f.name as name from "function" as f join top as e on f.id = e.id;
+let disabled = select declaration as id from "decorates" where glob_any(target, "{ignore,cfg,cfg_attr,should_panic}");
+let active = antijoin(left=functions, right=disabled, left-on=["id"], right-on=["id"]);
+let declared = select f.id as id, f.file as file from active as f join "decorates" as d on f.id = d.declaration where f.name = "measured_dispatch" and d.target = "test";
+
+let exits = select id from nodes where kind = "return-expr";
+let interrupted = axis(from=declared, relation="syntax-child", direction=descendant, domain=exits);
+let tests = antijoin(left=declared, right=interrupted, left-on=["id"], right-on=["id"]);
+let blocks = select t.id as owner, e.id as id from tests as t join edges as e on t.id = e.parent where e.kind = "block-expr";
+let bodies = select b.owner as owner, e.id as id from blocks as b join edges as e on b.id = e.parent where e.kind = "stmt-list";
+let body-items = select b.owner as owner, e.id as id, e.kind as kind from bodies as b join edges as e on b.id = e.parent;
+let statements = antijoin(left=body-items, right=disabled, left-on=["id"], right-on=["id"]);
+let expressions = select s.owner as owner, e.id as id, e.kind as kind from statements as s join edges as e on s.id = e.parent where s.kind = "expr-stmt";
+let items = union(left=statements, right=expressions);
+let top-level = antijoin(left=items, right=disabled, left-on=["id"], right-on=["id"]);
+let patterns = select s.owner as owner, s.id as binding, e.id as id from statements as s join edges as e on s.id = e.parent where s.kind = "let-stmt" and e.kind = "ident-pat";
+let identifiers = select id, text from "syntax-tree" where kind = "ident";
+let mutable = select id from "syntax-tree" where kind = "mut-kw";
+let changing = axis(from=patterns, relation="syntax-child", direction=descendant, domain=mutable);
+let fixed = antijoin(left=patterns, right=changing, left-on=["id"], right-on=["id"]);
+let labels = axis(from=fixed, relation="syntax-child", direction=descendant, domain=identifiers);
+let bindings = select l.owner as owner, l.binding as binding, i.text as name from labels as l join identifiers as i on l.related = i.id;
+let all-patterns = select id from nodes where kind = "ident-pat";
+let scoped = axis(from=tests, relation="syntax-child", direction=descendant, domain=all-patterns);
+let scoped-patterns = select id as owner, related as id from scoped;
+let scoped-labels = axis(from=scoped-patterns, relation="syntax-child", direction=descendant, domain=identifiers);
+let declarations = select s.owner as owner, s.id as binding, i.text as name from scoped-labels as s join identifiers as i on s.related = i.id;
+let totals = group-count(from=declarations, keys=["owner","name"], count="total", distinct="binding");
+let locals = select b.owner as owner, b.binding as binding, b.name as name from bindings as b join totals as t on b.owner = t.owner and b.name = t.name where t.total = 1;
+let values = select l.owner as owner, l.name as name, e.id as id from locals as l join edges as e on l.binding = e.parent;
+let calls = select e.parent as id, c.occurrence as site, c.target as target from "static-call" as c join edges as e on c.occurrence = e.id;
+let assigned = select v.owner as owner, v.name as name, c.site as site, c.target as target from values as v join calls as c on v.id = c.id;
+let probes = select owner, name from assigned where glob_any(target, "{PointProbe::new,ryo_replay::PointProbe::new}");
+
+let all-functions = select id from nodes where kind = "fn";
+let methods = select id from nodes where kind = "method-call-expr";
+let owners = axis(from=methods, relation="syntax-child", direction=nearest-ancestor, domain=all-functions);
+let receivers = select o.related as owner, o.id as call, e.id as id from owners as o join edges as e on o.id = e.parent where e.kind = "path-expr";
+let paths = select r.owner as owner, r.call as call, e.id as id from receivers as r join edges as e on r.id = e.parent where e.kind = "path";
+let targets = select p.owner as owner, p.call as call, r.target as name from paths as p join "reference" as r on p.id = r.occurrence;
+let fields = select b.owner as owner, b.call as call, b.name as name, e.id as id from targets as b join edges as e on b.call = e.parent where e.kind = "name-ref";
+let tokens = axis(from=fields, relation="syntax-child", direction=descendant, domain=identifiers);
+let used = select t.owner as owner, t.call as call, t.name as name, i.text as method from tokens as t join identifiers as i on t.related = i.id;
+
+let bound = select u.owner as owner, u.call as call, u.name as probe, u.method as method from used as u join probes as p on u.owner = p.owner and u.name = p.name;
+let instruments = select b.owner as owner, b.probe as probe, b.method as method, a.call as site, a.position as pos from bound as b join "call-argument" as a on b.call = a.expression;
+let supplied = select owner, probe, site from instruments where method = "worker" and pos = 0;
+let constructors = select site from assigned where glob_any(target, "{reading::new,crate::fixtures::reading::new,probe,contracts::probe,crate::fixtures::contracts::probe}");
+let direct = select s.owner as owner, s.probe as probe, s.site as site from supplied as s join constructors as c on s.site = c.site;
+let workers = select d.owner as owner, d.probe as probe, a.name as name from supplied as d join assigned as a on d.site = a.site where glob_any(a.target, "{walk_with,contracts::walk_with,crate::fixtures::contracts::walk_with}");
+let borrowed = select a.call as site, e.id as id from "call-argument" as a join edges as e on a.expression = e.parent where a.position = 0 and e.kind = "path-expr";
+let arguments = select b.site as site, e.id as id from borrowed as b join edges as e on b.id = e.parent where e.kind = "path";
+let names = select a.site as site, r.target as name from arguments as a join "reference" as r on a.id = r.occurrence;
+let fixtures = select a.owner as owner, a.site as site, n.name as name from assigned as a join names as n on a.site = n.site where glob_any(a.target, "{FillProbe::new,fixtures::FillProbe::new,crate::inbound::use_cases::walk::fixtures::FillProbe::new}");
+let staged = select w.owner as owner, w.probe as probe, f.site as site from workers as w join fixtures as f on w.owner = f.owner and w.name = f.name;
+let first = union(left=direct, right=staged);
+let paired = select f.owner as owner, f.probe as probe, f.site as site from first as f join instruments as i on f.owner = i.owner and f.probe = i.probe and f.site = i.site where i.method = "storage" and i.pos = 1;
+let readers = select p.owner as owner, p.probe as probe, a.name as name from paired as p join assigned as a on p.site = a.site;
+let reads = select r.owner as owner, r.probe as probe, u.call as id from readers as r join used as u on r.owner = u.owner and r.name = u.name where glob_any(u.method, "{read,reading,read_at,fixture}");
+
+let closures = select id from nodes where kind = "closure-expr";
+let inline = select c.id as closure, e.id as id from closures as c join edges as e on c.id = e.parent where e.kind = "method-call-expr";
+let braced = select c.id as closure, e.id as id from closures as c join edges as e on c.id = e.parent where e.kind = "block-expr";
+let lists = select b.closure as closure, e.id as id from braced as b join edges as e on b.id = e.parent where e.kind = "stmt-list";
+let tails = select l.closure as closure, e.id as id from lists as l join edges as e on l.id = e.parent where e.kind = "method-call-expr";
+let returned = union(left=inline, right=tails);
+let operations = select r.owner as owner, r.probe as probe, c.closure as id from reads as r join returned as c on r.id = c.id;
+let params = select o.owner as owner, o.probe as probe, e.parent as id from operations as o join edges as e on o.id = e.id;
+let invocations = select p.owner as owner, p.probe as probe, e.parent as id from params as p join edges as e on p.id = e.id;
+let checks = select b.owner as owner, b.call as call from bound as b join invocations as i on b.call = i.id and b.probe = i.probe where b.method = "verify_once";
+let results = select c.call as call, e.parent as id from checks as c join edges as e on c.call = e.id;
+let handlers = select r.call as call, e.id as id from results as r join edges as e on r.id = e.parent where e.kind = "name-ref";
+let handler-names = axis(from=handlers, relation="syntax-child", direction=descendant, domain=identifiers);
+let asserted = select h.call as call from handler-names as h join identifiers as i on h.related = i.id where glob_any(i.text, "{expect,unwrap}");
+
+let measured = select r.id as id from results as r join asserted as a on r.call = a.call;
+let callbacks = select c.closure as id from returned as c join measured as m on c.id = m.id;
+let oracles = select a.call as site from callbacks as c join "call-argument" as a on c.id = a.expression;
+let counts = select a.owner as owner, a.name as name from assigned as a join oracles as o on a.site = o.site where glob_any(a.target, "{check,check_with,*::check,*::check_with}");
+
+let samples = select v.owner as owner, v.name as name from values as v join measured as m on v.id = m.id;
+let decoders = select c.id as id, n.name as name from calls as c join names as n on c.site = n.site where glob_any(c.target, "{reading,*::reading}");
+let decoded = select d.name as name, e.parent as id from decoders as d join edges as e on d.id = e.id;
+let inputs = select d.name as name, a.call as site from decoded as d join "call-argument" as a on d.id = a.expression where a.position = 0;
+let comparisons-of-rows = select i.name as name, c.id as id from inputs as i join calls as c on i.site = c.site where glob_any(c.target, "{check,*::check}");
+let compared = select t.owner as owner, c.name as name from top-level as t join comparisons-of-rows as c on t.id = c.id;
+let answers = select s.owner as owner, s.name as name from samples as s join compared as c on s.owner = c.owner and s.name = c.name;
+
+let macros = select t.owner as owner, e.id as id from top-level as t join edges as e on t.id = e.parent where t.kind = "macro-expr" and e.kind = "macro-call";
+let macro-paths = select m.id as site, e.id as id from macros as m join edges as e on m.id = e.parent where e.kind = "path";
+let equal = select id from identifiers where text = "assert_eq";
+let comparisons = axis(from=macro-paths, relation="syntax-child", direction=descendant, domain=equal);
+let assertions = select m.owner as owner, m.id as id from macros as m join comparisons as c on m.id = c.site;
+let groups = select a.owner as owner, e.id as id from assertions as a join edges as e on a.id = e.parent where e.kind = "token-tree";
+let nested = select g.owner as owner, e.id as id from groups as g join edges as e on g.id = e.parent where e.kind = "token-tree";
+let trees = union(left=groups, right=nested);
+let args = select g.owner as owner, g.id as site, e.child as id, e.ordinal as pos from trees as g join "syntax-child" as e on g.id = e.parent;
+let significant = select a.owner as owner, a.site as site, a.pos as pos, a.id as id, t.text as text from args as a join "syntax-tree" as t on a.id = t.id where not glob_any(t.kind, "{whitespace,comment}");
+let ordering = select l.id as id, r.id as earlier from significant as l join significant as r on l.site = r.site where r.pos < l.pos;
+let positions = group-count(from=ordering, keys=["id"], count="pos", distinct="earlier");
+let arguments-at = select s.owner as owner, s.site as site, p.pos as pos, s.id as id, s.text as text from significant as s join positions as p on s.id = p.id;
+let actual = select c.owner as owner, t.site as site from counts as c join arguments-at as t on c.owner = t.owner and c.name = t.text where t.pos = 1;
+let targets-of-counts = select a.owner as owner, a.site as site from actual as a join arguments-at as t on a.site = t.site where t.pos = 2 and t.text = ",";
+let row-owners = select a.owner as owner, t.site as site from answers as a join arguments-at as t on a.owner = t.owner and a.name = t.text where t.pos = 1;
+let rows = select r.owner as owner, r.site as site from row-owners as r join arguments-at as t on r.site = t.site where t.pos = 3 and t.text = "rows";
+let row-fields = select r.owner as owner, r.site as site from rows as r join arguments-at as t on r.site = t.site where t.pos = 4 and t.text = ")";
+let conversions = select r.owner as owner, t.site as site from row-fields as r join arguments-at as t on r.site = t.id where t.pos = 5;
+let converted-rows = select c.owner as owner, c.site as site from conversions as c join arguments-at as t on c.site = t.site where t.pos = 4 and t.text = "from";
+let targets-of-rows = select c.owner as owner, c.site as site from converted-rows as c join arguments-at as t on c.site = t.site where t.pos = 6 and t.text = ",";
+let expected = select site, pos from arguments-at where matches(text, "\A[1-9][0-9_]*(usize)?\z");
+let ends = select site, pos from arguments-at where text = ")" or text = ",";
+let pinned = select e.site as site from expected as e join ends as s on e.site = s.site where e.pos = 3 and s.pos = 4;
+let converted = select e.site as site from expected as e join ends as s on e.site = s.site where e.pos = 7 and s.pos = 8;
+let direct-counts = select a.owner as owner, a.site as site from targets-of-counts as a join pinned as p on a.site = p.site;
+let counted = select c.owner as owner from direct-counts as c join groups as g on c.site = g.id;
+let decoded-counts = select a.owner as owner from targets-of-rows as a join converted as p on a.site = p.site;
+let checked = union(left=counted, right=decoded-counts);
+let covered = select t.file as file from tests as t join checked as c on t.id = c.owner;
+let missing = antijoin(left=files, right=covered, left-on=["file"], right-on=["file"]);
+emit missing subject file key(file);
+'''
+
+[diagnostic]
+primary = "file"
+message = "The fills test lacks a measured dispatch checked against pinned rows."
+help = "In #[test] fn measured_dispatch(), bind the reader with one PointProbe's worker() and storage(). Use verify_once(|| reader.read_at(...)).expect(...) in check_with or decode the measured sample for check. Compare the resulting row count to a positive literal with assert_eq!."
+
+[given]
+include = ["**/readers/fills/service_test.rs"]
+
+[[scenarios]]
+id = "dispatch"
+scenario = "The pinned fixture checks the measured read and its row count."
+given.files.'readers/fills/service_test.rs' = '''
+#[test]
+fn measured_dispatch() {
+    let point = ryo_replay::PointProbe::new(POINT);
+    let reader = reading::new(point.worker(), point.storage());
+    let count = check_with(source, Comment::kinds(), |path, bytes| {
+        point.verify_once(|| reader.read_at::<Comment>(path, bytes)).expect("dispatch")
+    });
+    assert_eq!(count, 3);
+}
+'''
+
+[[scenarios]]
+id = "staged"
+scenario = "The production worker can be bound before the reader."
+given.files.'readers/fills/service_test.rs' = '''
+#[test]
+fn measured_dispatch() {
+    let point = ryo_replay::PointProbe::new(POINT);
+    let worker = crate::fixtures::contracts::walk_with(point.worker());
+    let reader = crate::inbound::use_cases::walk::fixtures::FillProbe::new(&worker, point.storage());
+    let count = check(source, |path, bytes| {
+        point.verify_once(|| { reader.read::<Comment>(path, bytes) }).expect("dispatch")
+    });
+    assert_eq!(count, 3);
+}
+'''
+
+[[scenarios]]
+id = "stub"
+scenario = "An empty test declares no measurement."
+given.files.'readers/fills/service_test.rs' = '''
+#[test] fn measured_dispatch() {}
+'''
+then.findings = [{ path = "readers/fills/service_test.rs" }]
+
+[[scenarios]]
+id = "disabled"
+scenario = "An ignored test never proves dispatch."
+given.files.'readers/fills/service_test.rs' = '''
+#[ignore]
+#[test]
+fn measured_dispatch() {
+    let point = ryo_replay::PointProbe::new(POINT);
+    let reader = reading::new(point.worker(), point.storage());
+    let count = check_with(source, Comment::kinds(), |path, bytes| {
+        point.verify_once(|| reader.read_at::<Comment>(path, bytes)).expect("dispatch")
+    });
+    assert_eq!(count, 3);
+}
+'''
+then.findings = [{ path = "readers/fills/service_test.rs" }]
+
+[[scenarios]]
+id = "bypass"
+scenario = "Checking an unmeasured read after measuring another operation bypasses attribution."
+given.files.'readers/fills/service_test.rs' = '''
+#[test]
+fn measured_dispatch() {
+    let point = ryo_replay::PointProbe::new(POINT);
+    let reader = reading::new(point.worker(), point.storage());
+    let count = check_with(source, Comment::kinds(), |path, bytes| {
+        point.verify_once(|| unrelated()).expect("dispatch");
+        reader.read_at::<Comment>(path, bytes)
+    });
+    assert_eq!(count, 3);
+}
+'''
+then.findings = [{ path = "readers/fills/service_test.rs" }]
+
+[[scenarios]]
+id = "swapped"
+scenario = "A second probe cannot verify the selected reader."
+given.files.'readers/fills/service_test.rs' = '''
+#[test]
+fn measured_dispatch() {
+    let point = ryo_replay::PointProbe::new(POINT);
+    let other = PointProbe::new(POINT);
+    let reader = reading::new(point.worker(), point.storage());
+    let count = check_with(source, Comment::kinds(), |path, bytes| {
+        other.verify_once(|| reader.read_at::<Comment>(path, bytes)).expect("dispatch")
+    });
+    assert_eq!(count, 3);
+}
+'''
+then.findings = [{ path = "readers/fills/service_test.rs" }]
+
+[[scenarios]]
+id = "split"
+scenario = "A storage recorder from another probe loses attribution."
+given.files.'readers/fills/service_test.rs' = '''
+#[test]
+fn measured_dispatch() {
+    let point = ryo_replay::PointProbe::new(POINT);
+    let other = PointProbe::new(POINT);
+    let reader = reading::new(point.worker(), other.storage());
+    let count = check_with(source, Comment::kinds(), |path, bytes| {
+        point.verify_once(|| reader.read_at::<Comment>(path, bytes)).expect("dispatch")
+    });
+    assert_eq!(count, 3);
+}
+'''
+then.findings = [{ path = "readers/fills/service_test.rs" }]
+
+[[scenarios]]
+id = "self-comparison"
+scenario = "The measured count cannot supply its own expectation."
+given.files.'readers/fills/service_test.rs' = '''
+#[test]
+fn measured_dispatch() {
+    let point = ryo_replay::PointProbe::new(POINT);
+    let reader = reading::new(point.worker(), point.storage());
+    let count = check_with(source, Comment::kinds(), |path, bytes| {
+        point.verify_once(|| reader.read_at::<Comment>(path, bytes)).expect("dispatch")
+    });
+    assert_eq!(count, count);
+}
+'''
+then.findings = [{ path = "readers/fills/service_test.rs" }]
+
+[[scenarios]]
+id = "decoded"
+scenario = "A provider can decode the measured sample before comparing the rows and their count."
+given.files.'readers/fills/service_test.rs' = '''
+#[test]
+fn measured_dispatch() {
+    let trace = PointProbe::new(POINT);
+    let reader = reading::new(trace.worker(), trace.storage());
+    let sample = trace.verify_once(|| reader.reading::<Comment>(path, input)).expect("dispatch");
+    check(&reading::reading::<Comment>(&sample, path, input), "comment");
+    assert_eq!(usize::from(sample.rows), 3);
+}
+'''
+
+[[scenarios]]
+id = "other-reader"
+scenario = "The operation must read through the reader bound to the probe."
+given.files.'readers/fills/service_test.rs' = '''
+#[test]
+fn measured_dispatch() {
+    let point = ryo_replay::PointProbe::new(POINT);
+    let reader = reading::new(point.worker(), point.storage());
+    let count = check_with(source, Comment::kinds(), |path, bytes| {
+        point.verify_once(|| other.read_at::<Comment>(path, bytes)).expect("dispatch")
+    });
+    assert_eq!(count, 3);
+}
+'''
+then.findings = [{ path = "readers/fills/service_test.rs" }]
+
+[[scenarios]]
+id = "other-sample"
+scenario = "The row comparison must consume the same sample as the count."
+given.files.'readers/fills/service_test.rs' = '''
+#[test]
+fn measured_dispatch() {
+    let trace = PointProbe::new(POINT);
+    let reader = reading::new(trace.worker(), trace.storage());
+    let sample = trace.verify_once(|| reader.reading::<Comment>(path, input)).expect("dispatch");
+    check(&reading::reading::<Comment>(&other, path, input), "comment");
+    assert_eq!(usize::from(sample.rows), 3);
+}
+'''
+then.findings = [{ path = "readers/fills/service_test.rs" }]
+
+[[scenarios]]
+id = "unrelated-count"
+scenario = "A literal asserted against an unrelated value cannot pin the measured count."
+given.files.'readers/fills/service_test.rs' = '''
+#[test]
+fn measured_dispatch() {
+    let point = ryo_replay::PointProbe::new(POINT);
+    let reader = reading::new(point.worker(), point.storage());
+    let count = check_with(source, Comment::kinds(), |path, bytes| {
+        point.verify_once(|| reader.read_at::<Comment>(path, bytes)).expect("dispatch")
+    });
+    assert_eq!(unrelated, 3);
+}
+'''
+then.findings = [{ path = "readers/fills/service_test.rs" }]
+
+[[scenarios]]
+id = "linked-probe"
+scenario = "The contracts fixture can verify a dispatch with unwrap and a count diagnostic."
+given.files.'readers/fills/service_test.rs' = '''
+use crate::fixtures::contracts::probe;
+#[test]
+fn measured_dispatch() {
+    let point = ryo_replay::PointProbe::new(POINT);
+    let reader = probe(point.worker(), point.storage());
+    let count = check_with(source, Comment::kinds(), |path, bytes| {
+        point.verify_once(|| reader.fixture::<Comment>(path, bytes)).unwrap()
+    });
+    assert_eq!(count, 3, "unexpected comment count");
+}
+'''
+
+[[scenarios]]
+id = "stub-constructor"
+scenario = "Supplying both recorders to a substitute cannot prove production dispatch."
+given.files.'readers/fills/service_test.rs' = '''
+#[test]
+fn measured_dispatch() {
+    let point = ryo_replay::PointProbe::new(POINT);
+    let reader = Stub::new(point.worker(), point.storage());
+    let count = check_with(source, Comment::kinds(), |path, bytes| {
+        point.verify_once(|| reader.read_at::<Comment>(path, bytes)).expect("dispatch")
+    });
+    assert_eq!(count, 3);
+}
+'''
+then.findings = [{ path = "readers/fills/service_test.rs" }]
+
+[[scenarios]]
+id = "shadowed-reader"
+scenario = "A callback-local binding cannot replace the production reader."
+given.files.'readers/fills/service_test.rs' = '''
+#[test]
+fn measured_dispatch() {
+    let point = ryo_replay::PointProbe::new(POINT);
+    let reader = reading::new(point.worker(), point.storage());
+    let count = check_with(source, Comment::kinds(), |path, bytes| {
+        let reader = substitute();
+        point.verify_once(|| reader.read_at::<Comment>(path, bytes)).expect("dispatch")
+    });
+    assert_eq!(count, 3);
+}
+'''
+then.findings = [{ path = "readers/fills/service_test.rs" }]
+
+[[scenarios]]
+id = "shadowed-probe"
+scenario = "A callback parameter cannot replace the recording probe."
+given.files.'readers/fills/service_test.rs' = '''
+#[test]
+fn measured_dispatch() {
+    let point = ryo_replay::PointProbe::new(POINT);
+    let reader = reading::new(point.worker(), point.storage());
+    let count = check_with(source, Comment::kinds(), |path, point| {
+        point.verify_once(|| reader.read_at::<Comment>(path, bytes)).expect("dispatch")
+    });
+    assert_eq!(count, 3);
+}
+'''
+then.findings = [{ path = "readers/fills/service_test.rs" }]
+
+[[scenarios]]
+id = "reassigned-count"
+scenario = "The count compared with the fixture must remain immutable."
+given.files.'readers/fills/service_test.rs' = '''
+#[test]
+fn measured_dispatch() {
+    let point = ryo_replay::PointProbe::new(POINT);
+    let reader = reading::new(point.worker(), point.storage());
+    let mut count = check_with(source, Comment::kinds(), |path, bytes| {
+        point.verify_once(|| reader.read_at::<Comment>(path, bytes)).expect("dispatch")
+    });
+    count = 3;
+    assert_eq!(count, 3);
+}
+'''
+then.findings = [{ path = "readers/fills/service_test.rs" }]
+
+[[scenarios]]
+id = "early-return"
+scenario = "Returning before the measurement leaves dispatch untested."
+given.files.'readers/fills/service_test.rs' = '''
+#[test]
+fn measured_dispatch() {
+    return;
+    let point = ryo_replay::PointProbe::new(POINT);
+    let reader = reading::new(point.worker(), point.storage());
+    let count = check_with(source, Comment::kinds(), |path, bytes| {
+        point.verify_once(|| reader.read_at::<Comment>(path, bytes)).expect("dispatch")
+    });
+    assert_eq!(count, 3);
+}
+'''
+then.findings = [{ path = "readers/fills/service_test.rs" }]
+
+[[scenarios]]
+id = "disabled-file"
+scenario = "An inner cfg attribute can suppress the entire test file."
+given.files.'readers/fills/service_test.rs' = '''
+#![cfg(any())]
+#[test]
+fn measured_dispatch() {
+    let point = ryo_replay::PointProbe::new(POINT);
+    let reader = reading::new(point.worker(), point.storage());
+    let count = check_with(source, Comment::kinds(), |path, bytes| {
+        point.verify_once(|| reader.read_at::<Comment>(path, bytes)).expect("dispatch")
+    });
+    assert_eq!(count, 3);
+}
+'''
+then.findings = [{ path = "readers/fills/service_test.rs" }]
+
+[[scenarios]]
+id = "empty-count"
+scenario = "A populated fixture must prove at least one row."
+given.files.'readers/fills/service_test.rs' = '''
+#[test]
+fn measured_dispatch() {
+    let point = ryo_replay::PointProbe::new(POINT);
+    let reader = reading::new(point.worker(), point.storage());
+    let count = check_with(source, Comment::kinds(), |path, bytes| {
+        point.verify_once(|| reader.read_at::<Comment>(path, bytes)).expect("dispatch")
+    });
+    assert_eq!(count, 0);
+}
+'''
+then.findings = [{ path = "readers/fills/service_test.rs" }]

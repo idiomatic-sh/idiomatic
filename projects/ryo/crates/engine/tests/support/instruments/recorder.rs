@@ -1,6 +1,5 @@
 //! Thread-safe `Instruments` recorder (`PointLog`) tracking enters, leaves, and outcomes.
-
-use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
+use instrumentation::{CountName, Instruments, MeasurementCount, OutcomeName, PointName};
 use std::sync::{Arc, Mutex};
 
 /// One recorded measuring point's enter, leave, and count totals.
@@ -12,7 +11,7 @@ struct PointCount {
     /// Number of `leave` calls observed.
     leaves: usize,
     /// Accumulated measurement counts by count name.
-    totals: Vec<(instrumentation::CountName, u64)>,
+    totals: Vec<(CountName, u64)>,
 }
 
 /// One recorded measuring point's outcome list.
@@ -47,6 +46,16 @@ impl PointLog {
             .iter()
             .find(|entry| <&str>::from(entry.point) == point_name)
             .map_or((0_usize, 0_usize), |entry| (entry.enters, entry.leaves))
+    }
+
+    /// Outcomes in order for a single production point.
+    pub(crate) fn outcomes(&self, point_name: &str) -> Vec<&'static str> {
+        let book = self.book.lock().expect("lock point log");
+        book.outcomes
+            .iter()
+            .find(|entry| <&str>::from(entry.point) == point_name)
+            .map(|entry| entry.values.iter().copied().map(<&str>::from).collect())
+            .unwrap_or_default()
     }
 
     /// Returns the accumulated count sum for `(point_name, count_name)`.

@@ -1,25 +1,43 @@
 //! The `sequence_element` relation of the language: every value of an array, in its place,
 //! `null` included (kind `null`).
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{JsonWalk, ModelledFile};
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::{JsonFile, ModelledFile};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::domain::walked_values::interface::WalkedValues as _;
-use crate::domain::walked_values::service::WalkedValuesService;
-use ryo_language::{NO_SYMBOL, RelationsItem, SequenceElement, TreeRead as _};
+use crate::domain::walked_values::interface::WalkedValuesServicePort;
+use ryo_language::RelationsItem;
+use ryo_language::SequenceElement;
+use ryo_language::Symbol;
 
 /// The item the engine's fill of the relation is registered on.
-pub(crate) struct SequenceElementItem;
+pub(super) struct SequenceElementItem<I, V, W> {
+    /// Measuring kit bound once for this worker.
+    instruments: I,
+    /// Syntax operations.
+    view: V,
+    /// JSON value and ordinal queries.
+    values: W,
+}
+
+impl<I, V, W> SequenceElementItem<I, V, W> {
+    /// Bind the collaborators selected by the provider.
+    pub(super) const fn new(instruments: I, view: V, values: W) -> Self {
+        Self {
+            instruments,
+            view,
+            values,
+        }
+    }
+}
 
 ryo_language::fills! {
-    SequenceElementItem => SequenceElement, walk(JsonWalk) |file, words, rows| {
+    SequenceElementItem<I, V: FileViewServicePort<Instruments = I>, W: WalkedValuesServicePort<I>> => SequenceElement,
+    file<'f>(JsonFile<'f>) |file, words, rows, _kit, owner| {
         /// One row of the relation.
         type Row = <SequenceElement as RelationsItem>::Row;
-        let ModelledFile { model, syntax } = WalkedValuesService.modelled(file);
+        let ModelledFile { model, syntax } = owner.values.modelled(file);
         for element in [
             Kind::Token(Token::String),
             Kind::Token(Token::Number),
@@ -29,28 +47,28 @@ ryo_language::fills! {
             Kind::Node(Node::Object),
             Kind::Node(Node::Array),
         ] {
-            for &at in syntax.table.ids_of_kind(kind_bits(element)) {
-                let container = FileViewService.parent(&syntax, at);
-                if FileViewService.kind(&syntax, container) != Kind::Node(Node::Array) {
+            for &at in &syntax.table[ryo_language::KindBits::from(element)] {
+                let container = owner.view.parent(&syntax, at);
+                if owner.view.kind(&syntax, container) != Kind::Node(Node::Array) {
                     continue;
                 }
-                let Some(kind) = WalkedValuesService.value_kind(&syntax, at) else {
+                let Some(kind) = owner.values.value_kind(&syntax, at) else {
                     continue;
                 };
                 rows.write(Row {
-                    decoded: WalkedValuesService.said(&syntax, words, at),
+                    decoded: owner.values.said(&syntax, words, at),
                     kind,
-                    occurrence: FileViewService.node_cell(&syntax, at),
-                    ordinal: WalkedValuesService.place(model, at),
-                    owner: FileViewService.node_cell(&syntax, WalkedValuesService.holder(&syntax, container)),
+                    occurrence: owner.view.node_cell(&syntax, at),
+                    ordinal: owner.values.place(model, at),
+                    owner: owner.view.node_cell(&syntax, owner.values.holder(&syntax, container)),
                     file: syntax.file,
-                    span: FileViewService.span_at(&syntax, at),
-                    text: WalkedValuesService.spanned(&syntax, words, at),
-                    boolean: WalkedValuesService.boolean(&syntax, at),
-                    integer: WalkedValuesService.integer(&syntax, at),
-                    float: WalkedValuesService.float(&syntax, words, at),
-                    datetime: NO_SYMBOL,
-                    radix: WalkedValuesService.radix(&syntax, at),
+                    span: owner.view.span_at(&syntax, at),
+                    text: owner.values.spanned(&syntax, words, at),
+                    boolean: owner.values.boolean(&syntax, at),
+                    integer: owner.values.integer(&syntax, at),
+                    float: owner.values.float(&syntax, words, at),
+                    datetime: Symbol::NO_SYMBOL,
+                    radix: owner.values.radix(&syntax, at),
                 });
             }
         }

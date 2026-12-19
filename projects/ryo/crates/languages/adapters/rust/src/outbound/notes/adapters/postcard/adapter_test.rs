@@ -1,22 +1,23 @@
 //! The `postcard` adapter of the notes port: the port's contract rows run through it, then the cases specific to it: the bytes postcard
 //! writes, and what is nothing.
-
-use super::adapter::NotesPostcardAdapter;
-use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
-use crate::domain::fact_notes::interface::FactNotes as _;
-use crate::domain::fact_notes::service::FactNotesService;
-
-use crate::domain::fact_notes::types::Naming;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Matched, Word};
+use crate::domain::fact_notes::interface::FactNotesServicePort as _;
+use crate::domain::fact_notes::types::{Note, NoteFlag};
 use crate::domain::module_tree::types::{
     Body, Cleanliness, EnclosingBlock, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling,
     WrittenPathRef,
 };
 use crate::domain::paths::types::Section;
 use crate::domain::rust_targets::types::WrittenPath;
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::notes::errors::NotesError;
-use crate::outbound::notes::fixtures::contract::check;
-use crate::outbound::notes::interface::NotesPort as _;
-use ryo_language::{Bytes, Offset};
+use crate::outbound::notes::interface::NotesOutboundPort as _;
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
+use ryo_replay::PointProbe;
+use std::collections::BTreeSet;
 
 /// A scenario: what is done with the notes, shown.
 type Input = fn() -> Result<String, NotesError>;
@@ -76,21 +77,30 @@ fn written(segments: &[&str], enclosing: &[&str], place: (u32, u32)) -> WrittenP
 
 fn written_bytes(facts: &ModuleFacts) -> Bytes {
     let mut out = Bytes::default();
-    NotesPostcardAdapter.write(&FactNotesService.note_of(facts), &mut out);
+    super::factory::new(QuietKit).write(
+        &crate::domain::fact_notes::factory::new(QuietKit).note_of(facts),
+        &mut out,
+    );
     out
 }
 
 fn read_back() -> Result<String, NotesError> {
     let bytes = written_bytes(&facts());
-    let note = NotesPostcardAdapter.note_in(&bytes);
-    note.map(|each| (FactNotesService.facts_of(&each, &|_| Naming::Known) == facts()).to_string())
+    let note = super::factory::new(QuietKit).note_in(ByteSlice::from(&bytes));
+    note.map(|each| {
+        (crate::domain::fact_notes::factory::new(QuietKit).facts_of(
+            &each,
+            &BTreeSet::from([ModuleSegment("serde".into()), ModuleSegment("leaf".into())]),
+        ) == facts())
+        .to_string()
+    })
 }
 
 fn cut_short() -> Result<String, NotesError> {
     let mut raw = Vec::<u8>::from(written_bytes(&facts()));
     raw.truncate(raw.len().saturating_sub(1));
-    NotesPostcardAdapter
-        .note_in(&Bytes::from(raw))
+    super::factory::new(QuietKit)
+        .note_in(ByteSlice::from(raw.as_slice()))
         .map(|_| String::new())
 }
 
@@ -99,8 +109,8 @@ fn trailing() -> Result<String, NotesError> {
     let mut raw = Vec::<u8>::from(bytes);
     raw.push(0);
     let extended = Bytes::from(raw);
-    NotesPostcardAdapter
-        .note_in(&extended)
+    super::factory::new(QuietKit)
+        .note_in(ByteSlice::from(&extended))
         .map(|_| String::new())
 }
 
@@ -117,7 +127,10 @@ fn tiny_bytes() -> String {
         }],
         written: Vec::new(),
     };
-    format!("{:?}", <&[u8]>::from(written_bytes(&tiny).as_slice()))
+    format!(
+        "{:?}",
+        <&[u8]>::from(ByteSlice::from(&written_bytes(&tiny)))
+    )
 }
 
 /// The rows of what is specific to this adapter.
@@ -132,7 +145,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("bytes_cut_short_are_no_note"),
         word: Word::Refuses,
         input: || cut_short,
-        expect: Expect::Refusal(|error| selects(Matched(matches!(error, NotesError::NotANote)))),
+        expect: Expect::Refusal(|error| {
+            cases::selects(Matched(matches!(error, NotesError::NotANote)))
+        }),
     },
     Case {
         name: CaseName("a_note_is_written_as_postcard_writes_it"),
@@ -144,7 +159,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("bytes_followed_by_more_are_no_note"),
         word: Word::Refuses,
         input: || trailing,
-        expect: Expect::Refusal(|error| selects(Matched(matches!(error, NotesError::NotANote)))),
+        expect: Expect::Refusal(|error| {
+            cases::selects(Matched(matches!(error, NotesError::NotANote)))
+        }),
     },
 ];
 
@@ -155,7 +172,42 @@ fn subject(shown: String) -> Value {
 
 #[test]
 fn succeeds() {
-    check(&NotesPostcardAdapter);
-    run(CASES, Word::Succeeds, |input| input().map(subject));
-    run(CASES, Word::Refuses, |input| input().map(subject));
+    crate::outbound::notes::fixtures::contract::check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| input().map(subject));
+    cases::run(CASES, Word::Refuses, |input| input().map(subject));
+    let wiring = [Case {
+        name: CaseName("factory_uses_the_callers_recorder"),
+        word: Word::Succeeds,
+        input: || {
+            PointProbe::new(
+                "ryo_rust::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.write",
+            )
+        },
+        expect: Expect::Value(vec![1, 0, 0]),
+    }];
+    cases::run(&wiring, Word::Succeeds, |input| {
+        Ok::<_, ()>(factory_uses_the_callers_recorder(&input))
+    });
+}
+
+fn factory_uses_the_callers_recorder(point: &PointProbe) -> Vec<u8> {
+    let note = Note {
+        clean: NoteFlag(true),
+        declared: Vec::new(),
+        written: Vec::new(),
+    };
+    let mut bytes = Bytes::from(vec![9; 5]);
+    let adapter = super::factory::new(point.worker());
+    point
+        .verify_once(|| adapter.write(&note, &mut bytes))
+        .expect("one measured write");
+    let read = PointProbe::new(
+        "ryo_rust::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.note_in",
+    );
+    let decoder = super::factory::new(read.worker());
+    let answer = read
+        .verify_once(|| decoder.note_in(ByteSlice::from(&bytes)))
+        .expect("one measured read");
+    assert_eq!(answer, Ok(note));
+    <&[u8]>::from(ByteSlice::from(&bytes)).to_vec()
 }

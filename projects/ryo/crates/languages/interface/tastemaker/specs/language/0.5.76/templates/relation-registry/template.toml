@@ -1,0 +1,82 @@
+description = "Register each relation with the production runner."
+why = "Unit and integration checks read the same independent oracle. Each registered item is compared through the measured provider."
+content = '''
+{% if scaffold | default(false) -%}
+//! Exercise each declared relation with its own expected rows.
+use super::contract::Expected;
+use ryo_language::Relation;
+{% for name in captures.relation | default([]) %}
+mod {{ name }} {
+    include!("../fixtures/relations/{{ name }}/expected.rs");
+}
+{% endfor %}
+{% endif -%}
+pub(crate) struct RelationFixture {
+    pub(crate) relation: Relation,
+    pub(crate) expected: Expected,
+}
+
+{% if scaffold | default(false) %}
+fn fixture(relation: Relation, expected: Expected) -> RelationFixture {
+    RelationFixture { relation, expected }
+}
+
+{% endif -%}
+pub(crate) fn item_fixtures() -> Vec<RelationFixture> {
+{% if scaffold | default(false) %}
+    Vec::from([
+{% for name in captures.relation | default([]) %}
+        fixture(Relation::{{ name | pascal }}, {{ name }}::expected()),
+{% endfor %}
+    ])
+{% endif -%}
+}
+'''
+
+[given]
+file = "tests/support/relations.rs"
+
+[[scenarios]]
+id = "present"
+scenario = "The registry belongs beside the shared checker."
+given.files.'tests/support/relations.rs' = '''
+use super::contract::{Expected, Reading};
+
+pub(crate) enum Relation { Function }
+
+pub(crate) struct RelationFixture {
+    pub(crate) relation: Relation,
+    pub(crate) expected: Expected,
+}
+
+pub(crate) fn item_fixtures() -> Vec<RelationFixture> {
+    Vec::from([RelationFixture {
+        relation: Relation::Function,
+        expected: Expected {
+            relation: "function",
+            source: "fn f()",
+            reading: Reading { rows: std::borrow::Cow::Borrowed(&[[1]]), causes: std::borrow::Cow::Borrowed(&[]) },
+        },
+    }])
+}
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "The runner cannot use an absent registry."
+then.findings = [{ rule = "#count", path = "." }]
+
+[[scenarios]]
+id = "missing-registry"
+scenario = "A helper alone cannot supply the registry to the checker."
+given.files.'tests/support/relations.rs' = '''
+use super::contract::Expected;
+pub(crate) enum Relation { Function }
+
+pub(crate) struct RelationFixture {
+    pub(crate) relation: Relation,
+    pub(crate) expected: Expected,
+}
+fn helper() {}
+'''
+then.findings = [{ rule = "#template", path = "tests/support/relations.rs" }]

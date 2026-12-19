@@ -1,0 +1,30 @@
+corpus_revision = "25088076dc871088f95fc80ad1bb20ad38032b6e"
+engine_revision = "25088076dc871088f95fc80ad1bb20ad38032b6e"
+producer = "Hand-authored SDK report control following the session history contract."
+workload = "Write a two-round session report to a byte buffer."
+schema = "TSV calls, requests, files, productive, reused bindings. Calls and requests accumulate and remaining counters use the latest round."
+
+[[files]]
+path = "rounds.tsv"
+roles = ["input"]
+sha256 = "d6d7d5472f426a21534a5205bebb5c4b19164c3ac62416a3c4420f765e9a5d61"
+
+[[files]]
+path = "report.expected"
+roles = ["expected"]
+sha256 = "27709ba69cd857f9334ef65b8082b23d498dc4243a0877b130c2dab62cd6848b"
+
+[components]
+"sdk.report.write" = "src/resources/query/report/entry.rs"
+
+[operations]
+"sdk.report.write" = 1
+
+[[points]]
+operation = "sdk.report.write"
+point = "sdk.report.write"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"sdk.report.write" = ["session-report-bytes"]

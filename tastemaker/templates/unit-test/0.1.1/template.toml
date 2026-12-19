@@ -1,0 +1,248 @@
+description = "Prove a flat shared helper directly or exercise a layered unit with its case table and runners."
+why = "Layered units prove expected results and failures through the case table. A flat domain has its own assertions, so its optional helper proof compares a local answer against an independent expectation without introducing the layered runner."
+content = '''
+{% if kind == "flat_domain_unit" and part == "cases" -%}
+//! Verify the shared domain helper against an independently known result.
+
+#[test]
+fn succeeds() {
+{% if scaffold | default(false) %}    compile_error!("TM: compare a crate::cases helper call against the expected literal with assert_eq!");
+{% endif -%}
+}
+{% else -%}
+{% if kind == "use-case" and part != "cases" -%}
+//! What the `{{ part }}` use case promises, against the fakes of the ports it calls, from its fixtures.
+{%- elif kind == "concept" or part == "cases" -%}
+//! The `{{ part }}` service's cases, on values alone.
+{%- else -%}
+//! The `{{ part }}` item's cases, and the collection's shared cases when it has any.
+{%- endif %}
+
+use crate::cases::{Case, Word, run};
+
+type Input = ();
+type Value = ();
+type Failure = ();
+
+/// The rows of this part's cases: a name, one case word, an input from the fixtures or a constructor, and the expected value or error variant.
+const CASES: &[Case<Input, Value, Failure>] = &[];
+
+/// Calls the part on one input; the author states it.
+fn subject(_input: Input) -> Result<Value, Failure> {
+    Err(())
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+{% endif %}
+'''
+
+[params]
+kind = { type = "string", description = "The part's role or the selected case layout for a shared helper." }
+part = { type = "identifier", from = "directory-name", description = "The part's directory name: the stem of every name in it." }
+
+[[scenarios]]
+id = 'example-use-case'
+scenario = 'The rendered template passes for a use case.'
+given.file = 'use_case_test.rs'
+given.params = { kind = 'use-case', part = 'greet' }
+given.files.'use_case_test.rs' = '''
+//! What the `greet` use case promises, against the fakes of the ports it calls, from its fixtures.
+
+use crate::cases::{Case, Word, run};
+
+type Input = ();
+type Value = ();
+type Failure = ();
+
+/// The rows of this part's cases: a name, one case word, an input from the fixtures or a constructor, and the expected value or error variant.
+const CASES: &[Case<Input, Value, Failure>] = &[];
+
+/// Calls the part on one input; the author states it.
+fn subject(_input: Input) -> Result<Value, Failure> {
+    Err(())
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+
+[[scenarios]]
+id = 'example-concept'
+scenario = 'The rendered template passes for a concept.'
+given.file = 'service_test.rs'
+given.params = { kind = 'concept', part = 'short' }
+given.files.'service_test.rs' = '''
+//! The `short` service's cases, on values alone.
+
+use crate::cases::{Case, Word, run};
+
+type Input = ();
+type Value = ();
+type Failure = ();
+
+/// The rows of this part's cases: a name, one case word, an input from the fixtures or a constructor, and the expected value or error variant.
+const CASES: &[Case<Input, Value, Failure>] = &[];
+
+/// Calls the part on one input; the author states it.
+fn subject(_input: Input) -> Result<Value, Failure> {
+    Err(())
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+
+[[scenarios]]
+id = 'example-item'
+scenario = 'The rendered template passes for an item.'
+given.file = 'item_test.rs'
+given.params = { kind = 'item', part = 'circle' }
+given.files.'item_test.rs' = '''
+//! The `circle` item's cases, and the collection's shared cases when it has any.
+
+use crate::cases::{Case, Word, run};
+
+type Input = ();
+type Value = ();
+type Failure = ();
+
+/// The rows of this part's cases: a name, one case word, an input from the fixtures or a constructor, and the expected value or error variant.
+const CASES: &[Case<Input, Value, Failure>] = &[];
+
+/// Calls the part on one input; the author states it.
+fn subject(_input: Input) -> Result<Value, Failure> {
+    Err(())
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template: typed rows and a helper.'
+given.file = 'use_case_test.rs'
+given.params = { kind = 'use-case', part = 'greet' }
+given.files.'use_case_test.rs' = '''
+//! What the `greet` use case promises, against the fakes of the ports it calls, from its fixtures.
+
+use crate::cases::{Case, Word, run};
+
+type Input = u8;
+type Value = u16;
+type Failure = String;
+
+/// The rows of this part's cases: a name, one case word, an input from the fixtures or a constructor, and the expected value or error variant.
+const CASES: &[Case<Input, Value, Failure>] = &[];
+
+/// Calls the part on one input; the author states it.
+fn subject(input: Input) -> Result<Value, Failure> {
+    Ok(u16::from(input))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+given.file = 'use_case_test.rs'
+given.params = { kind = 'use-case', part = 'greet' }
+then.findings = [
+  { rule = 'unit-test#count', path = 'tastemaker.toml' },
+]
+
+[[scenarios]]
+id = 'no-rows'
+scenario = 'The table of rows is missing.'
+given.file = 'use_case_test.rs'
+given.params = { kind = 'use-case', part = 'greet' }
+given.files.'use_case_test.rs' = '''
+//! What the `greet` use case promises, against the fakes of the ports it calls, from its fixtures.
+
+use crate::cases::{Case, Word, run};
+
+type Input = ();
+type Value = ();
+type Failure = ();
+
+/// The rows of this part's cases: a name, one case word, an input from the fixtures or a constructor, and the expected value or error variant.
+
+/// Calls the part on one input; the author states it.
+fn subject(input: Input) -> Result<Value, Failure> {
+    todo!("call the part on one input")
+}
+'''
+then.findings = [
+  { rule = 'unit-test#template', path = 'use_case_test.rs' },
+  { rule = 'unit-test#template', path = 'use_case_test.rs' },
+]
+
+[[scenarios]]
+id = 'no-aliases'
+scenario = 'The types of the table are not stated as the three aliases.'
+given.file = 'use_case_test.rs'
+given.params = { kind = 'use-case', part = 'greet' }
+given.files.'use_case_test.rs' = '''
+//! What the `greet` use case promises, against the fakes of the ports it calls, from its fixtures.
+
+use crate::cases::{Case, Word, run};
+
+/// The rows of this part's cases: a name, one case word, an input from the fixtures or a constructor, and the expected value or error variant.
+const CASES: &[Case<(), (), ()>] = &[];
+
+/// Calls the part on one input; the author states it.
+fn subject(input: ()) -> Result<(), ()> {
+    todo!("call the part on one input")
+}
+'''
+then.findings = [
+  { rule = 'unit-test#template', path = 'use_case_test.rs' },
+  { rule = 'unit-test#template', path = 'use_case_test.rs' },
+  { rule = 'unit-test#template', path = 'use_case_test.rs' },
+  { rule = 'unit-test#template', path = 'use_case_test.rs' },
+  { rule = 'unit-test#template', path = 'use_case_test.rs' },
+]
+
+[[scenarios]]
+id = "flat-case-proof"
+scenario = "A flat unit helper uses a direct assertion without a layered case table."
+given.file = "src/cases_test.rs"
+given.params = { kind = "flat_domain_unit", part = "cases" }
+given.files.'src/cases_test.rs' = '#[test] fn succeeds() { assert_eq!(crate::cases::width(), 3); }'
+
+[[scenarios]]
+id = "flat-case-proof-missing-runner"
+scenario = "A fixture declaration alone cannot serve as a proof."
+given.file = "src/cases_test.rs"
+given.params = { kind = "flat_domain_unit", part = "cases" }
+given.files.'src/cases_test.rs' = 'fn succeeds() {}'
+then.findings = [{ rule = "unit-test#template", path = "src/cases_test.rs" }]
+
+[[scenarios]]
+id = "layered-case-proof-keeps-its-table"
+scenario = "A direct assertion cannot replace the layered runner's case table."
+given.file = "src/cases_test.rs"
+given.params = { kind = "layered", part = "cases" }
+given.files.'src/cases_test.rs' = '#[test] fn succeeds() { assert_eq!(crate::cases::width(), 3); }'
+then.findings = [
+  { rule = "unit-test#template", path = "src/cases_test.rs" },
+  { rule = "unit-test#template", path = "src/cases_test.rs" },
+  { rule = "unit-test#template", path = "src/cases_test.rs" },
+  { rule = "unit-test#template", path = "src/cases_test.rs" },
+  { rule = "unit-test#template", path = "src/cases_test.rs" },
+]

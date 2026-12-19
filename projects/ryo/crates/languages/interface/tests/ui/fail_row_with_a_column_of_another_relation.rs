@@ -1,6 +1,7 @@
 //! row_with_a_column_of_another_relation: the compiler rejects this.
 
-use ryo_language::{FileId, WorkspaceMember};
+use ryo_relations::catalog::schema::WorkspaceMember;
+use ryo_relations::cells::types::FileId;
 
 struct MemberEntry {
     workspace: FileId,

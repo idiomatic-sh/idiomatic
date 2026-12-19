@@ -1,22 +1,18 @@
 //! Unit cases for `BindingsService`.
-
-use super::interface::Bindings as _;
-use super::service::BindingsService;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{TokenSpellings, TypeScriptFile};
-use crate::domain::model::types::{BoundName, ReadIndexes, WordBuffer};
-use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::{Kind, PatternNode};
-use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
-use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, FileTree, FrozenDictionary, Offset, Position,
-    TreeWrite as _, finished, layer, writer,
-};
-use strum::EnumCount as _;
+use super::interface::BindingsServicePort;
+use super::types::Definition;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::model::types::{BoundName, WordBuffer};
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort as _;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts as fixture;
+use ryo_language::DeclarationKind;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreesServicePort as FileTrees;
 
 type Input = usize;
 type Value = &'static str;
@@ -37,28 +33,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(count: usize) -> &'static str {
-    let mut tree = FileTree::default();
-    let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
-    let mut builder = writer(&mut tree, kind_count);
-    builder.enter_node(
-        kind_bits(Kind::Node(Node::Program)),
-        FieldCode::from(0_u16),
-        Offset::from(0_u32),
-    );
-    builder.leave_node(Offset::from(0_u32));
-    let table = finished(&mut builder);
-    let mut model = ReadIndexes::default();
-    let decoded = TokenSpellings::default();
-    let file = TypeScriptFile {
-        table,
-        source: ByteSlice::from(&[][..]),
-        file: FileId::from(0_u32),
-        model: &mut model,
-        flow: None,
-        patterns: &[],
-        decoded: &decoded,
-    };
+fn subject(service: &impl BindingsServicePort, count: usize) -> &'static str {
     let candidates: Vec<BoundName> = (0..count)
         .map(|idx| BoundName {
             start: Offset::from(u32::try_from(idx).unwrap_or(0_u32)),
@@ -66,11 +41,19 @@ fn subject(count: usize) -> &'static str {
             redeclares: None,
         })
         .collect();
-    let mut dict = layer(&FrozenDictionary::default());
+    let mut dict = Dictionaries::layer(
+        &ryo_provider_fixtures::dictionaries(QuietKit),
+        &FrozenDictionary::default(),
+    );
     let mut buf = WordBuffer::default();
-    let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
-    let sym = BindingsService.certainty(&file, &mut sink, &candidates);
-    let word = SyntaxReadingService.text_of(&sink, sym).map(<&str>::from);
+    let (_, syntax) = crate::fixtures::contracts::tree_readers(
+        QuietKit,
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
+    );
+    let mut sink = syntax.word_sink(&mut dict, &mut buf);
+    let sym = service.certainty(&mut sink, &candidates);
+    let word = syntax.text_of(&sink, sym).map(<&str>::from);
     if word == Some("unique") {
         "unique"
     } else {
@@ -80,5 +63,68 @@ fn subject(count: usize) -> &'static str {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let (views, syntax, names) = fixture::names();
+    let scopes =
+        crate::domain::scopes::factory::new(QuietKit, views.clone(), syntax.clone(), names.clone());
+    check(&super::factory::new(
+        QuietKit,
+        syntax.clone(),
+        names.clone(),
+        scopes.clone(),
+    ));
+    let service = super::factory::new(QuietKit, syntax, names, scopes);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
+}
+
+/// Index both declarations and resolve the type reference without rebuilding.
+fn check(service: &impl BindingsServicePort) {
+    let (mut sample, semantics) = fixture::linked_type();
+    let mut input = sample.file();
+    input.semantics = Some(&semantics);
+    let mut words = fixture::dictionary(QuietKit, &["type", "unique-declaration", "unique"]);
+    let mut buf = WordBuffer::default();
+    let mut sink = fixture::sink(&mut words, &mut buf);
+    let class = BoundName {
+        start: 6_u32.into(),
+        at: 1_u32.into(),
+        redeclares: None,
+    };
+    let alias = BoundName {
+        start: 16_u32.into(),
+        at: 3_u32.into(),
+        redeclares: None,
+    };
+    assert_eq!(
+        service
+            .definitions(&input, 1_u32.into())
+            .collect::<Vec<_>>(),
+        [Definition {
+            id: 1_u32.into(),
+            binding: 2_u32.into(),
+            owner: 0_u32.into(),
+            kind: DeclarationKind::Class
+        }]
+    );
+    {
+        let mut index = input.model.bindings.borrow_mut();
+        service.indexed(&input, &mut index);
+        assert_eq!(index.names, [class, alias]);
+    }
+    let mut index = input.model.bindings.borrow_mut();
+    service.indexed(&input, &mut index);
+    assert_eq!(service.candidates(&input, &index, 6_u32.into()), &[class]);
+    assert_eq!(
+        service.declaration(&input, &index, 6_u32.into()),
+        Some(1_u32.into())
+    );
+    assert_eq!(
+        service.context(&input, &mut sink, 6_u32.into()),
+        Some(0_u32.into())
+    );
+    assert_eq!(
+        service.state(&input, &mut sink, &index, 6_u32.into()),
+        1_u32.into()
+    );
+    assert_eq!(service.phase(&input, 6_u32.into()), 0_u32.into());
+    assert_eq!(service.certainty(&mut sink, &[class]), 2_u32.into());
 }

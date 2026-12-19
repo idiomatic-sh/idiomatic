@@ -1,18 +1,18 @@
-//! In-memory fake implementation of `CorpusPort` for unit tests.
+//! In-memory fake implementation of `CorpusOutboundPort` for unit tests.
 
-use super::super::constants::{CANNOT_READ_FILE, FILE_NOT_IN_CORPUS};
+use super::super::constants::{FILE_NOT_IN_CORPUS, MAX_READ_FILE_BYTES};
 use super::super::errors::CorpusError;
-use super::super::interface::CorpusPort;
+use super::super::interface::CorpusOutboundPort;
 use super::super::types::{
-    CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, FileExecutable,
-    FileOrigin, FileSize, FileStat, FileVersion, OriginatingRoot, OwnedCorpusEntry, OwnedFileBytes,
-    ReadFailure, RootState, Stamp, StampedEntry,
+    ConsultedAncestor, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
+    FileExecutable, FileOrigin, FileSize, FileStat, FileVersion, OwnedCorpusEntry, OwnedFileBytes,
+    ReadFailure, RequestRoot, RootState, Stamp, StampedEntry,
 };
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use ryo_language::{FilePath, ObservedEntryState};
+use ryo_language::author::types::{FilePath, ObservedEntryState};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Local zero-cost `Instruments` implementation for unit tests.
 #[derive(Clone, Copy, Debug, Default)]
@@ -28,15 +28,15 @@ impl Instruments for NoopInstruments {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-/// Genuine in-memory fake of [`CorpusPort`] backed by deterministic maps and observation tracking.
-#[derive(Debug)]
+/// Genuine in-memory fake of [`CorpusOutboundPort`] backed by deterministic maps and observation tracking.
+#[derive(Clone, Debug)]
 pub(crate) struct CorpusFake {
     /// Files keyed by repository-relative path in sorted order.
     files: BTreeMap<FilePath, CorpusFile>,
     /// Root state reported by `root()`.
     root_state: RootState,
     /// Recorded `observe_entry` observations in sorted native-path order.
-    observations: Mutex<BTreeMap<PathBuf, ObservedEntryState>>,
+    observations: Arc<Mutex<BTreeMap<PathBuf, ObservedEntryState>>>,
 }
 
 impl CorpusFake {
@@ -65,7 +65,7 @@ impl CorpusFake {
         Self {
             files: map,
             root_state: RootState::Usable,
-            observations: Mutex::new(BTreeMap::new()),
+            observations: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
 
@@ -86,7 +86,7 @@ impl CorpusFake {
     }
 }
 
-impl CorpusPort for CorpusFake {
+impl CorpusOutboundPort for CorpusFake {
     fn inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError> {
         let overlay: Vec<CorpusInput> = self
             .files
@@ -105,15 +105,28 @@ impl CorpusPort for CorpusFake {
     }
 
     fn read(&self, entry: CorpusEntry<'_>) -> Result<FileVersion, CorpusError> {
-        let path = match entry {
-            CorpusEntry::Listed(path) => path,
-            CorpusEntry::Stamped(stamped) => &stamped.path,
+        let (path, expected_stamp) = match entry {
+            CorpusEntry::Listed(path) => (path, None),
+            CorpusEntry::Stamped(stamped) => (&stamped.path, Some(&stamped.stamp)),
         };
         match self.files.get(path) {
-            Some(file) => Ok(FileVersion {
-                bytes: file.bytes.clone(),
-                stamp: Self::stamp_for(file),
-            }),
+            Some(file) => {
+                let observed_len = u64::try_from(file.bytes.as_ref().len()).unwrap_or(u64::MAX);
+                if observed_len > MAX_READ_FILE_BYTES {
+                    return Err(CorpusError::TooLarge {
+                        path: path.clone(),
+                        size: FileSize::from(observed_len),
+                    });
+                }
+                let stamp = Self::stamp_for(file);
+                if expected_stamp.is_some_and(|expected| *expected != stamp) {
+                    return Err(CorpusError::Unstable { path: path.clone() });
+                }
+                Ok(FileVersion {
+                    bytes: file.bytes.clone(),
+                    stamp,
+                })
+            }
             None => Err(CorpusError::Missing {
                 path: path.clone(),
                 reason: ReadFailure::from(FILE_NOT_IN_CORPUS.to_owned()),
@@ -125,14 +138,6 @@ impl CorpusPort for CorpusFake {
         self.root_state.clone()
     }
 
-    fn missing_contribution(&self, _root: &OriginatingRoot, path: &FilePath) -> ReadFailure {
-        if self.files.contains_key(path) {
-            ReadFailure::from(CANNOT_READ_FILE.to_owned())
-        } else {
-            ReadFailure::from(FILE_NOT_IN_CORPUS.to_owned())
-        }
-    }
-
     fn stat(&self, path: &FilePath) -> Result<FileStat, CorpusError> {
         match self.files.get(path) {
             Some(file) => Ok(FileStat::Found(StampedEntry {
@@ -140,13 +145,6 @@ impl CorpusPort for CorpusFake {
                 stamp: Self::stamp_for(file),
             })),
             None => Ok(FileStat::Missing),
-        }
-    }
-
-    fn executable(&self, path: &FilePath) -> Result<FileExecutable, ReadFailure> {
-        match self.files.get(path) {
-            Some(file) => Ok(file.executable),
-            None => Err(ReadFailure::from(FILE_NOT_IN_CORPUS.to_owned())),
         }
     }
 
@@ -180,14 +178,17 @@ impl CorpusPort for CorpusFake {
         state
     }
 
-    fn observed(&self, mut visit: impl FnMut(&Path, ObservedEntryState)) {
-        let guard = self
-            .observations
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        for (path, &state) in guard.iter() {
-            visit(path.as_path(), state);
+    fn consulted_ancestor(&self, _path: &FilePath) -> ConsultedAncestor {
+        ConsultedAncestor::Unverifiable
+    }
+
+    fn for_root(&self, root: RequestRoot) -> Self {
+        let mut cloned = self.clone();
+        if root.0.as_ref().is_empty() {
+            cloned.root_state =
+                RootState::Unavailable(ReadFailure::from("empty corpus root".to_owned()));
         }
+        cloned
     }
 }
 

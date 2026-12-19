@@ -1,8 +1,15 @@
 //! The closed operator vocabulary shared by names, calls, dispatch and instrumentation.
+use super::types::{OperatorName, RowStorage, RowsArguments, SharedRows};
+use std::sync::Arc;
+
+impl From<RowsArguments> for SharedRows {
+    fn from(value: RowsArguments) -> Self {
+        Self(RowStorage(Arc::new(value)))
+    }
+}
 
 /// Static ordered slice of query-language operator identities.
-pub(crate) type OperatorList =
-    &'static [crate::operator_catalog::concepts::name::types::OperatorName];
+pub(crate) type OperatorList = &'static [OperatorName];
 
 /// Apply one consumer to the complete typed collection in its declared order.
 macro_rules! collection {
@@ -45,6 +52,7 @@ macro_rules! collection {
         }
     };
 }
+
 pub(crate) use collection;
 
 /// Declare the argument variants from the item collection.

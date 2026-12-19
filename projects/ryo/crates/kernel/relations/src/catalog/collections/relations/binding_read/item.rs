@@ -1,14 +1,23 @@
 //! Static reference classification; definite absence, possible absence and unsupported knowledge are distinct.
-use crate::cells::types::{FileId, Integer, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-/// Static reference classification; definite absence, possible absence and unsupported knowledge are distinct.
-#[derive(Clone, Copy, Debug)]
-pub struct BindingRead;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::BindingRead;
+
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = BindingRead;
+}
+
 /// Declare the reusable static binding fact.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! binding_read {
+    (@marker) => {
+        /// Static reference classification; definite absence, possible absence and unsupported knowledge are distinct.
+        #[derive(Clone, Copy, Debug)]
+        pub struct BindingRead;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -50,4 +59,3 @@ macro_rules! binding_read {
         }
     };
 }
-binding_read!(row_types);

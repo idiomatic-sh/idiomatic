@@ -1,12 +1,10 @@
 //! A typed row sink and its location-aware partial records.
 
-pub mod constants;
+mod constants;
+pub mod factory;
 pub mod interface;
-pub mod service;
+mod service;
 pub mod types;
-
-#[cfg(test)]
-mod interface_test;
 
 #[cfg(test)]
 mod types_test;

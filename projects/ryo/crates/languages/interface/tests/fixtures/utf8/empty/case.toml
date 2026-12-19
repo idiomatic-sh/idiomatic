@@ -1,0 +1,34 @@
+format = 1
+corpus = "Parser source prefix, empty"
+corpus_revision = "ad40b3248bb35b31a31b9b3e6a3eba75308b5fbe"
+engine_revision = "ad40b3248bb35b31a31b9b3e6a3eba75308b5fbe"
+workload = "Read the contiguous UTF-8 prefix of one parser input."
+producer = "Handwritten source bytes and the separately specified text preceding the first malformed sequence."
+
+[components]
+"language.source.empty" = "src/author/concepts/source_trees/service.rs"
+
+[entry_clocks]
+"language.source.empty" = "language.source.prefix"
+
+[operations]
+"language.source.empty" = 1
+
+[expected_outputs]
+"language.source.empty" = ["prefix-bytes"]
+
+[[points]]
+operation = "language.source.empty"
+point = "language.source.prefix"
+calls = 1
+counts = { bytes = 0 }
+
+[[files]]
+path = "source.bin"
+roles = ["input"]
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+[[files]]
+path = "prefix.txt"
+roles = ["expected"]
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"

@@ -1,16 +1,23 @@
 //! Typed source-carrier expression parse outcomes.
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::LiteralExpressionParse;
 
-/// The optional literal-expression-parse relation.
-#[derive(Clone, Copy, Debug)]
-pub struct LiteralExpressionParse;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = LiteralExpressionParse;
+}
 
 /// Declare the source carrier, dialect and syntactic outcome columns.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! literal_expression_parse {
+    (@marker) => {
+        /// The optional literal-expression-parse relation.
+        #[derive(Clone, Copy, Debug)]
+        pub struct LiteralExpressionParse;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -42,4 +49,3 @@ macro_rules! literal_expression_parse {
         }
     };
 }
-literal_expression_parse!(row_types);

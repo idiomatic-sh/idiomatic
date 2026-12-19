@@ -1,7 +1,7 @@
 //! What every `conditions` adapter must pass.
-
-use super::super::interface::ConditionsPort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::super::interface::ConditionsOutboundPort;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::rust_targets::types::Platform;
 
 /// The platform as a manifest writes it.
@@ -50,9 +50,36 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl ConditionsPort) {
-    run(CASES, Word::Succeeds, |platform| {
+pub(crate) fn check(adapter: &impl ConditionsOutboundPort) {
+    cases::run(CASES, Word::Succeeds, |platform| {
         // The answer is leaked: a row compares it with text that lives for the whole run.
         Ok(Box::leak(adapter.show(&Platform(platform.into())).0))
     });
+    let invalid = "cfg(unix)  cfg(windows)";
+    assert_eq!(adapter.show(&Platform(invalid.into())).0.as_ref(), invalid);
+    let raw = r#"cfg( feature = "a\\b" )"#;
+    assert_eq!(
+        adapter.show(&Platform(raw.into())).0.as_ref(),
+        r#"cfg(feature = "a\\b")"#
+    );
+    let invalid_quote = r#"cfg( feature = "a\"b" )"#;
+    assert_eq!(
+        adapter.show(&Platform(invalid_quote.into())).0.as_ref(),
+        invalid_quote
+    );
+    let mixed = r#"cfg( feature = "a\"b\"c" )"#;
+    assert_eq!(adapter.show(&Platform(mixed.into())).0.as_ref(), mixed);
+    let embedded = r#"cfg( feature = "a)" )"#;
+    assert_eq!(
+        adapter.show(&Platform(embedded.into())).0.as_ref(),
+        r#"cfg(feature = "a)")"#
+    );
+    assert_eq!(
+        adapter
+            .show(&Platform(format!("  {invalid}  ").into()))
+            .0
+            .as_ref(),
+        invalid
+    );
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

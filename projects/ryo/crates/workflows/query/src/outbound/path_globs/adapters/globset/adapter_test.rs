@@ -1,16 +1,12 @@
-//! Contract and scan-equality tests for [`PathGlobsGlobsetAdapter`].
-
-use super::adapter::PathGlobsGlobsetAdapter;
-use crate::outbound::path_globs::factory::globset as globset_factory;
-use crate::outbound::path_globs::fixtures::contract::check;
+//! Contract and scan-equality tests for `PathGlobsGlobsetAdapter`.
 use crate::outbound::path_globs::fixtures::fake::NoopInstruments;
-use crate::outbound::path_globs::interface::PathGlobsPort as _;
+use crate::outbound::path_globs::interface::PathGlobsOutboundPort as _;
 use crate::outbound::path_globs::types::{
     Glob, GlobPathOrdinal, GlobSchema, SelectedFiles, SelectionSet, SortedPaths,
 };
 use globset::{GlobBuilder, GlobSetBuilder};
 use instrumentation::recording::Recorder;
-use ryo_language::FilePath;
+use ryo_language::author::types::FilePath;
 
 /// Parses a valid test glob through `Glob::try_from`.
 fn glob(pattern: &str) -> Glob {
@@ -55,17 +51,14 @@ fn reference_scan(
 
 #[test]
 fn passes_contract() {
-    let adapter = PathGlobsGlobsetAdapter::new(NoopInstruments);
-    check(&adapter);
-
-    let via_factory = globset_factory(NoopInstruments);
-    check(&via_factory);
+    let adapter = super::factory::new(NoopInstruments);
+    crate::outbound::path_globs::fixtures::contract::check(&adapter);
 }
 
 #[test]
 fn literal_and_prefix_fast_paths_match_linear_scan() {
     let recorder = Recorder::default();
-    let adapter = PathGlobsGlobsetAdapter::new(recorder.clone());
+    let adapter = super::factory::new(recorder.clone());
 
     let mut paths: Vec<FilePath> = (0_usize..200_usize)
         .map(|index| FilePath::from(format!("pkg/mod_{index:03}/file.rs")))

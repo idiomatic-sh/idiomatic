@@ -1,7 +1,7 @@
-//! In-memory fake implementation of `MemoryPort` for unit tests.
+//! In-memory fake implementation of `MemoryOutboundPort` for unit tests.
 
 use super::super::errors::MemoryError;
-use super::super::interface::MemoryPort;
+use super::super::interface::MemoryOutboundPort;
 use super::super::types::MemoryBytes;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 
@@ -19,7 +19,7 @@ impl Instruments for NoopInstruments {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-/// Genuine in-memory fake of [`MemoryPort`] returning deterministic budget and resident figures.
+/// Genuine in-memory fake of [`MemoryOutboundPort`] returning deterministic budget and resident figures.
 #[derive(Clone, Debug)]
 pub(crate) struct MemoryFake {
     /// Answer returned by `budget()`.
@@ -49,7 +49,7 @@ impl MemoryFake {
     }
 }
 
-impl MemoryPort for MemoryFake {
+impl MemoryOutboundPort for MemoryFake {
     fn budget(&self) -> Result<MemoryBytes, MemoryError> {
         self.budget_answer.clone()
     }

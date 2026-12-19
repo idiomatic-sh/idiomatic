@@ -1,16 +1,23 @@
 //! One path an attribute writes, as one name.
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::AttributePath;
 
-/// `attribute-path`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct AttributePath;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = AttributePath;
+}
 
 /// The declaration of `attribute-path`.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! attribute_path {
+    (@marker) => {
+        /// `attribute-path`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct AttributePath;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -42,4 +49,3 @@ macro_rules! attribute_path {
         }
     };
 }
-attribute_path!(row_types);

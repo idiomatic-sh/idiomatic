@@ -1,9 +1,11 @@
 //! The `language` service's cases.
-
-use super::service::{dialect, reads};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::syntax::types::Dialect;
-use ryo_language::{Recognition, SourcePath};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::Recognition;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 
 /// A path.
 type Input = &'static str;
@@ -102,15 +104,29 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Classifies `path` as declined, strict JSON, or JSONC.
 fn subject(path: Input) -> Value {
+    let language = super::factory::new(QuietKit);
     let source_path = SourcePath::from(path);
-    match (reads(source_path), dialect(source_path)) {
+    match (language.recognizes(source_path), Dialect::from(source_path)) {
         (Recognition::Declines, Dialect::Strict | Dialect::Jsonc) => "declined",
         (Recognition::Reads, Dialect::Strict) => "strict",
         (Recognition::Reads, Dialect::Jsonc) => "jsonc",
     }
 }
 
+/// Exercise both outcomes through the shared recognition contract.
+fn check(service: &impl LanguageServicePort) {
+    assert_eq!(
+        service.recognizes(SourcePath::from("package.json")),
+        Recognition::Reads
+    );
+    assert_eq!(
+        service.recognizes(SourcePath::from("main.rs")),
+        Recognition::Declines
+    );
+}
+
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

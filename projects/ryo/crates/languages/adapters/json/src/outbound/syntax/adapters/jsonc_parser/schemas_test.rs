@@ -1,14 +1,13 @@
 //! The schemas' cases: each of the library's kinds is the kind of the same meaning, and every kind
 //! the library names is mapped to a kind of the language or named as dropped with its reason.
-
 use super::super::types::Piece;
-use super::piece_kind;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{kind_bits, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use ryo_language::KindBits;
 
 /// What the library gave: one kind of it, or all of them.
 #[derive(Clone, Copy, Debug)]
@@ -142,20 +141,20 @@ fn accounted(piece: Piece) -> bool {
     if let Some(reason) = dropped(piece) {
         !reason.is_empty()
     } else {
-        let kind = piece_kind(piece);
-        kind_of(kind_bits(kind)) == kind
+        let kind = super::piece_kind(piece);
+        Kind::from(KindBits::from(kind)) == kind
     }
 }
 
 /// Evaluates one schema mapping case.
 fn subject(given: Input) -> Value {
     match given {
-        Given::One(piece) => Seen::Kind(piece_kind(piece)),
+        Given::One(piece) => Seen::Kind(super::piece_kind(piece)),
         Given::Every => Seen::Accounted(library_kinds().into_iter().all(accounted)),
     }
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

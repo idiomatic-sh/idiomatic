@@ -1,0 +1,16 @@
+{"file":"src/vs/platform/files/test/node/fixtures/resolver/examples/conway.js","message":"Identifier `number` has already been declared","spans":[[169,6],[187,6]]}
+{"file":"src/vs/platform/files/test/node/fixtures/resolver/examples/conway.js","message":"Identifier `property` has already been declared","spans":[[159,8],[177,8]]}
+{"file":"src/vs/platform/files/test/node/fixtures/resolver/examples/conway.js","message":"Identifier `property` has already been declared","spans":[[159,8],[195,8]]}
+{"file":"src/vs/platform/files/test/node/fixtures/resolver/examples/employee.js","message":"Empty parenthesized expression","spans":[[429,2]]}
+{"file":"src/vs/platform/files/test/node/fixtures/resolver/other/deep/conway.js","message":"Identifier `number` has already been declared","spans":[[169,6],[187,6]]}
+{"file":"src/vs/platform/files/test/node/fixtures/resolver/other/deep/conway.js","message":"Identifier `property` has already been declared","spans":[[159,8],[177,8]]}
+{"file":"src/vs/platform/files/test/node/fixtures/resolver/other/deep/conway.js","message":"Identifier `property` has already been declared","spans":[[159,8],[195,8]]}
+{"file":"src/vs/platform/files/test/node/fixtures/resolver/other/deep/employee.js","message":"Empty parenthesized expression","spans":[[429,2]]}
+{"file":"src/vs/platform/files/test/node/fixtures/service/deep/conway.js","message":"Identifier `number` has already been declared","spans":[[169,6],[187,6]]}
+{"file":"src/vs/platform/files/test/node/fixtures/service/deep/conway.js","message":"Identifier `property` has already been declared","spans":[[159,8],[177,8]]}
+{"file":"src/vs/platform/files/test/node/fixtures/service/deep/conway.js","message":"Identifier `property` has already been declared","spans":[[159,8],[195,8]]}
+{"file":"src/vs/platform/files/test/node/fixtures/service/deep/employee.js","message":"Empty parenthesized expression","spans":[[429,2]]}
+{"file":"src/vs/workbench/services/search/test/node/fixtures/examples/NullPoinderException.js","message":"Identifier `number` has already been declared","spans":[[182,6],[200,6]]}
+{"file":"src/vs/workbench/services/search/test/node/fixtures/examples/NullPoinderException.js","message":"Identifier `property` has already been declared","spans":[[172,8],[190,8]]}
+{"file":"src/vs/workbench/services/search/test/node/fixtures/examples/NullPoinderException.js","message":"Identifier `property` has already been declared","spans":[[172,8],[208,8]]}
+{"file":"src/vs/workbench/services/search/test/node/fixtures/examples/employee.js","message":"Empty parenthesized expression","spans":[[429,2]]}

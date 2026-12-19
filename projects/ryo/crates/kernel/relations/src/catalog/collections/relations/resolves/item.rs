@@ -1,17 +1,23 @@
 //! The `resolves` relation: a name occurrence, with the declaration or import that binds it in the file.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::Resolves;
 
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `resolves`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct Resolves;
+impl RelationDeclaration for Declaration {
+    type Item = Resolves;
+}
 
 /// The declaration of `resolves`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! resolves {
+    (@marker) => {
+        /// `resolves`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Resolves;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -52,5 +58,3 @@ macro_rules! resolves {
         }
     };
 }
-
-resolves!(row_types);

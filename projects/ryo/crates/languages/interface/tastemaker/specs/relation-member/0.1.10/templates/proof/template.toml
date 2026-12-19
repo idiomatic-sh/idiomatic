@@ -1,0 +1,73 @@
+description = "Required relation proof."
+why = "Every provider item owns its proof beside the factory. The language spec checks the declared item and the behavior of its tests."
+content = '''
+{% if scaffold | default(false) -%}
+//! Check `{{ member }}` through the same reader used by the worker.
+
+use super::super::fixtures::contract::check;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::Reading;
+use crate::fixtures::reading::BoundReader;
+
+type Input = &'static str;
+type Value = Reading;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the_source_emits_the_expected_{{ member }}_rows"),
+        word: Word::Succeeds,
+        input: || compile_error!("TM: supply source that exercises {{ member }}"),
+        expect: Expect::Value(compile_error!("TM: give each expected row and cause independently")),
+    },
+    Case {
+        name: CaseName("the_boundary_source_reports_the_expected_{{ member }}_coverage"),
+        word: Word::Succeeds,
+        input: || compile_error!("TM: supply a boundary case for {{ member }}"),
+        expect: Expect::Value(compile_error!("TM: specify the boundary rows and any partial reading causes")),
+    },
+];
+
+#[test]
+fn succeeds() {
+    let point = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::relations::collections::relations::{{ member }}::item::",
+        stringify!({{ member | pascal }}Item),
+        ".fill"
+    ));
+    let item = super::factory::new(
+        point.worker(),
+        compile_error!("TM: supply the direct dependencies for {{ member }}"),
+    );
+    let reader = BoundReader::new(
+        item,
+        ryo_provider_fixtures::trees(point.storage()),
+        ryo_provider_fixtures::dictionaries(point.storage()),
+    );
+    check(&reader);
+    // tastemaker-delete: For KeyedFillItemServicePort, use check_keys and KeySlot::new(position.ordinal, position.count). Call reader.keyed(source, key) through point.verify_keyed_once.
+    // tastemaker-delete: Check every declared column against independent expected hits and misses.
+    run(CASES, Word::Succeeds, |source| {
+        Ok(point.verify_once(|| reader.reading(source)).expect("one worker fill"))
+    });
+}
+{% endif -%}
+'''
+
+[params]
+member = { type = "identifier", from = "directory-name", description = "The relation directory." }
+
+[given]
+params = { member = "names" }
+file = "item_test.rs"
+
+[[scenarios]]
+id = "present"
+scenario = "A filled role is present."
+given.files.'item_test.rs' = 'pub struct Example;'
+
+[[scenarios]]
+id = "absent"
+scenario = "An absent role fails placement."
+then.findings = [{ rule = "proof#count", path = "." }]

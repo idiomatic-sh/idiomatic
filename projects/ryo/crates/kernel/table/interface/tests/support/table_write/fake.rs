@@ -1,12 +1,15 @@
 //! Row, column and answer writers for the private table fixture.
-use super::super::stored_read::fake::{CountingAnswers, ordinal};
+use super::super::stored_read::fake::CountingAnswers;
 use super::super::table_read::fake::{Contents, LocalTable};
-use super::super::tables::recorder::{Crossings, add};
-use crate::subject::table::service as table;
-use crate::subject::{
-    AnswerLocation, AnswerWrite, CellWord, ColumnNumber, ColumnRead as _, RowNumber, Shape,
-    TableColumns, TableError, TableFill, TableWrite,
-};
+use super::super::tables::recorder;
+use super::super::tables::recorder::Crossings;
+use crate::subject::answer_write::interface::AnswerWriteServicePort;
+use crate::subject::table::errors::TableError;
+use crate::subject::table::schema::Shape;
+use crate::subject::table::types::{AnswerLocation, CellWord, RowCount};
+use crate::subject::table_fill::interface::TableFillServicePort;
+use crate::subject::table_write::interface::TableWriteServicePort;
+use ryo_table::fill_writer::interface::FillWriterServicePort;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -36,7 +39,7 @@ impl CountingWriter {
         pool: &mut Vec<Vec<CellWord>>,
         counters: &Arc<Crossings>,
     ) -> Self {
-        let mut cols = Vec::with_capacity(table::columns(shape).len());
+        let mut cols = Vec::with_capacity(shape.as_ref().len());
         for _ in 0..prefix {
             let mut cells = pool.pop().unwrap_or_default();
             cells.reserve(room);
@@ -52,7 +55,7 @@ impl CountingWriter {
     }
     /// Validate the language provider's output dimensions before binding its words.
     pub(crate) fn validate(mut self) -> Result<Rc<LocalTable>, TableError> {
-        let width = table::columns(&self.shape).len();
+        let width = self.shape.as_ref().len();
         if self.cols.is_empty() {
             self.cols.resize_with(width, Vec::new);
         }
@@ -73,26 +76,14 @@ impl CountingWriter {
             self.counters,
         ))
     }
-    /// Copy selected rows through a single cursor per selected column.
-    fn copy<R>(
-        &mut self,
-        from: &impl TableColumns,
-        rows: &R,
-        columns: impl Iterator<Item = ColumnNumber>,
-        count: usize,
-    ) where
-        R: Iterator<Item = RowNumber> + Clone,
-    {
-        add(&self.counters.set_calls, 1);
-        for (dst, column) in self.cols.iter_mut().zip(columns) {
-            let cursor = from.column(column);
-            dst.extend(rows.clone().map(|row| cursor.at(row)));
-            add(&self.counters.gathered_cells, count);
-        }
-        self.rows += count;
+}
+impl FillWriterServicePort for CountingWriter {
+    type Validated = Rc<LocalTable>;
+    fn filled(self) -> Result<Self::Validated, TableError> {
+        self.validate()
     }
 }
-impl TableFill for CountingWriter {
+impl TableFillServicePort for CountingWriter {
     fn column(&mut self, cells: Vec<CellWord>) {
         self.cols.push(cells);
     }
@@ -100,7 +91,7 @@ impl TableFill for CountingWriter {
         self.spare.pop().unwrap_or_default()
     }
 }
-impl TableWrite for CountingWriter {
+impl TableWriteServicePort for CountingWriter {
     type Table = Rc<LocalTable>;
     fn row(&mut self, cells: &[CellWord]) {
         assert_eq!(
@@ -117,27 +108,32 @@ impl TableWrite for CountingWriter {
         assert_eq!(self.rows, cells.len(), "adopted column dimensions");
         self.cols.push(cells);
     }
-    fn gather(&mut self, from: &impl TableColumns, rows: &[RowNumber], columns: &[ColumnNumber]) {
-        self.copy(
-            from,
-            &rows.iter().copied(),
-            columns.iter().copied(),
-            rows.len(),
-        );
+    fn gather(
+        &mut self,
+        columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        rows: RowCount,
+    ) {
+        let count = usize::from(rows);
+        recorder::add(&self.counters.set_calls, 1);
+        for (dst, words) in self.cols.iter_mut().zip(columns) {
+            let before = dst.len();
+            dst.extend(words);
+            assert_eq!(dst.len() - before, count);
+            recorder::add(&self.counters.gathered_cells, count);
+        }
+        self.rows += count;
     }
-    fn append(&mut self, from: &impl TableColumns) {
-        let count = usize::from(from.rows());
-        self.copy(
-            from,
-            &(0..count).map(|row| ordinal(row).into()),
-            (0..usize::from(from.width())).map(|column| ordinal(column).into()),
-            count,
-        );
+    fn append(
+        &mut self,
+        columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        rows: RowCount,
+    ) {
+        self.gather(columns, rows);
     }
     fn finish(self) -> Self::Table {
         assert_eq!(
             self.cols.len(),
-            table::columns(&self.shape).len(),
+            self.shape.as_ref().len(),
             "all columns installed"
         );
         LocalTable::new(
@@ -160,7 +156,7 @@ impl CountingAnswerWriter {
         })
     }
 }
-impl AnswerWrite for CountingAnswerWriter {
+impl AnswerWriteServicePort for CountingAnswerWriter {
     type Table = CountingAnswers;
     fn answer(&mut self, words: Box<[CellWord]>, location: AnswerLocation) {
         self.0.data.push((words, location));

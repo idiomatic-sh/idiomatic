@@ -1,7 +1,10 @@
 //! The types of the `modules` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use ryo_language::{DependencyOrigin, FileId, Integer, MappingKind, Position};
-
+use ryo_language::DependencyOrigin;
+use ryo_language::FileId;
+use ryo_language::Integer;
+use ryo_language::MappingKind;
+use ryo_language::Position;
 /// The path of a manifest, relative to the root of the repository.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ManifestPath(pub Box<str>);
@@ -17,6 +20,10 @@ pub(crate) struct Relative<'a>(pub &'a str);
 /// A directory of the repository, worked out from the directory of a manifest and a relative one, or from a file's path.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Located(pub String);
+
+/// A repository-relative location, absent when the path escapes the root.
+#[derive(Debug)]
+pub(crate) struct ResolvedDirectory(pub Option<String>);
 
 /// A part of a path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,3 +233,7 @@ pub(crate) enum Verb {
     /// Any other directive.
     Other,
 }
+
+/// Diagnoses attached to manifests present in this request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ManifestDiagnoses(pub Vec<Diagnosed>);

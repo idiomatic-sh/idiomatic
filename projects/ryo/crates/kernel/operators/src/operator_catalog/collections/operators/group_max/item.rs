@@ -1,18 +1,45 @@
 //! Operations for group max calls.
-use super::super::group_min::item::GroupOrderArguments;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::kernels::concepts::group_max_kernel::interface::GroupMaxKernelServicePort;
+use crate::kernels::concepts::group_min_kernel::interface::GroupMinKernelServicePort as _;
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
+use crate::observation::interface::ObservationServicePort as _;
+use crate::operands::types::{FileDomain, SortDirection, StepInputs};
+use crate::operator_catalog::concepts::paired_columns::schema::InputShapes;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::GroupOrderArguments;
+use instrumentation::Instruments as _;
+use ryo_table::table::schema::Shape;
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &GroupOrderArguments) -> StepInputs {
+fn inputs(arguments: &GroupOrderArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::OperatorFault;
-use crate::operator_catalog::concepts::columns::service::first;
-use ryo_table::Shape;
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(_: &GroupOrderArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(first(shapes)?.clone())
+fn shape(_: &GroupOrderArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
+    Ok(<&Shape>::try_from(InputShapes(shapes))?.clone())
 }
 
-item!(GroupMax, GroupOrderArguments);
+item!(GroupMaxItem, GroupMax, GroupOrderArguments);
+
+impl<'scan, Session> GroupMaxKernelServicePort for Session
+where
+    Session: UnaryServicePort<'scan>,
+{
+    type Arguments = GroupOrderArguments;
+    /// Retain every row tied for the maximum signed order in its group.
+    fn group_max(
+        &mut self,
+        shape: &Shape,
+        arguments: &GroupOrderArguments,
+        file_domain: FileDomain,
+    ) -> Result<(), OperatorFault> {
+        let owner = self.worker();
+
+        owner
+            .operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                self.extreme(shape, arguments, SortDirection::Descending, file_domain)
+            })
+    }
+}

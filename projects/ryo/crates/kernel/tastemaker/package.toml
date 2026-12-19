@@ -1,0 +1,3 @@
+name = "idiomatic.ryo.kernel"
+description = "Ryo's kernel subsystem policies: crate layout, relation catalog, programs, and operator replays."
+dependencies = [{ package = "idiomatic.arch", path = "../../../../../tastemaker" }]

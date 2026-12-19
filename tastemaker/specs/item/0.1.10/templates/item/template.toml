@@ -1,0 +1,147 @@
+description = "One implementation of the collection’s own or imported Item contract."
+why = "The item implements the trait named by its collection. A collection may also configure a macro that defines its implementation."
+content = '''
+//! The `{{ part }}` item of the `{{ collection }}` collection: one implementation of the collection's shape.
+
+{% set ns = namespace(trait="absent") -%}
+{% for pair in (item_trait | default("[]") | split('"') | list) -%}
+{% if (pair | split("=") | list)[0] == collection and (pair | split("=") | list | length) == 2 -%}
+{% set ns.trait = (pair | split("=") | list)[1] -%}
+{% endif -%}
+{% endfor -%}
+{% if ns.trait == "absent" -%}
+use super::super::interface::{{ collection | pascal }}Item;
+{% set ns.trait = (collection | pascal) ~ "Item" %}
+{% endif -%}
+{% if scaffold | default(false) %}
+pub(super) struct {{ part | pascal }}Item<D> {
+    dependencies: D,
+}
+
+impl<D> {{ part | pascal }}Item<D> {
+    pub(super) fn new(dependencies: D) -> Self {
+        Self { dependencies }
+    }
+}
+
+impl<D> {{ ns.trait }} for {{ part | pascal }}Item<D> {
+    compile_error!("TM: bind associated types and implement the collection contract using the injected dependencies");
+}
+{% endif %}
+'''
+
+[params]
+part = { type = "identifier", from = "directory-name", description = "The part's directory name: the stem of every name in it." }
+collection = { type = "identifier", from = "directory-name", description = "The collection the item belongs to, taken from the placing entry's `{collection}` capture; the other kinds do not read it." }
+item-trait = { type = "list<string>", description = "The `<collection>=<trait path>` pairs of the crate's collections (`relations=acme_storage::RecordItem`): the pair of the item's own `collection`, when there is one, names the trait of another crate the item imports and implements; a collection with no pair declares its own `<Collection>Item` in interface.rs." }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.file = 'item.rs'
+given.params = { part = 'circle', collection = 'shapes', item-trait = [] }
+given.files.'item.rs' = '''
+//! The `circle` item of the `shapes` collection: one implementation of the collection's shape.
+
+use super::super::interface::ShapesItem;
+
+/// `circle`, one item of the `shapes` collection.
+struct CircleItem;
+
+impl ShapesItem for CircleItem {}
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template: fields and a method.'
+given.file = 'item.rs'
+given.params = { part = 'circle', collection = 'shapes', item-trait = [] }
+given.files.'item.rs' = '''
+//! The `circle` item of the `shapes` collection: one implementation of the collection's shape.
+
+use super::super::interface::ShapesItem;
+
+/// `circle`, one item of the `shapes` collection.
+pub(crate) struct CircleItem {
+    radius: u32,
+}
+
+impl ShapesItem for CircleItem {}
+
+impl CircleItem {
+    /// The circle's radius.
+    pub(crate) fn radius(&self) -> u32 {
+        self.radius
+    }
+}
+'''
+
+[[scenarios]]
+id = 'multi-word'
+scenario = 'The stem of a multi-word name is its PascalCase for an item.'
+given.file = 'item.rs'
+given.params = { part = 'unit_circle', collection = 'unit_shapes', item-trait = [] }
+given.files.'item.rs' = '''
+//! The `unit_circle` item of the `unit_shapes` collection: one implementation of the collection's shape.
+
+use super::super::interface::UnitShapesItem;
+
+/// `unit_circle`, one item of the `unit_shapes` collection.
+struct UnitCircleItem;
+
+impl UnitShapesItem for UnitCircleItem {}
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+given.file = 'item.rs'
+given.params = { part = 'circle', collection = 'shapes', item-trait = [] }
+then.findings = [
+  { rule = 'item#count', path = '.' },
+]
+
+[[scenarios]]
+id = 'named-trait'
+scenario = 'The item implements the trait its collection names in item-trait.'
+given.file = 'item.rs'
+given.params = { part = 'circle', collection = 'shapes', item-trait = ['shapes=acme_storage::RecordItem'] }
+given.files.'item.rs' = '''
+//! The `circle` item of the `shapes` collection: one implementation of the collection's shape.
+
+use acme_storage::RecordItem;
+
+pub(crate) struct CircleItem;
+
+impl RecordItem for CircleItem {}
+'''
+
+[[scenarios]]
+id = 'manifest-trait'
+scenario = "Each collection's pair is its own: the shapes collection uses the trait its pair names."
+given.file = 'item.rs'
+given.params = { part = 'circle', collection = 'shapes', item-trait = ['shapes=acme_storage::RecordItem', 'points=acme_storage::ManifestItem'] }
+given.files.'item.rs' = '''
+//! The `circle` item of the `shapes` collection: one implementation of the collection's shape.
+
+use acme_storage::RecordItem;
+
+pub(crate) struct CircleItem;
+
+impl RecordItem for CircleItem {}
+'''
+
+[[scenarios]]
+id = 'macro-call'
+scenario = 'An external-trait item may declare its struct and invoke a macro.'
+given.file = 'item.rs'
+given.params = { part = 'comment', collection = 'relations', item-trait = ['relations=acme_storage::RecordItem'] }
+given.files.'item.rs' = '''
+//! The `comment` relation of the collection.
+
+use acme_storage::define_item;
+
+pub(crate) struct CommentItem;
+
+define_item!(CommentItem);
+'''

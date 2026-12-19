@@ -1,0 +1,100 @@
+description = "The provider's shared runner for its integration proofs."
+why = "The allocation, conformance and route targets delegate to provider-owned support. Selected components use the replay suite. Supply the measurements, fixture checks and frozen route comparison here."
+content = '''
+//! The provider's integration checks.
+
+mod allocation;
+mod conformance;
+mod contract;
+{% if present["support-growth"] | default(false) %}
+mod growth;
+{% endif %}
+mod numbered;
+mod points;
+pub(crate) mod relations;
+mod routes;
+mod tables_fake;
+pub(crate) mod replay;
+
+pub(crate) struct ManifestDir(pub(crate) &'static str);
+
+pub(crate) fn run(check: &str, root: ManifestDir) -> Result<(), String> {
+{% if scaffold | default(false) %}
+    match check {
+        "allocation" => compile_error!("TM: compare parser and provider allocation on the same pinned input"),
+        "conformance" => compile_error!("TM: check vocabulary, relation and project fixtures against the provider"),
+{% if present["support-growth"] | default(false) %}
+        "growth" => compile_error!("TM: compare generated workloads using the growth support module"),
+{% endif %}
+        "numbered" => compile_error!("TM: verify the provider lends the numbered visit"),
+        "points" => compile_error!("TM: verify instrumentation point pairs and counts"),
+        "replay" => replay::run(root.0).map_err(|error| error.to_string()),
+        "routes" => compile_error!("TM: compare each provider route with frozen row digests"),
+        _ => Err(format!("unknown provider check {check}")),
+    }
+{% endif %}
+}
+'''
+
+[given]
+file = "tests/support.rs"
+
+[[scenarios]]
+id = "provider-owned-support"
+scenario = "The provider exposes the shared checks through its support modules."
+given.files.'tests/support.rs' = '''
+pub(crate) mod replay;
+mod allocation;
+mod conformance;
+mod contract;
+mod numbered;
+mod points;
+pub(crate) mod relations;
+mod routes;
+mod tables_fake;
+pub(crate) struct ManifestDir(pub(crate) &'static str);
+pub(crate) fn run(check: &str, root: ManifestDir) -> Result<(), String> {
+    routes::run(check, root)
+}
+'''
+
+[[scenarios]]
+id = "missing-run"
+scenario = "The supporting modules cannot replace the entry point the targets call."
+given.files.'tests/support.rs' = '''
+pub(crate) mod replay;
+mod allocation;
+mod conformance;
+mod contract;
+mod numbered;
+mod points;
+pub(crate) mod relations;
+mod routes;
+mod tables_fake;
+pub(crate) struct ManifestDir(pub(crate) &'static str);
+'''
+then.findings = [{ rule = "language-test-support#template", path = "tests/support.rs" }]
+
+[[scenarios]]
+id = "absent-support"
+scenario = "A standalone test support placement requires the file."
+then.findings = [{ rule = "language-test-support#count", path = "." }]
+
+[[scenarios]]
+id = "disconnected-relations"
+scenario = "The support root must register the relation checker."
+given.files.'tests/support.rs' = '''
+mod allocation;
+mod conformance;
+mod contract;
+mod numbered;
+mod points;
+mod routes;
+mod tables_fake;
+pub(crate) mod replay;
+pub(crate) struct ManifestDir(pub(crate) &'static str);
+pub(crate) fn run(check: &str, root: ManifestDir) -> Result<(), String> {
+    routes::run(check, root)
+}
+'''
+then.findings = [{ rule = "#template", path = "tests/support.rs" }]

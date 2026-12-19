@@ -1,58 +1,11 @@
-//! Unit tests for shared author value types (`CheckedNames`, `ObservedEntries`, `Bytes`, `DependencyFingerprint`).
+//! Unit tests for shared author value types (`ObservedEntries`, `Bytes`, `DependencyFingerprint`).
 
-use super::errors::FixedNamesError;
+use super::concepts::symbol_table::types::SymbolText;
 use super::types::{
-    Bytes, CheckedNames, DependencyFingerprint, EntryObservation, FilePath, FixedWord,
-    ManifestName, NameNote, ObservedEntries, ObservedEntryState, Why,
+    ByteSlice, Bytes, DependencyFingerprint, EntryObservation, FilePath, FixedWord, ManifestName,
+    NameNote, ObservedEntries, ObservedEntryState, Why,
 };
-use ryo_table::NameText;
-
-#[test]
-fn fixed_names_each_stated_once_are_checked_as_given() {
-    let raw = [NameText::from("alpha"), NameText::from("beta")];
-    let valid =
-        CheckedNames::try_from(raw.as_slice()).expect("unique non-empty fixed names are accepted");
-    assert_eq!(valid.as_slice(), raw.as_slice(), "checked preserves order");
-}
-
-#[test]
-fn no_fixed_name_is_checked() {
-    let raw: [NameText<'_>; 0] = [];
-    let valid = CheckedNames::try_from(raw.as_slice()).expect("empty fixed-name slice is accepted");
-    assert!(
-        valid.as_slice().is_empty(),
-        "checked empty slice stays empty"
-    );
-}
-
-#[test]
-fn a_fixed_name_given_twice_is_refused() {
-    let raw = [
-        NameText::from("alpha"),
-        NameText::from("beta"),
-        NameText::from("alpha"),
-    ];
-    assert_eq!(
-        CheckedNames::try_from(raw.as_slice()),
-        Err(FixedNamesError::Twice {
-            first: FixedWord::from(0_u32),
-            again: FixedWord::from(2_u32),
-        }),
-        "duplicate fixed name reports first and repeat places"
-    );
-}
-
-#[test]
-fn an_empty_fixed_name_is_refused() {
-    let raw = [NameText::from("alpha"), NameText::from("")];
-    assert_eq!(
-        CheckedNames::try_from(raw.as_slice()),
-        Err(FixedNamesError::Empty {
-            place: FixedWord::from(1_u32),
-        }),
-        "empty fixed name reports its place"
-    );
-}
+use ryo_table::table::types::{NameText, Offset};
 
 #[test]
 fn observed_entries_stably_sorts_by_path_keeping_duplicates() {
@@ -70,9 +23,9 @@ fn observed_entries_stably_sorts_by_path_keeping_duplicates() {
             state: ObservedEntryState::File,
         },
     ];
-    let sorted = ObservedEntries::new(entries);
+    let sorted = ObservedEntries::from(entries);
     let pairs: Vec<(&str, ObservedEntryState)> = sorted
-        .as_slice()
+        .as_ref()
         .iter()
         .map(|entry| (entry.path.as_ref(), entry.state))
         .collect();
@@ -93,7 +46,7 @@ fn bytes_borrows_slice_and_returns_original_vec_allocation() {
     let original_ptr = original.as_ptr();
     let wrapped = Bytes::from(original);
     assert_eq!(
-        <&[u8]>::from(wrapped.as_slice()),
+        wrapped.as_ref(),
         b"nonempty-notes",
         "Bytes::as_slice borrows the stored bytes"
     );
@@ -151,3 +104,38 @@ fn manifest_name_literal_rejects_invalid_utf8() {
 fn why_literal_rejects_invalid_utf8() {
     let _invalid = Why::literal(&[0xff_u8]);
 }
+
+#[test]
+fn row_text_requires_a_complete_in_bounds_utf8_span() {
+    let bytes = ByteSlice::from(b"a\xc3\xa9\xffz".as_slice());
+    for (from, to, expected, row) in [
+        (0_u32, 3_u32, SymbolText::Text(NameText::from("aé")), "aé"),
+        (1, 3, SymbolText::Text(NameText::from("é")), "é"),
+        (0, 2, SymbolText::NotUtf8, ""),
+        (0, 4, SymbolText::NotUtf8, ""),
+        (4, 5, SymbolText::Text(NameText::from("z")), "z"),
+        (4, 4, SymbolText::Text(NameText::from("")), ""),
+        (3, 1, SymbolText::NoBytes, ""),
+        (4, 6, SymbolText::NoBytes, ""),
+    ] {
+        let (start, end) = (Offset::from(from), Offset::from(to));
+        assert_eq!(SymbolText::from((bytes, start, end)), expected);
+        assert_eq!(
+            NameText::from(SymbolText::from((bytes, start, end))),
+            NameText::from(row)
+        );
+    }
+}
+
+#[path = "../../tests/support/author/fake.rs"]
+pub(crate) mod author_fixture;
+#[path = "../../tests/support/terms/factory.rs"]
+pub(crate) mod fixture_terms;
+#[path = "../../tests/support/trees/factory.rs"]
+pub(crate) mod fixture_trees;
+
+#[path = "../../tests/support/symbols/factory.rs"]
+pub(crate) mod fixture_symbols;
+
+#[path = "../../tests/support/inputs/factory.rs"]
+pub(crate) mod fixture_inputs;

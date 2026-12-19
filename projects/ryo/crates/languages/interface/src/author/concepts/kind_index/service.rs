@@ -5,10 +5,70 @@
 //! inherent `const fn from_repr(u16) -> Option<Self>`, and `Into<&'static str>`. A kind's number
 //! is its variant's cast to `u16`: the compiler's cast lints leave the casts of a macro to the
 //! crate that defines it, and this crate's own expansions, in its tests, allow them.
+use super::interface::KindIndexServicePort;
+#[cfg(test)]
+use crate::author::concepts::element_reads::types::Elements;
+use crate::connection::concepts::vocabulary::types::WalkKinds;
+use instrumentation::{Instruments, PointName};
+use ryo_table::table::types::NameText;
+#[cfg(test)]
+use ryo_table::table::types::{Count, Position};
 
-/// Generates `kind_bits`, `kind_of`, `kind_name`, and `kinds` for a language's kind vocabulary.
+/// Collect grammar names using the worker that requested the vocabulary.
+#[derive(Clone, Debug)]
+pub(super) struct KindIndexService<I: Instruments> {
+    /// Borrowed from the walk constructing the vocabulary.
+    instruments: I,
+}
+
+impl<I: Instruments> KindIndexService<I> {
+    /// Bind the registering walk's worker.
+    #[must_use = "use the bound collector to assemble grammar names"]
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+impl<I: Instruments> KindIndexServicePort for KindIndexService<I> {
+    fn collect_names(&self, names: impl Iterator<Item = NameText<'static>>) -> WalkKinds {
+        self.instruments.measure_leaf(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(KindIndexService.collect_names)
+            )),
+            || WalkKinds(names.collect()),
+        )
+    }
+}
+
+/// Generates `kind_bits`, `kind_of`, `kind_name`, `kinds`, and `kind_names` for a language's kind vocabulary.
+///
+/// A provider can place the pure code conversions with its types using
+/// `kinds!(@codes pub(super) Kind { ... } unknown ...)`. In the measuring
+/// service, import the types module and invoke `kinds!(@names pub(super), types)`.
+/// The service module owns the `kind_names` point in either layout.
 #[macro_export]
 macro_rules! kinds {
+    ($vis:vis $kind:ident { $($variants:tt)* } unknown $unknown:expr) => {
+        $crate::kinds!(@codes $vis $kind { $($variants)* } unknown $unknown);
+        $crate::kinds!(@names $vis);
+    };
+    (@names $vis:vis) => {
+        $crate::kinds!(@names $vis, self);
+    };
+    (@names $vis:vis, $module:ident) => {
+        /// Collect names in numeric order under the registering walk's instruments.
+        $vis fn kind_names(instruments: &impl $crate::Instruments) -> $crate::connection::concepts::vocabulary::types::WalkKinds {
+            // Vocabulary can be read during setup for a relation. Record a span
+            // without opening another lending dispatch alongside that relation.
+            let start = instruments.enter($crate::PointName::from(concat!(
+                module_path!(), stringify!(::), stringify!(kind_names)
+            )));
+            let names = $crate::author::concepts::kind_index::interface::KindIndexServicePort::collect_names(&$crate::author::concepts::kind_index::factory::new(instruments.clone()),$module::kinds().map($module::kind_name));
+            instruments.leave(start, &[]);
+            names
+        }
+    };
     (@count $enum:ident) => {{
         let mut count = 0_u16;
         while let ::core::option::Option::Some(variant) = $enum::from_repr(count) {
@@ -36,9 +96,9 @@ macro_rules! kinds {
         }
     };
     (@assert_limit $total:expr) => {
-        const _: () = $crate::author::service::assert_within_kind_limit($total);
+        const _: () = ::core::assert!(($total as usize) <= $crate::KindBits::KIND_LIMIT.0, "kinds! total vocabulary size exceeds KIND_LIMIT");
     };
-    ($vis:vis $kind:ident { Node($node:ident), Token($token:ident), Extra($extra:ident) $(,)? } unknown $unknown:expr) => {
+    (@codes $vis:vis $kind:ident { Node($node:ident), Token($token:ident), Extra($extra:ident) $(,)? } unknown $unknown:expr) => {
         /// Numeric grammar kind stored in the tree: nodes first, then tokens, then extras.
         #[must_use]
         $vis const fn kind_bits(kind: $kind) -> $crate::KindBits {
@@ -53,7 +113,7 @@ macro_rules! kinds {
                 $kind::Token(token) => NODES + (token as u16),
                 $kind::Extra(extra) => EXTRAS + (extra as u16),
             };
-            $crate::author::service::kind_bits_from_le_bytes(raw.to_le_bytes())
+            $crate::KindBits(raw)
         }
 
         /// Decodes a numeric grammar kind back into `$kind`, falling back to `$unknown`.
@@ -95,7 +155,7 @@ macro_rules! kinds {
                 .chain((0_u16..EXTRAS).filter_map($extra::from_repr).map($kind::Extra))
         }
     };
-    ($vis:vis $kind:ident { Node($node:ident), Token($token:ident), Extra($extra:ident), $more:ident($further:ident) $(,)? } unknown $unknown:expr) => {
+    (@codes $vis:vis $kind:ident { Node($node:ident), Token($token:ident), Extra($extra:ident), $more:ident($further:ident) $(,)? } unknown $unknown:expr) => {
         /// Numeric grammar kind stored in the tree: nodes, tokens, extras, then the further vocabulary.
         #[must_use]
         $vis const fn kind_bits(kind: $kind) -> $crate::KindBits {
@@ -113,7 +173,7 @@ macro_rules! kinds {
                 $kind::Extra(extra) => EXTRAS + (extra as u16),
                 $kind::$more(further) => FURTHER + (further as u16),
             };
-            $crate::author::service::kind_bits_from_le_bytes(raw.to_le_bytes())
+            $crate::KindBits(raw)
         }
 
         /// Decodes a numeric grammar kind back into `$kind`, falling back to `$unknown`.
@@ -161,7 +221,7 @@ macro_rules! kinds {
                 .chain((0_u16..FURTHER).filter_map($further::from_repr).map($kind::$more))
         }
     };
-    ($vis:vis $kind:ident { Node($node:ident), Token($token:ident) $(,)? } unknown $unknown:expr) => {
+    (@codes $vis:vis $kind:ident { Node($node:ident), Token($token:ident) $(,)? } unknown $unknown:expr) => {
         /// Numeric grammar kind stored in the tree: nodes first, then tokens.
         #[must_use]
         $vis const fn kind_bits(kind: $kind) -> $crate::KindBits {
@@ -173,7 +233,7 @@ macro_rules! kinds {
                 $kind::Node(node) => node as u16,
                 $kind::Token(token) => NODES + (token as u16),
             };
-            $crate::author::service::kind_bits_from_le_bytes(raw.to_le_bytes())
+            $crate::KindBits(raw)
         }
 
         /// Decodes a numeric grammar kind back into `$kind`, falling back to `$unknown`.
@@ -213,12 +273,10 @@ macro_rules! kinds {
 
 /// Groups element positions by kind into `kind_start`/`kind_order` for O(1) kind slicing.
 #[cfg(test)]
-pub(crate) fn index_kinds(elements: &mut crate::author::concepts::element_reads::types::Elements) {
-    use ryo_table::{Count, Position};
-
-    let mut starts = std::mem::take(&mut elements.inner_mut().engine.kind_start);
-    let mut order = std::mem::take(&mut elements.inner_mut().engine.kind_order);
-    let kinds = &elements.inner().kind.values;
+pub(crate) fn index_kinds(elements: &mut Elements) {
+    let mut starts = std::mem::take(&mut elements.0.engine.kind_start);
+    let mut order = std::mem::take(&mut elements.0.engine.kind_order);
+    let kinds = &elements.0.kind.values;
     let count = kinds
         .iter()
         .copied()
@@ -251,7 +309,7 @@ pub(crate) fn index_kinds(elements: &mut crate::author::concepts::element_reads:
     if let Some(first) = starts.first_mut() {
         *first = Count::from(0_usize);
     }
-    let written = &mut elements.inner_mut().engine;
+    let written = &mut elements.0.engine;
     written.kind_start = starts;
     written.kind_order = order;
 }

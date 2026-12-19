@@ -53,3 +53,11 @@ pub(crate) enum TypeInclusion {
     /// The first type is not included in the second.
     Separate,
 }
+
+/// Operations selected for one worker.
+pub(super) struct ExpressionTypesInputs<N, Voc> {
+    /// Selected spelling.
+    pub(super) spelling: Voc,
+    /// Selected nodes.
+    pub(super) nodes: N,
+}

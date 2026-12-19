@@ -1,6 +1,14 @@
 //! The numeric gte comparison.
+use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem, PredicateInput};
+use crate::compare::types::{
+    BoundComparison, BoundNumeric, BoundPredicate, Function, NumericValue,
+};
+use crate::observation::interface::ObservationServicePort;
+use crate::operator_catalog::errors::OperatorFault;
+use instrumentation::Instruments as _;
+use ryo_symbols::lookup::types::TextBytes;
 /// Parse the normalized numeric spelling accepted by the original expression evaluator.
-pub(crate) fn number(text: ryo_symbols::TextBytes<'_>) -> Option<NumericValue> {
+fn number(text: TextBytes<'_>) -> Option<NumericValue> {
     let Ok(value) = std::str::from_utf8(text.into()) else {
         return None;
     };
@@ -18,18 +26,27 @@ pub(crate) fn number(text: ryo_symbols::TextBytes<'_>) -> Option<NumericValue> {
     Some(NumericValue(number))
 }
 
-use super::super::interface::{FunctionOperation, FunctionsItem};
-use crate::compare::types::{BoundComparison, BoundPredicate, NumericValue};
-
 /// The scalar implementation registered for this function.
-pub(crate) struct NumericGreaterOrEqualItem;
-impl FunctionsItem for NumericGreaterOrEqualItem {
-    const NAME: crate::compare::types::Function =
-        crate::compare::types::Function::NumericGreaterOrEqual;
-    const OPERATION: FunctionOperation = FunctionOperation::Predicate(|right| {
-        Ok(BoundComparison::from(BoundPredicate::Numeric(number(
-            right,
-        ))))
-    });
-    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::NUMERIC_GTE;
+pub(super) struct NumericGreaterOrEqualItem<Owner>(pub(super) Owner);
+impl<Owner: ObservationServicePort> FunctionsItem for NumericGreaterOrEqualItem<Owner> {
+    const NAME: Function = Function::NumericGreaterOrEqual;
+    fn apply(&self, input: FunctionInput<'_>) -> Result<FunctionResult, OperatorFault> {
+        let FunctionInput::Bind(PredicateInput::Single(right)) = input else {
+            return Err(OperatorFault::WrongBinding);
+        };
+        self.0.operation_observer().measure(
+            concat!(module_path!(), stringify!(::), stringify!(bind)).into(),
+            || {
+                Ok(FunctionResult::Bound(BoundComparison(
+                    BoundPredicate::Numeric(BoundNumeric::from(right)),
+                )))
+            },
+        )
+    }
+}
+
+impl From<TextBytes<'_>> for BoundNumeric {
+    fn from(text: TextBytes<'_>) -> Self {
+        Self(number(text))
+    }
 }

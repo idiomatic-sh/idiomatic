@@ -5,6 +5,7 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use ryo_language::FieldCode;
 use ryo_language::NameText;
 
 /// What an element of a CSS syntax tree is.
@@ -17,6 +18,8 @@ pub(crate) enum Kind {
     /// What the tree keeps so that its tokens spell the file, which the standard does not name.
     Extra(Extra),
 }
+
+ryo_language::kinds!(@codes pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
 
 /// The role of an element under its parent: under a declaration, its name, each component value of its value, and the `important`
 /// of its `!important`; every other edge has none. `syntax_child.field` names it.
@@ -91,4 +94,22 @@ pub(crate) struct Word<'a> {
     pub spelled: NameText<'a>,
     /// What the library decoded of it.
     pub decoded: Option<NameText<'a>>,
+}
+
+impl From<Field> for FieldCode {
+    fn from(field: Field) -> Self {
+        let raw: u16 = match field {
+            Field::None => 0_u16,
+            Field::Name => 1_u16,
+            Field::Value => 2_u16,
+            Field::Important => 3_u16,
+        };
+        FieldCode(raw)
+    }
+}
+
+impl From<Field> for NameText<'static> {
+    fn from(field: Field) -> Self {
+        Self::from(<&'static str>::from(field))
+    }
 }

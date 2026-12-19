@@ -19,7 +19,7 @@ class FakeManifest(Manifest):
         return frozenset(self.declared[product]) if product in self.declared else None
 
     def tools(self, product: str, group: str) -> tuple[str, ...]:
-        return ("first", "second") if group in self.declared[product] else ()
+        return ("test-default", "smoke") if group in self.declared[product] else ()
 
     def has_api_package(self, product: str) -> bool:
         return product in self.api_products
@@ -70,17 +70,19 @@ def test_a_product_s_release_rows_filter_undeclared_groups_and_api_without_packa
     expected = []
     for row in RELEASE_ROWS:
         if row["group"] == "release-tests":
-            expected.extend([dict(row, tool="first"), dict(row, tool="second")])
+            expected.append(dict(row, tool="test-default"))
+            if row["runner"] == "ubuntu-26.04":
+                expected.append(dict(row, tool="smoke"))
         else:
             expected.append(row)
     assert list(rows("ryo")) == expected
-    assert [row["group"] for row in expected if row not in rows("asymptote")] == ["api", "python-release", "memory", "bench"]
-    assert [row["group"] for row in expected if row not in rows("tastemaker")] == ["api", "python-release", "bench"]
+    assert [row["group"] for row in expected if row not in rows("asymptote")] == ["api", "python-release", "memory"]
+    assert [row["group"] for row in expected if row not in rows("tastemaker")] == ["api", "python-release"]
     assert rows("asymptote")[0] == {"runner": "ubuntu-26.04", "group": "repository", "root": "."}
 
 
 def test_nightly_rows_include_root_nightly_and_filter_api_to_sdk_products() -> None:
-    every = {row["group"] for row in RELEASE_ROWS if "root" not in row} | set(NIGHTLY_LINUX_GROUPS)
+    every = {row["group"] for row in RELEASE_ROWS if "root" not in row} | set(NIGHTLY_LINUX_GROUPS) | {"bench"}
     manifest = FakeManifest(
         {
             "ryo": every,

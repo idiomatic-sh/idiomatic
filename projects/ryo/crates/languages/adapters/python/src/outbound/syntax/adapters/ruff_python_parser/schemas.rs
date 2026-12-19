@@ -1,16 +1,14 @@
 //! The library's kinds mapped onto the language's, the standards' names: every node kind of `ruff_python_ast` onto the `CPython` `ast`
 //! kind it stands for, or onto the closed list of the extras the standard lacks; every token kind of its lexer onto the name of
 //! Python's `token` module, a keyword being a `NAME`.
-
 use super::types::Strings;
 use crate::domain::extras::types::Extra;
-use crate::domain::model_names::constants::FIXED_TEXT;
-use crate::domain::model_names::types::NameCode;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ruff_python_ast::token::TokenKind;
 use ruff_python_ast::{AnyNodeRef, NodeKind as RuffNode};
+use ryo_language::Flag;
 
 /// A kind of node of the library's tree, and the kind of string an interpolation inside it is in.
 pub(super) struct NodeSchema {
@@ -187,7 +185,7 @@ impl From<NodeSchema> for Kind {
 }
 
 /// Checks whether a Ruff token kind is mapped to Python's `NAME` token (identifiers and keywords).
-const fn is_name_token(kind: TokenKind) -> ryo_language::Flag {
+const fn is_name_token(kind: TokenKind) -> Flag {
     if matches!(
         kind,
         TokenKind::Identifier
@@ -231,9 +229,9 @@ const fn is_name_token(kind: TokenKind) -> ryo_language::Flag {
             | TokenKind::Match
             | TokenKind::Type
     ) {
-        ryo_language::Flag::Raised
+        Flag::Raised
     } else {
-        ryo_language::Flag::Lowered
+        Flag::Lowered
     }
 }
 
@@ -320,7 +318,7 @@ fn non_name_token(kind: TokenKind) -> Token {
 impl From<TokenSchema> for Kind {
     fn from(schema: TokenSchema) -> Self {
         let kind = schema.0;
-        if is_name_token(kind) == ryo_language::Flag::Raised {
+        if is_name_token(kind) == Flag::Raised {
             Kind::Token(Token::Name)
         } else {
             Kind::Token(non_name_token(kind))
@@ -358,50 +356,4 @@ pub(super) fn concrete_node_kind(node: AnyNodeRef<'_>, strings: Strings) -> Kind
 #[must_use = "caller maps Ruff token kinds onto Python Token kinds"]
 pub(super) fn token_kind(kind: TokenKind) -> Kind {
     Kind::from(TokenSchema(kind))
-}
-
-/// Returns a fixed name code when `kind` is a non-soft Python keyword.
-#[must_use = "caller uses keyword codes to avoid interning fixed keyword spellings"]
-pub(super) fn keyword_code(kind: TokenKind) -> Option<NameCode> {
-    const NON_SOFT_KEYWORDS: &[TokenKind] = &[
-        TokenKind::And,
-        TokenKind::As,
-        TokenKind::Assert,
-        TokenKind::Async,
-        TokenKind::Await,
-        TokenKind::Break,
-        TokenKind::Class,
-        TokenKind::Continue,
-        TokenKind::Def,
-        TokenKind::Del,
-        TokenKind::Elif,
-        TokenKind::Else,
-        TokenKind::Except,
-        TokenKind::False,
-        TokenKind::Finally,
-        TokenKind::For,
-        TokenKind::From,
-        TokenKind::Global,
-        TokenKind::If,
-        TokenKind::Import,
-        TokenKind::In,
-        TokenKind::Is,
-        TokenKind::Lambda,
-        TokenKind::None,
-        TokenKind::Nonlocal,
-        TokenKind::Not,
-        TokenKind::Or,
-        TokenKind::Pass,
-        TokenKind::Raise,
-        TokenKind::Return,
-        TokenKind::True,
-        TokenKind::Try,
-        TokenKind::While,
-        TokenKind::With,
-        TokenKind::Yield,
-    ];
-    NON_SOFT_KEYWORDS
-        .iter()
-        .position(|&entry| entry == kind)
-        .map(|index| NameCode(FIXED_TEXT | u32::try_from(index).unwrap_or(0)))
 }

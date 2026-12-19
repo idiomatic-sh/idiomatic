@@ -1,64 +1,46 @@
-//! Preparing shapes and recycling per-shape fill spare columns.
-
+//! Preparing worker-local shape handles sharing `Shape` by reference count.
+use super::interface::PreparedShapeServicePort;
 use super::types::PreparedShape;
-use ryo_table::{CellWord, Count, Shape};
-use std::cell::RefCell;
-use std::rc::Rc;
-
-/// Upper bound on cached spare columns per `PreparedShape`.
-const MAX_SPARE_COLUMNS: usize = 64;
+use crate::tables::types::StorePoint;
+use instrumentation::Instruments;
+use ryo_table::table::schema::Shape;
+use std::marker::PhantomData;
 
 impl PreparedShape {
-    /// Creates a worker-local prepared shape with an empty fill spare.
+    /// Creates a worker-local prepared shape sharing the caller's `Shape`.
     pub(crate) fn from_shape(shape: Shape) -> Self {
         Self {
             shape,
-            spare: Rc::new(RefCell::new(Vec::new())),
+            _not_send: PhantomData,
         }
-    }
-
-    /// Borrows the canonical shape handle.
-    pub(crate) fn shape(&self) -> &Shape {
-        &self.shape
-    }
-
-    /// Borrows the per-shape fill spare cell.
-    pub(crate) fn spare(&self) -> &Rc<RefCell<Vec<Vec<CellWord>>>> {
-        &self.spare
     }
 }
 
-/// Creates a worker-local `PreparedShape` sharing the caller's `Shape` by reference count.
-#[must_use = "discarding the prepared shape loses its reusable fill spare"]
-pub(crate) fn prepare(shape: &Shape) -> PreparedShape {
-    PreparedShape::from_shape(shape.clone())
+/// Intern table shapes for repeated writes.
+pub(super) struct PreparedShapeService<I>
+where
+    I: Instruments,
+{
+    /// Injected instruments.
+    instruments: I,
 }
-
-/// Pops up to `width` spare fill columns saved from earlier released fills of this shape.
-#[must_use = "discarding taken spare columns drops their retained capacity"]
-pub(crate) fn take_spare(prepared: &PreparedShape, width: Count) -> Vec<Vec<CellWord>> {
-    let want = usize::from(width);
-    let mut spare = prepared.spare().borrow_mut();
-    let take = want.min(spare.len());
-    let split_at = spare.len().saturating_sub(take);
-    let mut columns = spare.split_off(split_at);
-    for column in &mut columns {
-        column.clear();
+impl<I> PreparedShapeService<I>
+where
+    I: Instruments,
+{
+    /// Retain this worker's configured inputs.
+    pub(super) fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-    columns
 }
-
-/// Appends released fill columns back onto this shape's spare (outside the size-class pool).
-pub(crate) fn return_spare(spare: &RefCell<Vec<Vec<CellWord>>>, columns: Vec<Vec<CellWord>>) {
-    let mut saved = spare.borrow_mut();
-    for mut column in columns {
-        if saved.len() >= MAX_SPARE_COLUMNS {
-            break;
-        }
-        if column.capacity() == 0 {
-            continue;
-        }
-        column.clear();
-        saved.push(column);
+impl<I> PreparedShapeServicePort for PreparedShapeService<I>
+where
+    I: Instruments,
+{
+    fn open(&self, shape: &Shape) -> PreparedShape {
+        self.instruments
+            .measure(StorePoint::TablesPrepare.into(), || {
+                PreparedShape::from_shape(shape.clone())
+            })
     }
 }

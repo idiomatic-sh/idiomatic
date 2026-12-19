@@ -21,7 +21,12 @@ path = "index.bin"
 roles = ["input", "expected"]
 sha256 = "b3b6cb1a6209cce1c23b69201dc61638248e464ce756a142168ebe751eea2375"
 
+[components]
+"table.row_key.first_rows" = "src/row_key/service.rs"
+"table.row_lookup.build" = "src/row_lookup/service.rs"
+
 [operations]
+"table.row_key.first_rows" = 1
 "table.row_lookup.build" = 1
 "table.row_lookup.get" = 2
 "table.row_key.from_cells" = 32
@@ -33,3 +38,16 @@ point = "table.row_lookup.build"
 calls = 1
 rows_in = 120
 rows_out = 120
+
+[[points]]
+operation = "table.row_key.first_rows"
+point = "table.row_key.first_rows"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"table.row_key.first_rows" = ["in-range-access", "distinct-count", "ordered-first-rows"]
+"table.row_lookup.build" = ["posting-counts", "ordered-postings"]
+"table.row_lookup.get" = ["reply-lengths", "ordered-replies"]
+"table.row_key.from_cells" = ["key-widths", "ordered-cells"]
+"table.schema.column_number" = ["resolved-columns", "column-ordinals"]

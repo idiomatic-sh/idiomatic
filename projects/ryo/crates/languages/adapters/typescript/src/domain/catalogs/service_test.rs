@@ -1,19 +1,21 @@
 //! Workspace members and catalogs, through the project contract: pnpm members, default and named catalogs, Bun catalogs, a missing entry
 //! and npm and Yarn workspaces unchanged, each with the control that shows what the case rests on.
-
-use super::interface::Catalogs as _;
-use super::service::CatalogsService;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::interface::CatalogsServicePort;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::manifests::collections::manifests::file_package::item::FilePackageItem;
 use crate::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem;
 use crate::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem;
-use crate::fixtures::projects::{read, shown};
-use crate::fixtures::workspaces::{
+use crate::domain::packages::types::Version;
+use crate::domain::packages::types::{Binding, PackageSet};
+use crate::fixtures::manifest as projects;
+use crate::fixtures::project::{
     BUN_NO_CATALOG, BUN_TOP_LEVEL_CATALOGS, BUN_WORKSPACES_CATALOG, MEMBER_OVERRIDES,
     MISSING_ENTRY, MONOREPO, NPM_OVERRIDES, NPM_WORKSPACES, PNPM_DEFAULT_CATALOG, PNPM_MEMBERS,
     PNPM_NAMED_CATALOG, PNPM_NAMED_ONLY, PNPM_NO_WORKSPACE_FILE, PNPM_OVERRIDES, PNPM_PATH_CATALOG,
     PNPM_PLAIN_CATALOG, YARN_WORKSPACES,
 };
+use ryo_language::Flag;
 
 type Files = &'static [(&'static str, &'static str)];
 
@@ -227,20 +229,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(ask: Input) -> Value {
     match ask {
-        Ask::Exactness(spec) => {
-            let exact =
-                CatalogsService.exactness(&crate::domain::packages::types::Version(spec.into()));
-            (
-                if exact == ryo_language::Flag::Raised {
-                    "exact"
-                } else {
-                    "a range"
-                },
-                0,
-            )
-        }
+        Ask::Exactness(spec) => exactness(spec),
         Ask::Members(files) => {
-            let (written, _) = read::<WorkspaceMemberItem>(files);
+            let (written, _) = projects::read::<WorkspaceMemberItem, _>(
+                &crate::fixtures::manifest::worker(),
+                files,
+            );
             (
                 Box::leak(
                     written
@@ -257,7 +251,8 @@ fn subject(ask: Input) -> Value {
             )
         }
         Ask::Ownership(files) => {
-            let (written, _) = read::<FilePackageItem>(files);
+            let (written, _) =
+                projects::read::<FilePackageItem, _>(&crate::fixtures::manifest::worker(), files);
             (
                 Box::leak(
                     written
@@ -272,20 +267,23 @@ fn subject(ask: Input) -> Value {
             )
         }
         Ask::Written(files) => {
-            let (written, symbols) = read::<PackageDependencyItem>(files);
+            let (written, symbols) = projects::read::<PackageDependencyItem, _>(
+                &crate::fixtures::manifest::worker(),
+                files,
+            );
             (
                 Box::leak(
                     written
                         .rows
                         .iter()
                         .map(|row| {
-                            let mut line = shown(&symbols, row.binding);
+                            let mut line = projects::shown(&symbols, row.binding);
                             for (column, value) in [
                                 ("catalog", row.catalog),
                                 ("revision", row.revision),
                                 ("replacement", row.replacement),
                             ] {
-                                let value = shown(&symbols, value);
+                                let value = projects::shown(&symbols, value);
                                 if !value.is_empty() {
                                     line.push(' ');
                                     line.push_str(column);
@@ -303,7 +301,10 @@ fn subject(ask: Input) -> Value {
             )
         }
         Ask::Dependencies(files) => {
-            let (written, symbols) = read::<PackageDependencyItem>(files);
+            let (written, symbols) = projects::read::<PackageDependencyItem, _>(
+                &crate::fixtures::manifest::worker(),
+                files,
+            );
             (
                 Box::leak(
                     written
@@ -314,8 +315,8 @@ fn subject(ask: Input) -> Value {
                                 "{}>{} {} {}",
                                 u32::from(row.source),
                                 u32::from(row.target),
-                                shown(&symbols, row.binding),
-                                shown(&symbols, row.package)
+                                projects::shown(&symbols, row.binding),
+                                projects::shown(&symbols, row.package)
                             )
                         })
                         .collect::<Vec<_>>()
@@ -330,5 +331,32 @@ fn subject(ask: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&crate::fixtures::contracts::catalogs());
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+fn check(service: &impl CatalogsServicePort) {
+    let mut packages = PackageSet::default();
+    assert_eq!(service.resolved(&mut packages).len(), 0);
+    assert_eq!(
+        service
+            .overridden(Binding("**/lib"))
+            .as_ref()
+            .map(|name| name.0.as_ref()),
+        Some("lib")
+    );
+    assert!(service.overridden(Binding("lib/*")).is_none());
+}
+
+/// Classify a declared version separately from workspace membership.
+fn exactness(spec: &str) -> Value {
+    let exact = Flag::from(&Version(spec.into()));
+    (
+        if exact == Flag::Raised {
+            "exact"
+        } else {
+            "a range"
+        },
+        0,
+    )
 }

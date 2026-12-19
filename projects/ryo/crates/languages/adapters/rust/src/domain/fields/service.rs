@@ -1,38 +1,36 @@
-//! Implementation of `Fields`: says the grammar role of an element under its parent.
-
-use super::interface::{FieldTree, Fields};
-use crate::domain::labels::interface::Labels as _;
-use crate::domain::labels::service::LabelsService;
+//! Implementation of `FieldsServicePort`: says the grammar role of an element under its parent.
+use super::interface::FieldsServicePort;
+use super::types::WrittenFieldTree;
+use crate::domain::labels::interface::LabelsServicePort;
 use crate::domain::labels::types::{Category, Closing, Field, Following, Precedence};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{is_token, kind, parent};
-use crate::domain::syntax::types::{Kind, Leaf};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Kind, Leaf, TokenBitWord};
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ElementReads as _, ElementReadsService, FieldCode, NameText, Position, Tree,
-    field_code_from_le_bytes,
-};
-use strum::IntoEnumIterator as _;
+use ryo_language::Element;
+use ryo_language::FieldCode;
+use ryo_language::FileColumns;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 
-/// Stateless service implementing `Fields`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FieldsService;
+/// Bind the grammar and recorder once per worker.
+#[derive(Clone)]
+pub(super) struct FieldsService<I, L> {
+    /// Worker recorder for the full pass.
+    instruments: I,
+    /// Kind, token and vocabulary decisions made by the selected grammar.
+    labels: L,
+}
 
-impl FieldTree for Tree<'_> {
-    fn parent(&self, at: Position) -> Position {
-        parent(self, at)
-    }
-
-    fn kind(&self, at: Position) -> Kind {
-        kind(self, at)
-    }
-
-    fn leaf(&self, at: Position) -> Leaf {
-        is_token(self, at)
-    }
-
-    fn children(&self, at: Position) -> impl Iterator<Item = Position> + '_ {
-        ElementReadsService.children(self.elements, at)
+impl<I: Instruments, L> FieldsService<I, L> {
+    /// Retain the caller's labels across files.
+    pub(super) const fn new(instruments: I, labels: L) -> Self {
+        Self {
+            instruments,
+            labels,
+        }
     }
 }
 
@@ -41,7 +39,7 @@ macro_rules! field_codes {
     ($( $variant:ident = $number:expr, )*) => {
         const fn field_code_of(field: Field) -> FieldCode {
             match field {
-                $( Field::$variant => field_code_from_le_bytes(u16::to_le_bytes($number)), )*
+                $( Field::$variant => ryo_language::FieldCode($number), )*
             }
         }
     };
@@ -115,56 +113,35 @@ field_codes! {
     Keyword = 64_u16,
 }
 
-impl Fields for FieldsService {
-    fn field_bits(&self, field: Field) -> FieldCode {
-        field_code_of(field)
-    }
-
-    fn field_name(&self, field: Field) -> NameText<'static> {
-        NameText::from(<&'static str>::from(field))
-    }
-
-    fn fields(&self) -> impl Iterator<Item = Field> {
-        Field::iter()
-    }
-
-    fn field_of(&self, tree: &impl FieldTree, at: Position) -> Field {
-        if tree.parent(at) == at {
-            return Field::None;
-        }
-        let (parent_kind, element) = (tree.kind(tree.parent(at)), tree.kind(at));
-        if tree.leaf(at) == Leaf::Token {
-            return LabelsService.token_role(parent_kind, element);
-        }
-        let role = positional_role(tree, at, parent_kind, element);
-        if matches!(role, Field::None) {
-            LabelsService.kind_role(element)
-        } else {
-            role
-        }
-    }
+/// Direct children of the recorded parent, in source order.
+fn siblings<'a>(view: &WrittenFieldTree<'a>) -> impl Iterator<Item = Position> + 'a {
+    Element::from((view.tree, Element::from((view.tree, view.at)).parent))
+        .children
+        .iter()
+        .copied()
 }
 
-/// Whether `at` comes after the first token of kind `marker` among the children of its parent.
-fn after(tree: &impl FieldTree, at: Position, marker: Kind) -> Following {
-    for each in tree.children(tree.parent(at)) {
-        if each == at {
+/// Whether `view.at` comes after the first token of kind `marker` among the children of its parent.
+fn after(view: &WrittenFieldTree<'_>, marker: Kind) -> Following {
+    for each in siblings(view) {
+        if each == view.at {
             return Following::Before;
         }
-        if tree.leaf(each) == Leaf::Token && tree.kind(each) == marker {
+        if is_token_bit(view.token_bits, each) == Leaf::Token
+            && syntax_types::kind_of(Element::from((view.tree, each)).kind) == marker
+        {
             return Following::After;
         }
     }
     Following::Before
 }
 
-/// Whether the parent of `at` has no node after it.
-fn closing(tree: &impl FieldTree, at: Position) -> Closing {
-    let followed = tree
-        .children(tree.parent(at))
-        .skip_while(|each| *each != at)
+/// Whether the parent of the current element has no node after it.
+fn closing(view: &WrittenFieldTree<'_>) -> Closing {
+    let followed = siblings(view)
+        .skip_while(|each| *each != view.at)
         .skip(1)
-        .any(|each| tree.leaf(each) == Leaf::Node);
+        .any(|each| is_token_bit(view.token_bits, each) == Leaf::Node);
     if followed {
         Closing::NotLast
     } else {
@@ -172,12 +149,15 @@ fn closing(tree: &impl FieldTree, at: Position) -> Closing {
     }
 }
 
-/// Whether a node other than an attribute stands before `at` under its parent.
-fn nodes_before(tree: &impl FieldTree, at: Position) -> Precedence {
-    let before = tree
-        .children(tree.parent(at))
-        .take_while(|each| *each != at)
-        .filter(|each| tree.leaf(*each) == Leaf::Node && tree.kind(*each) != Kind::Node(Node::Attr))
+/// Whether a node other than an attribute stands before `view.at` under its parent.
+fn nodes_before(view: &WrittenFieldTree<'_>) -> Precedence {
+    let before = siblings(view)
+        .take_while(|each| *each != view.at)
+        .filter(|each| {
+            is_token_bit(view.token_bits, *each) == Leaf::Node
+                && syntax_types::kind_of(Element::from((view.tree, *each)).kind)
+                    != Kind::Node(Node::Attr)
+        })
         .count();
     if before == 0 {
         Precedence::Alone
@@ -186,12 +166,11 @@ fn nodes_before(tree: &impl FieldTree, at: Position) -> Precedence {
     }
 }
 
-/// Whether a node of kind `wanted` stands before `at` under its parent.
-fn nodes_before_of_kind(tree: &impl FieldTree, at: Position, wanted: Kind) -> Precedence {
-    let before = tree
-        .children(tree.parent(at))
-        .take_while(|each| *each != at)
-        .filter(|each| tree.kind(*each) == wanted)
+/// Whether a node of kind `wanted` stands before `view.at` under its parent.
+fn nodes_before_of_kind(view: &WrittenFieldTree<'_>, wanted: Kind) -> Precedence {
+    let before = siblings(view)
+        .take_while(|each| *each != view.at)
+        .filter(|each| syntax_types::kind_of(Element::from((view.tree, *each)).kind) == wanted)
         .count();
     if before == 0 {
         Precedence::Alone
@@ -201,8 +180,12 @@ fn nodes_before_of_kind(tree: &impl FieldTree, at: Position, wanted: Kind) -> Pr
 }
 
 /// The role of a node distinguished by position or category under its parent.
-fn positional_role(tree: &impl FieldTree, at: Position, parent_kind: Kind, element: Kind) -> Field {
-    let what = LabelsService.category(element);
+fn positional_role(
+    view: &WrittenFieldTree<'_>,
+    parent_kind: Kind,
+    element: Kind,
+    what: Category,
+) -> Field {
     let Kind::Node(parent_node) = parent_kind else {
         return Field::None;
     };
@@ -221,19 +204,19 @@ fn positional_role(tree: &impl FieldTree, at: Position, parent_kind: Kind, eleme
     }
     if parent_node == Node::StmtList {
         return match what {
-            Category::Expression if closing(tree, at) == Closing::Last => Field::TailExpr,
+            Category::Expression if closing(view) == Closing::Last => Field::TailExpr,
             Category::Statement | Category::Item | Category::Expression => Field::Statements,
             Category::Pattern | Category::Type | Category::Other => Field::None,
         };
     }
     if parent_node == Node::BinExpr && what == Category::Expression {
-        return match nodes_before(tree, at) {
+        return match nodes_before(view) {
             Precedence::Alone => Field::Lhs,
             Precedence::Preceded => Field::Rhs,
         };
     }
     if parent_node == Node::IndexExpr && what == Category::Expression {
-        return match nodes_before(tree, at) {
+        return match nodes_before(view) {
             Precedence::Alone => Field::Base,
             Precedence::Preceded => Field::Index,
         };
@@ -251,11 +234,11 @@ fn positional_role(tree: &impl FieldTree, at: Position, parent_kind: Kind, eleme
     }
     if matches!(parent_node, Node::RangeExpr | Node::RangePat) && what != Category::Other {
         let marker = if parent_node == Node::RangeExpr
-            && after(tree, at, Kind::Token(Token::Dot2)) == Following::After
+            && after(view, Kind::Token(Token::Dot2)) == Following::After
         {
             Following::After
         } else {
-            after(tree, at, Kind::Token(Token::Dot2eq))
+            after(view, Kind::Token(Token::Dot2eq))
         };
         return if marker == Following::After {
             Field::End
@@ -263,25 +246,22 @@ fn positional_role(tree: &impl FieldTree, at: Position, parent_kind: Kind, eleme
             Field::Start
         };
     }
-    branch_role(tree, at, parent_node, element, what)
+    branch_role(view, parent_node, element, what)
 }
 
 /// The role of an element under a branch or loop construct.
 fn branch_role(
-    tree: &impl FieldTree,
-    at: Position,
+    view: &WrittenFieldTree<'_>,
     parent_node: Node,
     element: Kind,
     what: Category,
 ) -> Field {
     if parent_node == Node::IfExpr {
         return match what {
-            Category::Expression
-                if after(tree, at, Kind::Token(Token::ElseKw)) == Following::After =>
-            {
+            Category::Expression if after(view, Kind::Token(Token::ElseKw)) == Following::After => {
                 Field::ElseBranch
             }
-            Category::Expression if nodes_before(tree, at) == Precedence::Alone => Field::Condition,
+            Category::Expression if nodes_before(view) == Precedence::Alone => Field::Condition,
             Category::Expression => Field::ThenBranch,
             Category::Pattern
             | Category::Type
@@ -291,7 +271,7 @@ fn branch_role(
         };
     }
     if parent_node == Node::WhileExpr && what == Category::Expression {
-        return if closing(tree, at) == Closing::Last {
+        return if closing(view) == Closing::Last {
             Field::LoopBody
         } else {
             Field::Condition
@@ -303,7 +283,7 @@ fn branch_role(
     if parent_node == Node::ForExpr {
         return match what {
             Category::Pattern => Field::Pat,
-            Category::Expression if closing(tree, at) == Closing::Last => Field::LoopBody,
+            Category::Expression if closing(view) == Closing::Last => Field::LoopBody,
             Category::Expression => Field::Iterable,
             Category::Type | Category::Item | Category::Statement | Category::Other => Field::None,
         };
@@ -330,13 +310,12 @@ fn branch_role(
     if parent_node == Node::MatchGuard && what == Category::Expression {
         return Field::Condition;
     }
-    member_role(tree, at, parent_node, element, what)
+    member_role(view, parent_node, element, what)
 }
 
 /// The role of an element under a construct that lists members.
 fn member_role(
-    tree: &impl FieldTree,
-    at: Position,
+    view: &WrittenFieldTree<'_>,
     parent_node: Node,
     element: Kind,
     what: Category,
@@ -370,13 +349,12 @@ fn member_role(
     {
         return Field::Fields;
     }
-    declaration_role(tree, at, parent_node, element, what)
+    declaration_role(view, parent_node, element, what)
 }
 
 /// The role of an element under an argument, parameter, generic list, or declaration.
 fn declaration_role(
-    tree: &impl FieldTree,
-    at: Position,
+    view: &WrittenFieldTree<'_>,
     parent_node: Node,
     element: Kind,
     what: Category,
@@ -427,7 +405,7 @@ fn declaration_role(
         return Field::Body;
     }
     if parent_node == Node::MacroDef && element == Kind::Node(Node::TokenTree) {
-        return if nodes_before_of_kind(tree, at, Kind::Node(Node::TokenTree)) == Precedence::Alone {
+        return if nodes_before_of_kind(view, Kind::Node(Node::TokenTree)) == Precedence::Alone {
             Field::Args
         } else {
             Field::Body
@@ -437,11 +415,11 @@ fn declaration_role(
         return Field::Body;
     }
     if parent_node == Node::Impl && what == Category::Type {
-        return if after(tree, at, Kind::Token(Token::ForKw)) == Following::After
-            || !tree
-                .children(tree.parent(at))
-                .any(|each| tree.kind(each) == Kind::Token(Token::ForKw))
-        {
+        return if after(view, Kind::Token(Token::ForKw)) == Following::After
+            || !siblings(view).any(|each| {
+                syntax_types::kind_of(Element::from((view.tree, each)).kind)
+                    == Kind::Token(Token::ForKw)
+            }) {
             Field::SelfTy
         } else {
             Field::Trait
@@ -527,4 +505,74 @@ fn binding_role(parent_node: Node, element: Kind, what: Category) -> Field {
         return Field::Qualifier;
     }
     Field::None
+}
+
+/// Tests whether the element at `at` was recorded as a token leaf in `token_bits`.
+fn is_token_bit(token_bits: &[TokenBitWord], at: Position) -> Leaf {
+    let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+    let set = token_bits
+        .get(idx / 64_usize)
+        .is_some_and(|word| (word.0 & (1_u64 << (idx % 64_usize))) != 0_u64);
+    if set { Leaf::Token } else { Leaf::Node }
+}
+
+impl<I, L> FieldsServicePort for FieldsService<I, L>
+where
+    I: Instruments,
+    L: LabelsServicePort<Instruments = I>,
+{
+    type Instruments = I;
+
+    fn field_bits(&self, field: Field) -> FieldCode {
+        field_code_of(field)
+    }
+
+    fn leaf_at(&self, token_bits: &[TokenBitWord], at: Position) -> Leaf {
+        is_token_bit(token_bits, at)
+    }
+
+    fn vocabulary(&self) -> FieldNames {
+        self.labels.names()
+    }
+
+    fn classify<'a>(
+        &'a self,
+        token_bits: &'a [TokenBitWord],
+    ) -> impl Fn(&FileColumns, Position) -> FieldCode + 'a {
+        let pass = self.instruments.span(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FieldClassifier.classify)
+        )));
+        move |table, at| {
+            // The tree owner drops this callback after the last field is written.
+            let _scope = &pass;
+            let parent = Element::from((table, at)).parent;
+            if parent == at {
+                return self.field_bits(Field::None);
+            }
+            let (parent_kind, element) = (
+                syntax_types::kind_of(Element::from((table, parent)).kind),
+                syntax_types::kind_of(Element::from((table, at)).kind),
+            );
+            if is_token_bit(token_bits, at) == Leaf::Token {
+                return self.field_bits(self.labels.token_role(parent_kind, element));
+            }
+            let role = positional_role(
+                &WrittenFieldTree {
+                    tree: table,
+                    token_bits,
+                    at,
+                },
+                parent_kind,
+                element,
+                self.labels.category(element),
+            );
+            self.field_bits(if matches!(role, Field::None) {
+                self.labels.kind_role(element)
+            } else {
+                role
+            })
+        }
+    }
 }

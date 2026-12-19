@@ -1,0 +1,37 @@
+description = "A fake implementing the provider port."
+why = "The consumer can be tested without a live external client."
+content = '''
+//! A deterministic {{ port }} adapter for consumer tests.
+{% if scaffold | default(false) %}
+use super::super::interface::{{ port | pascal }}OutboundPort;
+{% endif %}
+pub(crate) struct {{ port | pascal }}Fake;
+impl {{ port | pascal }}OutboundPort for {{ port | pascal }}Fake {
+{% if scaffold | default(false) %}
+    compile_error!("TM: supply deterministic successes and refusals for all methods");
+{% endif %}
+}
+#[cfg(test)]
+#[path = "fake_test.rs"]
+mod tests;
+'''
+
+[params]
+port = { type = "identifier", from = "directory-name", description = "The port selected by this placement." }
+
+[given]
+file = "fixtures/fake.rs"
+params = { port = "cache" }
+
+[[scenarios]]
+id = "filled"
+scenario = "The provider supplies the role at its canonical location."
+given.files.'fixtures/fake.rs' = '''
+pub(crate) struct CacheFake; impl CacheOutboundPort for CacheFake {} #[cfg(test)] #[path = "fake_test.rs"] mod tests;
+'''
+then.findings = []
+
+[[scenarios]]
+id = "deleted"
+scenario = "Removing this file leaves its role unsatisfied."
+then.findings = [{ rule = "#count", path = "." }]

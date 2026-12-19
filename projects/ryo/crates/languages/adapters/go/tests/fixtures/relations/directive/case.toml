@@ -1,0 +1,58 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.go"
+roles = ["input"]
+sha256 = "d0a3e7ede69298b78aa653309d81976243296917a462e2cc4b8153b6acea831e"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "66a13d5585118f7abb8e0f5c8f8f42679ac706c6680fd637904fd50ac677e882"
+
+[components]
+"rows.directive" = "src/domain/constraints/service.rs"
+"fill.directive" = "src/domain/relations/collections/relations/directive/item.rs"
+
+[operations]
+"rows.directive" = 1
+"fill.directive" = 1
+
+[[points]]
+operation = "fill.directive"
+point = "ryo_go::domain::relations::collections::relations::directive::item::DirectiveItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"rows.directive" = ["decoded-rows"]
+"fill.directive" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.directive" = "ryo_go::domain::constraints::service::DirectiveWriter.directive_rows"
+
+[[points]]
+operation = "rows.directive"
+point = "ryo_go::domain::constraints::service::DirectiveWriter.directive_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.directive"
+point = "ryo_go::domain::constraints::service::DirectiveWriter.directive_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.directive"
+point = "symbols.intern"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "fill.directive"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}

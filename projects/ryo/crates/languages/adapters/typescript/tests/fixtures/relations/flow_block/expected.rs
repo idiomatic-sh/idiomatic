@@ -2,7 +2,7 @@
 // `f` (the probe oxlint reports the `if` of but not `c()`): the blocks of the `if` and its branches are not live, the block of
 // `c();` is live and ends the function. `h`: the block after `return;` is neither reachable nor live.
 
-use super::super::contract::{Expected, FlowBlockExpectedRow, expected_rows, file, number};
+use super::super::reading::{Expected, FlowBlockExpectedRow, expected_rows, file, number};
 
 /// The rows, in the order the language gives them.
 const ROWS: &[FlowBlockExpectedRow] = &[

@@ -1,11 +1,22 @@
-//! The text dictionary and path capabilities used while evaluating scalars.
-use ryo_symbols::TextBytes;
-use ryo_table::CellWord;
+//! Resume expression binding after compiling a predicate.
+use super::schema::BindingReply;
+use crate::compare::concepts::binding::schema::{SelectBindStep, SelectBinder};
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
+use crate::operator_catalog::errors::OperatorFault;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::schema::Shape;
 
-/// Worker data read or written while evaluating a scalar expression.
-pub(crate) trait ScalarWords {
-    /// Read the current file's path bytes.
-    fn path(&self, file: CellWord) -> TextBytes<'_>;
-    /// Resolve a symbol or retain text produced by this expression.
-    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary;
+/// Advance an expression binder between requests for compiled literals.
+pub trait BindingServicePort: BindingWordsServicePort + Clone + Send + Sync {
+    /// Preserve the earliest admission error if expression binding fails.
+    ///
+    /// # Errors
+    /// Return the earliest admission fault or reject an invalid continuation.
+    fn bind_select_step(
+        &self,
+        binder: &mut SelectBinder<'_>,
+        reply: BindingReply,
+        shapes: &[&Shape],
+        symbols: &mut Dictionary,
+    ) -> Result<SelectBindStep, OperatorFault>;
 }

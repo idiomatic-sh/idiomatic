@@ -1,0 +1,2 @@
+[[File("pnpm-workspace.yaml"), Span(Point { line: 1, column: 1 }, Point { line: 1, column: 1 }), Name("file-origin"), Name("parse"), Name("pnpm-workspace.yaml"), Name("unreadable-manifest"), Name("did not find expected node content at line 2 column 1, while parsing a flow node")]]
+partials None

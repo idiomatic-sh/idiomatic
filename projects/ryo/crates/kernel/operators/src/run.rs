@@ -1,13 +1,15 @@
-/// Internal worker evaluation sub-concepts.
-pub(crate) mod concepts;
+/// Worker evaluation policies.
+pub mod concepts;
 pub(crate) mod constants;
 #[cfg(test)]
 mod constants_test;
+pub mod factory;
 pub mod interface;
-pub(crate) mod schema;
+/// Kernel frame restrictions and table handle conversions.
+pub mod schema;
 #[cfg(test)]
 mod schema_test;
-pub mod service;
+mod service;
 #[cfg(test)]
 pub(crate) mod service_test;
 pub mod types;

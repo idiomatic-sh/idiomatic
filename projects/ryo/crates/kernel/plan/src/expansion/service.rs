@@ -1,58 +1,64 @@
 //! Expansion service: lowers a pack's rules and fragments into numbered, hash-consed steps.
-
-use crate::expansion::concepts::filters::service::{
-    lower_constant, lower_select_condition, lower_selected_columns,
-};
-use crate::expansion::concepts::join::service::lower_join_select;
-use crate::expansion::concepts::operators::service::build_operator_call;
-use crate::expansion::concepts::pack::service::{
-    finish_written_program, new_expander, prepare_rule_scope, record_rule, rollback,
-};
-use crate::expansion::concepts::relations::service::{
-    classify_unbound_step, context_table_call, describe_declared_or_bound, intern_relation,
-    observation_producer_steps, producer_select,
-};
-use crate::expansion::concepts::state::service::{
-    arg_key_ref, col_num, find_existing_step, hash_call, input_shapes_for, lookup_step,
-    operator_spelling, record_admitted_step, relation_key_ref, step_binding,
-};
+use crate::arguments::constants::RELATION_ARGUMENTS;
+use crate::arguments::constants::{ARG_FROM, ARG_LEFT, ARG_RIGHT};
+use crate::arguments::types::{ArgKey, ArgKeyRef, LoweredArg, LoweredArgValue, OperatorSpelling};
+use crate::deduplication::interface::DeduplicationServicePort;
+use crate::expansion::concepts::fragment_statements::interface::FragmentStatementsServicePort;
+use crate::expansion::concepts::join::interface::JoinServicePort;
+use crate::expansion::concepts::pack::interface::{ObserverAction, PackServicePort};
+use crate::expansion::concepts::relations::interface::RelationsServicePort;
+use crate::expansion::concepts::select_conditions::interface::SelectConditionsServicePort;
+use crate::expansion::concepts::state::interface::StateServicePort;
 use crate::expansion::concepts::state::types::{
-    ArgKey, ArgKeyRef, FragmentAlias, FragmentInstance, LoweredArg, LoweredArgValue, ModuleId,
-    ModuleRef, ObservationVisibility, OperatorSpelling, PackExpander, ProgramScope,
-    RelationDescriptor, RelationKeyRef, RelationLen, ResolvedRelation, RollbackMark, ShapeSlot,
-    StepBinding, StepLen, UnboundStepKind,
+    FragmentAlias, FragmentInstance, ModuleId, ModuleRef, ObservationVisibility, PackExpander,
+    ProgramScope, RelationKeyRef, RelationLen, RollbackMark, StepBinding, StepLen, StepLookup,
+    UnboundStepKind,
 };
-use crate::expansion::concepts::statements::service::{
-    build_fragment_scope, deduplicate_args, lookup_fragment, lower_fragment_parameters,
-    require_named_arg,
-};
-use crate::expansion::constants::{ARG_FROM, ARG_LEFT, ARG_RIGHT, RELATION_ARGUMENTS};
-use crate::expansion::interface::{Expand, ExpandRequest};
-use crate::expansion::types::{ExpandedFailure, ExpandedPack, Steps};
-use crate::lower::constants::{PlanCount, PlanPoint};
-use crate::lower::types::{
-    PackRule, PlanLoweringError, RelationSource, RuleContext, RuleEmit, WrittenText,
-};
+use crate::expansion::interface::{ExpandRequest, ExpansionParts, ExpansionServicePort};
+use crate::expansion::types::BaseUses;
+use crate::expansion::types::Emitted;
+use crate::expansion::types::Readers;
+use crate::expansion::types::RuleEmit;
+use crate::expansion::types::StepReplacement;
+use crate::expansion::types::{ExpandedFailure, ExpandedPack, Steps, StepsInner};
+use crate::lower::constants::PlanCount;
+use crate::lower::constants::PlanPoint;
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
+use crate::lower::types::PackRule;
+use crate::lower::types::RuleContext;
+use crate::operators::interface::OperatorsServicePort;
 use crate::partition::types::BaseUse;
 use instrumentation::{Instruments, MeasurementCount};
-use ryo_operators::{
-    CountMark, HostedNumber, OperatorCall, OperatorCatalog, OperatorLookup, OperatorName,
-    OperatorWord, ProbeMark, RuleOrdinal, SelectArguments, SelectSource, StepInputs, StepNumber,
-    UnionArguments,
-};
-use ryo_relations::{Catalog, HostedRelation, NameRef, Relation, RelationLookup};
-use ryo_ryoql::check::service::observation_name_text;
-use ryo_ryoql::parse::service::{program as shared_program, text as unread_text};
-use ryo_ryoql::syntax::service::{
-    argument_name_text, operation_name_text, step_spelling_text, word_text_text,
-    written_literal_text, written_name_text, written_relation_text,
-};
-use ryo_ryoql::{
-    Argument, ArgumentValue, Attribution, Call, Expression, FragmentProgram, Joining, LetStep,
-    QuerySource, QuerySpan, RuleProgram, Select, SourceReference, WrittenProgram,
-};
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
-use ryo_tree::Presence;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::OperatorLookup;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::operator_catalog::types::OperatorWord;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::operator_catalog::types::UnionArguments;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::StepNumber;
+use ryo_ryoql::parse::types::RuleProgram;
+use ryo_ryoql::program::types::FragmentProgram;
+use ryo_ryoql::program::types::LetStep;
+use ryo_ryoql::program::types::WrittenProgram;
+use ryo_ryoql::query_syntax::types::Argument;
+use ryo_ryoql::query_syntax::types::ArgumentValue;
+use ryo_ryoql::query_syntax::types::Call;
+use ryo_ryoql::query_syntax::types::Expression;
+use ryo_ryoql::query_syntax::types::Joining;
+use ryo_ryoql::query_syntax::types::QuerySource;
+use ryo_ryoql::query_syntax::types::Select;
+use ryo_ryoql::query_syntax::types::SourceReference;
+use ryo_ryoql::query_tokens::types::Attribution;
+use ryo_ryoql::query_tokens::types::QuerySpan;
+use ryo_table::table::schema::Shape;
+use ryo_tree::tree_read::types::Presence;
+use std::ops::{Index, RangeFull};
 
 /// Borrowed call-site details for inlining one imported fragment.
 struct FragmentCall<'p> {
@@ -68,150 +74,176 @@ struct FragmentCall<'p> {
     span: QuerySpan,
 }
 
-/// Lends typed calls in step order so a pass can inspect their payloads.
-#[must_use = "Inspecting calls without using them has no effect."]
-pub fn calls(steps: &Steps) -> &[OperatorCall] {
-    &steps.as_ref().calls
-}
-
-/// Lends the current reader list for an input so the cut can follow its consumers.
-#[must_use = "Inspecting readers without using them has no effect."]
-pub fn readers(steps: &Steps, step: StepNumber) -> &[StepNumber] {
-    steps
-        .as_ref()
-        .readers
-        .get(usize::from(step))
-        .map_or(&[], Vec::as_slice)
-}
-
-/// Lends the admitted output shape so frontiers can retain computed columns.
-#[must_use = "Inspecting shape without using it has no effect."]
-pub fn shape(steps: &Steps, step: StepNumber) -> &Shape {
-    let inner = steps.as_ref();
-    inner
-        .shapes
-        .get(usize::from(step))
-        .unwrap_or(&inner.empty_shape)
-}
-
-/// Reports emit use even for a step with readers so passes protect observable results.
-#[must_use = "Inspecting emit presence without using it has no effect."]
-pub fn emitted(steps: &Steps, step: StepNumber) -> Presence {
-    steps
-        .as_ref()
-        .emitted
-        .get(usize::from(step))
-        .copied()
-        .unwrap_or(Presence::Absent)
-}
-
-/// Lends this rule's emit to classify its locality.
-#[must_use = "Inspecting rule emit without using it has no effect."]
-pub fn emit(steps: &Steps, rule: RuleOrdinal) -> &RuleEmit {
-    let inner = steps.as_ref();
-    inner.emits.get(&rule).unwrap_or(&inner.unwritten)
-}
-
-/// Lends direct base uses in operand order so partition can distinguish their provenance.
-#[must_use = "Inspecting base uses without using them has no effect."]
-pub fn bases(steps: &Steps, step: StepNumber) -> &[BaseUse] {
-    steps
-        .as_ref()
-        .bases
-        .get(usize::from(step))
-        .map_or(&[], Vec::as_slice)
-}
-
-/// Installs a shape-preserving rewrite and updates both sides of the affected edges.
-pub fn replace(steps: &mut Steps, step: StepNumber, call: OperatorCall, inputs: StepInputs) {
-    let inner = steps.as_mut();
-    let place = usize::from(step);
-    let Some(slot) = inner.calls.get_mut(place) else {
-        return;
-    };
-    *slot = call;
-    let previous = inner
-        .inputs
-        .get_mut(place)
-        .map(|existing| std::mem::replace(existing, inputs.0.clone()))
-        .unwrap_or_default();
-    for old_input in previous {
-        if let Some(consumers) = inner.readers.get_mut(usize::from(old_input)) {
-            consumers.retain(|&reader| reader != step);
-        }
-    }
-    for new_input in inputs.0 {
-        if let Some(consumers) = inner.readers.get_mut(usize::from(new_input))
-            && !consumers.contains(&step)
-        {
-            consumers.push(step);
-        }
+impl Index<RangeFull> for Steps {
+    type Output = [OperatorCall];
+    fn index(&self, index: RangeFull) -> &Self::Output {
+        self.0.calls.index(index)
     }
 }
-
-/// Concrete [`Expand`] service backed by injected collaborators and `Instruments`.
+impl Index<RuleOrdinal> for Steps {
+    type Output = RuleEmit;
+    fn index(&self, index: RuleOrdinal) -> &Self::Output {
+        let inner = &self.0;
+        inner.emits.get(&index).unwrap_or(&inner.unwritten)
+    }
+}
+impl Index<StepNumber> for Steps {
+    type Output = Shape;
+    fn index(&self, index: StepNumber) -> &Self::Output {
+        let step = index;
+        let inner = &self.0;
+        inner
+            .shapes
+            .get(usize::from(step))
+            .unwrap_or(&inner.empty_shape)
+    }
+}
+impl Index<Readers> for Steps {
+    type Output = [StepNumber];
+    fn index(&self, Readers(step): Readers) -> &Self::Output {
+        self.0
+            .readers
+            .get(usize::from(step))
+            .map_or(&[], Vec::as_slice)
+    }
+}
+impl Index<Emitted> for Steps {
+    type Output = Presence;
+    fn index(&self, Emitted(step): Emitted) -> &Self::Output {
+        self.0
+            .emitted
+            .get(usize::from(step))
+            .unwrap_or(&Presence::Absent)
+    }
+}
+impl Index<BaseUses> for Steps {
+    type Output = [BaseUse];
+    fn index(&self, BaseUses(step): BaseUses) -> &Self::Output {
+        self.0
+            .bases
+            .get(usize::from(step))
+            .map_or(&[], Vec::as_slice)
+    }
+}
+impl Extend<StepReplacement> for StepsInner {
+    fn extend<T>(&mut self, iter: T)
+    where
+        T: IntoIterator<Item = StepReplacement>,
+    {
+        for StepReplacement { step, call, inputs } in iter {
+            let inner = &mut *self;
+            let place = usize::from(step);
+            assert!(
+                place < inner.calls.len() && place < inner.inputs.len(),
+                "cannot replace missing step {step:?}"
+            );
+            let Some(slot) = inner.calls.get_mut(place) else {
+                continue;
+            };
+            *slot = call;
+            let previous = inner
+                .inputs
+                .get_mut(place)
+                .map(|existing| std::mem::replace(existing, inputs.0.clone()))
+                .unwrap_or_default();
+            for old_input in previous {
+                if let Some(consumers) = inner.readers.get_mut(usize::from(old_input)) {
+                    consumers.retain(|&reader| reader != step);
+                }
+            }
+            for new_input in inputs.0 {
+                if let Some(consumers) = inner.readers.get_mut(usize::from(new_input))
+                    && !consumers.contains(&step)
+                {
+                    consumers.push(step);
+                }
+            }
+        }
+    }
+}
+/// Concrete [`ExpansionServicePort`] service backed by injected collaborators and `Instruments`.
 #[derive(Debug)]
-pub struct ExpansionService<C, O, I> {
-    /// Built-in relation catalog.
-    catalog: C,
+pub(super) struct ExpansionService<R, P, F, J, C, S, O, A, B, I> {
+    /// Scoped pack collaborators selected at composition.
+    parts: ExpansionParts<R, P, F, J, C, S>,
     /// Operator catalog.
     operators: O,
+    /// Build typed invocations after resolving inputs.
+    calls: B,
+    /// Select the last value of each named argument.
+    arguments: A,
     /// Measuring adapter injected at construction.
     instruments: I,
 }
 
-impl<C, O, I> ExpansionService<C, O, I>
+impl<R, P, F, J, C, S, O, A, B, I> ExpansionService<R, P, F, J, C, S, O, A, B, I>
 where
-    C: Catalog,
-    O: OperatorCatalog,
+    R: RelationsServicePort,
+    P: PackServicePort,
+    F: FragmentStatementsServicePort,
+    J: JoinServicePort,
+    C: SelectConditionsServicePort,
+    S: StateServicePort,
+    O: OperatorCatalogServicePort,
+    A: DeduplicationServicePort,
+    B: OperatorsServicePort,
+    I: Instruments,
 {
     /// Construct the expansion service with its collaborators and measuring adapter.
     #[must_use = "Constructing ExpansionService has no effect unless the service is used."]
-    pub const fn new(catalog: C, operators: O, instruments: I) -> Self {
+    pub(super) fn new(
+        parts: ExpansionParts<R, P, F, J, C, S>,
+        operators: O,
+        arguments: A,
+        calls: B,
+        instruments: I,
+    ) -> Self {
         Self {
-            catalog,
+            parts,
             operators,
+            calls,
+            arguments,
             instruments,
         }
     }
 
     /// Run the two-pass expansion (producers first, then deferred observers) for one pack.
     fn expand_pack_inner(&self, request: &ExpandRequest<'_>) -> ExpandedPack {
-        let file_inventory = if let RelationLookup::Found(rel) = self.catalog.relation_named(
-            NameRef::from(crate::partition::constants::FILE_INVENTORY_NAME),
-        ) {
-            Some(rel)
-        } else {
-            None
-        };
-        let mut expander = new_expander(request, file_inventory);
+        let file_inventory = self.parts.relations.file_inventory();
+        let mut expander = self.parts.pack.begin_pack(request, file_inventory);
         let mut rules = Vec::new();
         let mut unplanned = Vec::new();
         let mut deferred: Vec<&PackRule> = Vec::new();
 
         for rule in &request.pack.rules {
             let mark = RollbackMark {
-                step_count: StepLen(expander.steps.as_ref().calls.len()),
+                step_count: StepLen(expander.steps.0.calls.len()),
                 relation_count: RelationLen(expander.relations.len()),
             };
             let lowered = self.lower_pack_rule(&mut expander, rule);
             if let Err(ExpandedFailure::Lowering(PlanLoweringError::UnknownStep(name))) = &lowered
-                && rule.context.observations.iter().any(|obs| {
-                    let obs_name: &str = observation_name_text(&obs.name).into();
-                    obs_name == name.as_ref()
-                })
+                && self
+                    .parts
+                    .pack
+                    .defer_observer(&mut expander, &mark, &rule.context, name)
+                    == ObserverAction::Retry
             {
-                rollback(&mut expander, &mark);
                 deferred.push(rule);
                 continue;
             }
-            record_rule(&mut expander, &mut rules, &mut unplanned, rule, lowered);
+            match self.parts.pack.record_rule(&mut expander, rule, lowered) {
+                Ok(planned) => rules.push(planned),
+                Err(refused) => unplanned.push(refused),
+            }
         }
 
         expander.observations_open = ObservationVisibility::Open;
         for rule in deferred {
             let lowered = self.lower_pack_rule(&mut expander, rule);
-            record_rule(&mut expander, &mut rules, &mut unplanned, rule, lowered);
+            match self.parts.pack.record_rule(&mut expander, rule, lowered) {
+                Ok(planned) => rules.push(planned),
+                Err(refused) => unplanned.push(refused),
+            }
         }
 
         ExpandedPack {
@@ -230,10 +262,10 @@ where
     ) -> Result<RuleEmit, ExpandedFailure> {
         match &rule.program {
             RuleProgram::Parsed(shared) => {
-                self.lower_written_program(expander, rule, shared_program(shared))
+                self.lower_written_program(expander, rule, shared.as_ref())
             }
             RuleProgram::Unread(why) => {
-                let reason: &str = unread_text(why).into();
+                let reason: &str = why.as_ref();
                 Err(ExpandedFailure::Lowering(PlanLoweringError::Unread(
                     WrittenText::from(reason.to_owned()),
                 )))
@@ -248,7 +280,7 @@ where
         rule: &PackRule,
         program: &WrittenProgram,
     ) -> Result<RuleEmit, ExpandedFailure> {
-        let mut scope = prepare_rule_scope(rule, program)?;
+        let mut scope = self.parts.scopes.prepare_rule_scope(rule, program)?;
         self.lower_lets(
             expander,
             &mut scope,
@@ -256,7 +288,9 @@ where
             &program.steps,
             &program.emit_origin,
         )?;
-        finish_written_program(expander, &scope, rule, program)
+        self.parts
+            .pack
+            .finish_written_program(expander, &scope, rule, program)
     }
 
     /// Append (or hash-cons) a step, admitting its output shape via `self.operators.shape`.
@@ -269,16 +303,20 @@ where
         origin: &Attribution,
         span: QuerySpan,
     ) -> Result<StepNumber, ExpandedFailure> {
-        let hash = hash_call(&expander.hasher, &call);
-        if let Some(existing) = find_existing_step(expander, hash, &call) {
-            return Ok(existing);
-        }
+        let hash = match self.parts.scopes.inspect_step(expander, &call) {
+            StepLookup::Admitted(step) => return Ok(step),
+            StepLookup::Vacant(hash) => hash,
+        };
         let step_inputs = self.operators.inputs(&call);
-        let step_num = StepNumber::from(expander.steps.as_ref().calls.len());
+        let step_num = StepNumber::from(expander.steps.0.calls.len());
         let admitted_shape = if let Some(explicit) = base_shape {
             explicit
         } else {
-            let input_shapes = input_shapes_for(expander, &step_inputs);
+            let input_shapes = step_inputs
+                .0
+                .iter()
+                .map(|&src| &expander.steps[src])
+                .collect::<Vec<_>>();
             self.operators
                 .shape(&call, &input_shapes)
                 .map_err(|fault| ExpandedFailure::Admission {
@@ -288,31 +326,14 @@ where
                     fault,
                 })?
         };
-        Ok(record_admitted_step(
+        Ok(self.parts.scopes.record_admitted_step(
             expander,
             hash,
             call,
             step_inputs,
             admitted_shape,
-            base_use,
+            base_use.into_iter().collect(),
         ))
-    }
-
-    /// Build the admitted [`Shape`] for a built-in catalog relation.
-    fn catalog_relation_shape(&self, relation: Relation) -> Shape {
-        let columns: Vec<ShapeColumn> = self
-            .catalog
-            .columns(relation)
-            .iter()
-            .map(|&col| {
-                let col_name: &str = self.catalog.column_name(col).into();
-                ShapeColumn {
-                    name: ColumnName::from(col_name.to_owned()),
-                    kind: self.catalog.kind(col),
-                }
-            })
-            .collect();
-        Shape::from(columns)
     }
 
     /// Resolve a relation base name to either a context table `rows` step or a `Base(RelationInput)`.
@@ -331,14 +352,17 @@ where
         {
             return self.push_step(
                 expander,
-                context_table_call(table),
+                self.parts.relations.context_table_call(table),
                 None,
                 None,
                 origin,
                 span,
             );
         }
-        let resolved = self.resolve_relation(expander, relation_name)?;
+        let resolved = self
+            .parts
+            .relations
+            .resolve_relation(expander, relation_name)?;
         self.push_step(
             expander,
             OperatorCall::Base(resolved.input),
@@ -347,74 +371,6 @@ where
             origin,
             span,
         )
-    }
-
-    /// Resolve a relation name against catalog, declared, hosted, or bound observations.
-    fn resolve_relation(
-        &self,
-        expander: &mut PackExpander<'_>,
-        name: RelationKeyRef<'_>,
-    ) -> Result<ResolvedRelation, ExpandedFailure> {
-        let descriptor = self.describe_relation(expander, name)?;
-        Ok(intern_relation(expander, name, descriptor))
-    }
-
-    /// Look up relation provenance and column shape across catalog, declared, hosted, and bound sources.
-    fn describe_relation(
-        &self,
-        expander: &PackExpander<'_>,
-        name: RelationKeyRef<'_>,
-    ) -> Result<RelationDescriptor, ExpandedFailure> {
-        if let RelationLookup::Found(rel) = self.catalog.relation_named(NameRef::from(name.0)) {
-            return Ok(RelationDescriptor {
-                source: RelationSource::Catalog(rel),
-                base_use: BaseUse::Catalog {
-                    relation: rel,
-                    scope: self.catalog.scope_of(rel),
-                    form: self.catalog.fact_form(rel),
-                },
-                shape: self.catalog_relation_shape(rel),
-            });
-        }
-        if let Some(descriptor) = describe_declared_or_bound(expander, name) {
-            return Ok(descriptor);
-        }
-        if let Some((idx, host)) = expander
-            .hosted
-            .iter()
-            .enumerate()
-            .find(|(_, item)| item.name.as_ref() == name.0)
-        {
-            return Ok(self.describe_hosted(ShapeSlot(idx), host));
-        }
-        Err(ExpandedFailure::Lowering(
-            PlanLoweringError::RelationArgument(WrittenText::from(name.0.to_owned())),
-        ))
-    }
-
-    /// Describe one hosted relation's provenance, file columns, and admitted shape.
-    fn describe_hosted(&self, index: ShapeSlot, host: &HostedRelation) -> RelationDescriptor {
-        let host_num = HostedNumber::from(u32::try_from(index.0).unwrap_or(u32::MAX));
-        let mut file_cols = Vec::new();
-        let mut columns = Vec::with_capacity(host.columns.len());
-        for (col_idx, col) in host.columns.iter().enumerate() {
-            let kind = self.catalog.host_cell_kind(col.kind);
-            if kind == CellKind::File {
-                file_cols.push(col_num(ShapeSlot(col_idx)));
-            }
-            columns.push(ShapeColumn {
-                name: ColumnName::from(col.name.as_ref().to_owned()),
-                kind,
-            });
-        }
-        RelationDescriptor {
-            source: RelationSource::Hosted(host_num),
-            base_use: BaseUse::Hosted {
-                host: host_num,
-                file_columns: file_cols.into_boxed_slice(),
-            },
-            shape: Shape::from(columns),
-        }
     }
 
     /// Resolve a step name or a rule observation (union of surviving producer outputs).
@@ -427,35 +383,49 @@ where
         origin: &Attribution,
         span: QuerySpan,
     ) -> Result<StepNumber, ExpandedFailure> {
-        if let Ok(step) = lookup_step(scope, name) {
+        if let Ok(step) = self.parts.scopes.lookup_step(scope, name) {
             return Ok(step);
         }
-        let seen = match classify_unbound_step(expander, context, name) {
+        let seen = match self
+            .parts
+            .relations
+            .classify_unbound_step(expander, context, name)
+        {
             UnboundStepKind::BoundObservation => {
                 return self.lower_base(expander, context, RelationKeyRef(name.0), origin, span);
             }
             UnboundStepKind::Unknown => {
-                return lookup_step(scope, name).map_err(ExpandedFailure::Lowering);
+                return self
+                    .parts
+                    .scopes
+                    .lookup_step(scope, name)
+                    .map_err(ExpandedFailure::Lowering);
             }
             UnboundStepKind::RuleObservation(seen) => seen,
         };
-        let mut united: Option<StepNumber> = None;
-        for output in observation_producer_steps(expander, seen) {
-            let projected = producer_select(output, &seen.columns);
-            let part = self.push_step(expander, projected, None, None, origin, span)?;
-            united = Some(match united {
-                None => part,
-                Some(left) => {
-                    let call = OperatorCall::Union(UnionArguments { left, right: part });
-                    self.push_step(expander, call, None, None, origin, span)?
-                }
-            });
+        let mut parts = Vec::new();
+        for output in self
+            .parts
+            .relations
+            .observation_producer_steps(expander, seen)
+        {
+            let projected = self.parts.relations.producer_select(output, &seen.columns);
+            parts.push(self.push_step(expander, projected, None, None, origin, span)?);
         }
-        united.ok_or_else(|| {
-            ExpandedFailure::Lowering(PlanLoweringError::UnknownStep(WrittenText::from(
-                name.0.to_owned(),
-            )))
-        })
+        match parts.as_slice() {
+            [] => Err(ExpandedFailure::Lowering(PlanLoweringError::UnknownStep(
+                WrittenText::from(name.0.to_owned()),
+            ))),
+            [only] => Ok(*only),
+            [first, second, rest @ ..] => {
+                let call = OperatorCall::Union(UnionArguments {
+                    left: *first,
+                    right: *second,
+                    extra: rest.to_vec(),
+                });
+                self.push_step(expander, call, None, None, origin, span)
+            }
+        }
     }
 
     /// Lower a relation-valued call argument (`"relation"`, bare word, or step name).
@@ -472,7 +442,7 @@ where
             ArgumentValue::Text(relation) => self.lower_base(
                 expander,
                 context,
-                relation_key_ref(written_literal_text(relation)),
+                RelationKeyRef(relation.as_ref()),
                 origin,
                 span,
             ),
@@ -480,7 +450,7 @@ where
                 expander,
                 scope,
                 context,
-                step_binding(word_text_text(word)),
+                StepBinding(word.as_ref()),
                 origin,
                 span,
             ),
@@ -488,7 +458,7 @@ where
                 expander,
                 scope,
                 context,
-                step_binding(step_spelling_text(&name.0)),
+                StepBinding(name.0.as_ref()),
                 origin,
                 span,
             ),
@@ -519,7 +489,7 @@ where
                 origin,
                 step.span,
             )?;
-            let name = step_binding(step_spelling_text(&step.name.0));
+            let name = StepBinding(step.name.0.as_ref());
             let _prev = scope.steps.insert(name, step_num);
         }
         Ok(())
@@ -553,15 +523,21 @@ where
         origin: &Attribution,
         span: QuerySpan,
     ) -> Result<StepNumber, ExpandedFailure> {
-        let columns = lower_selected_columns(&select.columns, &scope.parameters)
+        let columns = self
+            .parts
+            .conditions
+            .lower_selected_columns(&select.columns, &scope.parameters)
             .map_err(ExpandedFailure::Lowering)?;
         let mut sources =
             vec![self.lower_source(expander, scope, context, &select.from, origin)?];
         if let Joining::Joined(join) = &select.join {
             sources.push(self.lower_source(expander, scope, context, &join.source, origin)?);
         }
-        let condition =
-            lower_select_condition(select, &scope.parameters).map_err(ExpandedFailure::Lowering)?;
+        let condition = self
+            .parts
+            .conditions
+            .lower_select_condition(select, &scope.parameters)
+            .map_err(ExpandedFailure::Lowering)?;
         let call = OperatorCall::Select(SelectArguments {
             sources,
             columns,
@@ -585,7 +561,7 @@ where
             SourceReference::Relation(relation) => self.lower_base(
                 expander,
                 context,
-                relation_key_ref(written_relation_text(relation)),
+                RelationKeyRef(relation.as_ref()),
                 origin,
                 source.span,
             )?,
@@ -593,7 +569,7 @@ where
                 expander,
                 scope,
                 context,
-                step_binding(step_spelling_text(&name.0)),
+                StepBinding(name.0.as_ref()),
                 origin,
                 source.span,
             )?,
@@ -613,9 +589,12 @@ where
         call: &'p Call,
         origin: &Attribution,
     ) -> Result<StepNumber, ExpandedFailure> {
-        let operator = operator_spelling(operation_name_text(&call.name));
+        let operator = OperatorSpelling(call.name.as_ref());
         if let Some(&fragment_id) = scope.imports.get(&FragmentAlias(operator.0)) {
-            let program = lookup_fragment(expander.fragments, fragment_id)?;
+            let program = self
+                .parts
+                .fragments
+                .lookup_fragment(expander.fragments, fragment_id)?;
             let invocation = FragmentCall {
                 name: fragment_id,
                 fragment: program,
@@ -637,11 +616,11 @@ where
             );
         }
         let is_rows = matches!(op_lookup, OperatorLookup::Named(OperatorName::Rows));
-        let deduped = deduplicate_args(&call.arguments);
+        let deduped = self.arguments.deduplicate_args(&call.arguments);
         let mut lowered_args = Vec::with_capacity(deduped.len());
         let mut written_inputs = Vec::new();
         for arg in deduped {
-            let name = arg_key_ref(argument_name_text(&arg.name));
+            let name = ArgKeyRef(arg.name.as_ref());
             let value = if RELATION_ARGUMENTS.contains(&name.0) && !(name.0 == ARG_FROM && is_rows)
             {
                 let step = self
@@ -649,7 +628,10 @@ where
                 written_inputs.push(step);
                 LoweredArgValue::Step(step)
             } else {
-                let val = lower_constant(&arg.value, &scope.parameters)
+                let val = self
+                    .parts
+                    .conditions
+                    .lower_constant(&arg.value, &scope.parameters)
                     .map_err(ExpandedFailure::Lowering)?;
                 LoweredArgValue::Constant(val)
             };
@@ -658,7 +640,9 @@ where
                 value,
             });
         }
-        let op_call = build_operator_call(op_lookup, operator, lowered_args, written_inputs)
+        let op_call = self
+            .calls
+            .build_operator_call(op_lookup, operator, lowered_args, written_inputs)
             .map_err(ExpandedFailure::Lowering)?;
         self.push_step(expander, op_call, None, None, origin, call.span)
     }
@@ -677,7 +661,9 @@ where
             expander,
             scope,
             context,
-            require_named_arg(arguments, ArgKeyRef(ARG_LEFT))?,
+            self.parts
+                .fragments
+                .require_named_arg(arguments, ArgKeyRef(ARG_LEFT))?,
             origin,
             span,
         )?;
@@ -685,12 +671,17 @@ where
             expander,
             scope,
             context,
-            require_named_arg(arguments, ArgKeyRef(ARG_RIGHT))?,
+            self.parts
+                .fragments
+                .require_named_arg(arguments, ArgKeyRef(ARG_RIGHT))?,
             origin,
             span,
         )?;
         let join_word = OperatorSpelling(self.operators.word(OperatorName::Join).into());
-        let call = lower_join_select(join_word, left, right, arguments, scope)?;
+        let call = self
+            .parts
+            .joins
+            .lower_join_select(join_word, left, right, arguments, scope)?;
         self.push_step(expander, call, None, None, origin, span)
     }
 
@@ -705,8 +696,11 @@ where
         let fragment = invocation.fragment;
         let mut inputs = Vec::with_capacity(fragment.inputs.len());
         for input in &fragment.inputs {
-            let input_name = arg_key_ref(written_name_text(&input.name));
-            let arg = require_named_arg(invocation.arguments, input_name)?;
+            let input_name = ArgKeyRef(input.name.as_ref());
+            let arg = self
+                .parts
+                .fragments
+                .require_named_arg(invocation.arguments, input_name)?;
             inputs.push(self.lower_relation_arg(
                 expander,
                 caller,
@@ -716,7 +710,11 @@ where
                 invocation.span,
             )?);
         }
-        let values = lower_fragment_parameters(fragment, invocation.arguments, caller)?;
+        let values = self.parts.fragments.lower_fragment_parameters(
+            fragment,
+            invocation.arguments,
+            caller,
+        )?;
         let shareable = context.tables.is_empty() && context.observations.is_empty();
         let instance = FragmentInstance {
             fragment: ModuleId(invocation.name.0.to_owned()),
@@ -726,7 +724,10 @@ where
         if shareable && let Some(&cached) = expander.instances.get(&instance) {
             return Ok(cached);
         }
-        let mut inner_scope = build_fragment_scope(fragment, &instance);
+        let mut inner_scope = self
+            .parts
+            .fragments
+            .build_fragment_scope(fragment, &instance);
         self.lower_lets(
             expander,
             &mut inner_scope,
@@ -734,9 +735,12 @@ where
             &fragment.steps,
             invocation.origin,
         )?;
-        let result_name = step_binding(step_spelling_text(&fragment.result.step.0));
-        let result_step =
-            lookup_step(&inner_scope, result_name).map_err(ExpandedFailure::Lowering)?;
+        let result_name = StepBinding(fragment.result.step.0.as_ref());
+        let result_step = self
+            .parts
+            .scopes
+            .lookup_step(&inner_scope, result_name)
+            .map_err(ExpandedFailure::Lowering)?;
         if shareable {
             let _prev = expander.instances.insert(instance, result_step);
         }
@@ -744,10 +748,18 @@ where
     }
 }
 
-impl<C, O, I> Expand for ExpansionService<C, O, I>
+impl<R, P, F, J, C, S, O, A, B, I> ExpansionServicePort
+    for ExpansionService<R, P, F, J, C, S, O, A, B, I>
 where
-    C: Catalog + Send + Sync,
-    O: OperatorCatalog + Send + Sync,
+    R: RelationsServicePort,
+    P: PackServicePort,
+    F: FragmentStatementsServicePort,
+    J: JoinServicePort,
+    C: SelectConditionsServicePort,
+    S: StateServicePort,
+    O: OperatorCatalogServicePort + Send + Sync,
+    A: DeduplicationServicePort,
+    B: OperatorsServicePort,
     I: Instruments,
 {
     fn expand(&self, request: ExpandRequest<'_>) -> ExpandedPack {
@@ -763,7 +775,7 @@ where
                 },
                 MeasurementCount {
                     name: PlanCount::RowsOut.into(),
-                    value: u64::try_from(pack.steps.as_ref().calls.len())
+                    value: u64::try_from(pack.steps.0.calls.len())
                         .unwrap_or(u64::MAX)
                         .into(),
                 },

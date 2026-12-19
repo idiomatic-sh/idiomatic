@@ -1,0 +1,2 @@
+let items = select id, kind, text, file, span from "syntax-tree" where kind = "entry";
+emit items subject "file" key("span");

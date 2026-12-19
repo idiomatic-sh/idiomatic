@@ -1,16 +1,23 @@
 //! Supported parser-derived constant-expression equivalence classes.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::ConstantKey;
 
-use crate::cells::types::{FileId, NodeId};
-use ryo_table::ByteSpan;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `constant-key`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct ConstantKey;
+impl RelationDeclaration for Declaration {
+    type Item = ConstantKey;
+}
 
 /// The declaration of `constant-key`.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! constant_key {
+    (@marker) => {
+        /// `constant-key`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct ConstantKey;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -46,5 +53,3 @@ macro_rules! constant_key {
         }
     };
 }
-
-constant_key!(row_types);

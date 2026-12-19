@@ -2,43 +2,41 @@
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
 
 #[cfg(test)]
+extern crate self as ryo_plan;
+
+/// Primitive call-argument consumers for pack expansion.
+pub mod arguments;
+/// Parse capture bindings for source matching.
+pub mod captures;
+#[cfg(test)]
 mod cases;
+/// Resolve repeated names before lowering relation or constant arguments.
+pub mod deduplication;
 /// Expanded operator steps and reader adjacency inspected by passes and partition.
 pub mod expansion;
+/// Construct typing, lowering, merge and normalization services with caller-selected inputs.
+pub mod factory;
 /// Syntax kind vocabulary checking over lowered steps.
 pub mod kind_check;
 /// Lowering, logical program merging, and typed query judgment.
 pub mod lower;
+/// Typed operator call builders for relational, graph, and grouping operators.
+pub mod operators;
+/// Structured call-argument parsers for domain operator arguments.
+pub mod parsers;
 /// File-local and cross-file cut analysis.
 pub mod partition;
 /// Marking passes over expanded steps.
 pub mod passes;
-/// Typed validation run by `Lower::judge`.
+/// Check a prepared query in declaration order.
+pub mod statement_typing;
+/// Typed operator call builders for span, text, render, prefix, and subtree-class operators.
+pub mod text_ops;
+/// Typed validation run by `LowerServicePort::judge`.
 pub mod typing;
+/// Select statement sessions and their shared recorder for typed checking.
+pub mod typing_sessions;
 
-pub use crate::expansion::interface::{Expand, ExpandRequest};
-pub use crate::expansion::service::ExpansionService;
-pub use crate::expansion::types::{ExpandedFailure, ExpandedPack, ExpandedRule, ExpandedUnplanned};
-pub use crate::kind_check::interface::KindCheck;
-pub use crate::kind_check::service::KindCheckService;
-pub use crate::kind_check::types::KindVerdict;
-pub use crate::lower::errors::{PlanError, RuleIdSchemaError};
-pub use crate::lower::interface::Lower;
-pub use crate::lower::service::{LowerEnv, LowerParts, LowerService};
-pub use crate::lower::types::{
-    BaseAlias, BindingNumber, BindingSlice, ContextEntry, ContextObservation, ContextTable,
-    ContextValue, DeclaredShape, EmitSubject, GivenBase, JudgedQuery, LowerRequest,
-    ObservationProducer, PackAlias, PackPrograms, PackRule, Plan, PlanEmit, PlanLoweringError,
-    PlanRelation, PlannedRule, RelationSource, RuleContext, RuleEmit, RuleId, RuleRole, StepNodes,
-    UnknownKind, UnplannedLine, UnplannedPack, UnplannedRule, WorkerRule, WrittenText,
-};
-pub use crate::partition::service::PartitionService;
-pub use crate::partition::types::{
-    BaseUse, Crossing, CrossingBound, CrossingKey, Cut, FileSlice, KeyBytes, NodeDemand, RuleCut,
-    RuleSlice,
-};
-pub use crate::passes::service::PassesService;
-pub use crate::typing::errors::TypingError;
-pub use crate::typing::interface::Typing;
-pub use crate::typing::service::TypingService;
-pub use crate::typing::types::{ArgumentFault, LocatedFault, TypedQuery};
+// The shared planner assembly is available to all unit tests in this crate.
+#[cfg(test)]
+mod cases_test;

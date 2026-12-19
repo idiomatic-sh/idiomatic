@@ -1,9 +1,9 @@
 //! The row keeps three independent predicates and the original source identity.
-
-use super::super::interface::RelationsItem as _;
-use super::item::{LiteralProperties, LiteralPropertiesRow};
-use crate::{FileId, Flag, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::LiteralPropertiesRow;
+use crate::cells::types::{FileId, Flag, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn literal_property_flags_stay_independent_of_the_literal_category() {
@@ -16,9 +16,9 @@ fn literal_property_flags_stay_independent_of_the_literal_category() {
         CellWord::from(7_u64),
         CellWord::from(47_244_640_269_u64),
     ];
-    let actual = LiteralProperties::words(LiteralPropertiesRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(LiteralPropertiesRow {
         id: NodeId::from(3_u64),
-        kind: crate::Symbol::from(17_u32),
+        kind: Symbol::from(17_u32),
         zero: Flag::Raised,
         empty: Flag::Lowered,
         boolean: Flag::Lowered,

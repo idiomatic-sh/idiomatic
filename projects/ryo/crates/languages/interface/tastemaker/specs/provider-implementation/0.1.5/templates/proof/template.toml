@@ -1,0 +1,256 @@
+description = "An active contract test of one adapter."
+why = "Run the owning port’s shared checker on the factory output. The language checks the case runner and the adapter checks the active contract call. Each provider selects its own case types and inputs."
+content = '''
+//! Verify the {{ port }} contract against the local adapter.
+{% if scaffold | default(false) %}
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::outbound::{{ port }}::fixtures::contract::check;
+const CASES: &[Case<(), (), ()>] = &[Case {
+    name: CaseName("the_{{ implementation }}_adapter_holds_the_{{ port }}_contract"),
+    word: Word::Succeeds,
+    input: || (),
+    expect: Expect::Value(()),
+}];
+{% endif %}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |()| {
+        let adapter = super::factory::new(compile_error!("TM: supply the adapter's typed test inputs and instruments"));
+        check(&adapter);
+        Ok(())
+    });
+}
+'''
+
+[params]
+implementation = { type = "identifier", from = "directory-name", description = "The implementation selected by this placement." }
+port = { type = "identifier", from = "directory-name", description = "The port selected by this placement." }
+
+[given]
+file = "adapter_test.rs"
+params = { port = "cache", implementation = "disk" }
+
+[[scenarios]]
+id = "filled"
+scenario = "The provider supplies the role at its canonical location."
+given.files.'adapter_test.rs' = '''
+const CASES: &[Case<(), (), ()>] = &[Case { name: CaseName("disk"), word: Word::Succeeds, input: || (), expect: Expect::Value(()) }];
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |()| {
+        crate::outbound::cache::fixtures::contract::check(&super::factory::new(kit));
+        Ok(())
+    });
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "deleted"
+scenario = "Removing this file leaves its role unsatisfied."
+then.findings = [{ rule = "#count", path = "." }]
+
+[[scenarios]]
+id = 'manifest-completed-proof'
+given.params = { port = 'manifest_reading', implementation = 'demo_tool' }
+scenario = 'A completed proof can use its own case types and contract arguments.'
+given.files.'adapter_test.rs' = '''
+//! The `demo_tool` adapter runs the manifest reading port's contract: the shared cases, then the cases specific to it.
+
+use crate::fixtures::contract::QuietKit;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::outbound::manifest_reading::fixtures::contract::check;
+
+type Input = ();
+type Value = ();
+type Failure = ();
+
+/// The rows of what is specific to this adapter.
+const CASES: &[Case<Input, Value, Failure>] = &[Case {
+    name: CaseName("the_demo_tool_adapter_holds_the_project_contract"),
+    word: Word::Succeeds,
+    input: || (),
+    expect: Expect::Value(()),
+}];
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |()| {
+        let adapter = super::factory::new(QuietKit);
+        check(&adapter);
+        Ok(())
+    });
+}
+'''
+
+[[scenarios]]
+id = 'manifest-extra-content'
+given.params = { port = 'manifest_reading', implementation = 'demo_tool' }
+scenario = 'A file may carry more than its template.'
+given.files.'adapter_test.rs' = '''
+//! The `demo_tool` adapter runs the manifest reading port's contract: the shared cases, then the cases specific to it.
+
+use crate::fixtures::contract::QuietKit;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::outbound::manifest_reading::fixtures::contract::check;
+
+type Input = ();
+type Value = ();
+type Failure = ();
+
+/// The rows of what is specific to this adapter.
+const CASES: &[Case<Input, Value, Failure>] = &[Case {
+    name: CaseName("the_demo_tool_adapter_holds_the_project_contract"),
+    word: Word::Succeeds,
+    input: || (),
+    expect: Expect::Value(()),
+}];
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |()| {
+        let adapter = super::factory::new(QuietKit);
+        check(&adapter);
+        Ok(())
+    });
+}
+// More.
+'''
+
+[[scenarios]]
+id = 'manifest-file-missing'
+given.params = { port = 'manifest_reading', implementation = 'demo_tool' }
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'proof#count', path = '.' },
+]
+
+[[scenarios]]
+id = 'manifest-without-test-fn'
+given.params = { port = 'manifest_reading', implementation = 'demo_tool' }
+scenario = 'The test declares no test.'
+given.files.'adapter_test.rs' = '''
+//! The `demo_tool` adapter runs the manifest reading port's contract: the shared cases, then the cases specific to it.
+
+use crate::fixtures::contract::QuietKit;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::outbound::manifest_reading::fixtures::contract::check;
+
+type Input = ();
+type Value = ();
+type Failure = ();
+
+/// The rows of what is specific to this adapter.
+const CASES: &[Case<Input, Value, Failure>] = &[Case {
+    name: CaseName("the_demo_tool_adapter_holds_the_project_contract"),
+    word: Word::Succeeds,
+    input: || (),
+    expect: Expect::Value(()),
+}];
+'''
+then.findings = [
+  { rule = 'proof#template', path = 'adapter_test.rs' },
+]
+
+[[scenarios]]
+id = 'embedded-completed-proof'
+given.params = { port = 'embedded', implementation = 'demo_framework' }
+scenario = 'A completed proof can use its own case types and contract arguments.'
+given.files.'adapter_test.rs' = '''
+//! The `demo_framework` adapter runs the embedded port's contract: the shared cases, then the cases specific to it.
+
+use crate::fixtures::contract::QuietKit;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::outbound::embedded::fixtures::contract::check;
+
+type Input = ();
+type Value = ();
+type Failure = ();
+
+/// The rows of what is specific to this adapter.
+const CASES: &[Case<Input, Value, Failure>] = &[Case {
+    name: CaseName("the_demo_framework_adapter_holds_the_embedded_contract"),
+    word: Word::Succeeds,
+    input: || (),
+    expect: Expect::Value(()),
+}];
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |()| {
+        let adapter = super::factory::new(QuietKit);
+        check(&adapter, ".demo_framework");
+        Ok(())
+    });
+}
+'''
+
+[[scenarios]]
+id = 'embedded-extra-content'
+given.params = { port = 'embedded', implementation = 'demo_framework' }
+scenario = 'A file may carry more than its template.'
+given.files.'adapter_test.rs' = '''
+//! The `demo_framework` adapter runs the embedded port's contract: the shared cases, then the cases specific to it.
+
+use crate::fixtures::contract::QuietKit;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::outbound::embedded::fixtures::contract::check;
+
+type Input = ();
+type Value = ();
+type Failure = ();
+
+/// The rows of what is specific to this adapter.
+const CASES: &[Case<Input, Value, Failure>] = &[Case {
+    name: CaseName("the_demo_framework_adapter_holds_the_embedded_contract"),
+    word: Word::Succeeds,
+    input: || (),
+    expect: Expect::Value(()),
+}];
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |()| {
+        let adapter = super::factory::new(QuietKit);
+        check(&adapter, ".demo_framework");
+        Ok(())
+    });
+}
+// More.
+'''
+
+[[scenarios]]
+id = 'embedded-file-missing'
+given.params = { port = 'embedded', implementation = 'demo_framework' }
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'proof#count', path = '.' },
+]
+
+[[scenarios]]
+id = 'embedded-without-test-fn'
+given.params = { port = 'embedded', implementation = 'demo_framework' }
+scenario = 'The test declares no test.'
+given.files.'adapter_test.rs' = '''
+//! The `demo_framework` adapter runs the embedded port's contract: the shared cases, then the cases specific to it.
+
+use crate::fixtures::contract::QuietKit;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::outbound::embedded::fixtures::contract::check;
+
+type Input = ();
+type Value = ();
+type Failure = ();
+
+/// The rows of what is specific to this adapter.
+const CASES: &[Case<Input, Value, Failure>] = &[Case {
+    name: CaseName("the_demo_framework_adapter_holds_the_embedded_contract"),
+    word: Word::Succeeds,
+    input: || (),
+    expect: Expect::Value(()),
+}];
+'''
+then.findings = [
+  { rule = 'proof#template', path = 'adapter_test.rs' },
+]

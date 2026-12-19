@@ -1,0 +1,52 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.ts"
+roles = ["input"]
+sha256 = "390ac8dee5054bc32cc8bea25c262a30121cc320882673b7515a12a16dfa783e"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "5902173998df3ffd9910a7916f749d9b2b6bd3a5f6a457f0b165fc459904beaf"
+
+[components]
+"model.line_starts" = "src/domain/model/service.rs"
+"fill.source_location" = "src/domain/relations/collections/relations/source_location/item.rs"
+
+[operations]
+"model.line_starts" = 1
+"fill.source_location" = 1
+
+[[points]]
+operation = "fill.source_location"
+point = "ryo_typescript::domain::relations::collections::relations::source_location::item::SourceLocationItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"model.line_starts" = ["decoded-rows"]
+"fill.source_location" = ["decoded-rows"]
+
+[entry_clocks]
+"model.line_starts" = "ryo_typescript::domain::model::service::LineIndexer.line_starts"
+
+[[points]]
+operation = "model.line_starts"
+point = "ryo_typescript::domain::model::service::LineIndexer.line_starts"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.source_location"
+point = "ryo_typescript::domain::model::service::LineIndexer.line_starts"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.source_location"
+point = "relations.cells.encode-row"
+calls = 13
+counts = {}

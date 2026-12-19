@@ -1,20 +1,17 @@
 //! Plain data types crossing the `cache` port boundary.
-
 use super::constants::{
     CACHE_CORRUPT_OUTCOME, CACHE_EMPTY_OUTCOME, CACHE_KEEP_ENCODE_POINT, CACHE_KEEP_IO_POINT,
     CACHE_KEEP_POINT, CACHE_LOADED_OUTCOME, CACHE_READ_DECODE_POINT, CACHE_READ_IO_POINT,
     CACHE_READ_POINT, CACHE_REFUSED_OUTCOME, CACHE_SCOPES_COUNT, CACHE_UNCHANGED_OUTCOME,
     CACHE_UNREADABLE_OUTCOME, CACHE_WRITTEN_OUTCOME, KEPT_KEY_BYTES,
 };
-use instrumentation::{
-    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
-};
+use instrumentation::{CountName, OutcomeName, PointName};
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::path::{Path, PathBuf};
 
 /// A 16-byte digest key identifying a cached scope or file record.
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq, PartialOrd, Ord)]
-pub struct KeptKey(pub [u8; KEPT_KEY_BYTES]);
+pub(crate) struct KeptKey(pub [u8; KEPT_KEY_BYTES]);
 
 impl From<[u8; KEPT_KEY_BYTES]> for KeptKey {
     fn from(bytes: [u8; KEPT_KEY_BYTES]) -> Self {
@@ -36,7 +33,7 @@ impl AsRef<[u8]> for KeptKey {
 
 /// Opaque framed bytes kept for a whole request or a single file.
 #[derive(Clone, Debug, Default, Hash, PartialEq, Eq, PartialOrd, Ord)]
-pub struct KeptRecord(pub Box<[u8]>);
+pub(crate) struct KeptRecord(pub Box<[u8]>);
 
 impl From<Vec<u8>> for KeptRecord {
     fn from(bytes: Vec<u8>) -> Self {
@@ -58,7 +55,7 @@ impl AsRef<[u8]> for KeptRecord {
 
 /// One borrowed byte slice framed inside a record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RecordBytes<'a>(pub &'a [u8]);
+pub(crate) struct RecordBytes<'a>(pub &'a [u8]);
 
 impl<'a> From<&'a [u8]> for RecordBytes<'a> {
     fn from(bytes: &'a [u8]) -> Self {
@@ -74,7 +71,7 @@ impl AsRef<[u8]> for RecordBytes<'_> {
 
 /// Accumulator buffer for length-prefixed record fields.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RecordWriter(pub Vec<u8>);
+pub(crate) struct RecordWriter(pub Vec<u8>);
 
 impl From<Vec<u8>> for RecordWriter {
     fn from(bytes: Vec<u8>) -> Self {
@@ -90,30 +87,40 @@ impl AsRef<[u8]> for RecordWriter {
 
 /// Findings kept for one request scope.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct KeptScope {
+pub(crate) struct KeptScope {
     /// Whole-request record covering per-file and cross-file answers.
     pub whole: KeptRecord,
 }
 
 /// One keyed request scope entry within a [`Kept`] snapshot.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KeptEntry {
+pub(crate) struct KeptEntry {
     /// Scope key identifying the request configuration and inventory.
     pub key: KeptKey,
     /// Whole-request record retained under `key`.
     pub scope: KeptScope,
 }
 
+/// Whether a [`super::interface::CacheOutboundPort`] retains and serves entries or discards all writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CachePersistence {
+    /// Store reads and keeps findings entries.
+    Active,
+    /// No-op discard store (`cache::off()`): skips content hashing and scope-key derivation.
+    Discard,
+}
+
 /// Whole cache snapshot as a plain value: retained scopes ordered least recent first.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Kept {
+pub(crate) struct Kept {
     /// Retained scopes ordered from oldest to newest.
     pub scopes: Vec<KeptEntry>,
 }
 
 /// Result of looking up a scope key in a [`Kept`] snapshot.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ScopeLookup<'k> {
+pub(crate) enum ScopeLookup<'k> {
     /// Matching retained scope.
     Found(&'k KeptScope),
     /// No scope retained under the requested key.
@@ -122,7 +129,7 @@ pub enum ScopeLookup<'k> {
 
 /// Root directory containing the `.ryo_cache/findings.bin` file store.
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
-pub struct CacheDirectory(pub PathBuf);
+pub(crate) struct CacheDirectory(pub PathBuf);
 
 impl From<PathBuf> for CacheDirectory {
     fn from(path: PathBuf) -> Self {
@@ -138,7 +145,7 @@ impl AsRef<Path> for CacheDirectory {
 
 /// Human-readable diagnostic text describing a cache I/O or identity failure.
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
-pub struct CacheFailure(pub Box<str>);
+pub(crate) struct CacheFailure(pub Box<str>);
 
 impl From<String> for CacheFailure {
     fn from(message: String) -> Self {
@@ -166,7 +173,7 @@ impl Display for CacheFailure {
 
 /// Build identity string scoping on-disk cache entries to one compiled binary.
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
-pub struct BuildIdentity(pub Box<str>);
+pub(crate) struct BuildIdentity(pub Box<str>);
 
 impl From<String> for BuildIdentity {
     fn from(identity: String) -> Self {
@@ -194,7 +201,7 @@ impl Display for BuildIdentity {
 
 /// How the file cache adapter obtains its binary build identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CacheBuild {
+pub(crate) enum CacheBuild {
     /// Identify the running executable once via `object` build-id or binary digest.
     Running,
     /// Use an explicit build identity provided by the caller or edge.
@@ -205,7 +212,7 @@ pub enum CacheBuild {
 
 /// Configuration specifying where the file cache lives and which build owns it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CacheLocation {
+pub(crate) struct CacheLocation {
     /// Directory hosting `findings.bin`.
     pub directory: CacheDirectory,
     /// Build identity policy gating reuse across binaries.
@@ -214,7 +221,7 @@ pub struct CacheLocation {
 
 /// Positional index identifying a request slot within a runnable batch.
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ScopeIndex(pub usize);
+pub(crate) struct ScopeIndex(pub usize);
 
 impl From<usize> for ScopeIndex {
     fn from(index: usize) -> Self {
@@ -231,13 +238,13 @@ impl From<ScopeIndex> for usize {
 /// Measuring points recorded by `cache` port adapters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CachePoint {
-    /// One [`super::interface::CachePort::read`] invocation.
+    /// One [`super::interface::CacheOutboundPort::read`] invocation.
     Read,
     /// Reading raw bytes from `.ryo_cache/findings.bin`.
     ReadIo,
     /// Decoding on-disk bytes into [`Kept`].
     ReadDecode,
-    /// One [`super::interface::CachePort::keep`] invocation.
+    /// One [`super::interface::CacheOutboundPort::keep`] invocation.
     Keep,
     /// Encoding merged scopes into on-disk bytes.
     KeepEncode,
@@ -248,12 +255,16 @@ pub(crate) enum CachePoint {
 impl From<CachePoint> for PointName {
     fn from(point: CachePoint) -> Self {
         match point {
-            CachePoint::Read => const { point_literal(CACHE_READ_POINT) },
-            CachePoint::ReadIo => const { point_literal(CACHE_READ_IO_POINT) },
-            CachePoint::ReadDecode => const { point_literal(CACHE_READ_DECODE_POINT) },
-            CachePoint::Keep => const { point_literal(CACHE_KEEP_POINT) },
-            CachePoint::KeepEncode => const { point_literal(CACHE_KEEP_ENCODE_POINT) },
-            CachePoint::KeepIo => const { point_literal(CACHE_KEEP_IO_POINT) },
+            CachePoint::Read => const { instrumentation::point_literal(CACHE_READ_POINT) },
+            CachePoint::ReadIo => const { instrumentation::point_literal(CACHE_READ_IO_POINT) },
+            CachePoint::ReadDecode => {
+                const { instrumentation::point_literal(CACHE_READ_DECODE_POINT) }
+            }
+            CachePoint::Keep => const { instrumentation::point_literal(CACHE_KEEP_POINT) },
+            CachePoint::KeepEncode => {
+                const { instrumentation::point_literal(CACHE_KEEP_ENCODE_POINT) }
+            }
+            CachePoint::KeepIo => const { instrumentation::point_literal(CACHE_KEEP_IO_POINT) },
         }
     }
 }
@@ -268,7 +279,7 @@ pub(crate) enum CacheCount {
 impl From<CacheCount> for CountName {
     fn from(count: CacheCount) -> Self {
         match count {
-            CacheCount::Scopes => const { count_literal(CACHE_SCOPES_COUNT) },
+            CacheCount::Scopes => const { instrumentation::count_literal(CACHE_SCOPES_COUNT) },
         }
     }
 }
@@ -295,13 +306,25 @@ pub(crate) enum CacheOutcome {
 impl From<CacheOutcome> for OutcomeName {
     fn from(outcome: CacheOutcome) -> Self {
         match outcome {
-            CacheOutcome::Loaded => const { outcome_literal(CACHE_LOADED_OUTCOME) },
-            CacheOutcome::Empty => const { outcome_literal(CACHE_EMPTY_OUTCOME) },
-            CacheOutcome::Unreadable => const { outcome_literal(CACHE_UNREADABLE_OUTCOME) },
-            CacheOutcome::Corrupt => const { outcome_literal(CACHE_CORRUPT_OUTCOME) },
-            CacheOutcome::Written => const { outcome_literal(CACHE_WRITTEN_OUTCOME) },
-            CacheOutcome::Unchanged => const { outcome_literal(CACHE_UNCHANGED_OUTCOME) },
-            CacheOutcome::Refused => const { outcome_literal(CACHE_REFUSED_OUTCOME) },
+            CacheOutcome::Loaded => {
+                const { instrumentation::outcome_literal(CACHE_LOADED_OUTCOME) }
+            }
+            CacheOutcome::Empty => const { instrumentation::outcome_literal(CACHE_EMPTY_OUTCOME) },
+            CacheOutcome::Unreadable => {
+                const { instrumentation::outcome_literal(CACHE_UNREADABLE_OUTCOME) }
+            }
+            CacheOutcome::Corrupt => {
+                const { instrumentation::outcome_literal(CACHE_CORRUPT_OUTCOME) }
+            }
+            CacheOutcome::Written => {
+                const { instrumentation::outcome_literal(CACHE_WRITTEN_OUTCOME) }
+            }
+            CacheOutcome::Unchanged => {
+                const { instrumentation::outcome_literal(CACHE_UNCHANGED_OUTCOME) }
+            }
+            CacheOutcome::Refused => {
+                const { instrumentation::outcome_literal(CACHE_REFUSED_OUTCOME) }
+            }
         }
     }
 }

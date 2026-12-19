@@ -1,0 +1,3 @@
+name = "idiomatic.ryo.engine"
+description = "Ryo's execution engine boundary policies."
+dependencies = [{ package = "idiomatic.arch", path = "../../../../../tastemaker" }]

@@ -1,6 +1,2 @@
-//! Native allocation suite module registration.
-
-#[path = "population/allocations_suite.rs"]
-mod population;
-#[path = "worker/allocations_suite.rs"]
-mod worker;
+#[path = "tables/allocations_suite.rs"]
+pub(crate) mod tables;

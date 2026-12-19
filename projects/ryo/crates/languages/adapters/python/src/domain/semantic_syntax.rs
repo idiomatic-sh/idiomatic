@@ -1,4 +1,5 @@
 //! Explicit projection of native syntax and embedded annotation expressions.
+pub(crate) mod factory;
 pub(crate) mod interface;
 pub(crate) mod service;
 

@@ -1,0 +1,58 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.ts"
+roles = ["input"]
+sha256 = "01abd928a289c9ed366d43d5d1cece69da780df63df5f11891c41a39966b5eb5"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "5c7812e4338b5fc7c86d5262a6b52df403d1c06c6a120dc67ae0616d2eb3ea94"
+
+[components]
+"rows.inherits" = "src/domain/name_facts/service.rs"
+"fill.inherits" = "src/domain/relations/collections/relations/inherits/item.rs"
+
+[operations]
+"rows.inherits" = 1
+"fill.inherits" = 1
+
+[[points]]
+operation = "fill.inherits"
+point = "ryo_typescript::domain::relations::collections::relations::inherits::item::InheritsItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"rows.inherits" = ["decoded-rows"]
+"fill.inherits" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.inherits" = "ryo_typescript::domain::name_facts::service::NameWriter.inherits_rows"
+
+[[points]]
+operation = "rows.inherits"
+point = "ryo_typescript::domain::name_facts::service::NameWriter.inherits_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.inherits"
+point = "ryo_typescript::domain::name_facts::service::NameWriter.inherits_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.inherits"
+point = "symbols.intern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.inherits"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

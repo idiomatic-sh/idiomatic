@@ -1,16 +1,23 @@
 //! Parsed outcome and neutral selector counts for one decoded brace-format string.
-use crate::cells::types::{FileId, Integer, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::BraceFormatParse;
 
-/// `brace-format-parse`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct BraceFormatParse;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = BraceFormatParse;
+}
 
 /// The declaration of `brace-format-parse`.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! brace_format_parse {
+    (@marker) => {
+        /// `brace-format-parse`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct BraceFormatParse;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -52,4 +59,3 @@ macro_rules! brace_format_parse {
         }
     };
 }
-brace_format_parse!(row_types);

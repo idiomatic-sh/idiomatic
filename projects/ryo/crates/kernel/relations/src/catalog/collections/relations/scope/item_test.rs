@@ -1,9 +1,9 @@
 //! The `scope` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{Scope, ScopeRow};
-use crate::{FileId, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::ScopeRow;
+use crate::cells::types::{FileId, NodeId};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 fn row() -> ScopeRow {
     ScopeRow {
@@ -25,6 +25,6 @@ fn a_row_is_4_numbers_in_column_order() {
         CellWord::from(7_u64),
         CellWord::from(47_244_640_271_u64),
     ];
-    let actual = Scope::words(row());
+    let actual = crate::cells::service_test::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

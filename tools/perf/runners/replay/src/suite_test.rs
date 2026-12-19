@@ -73,6 +73,8 @@ roles = ["input", "expected"]
 sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 [operations]
 "reader.decode" = 1
+[expected_outputs]
+"reader.decode" = ["decoded-count"]
 [[points]]
 operation = "reference.read"
 point = "reader.item"
@@ -98,7 +100,8 @@ counts = { files_scanned = 2, files_skipped = 1 }
             .contains("digest mismatch for input.txt")
     );
     std::fs::write(directory.join("input.txt"), b"abc").expect("restore the artifact");
-    std::fs::write(&manifest, source.replace("expected", "metadata")).expect("remove oracle role");
+    std::fs::write(&manifest, source.replace(r#""expected""#, r#""metadata""#))
+        .expect("remove oracle role");
     let missing = Capture::load(&manifest).expect_err("metadata cannot act as an oracle");
     assert!(missing.to_string().contains("requires input and expected"));
     let counts = "counts = { files_scanned = 2, files_skipped = 1 }";
@@ -119,6 +122,14 @@ counts = { files_scanned = 2, files_skipped = 1 }
                 .contains("named counts or a complete legacy")
         );
     }
+    let clock = "\n[entry_clocks]\n\"reader.decode\" = \"reader.item\"\n";
+    std::fs::write(&manifest, format!("{source}{clock}")).expect("write clock without a component");
+    let undeclared = Capture::load(&manifest).expect_err("clock must belong to a component");
+    assert!(
+        undeclared
+            .to_string()
+            .contains("requires a registered component")
+    );
     std::fs::write(&manifest, format!("format = 2\n{source}")).expect("plant a future schema");
     let unsupported =
         Capture::load(&manifest).expect_err("the runner only decodes the known version");
@@ -320,7 +331,7 @@ fn selecting_and_listing_remain_exact_and_write_errors_are_hard() {
 }
 
 fn write_valid_corpus_capture(dir: &std::path::Path) {
-    let manifest_source = "corpus_revision = \"1111111111111111111111111111111111111111\"\nengine_revision = \"2222222222222222222222222222222222222222\"\n[[files]]\npath = \"input.txt\"\nroles = [\"input\", \"expected\"]\nsha256 = \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n[operations]\n\"reader.decode\" = 1\n[[points]]\noperation = \"reference.read\"\npoint = \"reader.item\"\ncalls = 1\ncounts = { files_scanned = 2, files_skipped = 1 }\n";
+    let manifest_source = "corpus_revision = \"1111111111111111111111111111111111111111\"\nengine_revision = \"2222222222222222222222222222222222222222\"\n[[files]]\npath = \"input.txt\"\nroles = [\"input\", \"expected\"]\nsha256 = \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n[operations]\n\"reader.decode\" = 1\n[expected_outputs]\n\"reader.decode\" = [\"decoded-count\"]\n[[points]]\noperation = \"reference.read\"\npoint = \"reader.item\"\ncalls = 1\ncounts = { files_scanned = 2, files_skipped = 1 }\n";
     std::fs::create_dir_all(dir).expect("create corpus capture directory");
     std::fs::write(dir.join("input.txt"), b"abc").expect("write corpus input");
     std::fs::write(Capture::manifest(dir), manifest_source).expect("write corpus manifest");
@@ -370,6 +381,18 @@ fn corpus_matrix_enforces_and_runs_all_standard_corpora() {
         assert!(report.contains(&format!("case corpus={name} digest=")));
         assert!(report.contains(&format!("REPLAY\treader.decode\tsample=1\tcorpus={name}\t")));
     }
+    let bindings = std::cell::Cell::new(0_usize);
+    let mut audit = ReplaySuite::from_args(["--audit"], std::io::sink()).expect("matrix audit");
+    audit
+        .run_corpus_matrix_with::<VerifyCapture, _>(&full, |kit| {
+            bindings.set(bindings.get() + 1);
+            kit
+        })
+        .expect("audit the matrix");
+    audit
+        .finish()
+        .expect("reject the wrong answer in every corpus");
+    assert_eq!(bindings.get(), 2 * corpora.len());
     let last: &str = (*corpora.last().expect("non-empty corpora")).into();
     std::fs::write(full.join(last).join("input.txt"), b"tampered").expect("tamper last corpus");
     let mut bad = ReplaySuite::from_args(["--samples", "1"], Vec::new()).expect("bad suite");
@@ -381,4 +404,73 @@ fn corpus_matrix_enforces_and_runs_all_standard_corpora() {
         "{fail}"
     );
     std::fs::remove_dir_all(root).expect("remove matrix test dir");
+}
+
+#[test]
+fn a_passing_count_cannot_replace_a_missing_output_comparison() {
+    let root = std::env::temp_dir().join(format!("ryo-output-contract-{}", std::process::id()));
+    write_valid_corpus_capture(&root);
+    let manifest = Capture::manifest(&root);
+    let source = std::fs::read_to_string(&manifest).unwrap();
+    let incomplete = source.replace(
+        r#"["decoded-count"]"#,
+        r#"["decoded-count", "cell-values"]"#,
+    );
+    std::fs::write(&manifest, incomplete).unwrap();
+    let mut output = Vec::new();
+    let mut suite = ReplaySuite::from_args(["--samples", "1"], &mut output).unwrap();
+    suite.run::<VerifyCapture>(&manifest).unwrap();
+    let _missing = suite
+        .finish()
+        .expect_err("missing output must fail the replay");
+    let report = str::from_utf8(&output).unwrap();
+    assert!(report.contains("cell-values"));
+    assert!(!report.contains("REPLAY\t"));
+    for bad in ["[]", r#"[" "]"#, r#"["a","a"]"#, r#"["a", "a "]"#] {
+        std::fs::write(&manifest, source.replace(r#"["decoded-count"]"#, bad)).unwrap();
+        let _invalid = Capture::load(&manifest).expect_err("invalid output names");
+    }
+    for bad in [
+        source.replace(
+            "[expected_outputs]\n\"reader.decode\" = [\"decoded-count\"]\n",
+            "",
+        ),
+        source.replace(
+            r#""reader.decode" = ["decoded-count"]"#,
+            r#""sibling" = ["decoded-count"]"#,
+        ),
+    ] {
+        std::fs::write(&manifest, bad).unwrap();
+        let _mismatch =
+            Capture::load(&manifest).expect_err("outputs must match each selected operation");
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn replay_rejects_an_unregistered_operation_or_an_extra_comparison() {
+    let root = std::env::temp_dir().join(format!("ryo-operation-contract-{}", std::process::id()));
+    write_valid_corpus_capture(&root);
+    let manifest = Capture::manifest(&root);
+    let source = std::fs::read_to_string(&manifest).unwrap();
+    for (invalid, reason) in [
+        (
+            source.replace("reader.decode", "other"),
+            "missing output contract",
+        ),
+        (
+            source.replace("decoded-count", "unrelated"),
+            "undeclared output decoded-count",
+        ),
+    ] {
+        std::fs::write(&manifest, invalid).unwrap();
+        let mut output = Vec::new();
+        let mut suite = ReplaySuite::from_args(["--samples", "1"], &mut output).unwrap();
+        suite.run::<VerifyCapture>(&manifest).unwrap();
+        let _failure = suite.finish().expect_err("unregistered output contract");
+        let report = str::from_utf8(&output).unwrap();
+        assert!(report.contains(reason), "{report}");
+        assert!(!report.contains("REPLAY\t"));
+    }
+    std::fs::remove_dir_all(&root).unwrap();
 }

@@ -1,18 +1,25 @@
 //! The `workspaces` service's cases, over repositories held in memory and read by the real manifest and matching adapters.
-
 use super::errors::WorkspacesError;
-use super::fixtures::{Files, answering};
-use crate::domain::workspaces::interface::Workspaces as _;
-use crate::domain::workspaces::service::WorkspacesService;
-
-use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
-use crate::domain::paths::types::RepoPath;
-use crate::domain::paths::types::Section;
+use super::fixtures;
+use super::fixtures::{Files, PATH_MEMBER};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Matched, Word};
+use crate::domain::paths::types::{RepoPath, Section};
+use crate::domain::workspaces::interface::WorkspacesServicePort;
 use crate::domain::workspaces::types::Exclusion;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::project::{NoDeclarations, RestrictedPaths};
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
 
 /// What a row of the cases asks of a repository.
 #[derive(Clone, Copy)]
 enum Scenario {
+    /// Keep only Cargo manifest paths among mixed inputs.
+    Candidates,
+    /// Swapping the declaration reader changes the transitive membership.
+    Restricted,
     /// The workspace of a package below a workspace's directory.
     RootOfMember,
     /// The workspace a package says it is in.
@@ -62,12 +69,13 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
     }
     let path = |text: &str| RepoPath(text.into());
     let members = |manifest: &str| {
-        answering(FILES, |looking| {
-            WorkspacesService.members_of(looking, &path(manifest))
+        fixtures::answering(FILES, |looking| {
+            crate::factory::workspaces(QuietKit).members_of(looking, &path(manifest))
         })
         .map(|found| {
             shown(
                 found
+                    .members
                     .into_iter()
                     .map(|member| member.0)
                     .collect::<Vec<_>>()
@@ -76,21 +84,43 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         })
     };
     match scenario {
+        Scenario::Restricted => restricted_members(),
+        Scenario::Candidates => {
+            let inputs = [
+                "b/Cargo.toml",
+                "other/NotCargo.toml",
+                "a/Cargo.toml",
+                "Cargo.lock",
+            ]
+            .map(|name| ManifestFile {
+                path: FilePath::from(name.to_owned()),
+                text: ManifestText::from(String::new()),
+            });
+            let candidates = crate::factory::workspaces(QuietKit).candidates(&inputs);
+            Ok(
+                if candidates == [path("b/Cargo.toml"), path("a/Cargo.toml")] {
+                    "ordered"
+                } else {
+                    "wrong candidates"
+                },
+            )
+        }
         Scenario::RootOfMember => Ok(shown(
-            answering(FILES, |looking| {
-                WorkspacesService.root_of(looking, &path("crates/a/Cargo.toml"))
+            fixtures::answering(FILES, |looking| {
+                crate::factory::workspaces(QuietKit).root_of(looking, &path("crates/a/Cargo.toml"))
             })
             .map_or_else(Box::default, |root| root.0),
         )),
         Scenario::RootOfNamed => Ok(shown(
-            answering(FILES, |looking| {
-                WorkspacesService.root_of(looking, &path("elsewhere/Cargo.toml"))
+            fixtures::answering(FILES, |looking| {
+                crate::factory::workspaces(QuietKit).root_of(looking, &path("elsewhere/Cargo.toml"))
             })
             .map_or_else(Box::default, |root| root.0),
         )),
         Scenario::RootOfNone => Ok(shown(
-            answering(FILES, |looking| {
-                WorkspacesService.root_of(looking, &path("crates/old/Cargo.toml"))
+            fixtures::answering(FILES, |looking| {
+                crate::factory::workspaces(QuietKit)
+                    .root_of(looking, &path("crates/old/Cargo.toml"))
             })
             .map_or_else(|| "none".into(), |root| root.0),
         )),
@@ -99,13 +129,13 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         Scenario::MissingRoot => members("nowhere/Cargo.toml"),
         Scenario::InvalidPattern => members("badglob/Cargo.toml"),
         Scenario::ExcludedButNamed => {
-            let root = answering(FILES, |looking| {
-                WorkspacesService.load(looking, &path("lonely/Cargo.toml"))
+            let root = fixtures::answering(FILES, |looking| {
+                crate::factory::workspaces(QuietKit).load(looking, &path("lonely/Cargo.toml"))
             })
             .unwrap_or_default();
             Ok(match root.workspace {
                 Section::Present(workspace)
-                    if WorkspacesService.excluded(
+                    if crate::factory::workspaces(QuietKit).excluded(
                         &workspace,
                         &path("lonely"),
                         &path("lonely/gone"),
@@ -120,6 +150,18 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
 }
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("workspace_uses_the_selected_paths_and_declaration_reader"),
+        word: Word::Succeeds,
+        input: || Scenario::Restricted,
+        expect: Expect::Value("app/Cargo.toml"),
+    },
+    Case {
+        name: CaseName("workspace_candidates_keep_only_cargo_manifests_in_supply_order"),
+        word: Word::Succeeds,
+        input: || Scenario::Candidates,
+        expect: Expect::Value("ordered"),
+    },
     Case {
         name: CaseName("a_package_below_a_workspace_is_in_the_nearest_one"),
         word: Word::Succeeds,
@@ -157,7 +199,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Refuses,
         input: || Scenario::MissingMember,
         expect: Expect::Refusal(|error| {
-            selects(Matched(
+            cases::selects(Matched(
                 matches!(error, WorkspacesError::Member { manifest, reason }
                 if &*manifest.0 == "lonely/gone/Cargo.toml" && &*reason.0 == "lonely/gone/Cargo.toml"),
             ))
@@ -168,7 +210,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Refuses,
         input: || Scenario::MissingRoot,
         expect: Expect::Refusal(|error| {
-            selects(Matched(
+            cases::selects(Matched(
                 matches!(error, WorkspacesError::Unreadable { manifest, reason }
                 if &*manifest.0 == "nowhere/Cargo.toml" && &*reason.0 == "nowhere/Cargo.toml"),
             ))
@@ -179,7 +221,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Refuses,
         input: || Scenario::InvalidPattern,
         expect: Expect::Refusal(|error| {
-            selects(Matched(
+            cases::selects(Matched(
                 matches!(error, WorkspacesError::Pattern { manifest, pattern, reason }
                 if &*manifest.0 == "badglob/Cargo.toml" && &*pattern.0 == "crates/[x" && !reason.is_empty()),
             ))
@@ -187,12 +229,61 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
+fn check(service: &impl WorkspacesServicePort) {
+    assert_eq!(service.candidates(&[]).len(), 0);
+}
+
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    let service = crate::factory::workspaces(QuietKit);
+    check(&service);
+    cases::run(CASES, Word::Succeeds, subject);
+    let discovered = fixtures::answering(FILES, |looking| {
+        crate::factory::workspaces(QuietKit).members_of(looking, &RepoPath("Cargo.toml".into()))
+    })
+    .expect("readable workspace");
+    assert!(
+        matches!(&discovered.root.workspace,Section::Present(workspace) if workspace.members.len()==1 && workspace.exclude.len()==1)
+    );
+    assert_eq!(discovered.members.len(), 2);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
+}
+
+/// Check both selectors on real workspace manifests.
+fn restricted_members() -> Result<Value, Failure> {
+    let path = |text: &str| RepoPath(text.into());
+    let restricted = crate::domain::workspaces::factory::new(
+        RestrictedPaths(crate::domain::paths::factory::new(QuietKit)),
+        crate::factory::declarations(QuietKit),
+        QuietKit,
+    );
+    assert!(
+        fixtures::answering(FILES, |looking| restricted
+            .root_of(looking, &path("elsewhere/Cargo.toml")))
+        .is_none()
+    );
+    let root = path("Cargo.toml");
+    let standard = fixtures::answering(PATH_MEMBER, |looking| {
+        crate::factory::workspaces(QuietKit).members_of(looking, &root)
+    })?;
+    assert!(standard.members.contains(&path("helper/Cargo.toml")));
+    let reader = crate::domain::workspaces::factory::new(
+        crate::domain::paths::factory::new(QuietKit),
+        NoDeclarations,
+        QuietKit,
+    );
+    let found = fixtures::answering(PATH_MEMBER, |looking| reader.members_of(looking, &root))?;
+    Ok(Box::leak(
+        found
+            .members
+            .into_iter()
+            .map(|member| member.0)
+            .collect::<Vec<_>>()
+            .join(" ")
+            .into_boxed_str(),
+    ))
 }

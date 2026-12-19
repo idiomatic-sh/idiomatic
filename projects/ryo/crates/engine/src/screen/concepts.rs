@@ -1,11 +1,18 @@
 //! Internal sub-concepts of file screening.
 
 pub mod clauses;
-pub(crate) mod compact;
+pub mod column_mapping;
+pub mod compact;
 pub mod compile;
 pub mod cost;
-pub mod evaluate;
 pub mod exact;
-pub(crate) mod patterns;
-pub(crate) mod probe;
-pub(crate) mod roots;
+pub mod fact_words;
+pub mod probe;
+pub mod roots;
+pub mod rule_clauses;
+pub mod witness_run;
+pub mod word_patterns;
+
+pub mod clause_binding;
+mod clause_evaluation;
+mod witness_evaluation;

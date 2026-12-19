@@ -1,15 +1,21 @@
 //! A worker-local fixture for executing the table port without a store dependency.
-use crate::subject::table::service as table;
 
-use super::super::stored_read::fake::{CountingAnswers, CountingPacked, slot};
+use super::super::stored_read::fake;
+use super::super::stored_read::fake::{CountingAnswers, CountingPacked};
 use super::super::table_read::fake::{Contents, CountingPieces, CountingReader, LocalTable};
 use super::super::table_write::fake::{CountingAnswerWriter, CountingWriter};
 use super::recorder::Crossings;
-use crate::subject::{
-    CellKind, CellWord, ColumnNumber, FileRenumbering, KeyReach, PackTables, PackedColumn,
-    PopulationEquality, RowCount, Shape, StoredRead, TableColumns, TableError, Tables, WordMap,
-    WordRenumbering,
+use crate::subject::pack_tables::interface::PackTablesServicePort;
+use crate::subject::stored_read::interface::StoredReadServicePort;
+use crate::subject::table::errors::TableError;
+use crate::subject::table::schema::{ColumnNumber, Shape};
+use crate::subject::table::types::{
+    CellKind, CellWord, FileRenumbering, KeyReach, PackedColumn, PopulationEquality, RowCount,
+    WordMap, WordRenumbering,
 };
+use crate::subject::table_columns::interface::TableColumnsServicePort;
+use crate::subject::worker_tables::interface::WorkerTablesServicePort;
+use ryo_table::table::types::{Count, WordBinding};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -36,26 +42,14 @@ impl Iterator for Keys {
 impl ExactSizeIterator for Keys {}
 
 /// Worker-local pool and crossing counters.
+#[derive(Default)]
 pub(crate) struct CountingStore {
-    /// Index service selected when constructing this worker.
-    indexes: crate::subject::IndexBuilder<instrumentation::Off>,
     /// Observations for this worker.
     counters: Arc<Crossings>,
     /// Reusable owned columns.
     spare: Vec<Vec<CellWord>>,
     /// Reusable fill payloads retained by shape.
     fill_spares: Vec<(Shape, Vec<Vec<CellWord>>)>,
-}
-
-impl Default for CountingStore {
-    fn default() -> Self {
-        Self {
-            indexes: crate::subject::IndexBuilder::new(instrumentation::Off),
-            counters: Arc::default(),
-            spare: Vec::new(),
-            fill_spares: Vec::new(),
-        }
-    }
 }
 
 impl CountingStore {
@@ -70,10 +64,19 @@ pub(crate) fn sum_rows(left: usize, right: usize) -> Result<usize, TableError> {
     left.checked_add(right).ok_or(TableError::TooManyRows)
 }
 
-impl PackTables for CountingStore {
+impl PackTablesServicePort for CountingStore {
     type Table = Rc<LocalTable>;
     type Packed = CountingPacked;
-    fn columns<'t>(&self, table: &'t Self::Table) -> impl TableColumns + Copy + 't + use<'t>
+    fn packed<'a>(&self, packed: &'a Self::Packed) -> impl StoredReadServicePort + 'a + use<'a>
+    where
+        Self: 'a,
+    {
+        packed.clone()
+    }
+    fn columns<'t>(
+        &self,
+        table: &'t Self::Table,
+    ) -> impl TableColumnsServicePort + Copy + 't + use<'t>
     where
         Self: 't,
     {
@@ -96,13 +99,13 @@ impl PackTables for CountingStore {
     }
 }
 
-impl Tables for CountingStore {
+impl WorkerTablesServicePort for CountingStore {
     type Reader<'t> = CountingReader<'t>;
     fn read<'t>(&self, table: &'t Self::Table) -> Self::Reader<'t>
     where
         Self: 't,
     {
-        CountingReader::local(table, false, self.indexes)
+        CountingReader::local(table, false)
     }
     type Prepared = Shape;
     type Writer = CountingWriter;
@@ -115,38 +118,50 @@ impl Tables for CountingStore {
     fn prepare(&mut self, shape: &Shape) -> Self::Prepared {
         shape.clone()
     }
-    fn raw<'t>(&self, slot: &'t Self::Validated) -> impl TableColumns + Copy + 't + use<'t>
+    fn raw<'t>(
+        &self,
+        slot: &'t Self::Validated,
+    ) -> impl TableColumnsServicePort + Copy + 't + use<'t>
     where
         Self: 't,
     {
-        CountingReader::local(slot, true, self.indexes)
+        CountingReader::local(slot, true)
     }
     fn bound(&self, slot: &Self::Validated) -> Self::Table {
         Rc::clone(slot)
     }
-    fn bind_words(&mut self, slot: &Self::Validated, make: impl FnOnce() -> WordMap) {
+    fn words_bound(&self, slot: &Self::Validated) -> WordBinding {
+        if slot.words.get().is_some() {
+            WordBinding::Bound
+        } else {
+            WordBinding::Unbound
+        }
+    }
+    fn bind_words(&mut self, slot: &Self::Validated, map: WordMap) {
         if slot.rows != 0
-            && table::columns(&slot.shape)
+            && slot
+                .shape
+                .as_ref()
                 .iter()
                 .any(|column| column.kind == CellKind::Symbol)
         {
-            let _map = slot.words.get_or_init(make);
+            let _map = slot.words.get_or_init(|| map);
         }
     }
     fn write(&mut self, shape: &Shape, room: RowCount) -> CountingWriter {
         CountingWriter::new(
             shape,
             usize::from(room),
-            table::columns(shape).len(),
+            shape.as_ref().len(),
             &mut self.spare,
             &self.counters,
         )
     }
-    fn write_prefix(&mut self, shape: &Shape, source: &impl StoredRead) -> CountingWriter {
+    fn write_prefix(&mut self, shape: &Shape, width: Count, rows: RowCount) -> CountingWriter {
         CountingWriter::new(
             shape,
-            usize::from(source.rows()),
-            usize::from(source.width()),
+            usize::from(rows),
+            usize::from(width),
             &mut self.spare,
             &self.counters,
         )
@@ -155,7 +170,7 @@ impl Tables for CountingStore {
         CountingWriter::new(
             shape,
             usize::from(room),
-            table::columns(shape).len(),
+            shape.as_ref().len(),
             &mut Vec::new(),
             &self.counters,
         )
@@ -171,9 +186,7 @@ impl Tables for CountingStore {
         }
         writer
     }
-    fn filled(&mut self, fill: CountingWriter) -> Result<Self::Validated, TableError> {
-        fill.validate()
-    }
+
     fn distinct(&mut self, table: Self::Table) -> Self::Table {
         let mut order: Vec<_> = (0..table.rows).collect();
         let reader = self.read(&table);
@@ -185,7 +198,7 @@ impl Tables for CountingStore {
             return table;
         }
         order.sort_unstable();
-        let columns = (0..table::columns(&table.shape).len())
+        let columns = (0..table.shape.as_ref().len())
             .map(|column| order.iter().map(|&row| reader.word(row, column)).collect())
             .collect();
         LocalTable::new(
@@ -196,7 +209,7 @@ impl Tables for CountingStore {
         )
     }
     fn each_key(&self, table: &Self::Table, column: ColumnNumber) -> Keys {
-        let column = slot(u32::from(column));
+        let column = fake::slot(u32::from(column));
         let reader = self.read(table);
         let words = table.columns[column].keys.get_or_init(|| {
             let mut words: Vec<_> = (0..table.rows)
@@ -275,7 +288,7 @@ impl Tables for CountingStore {
                 _ => {
                     left.rows == right.rows
                         && (0..left.rows).all(|row| {
-                            (0..table::columns(&left.shape).len()).all(|column| {
+                            (0..left.shape.as_ref().len()).all(|column| {
                                 self.read(left).word(row, column)
                                     == self.read(right).word(row, column)
                             })
@@ -297,11 +310,11 @@ impl Tables for CountingStore {
     where
         Self: 't,
     {
-        CountingPieces::new(table, self.reach(table, column), key, self.indexes)
+        CountingPieces::new(table, self.reach(table, column), key)
     }
     fn reach(&self, table: &Self::Table, column: ColumnNumber) -> KeyReach {
         if matches!(table.data, Contents::Population(_))
-            && table::columns(&table.shape)[slot(u32::from(column))].kind == CellKind::Node
+            && table.shape.as_ref()[fake::slot(u32::from(column))].kind == CellKind::Node
         {
             KeyReach::FilePieces
         } else {

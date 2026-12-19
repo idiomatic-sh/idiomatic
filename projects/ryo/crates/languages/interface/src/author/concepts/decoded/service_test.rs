@@ -1,16 +1,18 @@
 //! Unit tests for `DecodedService`: decoded tokens, binary64 spellings, and exactness checks.
-
-use super::interface::Decoded as _;
-use super::service::DecodedService;
+use super::interface::DecodedServicePort;
 use super::types::{DecodedText, FloatBits, FloatBuffer};
-use crate::author::concepts::builders::interface::Builders as _;
-use crate::author::concepts::builders::service::BuildersService;
+use crate::author::concepts::builders::interface::BuildersServicePort as _;
+use crate::author::types_test::author_fixture;
+
 use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::service_test::completion::fixtures::LeafLog;
 use crate::author::types::ByteSlice;
-use ryo_relations::Flag;
-use ryo_table::{NameText, Offset, Position};
-use ryo_tree::KindBits;
+use instrumentation::Off;
+use instrumentation::PointName;
+use ryo_relations::cells::types::Flag;
+use ryo_table::table::types::{NameText, Offset, Position};
+use ryo_tree::tree_read::types::{KindBits, PropertyId};
 
 /// Formats a decimal string parsed as binary64 through `DecodedService::binary64_text`.
 fn spelled(written: &str) -> String {
@@ -18,8 +20,10 @@ fn spelled(written: &str) -> String {
         panic!("test fixture writes a valid binary64 value");
     };
     let mut buffer = FloatBuffer::default();
-    <&str>::from(DecodedService.binary64_text(FloatBits::from(value.to_bits()), &mut buffer))
-        .to_owned()
+    <&str>::from(
+        super::factory::new(Off).binary64_text(FloatBits::from(value.to_bits()), &mut buffer),
+    )
+    .to_owned()
 }
 
 /// Parses a decimal or base-prefixed literal into binary64 bits as a parser decodes it.
@@ -53,62 +57,78 @@ fn decoded(literal: &str) -> FloatBits {
 fn assert_all_exactness(rows: &[(&str, &str)], expected: Flag) {
     for &(written, literal) in rows {
         let cleaned = written.replace('_', "");
-        let actual =
-            DecodedService.exact_digits(NameText::from(cleaned.as_str()), decoded(literal));
+        let actual = super::factory::new(Off)
+            .exact_digits(NameText::from(cleaned.as_str()), decoded(literal));
         assert_eq!(actual, expected, "exactness mismatch for literal {literal}");
     }
 }
 
 #[test]
 fn a_decoded_token_keeps_the_text_its_library_read_and_a_plain_one_has_none() {
+    check(&super::factory::new(Off));
+}
+
+fn check(service: &impl DecodedServicePort) {
+    let mut buffer = FloatBuffer::default();
+    let bits = FloatBits::from((-0.0_f64).to_bits());
+    assert_eq!(
+        service.binary64_text(bits, &mut buffer),
+        NameText::from("-0.0")
+    );
+    assert_eq!(
+        service.exact_digits(NameText::from("15"), decoded("1.5")),
+        Flag::Raised
+    );
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
-    let mut builder = BuildersService.table_builder(
+    let mut builder = author_fixture::writer(Off).table_builder(
         &mut elements,
         &mut symbols,
         ByteSlice::from(b"\"\\u{41}\"fn".as_slice()),
     );
-    BuildersService.enter_node(&mut builder, KindBits::from(1_u16), Offset::from(0_u32));
-    BuildersService.decoded_token(
+    author_fixture::writer(Off).enter_node(
+        &mut builder,
+        KindBits::from(1_u16),
+        Offset::from(0_u32),
+    );
+    author_fixture::writer(Off).decoded_token(
         &mut builder,
         KindBits::from(2_u16),
         Offset::from(0_u32),
         Offset::from(8_u32),
         NameText::from("A"),
     );
-    BuildersService.token(
+    author_fixture::writer(Off).token(
         &mut builder,
         KindBits::from(3_u16),
         Offset::from(8_u32),
         Offset::from(10_u32),
     );
-    BuildersService.leave_node(&mut builder, Offset::from(10_u32));
+    author_fixture::writer(Off).leave_node(&mut builder, Offset::from(10_u32));
 
     assert_eq!(
-        DecodedService.decoded_at(&elements, Position::from(1_u32)),
+        service.property_at(&elements, Position::from(1_u32), PropertyId::default()),
+        DecodedText::Text(NameText::from("A")),
+    );
+    assert_eq!(
+        service.decoded_at(&elements, Position::from(1_u32)),
         DecodedText::Text(NameText::from("A")),
         "decoded token preserves its decoded text"
     );
     assert_eq!(
-        DecodedService.decoded_at(&elements, Position::from(2_u32)),
+        service.decoded_at(&elements, Position::from(2_u32)),
         DecodedText::Unrecorded,
         "plain token has no decoded text"
     );
     assert_eq!(
-        DecodedService.decoded_at(&elements, Position::from(0_u32)),
+        service.decoded_at(&elements, Position::from(0_u32)),
         DecodedText::Unrecorded,
         "node without property has no decoded text"
     );
-    if let Some(byte) = elements
-        .inner_mut()
-        .engine
-        .decoded_text
-        .as_mut_vec()
-        .first_mut()
-    {
+    if let Some(byte) = elements.0.engine.decoded_text.as_mut().first_mut() {
         *byte = 0xff_u8;
     }
     assert_eq!(
-        DecodedService.decoded_at(&elements, Position::from(1_u32)),
+        service.decoded_at(&elements, Position::from(1_u32)),
         DecodedText::NotUtf8,
         "corrupted non-UTF-8 decoded bytes report NotUtf8"
     );
@@ -290,10 +310,65 @@ fn unnormalized_syntax_spellings_are_rejected_while_normalized_ones_match() {
         ("1", "1e2", Flag::Raised),
     ];
     for (written, literal, expected) in cases {
-        let actual = DecodedService.exact_digits(NameText::from(written), decoded(literal));
+        let actual =
+            super::factory::new(Off).exact_digits(NameText::from(written), decoded(literal));
         assert_eq!(
             actual, expected,
             "exact_digits({written:?}, {literal:?}) mismatch"
         );
     }
+}
+
+#[test]
+fn normalized_decimal_significands_cannot_contain_two_points() {
+    assert_all_exactness(
+        &[
+            ("..", "0"),
+            ("0.0.", "0"),
+            ("1..2", "1.2"),
+            ("1.2.3", "1.23"),
+        ],
+        Flag::Lowered,
+    );
+}
+
+#[test]
+fn removing_leading_zeros_preserves_zero_in_each_radix() {
+    // The providers strip leading zeros after splitting off the exponent and radix prefix.
+    let normalized = ["", ".", "0x", "0b", "0o"];
+    for written in normalized {
+        assert_eq!(
+            super::factory::new(Off).exact_digits(NameText::from(written), decoded("0")),
+            Flag::Raised
+        );
+        assert_eq!(
+            super::factory::new(Off).exact_digits(NameText::from(written), decoded("1")),
+            Flag::Lowered
+        );
+    }
+}
+
+#[test]
+fn binary64_writer_preserves_negative_zero_and_reuses_the_worker_and_buffer() {
+    let kit = LeafLog::default();
+    let writer = super::factory::new(kit.clone());
+    let mut buffer = FloatBuffer::default();
+    for (value, expected) in [
+        (123.125_f64, "123.125"),
+        (-0.0_f64, "-0.0"),
+        (0.0_f64, "0.0"),
+    ] {
+        let text = writer.binary64_text(FloatBits::from(value.to_bits()), &mut buffer);
+        assert_eq!(<&str>::from(text), expected);
+    }
+    let point = PointName::from(
+        "ryo_language::author::concepts::decoded::service::Binary64Writer.binary64_text",
+    );
+    assert_eq!(
+        *kit.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        [point; 3],
+        "one leaf per formatted value"
+    );
 }

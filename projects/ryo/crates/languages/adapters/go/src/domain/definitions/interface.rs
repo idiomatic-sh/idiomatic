@@ -2,11 +2,14 @@
 
 use super::types::{Annotation, Assignment, Declaration, DeclarationShape};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use crate::domain::signatures::types::SignatureRefinement;
-use ryo_language::{Position, Symbol};
-
+use crate::domain::signature_lookup::types::SignatureRefinement;
+use ryo_language::AnnotatesRow;
+use ryo_language::AssignsRow;
+use ryo_language::DefinesRow;
+use ryo_language::Position;
+use ryo_language::Symbol;
 /// Operations for extracting Go declarations, type annotations, and string-literal assignments.
-pub(crate) trait Definitions {
+pub(crate) trait DefinitionsServicePort {
     /// Interns a Go refinement word into `symbols`.
     fn word(&self, symbols: &WalkWords<'_>, text: SignatureRefinement) -> Symbol;
     /// Classifies the declaration shape of `at`.
@@ -19,7 +22,7 @@ pub(crate) trait Definitions {
     fn type_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Declaration>;
     /// Iterates constant/variable declarations at a `ValueSpec`.
     fn value_declarations<'a>(
-        &self,
+        &'a self,
         tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Declaration> + 'a;
@@ -27,13 +30,13 @@ pub(crate) trait Definitions {
     fn import_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Declaration>;
     /// Iterates field/parameter/method/type-parameter declarations at a `Field`.
     fn field_declarations<'a>(
-        &self,
+        &'a self,
         tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Declaration> + 'a;
     /// Iterates short variable / range / type-switch variable declarations at `at`.
     fn variable_declarations<'a>(
-        &self,
+        &'a self,
         tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Declaration> + 'a;
@@ -46,20 +49,40 @@ pub(crate) trait Definitions {
     ) -> Option<Symbol>;
     /// Iterates type annotations attached to declarations at `at`.
     fn annotations<'a>(
-        &self,
+        &'a self,
         tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Annotation> + 'a;
-    /// Iterates string-literal assignments at `at`.
-    fn assignments<'a>(
-        &self,
+    /// Iterates string-literal declaration initializers at `at`.
+    fn initializers<'a>(
+        &'a self,
         tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Assignment> + 'a;
     /// Iterates every declaration emitted by `at`.
     fn declarations<'a>(
-        &self,
+        &'a self,
         tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Declaration> + 'a;
+
+    /// Stream the declarations of a file in syntax-kind order.
+    fn defines_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_>,
+        words: &'a WalkWords<'_>,
+    ) -> impl Iterator<Item = DefinesRow> + 'a;
+
+    /// Stream string-literal assignments and their owning scopes.
+    fn assigns_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_>,
+    ) -> impl Iterator<Item = AssignsRow> + 'a;
+
+    /// Stream the written annotations of declarations in this file.
+    fn annotates_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_>,
+        words: &'a WalkWords<'_>,
+    ) -> impl Iterator<Item = AnnotatesRow> + 'a;
 }

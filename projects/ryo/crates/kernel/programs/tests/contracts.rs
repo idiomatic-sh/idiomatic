@@ -7,3 +7,12 @@ mod fixtures;
 mod recorder;
 #[path = "suites/contracts.rs"]
 mod suites;
+
+#[path = "support/selection/factory.rs"]
+mod composition;
+
+#[path = "support/graph/factory.rs"]
+pub(crate) mod graph;
+
+#[path = "support/prepare/factory.rs"]
+mod prepare;

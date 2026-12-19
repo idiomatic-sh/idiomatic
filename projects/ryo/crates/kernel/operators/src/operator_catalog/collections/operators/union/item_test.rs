@@ -1,7 +1,20 @@
 //! The original set-union consumes both inputs and retains first encounter order.
-use super::item::union;
+use super::types::{UnionColumns, UnionSource};
+use crate::cases::Recipe;
+use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort as _;
+use crate::operator_catalog::concepts::output_binding::interface_test as outputs;
 use crate::test_tables::{Store, TestTable};
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use crate::{
+    operands::types::StepInputs, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::AntijoinArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, operator_catalog::types::SetArguments,
+    operator_catalog::types::UnionArguments, prepare::types::PlanInput, test_dispatch,
+};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+
 #[test]
 fn union_aligns_reordered_columns_and_keeps_the_first_row() {
     let shape = Shape::from(vec![
@@ -26,36 +39,168 @@ fn union_aligns_reordered_columns_and_keeps_the_first_row() {
     ]);
     let left = TestTable::from_rows(&shape, &[&[1, 3], &[0, 2]]);
     let right = TestTable::from_rows(&reversed, &[&[2, 0], &[2, 1], &[3, 1]]);
-    let result = union(
-        &mut Store::<false>::default(),
-        &shape,
-        &left.reader(),
-        &right.reader(),
-        &[1.into(), 0.into()],
-        &mut Vec::new(),
-    )
-    .expect("union");
+    let recorder = Recorder::default();
+    let owner = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), recorder.clone());
+    let sources = [
+        UnionSource {
+            input: 0.into(),
+            reader: left.reader(),
+        },
+        UnionSource {
+            input: 1.into(),
+            reader: right.reader(),
+        },
+    ];
+    let result = outputs::union(&owner, &mut Store::<false>::default(), sources.as_slice())
+        .union(
+            &shape,
+            UnionColumns::Restricted(&[1.into(), 0.into()]),
+            &mut Vec::new(),
+        )
+        .expect("union");
     assert!(result.names().eq(["file", "id"]));
     assert_eq!(result.rows_as_words(), [vec![1, 3], vec![0, 2], vec![1, 2]]);
+    let snapshot = recorder.snapshot().unwrap();
+    let measured = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        measured["ryo_operators::operator_catalog::collections::operators::union::item::union"]
+            .calls,
+        1
+    );
 }
 
 #[test]
-fn physical_distinct() -> Result<(), crate::OperatorFault> {
+fn restricted_union_refuses_wrong_width_and_missing_source_columns() {
+    let owner = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
+    let shape = test_dispatch::numeric_shape(2);
+    let left = TestTable::from_rows(&shape, &[&[1, 2]]);
+    let right = TestTable::from_rows(&test_dispatch::numeric_shape(3), &[&[3, 4, 5]]);
+    let sources = [
+        UnionSource {
+            input: 0.into(),
+            reader: left.reader(),
+        },
+        UnionSource {
+            input: 1.into(),
+            reader: right.reader(),
+        },
+    ];
+    let order = [2.into(), 0.into(), 1.into()];
+    let valid = outputs::union(&owner, &mut Store::<false>::default(), sources.as_slice())
+        .union(
+            &shape,
+            UnionColumns::Restricted(&order[..2]),
+            &mut Vec::new(),
+        )
+        .expect("the right reader may have an extra column");
+    assert_eq!(valid.rows_as_words(), [vec![1, 2], vec![5, 3]]);
+    let outside = [0.into(), 3.into()];
+    for columns in [&order[..1], &order[..], &outside[..]] {
+        let result = outputs::union(&owner, &mut Store::<false>::default(), sources.as_slice())
+            .union(&shape, UnionColumns::Restricted(columns), &mut Vec::new());
+        assert!(matches!(result, Err(OperatorFault::ShapeMismatch)));
+    }
+}
+
+#[test]
+fn union_validates_every_source_before_gathering_rows() {
+    let owner = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
+    let shape = test_dispatch::numeric_shape(2);
+    let input = TestTable::from_rows(&shape, &[&[1, 2]]);
+    let sources = [0, 1, 2].map(|ordinal| UnionSource {
+        input: ordinal.into(),
+        reader: input.reader(),
+    });
+    let order = [1.into(), 0.into(), 0.into(), 2.into()];
+    let mut numbers = vec![17_u32.into()];
+    let mut store = Store::<false>::default();
+    let invalid = outputs::union(&owner, &mut store, sources.as_slice()).union(
+        &shape,
+        UnionColumns::Authored {
+            width: 2.into(),
+            columns: &order,
+        },
+        &mut numbers,
+    );
+    assert!(matches!(invalid, Err(OperatorFault::ShapeMismatch)));
+    assert_eq!(numbers, [17_u32.into()]);
+    for (inputs, expected) in [
+        (&sources[..1], OperatorFault::MissingInput),
+        (&sources[..], OperatorFault::ShapeMismatch),
+        (&sources[1..], OperatorFault::ShapeMismatch),
+    ] {
+        let outcome = outputs::union(&owner, &mut store, inputs).union(
+            &shape,
+            UnionColumns::Restricted(&order[..2]),
+            &mut numbers,
+        );
+        assert_eq!(outcome.err(), Some(expected));
+        assert_eq!(numbers, [17_u32.into()]);
+    }
+}
+
+#[test]
+fn authored_union_keeps_the_mapping_for_each_surviving_input_when_an_earlier_one_is_empty() {
+    let recorder = Recorder::default();
+    let owner = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), recorder.clone());
+    let shape = test_dispatch::numeric_shape(2);
+    let first = TestTable::from_rows(&shape, &[&[1, 2], &[5, 7]]);
+    let third = TestTable::from_rows(&shape, &[&[2, 1], &[3, 4]]);
+    let sources = [
+        UnionSource {
+            input: 0.into(),
+            reader: first.reader(),
+        },
+        UnionSource {
+            input: 2.into(),
+            reader: third.reader(),
+        },
+    ];
+    let mut store = Store::<false>::default();
+    let mut numbers = Vec::new();
+    let mappings = [0.into(), 1.into(), 1.into(), 0.into()];
+    let result = outputs::union(&owner, &mut store, sources.as_slice())
+        .union(
+            &shape,
+            UnionColumns::Authored {
+                width: 2.into(),
+                columns: &mappings,
+            },
+            &mut numbers,
+        )
+        .expect("the second mapping belongs to the third source");
+    assert_eq!(result.rows_as_words(), [vec![1, 2], vec![5, 7], vec![4, 3]]);
+    let invalid = outputs::union(&owner, &mut store, sources.as_slice()).union(
+        &shape,
+        UnionColumns::Authored {
+            width: 2.into(),
+            columns: &mappings[..3],
+        },
+        &mut numbers,
+    );
+    assert!(matches!(invalid, Err(OperatorFault::ShapeMismatch)));
+    let snapshot = recorder.snapshot().unwrap();
+    let measured = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(measured["ryo_operators::operator_catalog::collections::operators::union::item::union_many"].calls, 2);
+}
+
+#[test]
+fn physical_distinct() -> Result<(), OperatorFault> {
     let source = "crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/distinct/item_test.rs";
 
     crate::cases::check(
         source,
         "a_projection_dropping_repeats_runs_it",
         &true,
-        &crate::test_dispatch::project_entered("operators.kernel.project")?,
+        &test_dispatch::project_entered("operators.kernel.project")?,
     );
     crate::cases::check(
         source,
         "a_projection_keeping_repeats_does_not_run_it",
         &false,
-        &crate::test_dispatch::entered_kernel(
+        &test_dispatch::entered_kernel(
             &crate::test_streams::all_selected(),
-            &[(&crate::test_dispatch::numeric_shape(1), &[&[3], &[3], &[7]])],
+            &[(&test_dispatch::numeric_shape(1), &[&[3], &[3], &[7]])],
             &[&[3], &[3], &[7]],
             "operators.kernel.project",
         )?,
@@ -65,9 +210,8 @@ fn physical_distinct() -> Result<(), crate::OperatorFault> {
 
 /// Compare both written associations over the same four hosted tables.
 #[test]
-fn union_succeeds() -> Result<(), crate::OperatorFault> {
-    use crate::{OperatorCall, PlanInput, UnionArguments};
-    let shape = crate::test_dispatch::numeric_shape(1);
+fn union_succeeds() -> Result<(), OperatorFault> {
+    let shape = test_dispatch::numeric_shape(1);
     let hosts = [[1, 2], [1, 2], [2, 3], [1, 3]].map(|values| {
         let first = [values[0]];
         let second = [values[1]];
@@ -76,16 +220,19 @@ fn union_succeeds() -> Result<(), crate::OperatorFault> {
     let call = OperatorCall::Union(UnionArguments {
         left: 0.into(),
         right: 1.into(),
+        extra: Vec::new(),
     });
     let hosted = |id: u32| PlanInput::Hosted(id.into());
     let node = |id: u32| PlanInput::Node(id.into());
     let run = |inputs: [[PlanInput<'_>; 2]; 3]| {
         let steps = inputs.each_ref().map(|pair| (&call, pair.as_slice()));
         let mut work = crate::test_worker::restore_graph(
+            crate::run_factory::empty_tree(),
+            crate::kernel_fixture::symbols(Off),
             &steps,
             &vec![shape.clone(); 4],
             Vec::new(),
-            instrumentation::Off,
+            Off,
         )?;
         work.input.hosted = hosts.to_vec();
         crate::test_streams::output(&mut work, 2)
@@ -112,11 +259,7 @@ fn union_succeeds() -> Result<(), crate::OperatorFault> {
 
 /// Whole-row and key-only probes differ on the second value and on repeated left rows.
 #[test]
-fn domain_set_rows_service_test_succeeds() -> Result<(), crate::OperatorFault> {
-    use crate::{
-        AntijoinArguments, OperatorCall, SetArguments, StepInputs, UnionArguments,
-        test_dispatch::hosted_rowset,
-    };
+fn domain_set_rows_service_test_succeeds() -> Result<(), OperatorFault> {
     let source = "crates/ryo/crates/operators/src/domain/set_rows/service_test.rs";
     let args = SetArguments {
         left: 0.into(),
@@ -131,6 +274,7 @@ fn domain_set_rows_service_test_succeeds() -> Result<(), crate::OperatorFault> {
             OperatorCall::Union(UnionArguments {
                 left: 0.into(),
                 right: 1.into(),
+                extra: Vec::new(),
             }),
             vec![vec![1, 8], vec![2, 9], vec![2, 10], vec![2, 99]],
         ),
@@ -149,7 +293,7 @@ fn domain_set_rows_service_test_succeeds() -> Result<(), crate::OperatorFault> {
             source,
             label,
             &rows,
-            &hosted_rowset(&call, &[(2, left), (2, right)])?,
+            &test_dispatch::hosted_rowset(&call, &[(2, left), (2, right)])?,
         );
     }
     let anti = OperatorCall::Antijoin(AntijoinArguments {
@@ -159,8 +303,8 @@ fn domain_set_rows_service_test_succeeds() -> Result<(), crate::OperatorFault> {
         right_on: vec!["1".to_owned().into()],
     });
     let matching: &[&[u64]] = &[&[99, 2]];
-    let against_right = hosted_rowset(&anti, &[(2, left), (2, matching)])?;
-    let against_empty = hosted_rowset(&anti, &[(2, left), (2, &[])])?;
+    let against_right = test_dispatch::hosted_rowset(&anti, &[(2, left), (2, matching)])?;
+    let against_empty = test_dispatch::hosted_rowset(&anti, &[(2, left), (2, &[])])?;
     crate::cases::check(
         source,
         "an_antijoin_is_a_keyed_anti_probe_of_every_left_row",
@@ -171,4 +315,37 @@ fn domain_set_rows_service_test_succeeds() -> Result<(), crate::OperatorFault> {
         &(against_right, against_empty),
     );
     Ok(())
+}
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &crate::cases::operator_calls(),
+        operator_sample!(Union, super::factory::new),
+        OperatorName::Union,
+        &[0, 1, 0],
+        crate::test_operations::schema(),
+        Recipe::Columns(&[9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+    );
+}
+
+#[test]
+fn union_rejects_the_right_sources_in_the_wrong_order() {
+    let failure = std::panic::catch_unwind(|| {
+        crate::cases::check_operator(
+            &crate::cases::operator_calls(),
+            operator_sample!(Union, super::factory::new),
+            OperatorName::Union,
+            &[1, 0, 0],
+            crate::test_operations::schema(),
+            Recipe::Columns(&[9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+        );
+    })
+    .expect_err("written order must be preserved");
+    assert!(
+        failure
+            .downcast_ref::<String>()
+            .expect("source order mismatch")
+            .contains("ordered producer references")
+    );
 }

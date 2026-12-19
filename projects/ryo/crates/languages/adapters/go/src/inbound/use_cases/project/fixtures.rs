@@ -1,39 +1,27 @@
-//! Test support local to the `project` use case tests: wiring `ProjectContract` with `ManifestReadingFake`.
+//! Go project reader with a fake manifest parser.
 
-use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
+use crate::domain::links::types::Linked;
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
-use crate::outbound::notes::factory::postcard;
-use crate::outbound::notes::interface::NotesPort;
-
-/// Test project ports backed by `ManifestReadingFake` and the real postcard notes codec.
-pub(crate) struct FakeProjectPorts<N> {
-    /// Fake manifest reader.
-    manifest: ManifestReadingFake,
-    /// Real notes codec.
-    notes: N,
-}
-
-impl<N> ProjectPorts for FakeProjectPorts<N>
-where
-    N: NotesPort,
-{
-    type Manifest = ManifestReadingFake;
-    type Notes = N;
-
-    fn manifest(&self) -> &Self::Manifest {
-        &self.manifest
-    }
-
-    fn notes(&self) -> &Self::Notes {
-        &self.notes
-    }
-}
-
-/// Builds a `ProjectContract` over `ManifestReadingFake` and `postcard`.
-#[must_use = "constructs a ProjectContract over ManifestReadingFake for unit tests"]
-pub(crate) fn fake_project() -> ProjectContract<impl ProjectPorts> {
-    ProjectContract::new(FakeProjectPorts {
-        manifest: ManifestReadingFake,
-        notes: postcard(),
-    })
+use crate::outbound::notes::adapters::postcard;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
+use ryo_language::project::concepts::provider::types::NoPerFileReader as NoPerFileProject;
+/// Bind the fake manifest parser and real notes codec for project tests.
+#[must_use = "builds the project reader for unit tests"]
+pub(super) fn fake_project()
+-> impl ProviderServicePort<Derived = Linked, PerFile = NoPerFileProject> {
+    let modules = crate::domain::modules::factory::new(QuietKit);
+    super::factory::new(
+        QuietKit,
+        ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+        },
+        crate::domain::manifests::factory::new(QuietKit),
+        crate::domain::links::factory::new(QuietKit, modules.clone()),
+        modules,
+        ManifestReadingFake,
+        postcard::factory::new(QuietKit),
+    )
 }

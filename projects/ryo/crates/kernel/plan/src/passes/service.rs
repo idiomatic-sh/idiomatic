@@ -1,57 +1,68 @@
-//! Marking passes service over expanded steps: uses, semijoins, counts, axes, and pushdown.
-
+//! Marking passes over expanded steps.
+use super::interface::PassesServicePort;
 use crate::expansion::types::Steps;
-use crate::lower::constants::{PlanCount, PlanPoint};
-use crate::passes::concepts::axis_marks::service::mark_axes;
-use crate::passes::concepts::expressions::types::MarkCount;
-use crate::passes::concepts::select_marks::service::{mark_counts, mark_pushdowns, mark_semijoins};
-use crate::passes::interface::Passes;
-use instrumentation::{Instruments, MeasurementCount};
-
-/// Concrete [`Passes`] service running uses, semijoins, counts, and axes passes.
-#[derive(Debug)]
-pub struct PassesService<I> {
-    /// Measuring adapter injected at construction.
+use crate::lower::constants::PlanPoint;
+use crate::passes::concepts::axis_marks::interface::AxisMarksServicePort;
+use crate::passes::concepts::plan_expressions::interface::PlanExpressionsServicePort;
+use crate::passes::concepts::plan_expressions::types::MarkCount;
+use crate::passes::concepts::select_marks::interface::SelectMarksServicePort;
+use instrumentation::Instruments;
+/// Mark one expanded pack for execution.
+#[derive(Clone, Debug)]
+pub(super) struct PassesService<I, E, A, S> {
+    /// The selected recorder.
     instruments: I,
+    /// Inspect expression reads and input ordinals.
+    expressions: E,
+    /// Reduce axes whose related column is unused.
+    axes: A,
+    /// Mark semijoins and counts and flatten unions.
+    selects: S,
 }
 
-impl<I> PassesService<I> {
-    /// Construct the marking passes service with its measuring adapter.
-    #[must_use = "Constructing PassesService has no effect unless handed to LowerService."]
-    pub fn new(instruments: I) -> Self
-    where
-        I: Instruments,
-    {
-        Self { instruments }
+impl<
+    I: Instruments,
+    E: PlanExpressionsServicePort,
+    A: AxisMarksServicePort,
+    S: SelectMarksServicePort,
+> PassesService<I, E, A, S>
+{
+    /// Bind the selected instruments and collaborators once for all packs.
+    pub(super) fn new(instruments: I, expressions: E, axes: A, selects: S) -> Self {
+        Self {
+            instruments,
+            expressions,
+            axes,
+            selects,
+        }
     }
 }
 
-impl<I: Instruments> Passes for PassesService<I> {
+impl<
+    I: Instruments,
+    E: PlanExpressionsServicePort,
+    A: AxisMarksServicePort,
+    S: SelectMarksServicePort,
+> PassesServicePort for PassesService<I, E, A, S>
+{
+    /// Apply the ordered passes to one pack of expanded steps.
     fn mark(&self, steps: &mut Steps) {
         let uses_start = self.instruments.enter(PlanPoint::PassUses.into());
+        let _flattened = self.selects.flatten_unions(steps);
         self.instruments.leave(uses_start, &[]);
 
-        let semijoin_start = self.instruments.enter(PlanPoint::PassSemijoins.into());
-        let semijoined = mark_semijoins(steps);
-        self.instruments
-            .leave(semijoin_start, &[mark_measurement(semijoined)]);
+        self.selects.mark_semijoins(steps);
 
         let count_start = self.instruments.enter(PlanPoint::PassCounts.into());
-        let counted = mark_counts(steps);
-        self.instruments
-            .leave(count_start, &[mark_measurement(counted)]);
+        let counted = self.selects.mark_counts(steps);
+        self.instruments.leave(count_start, &[counted.into()]);
 
         let axis_start = self.instruments.enter(PlanPoint::PassAxes.into());
-        let marked_axes = MarkCount(mark_axes(steps).0 + mark_pushdowns(steps).0);
-        self.instruments
-            .leave(axis_start, &[mark_measurement(marked_axes)]);
-    }
-}
-
-/// Convert a [`MarkCount`] into the `rows_out` measurement counter.
-fn mark_measurement(count: MarkCount) -> MeasurementCount {
-    MeasurementCount {
-        name: PlanCount::RowsOut.into(),
-        value: u64::try_from(count.0).unwrap_or(u64::MAX).into(),
+        let marked_axes = MarkCount(
+            self.axes.pushdown_axis_domains(steps).0
+                + self.axes.mark_axes(steps).0
+                + self.expressions.mark_pushdowns(steps).0,
+        );
+        self.instruments.leave(axis_start, &[marked_axes.into()]);
     }
 }

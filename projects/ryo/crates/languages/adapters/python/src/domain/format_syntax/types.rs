@@ -1,4 +1,8 @@
 //! Plain application-owned format parser values.
+use ryo_language::Integer;
+use ryo_language::NameText;
+use ryo_language::Position;
+use std::fmt::{Display, Formatter, Result as FmtResult};
 
 /// The grammar used to parse a caller-selected format input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,14 +147,30 @@ impl From<FormatProperty> for usize {
         usize::from(bool::from(value))
     }
 }
-/// Recognition tells the grammar cursor whether to consume a flag character.
+/// A recognized flag character in a percent conversion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FlagRecognition {
-    /// The character was recognized as a percent-format flag and consumed.
-    Consumed,
-    /// The character is not a percent-format flag.
-    Other,
+pub(crate) enum FormatFlag {
+    /// Prefix a blank.
+    Space,
+    /// Use alternate numeric output.
+    Alternate,
+    /// Show the sign.
+    Sign,
+    /// Align to the left.
+    Left,
+    /// Pad with zeroes.
+    Zero,
 }
+
+/// The two columns describing where a conversion obtains its input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ArgumentSelection<'a> {
+    /// Vocabulary label for the selection mode.
+    pub(crate) kind: NameText<'static>,
+    /// Empty when positional.
+    pub(crate) key: NameText<'a>,
+}
+
 /// One decoded Unicode scalar supplied to percent grammar operations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FormatCharacter(pub char);
@@ -196,8 +216,45 @@ pub(crate) struct FormatMappingKey(pub String);
 /// The selected grammar's borrowed input; no decoding or copying is implied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FormatInput<'a>(pub &'a str);
-impl std::fmt::Display for FormatCharacter {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(&self.0, f)
+impl Display for FormatCharacter {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Display::fmt(&self.0, f)
     }
+}
+
+/// The parse summary of one string and its stable outcome label.
+#[derive(Clone, Copy)]
+pub(crate) struct Summarized {
+    /// What the conversions consume and select.
+    pub summary: FormatSummary,
+    /// How the string parsed.
+    pub outcome: NameText<'static>,
+}
+
+/// The error category, character and scalar index of one malformed string, or empty defaults.
+#[derive(Clone, Copy)]
+pub(crate) struct ErrorParts {
+    /// The error category, or `none`.
+    pub category: NameText<'static>,
+    /// The offending character, when the error names one.
+    pub character: Option<FormatCharacter>,
+    /// The scalar index of the error.
+    pub index: Integer,
+}
+
+/// One decoded carrier, with no static parse for a dynamic value.
+#[derive(Debug)]
+pub(crate) struct PercentOutcome {
+    /// Original expression identity.
+    pub(crate) id: Position,
+    /// Grammar answer, unavailable when interpolation determines the input.
+    pub(crate) parsed: Option<FormatParseResult>,
+}
+
+/// Operations selected for one worker.
+pub(super) struct FormatSyntaxInputs<N, Voc> {
+    /// Selected spelling.
+    pub(super) spelling: Voc,
+    /// Selected nodes.
+    pub(super) nodes: N,
 }

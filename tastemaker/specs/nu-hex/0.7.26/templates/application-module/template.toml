@@ -1,0 +1,39 @@
+description = "The application operation’s module declarations."
+why = "Callers use the local factory and the operation interface. The implementation and its test stay private."
+content = '''
+//! The `{{ application }}` operation.
+{%- if present["concepts-module"] | default(false) or subconcept is defined %}
+mod concepts;
+{%- endif %}
+{% if scaffold | default(false) %}
+pub(crate) mod factory;
+pub(crate) mod interface;
+mod service;
+
+#[cfg(test)]
+mod service_test;
+{% endif %}
+'''
+
+[params]
+application = { type = "identifier", description = "The operation captured from the module path." }
+
+[given]
+file = 'src/application/weigh.rs'
+params = { application = 'weigh' }
+
+[[scenarios]]
+id = 'operation'
+scenario = 'An operation declares its factory, contract, implementation and behavioral test.'
+given.files.'src/application/weigh.rs' = '''
+pub(crate) mod factory;
+pub(crate) mod interface;
+mod service;
+#[cfg(test)]
+mod service_test;
+'''
+
+[[scenarios]]
+id = 'missing'
+scenario = 'A placed application module must exist.'
+then.findings = [{ rule = "application-module#count", path = "." }]

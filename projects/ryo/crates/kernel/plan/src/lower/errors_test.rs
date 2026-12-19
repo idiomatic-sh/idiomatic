@@ -1,13 +1,23 @@
 //! Sibling error proofs covering every [`PlanError`] and [`PlanLoweringError`] variant.
-
+use crate::lower::errors::PackAlias;
 use crate::lower::errors::PlanError;
-use crate::lower::types::{
-    PackAlias, PlanLoweringError, UnknownKind, UnplannedLine, UnplannedPack, WrittenText,
-};
-use ryo_operators::{OperatorFault, StepNumber};
-use ryo_relations::{KindWord, LanguageName};
-use ryo_ryoql::{Attribution, ByteOffset, CheckError, QuerySpan, RefusalMessage};
-use ryo_table::{ColumnName, Shape};
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::UnknownKind;
+use crate::lower::errors::UnplannedLine;
+use crate::lower::errors::UnplannedPack;
+use crate::lower::errors::WrittenText;
+use ryo_operators::operator_catalog::errors::NoColumnNamedFault;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::steps::types::StepNumber;
+use ryo_relations::description::types::KindWord;
+use ryo_relations::description::types::LanguageName;
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::query_tokens::types::Attribution;
+use ryo_ryoql::query_tokens::types::ByteOffset;
+use ryo_ryoql::query_tokens::types::QuerySpan;
+use ryo_ryoql::query_tokens::types::RefusalMessage;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::ColumnName;
 
 #[test]
 fn plan_error_formats_and_matches_every_variant() {
@@ -19,10 +29,10 @@ fn plan_error_formats_and_matches_every_variant() {
                 start: ByteOffset::from(0_usize),
                 end: ByteOffset::from(4_usize),
             },
-            fault: OperatorFault::NoColumnNamed {
+            fault: OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
                 name: ColumnName::from(String::from("missing")),
                 shape: Shape::from(Vec::new()),
-            },
+            })),
         },
         PlanError::MissingEmit,
         PlanError::UnknownKind(UnknownKind {
@@ -87,7 +97,10 @@ fn plan_error_formats_and_matches_every_variant() {
             }
         }
     }
+}
 
+#[test]
+fn lowering_errors_preserve_names_and_display_messages() {
     let lowering_variants = [
         (
             PlanLoweringError::UnknownParameter(WrittenText::from(String::from("p"))),
@@ -110,6 +123,14 @@ fn plan_error_formats_and_matches_every_variant() {
             "unplanned query computed column without a name",
         ),
     ];
+    let PlanLoweringError::UnknownParameter(parameter) = &lowering_variants[0].0 else {
+        panic!("expected parameter fault")
+    };
+    assert_eq!(parameter.as_ref(), "p");
+    let PlanLoweringError::UnknownFragment(fragment) = &lowering_variants[2].0 else {
+        panic!("expected fragment fault")
+    };
+    assert_eq!(fragment.as_ref(), "f");
     for (reason, expected) in lowering_variants {
         assert_eq!(PlanError::Unplanned(reason).to_string(), expected);
     }

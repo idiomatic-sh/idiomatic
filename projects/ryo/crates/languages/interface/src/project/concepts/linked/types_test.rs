@@ -1,99 +1,105 @@
-//! Unit tests for `LinkedProject` storage helpers and `Debug`.
-
-use super::types::LinkedProject;
-use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author::types::{
-    Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
-};
-use crate::connection::concepts::manifest::types::{
-    ManifestReader, ProjectRequest, Resolved, Support,
-};
+//! Unit tests for `LinkedService` storage helpers and `Debug`.
+use super::interface::LinkedServicePort as _;
+use super::types::RegisteredManifest;
+use crate::author::types::{EntryObservation, ObservedEntries};
+use crate::author::types::{ManifestName, PrimaryFileRole, SourcePath};
+use crate::connection::concepts::manifest::interface::{ManifestReader, ManifestServicePort};
+use crate::connection::concepts::manifest::types::{ProjectRequest, Resolved, Support};
 use crate::connection::errors::ProjectError;
-use crate::project::interface::ProjectUseCase;
-use crate::project::service::absent;
+use crate::project::concepts::project_entry::interface::ProjectEntrySource;
+use crate::project::concepts::provider::interface::PerFileHandle;
+use crate::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use crate::project::concepts::provider::types::NoPerFileReader;
 use instrumentation::Off;
-use ryo_relations::{AbsenceCause, FileId, RowWriter};
+use ryo_relations::catalog::schema::{
+    AnalyzedSource, FilePackage, ManifestDiagnostic, ModuleIdentity, PackageDependency,
+    ProjectNamespaceMembership, SourceDependency, WorkspaceMember,
+};
+use ryo_relations::terms::types::AbsenceCause;
 
 struct EmptyProjectUseCase;
 
 impl ProjectUseCase for EmptyProjectUseCase {
     type Derived = ();
+    type PerFile = NoPerFileReader;
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
+        observed.as_ref()
+    }
+
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+        PerFileHandle::Unsupported
+    }
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
     }
     fn primary_role(&self, _: SourcePath<'_>) -> PrimaryFileRole {
         PrimaryFileRole::Source
     }
-    fn project_entries(&self, _: &ProjectRequest, _: &mut ProjectEntries) {}
-    fn file_entries(&self, _: &ProjectRequest, _: FileId, _: &Bytes, _: &mut ProjectEntries) {}
-    fn file_rows(
-        &self,
-        _: &ProjectRequest,
-        _: FileId,
-        _: &Bytes,
-        _: &ObservedEntries,
-        _: &mut Symbols,
-        _: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
+        ProjectEntrySource::Absent
     }
-    fn resolve(&self, _: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
+    fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
         Ok(Resolved::default())
     }
-    fn package_dependency(
-        &self,
-    ) -> Support<ManifestReader<ryo_relations::package_dependency::PackageDependency, ()>> {
-        absent(AbsenceCause::NoManifests)
+    fn package_dependency<Worker>(&self) -> Support<ManifestReader<PackageDependency, (), Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(AbsenceCause::NoManifests)
     }
-    fn workspace_member(
-        &self,
-    ) -> Support<ManifestReader<ryo_relations::workspace_member::WorkspaceMember, ()>> {
-        absent(AbsenceCause::NoManifests)
+    fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, (), Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(AbsenceCause::NoManifests)
     }
-    fn source_dependency(
-        &self,
-    ) -> Support<ManifestReader<ryo_relations::source_dependency::SourceDependency, ()>> {
-        absent(AbsenceCause::NoManifests)
+    fn source_dependency<Worker>(&self) -> Support<ManifestReader<SourceDependency, (), Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(AbsenceCause::NoManifests)
     }
-    fn analyzed_source(
-        &self,
-    ) -> Support<ManifestReader<ryo_relations::analyzed_source::AnalyzedSource, ()>> {
-        absent(AbsenceCause::NoManifests)
+    fn analyzed_source<Worker>(&self) -> Support<ManifestReader<AnalyzedSource, (), Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(AbsenceCause::NoManifests)
     }
-    fn file_package(
-        &self,
-    ) -> Support<ManifestReader<ryo_relations::file_package::FilePackage, ()>> {
-        absent(AbsenceCause::NoManifests)
+    fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, (), Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(AbsenceCause::NoManifests)
     }
-    fn module_identity(
-        &self,
-    ) -> Support<ManifestReader<ryo_relations::module_identity::ModuleIdentity, ()>> {
-        absent(AbsenceCause::NoManifests)
+    fn module_identity<Worker>(&self) -> Support<ManifestReader<ModuleIdentity, (), Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(AbsenceCause::NoManifests)
     }
-    fn project_namespace_membership(
+    fn project_namespace_membership<Worker>(
         &self,
-    ) -> Support<
-        ManifestReader<ryo_relations::project_namespace_membership::ProjectNamespaceMembership, ()>,
-    > {
-        absent(AbsenceCause::NoManifests)
+    ) -> Support<ManifestReader<ProjectNamespaceMembership, (), Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(AbsenceCause::NoManifests)
     }
-    fn manifest_diagnostic(
-        &self,
-    ) -> Support<ManifestReader<ryo_relations::manifest_diagnostic::ManifestDiagnostic, ()>> {
-        absent(AbsenceCause::NoManifests)
+    fn manifest_diagnostic<Worker>(&self) -> Support<ManifestReader<ManifestDiagnostic, (), Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(AbsenceCause::NoManifests)
     }
 }
 
 #[test]
 fn linked_project_accessors_and_debug() {
-    let linked = LinkedProject::new(EmptyProjectUseCase, Off);
+    let linked = crate::link!(@compose EmptyProjectUseCase,Off,crate::author::types_test::author_fixture::table(),RegisteredManifest);
+    assert!(linked.manifest_names().is_empty(), "borrows ProjectUseCase");
+    assert_eq!(size_of_val(&linked), size_of::<Off>());
     assert!(
-        linked.project.manifests().is_empty(),
-        "borrows ProjectUseCase"
-    );
-    assert_eq!(format!("{:?}", linked.instruments), "Off");
-    assert!(
-        format!("{linked:?}").contains("LinkedProject"),
-        "Debug names LinkedProject"
+        format!("{linked:?}").contains("LinkedService"),
+        "Debug names LinkedService"
     );
 }

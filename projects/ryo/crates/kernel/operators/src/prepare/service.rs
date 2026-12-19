@@ -1,197 +1,112 @@
-//! Assemble logical graphs and read the immutable results of binding.
-use crate::kernels::concepts::binding::interface::KernelPrepare;
-use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::steps::types::PlanNodeId;
-use crate::prepare::interface::Prepare;
-use crate::prepare::types::BoundNode;
+//! Bind logical plans to reusable kernel recipes.
+use super::schema::CompileScopeGuard;
+use crate::kernel_prepare::interface::KernelPrepareServicePort;
+use crate::kernel_prepare::types::PreparedStep;
+use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
+use crate::operator_catalog::types::{OperatorCall as Call, OperatorCall};
+use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
+use crate::prepare::concepts::graph_binding::interface::GraphBindingServicePort;
+use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
+use crate::prepare::concepts::stop_meta::interface::StopMetaServicePort;
+use crate::prepare::concepts::subgraph::interface::SubgraphServicePort;
+use crate::prepare::interface::PrepareServicePort;
+use crate::prepare::types::PreparingGraph;
 use crate::prepare::types::{
-    BoundSource, DeclaredInput, Gate, InputDemand, LogicalNode, LogicalProgram, PlanInput,
-    PreparedProgram, RuleFault, RuleOrdinal, RuleOutput, StepSummary, SubjectScope,
+    BoundGraph, BoundNode, BoundSource, DirectRelationInput, EmissionMode, FaultRisk, InputNumber,
+    InputSet, LogicalProgram, PreparedNode, PreparedOverview, PreparedProgram, Producer,
+    RelationInputs, RowFailure, RuleDemands, RuleOrdinal, SelectCall,
 };
+use crate::steps::schema::NodeAddress;
+use crate::steps::types::PlanNodeId;
+use instrumentation::{Instruments, MeasurementCount};
+use rustc_hash::FxHashMap;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::types::{CellWord, Count};
+use std::ops::Index;
+use std::sync::Arc;
 
-use ryo_table::{ColumnNumber, Shape};
-
-use super::concepts::demands::service::plan_index;
-
-/// Open a fresh graph for the rules being planned.
-#[must_use = "the new graph is empty until the caller adds nodes"]
-pub fn logical_program<'p>() -> LogicalProgram<'p> {
-    LogicalProgram::default()
+impl<K: KernelPrepareServicePort> Drop for CompileScopeGuard<'_, K> {
+    fn drop(&mut self) {
+        if let Some(scope) = self.scope.take() {
+            KernelPrepareServicePort::end_compile_scope(self.kernels, scope);
+        }
+    }
 }
-/// Register the shape supplied by a plan input.
-pub fn input<'p>(program: &mut LogicalProgram<'p>, source: PlanInput<'p>, shape: Shape) {
-    program
-        .as_mut()
-        .sources
-        .push(DeclaredInput { source, shape });
-}
-/// Append one node and return its ordinal.
-///
-/// # Panics
-/// Panics when the program exceeds the node identifier space.
-pub fn node<'p>(program: &mut LogicalProgram<'p>, node: LogicalNode<'p>) -> PlanNodeId {
-    let id = u32::try_from(program.as_ref().nodes.len());
-    assert!(id.is_ok(), "operator plan node ordinal exceeds u32");
-    program.as_mut().nodes.push(node);
-    program.as_mut().subjects.push(SubjectScope::AllRows);
-    id.unwrap_or_default().into()
-}
-/// Associate a rule with its emitted node and subject column.
-pub fn emit(
-    program: &mut LogicalProgram<'_>,
-    rule: RuleOrdinal,
-    node: PlanNodeId,
-    column: ColumnNumber,
-) {
-    program
-        .as_mut()
-        .emits
-        .push(RuleOutput { rule, node, column });
-}
-/// Set the admission rule for the requested node.
-///
-/// # Panics
-/// Panics for a node that was never added to this program.
-pub fn subject(program: &mut LogicalProgram<'_>, node: PlanNodeId, scope: SubjectScope) {
-    *std::ops::IndexMut::index_mut(&mut program.as_mut().subjects, plan_index(node).0) = scope;
-}
-/// Borrow all original demands in visitation order.
-#[must_use = "the caller uses these demands to supply inputs"]
-pub fn demands(program: &PreparedProgram) -> &[InputDemand] {
-    &program.as_ref().demands
-}
-/// Read the demands belonging to a single rule.
-pub fn rule_demands(program: &PreparedProgram, rule: RuleOrdinal) -> &[InputDemand] {
-    program
-        .as_ref()
-        .rule_demands
-        .get(&rule)
-        .map_or(&[], Vec::as_slice)
-}
-/// Inspect the rules refused during preparation.
-#[must_use = "the caller reports the rules that failed preparation"]
-pub fn refused(program: &PreparedProgram) -> &[RuleFault] {
-    &program.as_ref().refused
-}
-
-/// The signed read-only selectors require an ID returned by this program's node registration.
-///
-/// # Panics
-/// Panics when handed an ID outside the bound graph.
-pub(crate) fn bound_node(program: &PreparedProgram, node: PlanNodeId) -> &BoundNode {
-    std::ops::Index::index(&program.as_ref().nodes, plan_index(node).0)
-}
-/// Retrieve the typed call shared by evaluation and planning.
-///
-/// # Panics
-/// Panics if the node ordinal is outside this program.
-#[must_use = "this selector borrows the call registered for this node"]
-pub fn call(program: &PreparedProgram, node: PlanNodeId) -> &OperatorCall {
-    &bound_node(program, node).call
-}
-/// Node-valued inputs in the call's written order.
-///
-/// # Panics
-/// Panics if the node ordinal is outside this program.
-#[must_use = "these ordinals identify the nodes consumed by this call"]
-pub fn inputs(program: &PreparedProgram, node: PlanNodeId) -> &[PlanNodeId] {
-    &bound_node(program, node).inputs
-}
-/// Every input, including borrowed native providers.
-///
-/// # Panics
-/// Panics if the node ordinal is outside this program.
-#[must_use = "these sources include borrowed relations as well as nodes"]
-pub fn sources(program: &PreparedProgram, node: PlanNodeId) -> &[BoundSource] {
-    &bound_node(program, node).sources
-}
-/// Read the resolved output shape.
-///
-/// # Panics
-/// Panics if the node ordinal is outside this program.
-#[must_use = "the output writer uses the resolved shape"]
-pub fn shape(program: &PreparedProgram, node: PlanNodeId) -> &Shape {
-    &bound_node(program, node).shape
-}
-/// Read the screen's row and column proof for this node.
-///
-/// # Panics
-/// Panics if the node ordinal is outside this program.
-#[must_use = "the screen reads this summary before opening rows"]
-pub fn summary(program: &PreparedProgram, node: PlanNodeId) -> &StepSummary {
-    &bound_node(program, node).summary
-}
-/// Read the early-exit inputs for a node.
-///
-/// # Panics
-/// Panics if the node ordinal is outside this program.
-#[must_use = "the gate identifies the inputs required to evaluate this node"]
-pub fn gate(program: &PreparedProgram, node: PlanNodeId) -> &Gate {
-    &summary(program, node).gate
-}
-/// Read the subject restriction assigned during lowering.
-///
-/// # Panics
-/// Panics if the node ordinal is outside this program.
-#[must_use = "the caller applies this restriction when admitting rows"]
-pub fn subject_scope(program: &PreparedProgram, node: PlanNodeId) -> SubjectScope {
-    bound_node(program, node).scope
-}
-
-use instrumentation::Instruments;
-use ryo_symbols::Intern;
-use ryo_table::CellWord;
 
 /// Bind an entire logical graph before asking the selected kernels for reusable records.
 #[derive(Clone, Debug)]
-pub struct PrepareService<K, I> {
-    /// Kernels used to bind or execute the prepared call.
-    kernels: K,
-    /// Observer supplied by the composition root.
+pub(super) struct PrepareService<B, M, S, P, I> {
+    /// Validate dependencies and construct the bound graph.
+    binding: B,
+    /// Precompute static emptiness propagation.
+    stops: M,
+    /// Discover closed partitions for probe execution.
+    subgraphs: S,
+    /// Compile syntax prefixes.
+    prefixes: P,
+    /// Record graph preparation.
     instruments: I,
 }
-impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
-    /// Install kernel preparation and the observer at composition time.
-    pub fn new(kernels: K, instruments: I) -> Self {
+impl<
+    B: GraphBindingServicePort,
+    M: StopMetaServicePort,
+    S: SubgraphServicePort,
+    P: PrefixCompilationServicePort + Sync,
+    I: Instruments,
+> PrepareService<B, M, S, P, I>
+{
+    /// Retain the stages selected by the caller.
+    pub(super) const fn new(
+        binding: B,
+        stops: M,
+        subgraphs: S,
+        prefixes: P,
+        instruments: I,
+    ) -> Self {
         Self {
-            kernels,
+            binding,
+            stops,
+            subgraphs,
+            prefixes,
             instruments,
         }
     }
-
     /// Validate the execution graph, bind row recipes, then collect the physical demands of each emitted rule.
-    fn bind_program<Sym>(
+    fn bind_program(
         &self,
         logical: &LogicalProgram<'_>,
         kind_words: &[CellWord],
-        symbols: &mut Sym,
-    ) -> Result<PreparedProgram, OperatorFault>
-    where
-        Sym: Intern,
-    {
-        let mut graph = crate::prepare::concepts::binding::service::build_graph(logical, symbols)?;
+        symbols: &mut Dictionary,
+    ) -> Result<PreparedProgram, OperatorFault> {
+        let mut graph = self.binding.build_graph(logical, symbols)?;
         let admission_faults = self.bind_steps(&mut graph, kind_words, symbols)?;
-        crate::prepare::concepts::demands::service::collect_demands(
-            &mut graph,
-            logical,
-            &admission_faults,
-        )?;
+        self.binding
+            .demands()
+            .collect_demands(&mut graph, logical, &admission_faults)?;
+        self.subgraphs.precompute_partition_subgraphs(&mut graph);
+        let prefix = self
+            .prefixes
+            .compile_program(graph.as_ref(), kind_words, symbols);
+        PreparingGraph::from(&mut graph).0.prefix = prefix;
         Ok(graph)
     }
 
     /// Compile each viable kernel once while preserving row-dependent failure for the worker.
-    fn bind_steps<Sym>(
+    fn bind_steps(
         &self,
         graph: &mut PreparedProgram,
         kind_words: &[CellWord],
-        symbols: &mut Sym,
-    ) -> Result<rustc_hash::FxHashMap<PlanNodeId, OperatorFault>, OperatorFault>
-    where
-        Sym: Intern,
-    {
-        graph.as_mut().compile_cache = Some(std::sync::Mutex::default());
-        let mut faults = rustc_hash::FxHashMap::default();
+        symbols: &mut Dictionary,
+    ) -> Result<FxHashMap<PlanNodeId, OperatorFault>, OperatorFault> {
+        let kernels = self.binding.kernels();
+        let scope = KernelPrepareServicePort::begin_compile_scope(kernels);
+        let mut scope_guard = CompileScopeGuard {
+            kernels,
+            scope: Some(scope),
+        };
+        PreparingGraph::from(&mut *graph).0.compile_scope = Some(scope);
+        let mut faults = FxHashMap::default();
         let outcome = (|| -> Result<(), OperatorFault> {
             for index in 0..graph.as_ref().nodes.len() {
                 let node = graph
@@ -203,11 +118,7 @@ impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
                     .map_err(|_overflow| OperatorFault::WrongOperation)?
                     .into();
                 if !faults.is_empty()
-                    && let Some(fault) =
-                        crate::prepare::concepts::binding::service::inherited_schema_fault(
-                            node, &faults,
-                        )
-                        .cloned()
+                    && let Some(fault) = inherited_schema_fault(node, &faults).cloned()
                 {
                     let _prior = faults.insert(id, fault);
                 }
@@ -215,29 +126,47 @@ impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
                     continue;
                 }
                 let shapes = node.source_shapes.iter().collect::<Vec<_>>();
-                let result = self
-                    .kernels
-                    .prepare(graph, id, &shapes, kind_words, symbols);
-                crate::prepare::concepts::binding::service::record_step_result(
-                    graph,
-                    id,
-                    result,
-                    &mut faults,
-                )?;
+                let result = kernels.prepare(graph, id, &shapes, kind_words, symbols);
+                record_step_result(graph, id, result, &mut faults)?;
             }
             Ok(())
         })();
-        graph.as_mut().compile_cache = None;
+        PreparingGraph::from(&mut *graph).0.compile_scope = None;
+        if let Some(active) = scope_guard.scope.take() {
+            KernelPrepareServicePort::end_compile_scope(kernels, active);
+        }
         outcome?;
+        let nodes = &mut PreparingGraph::from(&mut *graph).0.nodes;
+        for index in 0..nodes.len() {
+            let upstream_fault = nodes.get(index).is_some_and(|node| {
+                node.profile.subgraph_may_fault == FaultRisk::Clean
+                    && node.inputs.iter().any(|&up| {
+                        nodes.get(NodeAddress::from(up).0).is_some_and(|upstream| {
+                            upstream.profile.subgraph_may_fault == FaultRisk::MayFault
+                        })
+                    })
+            });
+            if upstream_fault && let Some(node) = nodes.get_mut(index) {
+                node.profile.subgraph_may_fault = FaultRisk::MayFault;
+            }
+        }
+        self.stops.populate_stop_metadata(graph);
         Ok(faults)
     }
 }
-impl<K: KernelPrepare, I: Instruments> Prepare for PrepareService<K, I> {
+impl<
+    B: GraphBindingServicePort,
+    M: StopMetaServicePort,
+    S: SubgraphServicePort,
+    P: PrefixCompilationServicePort + Sync,
+    I: Instruments,
+> PrepareServicePort for PrepareService<B, M, S, P, I>
+{
     fn prepare(
         &self,
         program: &LogicalProgram<'_>,
         kind_words: &[CellWord],
-        symbols: &mut impl Intern,
+        symbols: &mut Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
         let start = self
             .instruments
@@ -249,18 +178,203 @@ impl<K: KernelPrepare, I: Instruments> Prepare for PrepareService<K, I> {
         self.instruments.leave(
             start,
             &[
-                instrumentation::MeasurementCount {
+                MeasurementCount {
                     name: crate::prepare::constants::ROWS_IN.into(),
-                    value: u64::try_from(program.as_ref().nodes.len())
+                    value: u64::try_from(program.0.nodes.len())
                         .unwrap_or(u64::MAX)
                         .into(),
                 },
-                instrumentation::MeasurementCount {
+                MeasurementCount {
                     name: crate::prepare::constants::ROWS_OUT.into(),
                     value: u64::try_from(count).unwrap_or(u64::MAX).into(),
                 },
             ],
         );
         answer
+    }
+}
+
+/// Store a prepared kernel step or record its admission fault on the bound node.
+fn record_step_result(
+    graph: &mut PreparedProgram,
+    id: PlanNodeId,
+    result: Result<PreparedStep, OperatorFault>,
+    faults: &mut FxHashMap<PlanNodeId, OperatorFault>,
+) -> Result<(), OperatorFault> {
+    let record = PreparingGraph::from(&mut *graph)
+        .0
+        .nodes
+        .get_mut(NodeAddress::from(id).0)
+        .ok_or(OperatorFault::MissingInput)?;
+    let refusal = match result {
+        Ok(bound) => {
+            let refusal = if let BoundOperation::Select(selection) = &bound.0.data {
+                selection.admission.as_deref().cloned()
+            } else {
+                None
+            };
+            record.binding = Some(Arc::new(bound));
+            refusal
+        }
+        Err(fault) => Some(fault),
+    };
+    if let Some(fault) = refusal {
+        if let Some(fault) = schema_fault(&record.call, id, fault) {
+            let _first = faults.entry(id).or_insert(fault);
+        }
+        record.summary.fails = RowFailure::OnRows(InputSet(
+            (0..record.producers.len()).map(InputNumber::from).collect(),
+        ));
+        record.profile.subgraph_may_fault = FaultRisk::MayFault;
+    }
+    Ok(())
+}
+
+/// Follow only the predecessor schemas consulted by the original static operation.
+fn inherited_schema_fault<'a>(
+    node: &BoundNode,
+    faults: &'a FxHashMap<PlanNodeId, OperatorFault>,
+) -> Option<&'a OperatorFault> {
+    let fault = |source: &Producer| {
+        if let Producer::Node(id) = source {
+            faults.get(id)
+        } else {
+            None
+        }
+    };
+    if let Call::Difference(set) | Call::Intersection(set) = &node.call {
+        let left = set.written_inputs.0.iter().position(|id| *id == set.left)?;
+        return fault(node.producers.get(left)?);
+    }
+    if matches!(
+        &node.call,
+        Call::Axis(_) | Call::Antijoin(_) | Call::Union(_)
+    ) {
+        return fault(node.producers.first()?);
+    }
+    node.producers.iter().find_map(fault)
+}
+
+/// A select's predicate belongs to its schema in build 139. Keep the authored source ordinals
+/// on the rule diagnostic, independently of a future file's first-ask fault.
+fn schema_fault(
+    call: &OperatorCall,
+    node: PlanNodeId,
+    fault: OperatorFault,
+) -> Option<OperatorFault> {
+    match (call, fault) {
+        (Call::Select(select), OperatorFault::InvalidPattern(detail)) => {
+            let InvalidPatternFault { pattern, reason } = *detail;
+            let index = u32::from(node);
+            let sources = select
+                .sources
+                .iter()
+                .map(|source| usize::from(source.step))
+                .collect::<Vec<_>>();
+            Some(OperatorFault::InvalidPattern(Box::new(
+                InvalidPatternFault {
+                    pattern,
+                    reason: format!("{} in step {index} over {sources:?}", reason.as_ref()).into(),
+                },
+            )))
+        }
+        (
+            Call::Union(_) | Call::Difference(_) | Call::Intersection(_),
+            fault @ (OperatorFault::NoColumnNamed(_)
+            | OperatorFault::MissingInput
+            | OperatorFault::ShapeMismatch),
+        ) => Some(fault),
+        _ => None,
+    }
+}
+
+impl Index<PlanNodeId> for BoundGraph {
+    type Output = BoundNode;
+
+    fn index(&self, index: PlanNodeId) -> &Self::Output {
+        Index::index(&self.nodes, NodeAddress::from(index).0)
+    }
+}
+
+impl<'a> From<(&'a PreparedProgram, PlanNodeId)> for PreparedNode<'a> {
+    /// # Panics
+    /// Panics if the node ordinal is outside this program.
+    fn from((program, node): (&'a PreparedProgram, PlanNodeId)) -> Self {
+        let bound = Index::index(program.as_ref(), node);
+        Self {
+            call: &bound.call,
+            shape: &bound.shape,
+            scope: bound.lifetime,
+            inputs: &bound.inputs,
+            sources: &bound.sources,
+            summary: &bound.summary,
+            subject_scope: bound.scope,
+        }
+    }
+}
+
+impl<'a> From<&'a OperatorCall> for SelectCall<'a> {
+    fn from(call: &'a OperatorCall) -> Self {
+        if let OperatorCall::Select(select) = call {
+            Self::Select(select)
+        } else {
+            Self::Other
+        }
+    }
+}
+
+impl<'a> From<(&'a PreparedProgram, PlanNodeId)> for RelationInputs<'a> {
+    /// # Panics
+    /// Panics if the node ordinal is outside this program.
+    fn from((program, node): (&'a PreparedProgram, PlanNodeId)) -> Self {
+        let bound = Index::index(program.as_ref(), node);
+        Self(bound.producers.iter().zip(&bound.sources))
+    }
+}
+
+impl Iterator for RelationInputs<'_> {
+    type Item = DirectRelationInput;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0
+            .find_map(|(producer, source)| match (producer, source) {
+                (
+                    Producer::Relation(input),
+                    BoundSource::Tree { relation, .. } | BoundSource::Catalog { relation, .. },
+                ) => Some(DirectRelationInput {
+                    input: *input,
+                    relation: *relation,
+                }),
+                _ => None,
+            })
+    }
+}
+
+impl From<&PreparedProgram> for EmissionMode {
+    fn from(program: &PreparedProgram) -> Self {
+        program.as_ref().emission
+    }
+}
+
+impl<'a> From<&'a PreparedProgram> for PreparedOverview<'a> {
+    fn from(program: &'a PreparedProgram) -> Self {
+        let graph = program.as_ref();
+        Self {
+            demands: &graph.demands,
+            refused: &graph.refused,
+            node_count: Count::from(graph.nodes.len()),
+        }
+    }
+}
+
+impl<'a> From<(&'a PreparedProgram, RuleOrdinal)> for RuleDemands<'a> {
+    fn from((program, rule): (&'a PreparedProgram, RuleOrdinal)) -> Self {
+        Self(
+            program
+                .as_ref()
+                .rule_demands
+                .get(&rule)
+                .map_or(&[], Vec::as_slice),
+        )
     }
 }

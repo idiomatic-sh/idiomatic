@@ -1,0 +1,124 @@
+description = "The library root places its public contract modules, construction and private implementation layers according to the crate role."
+why = "Makes the crate's README its documentation and declares what its specs place, so the library root only declares and never holds logic, and a scaffolded crate compiles."
+params = { crate = { type = "identifier", from = "directory-name", description = "The crate, its directory's name." } }
+content = '''
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+{%- if present["boundary-construction"] | default(false) %}
+
+pub mod factory;
+{%- elif present["hostile-scope"] | default(false) %}
+{%- if present.composition | default(false) %}
+
+#[deny(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod composition;
+{%- endif %}
+#[deny(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod macros;
+{%- elif present.composition | default(false) %}
+
+mod composition;
+{%- endif %}
+{%- if present.commands | default(false) %}
+
+mod edge;
+pub mod resources;
+{%- if present.languages | default(false) or present["languages-test"] | default(false) %}
+mod languages;
+{%- endif %}
+{%- if present["languages-test"] | default(false) %}
+#[cfg(test)]
+mod languages_test;
+{%- endif %}
+mod outcome;
+mod output;
+{%- if present["cli-timings"] | default(false) %}
+mod timings;
+{%- endif %}
+{%- endif %}
+{%- if present.entries | default(false) %}
+{#- The public SDK facade exports the resources and keeps the grouping module private. #}
+
+mod resources;
+{%- if scaffold | default(false) %}
+{%- for resource in captures.resource | default([]) | unique %}
+pub use resources::{{ resource }};
+{%- endfor %}
+{%- endif %}
+{%- endif %}
+{#- Public operations live in inbound. Domain, application and outbound are implementation modules. #}
+{%- if present.application | default(false) %}
+
+mod application;
+{%- endif %}
+{%- if present.inbound | default(false) %}
+
+pub mod inbound;
+{%- if present.outbound | default(false) %}
+mod outbound;
+{%- endif %}
+{%- endif %}
+{%- if present["domain-concepts"] | default(false) or (present.entries | default(false) and present.domain | default(false)) %}
+
+mod domain;
+{%- endif %}
+{#- Both flat crate designs place concept-roles at src/{concept}. A parent may already bind name to the crate. #}
+{%- if scaffold | default(false) %}
+{%- for part in instances["concept-roles"] | default([]) %}
+{%- if part.path == "src/" ~ part.concept
+    and part.concept in captures["concept"] | default([])
+    and part.concept not in ["lib", "composition", "factory"]
+    and not (part.concept == "cases" and present.cases | default(false)) %}
+
+pub mod {{ part.concept }};
+{%- endif %}
+{%- endfor %}
+{%- endif %}
+{#- The test support a crate of the one test shape keeps (the `cases` entry): compiled for its tests. #}
+{%- if present.cases | default(false) %}
+
+#[cfg(test)]
+mod cases;
+{%- endif %}
+'''
+
+[given]
+file = 'app/src/lib.rs'
+params = { crate = 'app' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'app/src/lib.rs' = '''
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'app/src/lib.rs' = '''
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+
+pub mod greeting;
+
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'crate-root#count', path = '.' },
+]
+
+[[scenarios]]
+id = 'readme-not-included'
+scenario = 'The library root does not take its documentation from the README.'
+given.files.'app/src/lib.rs' = '''
+//! app: what it is for.
+'''
+then.findings = [
+  { rule = 'crate-root#template', path = 'app/src/lib.rs' },
+]

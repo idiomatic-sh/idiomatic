@@ -1,21 +1,23 @@
-//! What the `syntax` port asks of the outside: Python text in, the file tree of its syntax tree out.
-
-use super::types::{PythonSourceKind, ReportedSyntax, SyntaxSource};
-use crate::domain::node::types::{WalkBuffers, Walked};
-use ryo_language::{FileTreeWriter, Position};
-
-/// What every `syntax` adapter implements.
-pub(crate) trait SyntaxPort: Send + Sync {
-    /// Reads Python text into `builder`, invokes `on_walked` for string-annotation expansion rounds,
-    /// and finally lends the completed `WalkedTree` while parses remain live, returning `buffers`
-    /// with retained capacities for reuse on the next file.
-    fn read(
-        &self,
-        text: SyntaxSource<'_>,
-        source_kind: PythonSourceKind,
-        reported: ReportedSyntax,
-        builder: &mut FileTreeWriter<'_>,
-        buffers: WalkBuffers,
-        on_walked: &mut impl FnMut(Walked<'_, '_, '_>, &mut Vec<Position>),
-    ) -> WalkBuffers;
+//! Python-specific output retained by the selected syntax reader.
+use crate::domain::model_view::types::{ParsedModule, PythonScratch};
+use crate::settings::Settings;
+use ryo_language::Instruments;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort;
+/// The worker's type family for native-module-aware syntax readers.
+pub(crate) trait SyntaxOutboundPort<I: Instruments>: Sized + Send + Sync + 'static {
+    /// Configuration governing both parser diagnostics and lazy semantic reads.
+    fn settings(&self) -> Settings;
+    /// One bound reader publishes both syntax events and its completed module.
+    type Session<'a, T: TreeRead>: From<(&'a Self, &'a mut T, &'a mut PythonScratch)>
+        + ReadServicePort
+        + ParsedModuleServicePort
+    where
+        Self: 'a;
+}
+/// Publish a parsed Python module once while the reader retains its storage.
+pub(crate) trait ParsedModuleServicePort {
+    /// Borrow the finished table, AST and lazy semantic state.
+    fn parsed(&mut self) -> Result<ParsedModule<'_>, WalkError>;
 }

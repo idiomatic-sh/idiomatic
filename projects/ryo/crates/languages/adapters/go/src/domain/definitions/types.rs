@@ -1,8 +1,8 @@
 //! The types of the `definitions` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use crate::domain::signatures::types::SignatureRefinement;
-use ryo_language::{DeclarationKind, Position};
-
+use crate::domain::signature_lookup::types::SignatureRefinement;
+use ryo_language::DeclarationKind;
+use ryo_language::Position;
 /// What the element a reader is given declares, by its kind: the readers branch on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DeclarationShape {
@@ -84,4 +84,17 @@ pub(crate) struct Assignment {
     pub binding: Position,
     /// The string it binds it to.
     pub value: Position,
+}
+
+/// Shared Go traversal inputs for definition and reference readers.
+#[derive(Clone, Debug)]
+pub(crate) struct DeclarationReaders<R, C, H, P> {
+    /// Parameter names and field types.
+    pub(crate) fields: R,
+    /// Owners of the current declaration.
+    pub(crate) scopes: C,
+    /// Callable and parameter-list classification.
+    pub(crate) signatures: H,
+    /// Bindings in a declaration specification.
+    pub(crate) specs: P,
 }

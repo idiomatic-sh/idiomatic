@@ -1,18 +1,18 @@
 //! The `link_state` service's cases, on values alone.
-
-use crate::domain::link_state::interface::LinkState as _;
-use crate::domain::link_state::service::LinkStateService;
-use crate::domain::paths::types::Section;
-use crate::domain::rust_targets::types::{Checkout, Inheritance};
-use std::collections::BTreeSet;
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::conditions::types::PlatformCondition;
-use crate::domain::packages::types::{Dependency, Packages, WorkspacePackageMembership};
-use crate::domain::paths::types::RepoPath;
-use crate::domain::rust_targets::types::BindingName;
-use crate::domain::rust_targets::types::PackageName;
-use ryo_language::{FilePath, Optionality};
+use crate::domain::dependencies::types::Dependency;
+use crate::domain::link_state::interface::LinkStateServicePort;
+use crate::domain::packages::interface::PackagesServicePort as _;
+use crate::domain::packages::types::{Located, Packages, WorkspacePackageMembership};
+use crate::domain::paths::types::{RepoPath, Section};
+use crate::domain::rust_targets::types::{BindingName, Checkout, Inheritance, PackageName};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::Optionality;
+use ryo_language::author::types::FilePath;
+use ryo_replay::PointProbe;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A scenario: what is asked of what the manifests declared, shown.
 type Input = fn() -> String;
@@ -40,11 +40,11 @@ fn declared() -> Packages {
             inheritance: Inheritance::Own,
             replacement: Section::Absent,
         }],
-        roots: std::collections::BTreeMap::from([(
+        roots: BTreeMap::from([(
             RepoPath("a".into()),
             BTreeSet::from([RepoPath("a/src/lib.rs".into())]),
         )]),
-        libraries: std::collections::BTreeMap::new(),
+        libraries: BTreeMap::new(),
         outputs: vec![RepoPath("target".into())],
         refused: Vec::new(),
     }
@@ -57,12 +57,18 @@ fn files() -> Vec<FilePath> {
         .collect()
 }
 
+fn located(files: &[FilePath]) -> Located {
+    let names = crate::factory::package_reader(QuietKit).named_manifests(&declared());
+    crate::domain::link_state::factory::new(QuietKit).located_of(files, names, declared())
+}
+
 fn listed() -> String {
-    let located = LinkStateService.located_of(&files(), &declared());
+    let located = located(&files());
     format!(
         "{:?}",
         located
             .listed
+            .expect("requested manifest numbering")
             .values()
             .map(|each| u32::from(*each))
             .collect::<Vec<_>>()
@@ -70,15 +76,16 @@ fn listed() -> String {
 }
 
 fn packages_declared() -> String {
-    (LinkStateService.located_of(&files(), &declared()).packages == declared()).to_string()
+    (located(&files()).packages == declared()).to_string()
 }
 
 fn unlisted() -> String {
-    let located = LinkStateService.located_of(&files()[..2], &declared());
+    let located = located(&files()[..2]);
     format!(
         "{:?}",
         located
             .listed
+            .expect("requested manifest numbering")
             .get(&RepoPath("b/Cargo.toml".into()))
             .map(|each| u32::from(*each))
     )
@@ -111,7 +118,19 @@ fn subject(scenario: Input) -> Value {
     Box::leak(scenario().into_boxed_str())
 }
 
+/// Check a single measured call with no matching project names.
+fn check(service: &impl LinkStateServicePort) {
+    let located = service.located_of(&files(), BTreeSet::new(), declared());
+    assert_eq!(located.packages, declared());
+    assert!(located.listed.is_some_and(|names| names.is_empty()));
+}
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let name = "ryo_rust::domain::link_state::service::LinkStateService.located_of";
+    let probe = PointProbe::new(name);
+    let service = super::factory::new(probe.worker().at_point(name));
+    probe
+        .verify_once(|| check(&service))
+        .expect("one measured project read");
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

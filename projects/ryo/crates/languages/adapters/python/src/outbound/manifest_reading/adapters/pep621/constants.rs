@@ -1,6 +1,6 @@
 //! Constants of the `pep621` manifest reading adapter.
 
-use ryo_language::ManifestName;
+use ryo_language::author::types::ManifestName;
 
 /// Manifest filenames recognized by the PEP 621 adapter.
 pub(super) const MANIFESTS: &[ManifestName] = &[ManifestName::literal(b"pyproject.toml")];

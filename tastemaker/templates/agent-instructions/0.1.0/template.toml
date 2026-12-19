@@ -1,0 +1,30 @@
+description = "Shared startup instructions and their tool-specific import."
+why = "Every checkout should direct agents to the same architecture and verification workflow before implementation."
+content = '''
+{% if entry == "claude" -%}
+@AGENTS.md
+{% else -%}
+# Repository instructions
+
+Before changing code, read [.agents/skills/architecture/SKILL.md](.agents/skills/architecture/SKILL.md) and follow the relevant product specs.
+
+Use Tastemaker to discover and scaffold the required structure. Fill in behavior, tests and composition-root wiring. When a pattern is missing or wrong, update its shared spec, template and rule first. Check a fresh scaffold and run the same checks as CI.
+{% endif -%}
+'''
+
+[params]
+entry = { type = "identifier", description = "Import the repository instructions in the tool-specific entry point." }
+
+[[scenarios]]
+id = 'shared-import'
+scenario = 'A tool-specific entry point includes the common instructions.'
+given.file = "CLAUDE.md"
+given.params = { entry = "claude" }
+given.files."CLAUDE.md" = "@AGENTS.md"
+
+[[scenarios]]
+id = 'required-instructions'
+scenario = 'The workspace requires startup instructions.'
+given.file = "AGENTS.md"
+given.params = { entry = "agents" }
+then.findings = [{ rule = "agent-instructions#count", path = "tastemaker.toml" }]

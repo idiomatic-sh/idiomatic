@@ -1,3 +1,3 @@
 //! The `check` port's implementations, one module each.
 
-pub(super) mod ryoql;
+pub(crate) mod ryoql;

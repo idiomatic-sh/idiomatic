@@ -1,35 +1,18 @@
 //! Local test support for the Go language crate: typed fixture expectations, columnar sink over
-//! `ryo_language::TableFill`, and quiet measuring kit.
+//! `ryo_language::TableFillServicePort`, and quiet measuring kit.
 
-use super::decode::{Cell, Point};
-use ryo_language::{
-    CellWord, FilePath, FileProject, Instruments, Integer, KindBits, MeasurementCount,
-    ObservedEntries, ObservedEntryState, Offset, OutcomeName, PointName, Position,
-    ProjectSearchScope, Relation, TableFill,
-};
-use std::path::Path;
-
-/// Empty `FileProject` double for per-file unit tests without repository observations.
-#[derive(Debug, Default)]
-pub(crate) struct EmptyProject {
-    /// Default empty search scope.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Missing
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
-}
-
+use crate::lib_test::observe::{Cell, Point};
+use ryo_language::CellWord;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::KindBits;
+use ryo_language::MeasurementCount;
+use ryo_language::Offset;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::TableFillServicePort as TableFill;
 /// Measuring kit that records nothing, for tests that do not inspect points.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct QuietKit;
@@ -181,7 +164,7 @@ pub(crate) struct Count(pub(crate) i64);
 /// Node position expectation.
 #[must_use = "constructs a node expectation cell"]
 pub(crate) const fn node(place: u32) -> Position {
-    ryo_language::position_from_le_bytes(place.to_le_bytes())
+    Position(place)
 }
 
 /// Symbol text expectation.
@@ -455,7 +438,7 @@ define_expected_rows! {
 #[derive(Debug, Default)]
 pub(crate) struct ColumnSink {
     /// Columns pushed in order (stored as raw u64 words).
-    pub(crate) columns: Vec<Vec<u64>>,
+    pub(crate) columns: Vec<Vec<CellWord>>,
 }
 
 impl TableFill for ColumnSink {
@@ -464,7 +447,6 @@ impl TableFill for ColumnSink {
     }
 
     fn column(&mut self, cells: Vec<CellWord>) {
-        self.columns
-            .push(cells.into_iter().map(u64::from).collect());
+        self.columns.push(cells);
     }
 }

@@ -1,52 +1,31 @@
 //! TypeScript `pattern_parse` rows: the outcome of each regular-expression pattern the file carries, as the language's library read it.
-
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{PatternFlagStatus, TypeScriptWalk};
-use crate::domain::nodes::types::Node;
-use crate::domain::patterns::constants::{MALFORMED, MALFORMED_FLAGS, PARSED};
-use crate::domain::syntax::types::Kind;
-use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
-use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{NO_SYMBOL, NameText};
+use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::patterns::interface::PatternParseRowsServicePort as _;
+use crate::domain::patterns::interface::PatternsServicePort;
+use ryo_language::PatternParse;
 
 /// Reads the `pattern-parse` rows of one TypeScript file from its syntax tree.
-pub(crate) struct PatternParseItem;
+pub(super) struct PatternParseItem<I, T> {
+    /// Recorder selected by the worker.
+    instruments: I,
+    /// Worker-bound patterns operations.
+    patterns: T,
+}
+
+impl<I, T> PatternParseItem<I, T> {
+    /// Bind the reader at worker construction.
+    pub(super) const fn new(instruments: I, patterns: T) -> Self {
+        Self {
+            instruments,
+            patterns,
+        }
+    }
+}
 
 // The engine fills `pattern-parse` from the walked file: what the library made of each pattern a carrier gives it.
 ryo_language::fills! {
-    PatternParseItem => ryo_language::PatternParse, walk(TypeScriptWalk) |file, words, rows| {
-        /// One row of the relation.
-        type Row = <ryo_language::PatternParse as ryo_language::RelationsItem>::Row;
-        let file = &*file;
-        let mut word_buf = file.model.word_buf.borrow_mut();
-        let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
-        for fact in file.patterns {
-            if SyntaxReadingService.kind(file, fact.host) != Kind::Node(Node::Literal) {
-                continue;
-            }
-            let outcome = match (&fact.refusal, fact.flag_status) {
-                (None, _) => PARSED,
-                (Some(_), PatternFlagStatus::Accepted) => MALFORMED,
-                (Some(_), PatternFlagStatus::Refused) => MALFORMED_FLAGS,
-            };
-            let derived = |sink: &mut WordSink<'_>, text: &str| {
-                SyntaxReadingService.derived(sink, NameText::from(text))
-            };
-            rows.write(Row {
-                carrier: FileViewService.node_cell(file, fact.host),
-                flags: derived(&mut words, &fact.flags.0),
-                outcome: derived(&mut words, outcome),
-                error: fact
-                    .refusal
-                    .as_ref()
-                    .map_or(NO_SYMBOL, |message| derived(&mut words, &message.0)),
-                file: file.file,
-                span: fact
-                    .place
-                    .unwrap_or_else(|| FileViewService.span_at(file, fact.host)),
-            });
-        }
+    PatternParseItem<I, T: PatternsServicePort<Instruments = I>> => PatternParse,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
+        T::PatternParseRows::from((&owner.patterns,rows)).pattern_parse_rows(file,words);
     }
 }

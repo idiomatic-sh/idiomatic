@@ -1,0 +1,55 @@
+description = "Select the provider fixture roles whose owner is present."
+why = "A growth test needs its own support module. Manifest items need project fixtures. A provider with neither should scaffold neither."
+query = '''
+let manifests = select path from "filesystem.file" where glob_any(path, "**/src/domain/manifests/collections/manifests/*/item.rs");
+let vocabulary = select file as path from "defines" where kind = "namespace" and glob_any(file, "**/src/fixtures/kinds.rs") and glob_any(name, "{extra,node,token}");
+let owners = project(from=vocabulary, columns=["path"]);
+let fixtures = union(left=manifests, right=owners);
+let entries = project(from="entry", columns=["file", "owner", "occurrence", "key", "decoded", "text"]);
+let documents = select id from "syntax-tree" where kind = "toml";
+let keys = select r.occurrence as id from documents as l join entries as r on l.id = r.owner where r.key = "test";
+let elements = select r.occurrence as id from keys as l join "sequence-element" as r on l.id = r.owner;
+let tables = select r.id as id from elements as l join "mapping" as r on l.id = r.owner where r.kind = "sequence-member";
+let enabled = select r.file as path from tables as l join entries as r on l.id = r.owner where r.key = "name" and r.decoded = "growth";
+let selected = union(left=fixtures, right=enabled);
+emit selected subject "path" key("path");
+'''
+
+[diagnostic]
+primary = "path"
+message = "The provider has the owner of this fixture role."
+help = "Keep the fixture with the test or collection that requires it."
+
+[given]
+include = ["**/*.rs", "**/Cargo.toml"]
+
+[[scenarios]]
+id = "test-present"
+scenario = "The growth test selects its support module."
+given.files."Cargo.toml" = '''[[test]]
+name = "growth"'''
+then.findings = [{ path = "Cargo.toml" }]
+
+[[scenarios]]
+id = "support-alone"
+scenario = "A helper cannot enable its own placement."
+given.files."tests/support/growth.rs" = "fn check() {}"
+
+[[scenarios]]
+id = "other-target"
+scenario = "Benchmarks named growth do not declare a growth test."
+given.files."a/Cargo.toml" = '''[[bench]]
+name = "growth"'''
+
+[[scenarios]]
+id = "fixture-roles"
+scenario = "A manifest item and a split vocabulary each enable the associated fixture set."
+given.files."a/src/fixtures/kinds.rs" = "mod node; mod token; mod extra;"
+given.files."b/src/domain/manifests/collections/manifests/file_package/item.rs" = "struct Item;"
+then.findings = [{ path = "a/src/fixtures/kinds.rs" }, { path = "b/src/domain/manifests/collections/manifests/file_package/item.rs" }]
+
+[[scenarios]]
+id = "helper-cannot-enable-split"
+scenario = "A vocabulary file on its own cannot opt a provider into the grouped layout."
+given.files.'demo/src/fixtures/kinds/node.rs' = 'pub fn data() {}'
+given.files.'demo/src/fixtures/kinds.rs' = 'fn node() {}'

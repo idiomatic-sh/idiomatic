@@ -1,9 +1,12 @@
 //! File routing: overlay merging, deterministic shard weighting and least-loaded bin packing,
-//! and pure `HostTables` implementation over request host relations.
+//! and pure `HostTablesServicePort` implementation over request host relations.
 
-pub mod concepts;
-pub mod service;
-pub mod types;
+pub(crate) mod concepts;
+mod constants;
+pub(crate) mod factory;
+pub(crate) mod interface;
+mod service;
+pub(crate) mod types;
 
 #[cfg(test)]
 pub(crate) mod service_test;

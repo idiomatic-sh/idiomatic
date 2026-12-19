@@ -1,0 +1,2 @@
+[[File("tsconfig.json"), Span(Point { line: 1, column: 1 }, Point { line: 1, column: 1 }), Name("file-origin"), Name("parse"), Name("tsconfig.json"), Name("unreadable-manifest"), Name("Unterminated object on line 2 column 1")]]
+partials None

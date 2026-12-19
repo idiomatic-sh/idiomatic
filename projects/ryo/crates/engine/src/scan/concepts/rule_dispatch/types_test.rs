@@ -1,43 +1,27 @@
 //! Unit tests for `rule_dispatch::types` (`RuleLoopContext` and `QueuedFrontier`).
 
-use super::types::{PopulatedLayouts, QueuedFrontier, QueuedFrontierKind, RuleLoopContext};
-use crate::scan::concepts::outcomes::types::BindingPlace;
+use super::types::{PopulatedLayouts, RuleLoopContext};
+use crate::scan::concepts::outcomes::types::{FrontierScope, QueuedFrontier, QueuedFrontierKind};
 use crate::scan::service_test::fake_store::Store;
+use crate::scan::types::BindingPlace;
 use crate::scan::types::{
     EnabledRules, ExecutablePermission, FileBytes, FileLanguage, FileRead, ProjectNotes,
     RequestPlace, ScanFile, SelectionNumber,
 };
 use rustc_hash::FxHashMap;
-use ryo_language::{
-    FilePath, FileProject, LanguageNaming, ObservedEntries, ObservedEntryState, ProjectSearchScope,
-    RootPath, SourcePath,
-};
-use ryo_relations::{FileId, LanguageName};
-use ryo_table::Count;
-use ryo_tree::Presence;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_relations::{cells::types::FileId, description::types::LanguageName};
+use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeMap;
-use std::path::Path;
 
 type TestStore = Store;
 
-struct DummyObserve(ProjectSearchScope);
-impl FileProject for DummyObserve {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Unknown
-    }
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.0
-    }
-}
-
 #[test]
 fn rule_loop_context_and_queued_frontier_construct() {
-    let observe = DummyObserve(ProjectSearchScope::Undeclared);
     let root = RootPath::from("/repo".to_owned());
-    let projects: [(); 0] = [];
     let file = ScanFile {
         file: FileId::from(0_u32),
         path: SourcePath::from("a.src"),
@@ -51,8 +35,6 @@ fn rule_loop_context_and_queued_frontier_construct() {
             rules: &[],
         },
         naming: LanguageNaming::Detected,
-        observe: &observe,
-        project_tables: &projects,
         project: ProjectNotes::Unwanted,
         executable: Ok(ExecutablePermission::NotExecutable),
         root: &root,
@@ -65,7 +47,7 @@ fn rule_loop_context_and_queued_frontier_construct() {
         visit_projects: Count::from(0_usize),
     };
     let group_named = BTreeMap::new();
-    let ctx = RuleLoopContext::<TestStore, (), DummyObserve> {
+    let ctx = RuleLoopContext::<TestStore> {
         file: &file,
         source_bytes: FileBytes::from(&b""[..]),
         syntax_rejected: Presence::Absent,
@@ -80,7 +62,7 @@ fn rule_loop_context_and_queued_frontier_construct() {
     let frontier = QueuedFrontier {
         binding: BindingPlace(Count::from(0_usize)),
         request: RequestPlace::from(0_u32),
-        group: None,
+        group: FrontierScope::Unscoped,
         kind: QueuedFrontierKind::SyntaxRejected,
     };
     assert_eq!(frontier.binding, BindingPlace(Count::from(0_usize)));

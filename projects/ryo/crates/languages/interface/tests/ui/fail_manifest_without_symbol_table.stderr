@@ -1,0 +1,29 @@
+error[E0277]: the trait bound `instrumentation::Off: SymbolTableServicePort` is not satisfied
+ --> tests/ui/fail_manifest_without_symbol_table.rs:6:47
+  |
+6 |     let _worker = manifest::factory::new(Off, Off);
+  |                   ----------------------      ^^^ the trait `SymbolTableServicePort` is not implemented for `instrumentation::Off`
+  |                   |
+  |                   required by a bound introduced by this call
+  |
+note: required by a bound in `ryo_language::connection::concepts::manifest::factory::new`
+ --> src/connection/concepts/manifest/factory.rs
+  |
+  | pub fn new<I>(
+  |     instruments: I,
+  |     table: impl SymbolTableServicePort + Send + Sync,
+  |                 ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `new`
+
+error[E0277]: the trait bound `instrumentation::Off: SymbolTableServicePort` is not satisfied
+ --> tests/ui/fail_manifest_without_symbol_table.rs:6:19
+  |
+6 |     let _worker = manifest::factory::new(Off, Off);
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `SymbolTableServicePort` is not implemented for `instrumentation::Off`
+  |
+note: required by a bound in `ryo_language::connection::concepts::manifest::factory::new`
+ --> src/connection/concepts/manifest/factory.rs
+  |
+  | pub fn new<I>(
+  |     instruments: I,
+  |     table: impl SymbolTableServicePort + Send + Sync,
+  |                 ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `new`

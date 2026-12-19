@@ -1,7 +1,10 @@
 //! The types of the `targets` concept: what a manifest declares, as the packages and their targets need it. Plain data, public fields and derives, with no constructor and no inherent impl.
-
-use crate::domain::paths::types::Section;
-use ryo_language::{DependencyKind, DependencyOrigin, Optionality};
+use crate::domain::paths::types::{RepoPath, Section};
+use ryo_language::DependencyKind;
+use ryo_language::DependencyOrigin;
+use ryo_language::Optionality;
+use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::ops::Deref;
 
 /// What a `Cargo.toml` declares, as far as the packages and their targets are concerned.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -189,7 +192,7 @@ pub(crate) struct Config {
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct PackageName(pub Box<str>);
 
-impl std::ops::Deref for PackageName {
+impl Deref for PackageName {
     type Target = str;
 
     fn deref(&self) -> &Self::Target {
@@ -197,8 +200,8 @@ impl std::ops::Deref for PackageName {
     }
 }
 
-impl std::fmt::Display for PackageName {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for PackageName {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(&self.0)
     }
 }
@@ -207,7 +210,7 @@ impl std::fmt::Display for PackageName {
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct BindingName(pub Box<str>);
 
-impl std::ops::Deref for BindingName {
+impl Deref for BindingName {
     type Target = str;
 
     fn deref(&self) -> &Self::Target {
@@ -215,8 +218,8 @@ impl std::ops::Deref for BindingName {
     }
 }
 
-impl std::fmt::Display for BindingName {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for BindingName {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(&self.0)
     }
 }
@@ -225,7 +228,7 @@ impl std::fmt::Display for BindingName {
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Platform(pub Box<str>);
 
-impl std::ops::Deref for Platform {
+impl Deref for Platform {
     type Target = str;
 
     fn deref(&self) -> &Self::Target {
@@ -233,8 +236,8 @@ impl std::ops::Deref for Platform {
     }
 }
 
-impl std::fmt::Display for Platform {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for Platform {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(&self.0)
     }
 }
@@ -243,7 +246,7 @@ impl std::fmt::Display for Platform {
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Version(pub Box<str>);
 
-impl std::ops::Deref for Version {
+impl Deref for Version {
     type Target = str;
 
     fn deref(&self) -> &Self::Target {
@@ -251,8 +254,8 @@ impl std::ops::Deref for Version {
     }
 }
 
-impl std::fmt::Display for Version {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for Version {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(&self.0)
     }
 }
@@ -261,7 +264,7 @@ impl std::fmt::Display for Version {
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct WrittenPath(pub Box<str>);
 
-impl std::ops::Deref for WrittenPath {
+impl Deref for WrittenPath {
     type Target = str;
 
     fn deref(&self) -> &Self::Target {
@@ -269,8 +272,8 @@ impl std::ops::Deref for WrittenPath {
     }
 }
 
-impl std::fmt::Display for WrittenPath {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for WrittenPath {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(&self.0)
     }
 }
@@ -279,7 +282,7 @@ impl std::fmt::Display for WrittenPath {
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Pattern(pub Box<str>);
 
-impl std::ops::Deref for Pattern {
+impl Deref for Pattern {
     type Target = str;
 
     fn deref(&self) -> &Self::Target {
@@ -287,8 +290,8 @@ impl std::ops::Deref for Pattern {
     }
 }
 
-impl std::fmt::Display for Pattern {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for Pattern {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(&self.0)
     }
 }
@@ -297,7 +300,7 @@ impl std::fmt::Display for Pattern {
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct TargetName(pub Box<str>);
 
-impl std::ops::Deref for TargetName {
+impl Deref for TargetName {
     type Target = str;
 
     fn deref(&self) -> &Self::Target {
@@ -305,8 +308,8 @@ impl std::ops::Deref for TargetName {
     }
 }
 
-impl std::fmt::Display for TargetName {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for TargetName {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(&self.0)
     }
 }
@@ -338,4 +341,22 @@ pub(crate) enum SourcePresence {
     Present,
     /// It is not.
     Missing,
+}
+
+/// The library of a package: its root file, and the name the code of a dependent that does not rename it writes for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Library {
+    /// The library's root file, relative to the repository root.
+    pub root: RepoPath,
+    /// The name its dependents' code writes for it.
+    pub name: TargetName,
+}
+
+/// A package: the directory of its manifest and the files its crates are rooted in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Package {
+    /// The directory of the package's manifest.
+    pub directory: RepoPath,
+    /// The crate roots among the files.
+    pub roots: Vec<RepoPath>,
 }

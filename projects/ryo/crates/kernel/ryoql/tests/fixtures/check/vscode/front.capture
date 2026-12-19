@@ -856,3 +856,9 @@ operation_shapes	eslint.no-debugger	select,replace,union,source-matches,span-bou
 observation_inputs	eslint.no-debugger	invalid observation inputs: observation input `function` repeats or shadows an existing source
 validation	eslint.no-debugger	no relation named `unregistered-capture-source` (from `eslint.no-debugger` at byte 62)
 program_text	eslint.no-debugger	expected an `import`, `param`, `let`, `observe` or `emit` line at byte 62
+locate	typescript/oxlint/regexp-without-global	2206	2222
+input-columns	invalid observation inputs: observation input `observed` has a blank or repeated column `id`
+invocation	invoke	shared/filter	0	33
+invocation	invoke	shared/filter	45	97
+bound-call	nodes	syntax-tree	hits	syntax-tree	identifier-token
+written-call	keep	nodes	syntax-tree	wanted	identifier-token	45	97

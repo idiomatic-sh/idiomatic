@@ -1,37 +1,47 @@
-//! Arguments of the cycles operator.
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::columns::service::{first, named};
+//! Catalog and execution behavior for the cycles operator.
+use crate::kernels::concepts::cycles_kernel::interface::CyclesKernelServicePort;
+use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort;
+use crate::kernels::schema::Endpoints;
+use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::paired_columns::schema::InputShapes;
+use crate::operator_catalog::concepts::paired_columns::schema::NamedField;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prepare::concepts::steps::types::StepNumber;
-use ryo_table::Shape;
-
-/// The input step and endpoint names written in the query.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct CyclesArguments {
-    /// The step containing the edge table.
-    pub edges: StepNumber,
-    /// The column containing each edge origin.
-    pub source: ryo_table::ColumnName,
-    /// The column containing each edge destination.
-    pub destination: ryo_table::ColumnName,
-}
+use crate::operator_catalog::types::CyclesArguments;
+use instrumentation::Instruments as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::ShapeColumn;
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &CyclesArguments) -> StepInputs {
+fn inputs(arguments: &CyclesArguments) -> StepInputs {
     StepInputs(vec![arguments.edges])
 }
 
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(
-    arguments: &CyclesArguments,
-    shapes: &[&Shape],
-) -> Result<Shape, OperatorFault> {
-    let source = first(shapes)?;
+fn shape(arguments: &CyclesArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
+    let source = <&Shape>::try_from(InputShapes(shapes))?;
     Ok(vec![
-        named(source, &arguments.source)?.clone(),
-        named(source, &arguments.destination)?.clone(),
+        <&ShapeColumn>::try_from(NamedField(source, &arguments.source))?.clone(),
+        <&ShapeColumn>::try_from(NamedField(source, &arguments.destination))?.clone(),
     ]
     .into())
 }
 
-item!(Cycles, CyclesArguments);
+item!(CyclesItem, Cycles, CyclesArguments);
+
+impl<'scan, Session> CyclesKernelServicePort for Session
+where
+    Session: GraphTraversalServicePort<'scan>,
+{
+    type Arguments = CyclesArguments;
+    /// Emit the members of cyclic components.
+    fn cycles(&mut self, arguments: &CyclesArguments, shape: &Shape) -> Result<(), OperatorFault> {
+        self.graph_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                let endpoints = Endpoints {
+                    start: &arguments.source,
+                    end: &arguments.destination,
+                };
+                self.cyclic_vertices(endpoints, shape)
+            })
+    }
+}

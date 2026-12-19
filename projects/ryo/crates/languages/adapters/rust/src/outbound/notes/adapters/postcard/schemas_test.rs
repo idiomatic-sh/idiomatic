@@ -1,10 +1,10 @@
 //! The schemas' cases: what is converted into the wire shapes comes back as it was.
-
 use super::{
     DeclaredSchema, FlagSchema, NameSchema, NoteSchema, OffsetSchema, StepSchema, TextSchema,
     WrittenSchema,
 };
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::types::{
     DeclaredNote, Note, NoteFlag, NoteName, NoteOffset, NotePath, StepNote, WrittenNote,
 };
@@ -84,5 +84,5 @@ fn subject(scenario: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

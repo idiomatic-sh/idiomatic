@@ -1,16 +1,46 @@
 //! Original kind masks and the current file's grammar dictionary through Prepare and Run.
 #![cfg(test)]
-use crate::Resources as _;
-use crate::{
-    Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, NativeExtent, NodeTable,
-    OperatorCall, PlanConstant, PlanExpression, PlanInput, RowComparison, RowCondition,
-    SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias, TextCarriage,
-    TreeForm, TreeInput, test_worker,
-};
+use crate::compare::types::Comparator;
+use crate::compare::types::ExpressionColumn;
+use crate::compare::types::ExpressionPair;
+use crate::compare::types::Function;
+use crate::compare::types::FunctionCall;
+use crate::compare::types::PlanConstant;
+use crate::compare::types::PlanExpression;
+use crate::compare::types::RowComparison;
+use crate::compare::types::SourceAlias;
+use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::frame_owner::interface::FrameOwnerServicePort as _;
+use crate::operands::types::CountMark;
+use crate::operands::types::ProbeMark;
+use crate::operands::types::RowCondition;
+use crate::operands::types::SelectItem;
+use crate::operands::types::SelectSource;
+use crate::operands::types::SelectedColumns;
+use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::SelectArguments;
+use crate::prepare::types::PlanInput;
+use crate::prepare::types::TreeForm;
+use crate::prepare::types::TreeInput;
+use crate::run::interface::RunServicePort;
+use crate::run::types::NativeExtent;
+use crate::run::types::NodeTable;
+use crate::run::types::TextCarriage;
+use crate::stop_file::interface::StopFileServicePort as _;
+use crate::stops::types::StopAnswer;
+use crate::test_tables::Store;
+use crate::test_tables::TestTable;
+use crate::test_worker;
+use crate::test_worker::Work;
 use instrumentation::Off;
-use ryo_symbols::{Intern as _, Lookup as _};
-use ryo_table::{CellKind, CellWord, Shape, ShapeColumn, StoredRead as _};
-use ryo_tree::TreeWrite as _;
+use ryo_relations::catalog::types::Relation;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+
 const ORIGIN: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/kinds/test.rs";
 
@@ -47,7 +77,14 @@ fn both(left: PlanExpression, right: PlanExpression) -> PlanExpression {
 }
 
 /// Compile once for the complete Elements row. Keep the output column order as authored.
-fn prepared(condition: PlanExpression, kept: &[&str]) -> test_worker::Work<Off> {
+fn prepared(
+    condition: PlanExpression,
+    kept: &[&str],
+) -> Work<
+    impl TreeReadServicePort + use<>,
+    impl InternServicePort + use<>,
+    impl RunServicePort<Store> + use<>,
+> {
     let fields = [
         ("id", CellKind::Node),
         ("kind", CellKind::Symbol),
@@ -78,40 +115,51 @@ fn prepared(condition: PlanExpression, kept: &[&str]) -> test_worker::Work<Off> 
                 .into(),
         ),
         condition: RowCondition::Tested(condition.into()),
-        probe: crate::ProbeMark::Unmarked,
-        count: crate::CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
     });
     let input = TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::Relation::SyntaxTree,
+        catalog: Relation::SyntaxTree,
         slot: 0.into(),
         form: TreeForm::Elements,
         columns: &[],
     };
-    test_worker::restore(&select, [PlanInput::Tree(input)], &[shape], vec![], Off)
-        .expect("valid Elements filter")
+    test_worker::restore(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
+        &select,
+        [PlanInput::Tree(input)],
+        &[shape],
+        vec![],
+        Off,
+    )
+    .expect("valid Elements filter")
 }
 
 /// Provide the language-specific kind names and the exact original source bytes for a new file.
-fn file(work: &mut test_worker::Work<Off>, names: &[&str], tokens: &[u16]) {
-    crate::run::service::ended(&mut work.worker);
+fn file(
+    work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
+    names: &[&str],
+    tokens: &[u16],
+) {
+    work.worker.ended();
     work.input.extent = NativeExtent::Whole;
     work.context.bytes = b"abcd".to_vec();
-    work.input.tree = ryo_tree::FileTree::default();
-    let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 4.into());
+    work.input.tree.clear();
+    let writer = work.input.tree.writer(4.into());
     writer.enter_node(1.into(), 0.into(), 0.into());
     for (at, &kind) in tokens.iter().enumerate() {
         let at = u32::try_from(at).expect("original file offset");
         writer.token(kind.into(), 0.into(), at.into(), (at + 1).into());
     }
     writer.leave_node(4.into());
-    let _tree = ryo_tree::tree_write::service::finished(&mut writer);
-    work.input.grammar_kinds =
-        crate::test_tables::TestTable::vocabulary(names.iter().map(|name| {
-            CellWord::from(u64::from(u32::from(
-                work.context.symbols().intern(name.as_bytes().into()),
-            )))
-        }));
+    let _tree = writer.finished();
+    work.input.grammar_kinds = TestTable::vocabulary(names.iter().map(|name| {
+        CellWord::from(u64::from(u32::from(
+            work.context.intern_word(name.as_bytes().into()),
+        )))
+    }));
     work.input.text_policy = (0..names.len())
         .map(|i| {
             if i < 2 {
@@ -123,7 +171,9 @@ fn file(work: &mut test_worker::Work<Off>, names: &[&str], tokens: &[u16]) {
         .collect();
 }
 
-fn ids(work: &mut test_worker::Work<Off>) -> Vec<u64> {
+fn ids(
+    work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
+) -> Vec<u64> {
     match test_worker::execute(work).expect("valid kind predicate") {
         NodeTable::Materialized(table) => table
             .rows_as_words()
@@ -185,7 +235,9 @@ fn kinds_succeeds() {
         file(&mut work, &["", "file", "word"], &[2]);
         let expected_kinds = [CellKind::Node, CellKind::Symbol, CellKind::Node];
         // Empty results may use the worker's distinguished Empty handle. Its shape remains in the prepared plan.
-        let plan_kinds = ryo_table::table::service::columns(&work.plan.as_ref().nodes[0].shape)
+        let plan_kinds = work.plan.as_ref().nodes[0]
+            .shape
+            .as_ref()
             .iter()
             .map(|column| column.kind)
             .collect::<Vec<_>>();
@@ -202,7 +254,8 @@ fn kinds_succeeds() {
                             panic!("three authored columns")
                         };
                         let id = u32::try_from(*spelling).expect("source word");
-                        let text: &[u8] = work.context.symbols().text(id.into()).into();
+                        let text: &[u8] =
+                            TextBytes::from(&work.context.symbols()[id.into()]).into();
                         (*start, text.to_vec(), *end)
                     })
                     .collect::<Vec<_>>()
@@ -296,7 +349,6 @@ fn grammar_numbers_belong_to_each_file() {
 
 #[test]
 fn kind_name_checks_observe_only_supported_native_columns() {
-    use crate::{StopAnswer, Stops as _, StopsService};
     let mut recognized = Vec::new();
     for (field, test) in [
         ("kind", Comparator::Equal),
@@ -306,13 +358,21 @@ fn kind_name_checks_observe_only_supported_native_columns() {
         let mut work = prepared(compared(field, test, "word"), &["id"]);
         file(&mut work, &["", "file", "other"], &[2]);
         recognized.push(matches!(
-            StopsService::new(Off).stopped(
-                &work.plan,
-                work.node,
-                &mut work.worker,
-                &mut work.input,
+            crate::file_loans::new(
+                &crate::stops::factory::new(
+                    crate::stops::concepts::decision::factory::new(
+                        crate::run_factory::native_evaluation(&Off),
+                        crate::stops::concepts::sets::factory::new(Off),
+                        Off
+                    ),
+                    crate::run_factory::prefix(Off, &work.input.tree),
+                    &Off
+                ),
+                work.worker.frame_owner().lend(),
+                &work.input,
                 &mut work.context
-            ),
+            )
+            .stopped(&work.plan, work.node),
             StopAnswer::Empty
         ));
     }

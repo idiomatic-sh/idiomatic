@@ -1,8 +1,12 @@
 //! The `language` service's cases.
-
-use super::service::{dialect, reading_of, reads, recognized};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::types::{Dialect, Scripting, Stretch, Written};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::syntax::types::{Dialect, ScriptSource, Stretch, Written};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::Count;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::Recognition;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 
 /// What a row asks of a path.
 #[derive(Clone, Copy, Debug)]
@@ -174,37 +178,48 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(scenario: Input) -> Value {
+    let language = super::factory::new(QuietKit);
     match scenario {
-        Scenario::Reads(path) => Answer::Reads(
-            reads(ryo_language::SourcePath::from(path)) == ryo_language::Recognition::Reads,
-        ),
-        Scenario::Dialect(path) => Answer::Dialect(dialect(ryo_language::SourcePath::from(path))),
+        Scenario::Reads(path) => {
+            Answer::Reads(language.recognizes(SourcePath::from(path)) == Recognition::Reads)
+        }
+        Scenario::Dialect(path) => Answer::Dialect(Dialect::from(SourcePath::from(path))),
         Scenario::Blocks(path, written) => {
-            let bytes = [b' '; 64];
-            let blocks: Vec<Stretch<'_>> = written
+            let blocks: Vec<Stretch> = written
                 .iter()
                 .enumerate()
                 .map(|(index, written)| Stretch {
-                    start: ryo_language::Count::from(index * 8),
-                    text: ryo_language::ByteSlice::from(&b"x;"[..]),
+                    start: Count::from(index * 8),
+                    end: Count::from(index * 8 + 2),
                     written: *written,
                 })
                 .collect();
-            let reads = recognized(reads(ryo_language::SourcePath::from(path)), Some(&blocks))
-                == ryo_language::Recognition::Reads;
-            let read_as = match reading_of(
-                ryo_language::SourcePath::from(path),
-                ryo_language::ByteSlice::from(&bytes[..]),
-                Some(&blocks),
-            ) {
-                Scripting::Own(dialect) | Scripting::Script(_, dialect) => dialect,
+            let path = SourcePath::from(path);
+            let source = if language.recognizes(path) == Recognition::Reads {
+                ScriptSource::Native(path)
+            } else {
+                ScriptSource::Embedded(&blocks)
             };
-            Answer::Blocks(reads, read_as)
+            let reads = Recognition::from(source) == Recognition::Reads;
+            Answer::Blocks(reads, Dialect::from(source))
         }
     }
 }
 
+/// Exercise both outcomes through the shared recognition contract.
+fn check(service: &impl LanguageServicePort) {
+    assert_eq!(
+        service.recognizes(SourcePath::from("index.ts")),
+        Recognition::Reads
+    );
+    assert_eq!(
+        service.recognizes(SourcePath::from("index.ts.txt")),
+        Recognition::Declines
+    );
+}
+
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

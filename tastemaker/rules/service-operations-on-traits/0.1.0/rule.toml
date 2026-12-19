@@ -1,0 +1,214 @@
+description = "Expose production service behavior through trait implementations. Only constructors may be visible inherent functions."
+why = "Callers depend on a contract that another implementation can satisfy. This checks written module functions and inherent functions in the selected service files, including restricted visibility outside the declaring module. A constructor is a receiverless inherent function returning Self or the implementing type by name, directly or in the success position of Result or Option. Trait implementations can satisfy local or external contracts. Private helpers, data and interfaces need no service. Macro expansion, effective visibility through ancestor modules, type resolution and constructor dependency checks are outside this rule. Test guards are structural. A test atom is mandatory unless negated or inside a multi-branch choice. Feature combinations are not evaluated."
+
+query = '''
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let children = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let vis = select parent, id from children where kind = "visibility";
+let local = select id from "syntax-tree" where kind = "self-kw";
+let local-vis = axis(from=vis, relation="syntax-child", direction=descendant, domain=local);
+let exposed = antijoin(left=vis, right=local-vis, left-on=["id"], right-on=["id"]);
+let tree = project(from="syntax-tree", columns=["id","kind","text"]);
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=cfg-tests);
+let mandatory-tests = antijoin(left=cfg-tests, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-children = axis(from=test-only, relation="syntax-child", direction=descendant, domain=nodes);
+let test-ids = select related as id from test-children;
+let test-nodes = union(left=test-only, right=test-ids);
+let candidates-visible = select l.id as id, l.file as file, l.span as span from nodes as l join exposed as r on l.id = r.parent where l.kind = "fn";
+let functions = antijoin(left=candidates-visible, right=test-nodes, left-on=["id"], right-on=["id"]);
+let owners = select l.id as id, l.file as file, l.span as span, r.parent as owner from functions as l join "syntax-child" as r on l.id = r.child;
+let named = select l.id as id, l.file as file, l.span as span, l.owner as owner, r.name as name from owners as l join "defines" as r on l.id = r.id;
+let free = select l.file as file, l.span as span, l.name as name from named as l join nodes as r on l.owner = r.id where glob_any(r.kind, "{source-file,item-list}");
+let free-findings = extend(from=free, values={"problem": "exposed free function"});
+
+let impls = select id from nodes where kind = "impl";
+let for-words = select id from "syntax-tree" where kind = "for-kw";
+let traits = select l.parent as id from "syntax-child" as l join for-words as r on l.child = r.id;
+let inherent = antijoin(left=impls, right=traits, left-on=["id"], right-on=["id"]);
+let lists = select l.id as impl, r.id as owner from inherent as l join children as r on l.id = r.parent where r.kind = "assoc-item-list";
+let methods = select l.id as id, l.name as name, l.file as file, l.span as span, r.impl as impl from named as l join lists as r on l.owner = r.owner;
+let candidates = select id, impl from methods;
+let params = select l.id as id, r.id as params from candidates as l join children as r on l.id = r.parent where r.kind = "param-list";
+let receivers = select l.id as id from params as l join children as r on l.params = r.parent where r.kind = "self-param";
+let static = antijoin(left=candidates, right=receivers, left-on=["id"], right-on=["id"]);
+let returns = select l.id as id, l.impl as impl, r.id as ret from static as l join children as r on l.id = r.parent where r.kind = "ret-type";
+let types = select parent, id from children where kind = "path-type";
+let paths = select l.parent as parent, r.id as path from types as l join children as r on l.id = r.parent where r.kind = "path";
+let segments = select l.parent as parent, r.id as segment from paths as l join children as r on l.path = r.parent where r.kind = "path-segment";
+let names = select l.parent as parent, r.id as ref from segments as l join children as r on l.segment = r.parent where r.kind = "name-ref";
+let tokens = select l.parent as parent, r.child as token from names as l join "syntax-child" as r on l.ref = r.parent;
+let direct-types = select l.parent as parent, r.text as name from tokens as l join "syntax-tree" as r on l.token = r.id;
+let results = select l.id as id, l.impl as impl, r.name as name from returns as l join direct-types as r on l.ret = r.parent;
+let wrappers = select l.id as id, l.impl as impl, r.segment as segment from returns as l join segments as r on l.ret = r.parent;
+let containers = select l.id as id, l.impl as impl, l.segment as segment from wrappers as l join results as r on l.id = r.id where glob_any(r.name, "{Result,Option}");
+let generics = select l.id as id, l.impl as impl, r.id as args from containers as l join children as r on l.segment = r.parent where r.kind = "generic-arg-list";
+let args = select l.parent as args, l.child as arg, l.ordinal as pos from "syntax-child" as l join nodes as r on l.child = r.id where r.kind = "type-arg";
+let later = select l.arg as arg from args as l join args as r on l.args = r.args where l.pos > r.pos;
+let first = antijoin(left=args, right=later, left-on=["arg"], right-on=["arg"]);
+let values = select l.id as id, l.impl as impl, r.arg as arg from generics as l join first as r on l.args = r.args;
+let inner = select l.id as id, l.impl as impl, r.name as name from values as l join direct-types as r on l.arg = r.parent;
+let outcomes = union(left=results, right=inner);
+let constructors = select l.id as id from outcomes as l join direct-types as r on l.impl = r.parent where l.name = "Self" or l.name = r.name;
+let operations = antijoin(left=methods, right=constructors, left-on=["id"], right-on=["id"]);
+let rows = select file, span, name from operations;
+let method-findings = extend(from=rows, values={"problem": "exposed inherent operation"});
+let findings = union(left=free-findings, right=method-findings);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "{problem} `{name}` bypasses the service contract"
+help = "Implement the operation on the relevant trait. Keep implementation helpers private and reserve exposed inherent functions for constructors returning the implementing type."
+
+[given]
+include = ["**/service.rs"]
+
+[[scenarios]]
+id = "contract"
+scenario = "External traits, private helpers, generic constructors and private methods coexist."
+given.files.'src/a/service.rs' = '''
+impl<T> Read<T> {
+    pub const fn new(kit: T) -> Self { Self(kit) }
+    pub(crate) fn with(kit: T) -> Read<T> { Read(kit) }
+    pub(super) fn from_parts(kit: T) -> Self { Self(kit) }
+    fn helper(&self) {}
+    pub(self) fn private(&self) {}
+}
+impl<T> other::Lookup for Read<T> {
+    fn find(&self) { self.helper() }
+}
+pub(in self) fn local() {}
+fn normalize() {}
+'''
+
+[[scenarios]]
+id = "exposed"
+scenario = "Visibility reaches callers even within a crate, a parent or a named ancestor."
+given.files.'src/a/service.rs' = '''
+pub fn new() {}
+pub(crate) const fn lookup() {}
+pub(super) fn first() {}
+pub(in crate::a) fn next() {}
+mod nested { pub fn nested() {} }
+'''
+then.findings = [
+  { path = "src/a/service.rs", line = 1 },
+  { path = "src/a/service.rs", line = 2 },
+  { path = "src/a/service.rs", line = 3 },
+  { path = "src/a/service.rs", line = 4 },
+  { path = "src/a/service.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "inherent"
+scenario = "A trait implementation on the same type never licenses other visible methods or associated functions."
+given.files.'src/a/service.rs' = '''
+impl<T> Read<T> where T: for<'a> Fn(&'a str) {
+    pub fn find(&self) {}
+    pub(crate) fn collect() -> Vec<Self> { todo!() }
+    pub(super) fn with(self) -> Self { self }
+    pub(in crate::a) fn new() -> usize { 0 }
+}
+impl<T> external::Lookup for Read<T> { fn lookup(&self) {} }
+'''
+then.findings = [
+  { path = "src/a/service.rs", line = 2 },
+  { path = "src/a/service.rs", line = 3 },
+  { path = "src/a/service.rs", line = 4 },
+  { path = "src/a/service.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "fallible"
+scenario = "Only the success value of a fallible constructor can establish the constructed type."
+given.files.'src/a/service.rs' = '''
+impl ReadService {
+    pub fn new(kit: Kit) -> core::result::Result<Self, Error> { todo!() }
+    pub fn with(kit: Kit) -> Option<ReadService> { todo!() }
+}
+impl WriteService {
+    pub fn new() -> Result<usize, Self> { todo!() }
+    pub fn with() -> Vec<Self> { todo!() }
+}
+'''
+then.findings = [
+  { path = "src/a/service.rs", line = 6 },
+  { path = "src/a/service.rs", line = 7 },
+]
+
+[[scenarios]]
+id = 'service-pub-fn'
+scenario = 'A free `pub fn` beside the impl.'
+given.files.'src/load/service.rs' = '''
+pub struct LoadService;
+
+impl Load for LoadService {
+    fn load(&self) -> usize {
+        count()
+    }
+}
+
+pub fn count() -> usize {
+    0
+}
+'''
+then.findings = [
+  { path = 'src/load/service.rs', line = 9 },
+]
+
+[[scenarios]]
+id = "production-only"
+scenario = "Test-only declarations cannot expose a production bypass. Mixed configurations still require the contract."
+given.files.'src/a/service.rs' = '''
+#[cfg(test)]
+pub fn for_test() {}
+#[cfg(test)]
+impl ReaderService { pub fn fixture(&self) {} }
+#[cfg(test)]
+mod tests { pub fn build() {} }
+#[cfg(any(test, unix))]
+pub fn public_on_unix() {}
+#[cfg(not(test))]
+pub fn production() {}
+'''
+then.findings = [
+  { path = "src/a/service.rs", line = 7 },
+  { path = "src/a/service.rs", line = 9 },
+]
+
+[[scenarios]]
+id = "nested-test-guards"
+scenario = "Skip nested test-only implementations and modules but keep mixed alternatives and negative guards."
+given.files.'src/read/service.rs' = '''
+#[cfg(all(not(miri), test))]
+impl RenderService { pub fn example(&self) {} }
+#[cfg(all(not(any(unix, windows)), test))]
+mod preview { pub fn helper() {} }
+#[cfg(all(any(test), unix))]
+pub fn fixture() {}
+#[cfg(all(any(test, unix), not(miri)))]
+pub fn shared() {}
+#[cfg(not(test))]
+pub fn production() {}
+'''
+then.findings = [
+  { path = "src/read/service.rs", line = 7 },
+  { path = "src/read/service.rs", line = 9 },
+]

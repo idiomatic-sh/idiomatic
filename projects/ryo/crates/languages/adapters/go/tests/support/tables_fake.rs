@@ -1,10 +1,26 @@
 //! Pooled `TableFill` and `Rows` test doubles owned by integration tests.
 
-use ryo_language::{
-    CellWord, FileId, Missing, Relation, RelationsItem, ReportText, Rows, TableFill,
+use super::observe::QuietKit;
+use ryo_language::CellWord;
+use ryo_language::CellsServicePort;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::Relation;
+use ryo_language::TableFillServicePort as TableFill;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::connection::concepts::{
+    facts::interface::{CatalogFillServicePort as _, FileFactsServicePort},
+    typed_reader::{
+        interface::{ConsumeServicePort, NumberedConsumerServicePort, VisitServicePort as _},
+        types::NumberedFile,
+    },
+    walk_engine::interface::NumberedReaderServicePort,
 };
-use std::collections::BTreeMap;
-
+use ryo_language::connection::{
+    errors::WalkError,
+    types::{FactAnswer, VisitRequest},
+};
+use ryo_provider_fixtures::Collect;
 /// Columnar sink implementing `TableFill` with buffer reuse across files.
 #[derive(Debug, Default)]
 pub(crate) struct ColumnSink {
@@ -38,51 +54,69 @@ impl TableFill for ColumnSink {
     }
 }
 
-/// In-memory `Rows` collector used for manifest/project reads.
-#[derive(Debug, Default)]
-pub(crate) struct Collect {
-    /// Emitted rows keyed by `Relation` (stored as raw u64 words).
-    pub(crate) rows: BTreeMap<Relation, Vec<Vec<u64>>>,
-    /// Partial causes keyed by `Relation`.
-    pub(crate) partials: BTreeMap<Relation, Vec<String>>,
+/// Use the fixture encoder for the collected output.
+pub(crate) fn collect() -> Collect<impl CellsServicePort> {
+    Collect::new(ryo_provider_fixtures::cells(QuietKit))
 }
 
-/// Generates `Rows<R::Row>` for every catalog relation on `Collect`.
-macro_rules! impl_collect_rows {
-    (
-        syntax { $( $sv:ident $sm:ident $sr:ident $sc:ident ; )* }
-        manifest { $( $mv:ident $mm:ident $mr:ident $mc:ident ; )* }
-        engine { $( $ev:ident $em:ident $er:ident $ec:ident ; )* }
-    ) => {
-        $( impl_collect_rows!(@one $sv $sm $sr); )*
-        $( impl_collect_rows!(@one $mv $mm $mr); )*
-        $( impl_collect_rows!(@one $ev $em $er); )*
-    };
-    (@one $variant:ident $module:ident $row:ident) => {
-        impl Rows<ryo_language::$row> for Collect {
-            fn write(&mut self, row: ryo_language::$row) {
-                let words = <ryo_language::$variant as RelationsItem>::words(row);
-                self.rows
-                    .entry(Relation::$variant)
-                    .or_default()
-                    .push(words.as_ref().iter().copied().map(u64::from).collect());
-            }
-
-            fn partial(&mut self, cause: ReportText<'_>, _missing: Missing) {
-                self.partials
-                    .entry(Relation::$variant)
-                    .or_default()
-                    .push(<&str>::from(cause).to_owned());
-            }
-
-            fn partial_at(&mut self, _file: FileId, cause: ReportText<'_>, _missing: Missing) {
-                self.partials
-                    .entry(Relation::$variant)
-                    .or_default()
-                    .push(<&str>::from(cause).to_owned());
-            }
+/// A fixture that requires the borrowed provider's deferred rows.
+pub(super) trait CheckFile {
+    /// Check one completed visit using its bound relation readers.
+    fn inspect(
+        self,
+        file: NumberedFile<'_>,
+        symbols: &mut Symbols,
+        facts: &mut impl FileFactsServicePort,
+    );
+}
+/// Delivery slot consumed by the first and only accepted file.
+struct Check<C>(Option<C>);
+/// Bind the delivery slot to the active file facts.
+struct Checked<'a, C, F>(&'a mut Check<C>, &'a mut F);
+impl<C: CheckFile> NumberedConsumerServicePort for Check<C> {
+    type Session<'a, F: FileFactsServicePort + 'a>
+        = Checked<'a, C, F>
+    where
+        Self: 'a;
+}
+impl<'a, C, F> From<(&'a mut Check<C>, &'a mut F)> for Checked<'a, C, F> {
+    fn from((check, facts): (&'a mut Check<C>, &'a mut F)) -> Self {
+        Self(check, facts)
+    }
+}
+impl<C: CheckFile, F: FileFactsServicePort> ConsumeServicePort for Checked<'_, C, F> {
+    fn consume(self, file: NumberedFile<'_>, symbols: &mut Symbols) {
+        assert!(self.0.0.is_some(), "duplicate file delivery");
+        if let Some(check) = self.0.0.take() {
+            check.inspect(file, symbols, self.1);
         }
-    };
+    }
 }
-
-ryo_language::each_relation!(impl_collect_rows);
+/// Bind a typed observer for exactly one file.
+pub(super) fn check_file<R>(
+    reader: &mut R,
+    request: VisitRequest<'_>,
+    symbols: &mut Symbols,
+    check: impl CheckFile,
+) -> Result<(), WalkError>
+where
+    R: NumberedReaderServicePort,
+{
+    let mut consumer = Check(Some(check));
+    R::Session::from((reader, &mut consumer)).visit(request, symbols)?;
+    assert!(consumer.0.is_none(), "visit must deliver one file");
+    Ok(())
+}
+/// Exercise the selected catalog writer against the fixture sink.
+pub(super) fn fill<F>(
+    facts: &mut F,
+    relation: Relation,
+    demand: &Demand,
+    words: &mut Dictionary,
+    sink: &mut impl TableFill,
+) -> FactAnswer
+where
+    F: FileFactsServicePort,
+{
+    F::Fill::from((facts, sink)).fill(relation, demand, words)
+}

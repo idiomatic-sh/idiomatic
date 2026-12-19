@@ -1,209 +1,376 @@
 //! Allocate and preserve text IDs across file layers and worker snapshots.
-use super::interface::Intern;
-use super::types::{Dictionary, ReadPrefix, SlotOperation};
-use crate::history::{service::publish_history, types::WriterLine};
-use crate::lookup::interface::Lookup as _;
-use crate::lookup::service::short_key;
-use crate::lookup::service::{
-    boundary_count, compact_bytes, find_in_layer, hash, indexed_hash, ordinary_count, read_prefix,
-    segment_end, span_bytes,
+use super::interface::InternServicePort;
+use super::types::{
+    Dictionary, DictionaryBytes, DictionaryPoint, DictionaryRestoreFault, DictionarySnapshot,
+    PublishedView, ReadPrefix, SlotEndOffset, SlotOperation,
 };
+use crate::history::types::{HistoryPart, WriterLine};
+use crate::lookup::interface::LookupServicePort;
 use crate::lookup::types::{
-    CompactEntry, CompactLength, CompactOffset, CompactSlot, FragmentHistory, FrozenDictionary,
-    OrdinaryEntry, OrdinaryIndex, PackedSpellings, SlotBounds, SnapshotId, SpellingBits,
-    SpellingHash, SpellingOffset, SymbolSlots, SymbolSnapshot, TailPublication, TextBytes,
-    TextCount, TextId, TextLookup, VisibleSlots, WideLength,
+    BoundaryCount, CompactEntry, CompactLength, CompactOffset, CompactSlot, DictionaryView,
+    FragmentHistory, FrozenDictionary, OrdinaryCount, OrdinaryEntry, OrdinaryIndex,
+    PackedSpellings, SlotBounds, SnapshotId, SpellingBits, SpellingHash, SpellingOffset,
+    SymbolSlots, SymbolSnapshot, TailPublication, TextBytes, TextCount, TextId, TextLookup,
+    VisibleSlots, WideLength,
 };
-use std::sync::{Arc, OnceLock, PoisonError};
+use crate::probe::interface::ProbeServicePort;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
+use hashbrown::HashTable;
+use instrumentation::{Instruments, PointName};
+use std::sync::{Arc, OnceLock};
 
-/// Start an empty layer sharing all of the base's word IDs.
-#[must_use = "intern new spellings in the returned writable layer"]
-pub fn layer(base: &FrozenDictionary) -> Dictionary {
-    writable(base.clone(), ReadPrefix::Base)
-}
-
-/// Create a write suffix with one handle to the readable prefix.
-fn writable(base: FrozenDictionary, prefix: ReadPrefix) -> Dictionary {
-    let next = read_prefix(&base, &prefix).count();
-    Dictionary {
-        base,
-        prefix,
-        next,
-        own: None,
+impl Debug for PublishedView {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Debug::fmt(&self.0.get().is_some(), f)
     }
 }
 
-/// Borrow the immutable base of a file layer.
-#[must_use = "read the returned base to inspect the IDs this layer keeps when cleared"]
-pub const fn base(dictionary: &Dictionary) -> &FrozenDictionary {
-    &dictionary.base
-}
-
-/// Forget worker additions. Unshared buffers retain their allocation for the next file.
-pub fn clear(dictionary: &mut Dictionary) {
-    drop(dictionary.own.as_deref().and_then(take_published));
-    dictionary.prefix = ReadPrefix::Base;
-    dictionary.next = dictionary.base.count();
-    if let Some(slots) = dictionary.own.as_mut().and_then(Arc::get_mut) {
-        if let Ok(first) = u32::try_from(u64::from(dictionary.next)) {
-            drop(slots.view.0.take());
-            slots.first = TextId::from(first);
-            match &mut slots.ordinary {
-                OrdinaryIndex::Compact(index) => index.clear(),
-                OrdinaryIndex::Wide(index) => index.clear(),
+impl From<DictionaryPoint> for PointName {
+    fn from(value: DictionaryPoint) -> Self {
+        match value {
+            DictionaryPoint::Intern => {
+                const { instrumentation::point_literal(super::constants::INTERN) }
             }
-            match &mut slots.boundaries {
-                SlotBounds::Small(small) => small.truncate(1),
-                SlotBounds::Full(full) => full.truncate(1),
+            DictionaryPoint::Publish => {
+                const { instrumentation::point_literal(super::constants::PUBLISH) }
             }
-            slots.bytes.0.clear();
-        } else {
-            dictionary.own = None;
+            DictionaryPoint::Find => {
+                const { instrumentation::point_literal(super::constants::FIND) }
+            }
         }
-    } else {
-        dictionary.own = None;
     }
 }
 
-/// Open a worker with the original IDs and an independent, initially empty write suffix.
-#[must_use = "use the returned dictionary for independent worker writes"]
-pub fn seeded(words: &FrozenDictionary) -> Dictionary {
-    writable(
-        FrozenDictionary::default(),
-        ReadPrefix::Frozen(words.clone()),
-    )
+/// Build writable layers with independent publication and lookup state.
+#[derive(Clone)]
+pub(super) struct InternService<I, L> {
+    /// Measurements selected by the caller.
+    kit: I,
+    /// Live and frozen membership and spelling reads.
+    lookup: L,
 }
 
-/// Retain immutable spelling bytes and reserved slots while allowing subsequent independent mutation.
-#[must_use = "keep the snapshot to read these IDs after the writable dictionary changes"]
-pub fn share(dictionary: &Dictionary) -> FrozenDictionary {
-    let prefix = read_prefix(&dictionary.base, &dictionary.prefix);
-    match &dictionary.own {
-        Some(own) if boundary_count(&own.boundaries).0 > 1 => published(prefix, own),
-        _ => prefix.clone(),
+impl<I: Instruments, L: LookupServicePort + ProbeServicePort> InternService<I, L> {
+    /// Bind the selected instruments and direct inputs.
+    pub(super) fn new(kit: I, lookup: L) -> Self {
+        Self { kit, lookup }
     }
-}
 
-/// Return the one existing observable snapshot for this suffix.
-fn published(prefix: &FrozenDictionary, own: &Arc<SymbolSlots>) -> FrozenDictionary {
-    let mut first = None;
-    let cell = own.view.0.get_or_init(|| {
-        let view = snapshot(prefix, Arc::clone(own));
-        first = Some(view.clone());
-        std::sync::Mutex::new(Some(view))
-    });
-    first.unwrap_or_else(|| {
-        cell.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_or_insert_with(|| snapshot(prefix, Arc::clone(own)))
-            .clone()
-    })
-}
-
-/// Move the cached view out before the writer releases its suffix. Immutable readers
-/// may continue holding the same spelling buffers after the writer goes away.
-fn take_published(own: &SymbolSlots) -> Option<FrozenDictionary> {
-    let cell = own.view.0.get()?;
-    cell.lock().unwrap_or_else(PoisonError::into_inner).take()
-}
-
-impl Drop for Dictionary {
-    fn drop(&mut self) {
-        drop(self.own.as_deref().and_then(take_published));
-    }
-}
-
-/// Finalize the file. A live snapshot keeps its byte buffers at the same addresses.
-#[must_use = "freezing consumes the dictionary, so keep the returned snapshot to read its IDs"]
-pub fn freeze(mut dictionary: Dictionary) -> FrozenDictionary {
-    let prefix = read_prefix(&dictionary.base, &dictionary.prefix);
-    match dictionary.own.take() {
-        None => prefix.clone(),
-        Some(slots) => take_published(&slots).unwrap_or_else(|| snapshot(prefix, slots)),
-    }
-}
-
-/// Keep the newest suffix packed. The first share of a populated worker over one packed seed
-/// retains both indexes directly; it never scans either one's entries.
-fn snapshot(prefix: &FrozenDictionary, own: Arc<SymbolSlots>) -> FrozenDictionary {
-    if boundary_count(&own.boundaries).0 <= 1 {
-        return prefix.clone();
-    }
-    let (seed, history) = match prefix.0.as_ref() {
-        SymbolSnapshot::Empty => {
-            return FrozenDictionary(Arc::new(SymbolSnapshot::Packed(own)), SnapshotId::default());
+    /// Keep the newest suffix packed. The first share of a populated worker over one packed seed
+    /// retains both indexes directly; it never scans either one's entries.
+    fn snapshot(&self, prefix: &FrozenDictionary, own: Arc<SymbolSlots>) -> FrozenDictionary {
+        if BoundaryCount::from(&own.boundaries).0 <= 1 {
+            return prefix.clone();
         }
-        SymbolSnapshot::Packed(seed) if ordinary_count(&own.ordinary).0 > 1 => {
-            let count = segment_end(&own);
-            return FrozenDictionary(
-                Arc::new(SymbolSnapshot::Paired {
-                    first: Arc::clone(seed),
-                    second: own,
-                    count,
-                }),
-                SnapshotId::default(),
-            );
-        }
-        SymbolSnapshot::Packed(_) | SymbolSnapshot::Paired { .. } => {
-            (prefix, FragmentHistory::default())
-        }
-        SymbolSnapshot::Persistent {
-            seed,
-            history,
-            publication,
-            tail,
-            ..
-        } => {
-            let history = match publication {
-                TailPublication::Direct(claim) => {
-                    let line = if claim.set(()).is_ok() {
-                        WriterLine::Continue
-                    } else {
-                        WriterLine::Fork
-                    };
-                    publish_history(history, tail, line, indexed_hash)
-                }
-                TailPublication::Shared(sealed) => {
-                    let mut writer = None;
-                    let indexed = sealed.get_or_init(|| {
-                        let mut indexed =
-                            publish_history(history, tail, WriterLine::Continue, indexed_hash);
-                        // Only the child that indexed the packed tail can append to its pages.
-                        writer = indexed.family.take();
-                        Box::new(indexed)
-                    });
-                    let mut next = indexed.as_ref().clone();
-                    if writer.is_none() {
-                        // The first child can already be publishing IDs beyond this parent.
-                        next.members.ceiling = next
-                            .members
-                            .ceiling
-                            .min(VisibleSlots(u64::from(prefix.count())));
+        let (seed, history) = match prefix.0.as_ref() {
+            SymbolSnapshot::Empty => {
+                return FrozenDictionary(
+                    Arc::new(SymbolSnapshot::Packed(own)),
+                    SnapshotId::default(),
+                );
+            }
+            SymbolSnapshot::Packed(seed) if OrdinaryCount::from(&own.ordinary).0 > 1 => {
+                let count = TextCount::from(visible_slots(own.as_ref()).0);
+                return FrozenDictionary(
+                    Arc::new(SymbolSnapshot::Paired {
+                        first: Arc::clone(seed),
+                        second: own,
+                        count,
+                    }),
+                    SnapshotId::default(),
+                );
+            }
+            SymbolSnapshot::Packed(_) | SymbolSnapshot::Paired { .. } => {
+                (prefix, FragmentHistory::default())
+            }
+            SymbolSnapshot::Persistent {
+                seed,
+                history,
+                publication,
+                tail,
+                ..
+            } => {
+                let history = match publication {
+                    TailPublication::Direct(claim) => {
+                        let line = if claim.set(()).is_ok() {
+                            WriterLine::Continue
+                        } else {
+                            WriterLine::Fork
+                        };
+                        self.lookup.publish_history(HistoryPart {
+                            prior: history,
+                            tail,
+                            line,
+                        })
                     }
-                    next.family = writer;
-                    next
-                }
-            };
-            (seed, history)
-        }
-    };
-    persistent(seed.clone(), history, own)
+                    TailPublication::Shared(sealed) => {
+                        let mut writer = None;
+                        let indexed = sealed.get_or_init(|| {
+                            let mut indexed = self.lookup.publish_history(HistoryPart {
+                                prior: history,
+                                tail,
+                                line: WriterLine::Continue,
+                            });
+                            // Only the child that indexed the packed tail can append to its pages.
+                            writer = indexed.family.take();
+                            Box::new(indexed)
+                        });
+                        let mut next = indexed.as_ref().clone();
+                        if writer.is_none() {
+                            // The first child can already be publishing IDs beyond this parent.
+                            next.members.ceiling = next
+                                .members
+                                .ceiling
+                                .min(VisibleSlots(u64::from(self.count(prefix))));
+                        }
+                        next.family = writer;
+                        next
+                    }
+                };
+                (seed, history)
+            }
+        };
+        persistent(seed.clone(), history, own)
+    }
 }
+
+impl<I: Instruments, L: LookupServicePort + ProbeServicePort> LookupServicePort
+    for InternService<I, L>
+{
+    fn count<'a>(&self, words: impl Into<DictionaryView<'a>>) -> TextCount {
+        self.lookup.count(words)
+    }
+    fn find<'a>(&self, words: impl Into<DictionaryView<'a>>, text: TextBytes<'_>) -> TextLookup {
+        self.lookup.find(words, text)
+    }
+    fn text<'a>(&self, words: impl Into<DictionaryView<'a>>, id: TextId) -> TextBytes<'a> {
+        self.lookup.text(words, id)
+    }
+}
+
+impl<I: Instruments, L: LookupServicePort + ProbeServicePort> InternServicePort
+    for InternService<I, L>
+{
+    type Instruments = I;
+    fn layer(&self, base: &FrozenDictionary) -> Dictionary {
+        Dictionary {
+            base: base.clone(),
+            prefix: ReadPrefix::Base,
+            next: self.count(base),
+            own: None,
+            published: PublishedView::default(),
+        }
+    }
+    fn seeded(&self, words: &FrozenDictionary) -> Dictionary {
+        Dictionary {
+            base: FrozenDictionary::default(),
+            prefix: ReadPrefix::Frozen(words.clone()),
+            next: self.count(words),
+            own: None,
+            published: PublishedView::default(),
+        }
+    }
+    fn base<'a>(&self, words: &'a Dictionary) -> &'a FrozenDictionary {
+        &words.base
+    }
+    /// Forget worker additions. Unshared buffers below soft caps retain their allocation for the next
+    /// file; oversized suffixes from large files are released so Peak RSS does not ratchet across files.
+    fn clear(&self, words: &mut Dictionary) {
+        drop(words.published.0.take());
+        words.prefix = ReadPrefix::Base;
+        words.next = self.count(&words.base);
+        if let Some(slots) = words.own.as_mut().and_then(Arc::get_mut) {
+            let ordinary_cap = match &slots.ordinary {
+                OrdinaryIndex::Compact(index) => index.capacity(),
+                OrdinaryIndex::Wide(index) => index.capacity(),
+            };
+            let boundaries_cap = match &slots.boundaries {
+                SlotBounds::Small(small) => small.capacity(),
+                SlotBounds::Full(full) => full.capacity(),
+            };
+            let oversized = slots.bytes.0.capacity() > SOFT_CAP_BYTES
+                || ordinary_cap > SOFT_CAP_SLOTS
+                || boundaries_cap > SOFT_CAP_SLOTS;
+            if oversized {
+                words.own = None;
+            } else if let Ok(first) = u32::try_from(u64::from(words.next)) {
+                slots.first = TextId::from(first);
+                match &mut slots.ordinary {
+                    OrdinaryIndex::Compact(index) => index.clear(),
+                    OrdinaryIndex::Wide(index) => index.clear(),
+                }
+                match &mut slots.boundaries {
+                    SlotBounds::Small(small) => small.truncate(1),
+                    SlotBounds::Full(full) => full.truncate(1),
+                }
+                slots.bytes.0.clear();
+            } else {
+                words.own = None;
+            }
+        } else {
+            words.own = None;
+        }
+    }
+
+    /// Retain immutable spelling bytes and reserved slots while allowing subsequent independent mutation.
+    fn share(&self, words: &Dictionary) -> FrozenDictionary {
+        let prefix = DictionaryView::from(words).prefix;
+        match &words.own {
+            Some(own) if BoundaryCount::from(&own.boundaries).0 > 1 => words
+                .published
+                .0
+                .get_or_init(|| self.snapshot(prefix, Arc::clone(own)))
+                .clone(),
+            _ => prefix.clone(),
+        }
+    }
+
+    /// Finalize the file. A live snapshot keeps its byte buffers at the same addresses.
+    fn freeze(&self, mut words: Dictionary) -> FrozenDictionary {
+        let own = words.own.take();
+        let published = words.published.0.take();
+        let prefix = DictionaryView::from(&words).prefix;
+        match own {
+            None => prefix.clone(),
+            Some(slots) => published.unwrap_or_else(|| self.snapshot(prefix, slots)),
+        }
+    }
+    fn intern(&self, words: &mut Dictionary, text: TextBytes<'_>) -> TextId {
+        let start = self.kit.enter(DictionaryPoint::Intern.into());
+
+        let hash = SpellingHash::from(text);
+        let id = match self.lookup.probe((&*words).into(), text, hash) {
+            TextLookup::Found(id) => id,
+            TextLookup::Missing => {
+                let id = checked_id(words.next, SlotOperation::Intern);
+                insert_ordinary(writable_slot(words, id), id, text, hash);
+                id
+            }
+        };
+        self.kit.leave(start, &[]);
+        id
+    }
+
+    fn reserve(&self, words: &mut Dictionary, text: TextBytes<'_>) -> TextId {
+        let id = checked_id(words.next, SlotOperation::Reserve);
+        append(writable_slot(words, id), text);
+        id
+    }
+
+    fn intern_all<B, E>(
+        &self,
+        words: &mut Dictionary,
+        input: impl IntoIterator<Item = Result<B, E>>,
+        ids: &mut Vec<TextId>,
+    ) -> Result<(), E>
+    where
+        B: AsRef<[u8]>,
+    {
+        for word in input {
+            ids.push(self.intern(words, word?.as_ref().into()));
+        }
+        Ok(())
+    }
+    /// Extract a plain-data snapshot of `words` preserving exact slot IDs, bytes, and reservations.
+    fn snapshot_frozen(&self, words: &FrozenDictionary) -> DictionarySnapshot {
+        let slot_count = usize::try_from(u64::from(self.count(words))).unwrap_or(0_usize);
+        let mut bytes = Vec::new();
+        let mut ends = Vec::with_capacity(slot_count);
+        let mut reserved = Vec::new();
+        for index in 0_usize..slot_count {
+            let Ok(raw_id) = u32::try_from(index) else {
+                break;
+            };
+            let id = TextId::from(raw_id);
+            let spelling = self.text(words, id);
+            let raw_bytes: &[u8] = spelling.into();
+            bytes.extend_from_slice(raw_bytes);
+            let end = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
+            ends.push(SlotEndOffset(end));
+            // Checking each slot is part of serialization. Only an explicit lookup
+            // enters the public find operation, just as for an intern probe.
+            let membership =
+                self.lookup
+                    .probe(words.into(), spelling, SpellingHash::from(spelling));
+            if membership != TextLookup::Found(id) {
+                reserved.push(id);
+            }
+        }
+        DictionarySnapshot {
+            bytes: DictionaryBytes(bytes),
+            ends,
+            reserved,
+        }
+    }
+    fn restore_frozen(
+        &self,
+        snapshot: DictionarySnapshot,
+    ) -> Result<FrozenDictionary, DictionaryRestoreFault> {
+        validate_snapshot(&snapshot)?;
+        if snapshot.ends.is_empty() {
+            return Ok(FrozenDictionary::default());
+        }
+        let ordinary_total = TextCount::from(
+            u64::try_from(snapshot.ends.len() - snapshot.reserved.len()).unwrap_or(u64::MAX),
+        );
+        let fits_compact = snapshot.ends.len() <= usize::from(u8::MAX) + 1
+            && u16::try_from(snapshot.bytes.0.len()).is_ok()
+            && snapshot
+                .ends
+                .iter()
+                .scan(0_u32, |prev, &end| {
+                    let len = end.0 - *prev;
+                    *prev = end.0;
+                    Some(len)
+                })
+                .all(|len| u8::try_from(len).is_ok());
+        let boundaries = build_bounds(&snapshot.ends, SpellingOffset(snapshot.bytes.0.len()));
+        let packed = PackedSpellings(snapshot.bytes.0);
+        let indexed = if fits_compact {
+            build_compact_index(&packed, &snapshot.ends, &snapshot.reserved, ordinary_total)?
+        } else {
+            build_wide_index(
+                &packed,
+                &boundaries,
+                &snapshot.ends,
+                &snapshot.reserved,
+                ordinary_total,
+            )?
+        };
+        let slots = SymbolSlots {
+            first: TextId::from(0),
+            bytes: packed,
+            boundaries,
+            ordinary: indexed.ordinary,
+            first_hash: indexed.first_hash,
+        };
+        Ok(FrozenDictionary(
+            Arc::new(SymbolSnapshot::Packed(Arc::new(slots))),
+            SnapshotId::default(),
+        ))
+    }
+}
+
+/// Maximum spelling byte capacity retained in a cleared worker suffix (`128 KiB`).
+const SOFT_CAP_BYTES: usize = 128 * 1024;
+
+/// Maximum boundary / hash-table slot capacity retained in a cleared worker suffix.
+const SOFT_CAP_SLOTS: usize = 8_192;
 
 /// Check the combined slot number before mutating any buffer.
-pub(super) fn checked_id(next: TextCount, operation: SlotOperation) -> TextId {
-    match u32::try_from(u64::from(next)) {
-        Ok(id) => TextId::from(id),
-        // ignore: idiomatic.arch/no-lint-suppressions - Intern::intern returns TextId infallibly so u32::MAX overflow must abort rather than silently alias TextId(0)
-        #[expect(
-            clippy::panic,
-            reason = "dictionary ID overflow cannot be recovered without aliasing TextId(0)"
-        )]
-        Err(error) => match operation {
-            SlotOperation::Intern => panic!("word ID: {error:?}"),
-            SlotOperation::Reserve => panic!("word id: {error:?}"),
-        },
-    }
+fn checked_id(next: TextCount, operation: SlotOperation) -> TextId {
+    let slot = u64::from(next);
+    let candidate = u32::try_from(slot).unwrap_or(u32::MAX);
+    // The final ID is valid exactly once. Never publish a saturated ID for a later slot.
+    assert!(
+        u64::from(candidate) == slot,
+        "{}: slot {slot} exceeds the dictionary capacity",
+        match operation {
+            SlotOperation::Intern => super::constants::WORD_ID,
+            SlotOperation::Reserve => super::constants::RESERVED_ID,
+        }
+    );
+    TextId::from(candidate)
 }
 
 /// Append one spelling without changing its ordinary membership.
@@ -246,7 +413,7 @@ fn wide_entry(slot: TextId, offset: SpellingOffset, text: TextBytes<'_>) -> Ordi
     OrdinaryEntry {
         slot,
         length: WideLength(u32::try_from(<&[u8]>::from(text).len()).unwrap_or(u32::MAX)),
-        key_or_offset: short_key(text)
+        key_or_offset: Option::<SpellingBits>::from(text)
             .unwrap_or_else(|| SpellingBits(u64::try_from(offset.0).unwrap_or(u64::MAX))),
     }
 }
@@ -254,55 +421,21 @@ fn wide_entry(slot: TextId, offset: SpellingOffset, text: TextBytes<'_>) -> Ordi
 /// Widen once at an unrepresentable entry or before spending a resize on unreachable compact slots.
 #[cold]
 fn widen(
-    compact: &hashbrown::HashTable<CompactEntry>,
+    compact: &HashTable<CompactEntry>,
     bytes: &PackedSpellings,
     boundaries: &SlotBounds,
-) -> hashbrown::HashTable<OrdinaryEntry> {
-    let mut wider = hashbrown::HashTable::with_capacity(compact.len() + 1);
+) -> HashTable<OrdinaryEntry> {
+    let mut wider = HashTable::with_capacity(compact.len() + 1);
     for previous in compact {
-        let word = compact_bytes(bytes, *previous);
+        let word = TextBytes::from(&bytes[*previous]);
         let location = SpellingOffset(usize::from(previous.offset.0));
         let _inserted = wider.insert_unique(
-            hash(word).0,
+            SpellingHash::from(word).0,
             wide_entry(TextId::from(u32::from(previous.slot.0)), location, word),
-            |stored| hash(span_bytes(bytes, boundaries, stored.slot)).0,
+            |stored| SpellingHash::from(TextBytes::from(&bytes[(boundaries, stored.slot)])).0,
         );
     }
     wider
-}
-
-impl Intern for Dictionary {
-    fn intern(&mut self, text: TextBytes<'_>) -> TextId {
-        let fingerprint = hash(text);
-        if let TextLookup::Found(id) = find_in_layer(self, text, fingerprint) {
-            return id;
-        }
-        let id = checked_id(self.next, SlotOperation::Intern);
-        write_slot(self, id, |slots| {
-            insert_ordinary(slots, id, text, fingerprint);
-        });
-        id
-    }
-
-    fn reserve(&mut self, text: TextBytes<'_>) -> TextId {
-        let id = checked_id(self.next, SlotOperation::Reserve);
-        write_slot(self, id, |slots| append(slots, text));
-        id
-    }
-
-    fn intern_all<B, E>(
-        &mut self,
-        words: impl IntoIterator<Item = Result<B, E>>,
-        mut emit: impl FnMut(TextId),
-    ) -> Result<(), E>
-    where
-        B: AsRef<[u8]>,
-    {
-        for word in words {
-            emit(self.intern(word?.as_ref().into()));
-        }
-        Ok(())
-    }
 }
 
 /// Install one miss in the writable segment using the fingerprint already computed for lookup.
@@ -342,7 +475,7 @@ fn insert_ordinary(
                     length: CompactLength(length),
                     offset: CompactOffset(offset),
                 },
-                |other| hash(compact_bytes(bytes, *other)).0,
+                |other| SpellingHash::from(TextBytes::from(&bytes[*other])).0,
             );
             return;
         }
@@ -352,7 +485,7 @@ fn insert_ordinary(
         let _inserted = wide.insert_unique(
             fingerprint.0,
             wide_entry(slot, SpellingOffset(offset), text),
-            |old| hash(span_bytes(bytes, boundaries, old.slot)).0,
+            |old| SpellingHash::from(TextBytes::from(&bytes[(&*boundaries, old.slot)])).0,
         );
     }
 }
@@ -360,32 +493,41 @@ fn insert_ordinary(
 /// Append directly when the writer has exclusive access. A shared segment retains the
 /// published prefix and gets a fresh writable segment before receiving the next ID.
 #[inline]
-fn write_slot(dictionary: &mut Dictionary, id: TextId, write: impl FnOnce(&mut SymbolSlots)) {
-    if let Some(slots) = dictionary.own.as_mut().and_then(Arc::get_mut) {
-        write(slots);
-    } else {
-        write(start_writable(dictionary, id));
-    }
+fn writable_slot(dictionary: &mut Dictionary, id: TextId) -> &mut SymbolSlots {
     dictionary.next = TextCount::from(u64::from(u32::from(id)) + 1);
+    if dictionary.own.as_mut().and_then(Arc::get_mut).is_none() {
+        begin_suffix(dictionary);
+    }
+    Arc::make_mut(
+        dictionary
+            .own
+            .get_or_insert_with(|| Arc::new(empty_slots(id))),
+    )
 }
 
 /// The first ID belongs to the writable suffix that assigns all following local slots.
 #[inline(never)]
-fn start_writable(dictionary: &mut Dictionary, first: TextId) -> &mut SymbolSlots {
-    if let Some(view) = dictionary.own.as_deref().and_then(take_published) {
+fn begin_suffix(dictionary: &mut Dictionary) {
+    if let Some(view) = dictionary.published.0.take() {
         dictionary.prefix = ReadPrefix::Frozen(view);
         dictionary.own = None;
     }
-    Arc::make_mut(dictionary.own.get_or_insert_with(|| {
-        Arc::new(SymbolSlots {
-            first,
-            view: crate::lookup::types::PublishedView::default(),
-            bytes: PackedSpellings::default(),
-            boundaries: SlotBounds::default(),
-            ordinary: OrdinaryIndex::Compact(hashbrown::HashTable::new()),
-            first_hash: SpellingHash::default(),
-        })
-    }))
+}
+/// Initial empty writable storage for a suffix starting at a global ID.
+fn empty_slots(first: TextId) -> SymbolSlots {
+    SymbolSlots {
+        first,
+        bytes: PackedSpellings::default(),
+        boundaries: SlotBounds::default(),
+        ordinary: OrdinaryIndex::Compact(HashTable::new()),
+        first_hash: SpellingHash::default(),
+    }
+}
+
+/// Count the visible prefix and all slots in a published segment.
+fn visible_slots(slots: &SymbolSlots) -> VisibleSlots {
+    let length = BoundaryCount::from(&slots.boundaries).0.saturating_sub(1);
+    VisibleSlots(u64::from(u32::from(slots.first)) + u64::try_from(length).unwrap_or(u64::MAX))
 }
 
 /// Attach a packed tail to an immutable directory without copying spelling bytes.
@@ -394,10 +536,10 @@ fn persistent(
     history: FragmentHistory,
     tail: Arc<SymbolSlots>,
 ) -> FrozenDictionary {
-    let count = segment_end(&tail);
+    let count = TextCount::from(visible_slots(tail.as_ref()).0);
     FrozenDictionary(
         Arc::new(SymbolSnapshot::Persistent {
-            publication: if ordinary_count(&tail.ordinary).0 > 1 {
+            publication: if OrdinaryCount::from(&tail.ordinary).0 > 1 {
                 TailPublication::Shared(OnceLock::new())
             } else {
                 TailPublication::Direct(OnceLock::new())
@@ -409,4 +551,175 @@ fn persistent(
         }),
         SnapshotId::default(),
     )
+}
+
+/// Rebuilt ordinary index plus slot-zero spelling fingerprint.
+struct IndexedSlots {
+    /// Rebuilt ordinary lookup table.
+    ordinary: OrdinaryIndex,
+    /// Fingerprint for slot 0 (or default when slot 0 is reserved).
+    first_hash: SpellingHash,
+}
+
+/// Validate boundaries and reserved slot ordering for a [`DictionarySnapshot`].
+fn validate_snapshot(snapshot: &DictionarySnapshot) -> Result<(), DictionaryRestoreFault> {
+    let slot_count = u32::try_from(snapshot.ends.len())
+        .map_err(|_overflow| DictionaryRestoreFault::SlotCountOverflow)?;
+    let mut prev_end = 0_usize;
+    for &end in &snapshot.ends {
+        let end_usize = usize::try_from(end.0)
+            .map_err(|_overflow| DictionaryRestoreFault::InvalidBoundaries)?;
+        if end_usize < prev_end || end_usize > snapshot.bytes.0.len() {
+            return Err(DictionaryRestoreFault::InvalidBoundaries);
+        }
+        prev_end = end_usize;
+    }
+    if prev_end != snapshot.bytes.0.len() {
+        return Err(DictionaryRestoreFault::InvalidBoundaries);
+    }
+    let mut prev_reserved: Option<TextId> = None;
+    for &id in &snapshot.reserved {
+        if u32::from(id) >= slot_count || prev_reserved.is_some_and(|prev| id <= prev) {
+            return Err(DictionaryRestoreFault::InvalidReservedSlot);
+        }
+        prev_reserved = Some(id);
+    }
+    Ok(())
+}
+
+/// Build compact or full [`SlotBounds`] from validated `ends` and `total_bytes`.
+fn build_bounds(ends: &[SlotEndOffset], total_bytes: SpellingOffset) -> SlotBounds {
+    if u16::try_from(total_bytes.0).is_ok() {
+        let mut small = Vec::with_capacity(ends.len() + 1);
+        small.push(CompactOffset(0));
+        for &end in ends {
+            small.push(CompactOffset(u16::try_from(end.0).unwrap_or(u16::MAX)));
+        }
+        SlotBounds::Small(small)
+    } else {
+        let mut full = Vec::with_capacity(ends.len() + 1);
+        full.push(SpellingOffset(0));
+        for &end in ends {
+            full.push(SpellingOffset(usize::try_from(end.0).unwrap_or(usize::MAX)));
+        }
+        SlotBounds::Full(full)
+    }
+}
+
+/// Populate compact ordinary index entries for a snapshot whose slots all fit compact limits.
+fn build_compact_index(
+    packed: &PackedSpellings,
+    ends: &[SlotEndOffset],
+    reserved: &[TextId],
+    ordinary_total: TextCount,
+) -> Result<IndexedSlots, DictionaryRestoreFault> {
+    let cap = usize::try_from(u64::from(ordinary_total)).unwrap_or(0_usize);
+    let mut compact = HashTable::with_capacity(cap);
+    let mut first_hash = SpellingHash::default();
+    let mut res_pos = 0_usize;
+    let mut start = 0_usize;
+    for (index, &end_offset) in ends.iter().enumerate() {
+        let end = usize::try_from(end_offset.0)
+            .map_err(|_overflow| DictionaryRestoreFault::InvalidBoundaries)?;
+        let raw_id =
+            u32::try_from(index).map_err(|_overflow| DictionaryRestoreFault::SlotCountOverflow)?;
+        let id = TextId::from(raw_id);
+        if reserved.get(res_pos) == Some(&id) {
+            res_pos += 1;
+            start = end;
+            continue;
+        }
+        let slice = packed
+            .0
+            .get(start..end)
+            .ok_or(DictionaryRestoreFault::InvalidBoundaries)?;
+        let text = TextBytes::from(slice);
+        let fingerprint = SpellingHash::from(text);
+        if raw_id == 0 {
+            first_hash = fingerprint;
+        }
+        if compact
+            .find(fingerprint.0, |entry| {
+                TextBytes::from(&packed[*entry]) == text
+            })
+            .is_some()
+        {
+            return Err(DictionaryRestoreFault::DuplicateOrdinarySpelling);
+        }
+        let (Ok(small), Ok(length), Ok(offset)) = (
+            u8::try_from(raw_id),
+            u8::try_from(slice.len()),
+            u16::try_from(start),
+        ) else {
+            return Err(DictionaryRestoreFault::InvalidBoundaries);
+        };
+        let _inserted = compact.insert_unique(
+            fingerprint.0,
+            CompactEntry {
+                slot: CompactSlot(small),
+                length: CompactLength(length),
+                offset: CompactOffset(offset),
+            },
+            |other| SpellingHash::from(TextBytes::from(&packed[*other])).0,
+        );
+        start = end;
+    }
+    Ok(IndexedSlots {
+        ordinary: OrdinaryIndex::Compact(compact),
+        first_hash,
+    })
+}
+
+/// Populate wide ordinary index entries for a snapshot.
+fn build_wide_index(
+    packed: &PackedSpellings,
+    boundaries: &SlotBounds,
+    ends: &[SlotEndOffset],
+    reserved: &[TextId],
+    ordinary_total: TextCount,
+) -> Result<IndexedSlots, DictionaryRestoreFault> {
+    let cap = usize::try_from(u64::from(ordinary_total)).unwrap_or(0_usize);
+    let mut wide: HashTable<OrdinaryEntry> = HashTable::with_capacity(cap);
+    let mut first_hash = SpellingHash::default();
+    let mut res_pos = 0_usize;
+    let mut start = 0_usize;
+    for (index, &end_offset) in ends.iter().enumerate() {
+        let end = usize::try_from(end_offset.0)
+            .map_err(|_overflow| DictionaryRestoreFault::InvalidBoundaries)?;
+        let raw_id =
+            u32::try_from(index).map_err(|_overflow| DictionaryRestoreFault::SlotCountOverflow)?;
+        let id = TextId::from(raw_id);
+        if reserved.get(res_pos) == Some(&id) {
+            res_pos += 1;
+            start = end;
+            continue;
+        }
+        let slice = packed
+            .0
+            .get(start..end)
+            .ok_or(DictionaryRestoreFault::InvalidBoundaries)?;
+        let text = TextBytes::from(slice);
+        let fingerprint = SpellingHash::from(text);
+        if raw_id == 0 {
+            first_hash = fingerprint;
+        }
+        if wide
+            .find(fingerprint.0, |entry| {
+                TextBytes::from(&packed[(boundaries, entry.slot)]) == text
+            })
+            .is_some()
+        {
+            return Err(DictionaryRestoreFault::DuplicateOrdinarySpelling);
+        }
+        let _inserted = wide.insert_unique(
+            fingerprint.0,
+            wide_entry(id, SpellingOffset(start), text),
+            |old| SpellingHash::from(TextBytes::from(&packed[(boundaries, old.slot)])).0,
+        );
+        start = end;
+    }
+    Ok(IndexedSlots {
+        ordinary: OrdinaryIndex::Wide(wide),
+        first_hash,
+    })
 }

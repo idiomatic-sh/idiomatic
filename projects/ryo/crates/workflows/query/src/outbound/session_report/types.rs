@@ -1,16 +1,15 @@
 //! Plain data types and closed instrumentation vocabularies for the `session_report` outbound port.
-
 use super::constants::{
     OUTCOME_DROPPED, OUTCOME_EMITTED, OUTCOME_RECORDED, POINT_SESSION_REPORT_ROUND,
 };
-use core::fmt;
-use instrumentation::{OutcomeName, PointName, outcome_literal, point_literal};
-use ryo_table::Count;
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use instrumentation::{OutcomeName, PointName};
+use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 
 /// Diagnostic failure reason aggregated inside [`RoundTally::reasons`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SessionFailureReason(pub Box<str>);
+pub(crate) struct SessionFailureReason(pub Box<str>);
 
 impl From<String> for SessionFailureReason {
     #[inline]
@@ -33,15 +32,39 @@ impl AsRef<str> for SessionFailureReason {
     }
 }
 
-impl fmt::Display for SessionFailureReason {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for SessionFailureReason {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_ref())
     }
 }
 
-/// One completed nonempty epoch tally handed to [`super::interface::SessionReportPort::round`].
+/// Formatted multi-line session report text returned by [`super::interface::SessionReportOutboundPort::report`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RoundTally {
+pub(crate) struct SessionReportText(pub String);
+
+impl From<String> for SessionReportText {
+    #[inline]
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl AsRef<str> for SessionReportText {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl Display for SessionReportText {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.write_str(self.0.as_str())
+    }
+}
+
+/// One completed nonempty epoch tally handed to [`super::interface::SessionReportOutboundPort::round`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RoundTally {
     /// Returned result slots.
     pub calls: Count,
     /// Input rules before admission, including refused rules.
@@ -72,6 +95,8 @@ pub struct RoundTally {
     pub distinct_pairs: Count,
     /// Current certified pairs count.
     pub certified: Count,
+    /// Certified exact witness roots proved during screen preparation.
+    pub bound_proofs: Count,
     /// Current empty evaluations count.
     pub empty: Count,
     /// Current requirement programs count.
@@ -102,7 +127,9 @@ pub(crate) enum SessionReportPoint {
 impl From<SessionReportPoint> for PointName {
     fn from(value: SessionReportPoint) -> Self {
         match value {
-            SessionReportPoint::Round => const { point_literal(POINT_SESSION_REPORT_ROUND) },
+            SessionReportPoint::Round => {
+                const { instrumentation::point_literal(POINT_SESSION_REPORT_ROUND) }
+            }
         }
     }
 }
@@ -121,9 +148,15 @@ pub(crate) enum SessionReportOutcome {
 impl From<SessionReportOutcome> for OutcomeName {
     fn from(value: SessionReportOutcome) -> Self {
         match value {
-            SessionReportOutcome::Dropped => const { outcome_literal(OUTCOME_DROPPED) },
-            SessionReportOutcome::Recorded => const { outcome_literal(OUTCOME_RECORDED) },
-            SessionReportOutcome::Emitted => const { outcome_literal(OUTCOME_EMITTED) },
+            SessionReportOutcome::Dropped => {
+                const { instrumentation::outcome_literal(OUTCOME_DROPPED) }
+            }
+            SessionReportOutcome::Recorded => {
+                const { instrumentation::outcome_literal(OUTCOME_RECORDED) }
+            }
+            SessionReportOutcome::Emitted => {
+                const { instrumentation::outcome_literal(OUTCOME_EMITTED) }
+            }
         }
     }
 }

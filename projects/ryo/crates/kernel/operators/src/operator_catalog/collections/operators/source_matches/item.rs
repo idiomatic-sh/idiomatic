@@ -1,180 +1,194 @@
-//! Arguments of the source-matches operator.
-use crate::compare::types::LiteralText;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::arguments::types::{CapturedText, OptionalColumn};
-use crate::prepare::concepts::steps::types::StepNumber;
-use crate::run::concepts::resources::interface::Resources;
-
-/// `source-matches`: every match of a pattern in the source text of a row's span, with the columns the
-/// query asks for.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SourceMatchesArguments {
-    /// The rows.
-    pub from: StepNumber,
-    /// The span searched.
-    pub span: ryo_table::ColumnName,
-    /// The column of the span's first line.
-    pub base_line: OptionalColumn,
-    /// The pattern.
-    pub pattern: LiteralText,
-    /// The column a match's span is written to.
-    pub output: ryo_table::ColumnName,
-    /// The column a match's line is written to.
-    pub line_output: OptionalColumn,
-    /// The capture group read.
-    pub capture: OptionalColumn,
-    /// The column the capture's span is written to.
-    pub capture_output: OptionalColumn,
-    /// The column the capture's text is written to.
-    pub capture_text_output: OptionalColumn,
-    /// The column the capture's line is written to.
-    pub capture_line_output: OptionalColumn,
-    /// `capture-texts`: further capture groups, each group's text written to its column ("" when the group
-    /// took no part in the match), in the order written.
-    pub capture_texts: Vec<CapturedText>,
-}
+//! Catalog and execution behavior for the source-matches operator.
+use super::types::MatchField;
+use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::kernels::concepts::recipe_binding::schema::ByteMatcher;
+use crate::kernels::concepts::source_matches_kernel::interface::SourceMatchesKernelServicePort;
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
+use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
+use crate::observation::interface::ObservationServicePort as _;
+use crate::operands::types::OptionalColumn::{Unwritten, Written};
+use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkServicePort as OccurrenceSink;
+use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkSessionServicePort as _;
+use crate::operator_catalog::concepts::occurrence_sink::types::{
+    FollowingByte, OccurrenceRow, SourceInterval,
+};
+use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
+use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::row_write::schema::InternalRow;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::SourceMatchesArguments;
+use instrumentation::Instruments as _;
+use regex::bytes::Regex;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{ByteSpan, CellKind, CellWord, ShapeColumn};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &SourceMatchesArguments) -> StepInputs {
+fn inputs(arguments: &SourceMatchesArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use super::types::{FollowingByte, MatchRange, OccurrenceRow, Search};
-use crate::operator_catalog::concepts::columns::service::{field, first};
-use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::table::service::columns;
-use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(
-    arguments: &SourceMatchesArguments,
-    shapes: &[&Shape],
-) -> Result<Shape, OperatorFault> {
-    let mut output = columns(first(shapes)?).to_vec();
-    append_outputs(arguments, |name, kind| output.push(field(name, kind)))?;
+fn shape(arguments: &SourceMatchesArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
+    let mut output = <&Shape>::try_from(InputShapes(shapes))?.as_ref().to_vec();
+    output.extend(
+        outputs(arguments)?.map(|MatchField(name, kind)| ShapeColumn {
+            name: name.clone(),
+            kind,
+        }),
+    );
     Ok(output.into())
 }
 
-/// Visit each appended field in its declared physical order.
-pub(super) fn append_outputs(
+/// Describe each appended field in its declared physical order.
+fn outputs(
     arguments: &SourceMatchesArguments,
-    mut each: impl FnMut(&ryo_table::ColumnName, CellKind),
-) -> Result<(), OperatorFault> {
-    each(&arguments.output, CellKind::Span);
-    let mut add = |name: &OptionalColumn, kind| {
-        if let OptionalColumn::Written(name) = name {
-            each(name, kind);
-        }
-    };
-    add(&arguments.line_output, CellKind::Number);
-    if let OptionalColumn::Written(_) = arguments.capture {
-        if matches!(arguments.capture_output, OptionalColumn::Unwritten) {
-            return Err(OperatorFault::MissingInput);
-        }
-        add(&arguments.capture_output, CellKind::Span);
-        add(&arguments.capture_text_output, CellKind::Symbol);
-        add(&arguments.capture_line_output, CellKind::Number);
+) -> Result<impl Iterator<Item = MatchField<'_>>, OperatorFault> {
+    let capture = matches!(arguments.capture, Written(_));
+    if capture && matches!(arguments.capture_output, Unwritten) {
+        return Err(OperatorFault::MissingInput);
     }
-    for group in &arguments.capture_texts {
-        each(&group.output, CellKind::Symbol);
-    }
-    Ok(())
+    let optional = [
+        (&arguments.line_output, CellKind::Number, true),
+        (&arguments.capture_output, CellKind::Span, capture),
+        (&arguments.capture_text_output, CellKind::Symbol, capture),
+        (&arguments.capture_line_output, CellKind::Number, capture),
+    ];
+    Ok(
+        std::iter::once(MatchField(&arguments.output, CellKind::Span))
+            .chain(
+                optional
+                    .into_iter()
+                    .filter_map(|(field, kind, enabled)| match field {
+                        Written(name) if enabled => Some(MatchField(name, kind)),
+                        Written(_) | Unwritten => None,
+                    }),
+            )
+            .chain(
+                arguments
+                    .capture_texts
+                    .iter()
+                    .map(|group| MatchField(&group.output, CellKind::Symbol)),
+            ),
+    )
 }
 
-/// Search the checked span in each input row and publish matches in physical order.
-pub(crate) fn run(
-    arguments: &SourceMatchesArguments,
-    pattern: &Result<regex::bytes::Regex, OperatorFault>,
-    source: &impl ryo_table::TableColumns,
-    shape: &Shape,
-    resources: &mut impl Resources,
-    writer: &mut impl ryo_table::TableWrite,
-) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::columns::service::{all_columns, ordinal, row_numbers};
-    use ryo_table::ColumnRead as _;
-    if usize::from(source.rows()) > 0 {
-        validate_outputs(arguments)?;
-    }
-    let span_column = ordinal(shape, &arguments.span)?;
-    let span = source.column(span_column);
-    let base_line = match &arguments.base_line {
-        OptionalColumn::Written(name) => Some(source.column(ordinal(shape, name)?)),
-        OptionalColumn::Unwritten => None,
-    };
-    let output_columns = all_columns(source)?;
-    let mut generated = Vec::new();
-    append_outputs(arguments, |_, kind| generated.push(kind))?;
-    let mut row = vec![ryo_table::CellWord::default(); generated.len()];
-    let mut text = Vec::new();
-    for at in row_numbers(source.rows())? {
-        if source.kind(span_column) != CellKind::Span {
-            return Err(OperatorFault::ShapeMismatch);
-        }
-        let word = u64::from(span.at(at));
-        if word == u64::MAX
-            || word
-                == ((u64::from(u32::from(ryo_table::NO_SPAN.start)) << u32::BITS)
-                    | u64::from(u32::from(ryo_table::NO_SPAN.end)))
-        {
-            continue;
-        }
-        let start = usize::try_from(word >> u32::BITS)
-            .map_err(|_cause| OperatorFault::InvalidSourceMatchSpan)?;
-        let end = usize::try_from(word & u64::from(u32::MAX))
-            .map_err(|_cause| OperatorFault::InvalidSourceMatchSpan)?;
-        let bytes = <&[u8]>::from(resources.source());
-        let interval = bytes
-            .get(start..end)
-            .ok_or(OperatorFault::InvalidSourceMatchSpan)?;
-        // Resources lends source bytes and the mutable dictionary through the same owner.
-        text.clear();
-        text.extend_from_slice(interval);
-        let line = base_line
-            .as_ref()
-            .map_or(0, |cursor| u64::from(cursor.at(at)));
-        row.fill(ryo_table::CellWord::default());
-        occurrences(
-            arguments,
-            pattern.as_ref().map_err(Clone::clone)?,
-            Search {
-                start: start.into(),
-                text: text.as_slice().into(),
-                following: if bytes.get(end) == Some(&b'\n') {
-                    FollowingByte::LineFeed
-                } else {
-                    FollowingByte::Other
-                },
-                line: line.into(),
-            },
-            OccurrenceRow {
-                fields: &mut row,
-                prefix: 0_usize.into(),
-            },
-            resources.symbols(),
-            |matched| {
-                crate::operator_catalog::concepts::columns::service::with_fields(
-                    writer,
-                    source,
-                    &output_columns,
-                    at,
-                    generated.len().into(),
-                    |index| {
-                        generated
-                            .get(usize::from(index))
-                            .copied()
-                            .unwrap_or(CellKind::Number)
-                    },
-                    |index| matched.get(usize::from(index)).copied().unwrap_or_default(),
-                );
+impl<'scan, Session> SourceMatchesKernelServicePort for Session
+where
+    Session: UnaryServicePort<'scan>,
+{
+    type Arguments = SourceMatchesArguments;
+    /// Search the checked span in each input row and publish matches in physical order.
+    fn source_matches(
+        &mut self,
+        arguments: &SourceMatchesArguments,
+        pattern: &Result<Regex, OperatorFault>,
+        shape: &Shape,
+    ) -> Result<(), OperatorFault> {
+        let owner = self.worker();
+        let (source, resources, writer) = self.active_io();
+        let observer = owner.operation_observer();
+        observer.measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
+                if usize::from(source.rows()) > 0 {
+                    validate_outputs(arguments)?;
+                }
+                let span_column =
+                    ColumnNumber::from(DeclaredFieldIndex::try_from((shape, &arguments.span))?);
+                let span = source.column(span_column);
+                let base_line = match &arguments.base_line {
+                    Written(name) => Some(source.column(ColumnNumber::from(
+                        DeclaredFieldIndex::try_from((shape, name))?,
+                    ))),
+                    Unwritten => None,
+                };
+
+                let output_columns = source.all_columns()?;
+                let generated: Vec<_> = outputs(arguments)?
+                    .map(|MatchField(_, kind)| kind)
+                    .collect();
+                let mut row = vec![CellWord::default(); generated.len()];
+                let mut text = Vec::new();
+                for at in RowNumbers::try_from(source.rows())? {
+                    if source.kind(span_column) != CellKind::Span {
+                        return Err(OperatorFault::ShapeMismatch);
+                    }
+                    let word = u64::from(span.at(at));
+                    if word == u64::MAX
+                        || word
+                            == ((u64::from(u32::from(ByteSpan::NO_SPAN.start)) << u32::BITS)
+                                | u64::from(u32::from(ByteSpan::NO_SPAN.end)))
+                    {
+                        continue;
+                    }
+                    let start = usize::try_from(word >> u32::BITS)
+                        .map_err(|_cause| OperatorFault::InvalidSourceMatchSpan)?;
+                    let end = usize::try_from(word & u64::from(u32::MAX))
+                        .map_err(|_cause| OperatorFault::InvalidSourceMatchSpan)?;
+                    let bytes = <&[u8]>::from(resources.source());
+                    let Some(interval) = bytes.get(start..end) else {
+                        return Err(OperatorFault::InvalidSourceMatchSpan);
+                    };
+                    // FileResourcesServicePort lends source bytes and the mutable dictionary through the same owner.
+                    text.clear();
+                    text.extend_from_slice(interval);
+                    let line = base_line
+                        .as_ref()
+                        .map_or(0, |cursor| u64::from(cursor.at(at)));
+                    row.fill(CellWord::default());
+                    let search = SourceInterval {
+                        start: start.into(),
+                        text: text.as_slice().into(),
+                        following: if bytes.get(end) == Some(&b'\n') {
+                            FollowingByte::LineFeed
+                        } else {
+                            FollowingByte::Other
+                        },
+                        line: line.into(),
+                    };
+                    let sink_inputs = (
+                        owner.occurrence_sink(),
+                        pattern.as_ref().map_err(Clone::clone)?,
+                        &mut *resources,
+                        |matched: &[CellWord]| {
+                            writer.project_row(InternalRow::from((
+                                InternalRow::from((&output_columns, at)).0,
+                                ProjectedRow {
+                                    kinds: generated.iter().copied(),
+                                    values: (0..generated.len()).map(|index| {
+                                        matched.get(index).copied().unwrap_or_default()
+                                    }),
+                                },
+                            )).0);
+                            Ok(())
+                        },
+                    );
+                    let sink = <<Session::Worker as UnaryBindingServicePort>::Occurrences as OccurrenceSink>::Session::from(sink_inputs);
+                    let destination = OccurrenceRow {
+                        fields: &mut row,
+                        prefix: 0_usize.into(),
+                    };
+                    observer.measure_leaf(
+                        concat!(module_path!(), stringify!(::occurrences)).into(),
+                        || sink.occurrences(arguments, search, destination),
+                    )?;
+                }
                 Ok(())
             },
-        )?;
+        )
     }
-    Ok(())
 }
 
 /// Reject capture-dependent outputs on the first row before reading its physical span.
 fn validate_outputs(arguments: &SourceMatchesArguments) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::arguments::types::OptionalColumn::{Unwritten, Written};
     let capture_line = matches!(arguments.capture_line_output, Written(_));
     let capture_text = matches!(arguments.capture_text_output, Written(_));
     if (capture_text || capture_line || matches!(arguments.capture_output, Written(_)))
@@ -186,129 +200,14 @@ fn validate_outputs(arguments: &SourceMatchesArguments) -> Result<(), OperatorFa
     Ok(())
 }
 
-/// Pack a match only when both inclusive start and exclusive end fit the table's span words.
-pub(super) fn absolute_span(
-    start: ryo_table::Count,
-    range: &MatchRange,
-) -> Result<ryo_table::CellWord, OperatorFault> {
-    let offset = |relative| {
-        let physical = usize::from(start)
-            .checked_add(relative)
-            .ok_or(OperatorFault::InvalidSourceMatchSpan)?;
-        u32::try_from(physical)
-            .map(u64::from)
-            .map_err(|_overflow| OperatorFault::InvalidSourceMatchSpan)
-    };
-    Ok(((offset(range.0.start)? << u32::BITS) | offset(range.0.end)?).into())
-}
-
-/// Visit accepted groups one at a time so a refused delivery stops before the next intern.
-pub(super) fn occurrences(
-    arguments: &SourceMatchesArguments,
-    regex: &regex::bytes::Regex,
-    search: Search<'_>,
-    row: OccurrenceRow<'_>,
-    symbols: &mut impl ryo_symbols::Intern,
-    mut emit: impl FnMut(&[ryo_table::CellWord]) -> Result<(), OperatorFault>,
-) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::arguments::types::OptionalColumn::{Unwritten, Written};
-    let OccurrenceRow {
-        fields: output,
-        prefix,
-    } = row;
-    let line_output = matches!(arguments.line_output, Written(_));
-    let capture_line = matches!(arguments.capture_line_output, Written(_));
-    let capture_text = matches!(arguments.capture_text_output, Written(_));
-    let capture = match &arguments.capture {
-        Unwritten => None,
-        Written(name) => Some(
-            regex
-                .capture_names()
-                .position(|group| group == Some(name.as_ref()))
-                .ok_or_else(|| OperatorFault::MissingCapture {
-                    capture: name.as_ref().to_owned().into(),
-                })?,
-        ),
-    };
-    let text: &[u8] = search.text.into();
-    let mut previous = 0;
-    let mut line = u64::from(search.line);
-    let mut line_at = |distance: ryo_table::Count| {
-        let to = usize::from(distance);
-        for (index, &byte) in text
-            .get(previous..to)
-            .ok_or(OperatorFault::InvalidSourceMatchSpan)?
-            .iter()
-            .enumerate()
-        {
-            if byte == b'\n'
-                || byte == b'\r'
-                    && !text
-                        .get(previous + index + 1)
-                        .map_or(search.following == FollowingByte::LineFeed, |next| {
-                            *next == b'\n'
-                        })
-            {
-                line = line
-                    .checked_add(1)
-                    .ok_or(OperatorFault::InvalidSourceMatchSpan)?;
-            }
-        }
-        previous = to;
-        Ok::<_, OperatorFault>(ryo_table::CellWord::from(line))
-    };
-    for matched in regex.captures_iter(text) {
-        let whole = matched
-            .get(0)
-            .ok_or(OperatorFault::InvalidSourceMatchSpan)?;
-        let group = match capture {
-            Some(index) => {
-                let Some(group) = matched.get(index) else {
-                    continue;
-                };
-                Some(group)
-            }
-            None => None,
-        };
-        let rest = output
-            .get_mut(usize::from(prefix)..)
-            .ok_or(OperatorFault::ShapeMismatch)?;
-        let mut fields = rest.iter_mut();
-        let mut append = |word| {
-            *fields.next().ok_or(OperatorFault::ShapeMismatch)? = word;
-            Ok::<_, OperatorFault>(())
-        };
-        append(absolute_span(search.start, &MatchRange(whole.range()))?)?;
-        if line_output {
-            append(line_at(whole.start().into())?)?;
-        }
-        if let Some(group) = group {
-            append(absolute_span(search.start, &MatchRange(group.range()))?)?;
-            if capture_text {
-                append(u64::from(u32::from(symbols.intern(group.as_bytes().into()))).into())?;
-            }
-            if capture_line {
-                append(line_at(group.start().into())?)?;
-            }
-        }
-        for group_output in &arguments.capture_texts {
-            let bytes = matched
-                .name(group_output.group.as_ref())
-                .map_or(&[][..], |value| value.as_bytes());
-            append(u64::from(u32::from(symbols.intern(bytes.into()))).into())?;
-        }
-        emit(output)?;
-    }
-    Ok(())
-}
-
 item!(
+    SourceMatchesItem,
     SourceMatches,
     SourceMatchesArguments,
-    |arguments: &SourceMatchesArguments, _, _| {
+    |arguments: &SourceMatchesArguments, _| {
         Ok(
             crate::kernels::concepts::recipe::types::BoundOperation::Pattern(
-                crate::kernels::concepts::binding::service::compile(&arguments.pattern),
+                ByteMatcher::try_from(&arguments.pattern).map(Regex::from),
             ),
         )
     }

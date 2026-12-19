@@ -1,0 +1,46 @@
+description = "One implementation of a collection contract."
+why = "An executable member binds its dependencies once in new and receives only request data in its operations. Declarative members can supply associated data without a constructor."
+content = '''
+//! The `{{ entry }}` member of `{{ collection }}`.
+{% if scaffold | default(false) %}
+{% if declaration is defined %}
+compile_error!("TM: declare {{ entry }} and its associated data for the {{ collection }} contract");
+compile_error!("TM: implement the declaration through the collection's contract or generator");
+{% else %}
+pub(super) struct {{ entry | pascal }}Item<D> {
+    dependencies: D,
+}
+
+impl<D> {{ entry | pascal }}Item<D> {
+    #[must_use]
+    pub(super) fn new(dependencies: D) -> Self {
+        Self { dependencies }
+    }
+}
+
+impl<D> super::super::interface::{{ collection | pascal }}Item for {{ entry | pascal }}Item<D> {
+    // Match the owning interface. An operation takes only its runtime request.
+    compile_error!("TM: bind the associated types and constants required by {{ collection }}");
+    compile_error!("TM: implement the {{ collection }} operations for {{ entry }} using self.dependencies");
+}
+{% endif %}
+{% endif %}
+'''
+
+[params]
+collection = { type = "identifier", from = "directory-name", description = "The parent collection." }
+entry = { type = "identifier", description = "The member directory." }
+
+[given]
+file = "{entry}/item.rs"
+params = { collection = "shapes" }
+
+[[scenarios]]
+id = "member"
+scenario = "One member implements its collection’s contract."
+given.files.'circle/item.rs' = 'pub struct CircleItem; impl super::super::interface::ShapesItem for CircleItem {}'
+
+[[scenarios]]
+id = "missing"
+scenario = "A required member cannot disappear."
+then.findings = [{ rule = "#count", path = "tastemaker.toml" }]

@@ -1,12 +1,23 @@
 //! What the `project` use case promises: no manifest is the language's, so a repository gives no rows and nothing is refused.
-
-use super::use_case::ProjectContract;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::project::interface::ProjectUseCase as _;
-use ryo_language::{
-    EntryObservation, FilePath, GivenProjectInventory, ObservedEntries, ObservedEntryState,
-    ProjectError, ProjectRequest, ProjectSearchScope, Repository, RootPath,
-};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::AbsenceCause;
+use ryo_language::Relation;
+use ryo_language::author::types::EntryObservation;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ObservedEntryState;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::connection::types::Coverage;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort as _;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
 
 /// Nothing: the contract reads no manifest.
 type Input = ();
@@ -25,7 +36,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Verifies empty manifests, preserved observed-entry receipts, and exact absence causes.
 fn subject((): Input) -> Result<Value, Failure> {
-    let contract = ProjectContract::new();
+    let contract = super::factory::new(
+        QuietKit,
+        ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+        },
+    );
     let observed = vec![
         EntryObservation {
             path: FilePath::from("a.toml".to_owned()),
@@ -36,30 +53,44 @@ fn subject((): Input) -> Result<Value, Failure> {
             state: ObservedEntryState::Missing,
         },
     ];
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::from(observed.clone());
+    let root = RootPath::from(String::new());
     let resolved = contract.resolve(&ProjectRequest {
-        search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::new(observed.clone()),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
         repository: Repository::Disk,
-        root: RootPath::from(String::new()),
-        manifests: Vec::new(),
-        files: Vec::new(),
-        notes: Vec::new(),
-        wanted: Vec::new(),
+        root: &root,
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[],
     })?;
-    let reasons_ok = format!("{:?}", contract.module_identity()).contains("NotYetRead")
-        && format!("{:?}", contract.package_dependency()).contains("NoManifests")
-        && format!("{:?}", contract.workspace_member()).contains("NoManifests")
-        && format!("{:?}", contract.source_dependency()).contains("NoManifests")
-        && format!("{:?}", contract.manifest_diagnostic()).contains("NoManifests")
-        && format!("{:?}", contract.project_namespace_membership()).contains("NoManifests")
-        && format!("{:?}", contract.file_package()).contains("NoManifests")
-        && format!("{:?}", contract.analyzed_source()).contains("NoManifests")
+    let manifest_count = contract.manifests().len();
+    let linked =
+        ryo_language::link!(@project contract,QuietKit,crate::lib_test::wiring::table(QuietKit));
+    let no_manifests = [
+        Relation::PackageDependency,
+        Relation::WorkspaceMember,
+        Relation::SourceDependency,
+        Relation::ManifestDiagnostic,
+        Relation::ProjectNamespaceMembership,
+        Relation::FilePackage,
+        Relation::AnalyzedSource,
+    ]
+    .into_iter()
+    .all(|rel| linked.coverage(rel) == Coverage::Absent(AbsenceCause::NoManifests));
+    let mod_id =
+        linked.coverage(Relation::ModuleIdentity) == Coverage::Absent(AbsenceCause::NotYetRead);
+    let reasons_ok = no_manifests
+        && mod_id
         && resolved.observed_entries == observed
         && resolved.consulted.is_empty()
         && resolved.unlisted.is_empty();
     Ok((
-        contract.manifests().len(),
+        manifest_count,
         resolved.refused.len(),
         resolved.observed_entries.len(),
         reasons_ok,
@@ -68,5 +99,5 @@ fn subject((): Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

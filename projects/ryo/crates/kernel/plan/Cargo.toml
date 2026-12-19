@@ -29,6 +29,7 @@ regex-automata.workspace = true
 regex-syntax.workspace = true
 
 [dev-dependencies]
+dhat.workspace = true
 divan.workspace = true
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0", features = ["recording"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay", features = ["paired-inputs"] }
@@ -39,6 +40,10 @@ workspace = true
 [[test]]
 name = "contracts"
 path = "tests/contracts.rs"
+
+[[test]]
+name = "allocations"
+path = "tests/allocations.rs"
 
 [[bench]]
 name = "performance"

@@ -1,17 +1,27 @@
 //! Outbound `LanguagePort` trait consumed by engine project, lint, and validation paths.
+use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use crate::project::concepts::linked::interface::LinkedServicePort;
 
 use super::errors::LanguageError;
 use super::types::{ManifestReading, ProjectAnswer, ProjectToRead};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{FilePath, ProjectEntries};
-use crate::connection::concepts::language_connection::types::LanguageConnection;
+use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
-use ryo_relations::{KindVocabularies, RowWriter};
+use crate::connection::types::LanguageConnection;
+use instrumentation::Instruments;
+use ryo_relations::description::types::KindVocabularies;
 
 /// Outbound contract exposing all linked languages to the engine.
-pub trait LanguagePort: Send + Sync {
+pub trait LanguagePortServicePort: Send + Sync {
+    /// Walk engine retained for each language.
+    type Walk: WalkEngineServicePort;
+    /// Project engine retained for each language.
+    type Project: LinkedServicePort;
+    /// Instruments selected for the worker’s tree and dictionary layers.
+    type Instruments: Instruments;
     /// Returns every linked language in link order.
-    fn connections(&self) -> &[LanguageConnection];
+    fn connections(&self) -> &[LanguageConnection<Self::Walk, Self::Project>];
 
     /// Returns the static kind, field, and fixed-name vocabularies of all linked languages.
     fn kind_vocabularies(&self) -> KindVocabularies;
@@ -20,6 +30,7 @@ pub trait LanguagePort: Send + Sync {
     fn linked(&self) -> LinkedNames;
 
     /// Reads one repository project through every linked language in link order.
+    /// Appends rows and partial reports only after every language succeeds and receipts agree.
     ///
     /// # Errors
     ///
@@ -29,8 +40,7 @@ pub trait LanguagePort: Send + Sync {
         &self,
         project: &ProjectToRead<'_>,
         symbols: &mut Symbols,
-        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-        rows: &mut dyn RowWriter,
+        rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError>;
 
     /// Returns deduplicated candidate project entries requested by all linked languages.

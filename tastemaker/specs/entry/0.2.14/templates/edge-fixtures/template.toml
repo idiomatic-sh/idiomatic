@@ -1,0 +1,34 @@
+description = "Test data for an SDK operation."
+why = "Fixtures belong only to tests."
+content = '''
+//! Test data for {{ resource }} {{ part }}.
+#![cfg(test)]
+
+compile_error!("TM: supply the {{ part }} test data");
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource captured from the entry path." }
+part = { type = "identifier", from = "directory-name", description = "The operation name." }
+
+[given]
+file = "src/resources/maps/locate/fixtures.rs"
+params = { resource = "maps", part = "locate" }
+
+[[scenarios]]
+id = "completed"
+scenario = "The entry supplies the required declarations."
+given.files."src/resources/maps/locate/fixtures.rs" = '''
+#![cfg(test)]
+pub const POINT: i32 = 7;
+'''
+
+[[scenarios]]
+id = "missing-declaration"
+scenario = "The entry omits required declarations."
+given.files."src/resources/maps/locate/fixtures.rs" = '''
+pub const POINT: i32 = 7;
+'''
+then.findings = [
+  { rule = "edge-fixtures#template", path = "src/resources/maps/locate/fixtures.rs" },
+]

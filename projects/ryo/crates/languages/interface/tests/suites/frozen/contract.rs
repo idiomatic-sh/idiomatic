@@ -1,20 +1,37 @@
 //! Frozen-sample, digest-diff, named-corpus, and relation-folder contract tests (`tests.tsv:76-78, 102-103`).
-
+use crate::author_fixture;
 use crate::recorder::PointLog;
-use crate::store_table::open_worker;
-use crate::subject::walk::interface::WalkUseCase;
-use crate::subject::{
-    ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnRead as _, FactSource,
-    FieldRequest, FileId, FileRows, FileTree, LanguageNaming, Lookup as _, NamedRequest,
-    NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Position, RelationNeeds, RowNumber,
-    SourcePath, Symbols, TextId, TreeRead as _, TypedReader as _, VisitRequest, WalkRequest,
+use crate::subject::author::concepts::symbol_table::types::Symbols;
+use crate::subject::author::types::{ByteSlice, SourcePath};
+use crate::subject::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
+use crate::subject::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
+use crate::subject::connection::concepts::typed_reader::types::NumberedFile;
+use crate::subject::connection::types::{
+    FieldRequest, FileRows, LanguageNaming, NamedRequest, NoteRequest, VisitRequest, WalkRequest,
+    WordRequest,
 };
-use crate::walk_fixture::{FixtureWalk, NoProject, fixture_tag, named_shape};
+use crate::subject::walk::concepts::numbered::interface::NumberedServicePort as _;
+use crate::subject::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use crate::visit_fixture::Bound;
+use crate::walk_fixture::FixtureWalk;
+use crate::{store_table, walk_fixture};
 use instrumentation::Off;
-use ryo_table::{StoredRead as _, TableColumns as _, Tables};
+use ryo_language::connection::concepts::facts::interface::NamedFillServicePort as _;
+use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::cells::types::FileId;
+use ryo_symbols::lookup::types::TextId;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::types::{Position, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_read::types::Element;
 use sha2::{Digest as _, Sha256};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// Git tag referenced by frozen digest mismatch reports.
 const FROZEN_TAG: &str = "pre-old-readers-deletion";
@@ -133,10 +150,6 @@ where
     store: &'a mut T,
     /// Prepared `fixture_tag` schema.
     shape: &'a T::Prepared,
-    /// Active walk request.
-    request: WalkRequest<'a>,
-    /// Project double forwarded into `NamedRequest`.
-    project: &'a NoProject,
     /// Rendered row lines collected from this visit.
     rows: Vec<String>,
 }
@@ -145,87 +158,88 @@ impl<T> NumberedConsumer for NamedRecorder<'_, T>
 where
     T: Tables,
 {
-    fn consume<F>(&mut self, file: NumberedFile<'_, F>, symbols: &mut Symbols)
+    type Session<'a, F>
+        = Bound<'a, Self, F>
     where
-        F: FactSource,
-    {
-        let mut writer = self.store.write_filled(self.shape);
+        Self: 'a,
+        F: FactSource + 'a;
+}
+impl<T: Tables, F: FactSource> ConsumeServicePort for Bound<'_, NamedRecorder<'_, T>, F> {
+    fn consume(self, file: NumberedFile<'_>, _symbols: &mut Symbols) {
+        let Bound(receiver, facts) = self;
+        let mut writer = receiver.store.write_filled(receiver.shape);
         let req = NamedRequest {
-            tree: file.tree,
-            relations: &[fixture_tag()],
-            request: self.request,
-            project: self.project,
+            relations: &[walk_fixture::fixture_tag()],
             words: file.named_words,
-            symbols,
         };
         assert_eq!(
-            file.facts.named(req, &mut [&mut writer]),
+            F::Named::from((&mut *facts, &mut [&mut writer][..])).named(req),
             vec![Ok(FileRows::Complete)],
             "named fill complete",
         );
-        let slot = self.store.filled(writer).expect("valid named fill");
-        let view = self.store.raw(&slot);
-        let nodes = view.column(ColumnNumber::from(0_u32));
-        let labels = view.column(ColumnNumber::from(1_u32));
+        let slot = writer.filled().expect("valid named fill");
+        let view = receiver.store.raw(&slot);
+        let nodes = view.column(0_u32.into());
+        let labels = view.column(1_u32.into());
         for idx in 0..usize::from(view.rows()) {
             let row = RowNumber::from(u32::try_from(idx).expect("row fits u32"));
             let pos = u32::try_from(u64::from(nodes.at(row)) & 0xffff_ffff).expect("pos fits u32");
-            let span = file.tree.span_of(Position::from(pos));
+            let span = Element::from((file.tree, Position::from(pos))).span;
             let sym = u32::try_from(u64::from(labels.at(row))).expect("sym fits u32");
-            let bytes = <&[u8]>::from(file.named_words.text(TextId::from(sym)));
+            let bytes = &file.named_words[TextId::from(sym)];
             let label = std::str::from_utf8(bytes).expect("utf8 label");
-            self.rows.push(format!(
+            receiver.rows.push(format!(
                 "{}..{}\t{label}",
                 u32::from(span.start),
                 u32::from(span.end),
             ));
         }
-        let tbl = self.store.bound(&slot);
-        self.store.release(tbl);
+        let tbl = receiver.store.bound(&slot);
+        receiver.store.release(tbl);
     }
 }
 
 /// Renders sorted SHA-256 digests of `fixture_tag` named rows across `samples` in canonical path order.
 fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
-    let walk = NumberedWalk::new(FixtureWalk::new(PointLog::default()), Off).expect("links");
-    let (mut reader, mut store) = (walk.open_typed(), open_worker(Off));
-    let tag = fixture_tag();
-    let tag_shape = store.prepare(&named_shape(tag));
-    let (project, mut tree, mut symbols) = (
-        NoProject::undeclared(),
-        FileTree::default(),
-        Symbols::default(),
-    );
+    let kit = PointLog::default();
+    let walk = crate::numbering::new(
+        FixtureWalk::factory(kit.clone(), crate::fixture_symbols::new(kit.clone())),
+        crate::fixture_symbols::new(kit.clone()),
+        || ryo_language::author::concepts::token_words::factory::new(author_fixture::table(), Off),
+        kit.clone(),
+        crate::fixture_trees::new(kit.clone()),
+        crate::visit_fixture::cells(),
+    )
+    .expect("links");
+    let (mut reader, mut store) = (walk.open_typed(), store_table::open_worker(Off));
+    let tag = walk_fixture::fixture_tag();
+    let tag_shape = store.prepare(&walk_fixture::named_shape(tag));
+    let mut symbols = Symbols::default();
     let mut lines = Vec::new();
     for &(path, bytes) in samples {
         let request = WalkRequest {
             path: SourcePath::from(path),
             file: FileId::from(1_u32),
             source: ByteSlice::from(bytes),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Unwanted,
         };
         let mut recorder = NamedRecorder {
             store: &mut store,
             shape: &tag_shape,
-            request,
-            project: &project,
             rows: Vec::new(),
         };
-        reader
-            .visit(
-                VisitRequest {
-                    request,
-                    needs: RelationNeeds(&[]),
-                    named: &[tag],
-                    project: &project,
-                },
-                &mut tree,
-                &mut symbols,
-                &mut recorder,
-            )
-            .expect("named walk ok");
+        crate::visit_fixture::visit(
+            &mut reader,
+            VisitRequest {
+                request,
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Unwanted,
+                words: WordRequest::Unwanted,
+            },
+            &mut symbols,
+            &mut recorder,
+        )
+        .expect("named walk ok");
         recorder.rows.sort_unstable();
         let mut hasher = Sha256::new();
         for row in &recorder.rows {
@@ -251,12 +265,16 @@ fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
 }
 
 /// Resolves a fixture relation folder name (mapping `-` to `_`) against catalog and declared named relations.
-fn resolve_relation_folder(folder: &str, walk: &impl WalkUseCase) -> Result<String, String> {
+fn resolve_relation_folder(
+    folder: &str,
+    walk: &impl WalkProviderServicePort,
+) -> Result<String, String> {
     let normalized = folder.replace('-', "_");
-    let in_catalog = CatalogService
+    let catalog = crate::fixture_terms::catalog(Off);
+    let in_catalog = catalog
         .all()
         .iter()
-        .any(|&rel| <&str>::from(CatalogService.name(rel)).replace('-', "_") == normalized);
+        .any(|&rel| <&str>::from(catalog.name(rel)).replace('-', "_") == normalized);
     let in_named = walk
         .named_declarations()
         .iter()
@@ -290,7 +308,7 @@ fn the_frozen_samples_are_the_routes_samples() {
 
 #[test]
 fn the_tag_a_failure_names_exists() {
-    let output = std::process::Command::new("git")
+    let output = Command::new("git")
         .args([
             "rev-parse",
             "--verify",
@@ -365,7 +383,10 @@ fn record_then_verify_named_corpus() {
 
 #[test]
 fn declared_relation_folders() {
-    let walk = FixtureWalk::new(PointLog::default());
+    let walk = FixtureWalk::new(
+        PointLog::default(),
+        crate::fixture_symbols::new(PointLog::default()),
+    );
     assert_eq!(
         resolve_relation_folder("token-link", &walk),
         Ok("token_link".to_owned()),

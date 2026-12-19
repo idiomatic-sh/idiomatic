@@ -1,9 +1,8 @@
 //! The library's own tree of a file, in the language's kinds: what the shape rail of the conformance holds our tree to.
 //! It parses the text with `cssparser` directly and gathers each token with its byte range, naming nothing of the adapter.
-
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_bits;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::{Leafness, Walked};
@@ -56,7 +55,7 @@ pub(crate) fn walked(text: &str) -> Walked {
         let Ok(token) = parser.next_including_whitespace_and_comments() else {
             break;
         };
-        let kind = kind_bits(token_to_kind(token));
+        let kind = syntax_types::kind_bits(token_to_kind(token));
         let end = Offset::from(u32::try_from(parser.position().byte_index()).unwrap_or(u32::MAX));
         children.push(Walked {
             kind,
@@ -67,7 +66,7 @@ pub(crate) fn walked(text: &str) -> Walked {
         });
     }
     Walked {
-        kind: kind_bits(Kind::Node(Node::Stylesheet)),
+        kind: syntax_types::kind_bits(Kind::Node(Node::Stylesheet)),
         leaf: Leafness::Node,
         start: Offset::from(0_u32),
         end: length,

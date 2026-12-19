@@ -1,42 +1,62 @@
-//! Replay and growth benchmarks for [`ryo_programs::BindService`].
+//! Replay and growth benchmarks for [`ryo_programs::bind::interface::BindServicePort`].
+use crate::composition::BindParts;
+use crate::fixtures;
+use crate::fixtures::format_cut;
+use divan::Bencher;
+use instrumentation::Instruments;
+use instrumentation::Off;
+use ryo_operators::steps::types::RelationInput;
+use ryo_plan::lower::types::WorkerRule;
+use ryo_programs::bind::interface::BindServicePort;
+use ryo_programs::bind::types::BindLanguage;
+use ryo_programs::bind::types::BindRequest;
+use ryo_programs::bind::types::BoundCrossingsView;
+use ryo_programs::bind::types::BoundCutView;
+use ryo_programs::bind::types::BoundEmitView;
+use ryo_programs::bind::types::BoundInputView;
+use ryo_programs::bind::types::BoundPrograms;
+use ryo_programs::bind::types::BoundReadsView;
+use ryo_programs::bind::types::InputSource;
+use ryo_programs::bind::types::TreeNeed;
+use ryo_programs::load::types::ProgramSymbolsView;
 
-use super::{
-    BenchLowerEnv, build_loader, build_lower, expected_lines, format_cut, generate_rules,
-    load_inputs, matches_rows, run_corpus_load,
-};
-use instrumentation::{Instruments, Off};
-use ryo_operators::{CompareService, KernelsService, PrepareService, RelationInput};
-use ryo_plan::{LowerService, WorkerRule};
-use ryo_programs::bind::service::{
-    BindEnv, BindService, crossings, cut as bound_cut, emit as bound_emit, input as bound_input,
-    reads as bound_reads,
-};
-use ryo_programs::load::service::symbols;
-use ryo_programs::{
-    Bind as _, BindLanguage, BindRequest, BoundPrograms, InputSource, LinkedLanguage, Programs,
-    RelationSupply, Supply, TreeNeed,
-};
-use ryo_relations::{Catalog as _, CatalogService, KindVocabulary, LanguageName, Relation};
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_programs::load::types::LinkedLanguage;
+use ryo_programs::load::types::Programs;
+use ryo_programs::load::types::RelationSupply;
+use ryo_programs::load::types::Supply;
+use ryo_programs::selection::interface::SelectionServicePort as _;
+
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::KindVocabulary;
+use ryo_relations::description::types::LanguageName;
+use ryo_replay::Capture;
+use ryo_replay::ComponentKit;
+use ryo_replay::Counterexample;
+use ryo_replay::OperationId;
+use ryo_replay::OracleChecks;
+use ryo_replay::Preparation;
+use ryo_replay::RecordingKit;
+use ryo_replay::ReplayCase;
+use ryo_replay::ReplayError;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
 use std::marker::PhantomData;
 
-/// Production [`BindEnv`] wiring real domain collaborators over measuring adapter `I`.
-pub(crate) struct BenchBindEnv<I>(PhantomData<I>);
-
-impl<I: Instruments> BindEnv for BenchBindEnv<I> {
-    type Lower = LowerService<BenchLowerEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
-    type Catalog = CatalogService;
-    type Instruments = I;
-}
-
-/// Construct the production [`BindService`] over measuring adapter `kit`.
-fn build_binder<I>(kit: I) -> BindService<BenchBindEnv<I>>
+/// Construct the production `BindServicePort` over measuring adapter `kit`.
+pub(crate) fn build_binder<I>(kit: I) -> impl BindServicePort
 where
     I: Instruments,
 {
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
-    BindService::<BenchBindEnv<I>>::new(build_lower(), prepare, CatalogService, kit)
+    let prepare = crate::prepare::preparation(crate::composition::symbols(Off), Off);
+    crate::composition::bind(BindParts {
+        lower: fixtures::build_lower(),
+        prepare,
+        catalog: crate::graph::relations(Off),
+        dictionaries: crate::composition::symbols(kit.clone()),
+        instruments: kit,
+    })
+    .binder()
 }
 
 /// Build a synthetic linked language supplying `Relation::Function` for growth benchmarks.
@@ -56,26 +76,29 @@ fn bench_language() -> LinkedLanguage {
     }
 }
 
-/// Benchmark `BindService::bind` at `size` attempted bindings.
-pub(crate) fn bind_rules(bencher: divan::Bencher<'_, '_>, size: u32) -> Result<(), ReplayError> {
-    let generated = generate_rules(size)?;
-    let service = build_loader(Off);
-    let loaded = run_corpus_load(&service, &generated);
+/// Benchmark `BindServicePort::bind` at `size` attempted bindings.
+pub(crate) fn bind_rules(bencher: Bencher<'_, '_>, size: u32) -> Result<(), ReplayError> {
+    let generated = fixtures::generate_rules(size)?;
+    let service = fixtures::build_loader(Off);
+    let loaded = fixtures::run_corpus_load(&service, &generated);
     let binder = build_binder(Off);
     let language = bench_language();
-    bencher.bench_local(|| {
-        let mut dict = ryo_symbols::intern::service::seeded(symbols(&loaded.programs));
-        let bound = binder.bind(
-            &loaded.programs,
-            BindRequest {
-                language: BindLanguage::Claimed(&language),
-                bindings: &generated.workers,
-                kind_words: &[],
-            },
-            &mut dict,
-        );
-        divan::black_box(bound)
-    });
+    bencher
+        .with_inputs(|| {
+            crate::composition::symbols(Off).seeded(ProgramSymbolsView::from(&loaded.programs).0)
+        })
+        .bench_local_refs(|dict| {
+            let bound = binder.bind(
+                &loaded.programs,
+                BindRequest {
+                    language: BindLanguage::Claimed(&language),
+                    bindings: &generated.workers,
+                    kind_words: &[],
+                },
+                dict,
+            );
+            divan::black_box(bound)
+        });
     Ok(())
 }
 
@@ -92,7 +115,7 @@ const fn format_tree_need(need: TreeNeed) -> &'static str {
 fn format_input_source(source: &InputSource) -> String {
     match source {
         InputSource::Filled(relation) => {
-            let name: &str = CatalogService.name(*relation).into();
+            let name: &str = crate::graph::relations(Off).name(*relation).into();
             format!("filled:{name}")
         }
         InputSource::Named(name) => format!("named:{}", name.as_ref()),
@@ -102,13 +125,34 @@ fn format_input_source(source: &InputSource) -> String {
     }
 }
 
-/// Replay case measuring `programs.bind` across the four-corpus matrix.
-pub(crate) struct BindReplay<I>(PhantomData<I>);
+/// Select one measurement scope while checking all captured binding results.
+pub(crate) trait BindTarget {
+    /// Manifest operation.
+    const OPERATION: OperationId;
+    /// Recorder for the selected binding operation.
+    type Kit: Instruments;
+    /// Install the recorder before invoking production code.
+    fn kit(kit: RecordingKit) -> Self::Kit;
+}
+/// Collect the complete binding operation and its children.
+pub(crate) struct FullBind;
+impl BindTarget for FullBind {
+    const OPERATION: OperationId = OperationId::new("programs.bind");
+    type Kit = RecordingKit;
+    fn kit(kit: RecordingKit) -> Self::Kit {
+        kit
+    }
+}
+
+/// Replay a binding operation across the four-corpus matrix.
+pub(crate) struct BindReplay<I, B>(PhantomData<(I, B)>);
 
 /// Prepared state for one [`BindReplay`] invocation.
-pub(crate) struct BindState<I: Instruments> {
+pub(crate) struct BindState<B> {
     /// Service under replay bound to the active measuring kit.
-    binder: BindService<BenchBindEnv<I>>,
+    binder: B,
+    /// Fresh symbol dictionary seeded outside the measured invocation.
+    dictionary: Dictionary,
     /// Preloaded immutable programs prepared outside timing.
     programs: Programs,
     /// Target linked language for the corpus.
@@ -118,6 +162,7 @@ pub(crate) struct BindState<I: Instruments> {
 }
 
 /// Expected oracle rows and binding metadata for [`BindReplay`].
+#[derive(Eq, PartialEq)]
 pub(crate) struct BindExpected {
     /// Expected `BIND_SUMMARY` lines.
     summary: Vec<String>,
@@ -131,9 +176,15 @@ pub(crate) struct BindExpected {
     rule_names: Vec<String>,
 }
 
-impl<I: Instruments> ReplayCase<I> for BindReplay<I> {
-    const OPERATION: OperationId = OperationId::new("programs.bind");
-    type Prepared = BindState<I>;
+impl<Owner: ?Sized> Counterexample<Owner> for BindExpected {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        fixtures::change_rule_cut(&mut self.rules)
+    }
+}
+
+impl<T: BindTarget, B: BindServicePort + 'static> ReplayCase<RecordingKit, B> for BindReplay<T, B> {
+    const OPERATION: OperationId = T::OPERATION;
+    type Prepared = BindState<B>;
     type Expected = BindExpected;
     type Output<'a>
         = BoundPrograms
@@ -142,14 +193,14 @@ impl<I: Instruments> ReplayCase<I> for BindReplay<I> {
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: B,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = load_inputs(capture)?;
+        let inputs = fixtures::load_inputs(capture)?;
         if capture.operation_count(Self::OPERATION)? != 1_u64 {
             return Err(ReplayError::new("expected one programs.bind operation"));
         }
-        let service = build_loader(Off);
-        let loaded = run_corpus_load(&service, &inputs);
+        let service = fixtures::build_loader(Off);
+        let loaded = fixtures::run_corpus_load(&service, &inputs);
         if !loaded.refused.is_empty() {
             return Err(ReplayError::new(format!(
                 "corpus load refused {} rule(s) during bind setup",
@@ -157,15 +208,17 @@ impl<I: Instruments> ReplayCase<I> for BindReplay<I> {
             )));
         }
         let expected = BindExpected {
-            summary: expected_lines(capture, "BIND_SUMMARY\t")?,
-            rules: expected_lines(capture, "BIND_RULE\t")?,
-            inputs: expected_lines(capture, "BIND_INPUT\t")?,
+            summary: fixtures::expected_lines(capture, "BIND_SUMMARY\t")?,
+            rules: fixtures::expected_lines(capture, "BIND_RULE\t")?,
+            inputs: fixtures::expected_lines(capture, "BIND_INPUT\t")?,
             workers: inputs.workers.clone(),
             rule_names: inputs.rule_names,
         };
         Ok(Preparation {
             prepared: BindState {
-                binder: build_binder(kit),
+                binder: kit,
+                dictionary: crate::composition::symbols(Off)
+                    .seeded(ProgramSymbolsView::from(&loaded.programs).0),
                 programs: loaded.programs,
                 language: inputs.language,
                 workers: inputs.workers,
@@ -175,7 +228,6 @@ impl<I: Instruments> ReplayCase<I> for BindReplay<I> {
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let mut dict = ryo_symbols::intern::service::seeded(symbols(&state.programs));
         state.binder.bind(
             &state.programs,
             BindRequest {
@@ -183,7 +235,7 @@ impl<I: Instruments> ReplayCase<I> for BindReplay<I> {
                 bindings: &state.workers,
                 kind_words: &[],
             },
-            &mut dict,
+            &mut state.dictionary,
         )
     }
 
@@ -199,14 +251,15 @@ impl<I: Instruments> ReplayCase<I> for BindReplay<I> {
                 .rule_names
                 .get(index)
                 .map_or("unknown", String::as_str);
-            match bound_reads(&actual, worker.binding) {
+            match BoundReadsView::from((&actual, worker.binding)).0 {
                 Ok(rule_reads) => {
                     accepted += 1;
                     let filled = rule_reads
                         .filled
                         .iter()
                         .map(|entry| {
-                            let rel: &str = CatalogService.name(entry.relation).into();
+                            let rel: &str =
+                                crate::graph::relations(Off).name(entry.relation).into();
                             rel
                         })
                         .collect::<Vec<_>>()
@@ -223,12 +276,20 @@ impl<I: Instruments> ReplayCase<I> for BindReplay<I> {
                         .map(|need| format_tree_need(*need))
                         .collect::<Vec<_>>()
                         .join(",");
-                    let rule_emit = bound_emit(&actual, worker.binding);
+
+                    let (Ok(cut), Ok(rule_emit), Ok(crossings)) = (
+                        BoundCutView::from((&actual, worker.binding)).0,
+                        BoundEmitView::from((&actual, worker.binding)).0,
+                        BoundCrossingsView::from((&actual, worker.binding)).0,
+                    ) else {
+                        rules_found.push(format!("missing bind metadata for {name}"));
+                        continue;
+                    };
                     rules_found.push(format!(
                         "BIND_RULE\t{index}\t{name}\tcut={}\tfilled={filled}\tdeclared={declared}\ttree={tree}\thosted={}\tcrossings={}\temit_col={}",
-                        format_cut(bound_cut(&actual, worker.binding)),
+                        format_cut(cut),
                         rule_reads.hosted.len(),
-                        crossings(&actual, worker.binding).len(),
+                        crossings.len(),
                         u32::from(rule_emit.subject),
                     ));
                 }
@@ -242,14 +303,34 @@ impl<I: Instruments> ReplayCase<I> for BindReplay<I> {
         let mut inputs_found = Vec::with_capacity(expected.inputs.len());
         for idx in 0..expected.inputs.len() {
             let slot = RelationInput::from(u32::try_from(idx).unwrap_or(u32::MAX));
-            let source = bound_input(&actual, slot);
+            let source = BoundInputView::from((&actual, slot)).0;
             inputs_found.push(format!(
                 "BIND_INPUT\t{idx}\t{}",
                 format_input_source(&source)
             ));
         }
-        matches_rows(checks, "bind-summary", &expected.summary, &summary_found);
-        matches_rows(checks, "bind-rules", &expected.rules, &rules_found);
-        matches_rows(checks, "bind-inputs", &expected.inputs, &inputs_found);
+        fixtures::matches_rows(checks, "bind-summary", &expected.summary, &summary_found);
+        fixtures::matches_rows(checks, "bind-rules", &expected.rules, &rules_found);
+        fixtures::matches_rows(checks, "bind-inputs", &expected.inputs, &inputs_found);
+    }
+}
+
+/// Measure merge for a complete binding request.
+pub(crate) struct PublishBindings;
+impl BindTarget for PublishBindings {
+    const OPERATION: OperationId = OperationId::new("programs.publish-bindings");
+    type Kit = ComponentKit;
+    fn kit(kit: RecordingKit) -> Self::Kit {
+        kit.at_point("ryo_programs::bind::concepts::merge::service::publish_entries")
+    }
+}
+
+/// Measure classification for a complete binding request.
+pub(crate) struct ClassifyBindings;
+impl BindTarget for ClassifyBindings {
+    const OPERATION: OperationId = OperationId::new("programs.classify-bindings");
+    type Kit = ComponentKit;
+    fn kit(kit: RecordingKit) -> Self::Kit {
+        kit.at_point("ryo_programs::bind::concepts::classification::service::classify_bindings")
     }
 }

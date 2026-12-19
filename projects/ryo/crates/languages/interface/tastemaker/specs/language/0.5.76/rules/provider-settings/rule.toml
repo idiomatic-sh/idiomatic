@@ -1,0 +1,155 @@
+description = "Publish one defaultable Settings record with named fields and its configuration values."
+why = "Settings are caller-selected data. A second service or a forwarded API here would bypass the provider factory. The compiler checks the field types and the derived default. This check examines declarations as written."
+query = '''
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let roots = select id, file, span from nodes where kind = "source-file";
+let children = select e.parent as parent, n.id as id, n.kind as kind from "syntax-child" as e join nodes as n on e.child = n.id;
+let top = select f.file as file, c.id as id, c.kind as kind from roots as f join children as c on f.id = c.parent;
+let public = select t.file as file, t.id as id, t.kind as kind from top as t join "visibility" as v on t.id = v.declaration where v.text = "pub";
+let declared = select p.file as file, p.id as id from public as p join "defines" as d on p.id = d.id where p.kind = "struct" and d.name = "Settings";
+let guards = select declaration as id from "decorates" where glob_any(target, "{cfg,cfg_attr}");
+let records = antijoin(left=declared, right=guards, left-on=["id"], right-on=["id"]);
+let defaults = select declaration as id from "decorates" where target = "derive" and matches(arguments, "(^|,)\s*Default\s*(,|$)");
+let defaultable = select r.file as file, r.id as id from records as r join defaults as d on r.id = d.id;
+let lists = select d.file as file, c.id as id from defaultable as d join children as c on d.id = c.parent where c.kind = "record-field-list";
+let members = select l.file as file, c.id as id from lists as l join children as c on l.id = c.parent where c.kind = "record-field";
+let fields = antijoin(left=members, right=guards, left-on=["id"], right-on=["id"]);
+let values = select f.file as file from fields as f join children as c on f.id = c.parent where c.kind = "path-type";
+let absent = antijoin(left=roots, right=values, left-on=["file"], right-on=["file"]);
+let counts = group-count(from=records, keys=["file"], count="total", distinct="id");
+let repeated = select file from counts where total > 1;
+let extras = antijoin(left=top, right=records, left-on=["id"], right-on=["id"]);
+let restricted = select id from extras where not glob_any(kind, "{enum,impl,use,attr}");
+let forwards = select t.id as id from top as t join children as c on t.id = c.parent where t.kind = "use" and c.kind = "visibility";
+let implementations = select t.id as id from top as t join "defines" as d on t.id = d.id where t.kind = "impl" and matches(d.name, "^(Settings|((std|core)::convert::)?From(<.+>)? for Settings)$");
+let unexpected = antijoin(left=extras, right=implementations, left-on=["id"], right-on=["id"]);
+let services = select id from unexpected where kind = "impl";
+let blocked = union(left=restricted, right=forwards);
+let violations = union(left=blocked, right=services);
+let bad = select n.file as file from nodes as n join violations as v on n.id = v.id;
+let missing = select file from absent;
+let shape = union(left=missing, right=repeated);
+let problems = union(left=shape, right=bad);
+let findings = select r.file as file, r.span as span from roots as r join problems as p on r.file = p.file;
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Provider settings require one public Settings record with named values and a derived Default."
+help = "Declare #[derive(Default)] pub struct Settings with typed fields. Keep only its value enums, imports, inherent Settings methods and conversions into Settings here. Omit the file for a provider with no settings."
+
+[given]
+include = ["src/settings.rs"]
+
+[[scenarios]]
+id = "typed"
+scenario = "A caller can choose a mode, construct the record or use its default."
+given.files.'src/settings.rs' = '''
+#[derive(Clone, Default)]
+pub struct Settings { mode: Mode }
+#[derive(Clone, Default)]
+pub enum Mode { #[default] Current, Earlier }
+impl Settings { pub fn new(mode: Mode) -> Self { Self { mode } } }
+impl From<Mode> for Settings { fn from(mode: Mode) -> Self { Self::new(mode) } }
+'''
+
+[[scenarios]]
+id = "single"
+scenario = "A named value suffices."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+
+[[scenarios]]
+id = "method"
+scenario = "The settings record can have a getter."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode } impl Settings { pub fn mode(&self) -> &Mode { &self.mode } }'
+
+[[scenarios]]
+id = "empty"
+scenario = "An empty settings file supplies no choices."
+given.files.'src/settings.rs' = ''
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "no-settings"
+scenario = "A standalone enum cannot replace Settings."
+given.files.'src/settings.rs' = 'pub enum Mode { Classic, Modern }'
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "unit"
+scenario = "A unit struct has no values."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings;'
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "fieldless"
+scenario = "A record needs at least one choice."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings {}'
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "placeholder"
+scenario = "A placeholder field cannot supply a choice."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: () }'
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "tuple"
+scenario = "A caller needs named settings."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings(Mode);'
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "private"
+scenario = "Settings are visible to the caller."
+given.files.'src/settings.rs' = '#[derive(Default)] pub(crate) struct Settings { mode: Mode }'
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "default"
+scenario = "Deriving Default on an enum alone does not default the record."
+given.files.'src/settings.rs' = '#[derive(Default)] pub enum Mode { #[default] Current } pub struct Settings { mode: Mode }'
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "alternate"
+scenario = "A second struct adds another API."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode } pub struct Other;'
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "service"
+scenario = "The configuration cannot implement a service."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode } impl Parse for Settings { fn parse(&self) {} }'
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "export"
+scenario = "Public imports bypass the provider boundary."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode } pub use crate::domain::Worker;'
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "function"
+scenario = "Construction belongs to the factory."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode } pub fn build() {}'
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "nested"
+scenario = "Nested modules do not belong in settings."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode } mod options;'
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "test-only"
+scenario = "A test configuration cannot replace caller settings."
+given.files.'src/settings.rs' = '#[cfg(test)] #[derive(Default)] pub struct Settings { mode: Mode }'
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "foreign-conversion"
+scenario = "The settings module cannot construct another role through From."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode } impl From<Mode> for Other { fn from(mode: Mode) -> Self { Self(mode) } }'
+then.findings = [{ path = "src/settings.rs", line = 1 }]

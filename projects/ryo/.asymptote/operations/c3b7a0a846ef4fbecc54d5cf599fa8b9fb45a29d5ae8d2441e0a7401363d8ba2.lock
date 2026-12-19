@@ -1,0 +1,6 @@
+version = 1
+parents = ["1f98687daa953280883f614227e243cef6e4a48e1c80a0ebb24407fd3b5cb8aa"]
+
+suppressed-removed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/no-dyn-trait", path = "crates/languages/interface/src/connection/types.rs", level = "error", fingerprint = "8dd329f158e1da96" },
+]

@@ -1,18 +1,36 @@
-//! Implementation of `Constraints`: classifies Go `//go:build` and `// +build` build constraint lines.
+//! Implementation of `ConstraintsServicePort`: classifies Go `//go:build` and `// +build` build constraint lines.
 
 use super::constants::{
-    GO_BUILD, GO_BUILD_KIND, NEWLINE, PLUS_BUILD, PLUS_BUILD_KIND, SLASH_SLASH, SLASH_STAR,
-    STAR_SLASH,
+    GO_BUILD, GO_BUILD_KIND, NEWLINE, PLUS_BUILD, SLASH_SLASH, SLASH_STAR, STAR_SLASH,
 };
-use super::interface::Constraints;
+use super::interface::ConstraintsServicePort;
 use super::types::{At, BlockComment, Constraint, ConstraintBytes, Content, Ending};
-use crate::domain::file_view::types::WalkedTree;
-use crate::domain::syntax::service::{end_at, start_at};
+use crate::domain::file_view::types::{WalkWords, WalkedTree};
+use crate::domain::go_names::interface::GoNamesServicePort;
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::Text;
+use crate::domain::tokens::types::Token;
+use ryo_language::DirectiveRow;
+use ryo_language::Element;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
 use ryo_language::Position;
+/// Classifies build constraints for the worker.
+pub(super) struct ConstraintsService<I, N> {
+    /// Worker recorder.
+    instruments: I,
+    /// Assign IDs for build constraints.
+    names: N,
+}
 
-/// Stateless service implementing `Constraints`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ConstraintsService;
+impl<I: Instruments, N: GoNamesServicePort> ConstraintsService<I, N> {
+    /// Bind before projecting any files.
+    pub(super) const fn new(instruments: I, names: N) -> Self {
+        Self { instruments, names }
+    }
+}
 
 /// `text` without the white space at its ends, as Go's `bytes.TrimSpace` and `strings.TrimSpace` read it.
 fn trimmed(text: ConstraintBytes<'_>) -> ConstraintBytes<'_> {
@@ -63,7 +81,7 @@ fn content(line: ConstraintBytes<'_>, block: &mut BlockComment) -> Content {
                 line.get(close + STAR_SLASH.len()..).unwrap_or_default(),
             ))
             .0;
-        } else if line.starts_with(SLASH_SLASH) {
+        } else if line.starts_with(SLASH_SLASH.as_bytes()) {
             return Content::Comments;
         } else if let Some(rest) = line.strip_prefix(SLASH_STAR) {
             *block = BlockComment::Open;
@@ -75,16 +93,18 @@ fn content(line: ConstraintBytes<'_>, block: &mut BlockComment) -> Content {
     Content::Comments
 }
 
-impl Constraints for ConstraintsService {
+impl<I: Instruments, N: GoNamesServicePort> ConstraintsServicePort for ConstraintsService<I, N> {
     fn written(&self, line: ConstraintBytes<'_>) -> Constraint {
         let line = trimmed(line).0;
-        if let Some(rest) = line.strip_prefix(GO_BUILD)
+        if let Some(rest) = line.strip_prefix(GO_BUILD.as_bytes())
             && ending(ConstraintBytes(rest)) == Ending::Ends
         {
             return Constraint::GoBuild;
         }
-        if let Some(comment) = line.strip_prefix(SLASH_SLASH)
-            && let Some(rest) = trimmed(ConstraintBytes(comment)).0.strip_prefix(PLUS_BUILD)
+        if let Some(comment) = line.strip_prefix(SLASH_SLASH.as_bytes())
+            && let Some(rest) = trimmed(ConstraintBytes(comment))
+                .0
+                .strip_prefix(PLUS_BUILD.as_bytes())
             && ending(ConstraintBytes(rest)) == Ending::Ends
         {
             return Constraint::PlusBuild;
@@ -112,7 +132,7 @@ impl Constraints for ConstraintsService {
                 }
                 continue;
             }
-            if !line.starts_with(SLASH_SLASH) {
+            if !line.starts_with(SLASH_SLASH.as_bytes()) {
                 ended = true;
             }
             if (line_start..offset).contains(&start.0) {
@@ -133,29 +153,33 @@ impl Constraints for ConstraintsService {
         Constraint::Other
     }
 
-    fn kind_of(&self, constraint: Constraint) -> ConstraintBytes<'static> {
+    fn kind_of(&self, constraint: Constraint) -> NameText<'static> {
         match constraint {
-            Constraint::GoBuild => ConstraintBytes(GO_BUILD_KIND),
-            Constraint::PlusBuild => ConstraintBytes(PLUS_BUILD_KIND),
-            Constraint::Other => ConstraintBytes(&[]),
+            Constraint::GoBuild => NameText::from(GO_BUILD_KIND),
+            Constraint::PlusBuild => NameText::from(PLUS_BUILD),
+            Constraint::Other => NameText::default(),
         }
     }
 
-    fn argument<'a>(&self, line: ConstraintBytes<'a>) -> ConstraintBytes<'a> {
-        let line = trimmed(line).0;
-        let rest = line.strip_prefix(GO_BUILD).unwrap_or_else(|| {
+    fn argument<'a>(&self, line: NameText<'a>) -> NameText<'a> {
+        let line = <&str>::from(line).trim();
+        let rest = line.strip_prefix(GO_BUILD).or_else(|| {
             line.strip_prefix(SLASH_SLASH)
-                .map_or(line, |comment| trimmed(ConstraintBytes(comment)).0)
+                .unwrap_or(line)
+                .trim_start()
                 .strip_prefix(PLUS_BUILD)
-                .unwrap_or_default()
         });
-        trimmed(ConstraintBytes(rest))
+        rest.map_or_else(NameText::default, |argument| {
+            NameText::from(argument.trim())
+        })
     }
 
     fn constraint_at(&self, tree: &WalkedTree<'_>, at: Position) -> Constraint {
         let (start, end) = (
-            usize::try_from(u32::from(start_at(tree, at))).unwrap_or(usize::MAX),
-            usize::try_from(u32::from(end_at(tree, at))).unwrap_or(usize::MAX),
+            usize::try_from(u32::from(Element::from((tree.table, at)).span.start))
+                .unwrap_or(usize::MAX),
+            usize::try_from(u32::from(Element::from((tree.table, at)).span.end))
+                .unwrap_or(usize::MAX),
         );
         let source = <&[u8]>::from(tree.source);
         let text = ConstraintBytes(source.get(start..end).unwrap_or_default());
@@ -163,5 +187,34 @@ impl Constraints for ConstraintsService {
             return Constraint::Other;
         }
         self.constraint(ConstraintBytes(source), At(start))
+    }
+
+    fn directive_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_>,
+        words: &'a WalkWords<'_>,
+    ) -> impl Iterator<Item = DirectiveRow> + 'a {
+        let measurement = self.instruments.span(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(DirectiveWriter.directive_rows)
+        )));
+        tree.table[syntax_types::kind_bits(Kind::Token(Token::Comment))]
+            .iter()
+            .filter_map(move |&at| {
+                let _span = &measurement;
+                if self.constraint_at(tree, at) == Constraint::Other {
+                    return None;
+                }
+                // Check placement on source bytes, then derive both fields from the token text.
+                let line = Text::from((tree.table, tree.source, at)).0;
+                let kind = self.written(ConstraintBytes(line.as_bytes()));
+                Some(DirectiveRow {
+                    file: tree.file,
+                    span: Element::from((tree.table, at)).span,
+                    kind: self.names.named(words, self.kind_of(kind)),
+                    text: self.names.named(words, self.argument(NameText::from(line))),
+                })
+            })
     }
 }

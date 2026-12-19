@@ -1,0 +1,47 @@
+format = 1
+corpus = "Open a new file after a diagnosed file with three retained tokens"
+corpus_revision = "ae48ec9c5eeb5b126cecf40c586c9ba2f91816ba"
+engine_revision = "ae48ec9c5eeb5b126cecf40c586c9ba2f91816ba"
+workload = "Open a new file after a diagnosed file with three retained tokens"
+producer = "Handwritten author request with independent expected answers."
+
+[components]
+"language.builders.reopen" = "src/author/concepts/builders/service.rs"
+
+[entry_clocks]
+"language.builders.reopen" = "ryo_language::author::concepts::builders::service::BuildersService.table_builder"
+
+[operations]
+"language.builders.reopen" = 1
+
+[expected_outputs]
+"language.builders.reopen" = ["fresh-table", "token-text"]
+
+[[points]]
+operation = "language.builders.reopen"
+point = "ryo_language::author::concepts::builders::service::BuildersService.table_builder"
+calls = 1
+counts = {}
+
+[[files]]
+path = "old.txt.capture"
+literal_path = "old.txt"
+roles = ["input"]
+sha256 = "cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4"
+
+[[files]]
+path = "source.txt.capture"
+literal_path = "source.txt"
+roles = ["input"]
+sha256 = "27756f050e14a1cb1c1ee867f0eace9ea4d9fcb81b8bee089469f1ebd5fd7b17"
+
+[[files]]
+path = "state.bin"
+roles = ["expected"]
+sha256 = "a6c3500ad95fae8db1e6013fa631b0646dea1fcfac922a4112e82f18d71a7708"
+
+[[files]]
+path = "token.txt.capture"
+literal_path = "token.txt"
+roles = ["expected"]
+sha256 = "27756f050e14a1cb1c1ee867f0eace9ea4d9fcb81b8bee089469f1ebd5fd7b17"

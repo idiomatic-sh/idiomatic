@@ -1,9 +1,9 @@
 //! Source-location row serialization keeps its coordinate columns distinct.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{SourceLocation, SourceLocationRow};
-use crate::{FileId, Integer, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::SourceLocationRow;
+use crate::cells::types::{FileId, Integer, NodeId};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn coordinates_have_distinct_columns() {
@@ -18,7 +18,7 @@ fn coordinates_have_distinct_columns() {
         CellWord::from(2_u64),
         CellWord::from(4_u64),
     ];
-    let actual = SourceLocation::words(SourceLocationRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(SourceLocationRow {
         id: NodeId::from(3_u64),
         file: FileId::from(5_u32),
         span: ByteSpan {

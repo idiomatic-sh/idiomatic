@@ -1,8 +1,39 @@
 //! Isolated heap measurements of checked standalone bundle construction.
 #![cfg(test)]
+use dhat::Alloc;
+use std::io::Write;
+use std::process::Command;
 
 #[global_allocator]
-static ALLOCATOR: dhat::Alloc = dhat::Alloc;
+static ALLOCATOR: Alloc = Alloc;
 
 #[path = "suites/allocations.rs"]
 mod suites;
+mod support;
+
+fn isolated(qualified: &str) -> bool {
+    let (_, name) = qualified.split_once("::").expect("libtest module name");
+    let exact = ["--exact", name, "--test-threads=1", "--nocapture"];
+    if std::env::args().skip(1).eq(exact) {
+        return true;
+    }
+    let output = Command::new(std::env::current_exe().expect("test executable"))
+        .args(exact)
+        .output()
+        .expect("run isolated allocation test");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success()
+            && stdout
+                .lines()
+                .any(|line| line.starts_with("test result: ok. 1 passed;")),
+        "{}\n{}",
+        stdout,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    if std::env::args().any(|arg| arg == "--nocapture") {
+        Write::write_all(&mut std::io::stdout().lock(), &output.stdout)
+            .expect("report isolated observation");
+    }
+    false
+}

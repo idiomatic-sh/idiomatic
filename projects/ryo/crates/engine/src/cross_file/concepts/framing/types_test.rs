@@ -1,9 +1,10 @@
 //! Unit tests for `WorkEntry` and `GroupKey` ordering.
 
 use super::types::{LoadIndex, WorkGroupKey};
-use crate::scan::concepts::outcomes::types::BindingPlace;
-use ryo_operators::RuleOrdinal;
-use ryo_table::Count;
+use crate::scan::types::BindingPlace;
+
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_table::table::types::Count;
 
 #[test]
 fn group_key_orders_by_load_index_rule_and_binding() {

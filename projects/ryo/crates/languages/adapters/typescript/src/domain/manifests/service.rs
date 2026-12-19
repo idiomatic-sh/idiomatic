@@ -1,24 +1,61 @@
-//! Implementation of `Manifests`: TypeScript's six manifest-backed project relations.
-
-use super::interface::Manifests;
+//! Implementation of `ManifestsServicePort` for TypeScript project demand classification.
+use super::interface::{LinksDemand, ManifestsServicePort};
+use crate::domain::packages::interface::CombineDeclarationsServicePort;
+use crate::domain::packages::types::Declared;
+use ryo_language::Instruments;
+use ryo_language::PointName;
 use ryo_language::Relation;
 
-/// All manifest-backed catalog relations implemented by TypeScript.
-const RELATIONS: &[Relation] = &[
-    Relation::AnalyzedSource,
-    Relation::FilePackage,
-    Relation::ManifestDiagnostic,
-    Relation::PackageDependency,
-    Relation::SourceDependency,
-    Relation::WorkspaceMember,
-];
+/// Select project phases with the instruments chosen at provider composition.
+#[derive(Clone, Debug)]
+pub(super) struct ManifestsService<I> {
+    /// The same worker kit used by the project resolver.
+    instruments: I,
+}
 
-/// Stateless service implementing `Manifests`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ManifestsService;
+impl<I: Instruments> ManifestsService<I> {
+    /// Bind link demand classification to this provider.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
-impl Manifests for ManifestsService {
-    fn relations(&self) -> &'static [Relation] {
-        RELATIONS
+impl<I: Instruments> ManifestsServicePort for ManifestsService<I> {
+    type Instruments = I;
+
+    fn links_demand(&self, wanted: &[Relation]) -> LinksDemand {
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ManifestsService.links_demand)
+        )));
+        let demand = if wanted
+            .iter()
+            .any(|each| matches!(each, Relation::SourceDependency | Relation::AnalyzedSource))
+        {
+            LinksDemand::Needed
+        } else {
+            LinksDemand::Unneeded
+        };
+        self.instruments.leave(start, &[]);
+        demand
+    }
+}
+
+impl<I: Instruments> CombineDeclarationsServicePort for ManifestsService<I> {
+    fn combined(&self, mut left: Declared, right: Declared) -> Declared {
+        left.name = left.name.or(right.name);
+        left.members.extend(right.members);
+        left.members.sort();
+        left.members.dedup();
+        left.requirements.extend(right.requirements);
+        left.references.extend(right.references);
+        left.catalogs.default.0.extend(right.catalogs.default.0);
+        left.catalogs.named.extend(right.catalogs.named);
+        left.base_url = left.base_url.or(right.base_url);
+        left.aliases.extend(right.aliases);
+        left.extends.extend(right.extends);
+        left.overrides.extend(right.overrides);
+        left
     }
 }

@@ -1,65 +1,72 @@
 //! key_clause_on_an_undeclared_column: the compiler rejects this.
-
-use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Column, Coverage, Dictionary, FileCompleteness, FileRows,
-    FillCompleteness, Fillers, KindBits, NamedRequest, Relation, RenderOutcome, RenderRequest,
-    SyntaxCompleteness, TableFill, TextCarriage, TokenLink, TokenLinkColumn, WalkError,
-    WalkVocabulary,
+use instrumentation::Off;
+use ryo_language::author::types::SyntaxCompleteness;
+use ryo_language::connection::concepts::fillers::interface::{
+    FileNotes, FillersServicePort as Fillers, NamedFills,
 };
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::types::{Coverage, FileCompleteness, FillCompleteness};
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::schema::{TokenLink, TokenLinkColumn};
+use ryo_relations::catalog::types::{Column, Relation};
+use ryo_relations::terms::types::AbsenceCause;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::types::KindBits;
 
 struct BadKeyWalk;
 
 impl Fillers for BadKeyWalk {
+    type Instruments = Off;
+    fn instruments(&self) -> &Self::Instruments {
+        &Off
+    }
     type File<'f> = ();
+    type Renderer = NoSyntaxRenderer;
 
-    ryo_language::each_relation!(ryo_language::no_fillers);
+    ryo_relations::each_relation!(ryo_language::no_fillers);
 
-    fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
         }
     }
 
-    fn coverage(_: Relation) -> Coverage {
+    fn coverage(&self, _: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
-    fn fills_are_complete(_: &mut Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, _: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
-    fn named(
-        _: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        _: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        request.relations.iter().map(|_| Err(WalkError::Unsupported)).collect()
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
+    where
+        Sink: TableFill + ?Sized,
+    {
+        NamedFills::Unsupported
     }
 
-    fn notes(_: &mut Self::File<'_>, _: &ryo_language::FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
-
-    fn render(
-        _: &mut Self::File<'_>,
-        _: RenderRequest<'_>,
-        _: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
+    fn notes(&self) -> FileNotes<Self> {
+        FileNotes::Absent
     }
 
-    fn spells(_: KindBits) -> TextCarriage {
+    fn spells(&self, _: KindBits) -> TextCarriage {
         TextCarriage::Omitted
     }
 
-    fn vocabulary() -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary::default()
     }
 }
 
-struct BadKeyItem;
+struct BadKeyItem<I> {
+    instruments: I,
+}
 
 ryo_language::fills! {
-    BadKeyItem => TokenLink, walk(BadKeyWalk) |_file, _words, _rows| {}
+    BadKeyItem<I> => TokenLink, file<'f>(<BadKeyWalk as ryo_language::connection::concepts::fillers::interface::FillersServicePort>::File<'f>) |_file, _words, _rows| {}
     key(Column::TokenLink(TokenLinkColumn::LinkKind)) |_file, _words, _key, _rows| {}
 }
 

@@ -1,277 +1,103 @@
-//! Replay the `spread` application service across all four corpora with two real closed groups.
-
-use crate::application::pipeline::{ReplayLanguage, ReplayMissing};
-use crate::fake_store::Store as ReplayStore;
-use crate::outbound::corpus::memory::{InnerOff, expected_lines, load_corpus, matches_rows};
-use instrumentation::Instruments;
-use ryo_engine::{
-    AbsentWord, BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFile as _,
-    CrossFileEnv, CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileService, FileBytes,
-    Handover, Handovers, ProjectAuthority, ProjectInputs, ProjectRoot, RequestFile, RequestPlace,
-    RowKeeping, ScanBinding, UnboundedBudget,
+//! Replay the `spread` application service across all four corpora with two real closed groups
+//! via `ryo_query::factory::new`.
+use crate::fixtures;
+use crate::fixtures::ReplayProgramsLoad;
+use crate::outbound::corpus::memory;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_plan::lower::errors::WrittenText;
+use ryo_plan::lower::schema::RuleId;
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
+use ryo_query::inbound::use_cases::query::types::{
+    CacheSelection, CorpusSelection, MemoryFile, QueryConfig, QueryGlob, QueryWorkers,
+    SchedulerSelection, SessionReportSelection,
 };
-use ryo_language::{
-    FilePath, FileProject, GivenProjectInventory, ObservedEntries, ObservedEntryState,
-    ProjectSearchScope, RootPath, SourcePath, SymbolTableService,
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
 };
-use ryo_operators::{
-    CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
-    PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
-};
-use ryo_plan::lower::service::{LowerEnv, LowerParts, LowerService};
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
-use ryo_plan::{
-    BindingNumber, BindingSlice, EmitSubject, Lower as _, Plan, PlanEmit, PlanRelation,
-    PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice, WorkerRule,
-};
-use ryo_programs::{
-    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry, Programs,
-    RuleCoverage, programs,
-};
-use ryo_query::application::spread::service::SchedulerCrossFileSpread;
-use ryo_query::domain::route::types::RequestHosts;
-use ryo_query::outbound::scheduler::factory::rayon as rayon_scheduler;
-use ryo_query::outbound::scheduler::interface::SchedulerPort;
-use ryo_query::outbound::scheduler::types::WorkersAsked;
-use ryo_relations::{
-    Catalog as _, CatalogService, DescriptionService, FileId, Relation, RelationName, TermsService,
-};
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
-use ryo_table::{ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
-use ryo_tree::LocateService;
-use std::marker::PhantomData;
-use std::path::Path;
-
-/// Lowering environment for `SpreadReplay`.
-struct SpreadLowerEnv;
-impl LowerEnv for SpreadLowerEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<InnerOff>;
-    type Expand =
-        ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<InnerOff>, InnerOff>;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
-    type Typing =
-        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, InnerOff>;
-    type Passes = PassesService<InnerOff>;
-    type Partition = PartitionService<InnerOff>;
-    type Instruments = InnerOff;
-}
-
-/// Builds the concrete [`LowerService`] used to construct the spread replay fixtures.
-fn build_spread_lower() -> LowerService<SpreadLowerEnv> {
-    LowerService::<SpreadLowerEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(InnerOff),
-        expand: ryo_plan::ExpansionService::new(
-            CatalogService,
-            OperatorCatalogService::new(InnerOff),
-            InnerOff,
-        ),
-        kind_check: ryo_plan::KindCheckService::new(
-            CatalogService,
-            CompareService::new(InnerOff),
-            InnerOff,
-        ),
-        typing: ryo_plan::TypingService::new(
-            CatalogService,
-            DescriptionService,
-            TermsService,
-            InnerOff,
-        ),
-        passes: PassesService::new(InnerOff),
-        partition: PartitionService::new(InnerOff),
-        instruments: InnerOff,
-    })
-}
-
-/// Builds a two-rule project-only `Programs` so `SpreadReplay` exercises real multi-shard fan-out.
-fn build_replay_spread_programs() -> Programs {
-    let lower = build_spread_lower();
-    let prepare = PrepareService::new(
-        KernelsService::new(CompareService::new(InnerOff), InnerOff),
-        InnerOff,
-    );
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let _empty = dict.intern(TextBytes::from(&[][..]));
-    let absent = dict.reserve(TextBytes::from(&[][..]));
-    let cols: Vec<ShapeColumn> = CatalogService
-        .columns(Relation::FilePackage)
-        .iter()
-        .map(|&column| ShapeColumn {
-            name: ColumnName::from(<&str>::from(CatalogService.column_name(column)).to_owned()),
-            kind: CatalogService.kind(column),
-        })
-        .collect();
-    let relations = vec![PlanRelation {
-        name: RelationName::from("project.file-package".to_owned()),
-        source: RelationSource::Catalog(Relation::FilePackage),
-        shape: Shape::from(cols),
-    }];
-    let make_rule = |ord: u32| PlannedRule {
-        rule: RuleOrdinal::from(ord),
-        steps: vec![OperatorCall::Base(RelationInput::from(0_u32))],
-        emit: RuleEmit::Written(PlanEmit {
-            step: StepNumber::from(0_usize),
-            subject: EmitSubject::from("path".to_owned()),
-            key: vec![ColumnName::from("path".to_owned())],
-            subject_column: ColumnNumber::from(0_u32),
-        }),
-        cut: RuleCut::ProjectOnly,
-        slice: RuleSlice::Unsliced,
-        scopes: vec![StepScope::CrossFile],
-    };
-    let rules = vec![make_rule(0_u32), make_rule(1_u32)];
-    let plan = Plan {
-        indices: [
-            (RuleOrdinal::from(0_u32), Count::from(0_usize)),
-            (RuleOrdinal::from(1_u32), Count::from(1_usize)),
-        ]
-        .into_iter()
-        .collect(),
-        relations: relations.clone(),
-        rules: rules.clone(),
-        unplanned: Vec::new(),
-    };
-    let mut entries = Vec::with_capacity(rules.len());
-    for (idx, planned) in rules.iter().enumerate() {
-        let worker = [WorkerRule {
-            rule: planned.rule,
-            binding: BindingNumber(Count::from(idx)),
-            slice: BindingSlice::Ordinary,
-            given: Vec::new(),
-        }];
-        let prepared = lower.logical(&plan, &worker, |logical, _| {
-            prepare
-                .prepare(logical, &[], &mut dict)
-                .expect("prepare spread replay rule")
-        });
-        entries.push(LoadEntry {
-            rule: planned.rule,
-            result: Ok(AdmittedRule {
-                plan: prepared,
-                bases: Box::new([]),
-                hosted: Box::new([]),
-                admission: Admission {
-                    file_cells: HostFiles::Unkeyed,
-                    sliced_host: HostSlicing::Unsliced,
-                    file_inventory: InventoryNeed::Unneeded,
-                    layout: LayoutUse::Unproved,
-                },
-                coverage: vec![(
-                    BindingSlice::Ordinary,
-                    RuleCoverage {
-                        emit: StepScope::CrossFile,
-                        frontiers: Box::new([]),
-                        reads: Box::new([]),
-                        negative_file: Box::new([]),
-                        negative_project: Box::new([]),
-                    },
-                )],
-            }),
-        });
-    }
-    let frozen = ryo_symbols::intern::service::freeze(dict);
-    programs(frozen, absent, vec![plan], entries)
-}
-
-/// Minimal `FileProject` double for `SpreadReplay`.
-struct ReplayEmptyProject(ProjectSearchScope);
-
-impl FileProject for ReplayEmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Missing
-    }
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::new(Vec::new())
-    }
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.0
-    }
-}
-
-/// `CrossFileEnv` wiring `SchedulerCrossFileSpread`.
-struct ReplaySpreadEnv<S, I>(PhantomData<(S, I)>);
-
-impl<S, I> CrossFileEnv for ReplaySpreadEnv<S, I>
-where
-    S: SchedulerPort + 'static,
-    I: Instruments,
-{
-    type Language = ReplayLanguage;
-    type Stores = ReplayStore;
-    type Host = RequestHosts;
-    type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Operators = OperatorCatalogService<InnerOff>;
-    type Symbols = SymbolTableService;
-    type Run = RunService<
-        KernelsService<CompareService<InnerOff>, InnerOff>,
-        StopsService<InnerOff>,
-        InnerOff,
-    >;
-    type Locate = LocateService<InnerOff>;
-    type Spread = SchedulerCrossFileSpread<S, I>;
-    type Budget = UnboundedBudget<InnerOff>;
-    type Missing = ReplayMissing;
-    type Instruments = InnerOff;
-}
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 /// Prepared state for [`SpreadReplay`].
-pub(crate) struct SpreadState<I> {
-    /// Corpus file paths.
-    file_paths: Vec<FilePath>,
-    /// Pre-built two-group closed `Programs`.
-    programs: Programs,
-    /// Recording measurement kit.
-    kit: I,
+pub(crate) struct SpreadState {
+    /// Corpus files loaded into memory.
+    files: Vec<MemoryFile>,
+    /// Component-selected kit observing `query.spread.cross_file`.
+    kit: ComponentKit,
 }
 
-/// Replay case for `SchedulerCrossFileSpread`.
-pub(crate) struct SpreadReplay<I>(PhantomData<I>);
-
-/// Builds the two scan bindings used by the replay cross-file spread case.
-fn replay_spread_bindings() -> [ScanBinding; 2] {
-    [
-        ScanBinding {
-            load: Count::from(0_usize),
-            rule: RuleOrdinal::from(0_u32),
-            slice: BindingSlice::Ordinary,
-            hosted: Box::new([]),
-            layout: BindingLayout::NoneNeeded,
-            given: Box::new([]),
-        },
-        ScanBinding {
-            load: Count::from(0_usize),
-            rule: RuleOrdinal::from(1_u32),
-            slice: BindingSlice::Ordinary,
-            hosted: Box::new([]),
-            layout: BindingLayout::NoneNeeded,
-            given: Box::new([]),
-        },
-    ]
+impl SpreadState {
+    /// Runs the two-slot cross-file spread workload through `ryo_query::factory::new`.
+    fn spread(&mut self) -> Result<Vec<String>, ReplayError> {
+        let file_count = self.files.len();
+        let first_path = self
+            .files
+            .first()
+            .ok_or_else(|| ReplayError::new("spread fixture requires at least one file"))?
+            .path
+            .as_ref()
+            .to_owned();
+        let config = QueryConfig {
+            cache: CacheSelection::Discard,
+            corpus: CorpusSelection::Memory {
+                files: std::mem::take(&mut self.files),
+                inventory: GivenProjectInventory::default(),
+            },
+            scheduler: SchedulerSelection::Rayon(QueryWorkers(2_u32)),
+            session_report: SessionReportSelection::Off,
+            ..QueryConfig::default()
+        };
+        let (uc, _scans) = fixtures::build_replay_use_case(
+            ReplayProgramsLoad::new(),
+            config,
+            None,
+            self.kit.clone(),
+        );
+        let id_a = RuleId::try_from(WrittenText::from("spread_a".to_owned()))
+            .map_err(|err| ReplayError::new(format!("{err:?}")))?;
+        let id_b = RuleId::try_from(WrittenText::from("spread_b".to_owned()))
+            .map_err(|err| ReplayError::new(format!("{err:?}")))?;
+        let mut rule_a = memory::make_query_rule("cross_file")?;
+        rule_a.path_filter.include = vec![QueryGlob(first_path)];
+        let rule_b = memory::make_query_rule("cross_file")?;
+        let mut rules = BTreeMap::new();
+        let _p1 = rules.insert(id_a.clone(), rule_a);
+        let _p2 = rules.insert(id_b.clone(), rule_b);
+        let request = memory::walked_request(PathBuf::from("/repo"), rules);
+        let report = uc
+            .query(request)
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        // Preserve actual emitted rule order so reordering fails the oracle.
+        let mut seen_order: Vec<(RuleId, usize)> = Vec::new();
+        for row in &report.rows {
+            if let Some(last) = seen_order.last_mut()
+                && last.0 == row.rule_id
+            {
+                last.1 += 1_usize;
+            } else {
+                seen_order.push((row.rule_id.clone(), 1_usize));
+            }
+        }
+        let ordered: Vec<String> = seen_order
+            .iter()
+            .enumerate()
+            .map(|(ix, (id, count))| format!("{ix}:{id}:{count}"))
+            .collect();
+        Ok(vec![format!(
+            "query.spread\tfiles={file_count}\tanswers={}\torder={}",
+            seen_order.len(),
+            ordered.join(",")
+        )])
+    }
 }
 
-/// Builds one replay [`RequestFile`] per fixture path.
-fn replay_request_files(paths: &[FilePath]) -> Vec<RequestFile<'_>> {
-    paths
-        .iter()
-        .enumerate()
-        .map(|(idx, path)| RequestFile::Read {
-            file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
-            path: SourcePath::from(path.as_ref()),
-            bytes: FileBytes::from(&b"hello"[..]),
-        })
-        .collect()
-}
+/// Replay case for the scheduler-backed cross-file spread service executed via
+/// `ryo_query::factory::new`.
+pub(crate) struct SpreadReplay;
 
-impl<I> ReplayCase<I> for SpreadReplay<I>
-where
-    I: Instruments + 'static,
-{
+impl ReplayCase<RecordingKit> for SpreadReplay {
     const OPERATION: OperationId = OperationId::new("query.spread");
-    type Prepared = SpreadState<I>;
+    type Prepared = SpreadState;
     type Expected = Vec<String>;
     type Output<'a>
         = Result<Vec<String>, ReplayError>
@@ -280,111 +106,21 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.spread\t")?;
-        let file_paths = fixture
-            .files
-            .iter()
-            .map(|file| FilePath::from(file.path.clone()))
-            .collect();
+        let fixture = memory::load_corpus(capture)?;
+        let expected = memory::expected_lines(capture, "query.spread\t")?;
         Ok(Preparation {
             prepared: SpreadState {
-                file_paths,
-                programs: build_replay_spread_programs(),
-                kit,
+                files: memory::memory_corpus_files(&fixture),
+                kit: kit.at_point("query.spread.cross_file"),
             },
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let sched = rayon_scheduler(WorkersAsked::from(2_u32), state.kit.clone());
-        let service = CrossFileService::new(CrossFileParts::<ReplaySpreadEnv<_, I>> {
-            language: ReplayLanguage,
-            stores: ReplayStore,
-            catalog: CatalogService,
-            description: DescriptionService,
-            operators: OperatorCatalogService::new(InnerOff),
-            symbols: SymbolTableService,
-            run: RunService::new(
-                KernelsService::new(CompareService::new(InnerOff), InnerOff),
-                StopsService::new(InnerOff),
-                InnerOff,
-            ),
-            locate: LocateService::new(InnerOff),
-            spread: SchedulerCrossFileSpread::new(sched, state.kit.clone()),
-            budget: UnboundedBudget::new(InnerOff),
-            missing: ReplayMissing,
-            instruments: InnerOff,
-        });
-        let root = RootPath::from("/repo".to_owned());
-        let scope = ProjectSearchScope::Undeclared;
-        let given = GivenProjectInventory::default();
-        let observe = ReplayEmptyProject(scope.clone());
-        let inv_files = replay_request_files(&state.file_paths);
-        let bindings = replay_spread_bindings();
-        let closed_a = [ClosedRule {
-            binding: BindingPlace(Count::from(0_usize)),
-            rule: RuleOrdinal::from(0_u32),
-            rows: RowKeeping::EveryRow,
-        }];
-        let closed_b = [ClosedRule {
-            binding: BindingPlace(Count::from(1_usize)),
-            rule: RuleOrdinal::from(1_u32),
-            rows: RowKeeping::EveryRow,
-        }];
-        let req_pair: [(u32, &[ClosedRule]); 2] = [(0_u32, &closed_a), (1_u32, &closed_b)];
-        let requests: Vec<CrossFileRequest<'_, RequestHosts, ReplayEmptyProject>> = req_pair
-            .into_iter()
-            .map(|(req_idx, rules)| CrossFileRequest {
-                programs: &state.programs,
-                request: RequestPlace::from(req_idx),
-                inputs: ProjectInputs {
-                    root: &root,
-                    authority: ProjectAuthority::Given,
-                    root_check: ProjectRoot::Usable,
-                    inventory: &state.file_paths,
-                    scope: &scope,
-                    given_inventory: &given,
-                    observe: &observe,
-                },
-                rules,
-                inventory_files: &inv_files,
-                files: &inv_files,
-                hosted: &[],
-            })
-            .collect();
-        let mut handover = Handover::<ReplayStore>::new(
-            ryo_programs::symbols(&state.programs),
-            AbsentWord::Known(ryo_programs::absent_word(&state.programs)),
-            &[],
-        );
-        service.receive(&mut handover);
-        let mut retained = ClosedPopulations::new();
-        let answers = service
-            .cross_file(
-                CrossFileRun {
-                    requests: &requests,
-                    bindings: &bindings,
-                    registered_work: Count::from(requests.len()),
-                },
-                Handovers(vec![handover]),
-                &mut retained,
-            )
-            .map_err(|err| ReplayError::new(format!("{err:?}")))?;
-        let order: Vec<String> = answers
-            .rules
-            .iter()
-            .map(|entry| format!("{}:{}", u32::from(entry.request), u32::from(entry.rule)))
-            .collect();
-        Ok(vec![format!(
-            "query.spread\tfiles={}\tanswers={}\torder={}",
-            state.file_paths.len(),
-            answers.rules.len(),
-            order.join(",")
-        )])
+        state.spread()
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -392,7 +128,7 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(checks, "query.spread summary", expected, &rows),
+            Ok(rows) => memory::matches_rows(checks, "query.spread summary", expected, &rows),
             Err(err) => checks.check("query.spread summary", Err(err)),
         }
     }

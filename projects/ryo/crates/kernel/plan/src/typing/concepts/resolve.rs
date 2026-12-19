@@ -1,5 +1,7 @@
 //! Typing state initialization and resolution of steps, relations, and call inputs.
 
-pub(crate) mod service;
+pub mod factory;
+pub mod interface;
+mod service;
 #[cfg(test)]
 mod service_test;

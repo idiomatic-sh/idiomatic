@@ -1,0 +1,31 @@
+description = "Exercise the shared behavior on the port fake."
+why = "The fake must honor the same observable contract that governs each real adapter."
+content = '''
+//! Prove that the fake behaves like a real adapter.
+{% if scaffold | default(false) %}
+#[test]
+fn passes_contract() {
+    super::super::contract::check(&super::{{ port | pascal }}Fake);
+}
+{% endif %}
+'''
+
+[params]
+port = { type = "identifier", from = "directory-name", description = "The port selected by this placement." }
+
+[given]
+file = "fixtures/fake_test.rs"
+params = { port = "cache" }
+
+[[scenarios]]
+id = "filled"
+scenario = "The provider supplies the role at its canonical location."
+given.files.'fixtures/fake_test.rs' = '''
+#[test] fn shared() { super::super::contract::check(&super::CacheFake); }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "deleted"
+scenario = "Removing this file leaves its role unsatisfied."
+then.findings = [{ rule = "#count", path = "." }]

@@ -1,0 +1,82 @@
+corpus_revision = "9342229537b221021c571d26db34e83132d5f28f"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+operator = "closure"
+producer = "Frozen output of the #193 native operator worker on the six-row workload with parent 0 through 5 and child [1, 2, 0, 4, 5, 5] from projects/ryo/crates/kernel/operators/tests/support/run/operations.rs."
+workload = "Rebuild the selected typed call, all source tables, source bytes, and dictionary from the original worker. For seeded projection, use the same edges as a driver with one ordered row per parent, joining each parent to the unmaterialized closure."
+schema = "Check complete returned row words, ordered names, physical column kinds and all decoded dictionary spellings."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "2c9180b69e83c7b3007fd3408228657d659a42c28ba9923c5ee141ff4df0199b"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "590c18bf5e277c5f5927849a864a87679b192ea45129b6417699f274c458af22"
+
+[components]
+"kernel.graph-publish" = "src/kernels/concepts/graph_index_binding/service.rs"
+"kernel.seeded-reset" = "src/kernels/concepts/graph_index_binding/service.rs"
+"kernel.graph-index" = "src/kernels/concepts/graph_index_binding/service.rs"
+"kernel.graph-read" = "src/kernels/concepts/graph_read_binding/service.rs"
+"kernel.seeded-projection" = "src/kernels/concepts/seeded_projection/service.rs"
+"item.closure" = "src/operator_catalog/collections/operators/closure/item.rs"
+
+[batch_clocks]
+"kernel.seeded-reset" = "ryo_operators::kernels::concepts::graph_index_binding::service::reset_search"
+
+[operations]
+"kernel.graph-publish" = 1
+"kernel.seeded-reset" = 6
+"kernel.graph-index" = 1
+"kernel.graph-read" = 1
+"kernel.seeded-projection" = 1
+"item.closure" = 1
+
+[[points]]
+operation = "item.closure"
+point = "ryo_operators::operator_catalog::collections::operators::closure::item::run"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "kernel.seeded-projection"
+point = "ryo_operators::kernels::concepts::seeded_projection::service::project_seed"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "kernel.graph-read"
+point = "ryo_operators::kernels::concepts::graph_read_binding::service::read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "kernel.graph-index"
+point = "operators.kernel.closure.adjacency"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "kernel.seeded-reset"
+point = "ryo_operators::kernels::concepts::graph_index_binding::service::reset_search"
+calls = 6
+# Compare all six previous_slots values to the retained capacity and visit
+# counts of a separate set populated from the historical destination streams.
+counts = { slot_count_mismatches = 0 }
+
+[[points]]
+operation = "kernel.graph-publish"
+point = "ryo_operators::kernels::concepts::graph_index_binding::service::write_graph"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"kernel.graph-publish" = ["ordered-graph-pairs"]
+"kernel.seeded-reset" = ["ordered-table-and-dictionary"]
+"kernel.graph-index" = ["ordered-table-and-dictionary"]
+"kernel.graph-read" = ["ordered-table-and-dictionary"]
+"kernel.seeded-projection" = ["ordered-table-and-dictionary"]
+"item.closure" = ["ordered-table-and-dictionary"]

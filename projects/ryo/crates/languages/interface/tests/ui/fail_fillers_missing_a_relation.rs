@@ -1,10 +1,17 @@
 //! fillers_missing_a_relation: the compiler rejects this.
-
-use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Coverage, Dictionary, FileCompleteness, FileRows,
-    FillCompleteness, Fillers, KindBits, NamedRequest, RenderOutcome, RenderRequest,
-    SyntaxCompleteness, TableFill, TextCarriage, WalkError, WalkVocabulary,
+use instrumentation::Off;
+use ryo_language::author::types::SyntaxCompleteness;
+use ryo_language::connection::concepts::fillers::interface::{
+    FileNotes, FillersServicePort as Fillers, NamedFills,
 };
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::types::{Coverage, FileCompleteness, FillCompleteness};
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::terms::types::AbsenceCause;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::types::KindBits;
 
 macro_rules! all_but_function_entry {
     (function $row:ident) => {};
@@ -22,48 +29,46 @@ macro_rules! all_but_function {
 struct Missing;
 
 impl Fillers for Missing {
+    type Instruments = Off;
+    fn instruments(&self) -> &Self::Instruments {
+        &Off
+    }
     type File<'f> = ();
+    type Renderer = NoSyntaxRenderer;
 
-    ryo_language::each_relation!(all_but_function);
+    ryo_relations::each_relation!(all_but_function);
 
-    fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
         }
     }
 
-    fn coverage(_: ryo_language::Relation) -> Coverage {
+    fn coverage(&self, _: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
-    fn fills_are_complete(_: &mut Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, _: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
-    fn named(
-        _: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        _: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        request.relations.iter().map(|_| Err(WalkError::Unsupported)).collect()
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
+    where
+        Sink: TableFill + ?Sized,
+    {
+        NamedFills::Unsupported
     }
 
-    fn notes(_: &mut Self::File<'_>, _: &ryo_language::FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
-
-    fn render(
-        _: &mut Self::File<'_>,
-        _: RenderRequest<'_>,
-        _: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
+    fn notes(&self) -> FileNotes<Self> {
+        FileNotes::Absent
     }
 
-    fn spells(_: KindBits) -> TextCarriage {
+    fn spells(&self, _: KindBits) -> TextCarriage {
         TextCarriage::Omitted
     }
 
-    fn vocabulary() -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary::default()
     }
 }

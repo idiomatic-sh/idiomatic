@@ -1,29 +1,51 @@
 //! Restore multi-corpus inputs, construct lowering services, and replay syntax kind vocabulary checks.
 
-use instrumentation::{Instruments, Off};
-use ryo_operators::{CompareService, OperatorCatalogService, RuleOrdinal};
-use ryo_plan::lower::service::LowerEnv;
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
-use ryo_plan::{
-    DeclaredShape, Lower as _, LowerParts, LowerRequest, LowerService, PackPrograms, PackRule,
-    Plan, PlanError, RuleContext, RuleId, RuleRole, WrittenText,
-};
-use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
-    TermsService,
-};
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_ryoql::syntax::service::{
-    query_module_catalog_try_new, query_module_source_try_new, with_modules,
-};
-use ryo_ryoql::{
-    NamedRelationSchema, Parse as _, ParseService, QueryModuleCatalog, QueryRequest, QuerySourceId,
-    QueryText, QueryView, RuleText, SyntaxEnv, SyntaxService,
-};
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use crate::factory;
+use crate::graph as setup;
+use instrumentation::Instruments;
+use instrumentation::Off;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_plan::expansion::types::RuleRole;
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::errors::WrittenText;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::schema::RuleId;
+use ryo_plan::lower::types::DeclaredShape;
+use ryo_plan::lower::types::LowerRequest;
+use ryo_plan::lower::types::PackPrograms;
+use ryo_plan::lower::types::PackRule;
+use ryo_plan::lower::types::Plan;
+use ryo_plan::lower::types::RuleContext;
+use ryo_relations::description::types::KindVocabularies;
+use ryo_relations::description::types::KindVocabulary;
+use ryo_relations::description::types::KindWord;
+use ryo_relations::description::types::LanguageName;
+use ryo_replay::Capture;
+use ryo_replay::OperationId;
+use ryo_replay::OracleChecks;
+use ryo_replay::Preparation;
+use ryo_replay::RecordingKit;
+use ryo_replay::ReplayCase;
+use ryo_replay::ReplayError;
+use ryo_ryoql::check::types::NamedRelationSchema;
+use ryo_ryoql::check::types::QueryRequest;
+use ryo_ryoql::parse::interface::ParseServicePort as _;
+use ryo_ryoql::parse::types::RuleProgram;
+use ryo_ryoql::parse::types::RuleText;
+use ryo_ryoql::query_tokens::types::QuerySourceId;
+use ryo_ryoql::query_tokens::types::QueryText;
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryBundle;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleSource;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
+use ryo_ryoql::ryo_ql_syntax::types::QueryModuleText;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::ShapeColumn;
 use std::marker::PhantomData;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
 
 /// Locate the multi-corpus replay subject directory.
 pub(crate) fn subject_dir() -> PathBuf {
@@ -54,64 +76,10 @@ pub(crate) struct CorpusInputs {
     pub requests: Vec<QueryRequest>,
 }
 
-/// Concrete [`LowerEnv`] wiring real domain collaborators over `I`.
-pub(crate) struct Environment<I>(PhantomData<I>);
-
-impl<I> LowerEnv for Environment<I>
-where
-    I: Instruments,
-{
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Off>, I>;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, I>;
-    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, I>;
-    type Passes = PassesService<I>;
-    type Partition = PartitionService<I>;
-    type Instruments = I;
-}
-
-/// Syntax environment with zero-cost instrumentation for fixture preparation.
-pub(crate) struct PrepSyntaxEnv;
-
-impl SyntaxEnv for PrepSyntaxEnv {
-    type Instruments = Off;
-}
-
-/// Construct the production [`LowerService`] over the supplied measuring kit.
-pub(crate) fn service<I>(kit: I) -> LowerService<Environment<I>>
-where
-    I: Instruments,
-{
-    LowerService::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
-        expand: ryo_plan::ExpansionService::new(
-            CatalogService,
-            OperatorCatalogService::new(Off),
-            kit.clone(),
-        ),
-        kind_check: ryo_plan::KindCheckService::new(
-            CatalogService,
-            CompareService::new(Off),
-            kit.clone(),
-        ),
-        typing: ryo_plan::TypingService::new(
-            CatalogService,
-            DescriptionService,
-            TermsService,
-            kit.clone(),
-        ),
-        passes: PassesService::new(kit.clone()),
-        partition: PartitionService::new(kit.clone()),
-        instruments: kit,
-    })
-}
-
 /// Load a module catalog from a tab-separated inventory file, or `-` for empty.
 fn catalog_from(capture: &Capture, list_path: &str) -> Result<QueryModuleCatalog, ReplayError> {
     if list_path == "-" {
-        return query_module_catalog_try_new([])
+        return QueryModuleCatalog::try_from(vec![])
             .map_err(|error| ReplayError::new(error.to_string()));
     }
     let inventory = text(capture, list_path)?;
@@ -123,11 +91,14 @@ fn catalog_from(capture: &Capture, list_path: &str) -> Result<QueryModuleCatalog
                 .split_once('\t')
                 .ok_or_else(|| ReplayError::new("missing fragment identity or path"))?;
             let body = text(capture, path)?;
-            query_module_source_try_new(id.into(), body.into())
-                .map_err(|error| ReplayError::new(error.to_string()))
+            QueryModuleSource::try_from(QueryModuleText {
+                id: id.into(),
+                text: body.into(),
+            })
+            .map_err(|error| ReplayError::new(error.to_string()))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    query_module_catalog_try_new(fragments).map_err(|error| ReplayError::new(error.to_string()))
+    QueryModuleCatalog::try_from(fragments).map_err(|error| ReplayError::new(error.to_string()))
 }
 
 /// Load any optional declared named relation schema from `named-schema.capture`.
@@ -212,7 +183,7 @@ pub(crate) fn load_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError
             .ok_or_else(|| ReplayError::new("missing root fragment list"))?;
         roots.push((id.to_owned(), file.to_owned(), frags.to_owned()));
     }
-    let parser = ParseService::new(SyntaxService::<PrepSyntaxEnv>::new(Off), Off);
+    let parser = ryo_ryoql::factory::new(setup::reader(Off), Off);
     let shared_catalog = catalog_from(capture, "fragments.list")?;
     let parsed_modules = parser
         .modules(&shared_catalog)
@@ -226,8 +197,12 @@ pub(crate) fn load_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError
         rule_texts.push(RuleText::Written(QueryText::from(body.to_owned())));
         let modules = catalog_from(capture, frags)?;
         requests.push(QueryRequest {
-            text: with_modules(id.as_str().into(), body.into(), &modules)
-                .map_err(|error| ReplayError::new(error.to_string()))?,
+            text: RyoQlQuery::try_from(QueryBundle {
+                id: id.as_str().into(),
+                text: body.into(),
+                catalog: &modules,
+            })
+            .map_err(|error| ReplayError::new(error.to_string()))?,
             named: named.clone(),
             hosted: Vec::new(),
             observations: Vec::new(),
@@ -284,49 +259,25 @@ pub(crate) fn expected_lines(capture: &Capture, prefix: &str) -> Result<Vec<Stri
     Ok(lines)
 }
 
-/// Record an ordered-line oracle check without using debug formatting.
-pub(crate) fn matches_rows(
-    checks: &mut OracleChecks,
-    name: &str,
-    wanted: &[String],
-    found: &[String],
-) {
-    checks.check(
-        name,
-        if wanted == found {
-            Ok(())
-        } else {
-            Err(ReplayError::new(format!(
-                "expected [{}], observed [{}]",
-                wanted.join(" | "),
-                found.join(" | ")
-            )))
-        },
-    );
-}
-
-/// Replay case verifying known and unknown syntax kind verdicts through [`LowerService::lower`].
+/// Replay case verifying known and unknown syntax kind verdicts through [`LowerServicePort::lower`].
 pub(crate) struct KindCheckReplay<I>(PhantomData<I>);
 
 /// Prepared state for [`KindCheckReplay`].
-pub(crate) struct KindCheckInput<I>
-where
-    I: Instruments,
-{
+pub(crate) struct KindCheckInput<L> {
     /// Lowering service bound to the active recording kit.
-    service: LowerService<Environment<I>>,
+    service: L,
     /// Restored corpus inputs with populated syntax kind vocabulary.
     inputs: CorpusInputs,
     /// Empty syntax kind vocabulary used to exercise unknown-kind refusal.
     empty_kinds: KindVocabularies,
 }
 
-impl<I> ReplayCase<I> for KindCheckReplay<I>
+impl<I, L: LowerServicePort + 'static> ReplayCase<I, L> for KindCheckReplay<I>
 where
     I: Instruments,
 {
     const OPERATION: OperationId = OperationId::new("plan.kind_check");
-    type Prepared = KindCheckInput<I>;
+    type Prepared = KindCheckInput<L>;
     type Expected = Vec<String>;
     type Output<'a>
         = (Plan, Plan)
@@ -335,10 +286,10 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: L,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let inputs = load_inputs(capture)?;
-        if capture.operation_count(Self::OPERATION)? != 2_u64 {
+        if capture.operation_count(<Self as ReplayCase<I, L>>::OPERATION)? != 2_u64 {
             return Err(ReplayError::new(
                 "expected two kind-check load operations (known and empty vocabulary)",
             ));
@@ -346,7 +297,7 @@ where
         let expected = expected_lines(capture, "KIND_CHECK\t")?;
         Ok(Preparation {
             prepared: KindCheckInput {
-                service: service(kit),
+                service: kit,
                 inputs,
                 empty_kinds: KindVocabularies(Vec::new()),
             },
@@ -386,6 +337,105 @@ where
             known.unplanned.len(),
             empty.rules.len(),
         )];
-        matches_rows(checks, "kind-check-known-and-unknown", expected, &found);
+        factory::matches_rows(checks, "kind-check-known-and-unknown", expected, &found);
     }
+}
+
+/// Identify the first unsatisfied word of the primary rule with no linked vocabulary.
+pub(crate) struct UnknownKindReplay;
+
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for UnknownKindReplay {
+    const OPERATION: OperationId = OperationId::new("plan.unknown-kind");
+    type Prepared = (L, CorpusInputs);
+    type Expected = Vec<String>;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: L,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let mut inputs = load_inputs(capture)?;
+        inputs.pack.rules.truncate(1);
+        inputs.kinds.0.clear();
+        Ok(Preparation {
+            expected: expected_lines(capture, "UNKNOWN_KIND\t")?,
+            prepared: (kit, inputs),
+        })
+    }
+
+    fn run((planner, inputs): &mut Self::Prepared) -> Self::Output<'_> {
+        planner.lower(LowerRequest {
+            packs: std::slice::from_ref(&inputs.pack),
+            declared: &inputs.declared,
+            hosted: &[],
+            kinds: &inputs.kinds,
+        })
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let mut found = Vec::new();
+        if actual.rules.is_empty()
+            && let [refused] = actual.unplanned.as_slice()
+            && let PlanError::UnknownKind(fault) = &refused.reason
+        {
+            found.push(format!(
+                "UNKNOWN_KIND\t{}\tword={}\tlanguages={}",
+                u32::from(refused.rule),
+                fault.word.as_ref(),
+                fault.languages.len()
+            ));
+        }
+        factory::matches_rows(checks, "first-unrecognized-kind", expected, &found);
+    }
+}
+
+/// Replace only the primary root, preserving all linked fragments and declarations.
+pub(crate) fn control_inputs(capture: &Capture, path: &str) -> Result<CorpusInputs, ReplayError> {
+    control_pack(capture, &[path])
+}
+
+/// Parse just the requested control programs from their authenticated inputs.
+pub(crate) fn control_programs(
+    capture: &Capture,
+    paths: &[&str],
+) -> Result<Vec<RuleProgram>, ReplayError> {
+    let parser = ryo_ryoql::factory::new(setup::reader(Off), Off);
+    let roots = paths
+        .iter()
+        .map(|path| {
+            text(capture, path).map(|source| RuleText::Written(QueryText::from(source.to_owned())))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(parser.rules(&roots.iter().collect::<Vec<_>>()))
+}
+
+/// Replace the captured roots in order, keeping the corpus fragments and vocabulary.
+pub(crate) fn control_pack(capture: &Capture, paths: &[&str]) -> Result<CorpusInputs, ReplayError> {
+    let mut inputs = load_inputs(capture)?;
+    if inputs.pack.rules.len() < paths.len() {
+        return Err(ReplayError::new(
+            "control pack exceeds the captured root count",
+        ));
+    }
+    let programs = control_programs(capture, paths)?;
+    inputs.pack.rules.truncate(paths.len());
+    inputs.rule_ids.truncate(paths.len());
+    for (rule, program) in inputs.pack.rules.iter_mut().zip(programs) {
+        rule.program = program;
+    }
+    Ok(inputs)
+}
+
+/// Load the control module in isolation so the root has a single fragment instance.
+pub(crate) fn fragment_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError> {
+    let mut inputs = control_inputs(capture, "controls/invoke.ryoql")?;
+    let parser = ryo_ryoql::factory::new(setup::reader(Off), Off);
+    let catalog = catalog_from(capture, "controls/module.list")?;
+    inputs.pack.fragments = parser
+        .modules(&catalog)
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+    Ok(inputs)
 }

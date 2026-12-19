@@ -1,10 +1,11 @@
 //! Numbered walk wrapper, typed worker reader, and language registration contract.
 
 pub mod constants;
+pub mod factory;
 pub mod interface;
-pub mod service;
+pub mod schema;
 #[cfg(test)]
-mod service_test;
-pub mod types;
+mod schema_test;
+mod service;
 #[cfg(test)]
-mod types_test;
+pub(crate) mod service_test;

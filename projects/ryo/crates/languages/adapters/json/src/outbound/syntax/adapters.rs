@@ -1,3 +1,3 @@
 //! Implementations of the `syntax` outbound port.
 
-pub(super) mod jsonc_parser;
+pub(crate) mod jsonc_parser;

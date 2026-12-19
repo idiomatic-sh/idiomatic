@@ -4,20 +4,23 @@
 pub(super) const EMPTY_QUERIES_MESSAGE: &str = "at least one query is required";
 
 /// Diagnostic used if an inner `QueryUseCase` ever returns fewer answers than requests.
-pub(super) const MISSING_ANSWER_MESSAGE: &str =
+pub(crate) const MISSING_ANSWER_MESSAGE: &str =
     "query use case returned fewer answers than requests";
 
 /// Source identifier assigned to the root RyoQL query document.
-pub(super) const ROOT_SOURCE_ID: &str = "<query>";
+pub(crate) const ROOT_SOURCE_ID: &str = "<query>";
 
-/// Point name emitted around `Linter` construction.
-pub(super) const POINT_LINTER_NEW: &[u8] = b"sdk.linter.new";
+/// Diagnostic returned when heading resolution receives an empty root query.
+pub(crate) const BLANK_ROOT_HEADING_MESSAGE: &str = "query text is blank";
 
-/// Point name emitted around non-empty `Linter::lint` rounds.
-pub(super) const POINT_LINTER_LINT: &[u8] = b"sdk.linter.lint";
+/// Time spent dispatching a checked tabular query.
+pub(super) const RUN_DISPATCH: &[u8] = b"sdk.run.dispatch";
 
-/// Count name for input request counts leaving `Linter::lint`.
-pub(super) const COUNT_ROWS_IN: &[u8] = b"rows_in";
+/// Fallback message returned when a missing contribution cannot be attributed to a disk open error.
+pub(super) const CANNOT_READ_FILE_MESSAGE: &str = "cannot read the file";
 
-/// Count name for output answer counts leaving `Linter::lint`.
-pub(super) const COUNT_ROWS_OUT: &[u8] = b"rows_out";
+/// Refusal message returned when a missing-contribution path escapes its repository root.
+pub(super) const PATH_ESCAPES_ROOT_MESSAGE: &str = "path escapes repository root";
+
+/// Diagnostic returned when a disk request supplies an empty repository root path.
+pub(crate) const EMPTY_ROOT_MESSAGE: &str = "repository root path must not be empty";

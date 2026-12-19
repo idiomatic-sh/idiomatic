@@ -1,96 +1,53 @@
 //! A caller can supply either the production implementation or a private fake.
 
+use crate::support::intern::factory;
+use crate::support::intern::factory::MANIFEST;
 use crate::support::intern::fake::LocalWords;
-use ryo_symbols::{FrozenDictionary, Intern, TextLookup, intern::service::layer};
-
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_replay::Capture;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::interface::LookupServicePort;
+use ryo_symbols::lookup::types::{DictionaryView, FrozenDictionary, TextBytes, TextId, TextLookup};
+use std::path::Path;
 /// Compare reserved slots and first occurrence guarantees through the public port.
-fn exercise(words: &mut impl Intern) {
-    let name = b"name".as_slice().into();
-    let reserved = words.reserve(name);
-    assert_eq!(
-        words.find(name),
-        TextLookup::Missing,
-        "reserved slots are absent from the ordinary index"
-    );
-    let ordinary = words.intern(name);
-    assert_ne!(reserved, ordinary, "reserve always creates a unique ID");
-    assert_eq!(words.intern(name), ordinary, "ordinary IDs are stable");
-    assert_eq!(
-        words.text(reserved),
-        words.text(ordinary),
-        "both slots lend the same spelling"
-    );
-    let events = core::cell::RefCell::new(Vec::new());
-    let input = [
-        Ok(b"fresh".as_slice()),
-        Ok(b"fresh".as_slice()),
-        Err("stop"),
-        Ok(b"tail".as_slice()),
-    ];
-    let mut emitted = Vec::new();
-    let result = words.intern_all(
-        input
-            .into_iter()
-            .inspect(|_| events.borrow_mut().push("poll")),
-        |id| {
-            events.borrow_mut().push("emit");
-            emitted.push(id);
-        },
-    );
-    assert_eq!(result, Err("stop"), "caller receives the first error");
-    assert_eq!(
-        *events.borrow(),
-        ["poll", "emit", "poll", "emit", "poll"],
-        "ordered prefix is emitted once"
-    );
-    assert_eq!(emitted.len(), 2, "error leaves the tail unpolled");
-    assert_eq!(emitted.first(), emitted.last(), "duplicates keep their ID");
-}
-
-#[test]
-fn generic_dictionary_contract() {
-    exercise(&mut layer(&FrozenDictionary::default()));
-    exercise(&mut LocalWords::default());
-}
-
 /// Check every captured ID and the read-only hits against the real public ports.
 #[test]
 fn django_spellings_retain_recorded_ids() {
-    use crate::support::intern::builder::{MANIFEST, restore};
-    use ryo_symbols::Lookup as _;
+    let symbols = factory::symbols(Off);
 
-    let capture = ryo_replay::Capture::load(std::path::Path::new(MANIFEST))
-        .expect("valid captured Django spellings");
-    let mut input = restore(&capture).expect("recorded starting dictionary");
+    let capture = Capture::load(Path::new(MANIFEST)).expect("valid captured Django spellings");
+    let mut input = factory::restore(&capture).expect("recorded starting dictionary");
     for (index, call) in input.calls.iter().enumerate() {
         let spelling = call.spelling.as_ref().into();
         if input.hits.contains(&index) {
-            assert_eq!(input.words.find(spelling), TextLookup::Found(call.expected));
+            assert_eq!(
+                symbols.find(&input.words, spelling),
+                TextLookup::Found(call.expected)
+            );
         }
-        assert_eq!(input.words.intern(spelling), call.expected);
-        assert_eq!(input.words.text(call.expected), spelling);
+        assert_eq!(symbols.intern(&mut input.words, spelling), call.expected);
+        assert_eq!(symbols.text(&input.words, call.expected), spelling);
     }
 }
 
 /// Fork the real starting dictionary and derive pre-insert misses from the reference IDs.
 #[test]
 fn django_workers_preserve_snapshot_hits_and_misses() {
-    use crate::support::intern::builder::{MANIFEST, restore};
-    use ryo_symbols::Lookup as _;
-    use ryo_symbols::intern::service::{seeded, share};
+    let symbols = factory::symbols(Off);
 
-    let capture =
-        ryo_replay::Capture::load(std::path::Path::new(MANIFEST)).expect("pinned Django fixture");
-    let input = restore(&capture).expect("captured starting dictionary");
-    let seed = share(&input.words);
-    let mut left = seeded(&seed);
-    let mut right = layer(&seed);
+    let capture = Capture::load(Path::new(MANIFEST)).expect("pinned Django fixture");
+    let input = factory::restore(&capture).expect("captured starting dictionary");
+    let seed = symbols.share(&input.words);
+    let mut left = symbols.seeded(&seed);
+    let mut right = symbols.layer(&seed);
     // RYS1 declares 306 base slots and 1,170 worker slots at entry.
     let mut next = 1_476_u32;
-    assert_eq!(u64::from(seed.count()), u64::from(next));
+    assert_eq!(input.initial, u64::from(next));
+    assert_eq!(u64::from(symbols.count(&seed)), input.initial);
     let mut snapshots = vec![(next, seed)];
     for (index, batch) in input.calls.chunks(512).enumerate() {
-        snapshots.extend([(next, share(&left)), (next, share(&right))]);
+        snapshots.extend([(next, symbols.share(&left)), (next, symbols.share(&right))]);
         let (first, second) = if index.is_multiple_of(2) {
             (&mut left, &mut right)
         } else {
@@ -106,22 +63,29 @@ fn django_workers_preserve_snapshot_hits_and_misses() {
                 assert!(id < next, "the captured IDs must be contiguous");
                 TextLookup::Found(call.expected)
             };
-            assert_eq!(first.find(spelling), previous);
-            assert_eq!(first.intern(spelling), call.expected);
-            assert_eq!(second.find(spelling), previous, "sibling writes stay local");
-            assert_eq!(second.intern(spelling), call.expected);
-            assert_eq!(first.text(call.expected), spelling);
-            assert_eq!(second.text(call.expected), spelling);
+            assert_eq!(symbols.find(&*first, spelling), previous);
+            assert_eq!(symbols.intern(first, spelling), call.expected);
+            assert_eq!(
+                symbols.find(&*second, spelling),
+                previous,
+                "sibling writes stay local"
+            );
+            assert_eq!(symbols.intern(second, spelling), call.expected);
+            assert_eq!(symbols.text(&*first, call.expected), spelling);
+            assert_eq!(symbols.text(&*second, call.expected), spelling);
         }
     }
     for (count, snapshot) in snapshots {
         for call in &input.calls {
             let spelling = call.spelling.as_ref().into();
             if u32::from(call.expected) < count {
-                assert_eq!(snapshot.find(spelling), TextLookup::Found(call.expected));
-                assert_eq!(snapshot.text(call.expected), spelling);
+                assert_eq!(
+                    symbols.find(&snapshot, spelling),
+                    TextLookup::Found(call.expected)
+                );
+                assert_eq!(symbols.text(&snapshot, call.expected), spelling);
             } else {
-                assert_eq!(snapshot.find(spelling), TextLookup::Missing);
+                assert_eq!(symbols.find(&snapshot, spelling), TextLookup::Missing);
             }
         }
     }
@@ -131,55 +95,135 @@ fn django_workers_preserve_snapshot_hits_and_misses() {
 /// Existing immutable bytes stay at the same address across a worker fork.
 #[test]
 fn shared_spelling_bytes_survive_independent_workers() {
-    use ryo_symbols::intern::service::{base, clear, freeze, seeded, share};
-    use ryo_symbols::{Lookup, TextBytes, TextId};
-
-    fn address(words: &impl Lookup, id: TextId) -> *const u8 {
-        <&[u8]>::from(words.text(id)).as_ptr()
+    fn address<'a>(
+        symbols: &impl LookupServicePort,
+        words: impl Into<DictionaryView<'a>>,
+        id: TextId,
+    ) -> *const u8 {
+        <&[u8]>::from(symbols.text(words, id)).as_ptr()
     }
+    let symbols = factory::symbols(Off);
 
     let common = TextBytes::from(b"common".as_slice());
     let reserved = TextBytes::from(b"reserved".as_slice());
-    let mut initial = layer(&FrozenDictionary::default());
-    let first = initial.intern(common);
-    let absent = initial.reserve(reserved);
-    let declared = freeze(initial);
-    let mut left = seeded(&declared);
-    assert_eq!(u64::from(base(&left).count()), 0);
-    let own = left.intern(b"left".as_slice().into());
-    let snapshot = share(&left);
+    let mut initial = symbols.layer(&FrozenDictionary::default());
+    let first = symbols.intern(&mut initial, common);
+    let absent = symbols.reserve(&mut initial, reserved);
+    let declared = symbols.freeze(initial);
+    let mut left = symbols.seeded(&declared);
+    assert_eq!(u64::from(symbols.count(symbols.base(&left))), 0);
+    let own = symbols.intern(&mut left, b"left".as_slice().into());
+    let snapshot = symbols.share(&left);
     for id in [first, absent, own] {
-        assert_eq!(address(&left, id), address(&snapshot, id));
+        assert_eq!(
+            address(&symbols, &left, id),
+            address(&symbols, &snapshot, id)
+        );
     }
-    assert_eq!(address(&declared, first), address(&snapshot, first));
-    let mut right = seeded(&snapshot);
-    let added = left.intern(b"left tail".as_slice().into());
     assert_eq!(
-        right.find(b"left tail".as_slice().into()),
+        address(&symbols, &declared, first),
+        address(&symbols, &snapshot, first)
+    );
+    let mut right = symbols.seeded(&snapshot);
+    let added = symbols.intern(&mut left, b"left tail".as_slice().into());
+    assert_eq!(
+        symbols.find(&right, b"left tail".as_slice().into()),
         TextLookup::Missing
     );
-    assert_eq!(right.intern(b"right tail".as_slice().into()), added);
-    assert_eq!(left.text(added), b"left tail".as_slice().into());
-    assert_eq!(right.text(added), b"right tail".as_slice().into());
-    assert_eq!(snapshot.find(reserved), TextLookup::Missing);
-    assert_eq!(snapshot.text(absent), reserved);
-    clear(&mut left);
-    assert_eq!(u64::from(left.count()), 0);
-    assert_eq!(address(&snapshot, own), address(&right, own));
+    assert_eq!(
+        symbols.intern(&mut right, b"right tail".as_slice().into()),
+        added
+    );
+    assert_eq!(symbols.text(&left, added), b"left tail".as_slice().into());
+    assert_eq!(symbols.text(&right, added), b"right tail".as_slice().into());
+    assert_eq!(symbols.find(&snapshot, reserved), TextLookup::Missing);
+    assert_eq!(symbols.text(&snapshot, absent), reserved);
+    symbols.clear(&mut left);
+    assert_eq!(u64::from(symbols.count(&left)), 0);
+    assert_eq!(
+        address(&symbols, &snapshot, own),
+        address(&symbols, &right, own)
+    );
 
-    let mut generation = freeze(right);
+    let mut generation = symbols.freeze(right);
     for number in 0_u32..32 {
-        let mut file = layer(&generation);
+        let mut file = symbols.layer(&generation);
         let bytes = number.to_le_bytes();
-        let slot = file.intern(bytes.as_slice().into());
-        let original = address(&file, slot);
-        generation = freeze(file);
+        let slot = symbols.intern(&mut file, bytes.as_slice().into());
+        let original = address(&symbols, &file, slot);
+        generation = symbols.freeze(file);
         assert_eq!(
-            generation.find(bytes.as_slice().into()),
+            symbols.find(&generation, bytes.as_slice().into()),
             TextLookup::Found(slot)
         );
-        assert_eq!(address(&generation, slot), original);
-        assert_eq!(address(&generation, first), address(&declared, first));
-        assert_eq!(generation.find(reserved), TextLookup::Missing);
+        assert_eq!(address(&symbols, &generation, slot), original);
+        assert_eq!(
+            address(&symbols, &generation, first),
+            address(&symbols, &declared, first)
+        );
+        assert_eq!(symbols.find(&generation, reserved), TextLookup::Missing);
     }
+}
+
+/// Compare each mutation against a linear slot list, then stop on the first stream error.
+fn exercise(service: &impl InternServicePort) {
+    let mut model = LocalWords::default();
+    let mut words = service.layer(&FrozenDictionary::default());
+    let value = TextBytes::from(&b"entry"[..]);
+    for ordinary in [false, true, false, true] {
+        let id = if ordinary {
+            service.intern(&mut words, value)
+        } else {
+            service.reserve(&mut words, value)
+        };
+        assert_eq!(id, model.append(value, ordinary));
+        assert_eq!(service.find(&words, value), model.find(value));
+        assert_eq!(service.text(&words, id), value);
+    }
+    let input = [Ok(b"fresh"), Ok(b"fresh"), Err("stop"), Ok(b"later")];
+    let mut ids = Vec::new();
+    assert_eq!(service.intern_all(&mut words, input, &mut ids), Err("stop"));
+    assert_eq!(ids, [TextId::from(3), TextId::from(3)]);
+    assert_eq!(
+        service.find(&words, b"later".as_slice().into()),
+        TextLookup::Missing
+    );
+}
+
+#[test]
+fn generic_dictionary_contract() {
+    exercise(&factory::symbols(Off));
+    let recorder = Recorder::default();
+    exercise(&factory::symbols(recorder.clone()));
+    let record = recorder.snapshot().expect("all operations finished");
+    let points = &record.threads[&std::thread::current().id()].points;
+    assert_eq!(points["symbols.intern"].calls, 4);
+    assert_eq!(points["symbols.find"].calls, 5);
+}
+
+#[test]
+fn the_selected_history_and_lookup_observe_distinct_operations() {
+    let history_events = Recorder::default();
+    let lookup_events = Recorder::default();
+    let history = ryo_symbols::history::factory::new(history_events.clone());
+    let lookup = ryo_symbols::lookup::factory::new(lookup_events.clone(), history);
+    let symbols = ryo_symbols::factory::new(Off, lookup);
+    let mut first = symbols.layer(&FrozenDictionary::default());
+    let _seed = symbols.intern(&mut first, b"seed".as_slice().into());
+    let mut second = symbols.layer(&symbols.freeze(first));
+    let text = b"branch".as_slice().into();
+    let id = symbols.intern(&mut second, text);
+    let mut third = symbols.layer(&symbols.freeze(second));
+    let _leaf = symbols.intern(&mut third, b"leaf".as_slice().into());
+    let published = symbols.freeze(third);
+    assert_eq!(symbols.find(&published, text), TextLookup::Found(id));
+    let worker = std::thread::current().id();
+    let history_report = history_events.snapshot().expect("publication finished");
+    let lookup_report = lookup_events.snapshot().expect("lookup finished");
+    let writes = &history_report.threads[&worker].points;
+    let reads = &lookup_report.threads[&worker].points;
+    assert_eq!(writes["symbols.history.publish"].calls, 1);
+    assert_eq!(reads["symbols.find"].calls, 1);
+    assert!(!writes.contains_key("symbols.find"));
+    assert!(!reads.contains_key("symbols.history.publish"));
 }

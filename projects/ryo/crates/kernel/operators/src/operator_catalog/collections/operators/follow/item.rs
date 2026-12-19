@@ -1,28 +1,55 @@
 //! Operations for follow calls.
-use super::super::closure::item::EdgeArguments;
-use crate::operator_catalog::concepts::arguments::types::EdgeKeys;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::columns::service::{first, named, pick};
+use crate::kernels::concepts::follow_kernel::interface::FollowKernelServicePort;
+use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort;
+use crate::kernels::schema::{Destinations, Endpoints};
+use crate::operands::types::{EdgeKeys, StepInputs};
+use crate::operator_catalog::concepts::paired_columns::schema::InputShapes;
+use crate::operator_catalog::concepts::paired_columns::schema::{NamedField, SelectedFields};
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::Shape;
+use crate::operator_catalog::types::EdgeArguments;
+use instrumentation::Instruments as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::ShapeColumn;
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &EdgeArguments) -> StepInputs {
+fn inputs(arguments: &EdgeArguments) -> StepInputs {
     StepInputs(vec![arguments.edges])
 }
 
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(arguments: &EdgeArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let source = first(shapes)?;
+fn shape(arguments: &EdgeArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
+    let source = <&Shape>::try_from(InputShapes(shapes))?;
     let mut output = match &arguments.keys {
         EdgeKeys::Unwritten => Vec::new(),
-        EdgeKeys::Written(keys) => pick(source, keys)?,
+        EdgeKeys::Written(keys) => Vec::from(SelectedFields::try_from((source, keys.as_slice()))?),
     };
     output.extend([
-        named(source, &arguments.source)?.clone(),
-        named(source, &arguments.destination)?.clone(),
+        <&ShapeColumn>::try_from(NamedField(source, &arguments.source))?.clone(),
+        <&ShapeColumn>::try_from(NamedField(source, &arguments.destination))?.clone(),
     ]);
     Ok(output.into())
 }
 
-item!(Follow, EdgeArguments);
+item!(FollowItem, Follow, EdgeArguments);
+
+impl<'scan, Session> FollowKernelServicePort for Session
+where
+    Session: GraphTraversalServicePort<'scan>,
+{
+    type Arguments = EdgeArguments;
+    /// Emit reachable fixed points per graph partition.
+    fn follow(&mut self, arguments: &EdgeArguments, shape: &Shape) -> Result<(), OperatorFault> {
+        self.graph_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                let endpoints = Endpoints {
+                    start: &arguments.source,
+                    end: &arguments.destination,
+                };
+                let partitions = match &arguments.keys {
+                    EdgeKeys::Written(names) => names.as_slice(),
+                    EdgeKeys::Unwritten => &[],
+                };
+                self.reach(endpoints, partitions, shape, Destinations::Fixed)
+            })
+    }
+}

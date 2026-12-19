@@ -1,123 +1,308 @@
-//! The standard tree while Oxc's typed visitor projects its nodes.
-
+//! The compact flat projection arena while Oxc's typed visitor projects its nodes, with zero borrows on the parser allocator.
+use crate::domain::file_view::types::SiblingHandle;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use oxc_allocator::{Allocator, Vec as ArenaVec};
-use oxc_semantic::Scoping;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
+use oxc_allocator::Allocator;
+use oxc_semantic::NodeId;
 use oxc_span::Span;
-use ryo_language::{NameText, PropertyId};
+use ryo_language::Count;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::PropertyId;
+use ryo_language::author::concepts::decoded::types::FloatBits;
+use ryo_language::author::concepts::flow::types::BlockNumber;
+use ryo_language::author::concepts::flow::types::FlowStepFact;
 
-/// The text attached to a leaf.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum Text<'a> {
-    /// The spelling in the source.
-    Source,
-    /// The value the parser decoded.
-    Decoded(NameText<'a>),
+/// Whether `ArenaState` records Oxc semantic `NodeId` mappings alongside projected nodes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum TrackNodes {
+    /// Do not record semantic `NodeId` mappings (pure syntax walk).
+    #[default]
+    No,
+    /// Record semantic `NodeId` mappings for lazy CFG position translation.
+    Yes,
 }
 
-/// One node or token in the standard tree.
-#[derive(Debug)]
-pub(super) struct OxcPiece<'a> {
+/// Whether `ArenaState` collects decoded token values and scalar node properties.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum CollectDecoded {
+    /// Skip decoded token spellings and scalar properties (lazy CFG node mapping).
+    #[default]
+    No,
+    /// Collect decoded token spellings and scalar properties (syntax walk).
+    Yes,
+}
+
+/// Identifier start offset paired with its finalized `FileColumns` position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct IdentPlace {
+    /// Source byte start offset of the identifier.
+    pub start: Offset,
+    /// Element position in `FileColumns`.
+    pub at: Position,
+}
+
+/// Tagged handle pointing into `FlatArena::nodes` (high bit 0) or `FlatArena::leaves` (high bit 1), or `NO_INDEX` when absent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PieceHandle(pub u32);
+
+/// Index of one AST node inside `FlatArena::nodes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct NodeIndex(pub u32);
+
+/// Index of one leaf inside `FlatArena::leaves`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LeafIndex(pub u32);
+
+/// Index of one property entry inside `FlatArena::properties` (`NO_INDEX` when absent).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PropIndex(pub u32);
+
+/// Index of one decoded spelling slice inside `FlatArena::decoded_ranges` (`NO_INDEX` when spelling comes from source).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DecodedIndex(pub u32);
+
+/// Oxc semantic `NodeId` index recorded for control-flow translation (`NO_INDEX` when absent).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SemanticNodeIndex(pub u32);
+
+/// Preorder position written for one Oxc semantic node (`NO_INDEX` when absent).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WrittenNodePosition(pub u32);
+
+/// Flat UTF-8 pool holding decoded token spellings, quoted pattern flags, and `BigInt` literals.
+#[derive(Debug, Default)]
+pub(crate) struct TextPool(pub String);
+
+/// Byte range inside `TextPool`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TextRange(pub Span);
+
+/// Decoded target of a non-absent `PieceHandle`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PieceRef {
+    /// Refers to an AST node in `FlatArena::nodes`.
+    Node(NodeIndex),
+    /// Refers to a leaf in `FlatArena::leaves`.
+    Leaf(LeafIndex),
+}
+
+/// Whether a `JSXAttribute` node holds a matching `Literal` AST child.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LiteralMatch {
+    /// No matching `Literal` child exists.
+    Absent,
+    /// A matching `Literal` child exists at the token's exact span.
+    Present,
+}
+
+/// Head and tail handles of an intrusive linked list of child pieces.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ChildRange {
+    /// First child in the list (`NO_INDEX` when empty).
+    pub first: PieceHandle,
+    /// Last child in the list (`NO_INDEX` when empty).
+    pub last: PieceHandle,
+}
+
+/// Result of partitioning a parameter's children into decorator and non-decorator lists.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct DecoratorSplit {
+    /// Linked list of `Decorator` children.
+    pub decorators: ChildRange,
+    /// Linked list of all remaining children.
+    pub others: ChildRange,
+}
+
+/// Standard kind and source span of one child piece.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ChildSpan {
+    /// Standard kind of the piece.
+    pub kind: Kind,
+    /// Source byte range of the piece.
+    pub span: Span,
+}
+
+/// Initial capacity hints derived before projecting into `FlatArena`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ArenaCapacity {
+    /// Initial `FlatArena::nodes` capacity reservation.
+    pub nodes: Count,
+    /// Number of lexed tokens reported by `oxc_parser` (`0` when `CollectDecoded::No`).
+    pub tokens: Count,
+    /// Byte length of the readable UTF-8 source text (`0` when `CollectDecoded::No`).
+    pub source_bytes: Count,
+}
+
+/// Reusable per-worker buffers owned by `SyntaxOxcParserAdapter` across file walks.
+#[derive(Default)]
+pub(crate) struct OxcBuffers {
+    /// Reusable Oxc AST bump allocator kept across normal files and released when oversized.
+    pub allocator: Allocator,
+    /// Flat projection arena reused across files.
+    pub arena: FlatArena,
+    /// Parser-decoded values reused across files.
+    pub decoded: Vec<OxcDecoded>,
+    /// Temporary leaf records reused across files.
+    pub raw_leaves: Vec<RawLeaf>,
+    /// Stably sorted identifier table reused during lazy `oxc_semantic` mapping.
+    pub sorted_idents: Vec<IdentPlace>,
+    /// Open-node stack reused during lazy CFG position translation.
+    pub flow_open: Vec<SiblingHandle>,
+    /// Sibling sort stack reused during lazy CFG position translation.
+    pub flow_sibling: Vec<SiblingHandle>,
+    /// Draft CFG and semantic records reused across lazy `oxc_semantic` passes.
+    pub flow_draft: FlowDraft,
+    /// Semantic `NodeId -> FileColumns Position` table reused across lazy CFG passes.
+    pub flow_positions: NodePositions,
+}
+
+impl Debug for OxcBuffers {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(OxcBuffers))
+            .field(
+                super::constants::DEBUG_FIELD_ALLOCATOR_CAPACITY,
+                &self.allocator.capacity(),
+            )
+            .field(super::constants::DEBUG_FIELD_ARENA, &self.arena)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One AST node in the flat projection arena, using intrusive singly-linked child and property lists.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FlatNode {
+    /// Its standard kind (`Kind::Node(_)` or `Kind::Extra(Extra::Error)` for transparent wrappers).
+    pub kind: Kind,
+    /// Source byte range.
+    pub span: Span,
+    /// First child piece handle (`NO_INDEX` when childless).
+    pub first_child: PieceHandle,
+    /// Last child piece handle (`NO_INDEX` when childless).
+    pub last_child: PieceHandle,
+    /// Next sibling piece handle in its parent's child list (`NO_INDEX` when last).
+    pub next_sibling: PieceHandle,
+    /// Head index into `FlatArena::properties` (`NO_INDEX` when the node has no properties).
+    pub first_prop: PropIndex,
+}
+
+/// One token, comment, hashbang, or whitespace/error gap in the flat projection arena.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FlatLeaf {
+    /// Its standard kind (`Kind::Token(_)` or `Kind::Extra(_)`).
+    pub kind: Kind,
+    /// Source byte range.
+    pub span: Span,
+    /// Index into `FlatArena::decoded_ranges` (`NO_INDEX` when spelling comes straight from source).
+    pub decoded: DecodedIndex,
+    /// Next sibling piece handle in its parent's child list (`NO_INDEX` when last).
+    pub next_sibling: PieceHandle,
+}
+
+/// Owned scalar property value stored in `FlatArena::properties` without borrowing the parser arena.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PropValue {
+    /// Static text value (flags, numeric kind).
+    Static(NameText<'static>),
+    /// IEEE-754 binary64 bit pattern formatted directly when writing the tree.
+    Float(FloatBits),
+    /// Byte range inside `FlatArena::text_pool`.
+    Pooled(TextRange),
+}
+
+/// One scalar property linked from a `FlatNode`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FlatProp {
+    /// The property identifier.
+    pub id: PropertyId,
+    /// Its owned value.
+    pub value: PropValue,
+    /// Next property index on the same node (`NO_INDEX` when last).
+    pub next: PropIndex,
+}
+
+/// Temporary leaf record collected from `parsed.tokens`, hashbang, and comments before attaching into the tree.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RawLeaf {
     /// Its standard kind.
     pub kind: Kind,
-    /// Its byte range.
+    /// Source byte range.
     pub span: Span,
-    /// Its source-ordered children.
-    pub children: ArenaVec<'a, OxcPiece<'a>>,
-    /// Its decoded value, when the parser provides one.
-    pub text: Text<'a>,
-    /// First child that can contain the next source-ordered token.
-    pub cursor: ChildCursor,
-    /// The scalar properties the parser gives the node, written on it with the node.
-    pub properties: ArenaVec<'a, NodeProperty<'a>>,
-    /// Whether it carries a regular-expression pattern, and which.
-    pub carries: Carries,
-    /// The parser's id of the node it projects, for the node's control flow; none for a token or a gap.
-    pub node: Option<oxc_semantic::NodeId>,
+    /// Index into `FlatArena::decoded_ranges` (`NO_INDEX` when spelling comes from source).
+    pub decoded: DecodedIndex,
 }
 
-/// A visitor's stack and completed root nodes.
-pub(super) struct VisitorStack<'a> {
-    /// Arena holding the temporary projection tree and strings for this file.
-    pub allocator: &'a Allocator,
-    /// Nodes currently being visited.
-    pub open: ArenaVec<'a, OxcPiece<'a>>,
-    /// Completed root nodes.
-    pub roots: ArenaVec<'a, OxcPiece<'a>>,
-    /// Parser-decoded values indexed by their source ranges.
-    pub decoded: ArenaVec<'a, OxcDecoded<'a>>,
-    /// Native node whose typed callback finishes its projection after the upstream walk.
-    pub deferred: Option<VisitDepth>,
-    /// The symbols and references of the parser's semantic pass, which the references and bindings of the tree are resolved by.
-    pub scoping: Scoping,
-    /// The elements that may carry a regular-expression pattern, in the order the walk met them.
-    pub carriers: ArenaVec<'a, Carrier<'a>>,
-    /// The carriers a call noted whose string the walk has not reached yet, innermost last.
-    pub pending: ArenaVec<'a, CarrierIndex>,
+/// Compact owned arena storing the projected tree so the parser allocator can drop before `FileColumns` writing.
+#[derive(Debug, Default)]
+pub(crate) struct FlatArena {
+    /// All projected AST nodes, indexed by `NodeIndex`.
+    pub nodes: Vec<FlatNode>,
+    /// All attached token, comment, hashbang, and gap leaves.
+    pub leaves: Vec<FlatLeaf>,
+    /// Intrusively linked scalar properties attached to AST nodes.
+    pub properties: Vec<FlatProp>,
+    /// Flat UTF-8 pool holding decoded token spellings and `BigInt` literals.
+    pub text_pool: TextPool,
+    /// Byte slices into `text_pool`, indexed by `DecodedIndex`.
+    pub decoded_ranges: Vec<TextRange>,
+    /// Optional Oxc semantic `NodeId` index parallel to `nodes` (empty when `TrackNodes::No`).
+    pub node_ids: Vec<SemanticNodeIndex>,
 }
 
-/// A scalar property the parser gives a node: its id and the text of its value.
+/// Borrowed reusable handle buffers lent from `WalkBuffers` during AST projection.
+pub(super) struct ScratchHandles<'buf> {
+    /// Stack of open AST nodes currently being visited.
+    pub open: &'buf mut Vec<SiblingHandle>,
+    /// Reusable buffer for sorting children during `attach` and tracking cursors during `attach_leaves`.
+    pub sibling: &'buf mut Vec<SiblingHandle>,
+}
+
+/// The decoded value at an exact parser source range, referencing `FlatArena::decoded_ranges`.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct NodeProperty<'a> {
-    /// The property, among the language's ids.
-    pub id: PropertyId,
-    /// Its value, as the parser decoded it.
-    pub value: NameText<'a>,
-}
-
-/// The decoded value at an exact parser source range.
-#[derive(Debug)]
-pub(super) struct OxcDecoded<'a> {
-    /// The source range the value was decoded from.
+pub(crate) struct OxcDecoded {
+    /// Source byte range.
     pub span: Span,
-    /// The value borrowed from the parser arena.
-    pub value: NameText<'a>,
-    /// The token the range is, in the standard's names.
+    /// Index into `FlatArena::decoded_ranges`.
+    pub range: DecodedIndex,
+    /// The token kind in the standard's names.
     pub token_kind: Token,
 }
 
-/// Position within one projected node’s children.
-#[derive(Debug)]
-pub(super) struct ChildCursor(pub usize);
-
 /// Stack depth before entering a node with a typed normalization callback.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct VisitDepth(pub usize);
 
-/// Whether a node carries a regular-expression pattern.
+/// Whether a `RegExp(...)` constructor call resolves to the global binding or a shadowed local.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Carries {
-    /// It carries none.
-    Nothing,
-    /// It carries the pattern of the carrier at this place of the walk's list.
-    Pattern(CarrierIndex),
+pub(super) enum PatternOrigin {
+    /// Unbound in file scope: refers to the global `RegExp` constructor.
+    Global,
+    /// Bound locally in file scope: checked only when refused.
+    Local,
 }
 
-/// A place in the walk's list of carriers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct CarrierIndex(pub usize);
-
 /// An element that may carry a regular-expression pattern: a pattern literal, or the string a call of `RegExp` takes first.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Carrier<'a> {
+    /// The carrier's position in `FileColumns`.
+    pub host: Position,
     /// The carrier's extent.
     pub span: Span,
     /// How the source writes the pattern.
-    pub form: PatternForm<'a>,
+    pub form: PatternForm,
     /// How the source writes the flags.
     pub flags: PatternFlags<'a>,
-    /// Where the carrier was written in the element table.
-    pub host: Hosting,
 }
 
 /// How the source writes a pattern.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum PatternForm<'a> {
+pub(super) enum PatternForm {
     /// Between the slashes of a pattern literal, at this extent.
     Literal(Span),
-    /// As a string literal, the first argument of a call of `RegExp` by this name.
-    Constructor(&'a oxc_ast::ast::IdentifierReference<'a>),
+    /// As a string literal, the first argument of a call of `RegExp` with resolved global/local origin.
+    Constructor(PatternOrigin),
     /// Not at all: the first argument of a call of `RegExp` is no string, and the carrier is the string its second argument is.
     Flags,
 }
@@ -136,7 +321,7 @@ pub(super) enum PatternReach {
 pub(super) enum PatternFlags<'a> {
     /// After the closing slash of a literal, at this extent.
     Bare(Span),
-    /// As a string literal at this extent, which stands for this text.
+    /// As a string literal at this extent, with decoded text borrowed from `TokenSpellings`.
     Quoted(Span, NameText<'a>),
     /// Not at all: the call takes no second argument.
     Absent,
@@ -144,37 +329,48 @@ pub(super) enum PatternFlags<'a> {
     Unknown,
 }
 
-/// Where a carrier stands in the element table.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Hosting {
-    /// Not written: the projection dropped it.
-    Unwritten,
-    /// Written at this position.
-    At(ryo_language::Position),
+/// Draft identifier reference keyed by parser `NodeId` prior to `FileColumns` position translation.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DraftReference {
+    /// Parser semantic node id of the `IdentifierReference`.
+    pub node: NodeId,
+    /// Declaration start offset resolved by `oxc_semantic::Scoping`, if bound.
+    pub declaration: Option<Offset>,
+    /// Reference read/write/type flags spelling.
+    pub flags: NameText<'static>,
 }
 
-/// The graphs of a file's functions as the semantic pass built them, by the parser's node and block ids.
+/// Draft binding redeclaration keyed by parser `NodeId` prior to `FileColumns` position translation.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DraftRedeclaration {
+    /// Parser semantic node id of the redeclaring `BindingIdentifier`.
+    pub node: NodeId,
+    /// Byte start offset of the symbol's first declaration.
+    pub first: Offset,
+}
+
+/// Node-keyed control-flow and semantic drafts awaiting `NodeId -> FileColumns Position` translation.
 #[derive(Debug, Default)]
-pub(super) struct FlowDraft {
-    /// Every block's marks, by block id.
-    pub cfg_blocks: Vec<ryo_language::FlowBlockFact>,
-    /// Every edge, by block ids.
-    pub cfg_edges: Vec<ryo_language::FlowEdgeFact>,
+pub(crate) struct FlowDraft {
     /// Every step with a node: its block, place and kind, and the node's id.
     pub cfg_steps: Vec<DraftStep>,
     /// Every node's block, by node id.
-    pub node_blocks: Vec<ryo_language::BlockNumber>,
+    pub node_blocks: Vec<BlockNumber>,
+    /// Draft semantic references when piggybacking semantics alongside node-positioned CFG.
+    pub references: Vec<DraftReference>,
+    /// Draft semantic redeclarations when piggybacking semantics alongside node-positioned CFG.
+    pub redeclarations: Vec<DraftRedeclaration>,
 }
 
 /// A step with a node, by the node's id.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct DraftStep {
+pub(crate) struct DraftStep {
     /// The step, its node not yet placed.
-    pub step: ryo_language::FlowStepFact,
+    pub step: FlowStepFact,
     /// The parser's id of its node.
-    pub node: oxc_semantic::NodeId,
+    pub node: NodeId,
 }
 
-/// The position the projection wrote each parser node's element at, by node id; none for a node with no element of its own.
+/// The written tree position (`WrittenNodePosition`, or `NO_INDEX` if absent) of each parser semantic node, indexed by `NodeId::index()`.
 #[derive(Debug, Default)]
-pub(super) struct NodePositions(pub Vec<Option<ryo_language::Position>>);
+pub(crate) struct NodePositions(pub Vec<WrittenNodePosition>);

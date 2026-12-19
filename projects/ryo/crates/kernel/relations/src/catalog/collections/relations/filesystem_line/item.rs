@@ -1,17 +1,23 @@
 //! The `filesystem_line` relation: every line of each inventoried file, with its 1-based line number, byte span, and UTF-8 text.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::FilesystemLine;
 
-use crate::cells::types::{FileId, Integer};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `filesystem_line`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct FilesystemLine;
+impl RelationDeclaration for Declaration {
+    type Item = FilesystemLine;
+}
 
 /// The declaration of `filesystem_line`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! filesystem_line {
+    (@marker) => {
+        /// `filesystem_line`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct FilesystemLine;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -47,5 +53,3 @@ macro_rules! filesystem_line {
         }
     };
 }
-
-filesystem_line!(row_types, @for FilesystemLine;);

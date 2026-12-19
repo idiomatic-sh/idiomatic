@@ -1,37 +1,46 @@
-//! The `judge` port adapter forwarding to `ryo_plan::Lower::judge`.
+//! The `judge` port adapter forwarding to `ryo_plan::lower::interface::LowerServicePort::judge`.
 
-use crate::outbound::judge::interface::JudgePort;
+use crate::outbound::judge::interface::JudgeOutboundPort;
+use crate::outbound::judge::types::JudgePoint;
 use instrumentation::Instruments;
-use ryo_plan::{JudgedQuery, Lower, PlanError};
-use ryo_relations::KindVocabularies;
-use ryo_ryoql::CheckedQuery;
+use ryo_plan::{lower::errors::PlanError, lower::types::JudgedQuery};
+use ryo_relations::description::types::KindVocabularies;
+use ryo_ryoql::check::types::CheckedQuery;
 
-/// Pass-through adapter bridging `ryo_plan::Lower::judge` to [`JudgePort`].
+/// Pass-through adapter bridging `ryo_plan::lower::interface::LowerServicePort::judge` to [`JudgeOutboundPort`].
 ///
-/// The `validate.validate.judge` measuring point is emitted by `ValidateUseCaseImpl`
-/// so every injected `JudgePort` implementation records it once.
+/// The `validate.validate.judge` measuring point is emitted by the validator
+/// so every injected `JudgeOutboundPort` implementation records it once.
 #[derive(Debug)]
-pub(crate) struct JudgePlanAdapter<L, I> {
-    /// Underlying plan lowering collaborator.
-    lower: L,
-    /// Measurement kit accepted at construction for uniform factory wiring.
-    _kit: I,
+pub(super) struct JudgePlanAdapter<J, I> {
+    /// Worker's bound judgment operation.
+    judge: J,
+    /// Worker measurements for calls into the bound operation.
+    instruments: I,
 }
 
-impl<L, I> JudgePlanAdapter<L, I> {
-    /// Wraps a plan `Lower` collaborator and its measurement kit.
-    #[must_use = "use the constructed judge adapter as a JudgePort"]
-    pub(crate) const fn new(lower: L, kit: I) -> Self {
-        Self { lower, _kit: kit }
+impl<J, I> JudgePlanAdapter<J, I> {
+    /// Bind one judgment operation to the adapter's recorder.
+    #[must_use = "use the constructed judge adapter as a JudgeOutboundPort"]
+    pub(super) const fn new(judge: J, kit: I) -> Self {
+        Self {
+            judge,
+            instruments: kit,
+        }
     }
 }
 
-impl<L: Lower, I: Instruments> JudgePort for JudgePlanAdapter<L, I> {
+impl<
+    J: Fn(&CheckedQuery, &KindVocabularies) -> Result<JudgedQuery, PlanError> + Send + Sync,
+    I: Instruments,
+> JudgeOutboundPort for JudgePlanAdapter<J, I>
+{
     fn judge(
         &self,
         checked: &CheckedQuery,
         kinds: &KindVocabularies,
     ) -> Result<JudgedQuery, PlanError> {
-        self.lower.judge(checked, kinds)
+        self.instruments
+            .measure(JudgePoint::Plan.into(), || (self.judge)(checked, kinds))
     }
 }

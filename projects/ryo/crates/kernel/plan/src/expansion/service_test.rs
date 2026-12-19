@@ -1,13 +1,53 @@
 //! Unit tests for expansion: operator vocabulary coverage and constant `rows` parameters.
 
-use crate::cases::{
-    check_query, lower_service, pack_rule, parse_modules, sample_kinds, single_pack,
-};
-use crate::lower::interface::Lower as _;
-use crate::lower::types::{LowerRequest, PackPrograms, RuleContext, RuleId, WrittenText};
-use ryo_operators::{
-    ConstantEntry, ConstantEntryKey, LiteralText, OperatorCall, ParameterName, PlanConstant,
-};
+use super::concepts::{fragment_statements, join, pack, relations, select_conditions, state};
+use super::interface::ExpansionParts;
+use crate::arguments::interface::ArgumentsServicePort;
+use crate::arguments::types::{ArgKeyRef, GivenArgPresence, GivenArgs};
+use crate::captures::interface::CapturesServicePort;
+use crate::cases;
+use crate::cases::{ALPHA_ROOT_QUERY, LogEvent, TestEventLog, count_enters, count_leaves};
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort};
+use crate::expansion::types::ExpandedFailure;
+use crate::expansion::types::PlanRelation;
+use crate::expansion::types::RelationSource;
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
+use crate::lower::interface::LowerServicePort as _;
+use crate::lower::schema::RuleId;
+use crate::lower::types::DeclaredShape;
+use crate::lower::types::LowerRequest;
+use crate::lower::types::PackPrograms;
+use crate::lower::types::RuleContext;
+use crate::parsers::interface::ParsersServicePort;
+use instrumentation::{Instruments as _, Off};
+use ryo_operators::compare::types::ConstantEntry;
+use ryo_operators::compare::types::ConstantEntryKey;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::WholeNumber;
+use ryo_operators::operands::types::AsOfBound;
+use ryo_operators::operands::types::CaptureSeparator;
+use ryo_operators::operands::types::CapturedText;
+use ryo_operators::operands::types::ConstantRow;
+use ryo_operators::operands::types::Direction;
+use ryo_operators::operands::types::ExtendedValue;
+use ryo_operators::operands::types::OptionalColumn;
+use ryo_operators::operands::types::OrderComparison;
+use ryo_operators::operands::types::OutputColumn;
+use ryo_operators::operands::types::ParameterName;
+use ryo_operators::operator_catalog::types::EdgeArguments;
+use ryo_operators::operator_catalog::types::GroupOrderArguments;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::steps::types::StepNumber;
+
+use ryo_relations::description::types::RelationName;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::ShapeColumn;
 use std::collections::BTreeMap;
 
 fn pack_with_param(
@@ -16,7 +56,7 @@ fn pack_with_param(
     param: &str,
     value: PlanConstant,
 ) -> PackPrograms {
-    let mut rule = pack_rule(0, rule_name, source);
+    let mut rule = lower_fixture::pack_rule(0, rule_name, source);
     let rule_id = RuleId::try_from(WrittenText::from(rule_name.to_owned())).expect("rule id");
     let param_name = ParameterName::from(param.to_owned());
     rule.context = RuleContext {
@@ -26,7 +66,7 @@ fn pack_with_param(
     };
     PackPrograms {
         rules: vec![rule],
-        fragments: parse_modules(&[]),
+        fragments: lower_fixture::parse_modules(&[]),
     }
 }
 
@@ -41,8 +81,8 @@ type OpCase = (&'static str, fn(&OperatorCall) -> bool);
 
 #[test]
 fn every_supported_operation_lowers_with_expected_operator_and_arguments() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     let queries: &[OpCase] = &[
         (
             "let a = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";\nemit a subject \"file\" key(\"span\");",
@@ -100,7 +140,7 @@ fn every_supported_operation_lowers_with_expected_operator_and_arguments() {
 
     for (idx, &(source, predicate)) in queries.iter().enumerate() {
         let plan = service.lower(LowerRequest {
-            packs: &[single_pack(&format!("op-{idx}"), source)],
+            packs: &[lower_fixture::single_pack(&format!("op-{idx}"), source)],
             hosted: &[],
             declared: &[],
             kinds: &kinds,
@@ -115,7 +155,7 @@ fn every_supported_operation_lowers_with_expected_operator_and_arguments() {
             "query #{idx} did not produce expected operator variant: {:?}",
             plan.rules[0].steps
         );
-        let checked = check_query(source);
+        let checked = cases::check_query(source);
         let judged = service
             .judge(&checked, &kinds)
             .unwrap_or_else(|err| panic!("query #{idx} failed to judge: {err:?}"));
@@ -128,8 +168,8 @@ fn every_supported_operation_lowers_with_expected_operator_and_arguments() {
 
 #[test]
 fn constant_rows_orders_keys_and_handles_empty_or_extra_keys() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     let source = "\
 param entries: list<table<string>>;
 let r = rows(from=$entries, columns=[\"b\", \"a\"]);
@@ -153,7 +193,7 @@ emit r subject \"b\" key(\"a\");";
         .iter()
         .find_map(|call| {
             if let OperatorCall::Rows(args) = call {
-                Some(ryo_operators::operator_catalog::service::arguments(args))
+                Some(args.as_ref())
             } else {
                 None
             }
@@ -186,7 +226,7 @@ emit r subject \"b\" key(\"a\");";
         .iter()
         .find_map(|call| {
             if let OperatorCall::Rows(args) = call {
-                Some(ryo_operators::operator_catalog::service::arguments(args))
+                Some(args.as_ref())
             } else {
                 None
             }
@@ -197,8 +237,8 @@ emit r subject \"b\" key(\"a\");";
 
 #[test]
 fn constant_rows_refuses_missing_key_unbound_or_scalar() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     let source = "\
 param entries: list<table<string>>;
 let r = rows(from=$entries, columns=[\"a\", \"z\"]);
@@ -233,7 +273,7 @@ emit r subject \"a\" key(\"z\");";
 
     // 2. Unbound parameter.
     let plan_unbound = service.lower(LowerRequest {
-        packs: &[single_pack("rows-unbound", source)],
+        packs: &[lower_fixture::single_pack("rows-unbound", source)],
         hosted: &[],
         declared: &[],
         kinds: &kinds,
@@ -253,4 +293,427 @@ emit r subject \"a\" key(\"z\");";
         kinds: &kinds,
     });
     assert_eq!(plan_scalar.unplanned.len(), 1);
+}
+
+#[test]
+fn expand_records_one_pack_and_preserves_the_ordinal_of_a_refused_root() {
+    let pack = PackPrograms {
+        rules: vec![
+            lower_fixture::pack_rule(8, "broken", "let x = ;"),
+            lower_fixture::pack_rule(16, "known", ALPHA_ROOT_QUERY),
+        ],
+        fragments: lower_fixture::parse_modules(&[]),
+    };
+    let log = TestEventLog::default();
+    let service = setup::expansion(setup::relations(Off), setup::operators(Off), log.clone());
+    let expanded = service.expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
+    let [accepted] = expanded.rules.as_slice() else {
+        panic!("expected a single admitted root")
+    };
+    let [refused] = expanded.unplanned.as_slice() else {
+        panic!("expected a single refusal")
+    };
+    assert_eq!(u32::from(accepted.ordinal), 16);
+    assert_eq!(u32::from(refused.ordinal), 8);
+    assert!(matches!(
+        refused.failure,
+        ExpandedFailure::Lowering(PlanLoweringError::Unread(_))
+    ));
+    assert_eq!(expanded.steps[..].len(), 2);
+    let scope = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope";
+    let relation = "ryo_plan::expansion::concepts::relations::service::resolve_relation";
+    let condition = "ryo_plan::expansion::concepts::filters::service::lower_select_condition";
+    let outputs = "ryo_plan::expansion::concepts::pack::service::finish_written_program";
+    assert_eq!(
+        log.events(),
+        vec![
+            LogEvent::Enter("plan.expansion".to_owned()),
+            LogEvent::Enter(scope.to_owned()),
+            LogEvent::Leave {
+                point: scope.to_owned(),
+                counts: Vec::new()
+            },
+            LogEvent::Enter(relation.to_owned()),
+            LogEvent::Leave {
+                point: relation.to_owned(),
+                counts: Vec::new()
+            },
+            LogEvent::Enter(condition.to_owned()),
+            LogEvent::Leave {
+                point: condition.to_owned(),
+                counts: Vec::new()
+            },
+            LogEvent::Enter(outputs.to_owned()),
+            LogEvent::Leave {
+                point: outputs.to_owned(),
+                counts: Vec::new()
+            },
+            LogEvent::Leave {
+                point: "plan.expansion".to_owned(),
+                counts: vec![("rows_in".to_owned(), 2), ("rows_out".to_owned(), 2)]
+            },
+        ]
+    );
+}
+
+/// Record the argument operations reached by the real builders.
+#[derive(Clone)]
+struct Observed<T> {
+    inner: T,
+    log: TestEventLog,
+}
+
+impl<T: ArgumentsServicePort> ArgumentsServicePort for Observed<T> {
+    fn arg_err(&self, given: &GivenArgs<'_>, name: ArgKeyRef<'_>) -> PlanLoweringError {
+        self.inner.arg_err(given, name)
+    }
+    fn has_arg(&self, given: &GivenArgs<'_>, name: ArgKeyRef<'_>) -> GivenArgPresence {
+        self.inner.has_arg(given, name)
+    }
+    fn take_step(
+        &self,
+        given: &mut GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+    ) -> Result<StepNumber, PlanLoweringError> {
+        self.log.measure("fixture.take_step".into(), || {
+            self.inner.take_step(given, name)
+        })
+    }
+    fn take_constant(
+        &self,
+        given: &mut GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+    ) -> Result<PlanConstant, PlanLoweringError> {
+        self.log.measure("fixture.take_constant".into(), || {
+            self.inner.take_constant(given, name)
+        })
+    }
+    fn require_text(
+        &self,
+        given: &GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+        constant: PlanConstant,
+    ) -> Result<LiteralText, PlanLoweringError> {
+        self.inner.require_text(given, name, constant)
+    }
+    fn take_text(
+        &self,
+        given: &mut GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+    ) -> Result<LiteralText, PlanLoweringError> {
+        self.inner.take_text(given, name)
+    }
+    fn take_capture_separator(
+        &self,
+        given: &mut GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+    ) -> Result<CaptureSeparator, PlanLoweringError> {
+        self.inner.take_capture_separator(given, name)
+    }
+    fn take_column(
+        &self,
+        given: &mut GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+    ) -> Result<ColumnName, PlanLoweringError> {
+        self.inner.take_column(given, name)
+    }
+    fn take_optional_column(
+        &self,
+        given: &mut GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+    ) -> Result<OptionalColumn, PlanLoweringError> {
+        self.inner.take_optional_column(given, name)
+    }
+    fn take_texts(
+        &self,
+        given: &mut GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+    ) -> Result<Vec<LiteralText>, PlanLoweringError> {
+        self.inner.take_texts(given, name)
+    }
+    fn take_columns(
+        &self,
+        given: &mut GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+    ) -> Result<Vec<ColumnName>, PlanLoweringError> {
+        self.log.measure("fixture.take_columns".into(), || {
+            self.inner.take_columns(given, name)
+        })
+    }
+    fn take_whole(
+        &self,
+        given: &mut GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+    ) -> Result<WholeNumber, PlanLoweringError> {
+        self.inner.take_whole(given, name)
+    }
+}
+
+impl<T: ParsersServicePort> ParsersServicePort for Observed<T> {
+    fn take_direction(&self, given: &mut GivenArgs<'_>) -> Result<Direction, PlanLoweringError> {
+        self.inner.take_direction(given)
+    }
+    fn take_bound(&self, given: &mut GivenArgs<'_>) -> Result<AsOfBound, PlanLoweringError> {
+        self.inner.take_bound(given)
+    }
+    fn take_output_columns(
+        &self,
+        given: &mut GivenArgs<'_>,
+    ) -> Result<Vec<OutputColumn>, PlanLoweringError> {
+        self.inner.take_output_columns(given)
+    }
+    fn take_extended_values(
+        &self,
+        given: &mut GivenArgs<'_>,
+    ) -> Result<Vec<ExtendedValue>, PlanLoweringError> {
+        self.inner.take_extended_values(given)
+    }
+    fn take_constant_rows(
+        &self,
+        given: &mut GivenArgs<'_>,
+        columns: &[ColumnName],
+    ) -> Result<Vec<ConstantRow>, PlanLoweringError> {
+        self.log.measure("fixture.take_constant_rows".into(), || {
+            self.inner.take_constant_rows(given, columns)
+        })
+    }
+    fn take_edges(&self, given: &mut GivenArgs<'_>) -> Result<EdgeArguments, PlanLoweringError> {
+        self.inner.take_edges(given)
+    }
+    fn take_group_order(
+        &self,
+        given: &mut GivenArgs<'_>,
+    ) -> Result<GroupOrderArguments, PlanLoweringError> {
+        self.inner.take_group_order(given)
+    }
+    fn take_order_by(
+        &self,
+        given: &mut GivenArgs<'_>,
+    ) -> Result<Vec<OrderComparison>, PlanLoweringError> {
+        self.inner.take_order_by(given)
+    }
+}
+
+impl<T: CapturesServicePort> CapturesServicePort for Observed<T> {
+    fn take_capture_texts(
+        &self,
+        given: &mut GivenArgs<'_>,
+    ) -> Result<Vec<CapturedText>, PlanLoweringError> {
+        self.log.measure("fixture.take_capture_texts".into(), || {
+            self.inner.take_capture_texts(given)
+        })
+    }
+}
+
+#[test]
+fn expansion_uses_the_selected_capture_parser_for_source_matches() {
+    let pack = lower_fixture::single_pack(
+        "matches",
+        r#"let a = select id, file, span from "syntax-tree" where kind = "alpha-root";
+let sm = source-matches(from=a, span="span", pattern="(?P<name>todo)", output="hit", capture-texts={name:"matched"});
+emit sm subject "file" key("span");"#,
+    );
+    let log = TestEventLog::default();
+    let arguments = ryo_plan::arguments::factory::new(log.clone());
+    let parsers = ryo_plan::parsers::factory::new(arguments.clone(), log.clone());
+    let captures = Observed {
+        inner: parsers.clone(),
+        log: log.clone(),
+    };
+    let text = ryo_plan::text_ops::factory::new(
+        Observed {
+            inner: arguments.clone(),
+            log: log.clone(),
+        },
+        captures,
+        log.clone(),
+    );
+    let builders = ryo_plan::operators::factory::new(arguments.clone(), parsers, text, log.clone());
+    let catalog = setup::operators(log.clone());
+    let service = setup::expand(
+        setup::relations(Off),
+        catalog,
+        arguments,
+        builders,
+        log.clone(),
+    );
+    let expanded = service.expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
+    assert!(expanded.unplanned.is_empty(), "{:?}", expanded.unplanned);
+    let Some(OperatorCall::SourceMatches(result)) = expanded.steps[..].last() else {
+        panic!("expected the source-matches call")
+    };
+    let [capture] = result.capture_texts.as_slice() else {
+        panic!("expected one named capture")
+    };
+    assert_eq!(capture.group.as_ref(), "name");
+    assert_eq!(capture.output.as_ref(), "matched");
+    for point in [
+        "fixture.take_capture_texts",
+        "fixture.take_step",
+        "ryo_plan::expansion::concepts::arguments::service::deduplicate_args",
+        "ryo_plan::expansion::concepts::operators::service::build_operator_call",
+        "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call",
+    ] {
+        assert_eq!(count_enters(&log.events(), point), 1, "{point}");
+        assert_eq!(count_leaves(&log.events(), point), 1, "{point}");
+    }
+}
+
+#[test]
+fn expansion_uses_selected_readers_and_row_parser_on_success_and_refusal() {
+    let log = TestEventLog::default();
+    let arguments = ryo_plan::arguments::factory::new(log.clone());
+    let reader = Observed {
+        inner: arguments.clone(),
+        log: log.clone(),
+    };
+    let parsers = ryo_plan::parsers::factory::new(reader.clone(), log.clone());
+    let text = ryo_plan::text_ops::factory::new(reader.clone(), parsers.clone(), log.clone());
+    let structured = Observed {
+        inner: parsers,
+        log: log.clone(),
+    };
+    let builders = ryo_plan::operators::factory::new(reader, structured, text, log.clone());
+    let catalog = setup::operators(log.clone());
+    let service = setup::expand(
+        setup::relations(Off),
+        catalog,
+        arguments,
+        builders,
+        log.clone(),
+    );
+    let pack = PackPrograms {
+        rules: vec![
+            lower_fixture::pack_rule(
+                0,
+                "valid",
+                r#"let r = rows(from=[["west","east"]], columns=["a","b"]); emit r subject "a" key("b");"#,
+            ),
+            lower_fixture::pack_rule(
+                1,
+                "invalid",
+                r#"let r = rows(from=[["short"]], columns=["a","b"]); emit r subject "a" key("b");"#,
+            ),
+        ],
+        fragments: lower_fixture::parse_modules(&[]),
+    };
+    let expanded = service.expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
+    let [OperatorCall::Rows(rows)] = &expanded.steps[..] else {
+        panic!("expected one admitted rows call")
+    };
+    let result = rows.as_ref();
+    assert_eq!(
+        result
+            .columns
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<&str>>(),
+        ["a", "b"]
+    );
+    assert_eq!(
+        result.rows[0]
+            .cells
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<&str>>(),
+        ["west", "east"]
+    );
+    let [refusal] = expanded.unplanned.as_slice() else {
+        panic!("expected a refusal for the short row")
+    };
+    assert!(
+        matches!(&refusal.failure,ExpandedFailure::Lowering(PlanLoweringError::OperatorArgument{operator,argument}) if operator.as_ref()=="rows" && argument.as_ref()=="from")
+    );
+    for point in [
+        "fixture.take_columns",
+        "fixture.take_constant_rows",
+        "fixture.take_constant",
+        "ryo_plan::expansion::concepts::parsers::service::take_constant_rows",
+    ] {
+        assert_eq!(count_enters(&log.events(), point), 2, "{point}");
+        assert_eq!(count_leaves(&log.events(), point), 2, "{point}");
+    }
+}
+
+#[test]
+fn expansion_separates_planned_rules_from_refused_ones() {
+    let arguments = ryo_plan::arguments::factory::new(Off);
+    let calls = setup::operator_calls(arguments.clone(), Off);
+    let operators = setup::operators(Off);
+    let conditions = select_conditions::factory::new(Off);
+    let scopes = state::factory::new(Off);
+    let fragments = fragment_statements::factory::new(Off, conditions.clone(), scopes.clone());
+    let parts = ExpansionParts {
+        relations: relations::factory::new(setup::relations(Off), Off),
+        pack: pack::factory::new(Off, scopes.clone()),
+        fragments: fragments.clone(),
+        joins: join::factory::new(Off, conditions.clone(), fragments),
+        conditions,
+        scopes,
+    };
+    check(&super::factory::new(
+        parts, operators, arguments, calls, Off,
+    ));
+}
+fn check(service: &impl ExpansionServicePort) {
+    let pack = lower_fixture::single_pack("admitted", ALPHA_ROOT_QUERY);
+    let request = ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    };
+    assert_eq!(service.expand(request).rules.len(), 1);
+    let declared = lower_fixture::single_pack(
+        "declared",
+        r#"let n = select id from "known-source"; emit n subject id key(id);"#,
+    );
+    let source = DeclaredShape {
+        name: RelationName::from(String::from("known-source")),
+        shape: Shape::from(vec![ShapeColumn {
+            name: ColumnName::from(String::from("id")),
+            kind: CellKind::Node,
+        }]),
+    };
+    let expected = vec![PlanRelation {
+        name: RelationName::from(String::from("known-source")),
+        source: RelationSource::Declared,
+        shape: Shape::from(vec![ShapeColumn {
+            name: ColumnName::from(String::from("id")),
+            kind: CellKind::Node,
+        }]),
+    }];
+    let accepted = ExpandRequest {
+        pack: &declared,
+        hosted: &[],
+        declared: &[source],
+        bound_observations: &[],
+    };
+    assert_eq!(service.expand(accepted).relations, expected);
+    let invalid = lower_fixture::single_pack(
+        "refused",
+        r#"let n = select id from "unknown-source"; emit n subject id key(id);"#,
+    );
+    let rejected = ExpandRequest {
+        pack: &invalid,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    };
+    assert_eq!(service.expand(rejected).unplanned.len(), 1);
 }

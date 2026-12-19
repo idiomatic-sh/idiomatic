@@ -1,48 +1,74 @@
 //! Batch reader bound to a syntax implementation and a recorder.
-use super::{
-    interface::Parse,
-    types::{
-        ParsedModules, RuleProgram, RuleText, RyoqlCount, RyoqlOutcome, RyoqlPoint, SharedProgram,
-        UnreadFragment, UnreadQuery,
-    },
-};
-use crate::program::service::indexed;
-use crate::program::types::{FragmentProgram, WrittenProgram};
-use crate::query_tokens::types::{QuerySourceId, QueryView};
-use crate::syntax::interface::Syntax;
-use crate::syntax::service::{query_text_text, sources};
-use crate::syntax::types::QueryModuleCatalog;
-use instrumentation::{
-    CountName, Instruments, MeasurementCount, OutcomeName, PointName, count_literal,
-    outcome_literal, point_literal,
-};
+use super::errors::MissingRule;
+use super::interface::ParseServicePort;
+use crate::parse::types::ParsedModules;
+use crate::parse::types::RuleProgram;
+use crate::parse::types::RuleText;
+use crate::parse::types::RyoqlCount;
+use crate::parse::types::RyoqlOutcome;
+use crate::parse::types::RyoqlPoint;
+use crate::parse::types::SharedProgram;
+use crate::parse::types::UnreadFragment;
+use crate::program::types::FragmentProgram;
+use crate::program::types::WrittenProgram;
+use crate::query_tokens::types::QuerySourceId;
+use crate::ryo_ql_syntax::schema::CatalogSources;
+
+use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+use crate::ryo_ql_syntax::schema::QueryModuleCatalog;
+use instrumentation::CountAmount;
+use instrumentation::CountName;
+use instrumentation::Instruments;
+use instrumentation::MeasurementCount;
+use instrumentation::OutcomeName;
+use instrumentation::PointName;
 use std::collections::BTreeMap;
+use std::fmt::Display;
+use std::fmt::Formatter;
+use std::fmt::Result as FmtResult;
+use std::sync::Arc;
 
 impl From<RyoqlPoint> for PointName {
     fn from(point: RyoqlPoint) -> Self {
         match point {
             RyoqlPoint::ParseModules => {
-                const { point_literal(super::constants::PARSE_MODULES_NAME) }
+                const { instrumentation::point_literal(super::constants::PARSE_MODULES_NAME) }
             }
-            RyoqlPoint::ParseRules => const { point_literal(super::constants::PARSE_RULES_NAME) },
-            RyoqlPoint::SyntaxRead => const { point_literal(super::constants::SYNTAX_READ_NAME) },
+            RyoqlPoint::ParseRules => {
+                const { instrumentation::point_literal(super::constants::PARSE_RULES_NAME) }
+            }
+            RyoqlPoint::SyntaxRead => {
+                const { instrumentation::point_literal(super::constants::SYNTAX_READ_NAME) }
+            }
             RyoqlPoint::SyntaxFragment => {
-                const { point_literal(super::constants::SYNTAX_FRAGMENT_NAME) }
+                const { instrumentation::point_literal(super::constants::SYNTAX_FRAGMENT_NAME) }
             }
             RyoqlPoint::SyntaxBundle => {
-                const { point_literal(super::constants::SYNTAX_BUNDLE_NAME) }
+                const { instrumentation::point_literal(super::constants::SYNTAX_BUNDLE_NAME) }
             }
-            RyoqlPoint::SyntaxRoot => const { point_literal(super::constants::SYNTAX_ROOT_NAME) },
-            RyoqlPoint::Check => const { point_literal(super::constants::CHECK_NAME) },
-            RyoqlPoint::CheckParsed => const { point_literal(super::constants::CHECK_PARSED_NAME) },
-            RyoqlPoint::CheckLink => const { point_literal(super::constants::CHECK_LINK_NAME) },
-            RyoqlPoint::CheckInputs => const { point_literal(super::constants::CHECK_INPUTS_NAME) },
+            RyoqlPoint::SyntaxRoot => {
+                const { instrumentation::point_literal(super::constants::SYNTAX_ROOT_NAME) }
+            }
+            RyoqlPoint::Check => {
+                const { instrumentation::point_literal(super::constants::CHECK_NAME) }
+            }
+            RyoqlPoint::CheckParsed => {
+                const { instrumentation::point_literal(super::constants::CHECK_PARSED_NAME) }
+            }
+            RyoqlPoint::CheckLink => {
+                const { instrumentation::point_literal(super::constants::CHECK_LINK_NAME) }
+            }
+            RyoqlPoint::CheckInputs => {
+                const { instrumentation::point_literal(super::constants::CHECK_INPUTS_NAME) }
+            }
             RyoqlPoint::CheckValidate => {
-                const { point_literal(super::constants::CHECK_VALIDATE_NAME) }
+                const { instrumentation::point_literal(super::constants::CHECK_VALIDATE_NAME) }
             }
-            RyoqlPoint::Locate => const { point_literal(super::constants::CHECK_LOCATE_NAME) },
+            RyoqlPoint::Locate => {
+                const { instrumentation::point_literal(super::constants::CHECK_LOCATE_NAME) }
+            }
             RyoqlPoint::CheckSummary => {
-                const { point_literal(super::constants::CHECK_SUMMARY_NAME) }
+                const { instrumentation::point_literal(super::constants::CHECK_SUMMARY_NAME) }
             }
         }
     }
@@ -51,8 +77,12 @@ impl From<RyoqlPoint> for PointName {
 impl From<RyoqlCount> for CountName {
     fn from(count: RyoqlCount) -> Self {
         match count {
-            RyoqlCount::RowsIn => const { count_literal(super::constants::ROWS_IN_NAME) },
-            RyoqlCount::RowsOut => const { count_literal(super::constants::ROWS_OUT_NAME) },
+            RyoqlCount::RowsIn => {
+                const { instrumentation::count_literal(super::constants::ROWS_IN_NAME) }
+            }
+            RyoqlCount::RowsOut => {
+                const { instrumentation::count_literal(super::constants::ROWS_OUT_NAME) }
+            }
         }
     }
 }
@@ -61,54 +91,40 @@ impl From<RyoqlOutcome> for OutcomeName {
     fn from(outcome: RyoqlOutcome) -> Self {
         match outcome {
             RyoqlOutcome::Accepted => {
-                const { outcome_literal(crate::check::constants::ACCEPTED_NAME) }
+                const { instrumentation::outcome_literal(crate::check::constants::ACCEPTED_NAME) }
             }
             RyoqlOutcome::Refused => {
-                const { outcome_literal(crate::check::constants::REFUSED_NAME) }
+                const { instrumentation::outcome_literal(crate::check::constants::REFUSED_NAME) }
             }
-            RyoqlOutcome::Parsed => const { outcome_literal(super::constants::PARSED_NAME) },
-            RyoqlOutcome::Unread => const { outcome_literal(super::constants::UNREAD_NAME) },
+            RyoqlOutcome::Parsed => {
+                const { instrumentation::outcome_literal(super::constants::PARSED_NAME) }
+            }
+            RyoqlOutcome::Unread => {
+                const { instrumentation::outcome_literal(super::constants::UNREAD_NAME) }
+            }
         }
     }
 }
 /// Parser and recorder selected by the edge.
 #[derive(Debug)]
-pub struct ParseService<S, I> {
+pub(super) struct ParseService<S, I> {
     /// Reader supplied at composition.
     syntax: S,
     /// Recorder supplied when constructing this service.
     instruments: I,
 }
-impl<S: Syntax, I: Instruments> ParseService<S, I> {
+impl<S: RyoQlSyntaxServicePort, I: Instruments> ParseService<S, I> {
     /// Bind the services used for the full admission batch.
     #[must_use = "use the constructed parser to read this batch"]
-    pub const fn new(syntax: S, instruments: I) -> Self {
+    pub(super) const fn new(syntax: S, instruments: I) -> Self {
         Self {
             syntax,
             instruments,
         }
     }
 }
-/// Borrow the modules by their original source id.
-#[must_use = "use the returned source information in the calling operation"]
-pub fn fragments(parsed: &ParsedModules) -> &BTreeMap<QuerySourceId, FragmentProgram> {
-    &parsed.as_ref().0
-}
-/// Borrow one shared parsed root.
-#[must_use = "use the returned source information in the calling operation"]
-pub fn program(parsed: &SharedProgram) -> &WrittenProgram {
-    &parsed.as_ref().0
-}
-/// Borrow the original refusal message.
-#[must_use = "use the returned source information in the calling operation"]
-pub fn text(unread: &UnreadQuery) -> QueryView<'_> {
-    UnreadReason::from(unread).0.into()
-}
 /// Count supplied roots or modules and their successfully parsed outputs.
-fn counts(
-    input: instrumentation::CountAmount,
-    output: instrumentation::CountAmount,
-) -> [MeasurementCount; 2] {
+fn counts(input: CountAmount, output: CountAmount) -> [MeasurementCount; 2] {
     [
         MeasurementCount {
             name: RyoqlCount::RowsIn.into(),
@@ -120,11 +136,11 @@ fn counts(
         },
     ]
 }
-impl<S: Syntax, I: Instruments> Parse for ParseService<S, I> {
+impl<S: RyoQlSyntaxServicePort, I: Instruments> ParseServicePort for ParseService<S, I> {
     fn modules(&self, catalog: &QueryModuleCatalog) -> Result<ParsedModules, UnreadFragment> {
         let point = PointName::from(RyoqlPoint::ParseModules);
         let start = self.instruments.enter(point);
-        let result = sources(catalog)
+        let result = CatalogSources::from(catalog)
             .map(|source| {
                 self.syntax
                     .read_fragment(source.id, source.text)
@@ -146,7 +162,7 @@ impl<S: Syntax, I: Instruments> Parse for ParseService<S, I> {
         self.instruments.leave(
             start,
             &counts(
-                u64::try_from(indexed(catalog).len())
+                u64::try_from(catalog.index.modules.len())
                     .unwrap_or(u64::MAX)
                     .into(),
                 u64::try_from(result.as_ref().map_or(0, BTreeMap::len))
@@ -163,10 +179,10 @@ impl<S: Syntax, I: Instruments> Parse for ParseService<S, I> {
         let mut results = Vec::with_capacity(rules.len());
         for &rule in rules {
             let result = match rule {
-                RuleText::Missing => Err(super::errors::MissingRule.to_string()),
+                RuleText::Missing => Err(MissingRule.to_string()),
                 RuleText::Written(text) => self
                     .syntax
-                    .read(query_text_text(text))
+                    .read(text.as_ref().into())
                     .map_err(|error| error.to_string()),
             };
             let outcome = match result {
@@ -193,19 +209,20 @@ impl<S: Syntax, I: Instruments> Parse for ParseService<S, I> {
     }
 }
 
-impl From<BTreeMap<QuerySourceId, FragmentProgram>> for ParsedModules {
-    fn from(value: BTreeMap<QuerySourceId, FragmentProgram>) -> Self {
-        ModulePrograms(std::sync::Arc::new(value)).into()
-    }
-}
-impl From<WrittenProgram> for SharedProgram {
-    fn from(value: WrittenProgram) -> Self {
-        RootProgram(std::sync::Arc::new(value)).into()
-    }
-}
-impl std::fmt::Display for UnreadFragment {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for UnreadFragment {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         write!(f, "module {}: {}", self.id, self.error)
     }
 }
-use super::types::{ModulePrograms, RootProgram, UnreadReason};
+
+impl From<WrittenProgram> for SharedProgram {
+    fn from(value: WrittenProgram) -> Self {
+        Self(Arc::new(value))
+    }
+}
+
+impl From<BTreeMap<QuerySourceId, FragmentProgram>> for ParsedModules {
+    fn from(value: BTreeMap<QuerySourceId, FragmentProgram>) -> Self {
+        Self(Arc::new(value))
+    }
+}

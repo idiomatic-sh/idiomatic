@@ -1,45 +1,91 @@
-//! Public cache store selectors for [`crate::resources::query::run::types::Linter`].
+//! Dispatch findings operations to the workflow cache store bound at construction.
 
-use super::composition::{build_at, build_at_silent, build_memory, build_memory_silent, build_off};
-use super::connections::connect;
-use super::types::{FileCache, MemoryCache, OffCache};
-// ignore: idiomatic.arch/no-concrete-collaborator-in-core - public SDK edge API names default uninstrumented type parameter
-use instrumentation::{Instruments, Off as InstrumentsOff};
-use ryo_query::outbound::cache::interface::CachePort;
-use std::path::PathBuf;
+use super::errors::CacheError;
+use super::interface::CacheEntryServicePort;
+use super::types::{
+    CacheBacking, CachePersistence, CachePoint, CacheStoreSpec, Kept, PackCachePolicy,
+    SkippedDirectories,
+};
+use instrumentation::Instruments;
+use ryo_language::author::types::RootPath;
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::{
+    CacheSelection, PackCacheSelection, QueryWorkers,
+};
 
-/// Returns a store that keeps nothing between rounds; suitable for single-call processes.
-#[must_use = "pass the store into Linter::new or Linter::instrumented"]
-pub fn off() -> OffCache<InstrumentsOff, impl CachePort> {
-    build_off()
+/// Store selected at construction backed by a real [`QueryUseCase`] cache adapter.
+pub(super) struct CacheEntryService<Q> {
+    /// Pure-data store configuration selecting walk skips, worker caps, and pack policy.
+    spec: CacheStoreSpec,
+    /// Real workflow cache backend (`CacheFileAdapter`, `CacheMemoryAdapter`, or `CacheDiscardAdapter`).
+    workflow: Q,
 }
 
-/// Returns an in-process store that reuses findings across repeated rounds on one `Linter`.
-#[must_use = "pass the store into Linter::new or Linter::instrumented"]
-pub fn memory() -> MemoryCache<InstrumentsOff, impl CachePort> {
-    build_memory_silent()
+impl<Q: QueryUseCase> CacheEntryService<Q> {
+    /// Open the selected store exactly once. `memory_meter` covers memory-store construction
+    /// (`sdk.cache.memory`); non-memory selectors pass `Off`.
+    pub(super) fn new<M>(spec: CacheStoreSpec, workflow: Q, memory_meter: M) -> Self
+    where
+        M: Instruments,
+    {
+        let service = memory_meter.measure(CachePoint::Memory.into(), || Self { spec, workflow });
+        drop(memory_meter);
+        service
+    }
 }
 
-/// Returns an in-process findings store instrumented with `kit`.
-#[must_use = "pass the store into Linter::new or Linter::instrumented"]
-pub fn memory_with<I>(kit: I) -> MemoryCache<I, impl CachePort>
-where
-    I: Instruments,
-{
-    build_memory(kit)
-}
+impl<Q: QueryUseCase> CacheEntryServicePort for CacheEntryService<Q> {
+    fn persistence(&self) -> CachePersistence {
+        self.spec.persistence()
+    }
 
-/// Returns a persistent store at `directory` scoped to the running binary's build identity.
-#[must_use = "pass the store into Linter::new or Linter::instrumented"]
-pub fn at(directory: PathBuf) -> FileCache<InstrumentsOff, impl CachePort> {
-    build_at_silent(connect(), directory)
-}
+    fn cache(&self) -> Result<Kept, CacheError> {
+        self.check_build_identity()?;
+        let status = self.spec.build_status();
+        self.workflow
+            .cache_read()
+            .map(Kept::from)
+            .map_err(|err| CacheError::from(err).for_build_status(status))
+    }
 
-/// Returns a persistent store at `directory` instrumented with `kit`.
-#[must_use = "pass the store into Linter::new or Linter::instrumented"]
-pub fn at_with<I>(directory: PathBuf, kit: I) -> FileCache<I, impl CachePort>
-where
-    I: Instruments,
-{
-    build_at(connect(), directory, kit)
+    fn keep(&self, updates: &Kept) -> Result<(), CacheError> {
+        self.check_build_identity()?;
+        let scopes = updates.to_query_scopes();
+        let status = self.spec.build_status();
+        self.workflow
+            .cache_keep(scopes)
+            .map(|_outcome| ())
+            .map_err(|err| CacheError::from(err).for_build_status(status))
+    }
+
+    fn skipped(&self, root: &RootPath) -> SkippedDirectories {
+        self.spec.skipped(root)
+    }
+
+    fn closed_workers(&self, workers: QueryWorkers) -> QueryWorkers {
+        self.spec.closed_workers(workers)
+    }
+
+    fn pack_cache(&self) -> PackCachePolicy {
+        self.spec.pack_cache()
+    }
+
+    fn cache_selection(&self) -> CacheSelection {
+        self.spec.cache_selection()
+    }
+
+    fn pack_cache_selection(&self) -> PackCacheSelection {
+        self.spec.pack_cache_selection()
+    }
+
+    fn check_build_identity(&self) -> Result<(), CacheError> {
+        self.workflow
+            .cache_build_identity()
+            .map(|_id| ())
+            .map_err(|err| CacheError::from(err).into_unidentified())
+    }
+
+    fn backing(&self) -> CacheBacking {
+        self.spec.backing()
+    }
 }

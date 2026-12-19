@@ -1,0 +1,35 @@
+description = "A resource can name the command's argument type."
+why = "The parser enum lives outside the command module. Its arguments must be public or crate-visible. The declaration template requires the parser derive independently of visibility."
+query = '''
+let args = select id, file, span from "defines" where kind = "struct" and ends_with(name, "Arguments");
+let public = select id from "syntax-tree" where kind = "visibility";
+let words = select id from "syntax-tree" where glob_any(text, "{self,super}");
+let restricted = axis(from=words, relation="syntax-child", direction=nearest-ancestor, domain=public);
+let visible = antijoin(left=public, right=restricted, left-on=["id"], right-on=["related"]);
+let exposed = select e.parent as id from visible as v join "syntax-child" as e on v.id = e.child;
+let hidden = antijoin(left=args, right=exposed, left-on=["id"], right-on=["id"]);
+emit hidden subject file key(span);
+'''
+[diagnostic]
+primary = "span"
+message = "The resource cannot access these command arguments."
+help = "Declare the argument struct pub(crate) or pub so the resource enum can carry it."
+[given]
+include = ["interface.rs"]
+
+[[scenarios]]
+id = "resource-visible"
+scenario = "Both public surfaces allow a resource to name its command's arguments."
+given.files."interface.rs" = '''
+pub struct ScanArguments;
+pub(crate) struct ReadArguments { pub(super) path: String }
+'''
+
+[[scenarios]]
+id = "local-only"
+scenario = "The resource lives above the command module."
+given.files."interface.rs" = '''
+struct ReadArguments;
+pub(super) struct SaveArguments;
+'''
+then.findings = [{ path = "interface.rs", line = 1 }, { path = "interface.rs", line = 2 }]

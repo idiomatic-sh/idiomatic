@@ -1,0 +1,60 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.html"
+roles = ["input"]
+sha256 = "effe51faec3f755e64155950fe9eaf7ec32dcc729b357d941e80b858bd42e202"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "9048d86c2588184ead2ec96bc4c1357ecd608f6a4d32bf8a03694bd078dade4e"
+
+[components]
+"rows.scope" = "src/domain/walked_values/service.rs"
+"fill.scope" = "src/domain/relations/collections/relations/scope/item.rs"
+
+[operations]
+"rows.scope" = 3
+"fill.scope" = 1
+
+[[points]]
+operation = "fill.scope"
+point = "ryo_html::domain::relations::collections::relations::scope::item::ScopeItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"rows.scope" = ["decoded-rows"]
+"fill.scope" = ["decoded-rows"]
+
+# 2 yielded rows and one terminal pull.
+[batch_clocks]
+"rows.scope" = "ryo_html::domain::walked_values::service::WalkedValuesService.scope_rows"
+
+[[points]]
+operation = "rows.scope"
+point = "ryo_html::domain::walked_values::service::WalkedValuesService.scope_rows"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "fill.scope"
+point = "ryo_html::domain::walked_values::service::WalkedValuesService.scope_rows"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "fill.scope"
+point = "tree.text.property"
+calls = 12
+counts = {}
+
+[[points]]
+# One encoded row for each independently expected tuple in expected.rs.
+operation = "fill.scope"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}

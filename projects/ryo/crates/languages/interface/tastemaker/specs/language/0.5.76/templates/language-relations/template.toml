@@ -1,0 +1,63 @@
+description = "Collect the typed expectations from every discovered relation fixture."
+why = "One external module per fixture imports the pinned rows shared by unit and integration tests. The registry gathers those rows without duplicating the imports."
+content = '''
+use crate::fixtures::contract::Expected;
+{% for relation in captures.relation | default([]) %}
+mod {{ relation }};
+{% endfor %}
+pub(super) fn expected() -> Vec<Expected> {
+    vec![
+    {%- for relation in captures.relation | default([]) %}
+        {{ relation }}::expected(),
+    {%- else %}
+{% if scaffold | default(false) %}
+        compile_error!("TM: supply a typed fixture for every supported relation"),
+{% endif %}
+    {%- endfor %}
+    ]
+}
+'''
+
+[given]
+file = 'src/fixtures/relations.rs'
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'src/fixtures/relations.rs' = '''
+//! The rows each relation read from trees must give for its fixture, one module for each relation.
+
+use crate::fixtures::contract::Expected;
+
+mod syntax_tree;
+
+/// The rows of every relation.
+pub(super) fn expected() -> Vec<Expected> {
+    vec![syntax_tree::expected()]
+}
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'src/fixtures/relations.rs' = '''
+//! The rows each relation read from trees must give for its fixture, one module for each relation.
+
+use crate::fixtures::contract::Expected;
+
+mod syntax_tree;
+
+/// The rows of every relation.
+pub(super) fn expected() -> Vec<Expected> {
+    vec![syntax_tree::expected()]
+}
+
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-relations#count', path = '.' },
+]

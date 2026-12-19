@@ -1,0 +1,41 @@
+corpus_revision = "dd785c554752904cea6342f042e29accc91e3c35"
+engine_revision = "dd785c554752904cea6342f042e29accc91e3c35"
+producer = "Python syntax-child conformance source and independent typed rows."
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "a9d1d79491b855d73c629dbf4245e21b21a228dacf0263c9a3ed1e191bc2362d"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "07350730a68a4e21fff6707a115a8c98703d9fbfc6aa1a4db03a0bb17c465a7a"
+
+[components]
+"fields.attribute" = "src/domain/expression_fields/service.rs"
+"fields.module_body" = "src/domain/node_fields/service.rs"
+
+[operations]
+"fields.attribute" = 1
+"fields.module_body" = 1
+
+[entry_clocks]
+"fields.attribute" = "ryo_python::domain::expression_fields::service::ExpressionFieldWriter.attribute_fields"
+"fields.module_body" = "ryo_python::domain::node_fields::service::NodeFieldsService.module_body"
+
+[expected_outputs]
+"fields.attribute" = ["decoded-rows"]
+"fields.module_body" = ["decoded-rows"]
+
+[[points]]
+operation = "fields.module_body"
+point = "ryo_python::domain::node_fields::service::NodeFieldsService.module_body"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fields.attribute"
+point = "ryo_python::domain::expression_fields::service::ExpressionFieldWriter.attribute_fields"
+calls = 1
+counts = {}

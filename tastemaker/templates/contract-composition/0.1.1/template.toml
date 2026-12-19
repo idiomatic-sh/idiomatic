@@ -1,0 +1,26 @@
+description = "Construction for the public contracts of one crate."
+why = "The edge supplies the selected dependencies. The crate builds private implementations and returns only the contract."
+content = '''
+//! Construct a private implementation behind its public contract.
+{% if scaffold | default(false) %}
+// Bind the required collaborators once. Expose only the contract.
+pub fn build() -> compile_error!("TM: specify the public return contract") {
+    compile_error!("TM: construct the implementation from explicit inputs")
+}
+{% endif %}
+'''
+
+[given]
+file = "src/composition.rs"
+
+[[scenarios]]
+id = "constructor"
+scenario = "The constructor returns a consumer contract."
+given.files.'src/composition.rs' = '''
+pub fn build(limit: usize) -> impl ReadServicePort { ReadService::new(limit) }
+'''
+
+[[scenarios]]
+id = "absent"
+scenario = "A required placement has a module."
+then.findings = [{ rule = "#count", path = "tastemaker.toml" }]

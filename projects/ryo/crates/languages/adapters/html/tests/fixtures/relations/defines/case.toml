@@ -1,0 +1,79 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.html"
+roles = ["input"]
+sha256 = "232a2923c3f51c9c012121a1a2e4ca7c0276675809df9efab1548f792e16b1da"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "6e6bf85b9886710ee334cdc2d674713391d65eebbd0870e1ed291ea48c47e786"
+
+[components]
+"worker.reset-text" = "src/domain/buffers/service.rs"
+"rows.defines" = "src/domain/walked_values/service.rs"
+"fill.defines" = "src/domain/relations/collections/relations/defines/item.rs"
+
+[operations]
+"worker.reset-text" = 1
+"rows.defines" = 4
+"fill.defines" = 1
+
+[[points]]
+operation = "fill.defines"
+point = "ryo_html::domain::relations::collections::relations::defines::item::DefinesItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"worker.reset-text" = ["decoded-rows"]
+"rows.defines" = ["decoded-rows"]
+"fill.defines" = ["decoded-rows"]
+
+# 3 yielded rows and one terminal pull.
+[batch_clocks]
+"rows.defines" = "ryo_html::domain::walked_values::service::WalkedValuesService.defines_rows"
+
+[[points]]
+operation = "rows.defines"
+point = "ryo_html::domain::walked_values::service::WalkedValuesService.defines_rows"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "ryo_html::domain::walked_values::service::WalkedValuesService.defines_rows"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "symbols.intern"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "tree.text.property"
+calls = 58
+counts = {}
+
+[[points]]
+# One encoded row for each independently expected tuple in expected.rs.
+operation = "fill.defines"
+point = "relations.cells.encode-row"
+calls = 3
+counts = {}
+
+[entry_clocks]
+"worker.reset-text" = "ryo_html::domain::buffers::service::BuffersService.reset_after_file"
+
+[[points]]
+operation = "worker.reset-text"
+point = "ryo_html::domain::buffers::service::BuffersService.reset_after_file"
+calls = 1
+# Defining the last nested section leaves its name "Child" in text storage before reset.
+counts = { remaining_line_offsets = 0, remaining_text_bytes = 0 }

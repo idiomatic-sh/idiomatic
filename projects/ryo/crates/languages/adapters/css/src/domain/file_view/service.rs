@@ -1,53 +1,82 @@
-//! Implementation of `FileView` over a walked CSS file's `FileTree` and `Decodings`.
-
-use super::interface::FileView;
-use super::types::{Decodings, Syntax, TextIndex, TextRange};
-use crate::domain::syntax::service::kind_of;
+//! Implementation of `FileViewServicePort` over a walked CSS file's `FileColumns` and `Decodings`.
+use super::interface::{FileViewReadServicePort, FileViewServicePort};
+use super::types::{CssFile, CssScratch, Decodings, Syntax, TextIndex, TextRange, ViewPorts};
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Dictionary, Intern as _, NameText, NodeId, Offset,
-    Position, Symbol, TextBytes, TreeRead as _,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::TextBytes;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::connection::types::WalkRequest;
 
-/// Stateless service implementing `FileView`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FileViewService;
+/// Read walked files using the worker's node codec and measuring kit.
+#[derive(Clone, Debug)]
+pub(super) struct FileViewService<I, State> {
+    /// Measures file completion.
+    instruments: I,
+    /// The worker owns its ports. A file reader borrows only that file's buffers.
+    state: State,
+}
 
-impl FileView for FileViewService {
+impl<D: Dictionaries<Instruments = I>, I: Instruments, C> FileViewService<I, ViewPorts<C, D>> {
+    /// Keep the selected dependencies across files.
+    pub(super) const fn new(instruments: I, dictionaries: D, node_id: C) -> Self {
+        Self {
+            instruments,
+            state: ViewPorts {
+                dictionaries,
+                node_id,
+            },
+        }
+    }
+}
+
+impl<
+    D: Dictionaries<Instruments = I>,
+    I: Instruments,
+    C: Fn(FileId, Position) -> NodeId + Send + Sync + 'static,
+> FileViewServicePort for FileViewService<I, ViewPorts<C, D>>
+{
+    type Instruments = I;
+    type Reader<'worker, 'f>
+        = FileViewService<&'worker I, &'f mut CssScratch>
+    where
+        Self: 'worker;
+
     fn kind(&self, syntax: &Syntax<'_>, at: Position) -> Kind {
-        kind_of(syntax.table.kind_of(at))
+        syntax_types::kind_of(Element::from((syntax.table, at)).kind)
     }
 
-    fn children<'f>(
-        &self,
-        syntax: &Syntax<'f>,
-        at: Position,
-    ) -> impl Iterator<Item = Position> + use<'f> {
-        syntax.table.children_of(at).iter().copied()
+    fn children<'f>(&self, syntax: &Syntax<'f>, at: Position) -> &'f [Position] {
+        Element::from((syntax.table, at)).children
     }
 
     fn parent(&self, syntax: &Syntax<'_>, at: Position) -> Position {
-        syntax.table.parent_of(at)
+        Element::from((syntax.table, at)).parent
     }
 
     fn between<'f>(&self, syntax: &Syntax<'f>, start: Offset, end: Offset) -> NameText<'f> {
-        let from = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
-        let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
-        let raw: &'f [u8] = syntax.text.into();
-        let slice = raw
-            .get(from..to)
-            .map(|bytes| std::str::from_utf8(bytes).unwrap_or_default())
-            .unwrap_or_default();
-        NameText::from(slice)
+        NameText::from(SymbolText::from((syntax.text, start, end)))
     }
 
     fn written<'f>(&self, syntax: &Syntax<'f>, at: Position) -> NameText<'f> {
-        let span = syntax.table.span_of(at);
+        let span = Element::from((syntax.table, at)).span;
         self.between(syntax, span.start, span.end)
     }
 
     fn decoded<'f>(&self, syntax: &Syntax<'f>, at: Position) -> Option<NameText<'f>> {
-        let span = syntax.table.span_of(at);
+        let span = Element::from((syntax.table, at)).span;
         let range = *syntax.decodings.places.get(&span)?;
         syntax
             .decodings
@@ -58,16 +87,20 @@ impl FileView for FileViewService {
     }
 
     fn span_at(&self, syntax: &Syntax<'_>, at: Position) -> ByteSpan {
-        syntax.table.span_of(at)
+        Element::from((syntax.table, at)).span
     }
 
     fn node_cell(&self, syntax: &Syntax<'_>, at: Position) -> NodeId {
-        CellsService.node_id(syntax.file, at)
+        (self.state.node_id)(syntax.file, at)
     }
 
     fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
         let raw: &str = text.into();
-        Symbol::from(u32::from(words.intern(TextBytes::from(raw.as_bytes()))))
+        Symbol::from(u32::from(
+            self.state
+                .dictionaries
+                .intern(words, TextBytes::from(raw.as_bytes())),
+        ))
     }
 
     fn record(&self, decodings: &mut Decodings, start: Offset, end: Offset, text: NameText<'_>) {
@@ -81,5 +114,54 @@ impl FileView for FileViewService {
                 end: to,
             },
         );
+    }
+}
+
+impl<'worker, 'f, I, D, C>
+    From<(
+        &'worker FileViewService<I, ViewPorts<C, D>>,
+        &'f mut CssScratch,
+    )> for FileViewService<&'worker I, &'f mut CssScratch>
+{
+    fn from(
+        (worker, scratch): (
+            &'worker FileViewService<I, ViewPorts<C, D>>,
+            &'f mut CssScratch,
+        ),
+    ) -> Self {
+        Self {
+            instruments: &worker.instruments,
+            state: scratch,
+        }
+    }
+}
+
+impl<'f, I: Instruments> FileViewReadServicePort<'f, I>
+    for FileViewService<&I, &'f mut CssScratch>
+{
+    fn open(
+        self,
+        table: &'f FileColumns,
+        decodings: &'f Decodings,
+        request: &WalkRequest<'f>,
+    ) -> CssFile<'f> {
+        let Self {
+            instruments,
+            state: scratch,
+        } = self;
+        let _open = instruments.span(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FileViewService.open)
+        )));
+        CssFile {
+            syntax: Syntax {
+                table,
+                text: request.source,
+                file: request.file,
+                decodings,
+            },
+            line_starts: &mut scratch.line_starts,
+        }
     }
 }

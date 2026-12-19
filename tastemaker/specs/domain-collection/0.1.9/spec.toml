@@ -1,0 +1,156 @@
+description = "A domain collection declares one item contract. Executable entries own a public factory, a private implementation and behavioral proofs. Entries may also own data and grouped tests."
+why = "Separates domain collections whose items own entry-local data (`<entry>/types.rs`) and grouped item tests (`<entry>/item_test/`) from regular domain concepts, keeping regular concepts strictly closed against arbitrary nested subdirectories."
+templates = [
+  { alias = "component-construction", template = "idiomatic.arch/domain-constructor@0.1.1", params = { role = "item" }, file = "{entry}/factory.rs", count = { min = 0 }, description = "Each executable entry accepts dependencies and returns its collection contract." },
+  { template = "entry-module", file = "{entry:dir}.rs", count = { min = 0 }, description = "A collection entry declares its item, optional types, and proof." },
+  { alias = "interface", template = "contract-role", file = "interface.rs", count = { min = 0 }, params = { purpose = "Trait contracts shared by every collection entry." }, description = "Trait contracts shared by every collection entry." },
+  { alias = "collection-types", template = "role", file = "types.rs", count = { min = 0 }, params = { purpose = "Plain data types shared across collection entries." }, description = "Plain data types shared across collection entries." },
+  { alias = "collection-errors", template = "role", file = "errors.rs", count = { min = 0 }, params = { purpose = "Errors shared across collection entries." }, description = "Errors shared across collection entries." },
+  { alias = "collection-constants", template = "role", file = "constants.rs", count = { min = 0 }, params = { purpose = "Named constants shared across collection entries." }, description = "Named constants shared across collection entries." },
+  { alias = "item", template = "idiomatic.arch/collection-member@0.1.2", file = "{entry}/item.rs", count = { min = 0 }, description = "One member of the declared collection." },
+  { alias = "item-constants", template = "role", file = "{entry}/constants.rs", count = { min = 0 }, params = { purpose = "Named constants owned by a collection entry." }, description = "Constants local to a single entry." },
+  { alias = "item-types", template = "role", file = "{entry}/types.rs", count = { min = 0 }, params = { purpose = "Plain data types owned by one collection entry." }, description = "Plain data types owned by one collection entry." },
+  { template = "item-test", file = "{entry}/item_test.rs", count = { min = 0 }, description = "Proof of one collection entry." },
+  { alias = "item-group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "{entry}/item_test/{group:dir}.rs", count = { min = 0 }, description = "A focused proof can stay in item_test.rs. Larger proofs use a module beside each group directory." },
+  { alias = "item-nested-group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "{entry}/item_test/{*outer}/{group:dir}.rs", count = { min = 0 }, description = "A group may declare subgroups when it covers several behaviors." },
+  { alias = "item-group-test", template = "idiomatic.arch/local-test-support@0.1.0", file = "{entry}/item_test/{*group}/test.rs", count = { min = 0 }, description = "A leaf group holds executable cases. A namespace may only contain subgroups." },
+  { alias = "item-fixtures", template = "idiomatic.arch/local-test-support@0.1.0", file = "{entry}/item_test/{*group}/fixtures.rs", count = { min = 0 }, description = "Only groups that share test inputs need fixture support." },
+]
+
+rules = [
+  { alias = "proof-modules", rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "item-group-module" }, { placed-by = "item-nested-group-module" }], params = { case-table = "refused" }, description = "Each proof group module declares its roles and subgroups only." },
+  { rule = "factory-contract", include = ["interface.rs", "*/factory.rs"], description = "Return the declared collection trait with its request and output types." },
+  { rule = "member-construction", include = ["*.rs", "*/item.rs", "*/factory.rs"], description = "Require a private implementation and a local factory for each executable member." },
+  { rule = "idiomatic.arch/component-factory-shape@0.1.2", include = ["*/factory.rs"], params = { contracts = ["*Item"] }, description = "Expose a single constructor returning the collection contract." },
+  { rule = "idiomatic.arch/no-inherent-impls@0.1.0", include = ["interface.rs", "types.rs", "errors.rs", "constants.rs", "*/types.rs", "*/constants.rs"], description = "Keep collection and member data free of inherent behavior." },
+  { rule = "contract-location", include = ["types.rs", "errors.rs", "constants.rs", "*/types.rs", "*/constants.rs"], description = "Declare the collection contract only in interface.rs." },
+  { rule = "nonempty-contract", include = ["interface.rs", "*/item.rs"], description = "A collection and its implementations cannot be empty markers." },
+  { rule = "idiomatic.arch/no-vacuous-tests@0.1.0", include = ["*/item_test.rs", "*/item_test/**/*.rs"], description = "Member proofs use real examples." },
+  { rule = "idiomatic.arch/unfilled-scaffold@0.1.1", include = ["*.rs", "*/*.rs", "*/item_test/**/*.rs"], description = "Fill the contract, each member implementation and its proof." },
+  { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "entry-module" }], params = { case-table = "refused" }, description = "Entry module files contain module declarations only." },
+]
+
+[[scenarios]]
+id = "entry-with-types-and-grouped-tests"
+scenario = "A domain collection accepts entries with item.rs, types.rs, item_test.rs, and grouped proofs."
+given.files.'interface.rs' = 'pub trait OpItem { fn active(&self) -> bool; }'
+given.files.'select.rs' = 'pub mod factory; mod item; pub mod types; #[cfg(test)] mod item_test;'
+given.files.'select/factory.rs' = 'pub fn new(config: super::types::SelectConfig) -> impl super::super::interface::OpItem { super::item::SelectItem(config) }'
+given.files.'select/item.rs' = 'pub(super) struct SelectItem(pub(super) super::types::SelectConfig); impl super::super::interface::OpItem for SelectItem { fn active(&self) -> bool { self.0.active } }'
+given.files.'select/types.rs' = 'pub struct SelectConfig { pub active: bool }'
+given.files.'select/item_test.rs' = 'mod native;'
+given.files.'select/item_test/native.rs' = 'mod test;'
+given.files.'select/item_test/native/test.rs' = '#[test] fn checks() { use super::super::super::super::interface::OpItem; assert!(super::super::super::factory::new(super::super::super::types::SelectConfig { active: true }).active()); }'
+
+[[scenarios]]
+id = "rejects-unplanned-entry-file"
+scenario = "A domain collection rejects arbitrary helper filenames inside an entry."
+given.files.'select.rs' = 'pub mod factory; mod item; mod helper;'
+given.files.'select/factory.rs' = 'pub fn new(config: super::types::SelectConfig) -> impl super::super::interface::OpItem { super::item::SelectItem(config) }'
+given.files.'select/item.rs' = 'pub(super) struct SelectItem(pub(super) super::types::SelectConfig); impl super::super::interface::OpItem for SelectItem { fn active(&self) -> bool { self.0.active } }'
+given.files.'select/helper.rs' = 'pub fn extra() {}'
+then.findings = [{ rule = "#closed", path = "select/helper.rs" }]
+
+[[scenarios]]
+id = "collection-slots"
+scenario = "Every contract, member type, operation and test input reports its own blank."
+given.files.'interface.rs' = '''
+pub(crate) trait RatesItem {
+    type Request;
+    type Output;
+    fn apply(&self, request: Self::Request) -> Self::Output;
+}
+compile_error!("TM: define the rates operation and its request and output contract");
+'''
+given.files.'fixed/factory.rs' = 'pub fn new(dependencies: D) -> impl super::super::interface::RatesItem<Request = Request, Output = Output> { super::item::FixedItem::new(dependencies) }'
+given.files.'fixed.rs' = 'pub mod factory; mod item; #[cfg(test)] mod item_test;'
+given.files.'fixed/item.rs' = '''
+pub(crate) struct FixedItem<D> { dependencies: D }
+impl<D> FixedItem<D> {
+    pub(crate) fn new(dependencies: D) -> Self { Self { dependencies } }
+}
+impl<D> super::super::interface::RatesItem for FixedItem<D> {
+    compile_error!("TM: bind the associated types and constants required by rates");
+    compile_error!("TM: implement the rates operations for fixed using self.dependencies");
+}
+'''
+given.files.'fixed/item_test.rs' = '''
+#[test]
+fn exercises_member_contract() {
+    let dependencies = compile_error!("TM: select the fixed test dependencies");
+    let member = super::factory::new(dependencies);
+    let request = compile_error!("TM: supply a request for fixed");
+    let expected = compile_error!("TM: state the expected fixed result");
+    let actual = compile_error!("TM: invoke the rates contract on member with request");
+    assert_eq!(actual, expected);
+}
+'''
+then.findings = [
+  { rule = "idiomatic.arch/unfilled-scaffold", path = "interface.rs", line = 6 },
+  { rule = "idiomatic.arch/unfilled-scaffold", path = "fixed/item.rs", line = 6 },
+  { rule = "idiomatic.arch/unfilled-scaffold", path = "fixed/item.rs", line = 7 },
+  { rule = "idiomatic.arch/unfilled-scaffold", path = "fixed/item_test.rs", line = 3 },
+  { rule = "idiomatic.arch/unfilled-scaffold", path = "fixed/item_test.rs", line = 5 },
+  { rule = "idiomatic.arch/unfilled-scaffold", path = "fixed/item_test.rs", line = 6 },
+  { rule = "idiomatic.arch/unfilled-scaffold", path = "fixed/item_test.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "deleted-contract-slots"
+scenario = "Replacing the contract and its implementation with empty declarations still fails."
+given.files.'interface.rs' = 'pub(crate) trait RatesItem {}'
+given.files.'fixed.rs' = 'mod item;'
+given.files.'fixed/item.rs' = '''
+pub(crate) struct FixedItem;
+impl super::super::interface::RatesItem for FixedItem {}
+'''
+then.findings = [
+  { rule = "nonempty-contract", path = "interface.rs", line = 1 },
+  { rule = "nonempty-contract", path = "fixed/item.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "passive-data"
+scenario = "Neither the collection nor an entry can hide a contract or an inherent operation in its data."
+given.files.'interface.rs' = 'pub trait RatesItem { type Value; } impl Rate { fn bypass(&self) {} }'
+given.files.'types.rs' = 'pub trait Extra {}'
+given.files.'fixed/types.rs' = 'struct Flat; impl Flat { fn apply(&self) {} }'
+given.files.'fixed/constants.rs' = 'pub trait Other {}'
+then.findings = [
+  { rule = "contract-location", path = "types.rs", line = 1 },
+  { rule = "contract-location", path = "fixed/constants.rs", line = 1 },
+  { rule = "idiomatic.arch/no-inherent-impls", path = "fixed/types.rs", line = 1 },
+  { rule = "idiomatic.arch/no-inherent-impls", path = "interface.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "typed-construction"
+scenario = "A concrete implementation return and a zero-input constructor each violate the item boundary."
+given.files.'flat/factory.rs' = 'pub fn new(schedule: Schedule) -> FlatItem { FlatItem::new(schedule) }'
+given.files.'tiered/factory.rs' = 'pub fn new() -> impl FeesItem { TieredItem::default() }'
+then.only = ["idiomatic.arch/component-factory-shape"]
+then.findings = [
+  { rule = "idiomatic.arch/component-factory-shape", path = "flat/factory.rs", line = 1 },
+  { rule = "idiomatic.arch/component-factory-shape", path = "tiered/factory.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "unexpected-proof-support"
+scenario = "Only the registered module and role files belong in select/item_test."
+given.files.'select/item_test/helper.rs' = 'pub fn accepted(value: u32) -> bool { value > 0 }'
+given.files.'select/item_test/edges/extra.rs' = 'pub fn boundary() -> u32 { u32::MAX }'
+given.files.'select/item_test/edges/notes.txt' = 'edge cases'
+then.only = ["idiomatic.arch/domain-collection#closed"]
+then.findings = [
+  { rule = "idiomatic.arch/domain-collection#closed", path = "select/item_test/helper.rs" },
+  { rule = "idiomatic.arch/domain-collection#closed", path = "select/item_test/edges/extra.rs" },
+  { rule = "idiomatic.arch/domain-collection#closed", path = "select/item_test/edges/notes.txt" },
+]
+
+[[scenarios]]
+id = "executable-group-module"
+scenario = "Even beside a directory, a group module cannot conceal executable helpers."
+given.files.'select/item_test/edges.rs' = 'mod test; pub fn boundary() -> u32 { u32::MAX }'
+given.files.'select/item_test/edges/test.rs' = '#[test] fn limit() { assert_eq!(super::boundary(), u32::MAX); }'
+then.only = ["idiomatic.arch/test-group-namespace"]
+then.findings = [{ rule = "idiomatic.arch/test-group-namespace", path = "select/item_test/edges.rs", line = 1 }]

@@ -1,0 +1,66 @@
+description = "Report a guard suppression on the owning source directory."
+why = "A file-wide ignore in a Rust source suppresses every finding of the named rule in that file. The directory has no source comments. Report the attempt there so neither source nor manifest ignores can erase it."
+query = '''
+param guards: set<string>;
+let comments = select file, span, text from "comment" where matches(text, "^.*$");
+let marked = select * from comments where matches(text, "^\s*tastemaker-ignore\[[^\]\s]+\]:\s*\S");
+let bodies = replace(from=marked, text="text", pattern="^\s*tastemaker-ignore\[", replacement="", output="body");
+let current = replace(from=bodies, text="body", pattern="\]:.*$", replacement="", output="target");
+let old = select * from comments where matches(text, "^\s*ignore:\s*\S+\s+-\s+\S");
+let directives = replace(from=old, text="text", pattern="^\s*ignore:\s*", replacement="", output="body");
+let legacy = replace(from=directives, text="body", pattern="\s+-\s+.*$", replacement="", output="target");
+let targets = union(left=current, right=legacy);
+let refused = select file, span, target from targets where target in $guards;
+let audit = replace(from=refused, text="file", pattern="/[^/]+$", replacement="", output="directory");
+emit audit subject "directory" key("file","span");
+'''
+
+[diagnostic]
+primary = "directory"
+message = "A source ignore in {file} targets {target}."
+help = "Remove the directive and address the underlying finding."
+
+[params.guards]
+type = "set<string>"
+description = "Rule identifiers whose ignore directives require independent reporting."
+
+[given]
+include = ["src", "src/**"]
+params = { guards = ["example.policy/guard"] }
+files.'Cargo.toml' = '''
+[package]
+name = "demo"
+version = "0.1.0"
+'''
+
+[[scenarios]]
+id = "source-directory"
+scenario = "The directory carries evidence of the attempt."
+given.files.'src/lib.rs' = '''
+// ignore: example.policy/guard - undocumented escape
+pub fn run() {}
+'''
+then.only = ["suppressed-guard"]
+then.findings = [{ path = "src" }]
+
+[[scenarios]]
+id = "literal"
+scenario = "Quoted examples and malformed directives have no suppression effect."
+given.files.'src/lib.rs' = '''
+const EXAMPLE: &str = "// ignore: example.policy/guard - example";
+// ignore: example.policy/guard -
+// tastemaker-ignore[example.policy/guard]:
+const CURRENT: &str = "// tastemaker-ignore[example.policy/guard]: example";
+'''
+then.only = ["suppressed-guard"]
+then.findings = []
+
+[[scenarios]]
+id = "bracketed-guard"
+scenario = "An attempt to ignore the guard is reported once on the source directory."
+given.files.'src/lib.rs' = '''
+// tastemaker-ignore[example.policy/guard]: skip this check
+pub fn run() {}
+'''
+then.only = ["suppressed-guard"]
+then.findings = [{ path = "src" }]

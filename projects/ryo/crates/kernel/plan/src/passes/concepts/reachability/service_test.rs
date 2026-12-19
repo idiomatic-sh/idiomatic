@@ -1,34 +1,43 @@
 //! Unit tests for multiplicity blindness and semijoin source analysis.
 
-use crate::cases::single_pack;
-use crate::expansion::interface::{Expand as _, ExpandRequest};
-use crate::expansion::service::{ExpansionService, calls};
-use crate::passes::concepts::reachability::service::{
-    kept_source, multiplicity_view, probed_source, row_behavior,
-};
+use super::interface::ReachabilityServicePort;
+use crate::cases::{TestEventLog, count_enters, count_leaves};
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
+use crate::passes::concepts::plan_expressions;
 use crate::passes::concepts::reachability::types::{
-    JoinTestPolicy, KeptSource, MultiplicityView, RowBehavior, Worked,
+    JoinTestPolicy, KeptSource, MultiplicityView, ProbePatch, RowBehavior, Worked,
 };
 use instrumentation::Off;
-use ryo_operators::{OperatorCall, OperatorCatalogService, SourceOrdinal, StepNumber};
-use ryo_relations::CatalogService;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::steps::types::SourceOrdinal;
+use ryo_operators::steps::types::StepNumber;
 
 #[test]
 fn kept_source_and_multiplicity_view_identify_semijoin_candidates() {
+    let log = TestEventLog::default();
+    check(
+        &super::factory::new(log.clone(), plan_expressions::factory::new(log.clone())),
+        &log,
+    );
+}
+
+fn check(owner: &impl ReachabilityServicePort, log: &TestEventLog) {
     let query = "let a = select id, file, span from \"syntax-tree\";\n\
                  let b = select id from \"syntax-tree\";\n\
                  let j = select a.id as id, a.file as file, a.span as span from a as a join b as b on a.id = b.id;\n\
                  let p = project(from=j, columns=[\"id\", \"file\", \"span\"]);\n\
                  emit p subject \"file\" key(\"span\");";
-    let pack = single_pack("r0", query);
-    let ops = OperatorCatalogService::new(Off);
-    let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
+    let pack = lower_fixture::single_pack("r0", query);
+    let ops = setup::operators(Off);
+    let expanded = setup::expansion(setup::relations(Off), ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],
         bound_observations: &[],
     });
-    let all = calls(&expanded.steps);
+    let all = &expanded.steps[..];
     let (join_idx, select) = all
         .iter()
         .enumerate()
@@ -42,13 +51,30 @@ fn kept_source_and_multiplicity_view_identify_semijoin_candidates() {
             }
         })
         .expect("two-source select");
-    let kept = kept_source(select, JoinTestPolicy::Required).expect("kept source");
-    assert_eq!(kept, KeptSource::First);
-    assert_eq!(probed_source(kept), SourceOrdinal::from(1_usize));
+
+    let point = "ryo_plan::passes::concepts::reachability::service::find_probes";
+    assert_eq!(count_enters(&log.events(), point), 0);
+    assert_eq!(
+        owner.find_probes(&expanded.steps),
+        [ProbePatch {
+            step: StepNumber::from(join_idx),
+            probed: SourceOrdinal::from(1_usize)
+        }]
+    );
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
+    assert_eq!(
+        Option::<KeptSource>::from(owner.kept_source(select, JoinTestPolicy::Required)),
+        Some(KeptSource::First)
+    );
+    assert_eq!(
+        owner.probed_source(KeptSource::First),
+        SourceOrdinal::from(1_usize)
+    );
     let mut memo = vec![Worked::Open; all.len()];
     assert_eq!(
-        multiplicity_view(&expanded.steps, &mut memo, StepNumber::from(join_idx)),
+        owner.multiplicity_view(&expanded.steps, &mut memo, StepNumber::from(join_idx)),
         MultiplicityView::Blind
     );
-    assert_eq!(row_behavior(&all[join_idx]), RowBehavior::Other);
+    assert_eq!(owner.row_behavior(&all[join_idx]), RowBehavior::Other);
 }

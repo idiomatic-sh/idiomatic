@@ -1,13 +1,29 @@
 //! The historical file-three fixture using the worker's physical native table reader.
-use crate::{
-    NativeExtent, NodeTable, OperatorCall, OperatorFault, PlanInput, Resources as _, TextCarriage,
-    TreeForm, TreeInput, test_worker,
-};
+use super::super::interface::OperatorsItem as _;
+use crate::cases::Recipe;
+use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
+use crate::operator_catalog::concepts::output_binding::interface_test as outputs;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::OperatorName;
+use crate::prepare::types::PlanInput;
+use crate::prepare::types::TreeForm;
+use crate::prepare::types::TreeInput;
+use crate::run::types::NativeExtent;
+use crate::run::types::TextCarriage;
+use crate::run::types::{FileBuffers, NodeTable, Publication, TableHandle};
+use crate::test_tables::{Store, TestTable};
+use crate::test_worker;
 use instrumentation::Off;
-use ryo_relations::{Catalog as _, CatalogService, FactForm, Relation};
-use ryo_symbols::Intern as _;
-use ryo_table::{CellKind, CellWord, ColumnNumber, Shape, ShapeColumn};
-use ryo_tree::TreeWrite as _;
+use instrumentation::recording::Recorder;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::catalog::types::{FactForm, Relation};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use std::cell::OnceCell;
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/tree_cells/service_test.rs";
 
@@ -57,6 +73,8 @@ fn read_ab(form: TreeForm, projection: &[ColumnNumber]) -> Result<Vec<Vec<u64>>,
         columns: projection,
     });
     let mut work = test_worker::restore_graph(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
         &[(&OperatorCall::Base(0.into()), &[source])],
         &[shape],
         vec![],
@@ -65,31 +83,27 @@ fn read_ab(form: TreeForm, projection: &[ColumnNumber]) -> Result<Vec<Vec<u64>>,
     work.context.bytes = b"ab".to_vec();
     work.input.file = 3.into();
     work.input.extent = NativeExtent::Own;
-    let mut atom = |bytes: &[u8]| {
-        CellWord::from(u64::from(u32::from(
-            work.context.symbols().intern(bytes.into()),
-        )))
-    };
+    let mut atom =
+        |bytes: &[u8]| CellWord::from(u64::from(u32::from(work.context.intern_word(bytes.into()))));
     let _a = atom(b"a");
     let _b = atom(b"b");
     let file = atom(b"file");
     let token_kind = atom(b"word");
     let other = atom(b"other");
     let empty = atom(b"");
-    work.input.grammar_kinds =
-        crate::test_tables::TestTable::vocabulary([empty, file, token_kind, other]);
+    work.input.grammar_kinds = TestTable::vocabulary([empty, file, token_kind, other]);
     work.input.text_policy = vec![
         TextCarriage::Omitted,
         TextCarriage::Omitted,
         TextCarriage::Carries,
         TextCarriage::Carries,
     ];
-    let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 2.into());
+    let writer = work.input.tree.writer(2.into());
     writer.enter_node(1.into(), 0.into(), 0.into());
     writer.token(2.into(), 0.into(), 0.into(), 1.into());
     writer.token(3.into(), 0.into(), 1.into(), 2.into());
     writer.leave_node(2.into());
-    let _root = ryo_tree::tree_write::service::finished(&mut writer);
+    let _root = writer.finished();
     let NodeTable::Materialized(result) = test_worker::execute(&mut work)? else {
         return Err(OperatorFault::NotRun);
     };
@@ -120,16 +134,91 @@ fn domain_tree_cells_service_test_succeeds() {
         &Err(OperatorFault::ShapeMismatch),
         &read_ab(TreeForm::Elements, &[5.into()]),
     );
+    let catalog_reader = crate::run_factory::relation_catalog(Off);
     let node_tables = [
         Relation::SyntaxTree,
         Relation::SyntaxChild,
         Relation::Function,
     ]
-    .map(|relation| matches!(CatalogService.fact_form(relation), FactForm::NodeTable(_)));
+    .map(|relation| matches!(catalog_reader.fact_form(relation), FactForm::NodeTable(_)));
     crate::cases::check(
         SOURCE,
         "only_the_tree_relations_have_a_form",
         &[true, true, false],
         &node_tables,
+    );
+}
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &crate::cases::operator_calls(),
+        operator_sample!(Base, super::factory::new),
+        OperatorName::Base,
+        &[],
+        crate::test_operations::schema(),
+        Recipe::Read,
+    );
+}
+
+#[test]
+fn base_binding_rejects_multiple_relation_schemas() {
+    let relation = 0.into();
+    let item = super::factory::new(&relation);
+    let input = crate::test_operations::schema();
+    assert_eq!(
+        item.prepare(&[&input, &input]).unwrap_err(),
+        OperatorFault::ShapeMismatch
+    );
+}
+
+#[test]
+fn base_ownership_depends_on_temporary_growth_before_row_count() {
+    let kit = Recorder::default();
+    let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), kit.clone());
+    let mut buffers = FileBuffers::from(Store::<false>::default());
+    let shape = crate::test_operations::schema();
+    let empty = TestTable::from_rows(&shape, &[]);
+    let rows = TestTable::from_rows(&shape, &[&[7; 10]]);
+    buffers.scratch.temporaries.push(empty.clone());
+    let mark = 1_usize.into();
+    assert!(matches!(
+        outputs::base(&worker, &mut buffers).finish_base(OnceCell::new(), 1_usize.into(), mark),
+        Err(OperatorFault::NotRun)
+    ));
+    assert_eq!(buffers.scratch.temporaries.len(), 1);
+    buffers.scratch.temporaries.push(empty.clone());
+    assert!(matches!(
+        outputs::base(&worker, &mut buffers).finish_base(
+            OnceCell::from(empty.clone()),
+            0_usize.into(),
+            mark
+        ),
+        Ok(Publication(NodeTable::Empty))
+    ));
+    assert_eq!(buffers.scratch.temporaries.len(), 1);
+    assert!(matches!(
+        outputs::base(&worker, &mut buffers).finish_base(
+            OnceCell::from(empty),
+            0_usize.into(),
+            mark
+        ),
+        Ok(Publication(NodeTable::Empty))
+    ));
+    assert!(matches!(
+        outputs::base(&worker, &mut buffers).finish_base(OnceCell::from(rows.clone()), 1_usize.into(), mark),
+        Ok(Publication(NodeTable::Materialized(TableHandle::Lent(table)))) if table.rows_as_words() == [[7; 10]]
+    ));
+    buffers.scratch.temporaries.push(rows.clone());
+    assert!(matches!(
+        outputs::base(&worker, &mut buffers).finish_base(OnceCell::from(rows), 1_usize.into(), mark),
+        Ok(Publication(NodeTable::Materialized(TableHandle::Owned(table)))) if table.rows_as_words() == [[7; 10]]
+    ));
+    assert_eq!(buffers.scratch.temporaries.len(), 1);
+    let snapshot = kit.snapshot().expect("all publication spans closed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_operators::operator_catalog::collections::operators::base::item::run"].calls,
+        5
     );
 }

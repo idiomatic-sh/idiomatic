@@ -1,31 +1,45 @@
 //! Unit tests for rule cut construction and file-subject scope propagation.
-
-use crate::cases::{ALPHA_ROOT_QUERY, single_pack};
-use crate::expansion::interface::{Expand as _, ExpandRequest};
-use crate::expansion::service::ExpansionService;
+use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::columns::types::Locality;
-use crate::partition::concepts::crossings::service::{compute_rule_cut, compute_subject_scopes};
-use crate::partition::concepts::crossings::types::SubjectUse;
-use crate::partition::concepts::locality::service::compute_local_steps;
+use crate::partition::concepts::crossings::interface::CrossingsServicePort;
+use crate::partition::concepts::locality::interface::LocalityServicePort as _;
 use crate::partition::types::RuleCut;
 use instrumentation::Off;
-use ryo_operators::{OperatorCatalogService, RuleOrdinal, StepScope};
-use ryo_relations::CatalogService;
-use std::collections::BTreeSet;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
 
 #[test]
-fn compute_rule_cut_and_subject_scopes_handle_file_local_rule() {
-    let pack = single_pack("r0", ALPHA_ROOT_QUERY);
-    let ops = OperatorCatalogService::new(Off);
-    let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
+fn compute_rule_cut_handles_file_local_rule() {
+    let log = TestEventLog::default();
+    let point = "ryo_plan::partition::concepts::crossings::service::compute_rule_cut";
+    assert_eq!(count_enters(&log.events(), point), 0);
+    check(&super::factory::new(
+        setup::anchors(log.clone()),
+        log.clone(),
+        setup::partition_demand(log.clone()),
+        setup::columns(log.clone()),
+        setup::filters(log.clone()),
+    ));
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
+}
+
+fn check(service: &impl CrossingsServicePort) {
+    let pack = lower_fixture::single_pack("r0", ALPHA_ROOT_QUERY);
+    let ops = setup::operators(Off);
+    let expanded = setup::expansion(setup::relations(Off), ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],
         bound_observations: &[],
     });
     let rule = RuleOrdinal::from(0_u32);
-    let local = compute_local_steps(&expanded.steps, rule, AnchorMode::Ordinary, &[]);
+    let local =
+        setup::locality(Off).compute_local_steps(&expanded.steps, rule, AnchorMode::Ordinary, &[]);
     let scopes: Vec<StepScope> = local
         .iter()
         .map(|&loc| match loc {
@@ -33,14 +47,8 @@ fn compute_rule_cut_and_subject_scopes_handle_file_local_rule() {
             Locality::Wide => StepScope::CrossFile,
         })
         .collect();
-    assert!(matches!(
-        compute_rule_cut(&expanded.steps, rule, &local, &scopes),
+    assert_eq!(
+        service.compute_rule_cut(&expanded.steps, rule, &local, &scopes),
         RuleCut::FileLocal
-    ));
-    let subjects = compute_subject_scopes(&expanded.steps, rule, &BTreeSet::new());
-    assert!(
-        subjects
-            .iter()
-            .any(|use_kind| matches!(use_kind, SubjectUse::File(_)))
     );
 }

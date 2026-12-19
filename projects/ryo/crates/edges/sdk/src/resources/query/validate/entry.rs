@@ -1,48 +1,40 @@
-//! Public [`Validator`] entry methods and `query::operator_word` lookup.
+//! Dispatch requests through the workflow held by the SDK validator.
 
-use super::composition::{build_operator_word, build_silent_validator, build_validator};
-use super::schemas::read as read_validate_request;
-use super::types::Validator;
-use crate::domain::language::types::LanguageRegistrations;
-// ignore: idiomatic.arch/no-concrete-collaborator-in-core - public SDK edge API names default uninstrumented type parameter
-use instrumentation::{Instruments, Off as InstrumentsOff};
-use ryo_operators::operator_catalog::types::{OperatorName, OperatorWord};
-use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
-use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, ValidateRequest};
+use super::errors::ValidateError;
+use super::interface::ValidateEntryServicePort;
+use super::schemas;
+use super::types::{ValidateReport, ValidateRequest, ValidationPoint};
+use instrumentation::Instruments;
+use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
+use ryo_validate::inbound::use_cases::validate::types::ValidateRequest as CoreValidateRequest;
 
-impl Validator {
-    /// Builds and wires a validator once over `languages` with silent instrumentation.
-    #[must_use = "invoke validate() on the constructed Validator"]
-    pub fn new(languages: LanguageRegistrations<InstrumentsOff>) -> Self {
-        build_silent_validator(languages)
-    }
+/// Bind one workflow to the SDK recorder for every dispatch.
+pub(super) struct ValidateEntryService<V, I> {
+    /// Composed validator selected by the caller.
+    workflow: V,
+    /// Measurement kit supplied at construction.
+    instruments: I,
+}
 
-    /// Builds and wires a validator once over `languages` while recording instrumentation points
-    /// on `kit`.
-    #[must_use = "invoke validate() on the constructed Validator"]
-    pub fn instrumented<K, I>(languages: LanguageRegistrations<K>, kit: I) -> Self
-    where
-        K: Instruments,
-        I: Instruments,
-    {
-        build_validator(languages, kit)
-    }
-
-    /// Validates a RyoQL query against the registered languages without running it over a
-    /// repository.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ValidateError`] when syntax, typing, lowering, or kind checking refuses the
-    /// query.
-    pub fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError> {
-        let checked = read_validate_request(request)?;
-        self.inner.validate(checked)
+impl<V: ValidateUseCase, I: Instruments> ValidateEntryService<V, I> {
+    /// Keep both collaborators for the lifetime of this entry.
+    pub(super) const fn new(workflow: V, instruments: I) -> Self {
+        Self {
+            workflow,
+            instruments,
+        }
     }
 }
 
-/// Returns the canonical RyoQL catalog spelling for `name`.
-#[must_use = "inspect or display the returned operator spelling"]
-pub fn operator_word(name: OperatorName) -> OperatorWord<'static> {
-    build_operator_word(name)
+impl<V: ValidateUseCase, I: Instruments> ValidateEntryServicePort for ValidateEntryService<V, I> {
+    fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError> {
+        let checked = schemas::read(request)?;
+        self.instruments
+            .measure(ValidationPoint::Dispatch.into(), || {
+                self.workflow
+                    .validate(CoreValidateRequest::from(checked))
+                    .map(ValidateReport::from)
+                    .map_err(ValidateError::from)
+            })
+    }
 }

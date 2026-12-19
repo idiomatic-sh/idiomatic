@@ -1,10 +1,14 @@
-//! Implementation of `Labels`: grammar categories and kind-determined field roles.
-
-use super::interface::Labels;
+//! Implementation of `LabelsServicePort`: grammar categories and kind-determined field roles.
+use super::interface::LabelsServicePort;
 use super::types::{Category, Field};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use strum::IntoEnumIterator as _;
 
 /// Table mapping syntax node kinds with fixed field roles to their `Field`.
 const KIND_ROLES: &[(Node, Field)] = &[
@@ -166,11 +170,27 @@ const fn as_item(node: Node) -> Option<Category> {
     }
 }
 
-/// Stateless service implementing `Labels`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LabelsService;
+/// Classify grammar roles and publish their spellings in field-code order.
+#[derive(Clone)]
+pub(super) struct LabelsService<I> {
+    /// Recorder chosen by the provider.
+    instruments: I,
+}
 
-impl Labels for LabelsService {
+impl<I: Instruments> LabelsService<I> {
+    /// Bind the vocabulary to the worker.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> LabelsServicePort for LabelsService<I> {
+    type Instruments = I;
+
+    fn field_name(&self, field: Field) -> NameText<'static> {
+        NameText::from(<&'static str>::from(field))
+    }
+
     fn category(&self, element: Kind) -> Category {
         let Kind::Node(node) = element else {
             return Category::Other;
@@ -248,5 +268,16 @@ impl Labels for LabelsService {
             .iter()
             .find_map(|(kind, field)| (*kind == node).then_some(*field))
             .unwrap_or(Field::None)
+    }
+
+    fn names(&self) -> FieldNames {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(OrderedLabels.names)
+        )));
+        let names = FieldNames(Field::iter().map(|field| self.field_name(field)).collect());
+        self.instruments.leave(mark, &[]);
+        names
     }
 }

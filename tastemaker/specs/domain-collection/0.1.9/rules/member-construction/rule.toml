@@ -1,0 +1,82 @@
+description = "Each executable item has its own factory and private implementation module."
+why = "A collection operation or a written item function needs construction. A member supplying only associated data needs no runtime object. Macro calls count as executable because their expansion is unavailable."
+query = '''
+let syntax = select id, file, kind, span from "syntax-tree" where text = "";
+let nodes = replace(from=syntax, text="file", pattern="^", replacement="", output="path");
+let roots = select id, file, path, span from nodes where kind = "source-file";
+let members = select file, span from roots where ends_with(file, "/item.rs");
+let entries = replace(from=members, text="file", pattern="/item[.]rs$", replacement=".rs", output="shell");
+let items = replace(from=entries, text="file", pattern="/item[.]rs$", replacement="/factory.rs", output="constructor");
+let directories = replace(from=items, text="file", pattern="[^/]+/item[.]rs$", replacement="interface.rs", output="contract");
+let behavior = select path, file from nodes where kind = "fn" or kind = "macro-call";
+let methods = select l.file as file from directories as l join behavior as r on l.contract = r.path;
+let written = select l.file as file from items as l join behavior as r on l.file = r.file;
+let executable = union(left=methods, right=written);
+let required = select l.file as file, l.span as span, l.shell as shell, l.constructor as constructor from items as l join executable as r on l.file = r.file;
+let absent = antijoin(left=required, right=roots, left-on=["constructor"], right-on=["path"]);
+let children = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let direct = select l.path as file, r.id as id from roots as l join children as r on l.id = r.parent where r.kind = "module";
+let bodies = select parent as id from children where kind = "item-list";
+let external = antijoin(left=direct, right=bodies, left-on=["id"], right-on=["id"]);
+let gates = select declaration as id from "decorates" where glob_any(target, "{cfg,cfg_attr,path}");
+let production = antijoin(left=external, right=gates, left-on=["id"], right-on=["id"]);
+let modules = select l.file as file, l.id as id, r.name as name from production as l join "defines" as r on l.id = r.id;
+let factory-modules = select l.file as file from modules as l join "visibility" as r on l.id = r.declaration where l.name = "factory" and r.text = "pub";
+let fn-items = select l.path as file, r.id as id from roots as l join children as r on l.id = r.parent where r.kind = "fn";
+let live-fns = antijoin(left=fn-items, right=gates, left-on=["id"], right-on=["id"]);
+let named = select l.file as file, l.id as id from live-fns as l join "function" as r on l.id = r.id where r.name = "new";
+let public-fns = select l.file as file from named as l join "visibility" as r on l.id = r.declaration where r.text = "pub";
+let paired = select l.shell as shell from required as l join public-fns as r on l.constructor = r.file;
+let factories = select l.file as file from factory-modules as l join paired as r on l.file = r.shell;
+let implementations = select file, id from modules where name = "item";
+let visible = select parent as id from children where kind = "visibility";
+let private = antijoin(left=implementations, right=visible, left-on=["id"], right-on=["id"]);
+let unfactored = antijoin(left=required, right=factories, left-on=["shell"], right-on=["file"]);
+let exposed = antijoin(left=items, right=private, left-on=["shell"], right-on=["file"]);
+let invalid = union(left=absent, right=unfactored);
+let failures = union(left=invalid, right=exposed);
+emit failures subject file key(file, span);
+'''
+[diagnostic]
+primary = "span"
+message = "Keep item.rs private and expose a local factory for each executable member."
+help = "Declare mod item and pub mod factory beside the member directory. Put the constructor in that directory’s factory.rs."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "members"
+scenario = "A factory belongs to exactly one member. A default operation still requires construction."
+given.files.'fees/interface.rs' = 'pub trait FeesItem { fn amount(&self) -> Amount; }'
+given.files.'fees/flat.rs' = 'mod item; pub mod factory;'
+given.files.'fees/flat/item.rs' = 'struct FlatItem;'
+given.files.'fees/flat/factory.rs' = 'pub fn new(d: D) -> impl FeesItem { FlatItem::new(d) }'
+given.files.'fees/tiered.rs' = 'mod item; pub mod factory;'
+given.files.'fees/tiered/item.rs' = 'struct TieredItem;'
+given.files.'labels/red.rs' = 'mod item;'
+given.files.'labels/red/item.rs' = 'impl LabelsItem for RedItem { const VALUE: Label = RED; }'
+then.findings = [{ path = "fees/tiered/item.rs", line = 1 }]
+
+[[scenarios]]
+id = "implementation"
+scenario = "A macro, a test-only factory and an implementation leak each leave a member unprotected."
+given.files.'fees/flat.rs' = 'mod item;'
+given.files.'fees/flat/item.rs' = 'make_item!(FlatItem);'
+given.files.'fees/other.rs' = 'mod item; #[cfg(test)] pub mod factory;'
+given.files.'fees/other/item.rs' = 'impl OtherItem { fn run(&self) {} }'
+given.files.'fees/other/factory.rs' = 'pub fn new(d: D) -> impl FeesItem { OtherItem::new(d) }'
+given.files.'fees/visible.rs' = 'pub(crate) mod item; pub mod factory;'
+given.files.'fees/visible/item.rs' = 'impl VisibleItem { fn run(&self) {} }'
+given.files.'fees/visible/factory.rs' = 'pub fn new(d: D) -> impl FeesItem { VisibleItem::new(d) }'
+then.findings = [
+  { path = "fees/flat/item.rs", line = 1 },
+  { path = "fees/other/item.rs", line = 1 },
+  { path = "fees/visible/item.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "associated-data"
+scenario = "An associated constant alone requires no runtime constructor."
+given.files.'labels/red.rs' = 'mod item;'
+given.files.'labels/red/item.rs' = 'impl LabelsItem for RedItem { const VALUE: Label = RED; }'

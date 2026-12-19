@@ -1,0 +1,2 @@
+let hits = select d.id, d.file, d.span from "syntax-tree" as d where d.kind = "identifier-token";
+emit hits subject file key(span);

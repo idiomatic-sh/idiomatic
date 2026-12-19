@@ -1,17 +1,19 @@
 //! Unit tests for `packed_words` compact encodings, payload byte widths, and zero-copy transfer.
-
-use super::service::{append, at, pack_owned, pack_slice, payload_bytes};
+use super::interface::PackedWordsServicePort;
 use super::types::Words;
-use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::packed_table::types::PackedTable;
-use crate::tables::concepts::stores::types::Stores;
+use crate::tables::concepts::packed_words::types::{PackedCell, PackedPrefix};
 use crate::tables::constants::NULL_WORD;
-use crate::tables::types_test::test_shape;
+use crate::tables::types_test;
 use instrumentation::Off;
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, Count, PackTables as _, PackedColumn, RowCount, RowNumber,
-    StoreFactory as _, StoredRead as _, TableWrite as _, Tables as _, WorkerShare,
-};
+use ryo_table::pack_tables::interface::PackTablesServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, CellWord, Count, PackedColumn, RowCount, RowNumber};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::sync::Arc;
 
 /// Returns the raw payload pointer for identity checks on retained allocations.
@@ -28,20 +30,20 @@ fn full_ptr(words: &Words) -> Option<*const CellWord> {
 
 /// Checks the 6 discriminated `Words` variants and their retained payload byte widths.
 fn assert_packed_variants(packed: &PackedTable, full_origin_ptr: *const CellWord) {
-    let cols = packed.columns();
+    let cols = &packed.columns;
     assert_eq!(cols.len(), 6);
     assert!(matches!(cols[0].words, Words::Constant(_)));
-    assert_eq!(payload_bytes(&cols[0].words), Count::from(0));
+    assert_eq!(cols[0].words.payload_bytes(), Count::from(0));
     assert!(matches!(cols[1].words, Words::Sequence(_)));
-    assert_eq!(payload_bytes(&cols[1].words), Count::from(0));
+    assert_eq!(cols[1].words.payload_bytes(), Count::from(0));
     assert!(matches!(cols[2].words, Words::Byte(_, _)));
-    assert_eq!(payload_bytes(&cols[2].words), Count::from(4));
+    assert_eq!(cols[2].words.payload_bytes(), Count::from(4));
     assert!(matches!(cols[3].words, Words::Short(_, _)));
-    assert_eq!(payload_bytes(&cols[3].words), Count::from(8));
+    assert_eq!(cols[3].words.payload_bytes(), Count::from(8));
     assert!(matches!(cols[4].words, Words::Int(_, _)));
-    assert_eq!(payload_bytes(&cols[4].words), Count::from(16));
+    assert_eq!(cols[4].words.payload_bytes(), Count::from(16));
     assert!(matches!(cols[5].words, Words::Full(_)));
-    assert_eq!(payload_bytes(&cols[5].words), Count::from(32));
+    assert_eq!(cols[5].words.payload_bytes(), Count::from(32));
     assert_eq!(full_ptr(&cols[5].words), Some(full_origin_ptr));
 }
 
@@ -87,9 +89,9 @@ fn discriminating_columns() -> [Vec<CellWord>; 6] {
 
 #[test]
 fn every_packed_form_reads_back_the_word_written() {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = types_test::stores(types_test::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = test_shape(&[
+    let shape = types_test::test_shape(&[
         ("c_const", CellKind::Number),
         ("c_seq", CellKind::Number),
         ("c_byte", CellKind::Number),
@@ -137,11 +139,16 @@ fn every_packed_form_reads_back_the_word_written() {
         let col_num = ColumnNumber::from(u32::try_from(col_idx).expect("col fits u32"));
         for row in 0_u32..4 {
             let idx = usize::try_from(row).expect("row fits usize");
-            assert_eq!(packed.cell(RowNumber::from(row), col_num), expected[idx]);
+            assert_eq!(
+                crate::tables::concepts::packed_reader::factory::new(&packed, &Off)
+                    .cell(RowNumber::from(row), col_num),
+                expected[idx]
+            );
         }
     }
     assert_eq!(
-        packed.cell(RowNumber::from(1), ColumnNumber::from(5)),
+        crate::tables::concepts::packed_reader::factory::new(&packed, &Off)
+            .cell(RowNumber::from(1), ColumnNumber::from(5)),
         NULL_WORD
     );
 
@@ -150,7 +157,7 @@ fn every_packed_form_reads_back_the_word_written() {
         Ok(assembled) => assembled,
         Err(error) => panic!("population failed: {error:?}"),
     };
-    let original_arc = Arc::clone(&packed.columns()[5]);
+    let original_arc = Arc::clone(&packed.columns[5]);
     let repacked = match store.pack(
         &pop,
         CellWord::from(1_u64),
@@ -160,36 +167,78 @@ fn every_packed_form_reads_back_the_word_written() {
         Err(error) => panic!("repack failed: {error:?}"),
     };
     store.release(pop);
-    assert!(Arc::ptr_eq(&repacked.columns()[5], &original_arc));
+    assert!(Arc::ptr_eq(&repacked.columns[5], &original_arc));
 
-    let slice_packed = pack_slice(&byte_col);
-    let owned_packed = pack_owned(byte_col);
+    let slice_packed = Words::from(byte_col.as_slice());
+    let owned_packed = Words::from(byte_col);
     assert_eq!(
-        at(&slice_packed, RowNumber::from(3)),
-        at(&owned_packed, RowNumber::from(3))
+        CellWord::from(PackedCell(&slice_packed, RowNumber::from(3))),
+        CellWord::from(PackedCell(&owned_packed, RowNumber::from(3)))
     );
 
+    assert_eq!(
+        crate::tables::concepts::packed_reader::factory::new(&packed, &Off)
+            .cell(RowNumber::from(10), ColumnNumber::from(0)),
+        NULL_WORD
+    );
+    assert_eq!(
+        crate::tables::concepts::packed_reader::factory::new(&packed, &Off)
+            .cell(RowNumber::from(10), ColumnNumber::from(1)),
+        NULL_WORD
+    );
+}
+
+#[test]
+fn deltas_at_and_above_each_width_retain_exact_high_words() {
+    for (span, bytes) in [
+        (255_u64, 1_usize),
+        (256, 2),
+        (65535, 2),
+        (65536, 4),
+        (u64::from(u32::MAX), 4),
+        (1_u64 << 32_u32, 8),
+    ] {
+        let input = [
+            NULL_WORD,
+            CellWord::from(u64::MAX - span),
+            CellWord::from(u64::MAX - 1),
+        ];
+        for packed in [Words::from(input.as_slice()), Words::from(input.to_vec())] {
+            assert_eq!(usize::from(packed.payload_bytes()), bytes * input.len());
+            let mut decoded: Vec<CellWord> = Vec::new();
+            decoded.extend([PackedPrefix(&packed, RowCount::from(input.len()))]);
+            assert_eq!(decoded, input);
+        }
+    }
+}
+
+#[test]
+fn out_of_range_reads_agree_with_null_padding() {
     // Out-of-range `at` and `append` agree across Byte, Short, Int, and Full encodings.
     let [_, _, b_col, s_col, i_col, f_col] = discriminating_columns();
     for encoded in [
-        pack_owned(b_col),
-        pack_owned(s_col),
-        pack_owned(i_col),
-        pack_owned(f_col),
+        Words::from(b_col),
+        Words::from(s_col),
+        Words::from(i_col),
+        Words::from(f_col),
     ] {
-        assert_eq!(at(&encoded, RowNumber::from(10)), NULL_WORD);
-        let mut buf = Vec::new();
-        append(&encoded, RowCount::from(6), &mut buf);
+        assert_eq!(
+            CellWord::from(PackedCell(&encoded, RowNumber::from(10))),
+            NULL_WORD
+        );
+        let mut buf: Vec<CellWord> = Vec::new();
+        buf.extend([PackedPrefix(&encoded, RowCount::from(6))]);
         assert_eq!(buf.len(), 6);
         assert_eq!(buf[4], NULL_WORD);
         assert_eq!(buf[5], NULL_WORD);
     }
-    assert_eq!(
-        packed.cell(RowNumber::from(10), ColumnNumber::from(0)),
-        NULL_WORD
-    );
-    assert_eq!(
-        packed.cell(RowNumber::from(10), ColumnNumber::from(1)),
-        NULL_WORD
-    );
+}
+
+#[test]
+fn compact_encoding_preserves_equal_cells() {
+    check(&super::factory::new(Off));
+}
+fn check(service: &impl PackedWordsServicePort) {
+    let key = CellWord::from(19_u64);
+    assert_eq!(service.encode(&[key, key]), Words::Constant(key));
 }

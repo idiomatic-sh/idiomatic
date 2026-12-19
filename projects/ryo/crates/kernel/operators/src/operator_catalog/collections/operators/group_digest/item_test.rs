@@ -1,10 +1,21 @@
 //! Read complete digest/count rows in encounter order through a hosted source.
+use crate::cases::Recipe;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
+use crate::run::concepts::row_groups::schema::AggregateCount;
+use crate::test_tables::{TestTable, TestWriter};
 use crate::{
-    GroupDigestArguments, NodeTable, OperatorCall, OperatorFault, PlanInput,
-    test_tables::TestTable, test_worker,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::GroupDigestArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    prepare::types::PlanInput, run::types::NodeTable, test_dispatch, test_worker,
 };
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+
 const EXEC: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/digest/test.rs";
 const REDUCTION: &str = "crates/ryo/crates/operators/src/domain/reduction/service_test.rs";
@@ -27,6 +38,8 @@ fn digest(input: &[&[u64]], column: &str, provide: bool) -> Result<Vec<Vec<u64>>
         count: "count".to_owned().into(),
     });
     let mut work = test_worker::restore(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
         &call,
         [if provide {
             PlanInput::Hosted(0.into())
@@ -102,9 +115,10 @@ fn refuses() {
         &OperatorFault::NotRun,
         &digest(&[&[1, 10], &[1, 20], &[2, 30]], "value", false).unwrap_err(),
     );
-    let Err(OperatorFault::NoColumnNamed { name, .. }) = digest(&[&[1, 10]], "9", true) else {
+    let Err(OperatorFault::NoColumnNamed(detail)) = digest(&[&[1, 10]], "9", true) else {
         panic!("expected missing digest column")
     };
+    let name = detail.name;
     crate::cases::check(
         EXEC,
         "a_column_the_input_lacks_is_refused",
@@ -173,12 +187,15 @@ fn historical_group_digest() {
 }
 #[test]
 fn repeated_number_or_spelling_keeps_one_digest() -> Result<(), OperatorFault> {
-    use ryo_symbols::Intern as _;
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let numeric = digest(&[&[0, 7], &[1, 7]], "value", true)?;
-    let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
-    let first_id = u64::from(u32::from(dictionary.intern(b"a".as_slice().into())));
-    let second_id = u64::from(u32::from(dictionary.intern(b"b".as_slice().into())));
+    let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
+    let first_id = u64::from(u32::from(
+        fixture_words.intern(&mut dictionary, b"a".as_slice().into()),
+    ));
+    let second_id = u64::from(u32::from(
+        fixture_words.intern(&mut dictionary, b"b".as_slice().into()),
+    ));
     let shape = Shape::from(vec![
         ShapeColumn {
             name: "key".to_owned().into(),
@@ -198,6 +215,8 @@ fn repeated_number_or_spelling_keeps_one_digest() -> Result<(), OperatorFault> {
         count: "count".to_owned().into(),
     });
     let mut worker = test_worker::using_dictionary(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
         &[(&call, &[PlanInput::Supplied(0.into())])],
         &[shape],
         vec![table],
@@ -217,4 +236,42 @@ fn repeated_number_or_spelling_keeps_one_digest() -> Result<(), OperatorFault> {
         ),
     );
     Ok(())
+}
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &crate::cases::operator_calls(),
+        operator_sample!(GroupDigest, super::factory::new),
+        OperatorName::GroupDigest,
+        &[0],
+        crate::cases::projected(&[
+            ("key", CellKind::Number),
+            ("digest", CellKind::Number),
+            ("count", CellKind::Number),
+        ]),
+        Recipe::Read,
+    );
+}
+
+/// Exercise the digest writer for the historical aggregate field-order contract.
+pub(crate) fn check_digest_order(source_path: &str) {
+    let mut writer = TestWriter::new(&test_dispatch::numeric_shape(2));
+    RowWriteServicePort::project_row(
+        &mut writer,
+        ProjectedRow {
+            kinds: [CellKind::Number, CellKind::Number].into_iter(),
+            values: [
+                CellWord::from((-5_i64).cast_unsigned()),
+                CellWord::from(AggregateCount(3_usize.into())),
+            ]
+            .into_iter(),
+        },
+    );
+    crate::cases::check(
+        source_path,
+        "digest_precedes_count",
+        &vec![vec![(-5_i64).cast_unsigned(), 3]],
+        &writer.finish().rows_as_words(),
+    );
 }

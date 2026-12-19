@@ -1,68 +1,59 @@
 //! Test support owned by this provider, shared cleanly across integration test binaries.
+use self::tables_fake as reading;
+use contract::{FixtureLanguage, QuietKit};
 
 pub(crate) mod allocation;
 pub(crate) mod conformance;
 pub(crate) mod contract;
+
+// The unit and integration modules share the same typed row definitions.
+
 pub(crate) mod numbered;
 pub(crate) mod points;
 pub(crate) mod relations;
+pub(crate) mod replay;
 pub(crate) mod routes;
-pub(crate) mod table_fill;
+pub(crate) mod tables_fake;
 
-/// Silent `Instruments` kit shared by integration test binaries.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct QuietKit;
+/// Root of this provider's captured fixtures.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ManifestDir(pub(crate) &'static str);
 
-impl ryo_language::Instruments for QuietKit {
-    type Start = ();
-
-    fn enter(&self, _point: ryo_language::PointName) -> Self::Start {}
-
-    fn leave(&self, _start: Self::Start, _counts: &[ryo_language::MeasurementCount]) {}
-
-    fn outcome(&self, _point: ryo_language::PointName, _outcome: ryo_language::OutcomeName) {}
-}
-
-/// Runs the named integration suite against `language` (when provided) and `manifest_dir`.
-pub(crate) fn run(
-    suite: &str,
-    language: Option<&ryo_language::LanguageConnection>,
-    manifest_dir: &str,
-) {
-    match suite {
-        "conformance" => {
-            if let Some(linked) = language {
-                conformance::conformance(linked, manifest_dir);
+/// Dispatch a provider check, returning the selected replay verdict unchanged.
+///
+/// # Errors
+///
+/// Returns a provider setup failure, a failed replay or an unknown check.
+pub(crate) fn run(check: &str, root: ManifestDir) -> Result<(), String> {
+    match check {
+        "allocation" | "conformance" => {
+            let language = FixtureLanguage::linked(QuietKit)
+                .map_err(|error| format!("could not link the Python provider: {error:?}"))?;
+            if check == "allocation" {
+                allocation::allocations_of_linked(&language, root.0);
             } else {
-                let linked = ryo_python::linked(QuietKit);
-                assert!(
-                    linked.is_ok(),
-                    "python language should link cleanly: {:?}",
-                    linked.err()
-                );
-                if let Ok(linked) = linked {
-                    conformance::conformance(&linked, manifest_dir);
-                }
+                conformance::conformance(&language, root.0);
             }
+            Ok(())
         }
-        "allocation" => {
-            if let Some(linked) = language {
-                allocation::allocations_of_linked(linked, manifest_dir);
-            } else {
-                let linked = ryo_python::linked(QuietKit);
-                assert!(
-                    linked.is_ok(),
-                    "python language should link cleanly: {:?}",
-                    linked.err()
-                );
-                if let Ok(linked) = linked {
-                    allocation::allocations_of_linked(&linked, manifest_dir);
-                }
-            }
+        "replay" => replay::run(root.0).map_err(|error| error.to_string()),
+        "routes" => {
+            routes::run();
+            Ok(())
         }
-        "routes" => routes::run(),
-        "numbered" => numbered::run(),
-        "points" => points::run(),
-        other => assert!(other.is_empty(), "unknown integration test suite `{other}`"),
+        "numbered" => {
+            numbered::run();
+            Ok(())
+        }
+        "points" => {
+            points::run();
+            Ok(())
+        }
+        _ => Err(format!("unknown provider check {check}")),
     }
 }
+#[path = "support/provider/factory.rs"]
+mod wiring;
+
+#[path = "support/provider/fixtures.rs"]
+pub(crate) mod observe;

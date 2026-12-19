@@ -1,15 +1,17 @@
 //! What the parser gives, which the adapter does not control, and its conversion into the language's kinds: the one declaration of
 //! how each of the library's events, strings and scalars is a kind of the language's trees.
-
 use super::types::{ParseReport, Piece, ReportMessage, TomlText};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::Count;
+use ryo_language::Offset;
+use toml::Table;
 use toml::de::DeTable;
-use toml_parser::ParseError;
 use toml_parser::decoder::{Encoding, ScalarKind};
-use toml_parser::parser::EventKind;
+use toml_parser::lexer::{Token as Lexeme, TokenKind};
+use toml_parser::parser::{Event, EventKind};
+use toml_parser::{ParseError, Span};
 
 /// How the library names a part of a file, as the language's kind of the same meaning. A key or a value is the kind of its encoding
 /// or its class, and a comma the array's or the inline table's by the construct it is in, which only the reader of the events
@@ -81,36 +83,79 @@ pub(super) fn scalar_kind(kind: ScalarKind) -> Kind {
 pub(super) fn reports(text: TomlText<'_>, refusals: &[ParseError]) -> Vec<ParseReport> {
     let (_, mut errors) = DeTable::parse_recoverable(text.0);
     if errors.is_empty()
-        && let Err(error) = toml::from_str::<toml::Table>(text.0)
+        && let Err(error) = toml::from_str::<Table>(text.0)
     {
         errors.push(error);
     }
-    let parsed = errors.iter().map(|error| {
-        let span = error.span().unwrap_or_default();
-        ParseReport {
-            message: ReportMessage(error.message().to_owned()),
-            start: Count::from(span.start),
-            end: Count::from(span.end),
-        }
-    });
+    let parsed = errors
+        .iter()
+        .map(|error| (ReportMessage(error.message().to_owned()), error.span()));
     let decoded = refusals.iter().map(|error| {
-        let span = error
+        let location = error
             .unexpected()
             .or_else(|| error.context())
-            .unwrap_or_default();
-        ParseReport {
-            message: ReportMessage(error.description().to_owned()),
-            start: Count::from(span.start()),
-            end: Count::from(span.end()),
-        }
+            .map(|span| span.start()..span.end());
+        (ReportMessage(error.description().to_owned()), location)
     });
     let mut said: Vec<ParseReport> = Vec::new();
-    for each in parsed.chain(decoded) {
+    for (message, location) in parsed.chain(decoded) {
+        // A document-wide diagnostic points to byte zero and highlights no text.
+        let span = location.unwrap_or(0..0);
+        let each = ParseReport {
+            message,
+            start: Count::from(span.start),
+            end: Count::from(span.end),
+        };
         if !said.contains(&each) {
             said.push(each);
         }
     }
     said
+}
+
+/// The offset of a byte index of the text.
+pub(super) fn offset(index: Count) -> Offset {
+    Offset::from(u32::try_from(usize::from(index)).unwrap_or(u32::MAX))
+}
+
+/// Where a span of the parser starts.
+pub(super) fn start_of(span: Span) -> Offset {
+    offset(Count::from(span.start()))
+}
+
+/// Where a span of the parser ends.
+pub(super) fn end_of(span: Span) -> Offset {
+    offset(Count::from(span.end()))
+}
+
+/// The parser guard limits dotted key parts as well as recursive values. Keys are
+/// flat in the syntax tree. Recover just their dots and spelling from the lexer
+/// when the guard reports the rest of a long key as errors.
+pub(super) fn key_event(tokens: &[Lexeme], previous: EventKind, event: Event) -> Event {
+    let span = event.span();
+    let Ok(index) = tokens.binary_search_by_key(&span.start(), |token| token.span().start()) else {
+        return event;
+    };
+    let Some(token) = tokens.get(index).filter(|token| token.span() == span) else {
+        return event;
+    };
+    let kind = if previous == EventKind::SimpleKey && token.kind() == TokenKind::Dot {
+        EventKind::KeySep
+    } else if matches!(
+        previous,
+        EventKind::KeySep
+            | EventKind::Newline
+            | EventKind::StdTableOpen
+            | EventKind::ArrayTableOpen
+            | EventKind::InlineTableOpen
+            | EventKind::ValueSep
+    ) && (token.kind() == TokenKind::Atom || token.kind().encoding().is_some())
+    {
+        EventKind::SimpleKey
+    } else {
+        return event;
+    };
+    Event::new_unchecked(kind, token.kind().encoding(), span)
 }
 
 #[cfg(test)]

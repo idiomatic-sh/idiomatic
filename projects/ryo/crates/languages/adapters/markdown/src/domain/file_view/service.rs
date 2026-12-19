@@ -1,58 +1,106 @@
 //! The `file_view` service: operations over a walked Markdown file's syntax tree, decoded token
 //! store, link target resolution, and per-file dictionary interning.
-
 use super::constants::{CURRENT_SEGMENT, EMPTY_DIRECTORY, PARENT_SEGMENT};
-use super::interface::FileView;
-use super::types::{Decodings, JoinedTarget, MarkdownSyntax, RowText, TextSlice, TokenSpan};
+use super::interface::{FileViewReadServicePort, FileViewServicePort};
+use super::types::{
+    Decodings, JoinedTarget, MarkdownFile, MarkdownScratch, MarkdownSyntax, Modelled, RowText,
+    TextSlice, TokenSpan, ViewPorts,
+};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_of;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, Level};
-use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Count, Dictionary, Intern as _, NameText, NodeId, Offset,
-    Position, SourcePath, Symbol, TargetReach, Targets as _, TargetsService, TextBytes,
-    TreeRead as _, WrittenTarget,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::TextBytes;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::author::concepts::targets::interface::TargetsServicePort as Targets;
+use ryo_language::author::concepts::targets::types::TargetReach;
+use ryo_language::author::concepts::targets::types::WrittenTarget;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::WalkRequest;
 
-/// Stateless service implementing `FileView`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FileViewService;
+/// File view operations for the current worker.
+#[derive(Clone, Debug)]
+pub(super) struct FileViewService<I, State> {
+    /// Worker instrumentation.
+    instruments: I,
+    /// The worker owns its ports. A file reader borrows only that file's buffers.
+    state: State,
+}
 
-impl FileView for FileViewService {
+impl<
+    D: Dictionaries<Instruments = I>,
+    I: Instruments,
+    C: Fn(FileId, Position) -> NodeId + Clone + Send + Sync + 'static,
+    T: Targets + Clone + Send + Sync + 'static,
+> FileViewService<I, ViewPorts<C, T, D>>
+{
+    /// Retain the selected inputs across files.
+    pub(super) const fn new(instruments: I, dictionaries: D, node_id: C, targets: T) -> Self {
+        Self {
+            instruments,
+            state: ViewPorts {
+                dictionaries,
+                node_id,
+                targets,
+            },
+        }
+    }
+}
+
+impl<
+    D: Dictionaries<Instruments = I>,
+    I: Instruments,
+    C: Fn(FileId, Position) -> NodeId + Clone + Send + Sync + 'static,
+    T: Targets + Clone + Send + Sync + 'static,
+> FileViewServicePort for FileViewService<I, ViewPorts<C, T, D>>
+{
+    type Instruments = I;
+    type Reader<'worker, 'f>
+        = FileViewService<&'worker I, &'f mut MarkdownScratch>
+    where
+        Self: 'worker;
+
     fn kind(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Kind {
-        kind_of(syntax.table.kind_of(at))
+        syntax_types::kind_of(Element::from((syntax.table, at)).kind)
     }
 
     fn children<'f>(
         &self,
         syntax: &MarkdownSyntax<'f>,
         at: Position,
-    ) -> std::iter::Copied<std::slice::Iter<'f, Position>> {
-        syntax.table.children_of(at).iter().copied()
+    ) -> impl Iterator<Item = Position> + use<'f, I, C, T, D> {
+        Element::from((syntax.table, at)).children.iter().copied()
     }
 
     fn parent(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Position {
-        syntax.table.parent_of(at)
+        Element::from((syntax.table, at)).parent
     }
 
     fn between<'f>(&self, syntax: &MarkdownSyntax<'f>, start: Offset, end: Offset) -> NameText<'f> {
-        let from = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
-        let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
-        let bytes: &'f [u8] = syntax.text.into();
-        let slice = bytes
-            .get(from..to)
-            .map(|slice| std::str::from_utf8(slice).unwrap_or_default())
-            .unwrap_or_default();
-        NameText::from(slice)
+        NameText::from(SymbolText::from((syntax.text, start, end)))
     }
 
     fn written<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> NameText<'f> {
-        let span = syntax.table.span_of(at);
+        let span = Element::from((syntax.table, at)).span;
         self.between(syntax, span.start, span.end)
     }
 
     fn decoded<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> Option<NameText<'f>> {
-        let span = syntax.table.span_of(at);
+        let span = Element::from((syntax.table, at)).span;
         let slice = *syntax.decodings.places.get(&TokenSpan {
             start: span.start,
             end: span.end,
@@ -84,15 +132,18 @@ impl FileView for FileViewService {
     }
 
     fn span_at(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> ByteSpan {
-        syntax.table.span_of(at)
+        Element::from((syntax.table, at)).span
     }
 
     fn node_cell(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> NodeId {
-        CellsService.node_id(syntax.file, at)
+        (self.state.node_id)(syntax.file, at)
     }
 
     fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
-        let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
+        let id = self
+            .state
+            .dictionaries
+            .intern(words, TextBytes::from(<&str>::from(text).as_bytes()));
         Symbol::from(u32::from(id))
     }
 
@@ -119,7 +170,7 @@ impl FileView for FileViewService {
         let written_str = <&str>::from(written);
         out.0.clear();
         if written_str.is_empty()
-            || TargetsService.reach_of(WrittenTarget(written)) == TargetReach::Outside
+            || self.state.targets.reach_of(WrittenTarget(written)) == TargetReach::Outside
         {
             out.0.push_str(written_str);
             return;
@@ -182,6 +233,52 @@ impl FileView for FileViewService {
     }
 }
 
-#[cfg(test)]
-#[path = "service_test.rs"]
-mod tests;
+impl<'worker, 'f, I, D, C, T>
+    From<(
+        &'worker FileViewService<I, ViewPorts<C, T, D>>,
+        &'f mut MarkdownScratch,
+    )> for FileViewService<&'worker I, &'f mut MarkdownScratch>
+{
+    fn from(
+        (worker, scratch): (
+            &'worker FileViewService<I, ViewPorts<C, T, D>>,
+            &'f mut MarkdownScratch,
+        ),
+    ) -> Self {
+        Self {
+            instruments: &worker.instruments,
+            state: scratch,
+        }
+    }
+}
+
+impl<'f, I: Instruments> FileViewReadServicePort<'f, I>
+    for FileViewService<&I, &'f mut MarkdownScratch>
+{
+    fn open(self, table: &'f FileColumns, request: &WalkRequest<'f>) -> MarkdownFile<'f> {
+        let Self {
+            instruments,
+            state: scratch,
+        } = self;
+        let _open = instruments.span(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FileViewService.open)
+        )));
+        MarkdownFile {
+            syntax: MarkdownSyntax {
+                table,
+                text: request.source,
+                file: request.file,
+                path: request.path,
+                decodings: &scratch.parser.decodings,
+            },
+            sections: &mut scratch.sections,
+            text: &mut scratch.text,
+            target_joined: &mut scratch.target_joined,
+            target_parts: &mut scratch.target_parts,
+            line_starts: &mut scratch.line_starts,
+            modelled: Modelled::Waiting,
+        }
+    }
+}

@@ -1,0 +1,94 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "e5af857c52310bab1f8ac9f28f1db59dc65519ecb64445f7dfa7f2fb7f7e8c85"
+
+[[files]]
+path = "key.id.txt"
+roles = ["input"]
+sha256 = "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
+
+[components]
+"rows.expression_type" = "src/domain/expression_types/service.rs"
+"analysis.expression_type" = "src/domain/type_facts/service.rs"
+"fill.expression_type.key" = "src/domain/relations/collections/relations/expression_type/item.rs"
+"fill.expression_type" = "src/domain/relations/collections/relations/expression_type/item.rs"
+
+[operations]
+"rows.expression_type" = 1
+"analysis.expression_type" = 1
+"fill.expression_type.key" = 1
+"fill.expression_type" = 1
+
+[[points]]
+operation = "fill.expression_type"
+point = "ryo_python::domain::relations::collections::relations::expression_type::item::ExpressionTypeItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.expression_type.key"
+point = "ryo_python::domain::relations::collections::relations::expression_type::item::ExpressionTypeItem.fill_key"
+calls = 1
+counts = { key_count = 1, key_ordinal = 1 }
+
+[expected_outputs]
+"rows.expression_type" = ["decoded-rows"]
+"analysis.expression_type" = ["decoded-rows"]
+"fill.expression_type.key" = ["decoded-rows"]
+"fill.expression_type" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.expression_type" = "ryo_python::domain::expression_types::service::ExpressionTypeWriter.expression_type_rows"
+"analysis.expression_type" = "ryo_python::domain::type_facts::service::TypeFactsService.resolutions"
+
+[[points]]
+operation = "analysis.expression_type"
+point = "ryo_python::domain::type_facts::service::TypeFactsService.resolutions"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.expression_type.key"
+point = "ryo_python::domain::type_facts::service::TypeFactsService.resolutions"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.expression_type"
+point = "ryo_python::domain::type_facts::service::TypeFactsService.resolutions"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "rows.expression_type"
+point = "ryo_python::domain::expression_types::service::ExpressionTypeWriter.expression_type_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.expression_type"
+point = "ryo_python::domain::expression_types::service::ExpressionTypeWriter.expression_type_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.expression_type"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.expression_type.key"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

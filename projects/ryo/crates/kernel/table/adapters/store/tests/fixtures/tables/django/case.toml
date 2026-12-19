@@ -8,7 +8,7 @@ workload = "Django Ruff gate, 413 selected rules, listed-disk, python-target=3.1
 source = "django/db/models/query.py"
 source_sha256 = "3a3a1b115c2ce3d5f9d0dd3fc9fe8c5d08ca68d061c9c7eefa6fee74b4120b0c"
 workers = 1
-selection = "Replay real build-139 worker table keys, schemas and keyed probes through ColumnPoolService and Store (prepare, write, pack, population, rows_of, distinct, each_key)."
+selection = "Replay real build-139 worker table keys, schemas and keyed probes through injected pool and table services (prepare, write, pack, population, rows_of, distinct, each_key)."
 point = "store.tables.population"
 rows = 1043
 lookups = 7
@@ -21,37 +21,54 @@ path = "capture.bin"
 roles = ["input", "expected"]
 sha256 = "100f5384bbb8149ed27939e8ce8e23b1866792d8cd341d3bc11a3e55809a204f"
 
+# Expected ordinary batch widths, from the original capture's column kind vectors.
+[[files]]
+path = "pool-expected-widths.txt"
+roles = ["expected"]
+sha256 = "d3a51b37b7187a141b5203ef68d0529b892f0342d1704cde6fb066008fbdcef8"
+
+[components]
+"store.packed.open" = "src/tables/concepts/packed_reader/service.rs"
+"store.kept_indexes.build" = "src/tables/concepts/kept_indexes/service.rs"
+"store.tables.pack" = "src/tables/concepts/store/service.rs"
+"store.tables.pack_short" = "src/tables/concepts/store/service.rs"
+"store.factory.worker" = "src/tables/service.rs"
+"store.writer.finish" = "src/tables/concepts/worker_writer/service.rs"
+"store.tables.population" = "src/tables/concepts/store/service.rs"
+"store.population.full" = "src/tables/concepts/packed_population/service.rs"
+"store.population.postings" = "src/tables/concepts/worker_room/service.rs"
+"store.tables.distinct" = "src/tables/concepts/distinct/service.rs"
+"store.reader.translate" = "src/tables/concepts/worker_column/service.rs"
+"store.tables.prepare" = "src/tables/concepts/prepared_shape/service.rs"
+"store.tables.answers" = "src/tables/concepts/answer_rows/service.rs"
+"store.answer_writer.open" = "src/tables/concepts/answer_writer/service.rs"
+"store.answer_reader.open" = "src/tables/concepts/answer_reader/service.rs"
+"store.tables.renumber" = "src/tables/concepts/packed_table/service.rs"
+"store.table.owned" = "src/tables/concepts/worker_table/service.rs"
+"store.pack.slice" = "src/tables/concepts/packed_words/service.rs"
+"store.reader.matching" = "src/tables/concepts/worker_reader/service.rs"
+
 [operations]
-"store.column_pool.round" = 32
+"store.packed.open" = 1
+"store.kept_indexes.build" = 7
 "store.tables.pack_and_probe" = 7
-
-[[points]]
-operation = "store.column_pool.round"
-point = "store.pool.share"
-calls = 1
-rows_in = 1
-rows_out = 4194304
-
-[[points]]
-operation = "store.column_pool.round"
-point = "store.pool.list"
-calls = 32
-rows_in = 92
-rows_out = 213
-
-[[points]]
-operation = "store.column_pool.round"
-point = "store.pool.take"
-calls = 32
-rows_in = 33376
-rows_out = 92
-
-[[points]]
-operation = "store.column_pool.round"
-point = "store.pool.give"
-calls = 32
-rows_in = 92
-rows_out = 95956
+"store.tables.pack" = 1
+"store.tables.pack_short" = 1
+"store.factory.worker" = 1
+"store.writer.finish" = 1
+"store.tables.population" = 1
+"store.population.full" = 1
+"store.population.postings" = 1
+"store.tables.distinct" = 1
+"store.reader.translate" = 1
+"store.tables.prepare" = 1
+"store.tables.answers" = 1
+"store.answer_writer.open" = 1
+"store.answer_reader.open" = 1
+"store.tables.renumber" = 1
+"store.table.owned" = 1
+"store.pack.slice" = 1
+"store.reader.matching" = 1
 
 [[points]]
 operation = "store.tables.pack_and_probe"
@@ -150,3 +167,180 @@ point = "table.row_lookup.build"
 calls = 1
 rows_in = 1043
 rows_out = 1043
+
+# The retained policy must perform one share and one list/take/give round per captured schema.
+# Its cell charge is independently derived from the captured row count and column widths.
+[[points]]
+operation = "store.kept_indexes.build"
+point = "store.reader.index"
+calls = 1
+rows_in = 1043
+rows_out = 1043
+
+[[points]]
+operation = "store.kept_indexes.build"
+point = "table.row_lookup.build"
+calls = 1
+rows_in = 1043
+rows_out = 1043
+
+[[points]]
+operation = "store.tables.pack"
+point = "store.tables.pack"
+calls = 1
+rows_in = 1043
+rows_out = 1043
+outcomes = { ok = 1 }
+
+[[points]]
+operation = "store.tables.pack_short"
+point = "store.tables.pack"
+calls = 1
+rows_in = 1043
+rows_out = 0
+outcomes = { refused = 1 }
+
+[[points]]
+operation = "store.factory.worker"
+point = "store.factory.worker"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "store.writer.finish"
+point = "store.writer.finish"
+calls = 1
+rows_in = 1043
+rows_out = 1043
+
+[[points]]
+operation = "store.tables.population"
+point = "store.tables.population"
+calls = 1
+rows_in = 1043
+rows_out = 1043
+outcomes = { ok = 1 }
+
+[[points]]
+operation = "store.population.full"
+point = "store.population.full"
+calls = 1
+rows_in = 1043
+rows_out = 1043
+
+[[points]]
+operation = "store.population.postings"
+point = "store.population.postings"
+calls = 1
+rows_in = 1043
+rows_out = 1043
+
+[[points]]
+operation = "store.tables.distinct"
+point = "store.tables.distinct"
+calls = 1
+rows_in = 1043
+rows_out = 6
+
+[[points]]
+operation = "store.reader.translate"
+point = "store.reader.translate"
+calls = 1
+rows_in = 1043
+rows_out = 1043
+
+[[points]]
+operation = "store.tables.prepare"
+point = "store.tables.prepare"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "store.tables.answers"
+point = "store.tables.answers"
+calls = 1
+rows_in = 1043
+rows_out = 1043
+
+[[points]]
+operation = "store.tables.renumber"
+point = "store.tables.renumber"
+calls = 1
+rows_in = 1043
+rows_out = 1043
+
+[[points]]
+operation = "store.tables.pack_and_probe"
+point = "store.table.owned"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "store.tables.pack_and_probe"
+point = "store.pack.slice"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "store.table.owned"
+point = "store.table.owned"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "store.pack.slice"
+point = "store.pack.slice"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "store.tables.pack_and_probe"
+point = "store.reader.matching"
+calls = 7
+counts = { rows_out = 764 }
+
+[[points]]
+operation = "store.reader.matching"
+point = "store.reader.matching"
+calls = 1
+counts = { rows_out = 44 }
+
+[[points]]
+operation = "store.packed.open"
+point = "store.packed.open"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "store.answer_reader.open"
+point = "store.answer_reader.open"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "store.answer_writer.open"
+point = "store.answer_writer.open"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"store.packed.open" = ["file-key-shape", "ordered-file-keys"]
+"store.kept_indexes.build" = ["recorded-postings"]
+"store.tables.pack_and_probe" = ["row-count", "distinct-keys", "probe-postings"]
+"store.tables.pack" = ["file-key-shape", "ordered-file-keys"]
+"store.tables.pack_short" = ["descriptor-width-refusal"]
+"store.factory.worker" = ["file-key-shape", "ordered-file-keys"]
+"store.writer.finish" = ["file-key-shape", "ordered-file-keys"]
+"store.tables.population" = ["file-key-shape", "ordered-file-keys", "ordered-postings"]
+"store.population.full" = ["file-key-shape", "ordered-file-keys", "ordered-postings"]
+"store.population.postings" = ["file-key-shape", "ordered-file-keys", "ordered-postings"]
+"store.tables.distinct" = ["file-key-shape", "ordered-file-keys"]
+"store.reader.translate" = ["initial-ordinals", "cached-ordinals"]
+"store.tables.prepare" = ["file-key-shape", "ordered-file-keys"]
+"store.tables.answers" = ["answer-shape", "located-rows"]
+"store.answer_writer.open" = ["answer-shape", "located-rows"]
+"store.answer_reader.open" = ["answer-shape", "located-rows"]
+"store.tables.renumber" = ["file-key-shape", "ordered-file-keys", "remapped-home"]
+"store.table.owned" = ["file-key-shape", "ordered-file-keys"]
+"store.pack.slice" = ["file-key-shape", "ordered-file-keys"]
+"store.reader.matching" = ["matched-row-ordinals"]

@@ -1,0 +1,100 @@
+description = "Prove substitution through build."
+why = "Check the observable result after changing a supplied dependency."
+content = '''
+//! Prove substitution through build.
+{% if scaffold | default(false) %}
+compile_error!("TM: import Case, CaseName, Expect, Word and run for the case table");
+
+use super::interface::{Output, Outcome, Settings, {{ part | pascal }}Arguments, {{ part | pascal }}CommandServicePort};
+
+struct Fixture<W> {
+    operation: W,
+    settings: Settings,
+    output: Output,
+    arguments: {{ part | pascal }}Arguments,
+}
+
+type Input = Fixture<compile_error!("TM: supply a replaceable {{ part | pascal }}UseCase")>;
+type Value = Outcome;
+type Failure = std::convert::Infallible;
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("uses the supplied workflow"),
+        word: Word::Succeeds,
+        input: compile_error!("TM: provide a baseline workflow and request"),
+        expect: Expect::Value(compile_error!("TM: specify the exact baseline answer")),
+    },
+    Case {
+        name: CaseName("replacing the workflow changes the answer"),
+        word: Word::Succeeds,
+        input: compile_error!("TM: replace only the workflow and repeat the same request"),
+        expect: Expect::Value(compile_error!("TM: specify the different answer from the replacement")),
+    },
+];
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    let command = super::composition::build(input.operation, input.settings, input.output);
+    Ok(command.run(input.arguments))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+{% else %}
+use crate::cases::{Case, Word, run};
+type Input = ();
+type Value = ();
+type Failure = ();
+const CASES: &[Case<Input, Value, Failure>] = &[BASELINE, REPLACEMENT];
+fn subject(input: Input) -> Result<Value, Failure> {}
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+{% endif %}
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource name." }
+part = { type = "identifier", from = "directory-name", description = "The command name." }
+
+[given]
+file = 'src/ledger/post/composition_test.rs'
+params = { resource = 'ledger', part = 'post' }
+
+[[scenarios]]
+id = 'filled-composition-test'
+scenario = 'A command provides the required declarations.'
+given.files.'src/ledger/post/composition_test.rs' = '''
+use crate::cases::{Case, CaseName, Expect, Word, run};
+type Input = PostCaseInput;
+type Value = PostReport;
+type Failure = PostError;
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { name: CaseName("baseline"), word: Word::Succeeds, input: baseline, expect: Expect::Value(ORIGINAL) },
+    Case { name: CaseName("replacement"), word: Word::Succeeds, input: replacement, expect: Expect::Value(CHANGED) },
+];
+fn subject(input: Input) -> Result<Value, Failure> { super::composition::build(input.operation, input.settings, input.output).run(input.arguments) }
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+
+[[scenarios]]
+id = 'missing-composition-test-shape'
+scenario = 'The cases table is required.'
+given.files.'src/ledger/post/composition_test.rs' = '''
+use crate::cases::{Case, CaseName, Expect, Word, run};
+type Input = PostCaseInput;
+type Value = PostReport;
+type Failure = PostError;
+fn subject(input: Input) -> Result<Value, Failure> { super::composition::build(input.operation, input.settings, input.output).run(input.arguments) }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [
+  { rule = 'composition-test#template', path = 'src/ledger/post/composition_test.rs' },
+]

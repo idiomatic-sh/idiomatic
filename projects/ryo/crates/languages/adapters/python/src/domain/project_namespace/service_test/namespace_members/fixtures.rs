@@ -1,11 +1,19 @@
 //! The support of the group's tests.
-
-use super::super::super::interface::ProjectNamespace as _;
-use super::super::super::service::ProjectNamespaceService;
+use super::super::super::interface::{
+    NamespaceQueriesServicePort as _, ProjectNamespaceServicePort,
+};
 use crate::domain::project_namespace::types::{
     EntryKind, EntryPresence, EntryShape, ImportedRoot, MembershipState,
 };
-use ryo_language::{FileId, FilePath};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::FileId;
+use ryo_language::author::types::FilePath;
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+
+fn namespace() -> impl ProjectNamespaceServicePort {
+    crate::domain::project_namespace::factory::new(QuietKit)
+}
 
 /// Adapt an observation written over booleans (is it a file, does it exist) to the typed callback.
 pub(super) fn typed(
@@ -38,7 +46,7 @@ pub(super) fn imported_root_membership_requires_complete_scope_or_positive_obser
     let mut checks: Vec<String> = Vec::new();
     let imported = [root(0, "pkg"), root(1, "pkg")];
     let undeclared =
-        ProjectNamespaceService.memberships(None, &imported, Vec::new(), typed(|_, _| None));
+        bound(&namespace(), typed(|_, _| None)).memberships(None, &imported, Vec::new());
     checks.push(format!(
         "{:?}",
         undeclared
@@ -48,24 +56,22 @@ pub(super) fn imported_root_membership_requires_complete_scope_or_positive_obser
             .collect::<Vec<_>>()
     ));
     let declared_empty =
-        ProjectNamespaceService.memberships(Some(&[]), &imported, Vec::new(), typed(|_, _| None));
+        bound(&namespace(), typed(|_, _| None)).memberships(Some(&[]), &imported, Vec::new());
     checks.push(format!("{:?}", declared_empty.rows[0].state));
     let search = [path("src"), path("vendor")];
-    let partly = ProjectNamespaceService.memberships(
-        Some(&search),
-        &imported,
-        Vec::new(),
+    let partly = bound(
+        &namespace(),
         typed(|candidate, _| (AsRef::<str>::as_ref(candidate) == "src/pkg.py").then_some(false)),
-    );
+    )
+    .memberships(Some(&search), &imported, Vec::new());
     checks.push(format!("{:?}", partly.rows[0].state));
-    let present = ProjectNamespaceService.memberships(
-        Some(&search),
-        &imported,
-        Vec::new(),
+    let present = bound(
+        &namespace(),
         typed(|candidate, file| {
             (AsRef::<str>::as_ref(candidate) == "src/pkg.py" && file).then_some(true)
         }),
-    );
+    )
+    .memberships(Some(&search), &imported, Vec::new());
     checks.push(format!(
         "{:?}",
         present.rows.iter().map(|row| row.state).collect::<Vec<_>>()
@@ -79,18 +85,16 @@ pub(super) fn namespace_directory_and_missing_child_have_distinct_memberships() 
     let search = [path("src")];
     checks.push(format!(
         "{:?}",
-        ProjectNamespaceService
-            .candidates(Some(&search), &imported, |_| None)
+        bound(&namespace(), |_: &FilePath, _| None)
+            .candidates(Some(&search), &imported)
             .len()
     ));
-    let rows = ProjectNamespaceService
-        .memberships(
-            Some(&search),
-            &imported,
-            Vec::new(),
-            typed(|candidate, file| Some(AsRef::<str>::as_ref(candidate) == "src/pkg" && !file)),
-        )
-        .rows;
+    let rows = bound(
+        &namespace(),
+        typed(|candidate, file| Some(AsRef::<str>::as_ref(candidate) == "src/pkg" && !file)),
+    )
+    .memberships(Some(&search), &imported, Vec::new())
+    .rows;
     checks.push(format!(
         "{:?}",
         rows.iter()
@@ -111,7 +115,7 @@ pub(super) fn namespace_root_stays_present_while_dotted_children_are_observed_se
     let mut checks: Vec<String> = Vec::new();
     let imported = [dotted(0, "acme.storage"), dotted(0, "acme.billing")];
     let search = [path("src")];
-    let planned = ProjectNamespaceService.candidates(Some(&search), &imported, |_| None);
+    let planned = bound(&namespace(), |_: &FilePath, _| None).candidates(Some(&search), &imported);
     checks.push(format!("{}", planned.contains(&path("src/acme/storage"))));
     checks.push(format!(
         "{}",
@@ -124,8 +128,8 @@ pub(super) fn namespace_root_stays_present_while_dotted_children_are_observed_se
             _ => false,
         })
     };
-    let rows = ProjectNamespaceService
-        .memberships(Some(&search), &imported, Vec::new(), typed(observed))
+    let rows = bound(&namespace(), typed(observed))
+        .memberships(Some(&search), &imported, Vec::new())
         .rows;
     let kind = |path: &str| {
         rows.iter()
@@ -141,10 +145,8 @@ pub(super) fn namespace_root_stays_present_while_dotted_children_are_observed_se
             .find(|row| row.path.as_ref() == "acme")
             .map(|row| row.state)
     ));
-    let incomplete = ProjectNamespaceService.memberships(
-        Some(&search),
-        &imported,
-        Vec::new(),
+    let incomplete = bound(
+        &namespace(),
         typed(|candidate, file| {
             if AsRef::<str>::as_ref(candidate) == "src/acme/storage" && !file {
                 None
@@ -152,7 +154,8 @@ pub(super) fn namespace_root_stays_present_while_dotted_children_are_observed_se
                 observed(candidate, file)
             }
         }),
-    );
+    )
+    .memberships(Some(&search), &imported, Vec::new());
     checks.push(format!(
         "{:?}",
         incomplete
@@ -174,8 +177,8 @@ pub(super) fn module_file_and_directory_collision_preserves_both_observed_prefix
         ("src/acme/unknown", false) => None,
         _ => Some(false),
     };
-    let rows = ProjectNamespaceService
-        .memberships(Some(&search), &imported, Vec::new(), typed(observe))
+    let rows = bound(&namespace(), typed(observe))
+        .memberships(Some(&search), &imported, Vec::new())
         .rows;
     let kind = |path: &str| {
         rows.iter()
@@ -207,24 +210,22 @@ pub(super) fn dotted_child_add_delete_type_change_and_partial_observation_change
     let imported = [dotted(0, "acme.billing")];
     let search = [path("src")];
     let state = |child_directory: Option<bool>, initializer: Option<bool>| {
-        ProjectNamespaceService
-            .memberships(
-                Some(&search),
-                &imported,
-                Vec::new(),
-                typed(
-                    |candidate, file| match (AsRef::<str>::as_ref(candidate), file) {
-                        ("src/acme", false) => Some(true),
-                        ("src/acme/billing", false) => child_directory,
-                        ("src/acme/billing/__init__.py", true) => initializer,
-                        _ => Some(false),
-                    },
-                ),
-            )
-            .rows
-            .into_iter()
-            .find(|row| row.path.as_ref() == "acme.billing")
-            .map(|row| row.kind)
+        bound(
+            &namespace(),
+            typed(
+                |candidate, file| match (AsRef::<str>::as_ref(candidate), file) {
+                    ("src/acme", false) => Some(true),
+                    ("src/acme/billing", false) => child_directory,
+                    ("src/acme/billing/__init__.py", true) => initializer,
+                    _ => Some(false),
+                },
+            ),
+        )
+        .memberships(Some(&search), &imported, Vec::new())
+        .rows
+        .into_iter()
+        .find(|row| row.path.as_ref() == "acme.billing")
+        .map(|row| row.kind)
     };
     checks.push(format!("{:?}", state(Some(false), Some(false))));
     checks.push(format!("{:?}", state(Some(true), Some(true))));
@@ -244,8 +245,8 @@ pub(super) fn observed_package_in_another_declared_root_remains_a_real_project_e
         _ => Some(false),
     };
     for roots in [[path("a"), path("b")], [path("b"), path("a")]] {
-        let rows = ProjectNamespaceService
-            .memberships(Some(&roots), &imported, Vec::new(), typed(observe))
+        let rows = bound(&namespace(), typed(observe))
+            .memberships(Some(&roots), &imported, Vec::new())
             .rows;
         checks.push(format!(
             "{:?}",
@@ -261,14 +262,12 @@ pub(super) fn missing_or_conflicting_entry_cannot_prove_absence() -> String {
     let mut checks: Vec<String> = Vec::new();
     let imported = [root(0, "local")];
     let search = [path("")];
-    let rows = ProjectNamespaceService
-        .memberships(
-            Some(&search),
-            &imported,
-            Vec::new(),
-            typed(|candidate, _| (AsRef::<str>::as_ref(candidate) != "local.py").then_some(false)),
-        )
-        .rows;
+    let rows = bound(
+        &namespace(),
+        typed(|candidate, _| (AsRef::<str>::as_ref(candidate) != "local.py").then_some(false)),
+    )
+    .memberships(Some(&search), &imported, Vec::new())
+    .rows;
     checks.push(format!("{:?}", rows[0].state));
     checks.join("|")
 }
@@ -278,24 +277,22 @@ pub(super) fn positive_entries_keep_uncertainty_from_an_unobserved_search_root()
     let imported = [root(0, "acme")];
     let search = [path("src"), path("lib")];
     for (module, _expected) in [(false, EntryKind::Namespace), (true, EntryKind::Module)] {
-        let rows = ProjectNamespaceService
-            .memberships(
-                Some(&search),
-                &imported,
-                Vec::new(),
-                typed(|candidate, file| {
-                    if AsRef::<str>::as_ref(candidate).starts_with("lib/") {
-                        None
-                    } else {
-                        Some(match AsRef::<str>::as_ref(candidate) {
-                            "src/acme.py" => module && file,
-                            "src/acme" => !module && !file,
-                            _ => false,
-                        })
-                    }
-                }),
-            )
-            .rows;
+        let rows = bound(
+            &namespace(),
+            typed(|candidate, file| {
+                if AsRef::<str>::as_ref(candidate).starts_with("lib/") {
+                    None
+                } else {
+                    Some(match AsRef::<str>::as_ref(candidate) {
+                        "src/acme.py" => module && file,
+                        "src/acme" => !module && !file,
+                        _ => false,
+                    })
+                }
+            }),
+        )
+        .memberships(Some(&search), &imported, Vec::new())
+        .rows;
         checks.push(format!(
             "{:?}",
             rows.iter()
@@ -315,8 +312,6 @@ pub(super) fn positive_entries_keep_uncertainty_from_an_unobserved_search_root()
 /// REQ-LANGUAGES-8: child probes below an `Absent` parent directory are skipped per root, while
 /// child probes below an `Unknown` parent directory still execute all 5 probes.
 pub(super) fn absent_parent_skips_child_probes() -> String {
-    use std::cell::RefCell;
-
     let search = [
         FilePath::from("root_absent".to_owned()),
         FilePath::from("root_unknown".to_owned()),
@@ -327,24 +322,20 @@ pub(super) fn absent_parent_skips_child_probes() -> String {
         path: "pkg.sub".into(),
     }];
     let probed: RefCell<Vec<String>> = RefCell::new(Vec::new());
-    let result = ProjectNamespaceService.memberships(
-        Some(&search),
-        &roots,
-        Vec::new(),
-        |candidate, shape| {
-            let path = candidate.as_ref().to_owned();
-            probed.borrow_mut().push(path.clone());
-            match (path.as_str(), shape) {
-                ("root_absent/pkg", EntryShape::Directory) => Some(EntryPresence::Absent),
-                (candidate_path, _) if candidate_path.starts_with("root_absent/") => {
-                    Some(EntryPresence::Absent)
-                }
-                ("root_unknown/pkg", EntryShape::Directory) => None,
-                (candidate_path, _) if candidate_path.starts_with("root_unknown/") => None,
-                _ => Some(EntryPresence::Absent),
+    let result = bound(&namespace(), |candidate: &FilePath, shape: EntryShape| {
+        let path = candidate.as_ref().to_owned();
+        probed.borrow_mut().push(path.clone());
+        match (path.as_str(), shape) {
+            ("root_absent/pkg", EntryShape::Directory) => Some(EntryPresence::Absent),
+            (candidate_path, _) if candidate_path.starts_with("root_absent/") => {
+                Some(EntryPresence::Absent)
             }
-        },
-    );
+            ("root_unknown/pkg", EntryShape::Directory) => None,
+            (candidate_path, _) if candidate_path.starts_with("root_unknown/") => None,
+            _ => Some(EntryPresence::Absent),
+        }
+    })
+    .memberships(Some(&search), &roots, Vec::new());
     let calls = probed.into_inner();
     let absent_child_probes = calls
         .iter()
@@ -371,8 +362,6 @@ pub(super) fn absent_parent_skips_child_probes() -> String {
 /// REQ-LANGUAGES-8: `Absent` in root A plus `Present` in root B resolves to `Present` and skips
 /// child probes only under root A; skip-on and skip-off produce identical membership rows.
 pub(super) fn absent_in_one_root_preserves_present_in_another_root() -> String {
-    use std::cell::RefCell;
-
     let search = [
         FilePath::from("root_absent".to_owned()),
         FilePath::from("root_present".to_owned()),
@@ -383,24 +372,18 @@ pub(super) fn absent_in_one_root_preserves_present_in_another_root() -> String {
         path: "pkg.sub".into(),
     }];
     let probed: RefCell<Vec<String>> = RefCell::new(Vec::new());
-    let result =
-        ProjectNamespaceService.memberships(
-            Some(&search),
-            &roots,
-            Vec::new(),
-            |candidate, shape| {
-                let path = candidate.as_ref().to_owned();
-                probed.borrow_mut().push(path.clone());
-                match (path.as_str(), shape) {
-                    ("root_present/pkg", EntryShape::Directory)
-                    | (
-                        "root_present/pkg/__init__.py" | "root_present/pkg/sub.py",
-                        EntryShape::File,
-                    ) => Some(EntryPresence::Present),
-                    _ => Some(EntryPresence::Absent),
-                }
-            },
-        );
+    let result = bound(&namespace(), |candidate: &FilePath, shape: EntryShape| {
+        let path = candidate.as_ref().to_owned();
+        probed.borrow_mut().push(path.clone());
+        match (path.as_str(), shape) {
+            ("root_present/pkg", EntryShape::Directory)
+            | ("root_present/pkg/__init__.py" | "root_present/pkg/sub.py", EntryShape::File) => {
+                Some(EntryPresence::Present)
+            }
+            _ => Some(EntryPresence::Absent),
+        }
+    })
+    .memberships(Some(&search), &roots, Vec::new());
     let calls = probed.into_inner();
     let absent_child_probes = calls
         .iter()
@@ -437,13 +420,13 @@ pub(super) fn candidates_prunes_child_probes_under_absent_parent() -> String {
         root: "pkg".into(),
         path: "pkg.sub.leaf".into(),
     }];
-    let pruned =
-        ProjectNamespaceService.candidates(Some(&search), &roots, |dir| match dir.as_ref() {
-            "root_present/pkg" | "root_present/pkg/sub" => Some(EntryPresence::Present),
-            "root_absent/pkg" | "root_present/pkg/sub/leaf" => Some(EntryPresence::Absent),
-            _ => None,
-        });
-    let unpruned = ProjectNamespaceService.candidates(Some(&search), &roots, |_| None);
+    let pruned = bound(&namespace(), |dir: &FilePath, _| match dir.as_ref() {
+        "root_present/pkg" | "root_present/pkg/sub" => Some(EntryPresence::Present),
+        "root_absent/pkg" | "root_present/pkg/sub/leaf" => Some(EntryPresence::Absent),
+        _ => None,
+    })
+    .candidates(Some(&search), &roots);
+    let unpruned = bound(&namespace(), |_: &FilePath, _| None).candidates(Some(&search), &roots);
     let absent_children = pruned
         .iter()
         .filter(|path| {
@@ -473,27 +456,35 @@ pub(super) fn candidates_prunes_child_probes_under_absent_parent() -> String {
             _ => Some(EntryPresence::Absent),
         }
     };
-    let pruned_set: std::collections::BTreeSet<&str> = pruned.iter().map(AsRef::as_ref).collect();
-    let unpruned_set: std::collections::BTreeSet<&str> =
-        unpruned.iter().map(AsRef::as_ref).collect();
-    let rows_pruned = ProjectNamespaceService
-        .memberships(Some(&search), &roots, Vec::new(), |path, shape| {
-            if pruned_set.contains(path.as_ref()) {
-                truth(path, shape)
-            } else {
-                None
-            }
-        })
-        .rows;
-    let rows_unpruned = ProjectNamespaceService
-        .memberships(Some(&search), &roots, Vec::new(), |path, shape| {
-            if unpruned_set.contains(path.as_ref()) {
-                truth(path, shape)
-            } else {
-                None
-            }
-        })
-        .rows;
+    let pruned_set: BTreeSet<&str> = pruned.iter().map(AsRef::as_ref).collect();
+    let unpruned_set: BTreeSet<&str> = unpruned.iter().map(AsRef::as_ref).collect();
+    let rows_pruned = bound(&namespace(), |path: &FilePath, shape: EntryShape| {
+        if pruned_set.contains(path.as_ref()) {
+            truth(path, shape)
+        } else {
+            None
+        }
+    })
+    .memberships(Some(&search), &roots, Vec::new())
+    .rows;
+    let rows_unpruned = bound(&namespace(), |path: &FilePath, shape: EntryShape| {
+        if unpruned_set.contains(path.as_ref()) {
+            truth(path, shape)
+        } else {
+            None
+        }
+    })
+    .memberships(Some(&search), &roots, Vec::new())
+    .rows;
     let equivalent = rows_pruned == rows_unpruned;
     format!("{absent_children}|{present_leaf}|{unknown_leaf}|{equivalent}")
+}
+
+/// Use the same bound observation source as production.
+pub(super) fn bound<S, F>(service: &S, lookup: F) -> S::Session<'_, F>
+where
+    S: ProjectNamespaceServicePort,
+    F: Fn(&FilePath, EntryShape) -> Option<EntryPresence>,
+{
+    service.session()(lookup)
 }

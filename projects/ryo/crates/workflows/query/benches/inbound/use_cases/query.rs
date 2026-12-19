@@ -1,333 +1,251 @@
-//! Replay the `query` inbound use case across all four corpora and measure paired N/4N growth.
-
+//! Replay the unified `query` inbound use case (`query` + `rows`) across all four corpora and
+//! measure paired N/4N growth.
+use crate::fixtures;
+use crate::fixtures::ReplayProgramsLoad;
+use crate::outbound::corpus::memory;
+use crate::outbound::corpus::memory::{CorpusFixture, InnerOff};
+use crate::query_fixture::QueryScenario;
+use divan::Bencher;
 use instrumentation::Instruments;
-use ryo_language::{FilePath, GivenProjectInventory, ProjectSearchScope, RootPath};
-use ryo_plan::{RuleId, WrittenText};
-use ryo_query::application::pipeline::types::{CaseSource, Corpus, CorpusQueryRequest};
-use ryo_query::domain::admit::types::SourceLanguage;
-use ryo_query::domain::route::types::SourceText;
+use ryo_language::author::types::{FilePath, RootPath};
+use ryo_plan::lower::errors::WrittenText;
+use ryo_plan::lower::schema::RuleId;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
-use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
-use ryo_query::inbound::use_cases::query::use_case::{QueryEnv, QueryPorts, QueryUseCaseImpl};
-use ryo_query::outbound::cache::factory::{discard as discard_cache, file as file_cache};
-use ryo_query::outbound::cache::interface::CachePort;
-use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheDirectory, CacheLocation};
-use ryo_query::outbound::corpus::factory::{ignore as ignore_corpus, memory as memory_corpus};
-use ryo_query::outbound::corpus::interface::CorpusPort;
-use ryo_query::outbound::corpus::types::{
-    ClosedInventory, FileExecutable, ProjectAuthorityInputs, RepositorySource, SkippedDirectories,
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::{
+    CacheSelection, CorpusSelection, ExecutableMode, InlineSource, MaxRows, MemorySelection,
+    QueryBasisPoints, QueryBuildTag, QueryConfig, QueryCorpus, QueryLanguage, QueryReport,
+    QuerySourceBody, RunRequest, SchedulerSelection, SessionReportSelection,
 };
-use ryo_query::outbound::load::factory::programs as programs_load;
-use ryo_query::outbound::load::interface::LoadPort;
-use ryo_query::outbound::path_globs::factory::globset as globset_globs;
-use ryo_query::outbound::path_globs::interface::PathGlobsPort;
-use ryo_query::outbound::refusal::factory::unspanned as unspanned_refusal;
-use ryo_query::outbound::refusal::interface::RefusalPort;
-use ryo_query::outbound::scheduler::factory::sequential as sequential_scheduler;
-use ryo_query::outbound::scheduler::interface::SchedulerPort;
-use ryo_query::outbound::session_report::factory::{
-    CheckSessionLineConnection, check_session_line, off as off_report,
+use ryo_relations::description::types::LanguageName;
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
 };
-use ryo_query::outbound::session_report::interface::SessionReportPort;
-use ryo_relations::LanguageName;
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_table::table::types::ColumnName;
 use std::collections::BTreeMap;
-use std::marker::PhantomData;
-use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
 
 /// Base input count for paired Divan growth benchmarks; large size is `4 * BASE_INPUTS`.
 pub(crate) const BASE_INPUTS: u16 = 64;
 
-use crate::application::pipeline::{
-    ReplayCrossFile, ReplayLanguage, ReplayProgramsLoad, ReplayScan,
-};
-use crate::outbound::corpus::memory::{
-    CorpusFixture, InnerOff, build_request, expected_lines, format_report, load_corpus,
-    make_named_query, matches_rows, materialize_corpus,
-};
-
-/// Grouped phantom marker for [`ReplayQueryEnv`].
-type QueryEnvMarker<L, C, G, K, R, F, S, I> =
-    PhantomData<(fn() -> (L, C, G, K), fn() -> (R, F, S, I))>;
-
-/// Concrete `QueryEnv` over replay doubles and real adapters.
-pub(crate) struct ReplayQueryEnv<L, C, G, K, R, F, S, I>(QueryEnvMarker<L, C, G, K, R, F, S, I>);
-
-impl<L, C, G, K, R, F, S, I> QueryEnv for ReplayQueryEnv<L, C, G, K, R, F, S, I>
-where
-    L: LoadPort + 'static,
-    C: CorpusPort + 'static,
-    G: PathGlobsPort + 'static,
-    K: CachePort + 'static,
-    R: SessionReportPort + 'static,
-    F: RefusalPort + 'static,
-    S: SchedulerPort + 'static,
-    I: Instruments,
-{
-    type Scan = ReplayScan;
-    type CrossFile = ReplayCrossFile;
-    type Language = ReplayLanguage;
-    type Load = L;
-    type Corpus = C;
-    type PathGlobs = G;
-    type Cache = K;
-    type SessionReport = R;
-    type Refusal = F;
-    type Scheduler = S;
-    type Instruments = I;
-}
-
 /// Prepared state for [`QueryReplay`].
-pub(crate) struct QueryState<I> {
+pub(crate) struct QueryState<U> {
     /// Decoded corpus fixture.
     fixture: CorpusFixture,
     /// Materialized repository directory.
     repo_dir: TempDir,
-    /// Temporary cache directory.
-    cache_dir: TempDir,
-    /// Recording measurement kit.
-    kit: I,
+    /// Keep both observations on one on-disk cache for the entire sample.
+    _cache_dir: TempDir,
+    /// Scenario selected once from the capture mode.
+    scenario: QueryScenario<QueryPass<U>, QueryPair<U>>,
+}
+
+/// Independent callers sharing the repository and cache directory.
+struct QueryPair<U> {
+    /// First request and its independent scan count.
+    first: QueryPass<U>,
+    /// Fresh caller over the same files for cache reuse and invalidation.
+    second: QueryPass<U>,
 }
 
 /// Replay case for `QueryUseCase::query` across all four corpora.
-pub(crate) struct QueryReplay<I>(PhantomData<I>);
+pub(crate) struct QueryReplay;
 
-/// Builds one replay [`QueryUseCaseImpl`] over `repo_dir` and `cache_dir`.
-fn build_replay_query_uc<I>(
+/// An independently bound use case and the counter of its scan adapter.
+pub(crate) struct QueryPass<U> {
+    /// Typed query use case with its prepared operator graph.
+    service: U,
+    /// Count only scans made by this pass.
+    calls: Arc<AtomicUsize>,
+}
+
+/// Bind a complete [`QueryUseCase`] for findings execution via `ryo_query::factory::new`.
+pub(crate) fn bind_query(
     repo_dir: &TempDir,
     cache_dir: &TempDir,
-    kit: &I,
-    scan: ReplayScan,
+    kit: RecordingKit,
     build_id: &'static str,
-) -> impl ryo_query::inbound::use_cases::query::interface::QueryUseCase
-where
-    I: Instruments + 'static,
-{
+) -> QueryPass<impl QueryUseCase + use<>> {
     let root_str = repo_dir.path().to_string_lossy().into_owned();
-    let conn = CheckSessionLineConnection::new();
-    QueryUseCaseImpl::<ReplayQueryEnv<_, _, _, _, _, _, _, _>>::new(
-        QueryPorts {
-            scan,
-            cross_file: ReplayCrossFile,
-            language: ReplayLanguage,
-            load: programs_load(ReplayProgramsLoad, kit.clone()),
-            corpus: ignore_corpus(
-                RootPath::from(root_str),
-                Vec::new(),
-                SkippedDirectories::default(),
-                kit.clone(),
-            ),
-            path_globs: globset_globs(kit.clone()),
-            cache: file_cache(
-                CacheLocation {
-                    directory: CacheDirectory::from(cache_dir.path().to_path_buf()),
-                    build: CacheBuild::Explicit(BuildIdentity::from(build_id)),
-                },
-                kit.clone(),
-            ),
-            session_report: check_session_line(conn, kit.clone()),
-            refusal: unspanned_refusal(kit.clone()),
-            scheduler: sequential_scheduler(kit.clone()),
+    let config = QueryConfig {
+        cache: CacheSelection::FileExplicit {
+            directory: cache_dir.path().to_path_buf(),
+            build: QueryBuildTag(build_id.to_owned()),
         },
-        kit.clone(),
-    )
+        corpus: CorpusSelection::Disk {
+            root: RootPath::from(root_str),
+            beside: Vec::new(),
+            skipped_directories: Vec::new(),
+        },
+        scheduler: SchedulerSelection::Sequential,
+        session_report: SessionReportSelection::CheckSessionLine,
+        ..QueryConfig::default()
+    };
+    let (service, calls) =
+        fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, kit);
+    QueryPass { service, calls }
 }
 
-/// Runs the `warm_cache` replay scenario (cold + warm hit skipping scans).
-fn run_warm_cache<I>(state: &QueryState<I>) -> Result<Vec<String>, ReplayError>
+/// Bind a complete [`QueryUseCase`] for tabular row execution via `ryo_query::factory::new`.
+pub(crate) fn bind_rows<I>(root: &Path, cache_dir: &Path, kit: I) -> impl QueryUseCase + use<I>
 where
     I: Instruments + 'static,
 {
-    let mut out = Vec::new();
-    let scan1 = ReplayScan::default();
-    let uc1 = build_replay_query_uc(
-        &state.repo_dir,
-        &state.cache_dir,
-        &state.kit,
-        scan1.clone(),
-        "replay-warm",
-    );
-    let req = build_request(
-        &state.fixture,
-        state.repo_dir.path(),
-        SourceLanguage::Recognized,
-    )?;
-    let cold_report = uc1
-        .query(vec![req.clone()])
-        .into_iter()
-        .next()
-        .ok_or_else(|| ReplayError::new("missing cold result"))?
-        .map_err(|err| ReplayError::new(err.to_string()))?;
-    out.push(format_report("query.query", "cold", &cold_report));
-    out.push(format!(
-        "query.query\tcold_scans={}",
-        scan1.calls.load(Ordering::Relaxed)
-    ));
-
-    let scan2 = ReplayScan::default();
-    let uc2 = build_replay_query_uc(
-        &state.repo_dir,
-        &state.cache_dir,
-        &state.kit,
-        scan2.clone(),
-        "replay-warm",
-    );
-    let warm_report = uc2
-        .query(vec![req])
-        .into_iter()
-        .next()
-        .ok_or_else(|| ReplayError::new("missing warm result"))?
-        .map_err(|err| ReplayError::new(err.to_string()))?;
-    out.push(format_report("query.query", "warm", &warm_report));
-    out.push(format!(
-        "query.query\twarm_scans={}",
-        scan2.calls.load(Ordering::Relaxed)
-    ));
-    Ok(out)
+    let root_str = root.to_string_lossy().into_owned();
+    let config = QueryConfig {
+        cache: CacheSelection::FileExplicit {
+            directory: cache_dir.to_path_buf(),
+            build: QueryBuildTag("replay-rows".to_owned()),
+        },
+        corpus: CorpusSelection::Disk {
+            root: RootPath::from(root_str),
+            beside: Vec::new(),
+            skipped_directories: Vec::new(),
+        },
+        memory: MemorySelection::SysinfoFractionBps(QueryBasisPoints(9999_u16)),
+        scheduler: SchedulerSelection::Sequential,
+        session_report: SessionReportSelection::CheckSessionLine,
+        ..QueryConfig::default()
+    };
+    let (service, _calls) =
+        fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, kit);
+    service
 }
 
-/// Runs the `edit_invalidation` replay scenario (cold + file edit + re-query).
-fn run_edit_invalidation<I>(state: &QueryState<I>) -> Result<Vec<String>, ReplayError>
-where
-    I: Instruments + 'static,
-{
-    let mut out = Vec::new();
-    let scan1 = ReplayScan::default();
-    let uc1 = build_replay_query_uc(
-        &state.repo_dir,
-        &state.cache_dir,
-        &state.kit,
-        scan1.clone(),
-        "replay-edit",
-    );
-    let req = build_request(
-        &state.fixture,
-        state.repo_dir.path(),
-        SourceLanguage::Recognized,
-    )?;
-    let cold_report = uc1
-        .query(vec![req.clone()])
-        .into_iter()
-        .next()
-        .ok_or_else(|| ReplayError::new("missing cold result"))?
-        .map_err(|err| ReplayError::new(err.to_string()))?;
-    out.push(format_report("query.query", "before_edit", &cold_report));
-    out.push(format!(
-        "query.query\tbefore_scans={}",
-        scan1.calls.load(Ordering::Relaxed)
-    ));
+/// Converts a single-request query result into a [`ReplayError`] on failure.
+fn single_report(result: Result<QueryReport, QueryError>) -> Result<QueryReport, ReplayError> {
+    result.map_err(|err| ReplayError::new(err.to_string()))
+}
 
-    if let Some((edit_path, new_lines)) = &state.fixture.edit {
-        let full = state.repo_dir.path().join(edit_path);
-        let updated = "edited_line\n".repeat(*new_lines);
-        std::fs::write(&full, updated).map_err(|err| ReplayError::new(err.to_string()))?;
+/// Classifies one batch slot result into its deterministic refusal oracle line.
+fn classify(ix: usize, res: Result<QueryReport, QueryError>) -> Result<String, ReplayError> {
+    match res {
+        Ok(report) => memory::format_report("query.query", &format!("slot{ix}"), &report),
+        Err(QueryError::Unrunnable { id, reason }) => Ok(format!(
+            "query.query\tslot{ix}=err:unrunnable:{id}:{reason}"
+        )),
+        Err(QueryError::SourceLanguage { name }) => Ok(format!(
+            "query.query\tslot{ix}=err:unknown_language:{}",
+            name.as_ref()
+        )),
+        Err(other) => Ok(format!("query.query\tslot{ix}=err:{other}")),
+    }
+}
+
+impl<U: QueryUseCase> QueryPair<U> {
+    /// Runs the `warm_cache` replay scenario (cold + warm hit skipping scans).
+    fn warm_cache(&self, fixture: &CorpusFixture, root: &Path) -> Result<Vec<String>, ReplayError> {
+        let mut out = Vec::new();
+
+        let req = memory::build_request(fixture, root, QueryLanguage::Recognized)?;
+        let cold_report = single_report(self.first.service.query(req.clone()))?;
+        out.push(memory::format_report("query.query", "cold", &cold_report)?);
+        out.push(format!(
+            "query.query\tcold_scans={}",
+            self.first.calls.load(Ordering::Relaxed)
+        ));
+
+        let warm_report = single_report(self.second.service.query(req))?;
+        out.push(memory::format_report("query.query", "warm", &warm_report)?);
+        out.push(format!(
+            "query.query\twarm_scans={}",
+            self.second.calls.load(Ordering::Relaxed)
+        ));
+        Ok(out)
     }
 
-    let scan2 = ReplayScan::default();
-    let uc2 = build_replay_query_uc(
-        &state.repo_dir,
-        &state.cache_dir,
-        &state.kit,
-        scan2.clone(),
-        "replay-edit",
-    );
-    let after_report = uc2
-        .query(vec![req])
-        .into_iter()
-        .next()
-        .ok_or_else(|| ReplayError::new("missing edited result"))?
-        .map_err(|err| ReplayError::new(err.to_string()))?;
-    out.push(format_report("query.query", "after_edit", &after_report));
-    out.push(format!(
-        "query.query\tafter_scans={}",
-        scan2.calls.load(Ordering::Relaxed)
-    ));
-    Ok(out)
-}
+    /// Runs the `edit_invalidation` replay scenario (cold + file edit + re-query).
+    fn edit_invalidation(
+        &self,
+        fixture: &CorpusFixture,
+        root: &Path,
+    ) -> Result<Vec<String>, ReplayError> {
+        let mut out = Vec::new();
 
-/// Runs the `refusal` replay scenario (unrunnable rule + unknown language).
-fn run_refusal<I>(state: &QueryState<I>) -> Result<Vec<String>, ReplayError>
-where
-    I: Instruments + 'static,
-{
-    let mut out = Vec::new();
-    let uc = build_replay_query_uc(
-        &state.repo_dir,
-        &state.cache_dir,
-        &state.kit,
-        ReplayScan::default(),
-        "replay-refusal",
-    );
-    let req_broken = build_request(
-        &state.fixture,
-        state.repo_dir.path(),
-        SourceLanguage::Recognized,
-    )?;
-    let req_unknown = build_request(
-        &state.fixture,
-        state.repo_dir.path(),
-        SourceLanguage::Named(LanguageName::from("unknown_lang".to_owned())),
-    )?;
-    for (ix, res) in uc
-        .query(vec![req_broken, req_unknown])
-        .into_iter()
-        .enumerate()
-    {
-        match res {
-            Ok(report) => out.push(format_report("query.query", &format!("slot{ix}"), &report)),
-            Err(QueryError::Unrunnable { .. }) => {
-                out.push(format!("query.query\tslot{ix}=err:unrunnable"));
-            }
-            Err(QueryError::SourceLanguage { name }) => {
-                out.push(format!(
-                    "query.query\tslot{ix}=err:unknown_language:{}",
-                    name.as_ref()
-                ));
-            }
-            Err(other) => out.push(format!("query.query\tslot{ix}=err:{other}")),
+        let req = memory::build_request(fixture, root, QueryLanguage::Recognized)?;
+        let cold_report = single_report(self.first.service.query(req.clone()))?;
+        out.push(memory::format_report(
+            "query.query",
+            "before_edit",
+            &cold_report,
+        )?);
+        out.push(format!(
+            "query.query\tbefore_scans={}",
+            self.first.calls.load(Ordering::Relaxed)
+        ));
+
+        if let Some((edit_path, new_lines)) = &fixture.edit {
+            let full = root.join(edit_path);
+            let updated = "edited_line\n".repeat(*new_lines);
+            std::fs::write(&full, updated).map_err(|err| ReplayError::new(err.to_string()))?;
         }
+
+        let after_report = single_report(self.second.service.query(req))?;
+        out.push(memory::format_report(
+            "query.query",
+            "after_edit",
+            &after_report,
+        )?);
+        out.push(format!(
+            "query.query\tafter_scans={}",
+            self.second.calls.load(Ordering::Relaxed)
+        ));
+        Ok(out)
     }
-    Ok(out)
 }
 
-/// Runs the `cross_file_globs` replay scenario.
-fn run_cross_file_globs<I>(state: &QueryState<I>) -> Result<Vec<String>, ReplayError>
-where
-    I: Instruments + 'static,
-{
-    let scan = ReplayScan::default();
-    let uc = build_replay_query_uc(
-        &state.repo_dir,
-        &state.cache_dir,
-        &state.kit,
-        scan.clone(),
-        "replay-cross",
-    );
-    let req = build_request(
-        &state.fixture,
-        state.repo_dir.path(),
-        SourceLanguage::Recognized,
-    )?;
-    let report = uc
-        .query(vec![req])
-        .into_iter()
-        .next()
-        .ok_or_else(|| ReplayError::new("missing result"))?
-        .map_err(|err| ReplayError::new(err.to_string()))?;
-    Ok(vec![
-        format_report("query.query", "run", &report),
-        format!("query.query\tscans={}", scan.calls.load(Ordering::Relaxed)),
-    ])
+impl<U: QueryUseCase> QueryPass<U> {
+    /// Runs the `refusal` replay scenario (unrunnable rule + unknown language).
+    fn refusal(&self, fixture: &CorpusFixture, root: &Path) -> Result<Vec<String>, ReplayError> {
+        let req_broken = memory::build_request(fixture, root, QueryLanguage::Recognized)?;
+        let req_unknown = memory::build_request(
+            fixture,
+            root,
+            QueryLanguage::Named(LanguageName::from("unknown_lang".to_owned())),
+        )?;
+        let batch = self
+            .service
+            .query_batch_with_tally(vec![req_broken, req_unknown]);
+        if batch.round_tally.failed_calls.0 != 2_i64 || batch.round_tally.reasons.is_empty() {
+            return Err(ReplayError::new(format!(
+                "expected 2 failed calls with refusal reasons in round_tally, observed {:?}",
+                batch.round_tally
+            )));
+        }
+        batch
+            .results
+            .into_iter()
+            .enumerate()
+            .map(|(ix, res)| classify(ix, res))
+            .collect()
+    }
+
+    /// Runs the `cross_file_globs` replay scenario.
+    fn cross_file_globs(
+        &self,
+        fixture: &CorpusFixture,
+        root: &Path,
+    ) -> Result<Vec<String>, ReplayError> {
+        let req = memory::build_request(fixture, root, QueryLanguage::Recognized)?;
+        let report = single_report(self.service.query(req))?;
+        Ok(vec![
+            memory::format_report("query.query", "run", &report)?,
+            format!("query.query\tscans={}", self.calls.load(Ordering::Relaxed)),
+        ])
+    }
 }
 
-impl<I> ReplayCase<I> for QueryReplay<I>
+impl<U, Bind> ReplayCase<RecordingKit, (RecordingKit, Bind)> for QueryReplay
 where
-    I: Instruments + 'static,
+    U: QueryUseCase + 'static,
+    Bind: Fn(&TempDir, &TempDir, RecordingKit, &'static str) -> QueryPass<U>,
 {
     const OPERATION: OperationId = OperationId::new("query.query");
-    type Prepared = QueryState<I>;
+    type Prepared = QueryState<U>;
     type Expected = Vec<String>;
     type Output<'a>
         = Result<Vec<String>, ReplayError>
@@ -336,29 +254,37 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        (kit, bind): (RecordingKit, Bind),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.query\t")?;
-        let repo_dir = materialize_corpus(&fixture)?;
+        let fixture = memory::load_corpus(capture)?;
+        let expected = memory::expected_lines(capture, "query.query\t")?;
+        let repo_dir = memory::materialize_corpus(&fixture)?;
         let cache_dir = TempDir::new().map_err(|err| ReplayError::new(err.to_string()))?;
+        let pass = |build| bind(&repo_dir, &cache_dir, kit.clone(), build);
+        let pair = |build| QueryPair {
+            first: pass(build),
+            second: pass(build),
+        };
+        let scenario = QueryScenario::prepare(&fixture.mode, pass, pair)?;
         Ok(Preparation {
             prepared: QueryState {
                 fixture,
                 repo_dir,
-                cache_dir,
-                kit,
+                _cache_dir: cache_dir,
+                scenario,
             },
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        match state.fixture.mode.as_str() {
-            "warm_cache" => run_warm_cache(state),
-            "edit_invalidation" => run_edit_invalidation(state),
-            "refusal" => run_refusal(state),
-            _ => run_cross_file_globs(state),
+        let fixture = &state.fixture;
+        let root = state.repo_dir.path();
+        match &state.scenario {
+            QueryScenario::WarmCache(pair) => pair.warm_cache(fixture, root),
+            QueryScenario::EditInvalidation(pair) => pair.edit_invalidation(fixture, root),
+            QueryScenario::Refusal(pass) => pass.refusal(fixture, root),
+            QueryScenario::CrossFileGlobs(pass) => pass.cross_file_globs(fixture, root),
         }
     }
 
@@ -367,60 +293,245 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(checks, "query.query rows", expected, &rows),
+            Ok(rows) => memory::matches_rows(checks, "query.query rows", expected, &rows),
             Err(err) => checks.check("query.query rows", Err(err)),
         }
     }
 }
 
+/// Projects owned `ColumnName` headings into string slices for oracle formatting.
+struct RowsColumnsView<'a>(&'a [ColumnName]);
+
+impl<'a> RowsColumnsView<'a> {
+    /// Returns the projected column heading names in display order.
+    fn columns(&self) -> Vec<&'a str> {
+        self.0.iter().map(AsRef::as_ref).collect()
+    }
+}
+
+/// Prepared state for [`RowsReplay`].
+pub(crate) struct RowsState<U> {
+    /// Decoded corpus fixture.
+    fixture: CorpusFixture,
+    /// Materialized repository directory.
+    repo_dir: TempDir,
+    /// Keep the backing cache alive as long as its row reader.
+    _cache_dir: TempDir,
+    /// Unified query use case with the selected instrumented graph.
+    service: U,
+}
+
+/// Replay case for `QueryUseCase::rows` across all four corpora.
+pub(crate) struct RowsReplay;
+
+impl<I, U, Bind> ReplayCase<RecordingKit, (I, Bind)> for RowsReplay
+where
+    I: Instruments,
+    U: QueryUseCase + 'static,
+    Bind: FnOnce(&Path, &Path, I) -> U,
+{
+    const OPERATION: OperationId = OperationId::new("query.rows");
+    type Prepared = RowsState<U>;
+    type Expected = Vec<String>;
+    type Output<'a>
+        = Result<Vec<String>, ReplayError>
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        (kit, bind): (I, Bind),
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let fixture = memory::load_corpus(capture)?;
+        let expected = memory::expected_lines(capture, "query.rows\t")?;
+        let repo_dir = memory::materialize_corpus(&fixture)?;
+        let cache_dir = TempDir::new().map_err(|err| ReplayError::new(err.to_string()))?;
+        let service = bind(repo_dir.path(), cache_dir.path(), kit);
+        Ok(Preparation {
+            prepared: RowsState {
+                fixture,
+                repo_dir,
+                _cache_dir: cache_dir,
+                service,
+            },
+            expected,
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let queries = state
+            .fixture
+            .rules
+            .iter()
+            .filter(|spec| !spec.query.contains("???"))
+            .map(|spec| memory::make_query(&spec.query))
+            .collect::<Result<Vec<_>, _>>()?;
+        let report = state
+            .service
+            .rows(RunRequest {
+                root: state.repo_dir.path().to_path_buf(),
+                queries,
+                limit: MaxRows::from(2_usize),
+            })
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let columns = RowsColumnsView(&report.columns).columns();
+        let cells = report
+            .rows
+            .iter()
+            .map(|row| format!("{:?}", row.cells))
+            .collect::<Vec<_>>();
+        Ok(vec![format!(
+            "query.rows\tcolumns={columns:?}\ttotal={}\tshown={}\tunread={}\tcells={}",
+            usize::from(report.total),
+            usize::from(report.shown),
+            report.unread.len(),
+            cells.join("|")
+        )])
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        match actual {
+            Ok(rows) => memory::matches_rows(checks, "query.rows summary", expected, &rows),
+            Err(err) => checks.check("query.rows summary", Err(err)),
+        }
+    }
+}
+
+/// One production call of `query.rows.request`.
+pub(crate) struct RowsRequestReplay;
+
+impl<Bind> ReplayCase<RecordingKit, (RecordingKit, Bind)> for RowsRequestReplay
+where
+    RowsReplay: ReplayCase<RecordingKit, (ComponentKit, Bind), Expected = Vec<String>>,
+{
+    const OPERATION: OperationId = OperationId::new("query.rows.request");
+    type Prepared = <RowsReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::Prepared;
+    type Expected = Vec<String>;
+    type Output<'a>
+        = <RowsReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::Output<'a>
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        (kit, bind): (RecordingKit, Bind),
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        RowsReplay::prepare(capture, (kit.at_point("query.rows.request"), bind))
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        <RowsReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::run(state)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        <RowsReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::verify(
+            expected, actual, checks,
+        );
+    }
+}
+
+/// One production call of `query.rows.report`.
+pub(crate) struct RowsReportReplay;
+
+impl<Bind> ReplayCase<RecordingKit, (RecordingKit, Bind)> for RowsReportReplay
+where
+    RowsReplay: ReplayCase<RecordingKit, (ComponentKit, Bind), Expected = Vec<String>>,
+{
+    const OPERATION: OperationId = OperationId::new("query.rows.report");
+    type Prepared = <RowsReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::Prepared;
+    type Expected = Vec<String>;
+    type Output<'a>
+        = <RowsReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::Output<'a>
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        (kit, bind): (RecordingKit, Bind),
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        RowsReplay::prepare(capture, (kit.at_point("query.rows.report"), bind))
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        <RowsReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::run(state)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        <RowsReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::verify(
+            expected, actual, checks,
+        );
+    }
+}
+
 /// Measure `QueryUseCase::query` cold execution growth at `size` in-memory corpus files.
-pub(crate) fn query_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
-    let given: Vec<CaseSource> = (0..usize::from(size))
-        .map(|ix| CaseSource {
-            executable: FileExecutable::PosixNotExecutable,
+pub(crate) fn query_growth(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
+    let given: Vec<InlineSource> = (0..usize::from(size))
+        .map(|ix| InlineSource {
+            permission: ExecutableMode::PosixNotExecutable,
             path: FilePath::from(format!("src/mod_{ix:04}.txt")),
-            text: SourceText::from(format!("line_a_{ix}\nline_b_{ix}\n")),
+            source: QuerySourceBody(format!("line_a_{ix}\nline_b_{ix}\n")),
         })
         .collect();
     let mut rules = BTreeMap::new();
     let id = RuleId::try_from(WrittenText::from("growth_rule".to_owned()))
         .map_err(|err| ReplayError::new(format!("{err:?}")))?;
-    let _prev = rules.insert(id, make_named_query("filesystem.line-count"));
-    let request = CorpusQueryRequest {
-        project_inputs: ProjectAuthorityInputs {
-            repository: RepositorySource::FromCorpus,
-            inventory: ClosedInventory::FromCorpus,
-        },
-        given_project_inventory: GivenProjectInventory::default(),
-        source_language: SourceLanguage::Recognized,
-        root: PathBuf::from("growth"),
-        project_search_scope: ProjectSearchScope::Undeclared,
-        rules,
-        files: Vec::new(),
-        hosted: Vec::new(),
-        corpus: Corpus::Given(given),
-        beside: Vec::new(),
+    let _prev = rules.insert(id, memory::make_query_rule("filesystem.line-count")?);
+    let mut request = memory::walked_request(PathBuf::from("growth"), rules);
+    request.corpus = QueryCorpus::Given(given);
+    let config = QueryConfig {
+        cache: CacheSelection::Discard,
+        scheduler: SchedulerSelection::Sequential,
+        session_report: SessionReportSelection::Off,
+        ..QueryConfig::default()
     };
-    let uc = QueryUseCaseImpl::<ReplayQueryEnv<_, _, _, _, _, _, _, _>>::new(
-        QueryPorts {
-            scan: ReplayScan::default(),
-            cross_file: ReplayCrossFile,
-            language: ReplayLanguage,
-            load: programs_load(ReplayProgramsLoad, InnerOff),
-            corpus: memory_corpus(Vec::new(), GivenProjectInventory::default(), InnerOff),
-            path_globs: globset_globs(InnerOff),
-            cache: discard_cache(InnerOff),
-            session_report: off_report(InnerOff),
-            refusal: unspanned_refusal(InnerOff),
-            scheduler: sequential_scheduler(InnerOff),
-        },
-        InnerOff,
-    );
+    let (uc, _calls) =
+        fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, InnerOff);
     bencher
         .with_inputs(|| request.clone())
-        .bench_local_values(|req| {
-            let answers = uc.query(vec![req]);
-            answers.iter().filter(|res| res.is_ok()).count()
-        });
+        .bench_local_values(|req| usize::from(uc.query(req).is_ok()));
+    Ok(())
+}
+
+/// Measure `QueryUseCase::rows` cold execution growth at `size` files on disk (using
+/// `CacheSelection::Discard` so every benchmark iteration executes the full pipeline).
+pub(crate) fn rows_growth(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
+    let dir = TempDir::new().map_err(|err| ReplayError::new(err.to_string()))?;
+    for ix in 0..usize::from(size) {
+        let path = dir.path().join(format!("mod_{ix:04}.txt"));
+        std::fs::write(path, format!("line_a_{ix}\nline_b_{ix}\n"))
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+    }
+    let root_str = dir.path().to_string_lossy().into_owned();
+    let config = QueryConfig {
+        cache: CacheSelection::Discard,
+        corpus: CorpusSelection::Disk {
+            root: RootPath::from(root_str),
+            beside: Vec::new(),
+            skipped_directories: Vec::new(),
+        },
+        memory: MemorySelection::SysinfoFractionBps(QueryBasisPoints(9999_u16)),
+        scheduler: SchedulerSelection::Sequential,
+        session_report: SessionReportSelection::CheckSessionLine,
+        ..QueryConfig::default()
+    };
+    let (uc, _calls) =
+        fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, InnerOff);
+    let request = RunRequest {
+        root: dir.path().to_path_buf(),
+        queries: vec![memory::make_query("filesystem.line-count")?],
+        limit: MaxRows::from(usize::from(size)),
+    };
+    bencher
+        .with_inputs(|| request.clone())
+        .bench_local_values(|req| uc.rows(req).map_or(0_usize, |report| report.rows.len()));
     Ok(())
 }

@@ -1,0 +1,68 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.go"
+roles = ["input"]
+sha256 = "120554fa658cc183a44396f6594ebe94d5eb774a2b7f4d3d99dbf9a3705c98b0"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "af477b732c5c9c5f88400cba6c3c59174fce4b4e5efb5960414c4fa7fd63b966"
+
+[components]
+"assignments.statements" = "src/domain/assignments/service.rs"
+"rows.assigns" = "src/domain/definitions/service.rs"
+"fill.assigns" = "src/domain/relations/collections/relations/assigns/item.rs"
+
+[operations]
+"assignments.statements" = 1
+"rows.assigns" = 1
+"fill.assigns" = 1
+
+[[points]]
+operation = "fill.assigns"
+point = "ryo_go::domain::relations::collections::relations::assigns::item::AssignsItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"assignments.statements" = ["decoded-rows"]
+"rows.assigns" = ["decoded-rows"]
+"fill.assigns" = ["decoded-rows"]
+
+[entry_clocks]
+"assignments.statements" = "ryo_go::domain::assignments::service::StatementWriter.statement_rows"
+"rows.assigns" = "ryo_go::domain::definitions::service::DefinitionsService.assigns_rows"
+
+[[points]]
+operation = "rows.assigns"
+point = "ryo_go::domain::definitions::service::DefinitionsService.assigns_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.assigns"
+point = "ryo_go::domain::definitions::service::DefinitionsService.assigns_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "assignments.statements"
+point = "ryo_go::domain::assignments::service::StatementWriter.statement_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.assigns"
+point = "ryo_go::domain::assignments::service::StatementWriter.statement_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.assigns"
+point = "relations.cells.encode-row"
+calls = 8
+counts = {}

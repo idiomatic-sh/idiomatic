@@ -1,4 +1,6 @@
-//! Merged module definitions.
+//! Names of binding facts.
+use crate::domain::lookup_path::constants::{DELETION, TYPE, VALUE};
+use ryo_language::NameText;
 
 /// Incomplete frontend analysis must never masquerade as a proven missing name.
 pub(crate) const INCOMPLETE: &str = "binding analysis requires complete supported syntax";
@@ -30,12 +32,7 @@ pub(crate) const BUILTIN: &str = crate::domain::syntax::constants::BUILTIN;
 pub(crate) const DECLARATION_OR_BUILTIN: &str = "declaration-or-builtin";
 /// The text `uncertain`.
 pub(crate) const UNCERTAIN: &str = "uncertain";
-/// The text `value`.
-pub(crate) const VALUE: &str = "value";
-/// The text `type`.
-pub(crate) const TYPE: &str = "type";
-/// The text `deletion`.
-pub(crate) const DELETION: &str = "deletion";
+
 /// The text `unique`.
 pub(crate) const UNIQUE: &str = "unique";
 /// The text `alternative`.
@@ -45,27 +42,27 @@ pub(crate) const REPLACEMENT: &str = "replacement";
 /// The text `lexical`.
 pub(crate) const LEXICAL: &str = "lexical";
 /// The words of the binding relations' rows, the same in every file: fixed names of the run.
-pub(crate) const FIXED_NAMES: &[&str] = &[
-    WILDCARD,
-    READ,
-    BIND,
-    crate::domain::syntax::constants::ANNOTATION_SEED,
-    DELETE,
-    CLEANUP,
-    GLOBAL,
-    NONLOCAL,
-    UNIQUE_DECLARATION,
-    ALTERNATIVE_DECLARATIONS,
-    POSSIBLY_UNBOUND,
-    UNBOUND,
-    BUILTIN,
-    DECLARATION_OR_BUILTIN,
-    UNCERTAIN,
-    VALUE,
-    TYPE,
-    DELETION,
-    UNIQUE,
-    ALTERNATIVE,
-    REPLACEMENT,
-    LEXICAL,
+pub(crate) const FIXED_NAMES: &[NameText<'static>] = &[
+    NameText(WILDCARD),
+    NameText(READ),
+    NameText(BIND),
+    NameText(crate::domain::syntax::constants::ANNOTATION_SEED),
+    NameText(DELETE),
+    NameText(CLEANUP),
+    NameText(GLOBAL),
+    NameText(NONLOCAL),
+    NameText(UNIQUE_DECLARATION),
+    NameText(ALTERNATIVE_DECLARATIONS),
+    NameText(POSSIBLY_UNBOUND),
+    NameText(UNBOUND),
+    NameText(BUILTIN),
+    NameText(DECLARATION_OR_BUILTIN),
+    NameText(UNCERTAIN),
+    NameText(VALUE),
+    NameText(TYPE),
+    NameText(DELETION),
+    NameText(UNIQUE),
+    NameText(ALTERNATIVE),
+    NameText(REPLACEMENT),
+    NameText(LEXICAL),
 ];

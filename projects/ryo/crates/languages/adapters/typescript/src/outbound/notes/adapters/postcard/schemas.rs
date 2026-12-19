@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use super::types::Leftover;
 use crate::domain::fact_notes::types::{ImportNote, ImportSpelling, Note, Specifier};
 use crate::outbound::notes::errors::NotesError;
-use ryo_language::{ByteSlice, Bytes, Offset};
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 
 /// A place in a file, in bytes, as it is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,8 +122,8 @@ pub(super) fn write_as(note: &Note, out: &mut Bytes) {
 }
 
 /// The note `bytes` hold, when they hold exactly one.
-pub(super) fn note_from(bytes: &Bytes) -> Result<Note, NotesError> {
-    let (schema, rest) = postcard::take_from_bytes::<NoteSchema>(<&[u8]>::from(bytes.as_slice()))
+pub(super) fn note_from(bytes: ByteSlice<'_>) -> Result<Note, NotesError> {
+    let (schema, rest) = postcard::take_from_bytes::<NoteSchema>(<&[u8]>::from(bytes))
         .map_err(|_not_a_note| NotesError::NotANote)?;
     match left(ByteSlice::from(rest)) {
         Leftover::Nothing => Ok(Note::from(schema)),

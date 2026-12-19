@@ -1,8 +1,8 @@
-//! The go domain's `scopes` concept: the function that holds an element, which a row names as its owner.
+//! Project scope rows in source order from the selected Go traversal.
 
+pub(crate) mod factory;
 pub(crate) mod interface;
-pub(crate) mod service;
-pub(crate) mod types;
+mod service;
 
 #[cfg(test)]
 mod service_test;

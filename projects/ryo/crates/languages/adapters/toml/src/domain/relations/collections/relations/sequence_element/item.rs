@@ -1,38 +1,38 @@
 //! The `sequence_element` relation of the language: every value of an array, and every member of an array of tables, in its place:
 //! the two spellings of a sequence give the same rows.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{ModelledFile, TomlWalk};
-use crate::domain::walked_documents::interface::WalkedDocuments as _;
-use crate::domain::walked_documents::service::WalkedDocumentsService;
-use crate::domain::walked_values::interface::WalkedValues as _;
-use crate::domain::walked_values::service::WalkedValuesService;
-use ryo_language::{SequenceElement, SequenceElementRow, ValueKind};
+use crate::domain::file_view::types::TomlFile;
+use crate::domain::walked_documents::interface::WalkedDocumentsServicePort;
+use crate::domain::walked_values::interface::WalkedValuesServicePort;
+use ryo_language::SequenceElement;
 
 /// The filler of the `sequence_element` relation, which reads its rows from a file's tree.
-pub(crate) struct SequenceElementItem;
+pub(super) struct SequenceElementItem<I, D, W> {
+    /// Measuring kit bound once for this worker.
+    instruments: I,
+    /// Selected by the provider.
+    values: W,
+    /// Selected by the provider.
+    walked: D,
+}
+
+impl<I, D, W> SequenceElementItem<I, D, W> {
+    /// Bind the collaborators selected by the provider.
+    pub(super) const fn new(instruments: I, values: W, walked: D) -> Self {
+        Self {
+            instruments,
+            values,
+            walked,
+        }
+    }
+}
 
 ryo_language::fills! {
-    SequenceElementItem => SequenceElement, walk(TomlWalk) |file, words, rows| {
-        let ModelledFile { model, syntax } = WalkedDocumentsService.modelled(file);
-        for fact in &model.elements {
-            let at = Some(fact.occurrence);
-            rows.write(SequenceElementRow {
-                decoded: WalkedValuesService.said(&syntax, words, at),
-                kind: fact.kind,
-                occurrence: FileViewService.node_cell(&syntax, fact.occurrence),
-                ordinal: fact.ordinal,
-                owner: FileViewService.node_cell(&syntax, fact.owner),
-                file: syntax.file,
-                span: FileViewService.span_at(&syntax, fact.occurrence),
-                text: WalkedValuesService.spanned(&syntax, words, fact.occurrence),
-                boolean: WalkedValuesService.boolean(&syntax, at),
-                integer: WalkedValuesService.integer(&syntax, at),
-                float: WalkedValuesService.decoded_as(&syntax, words, at, ValueKind::Float),
-                datetime: WalkedValuesService.decoded_as(&syntax, words, at, ValueKind::Datetime),
-                radix: WalkedValuesService.radix(&syntax, at),
-            });
+    SequenceElementItem<I, D: WalkedDocumentsServicePort<I>, W: WalkedValuesServicePort<I>> => SequenceElement,
+    file<'f>(TomlFile<'f>) |file, words, rows, _kit, owner| {
+        let document = owner.walked.modelled(file);
+        for entry in owner.values.sequence_element_rows(document, words) {
+            rows.write(entry);
         }
     }
 }

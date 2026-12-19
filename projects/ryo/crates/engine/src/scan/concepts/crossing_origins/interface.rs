@@ -1,39 +1,85 @@
-//! Static `ProjectTables` contract implemented by cross-file project population providers.
+//! Port for registering shared crossing outputs, staging carry batches, and filtering crossing tables.
 
-use super::types::{FileTablesRequest, ProjectFileRead, WitnessAvailability};
-use crate::scan::errors::FileRefusal;
-use ryo_language::{FileProject, NoteRequest, SourcePath};
-use ryo_relations::{FileId, Relation};
-use ryo_symbols::Dictionary;
-use ryo_table::TableFill;
+use super::types::{
+    BatchPopulation, CarryBatch, CrossingFilterOutcome, CrossingKeyFilter, CrossingLookup,
+    CrossingOutput, CrossingRegistry, CrossingSlot, KeyWordTest, NodeColumnLookup, NodeColumnRole,
+    SharedCarry, StageCarry,
+};
+use crate::scan::types::{CarriedBlock, CarriedInput};
+use ryo_operators::worker_write::interface::WorkerWriteServicePort;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_programs::bind::types::{BoundKey, BoundPrograms};
+use ryo_relations::catalog::types::NodeExtent;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{Position, RowCount};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_read::types::FileColumns;
 
-/// A file's share of cross-file project data, built once per selected layout.
-pub trait ProjectTables: Sync {
-    /// Requests per-file project notes during the walk when an active layout part needs them.
-    fn reads_in_visit(&self) -> NoteRequest;
-
-    /// Writes precollected witness rows for screening checks; `Unavailable` discards tentative rows.
-    fn witness<W>(
+/// Registers shared crossing outputs of split bindings and coordinates per-file carry batching.
+pub trait CrossingOriginsServicePort: Send + Sync {
+    /// Register the shared crossing outputs of a split binding.
+    fn register(
         &self,
-        part: Relation,
-        path: SourcePath<'_>,
-        file: FileId,
-        words: &mut Dictionary,
-        output: &mut W,
-    ) -> WitnessAvailability
-    where
-        W: TableFill;
-
-    /// Populates each live selected layout relation once per file using path, observer, and notes.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FileRefusal::Project`] or a table refusal when the layout read fails.
-    fn file_tables<O, W>(
+        registry: &mut CrossingRegistry,
+        bound: &BoundPrograms,
+        binding: BindingNumber,
+    );
+    /// Look up the shared [`CrossingOutput`] registered for `slot`.
+    fn output_of(&self, registry: &CrossingRegistry, slot: CrossingSlot) -> CrossingLookup;
+    /// Look up an already-staged unrestricted [`CarriedInput`] for `output`.
+    fn shared_input<T>(&self, batch: &CarryBatch<T>, output: CrossingOutput) -> SharedCarry;
+    /// Record an unrestricted registered crossing that evaluated to zero rows.
+    fn record_shared_empty<T>(&self, batch: &mut CarryBatch<T>, output: CrossingOutput);
+    /// Stage one crossing's table into `batch` with explicit ownership discipline.
+    fn stage_entry<T>(
         &self,
-        request: FileTablesRequest<'_, O, W>,
-    ) -> Result<ProjectFileRead, FileRefusal>
+        batch: &mut CarryBatch<T>,
+        entry: StageCarry<'_, T>,
+        next_block: &mut CarriedBlock,
+    ) -> CarriedInput;
+    /// Report whether any non-empty carried block was staged in `batch`.
+    fn population<T>(&self, batch: &CarryBatch<T>) -> BatchPopulation;
+    /// Find a `CellKind::Node` column matching `role` in `shape`.
+    fn find_node_column(&self, shape: &Shape, role: NodeColumnRole) -> NodeColumnLookup;
+    /// Exclusive upper bound on tree node positions visible under `extent`.
+    fn extent_limit(&self, tree: &FileColumns, extent: NodeExtent) -> Position;
+    /// Strict ancestors of `seeds` strictly below `limit`, returned sorted and distinct.
+    fn ancestors_of(
+        &self,
+        tree: &FileColumns,
+        seeds: &[Position],
+        limit: Position,
+    ) -> Vec<Position>;
+    /// Bind the worker store reader and write buffer for crossing table reads and filtering.
+    type Tables<'a, W, S>: From<(&'a Self, &'a S, &'a mut W)> + CrossingTablesServicePort<S>
     where
-        O: FileProject,
-        W: TableFill;
+        Self: 'a,
+        W: WorkerWriteServicePort<Store = S> + 'a,
+        S: Tables + 'a;
+}
+
+/// Store-bound crossing table reads, filtering, and owned table release.
+pub trait CrossingTablesServicePort<S: Tables> {
+    /// Check a table handle's row count by consulting the bound store reader.
+    fn table_row_count(&self, table: &S::Table) -> RowCount;
+    /// Extract node positions `< limit` from `column` of `table` on rows matching all `key_words`.
+    fn extract_filtered_node_ids(
+        &self,
+        table: &S::Table,
+        rows: RowCount,
+        column: ColumnNumber,
+        key_words: &[KeyWordTest],
+        limit: Position,
+    ) -> Vec<Position>;
+    /// Filter `table` to rows satisfying `key_filter` and disjunctive `bound_keys`.
+    fn filter_crossing_table(
+        &mut self,
+        shape: &Shape,
+        table: S::Table,
+        total_rows: RowCount,
+        key_filter: CrossingKeyFilter<'_>,
+        bound_keys: &[BoundKey],
+    ) -> CrossingFilterOutcome<S::Table>;
+    /// Release every newly materialized (`Owned`) carried table in `batch` back to the write buffer.
+    fn release_owned(&mut self, batch: CarryBatch<S::Table>);
 }

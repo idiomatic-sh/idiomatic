@@ -1,7 +1,8 @@
 //! Dictionary identifiers, byte views and shared storage.
 
 use hashbrown::HashTable;
-use std::sync::Arc;
+use std::sync::atomic::AtomicU8;
+use std::sync::{Arc, OnceLock};
 
 /// Native storage of an exclusive symbol count.
 type TextCountStorage = u64;
@@ -29,9 +30,10 @@ pub(super) type EncodedTextCount = [u8; 8];
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TextCount(TextCountStorage);
 
-/// Wrap the storage used by the exclusive symbol count.
-pub(super) const fn wrap_text_count(value: TextCountStorage) -> TextCount {
-    TextCount(value)
+impl From<EncodedTextCount> for TextCount {
+    fn from(bytes: EncodedTextCount) -> Self {
+        Self(u64::from_le_bytes(bytes))
+    }
 }
 
 impl From<u64> for TextCount {
@@ -93,7 +95,7 @@ pub(crate) struct WriterFamily(pub u128);
 /// `the_layout_cannot_be_reached`
 ///
 /// ```compile_fail,E0616
-/// use ryo_symbols::FrozenDictionary;
+/// use ryo_symbols::lookup::types::FrozenDictionary;
 /// let _ = FrozenDictionary::default().0;
 /// ```
 #[derive(Debug, Default, Clone)]
@@ -135,9 +137,9 @@ pub(crate) enum SymbolSnapshot {
 #[derive(Debug)]
 pub(crate) enum TailPublication {
     /// An empty or singleton ordinary tail has one continuing writer.
-    Direct(std::sync::OnceLock<()>),
+    Direct(OnceLock<()>),
     /// Build the membership of a multiword tail on its first child publication.
-    Shared(std::sync::OnceLock<Box<FragmentHistory>>),
+    Shared(OnceLock<Box<FragmentHistory>>),
 }
 
 /// Byte position in packed spelling storage.
@@ -150,7 +152,13 @@ pub(crate) struct PackedSpellings(pub Vec<u8>);
 
 /// Hash a spelling once and reuse the result for probing and insertion.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct SpellingHash(pub u64);
+pub struct SpellingHash(pub(crate) u64);
+
+impl From<SpellingHash> for u64 {
+    fn from(value: SpellingHash) -> Self {
+        value.0
+    }
+}
 
 /// Number of ordinary spellings in one local membership index, excluding reservations.
 #[derive(Clone, Copy, Debug)]
@@ -223,33 +231,43 @@ pub(crate) enum SlotBounds {
 /// One packed buffer, its slot ranges and its ordinary membership index.
 #[derive(Debug, Clone)]
 pub(crate) struct SymbolSlots {
-    /// The writer releases this strong view on resume, clear, freeze or drop.
-    pub view: PublishedView,
     /// Global ID of the first local spelling, ordinary or reserved.
-    pub first: TextId,
+    pub(crate) first: TextId,
     /// All spellings appended in local ID order.
-    pub bytes: PackedSpellings,
+    pub(crate) bytes: PackedSpellings,
     /// One start per slot plus its terminal byte offset, initially zero.
-    pub boundaries: SlotBounds,
+    pub(crate) boundaries: SlotBounds,
     /// IDs visible to find by spelling.
-    pub ordinary: OrdinaryIndex,
+    pub(crate) ordinary: OrdinaryIndex,
     /// Fingerprint of local ordinary slot zero when that slot is indexed.
-    pub first_hash: SpellingHash,
+    pub(crate) first_hash: SpellingHash,
+}
+
+/// Membership representation of a frozen history, retained across worker changes.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum HistoryCoverage {
+    /// Every published ordinary spelling has a corresponding membership entry.
+    #[default]
+    Indexed,
+    /// A publisher retained the segments without building membership pages.
+    Segments,
 }
 
 /// A snapshot's bounded membership roots and addressable spelling segments.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct FragmentHistory {
+pub struct FragmentHistory {
+    /// A worker may read a snapshot published with a different index policy.
+    pub(crate) coverage: HistoryCoverage,
     /// Local index; descendants share fully written nodes.
-    pub members: MembershipEdge,
+    pub(crate) members: MembershipEdge,
     /// Protected membership index inherited from another writer family.
-    pub common: Option<MembershipEdge>,
+    pub(crate) common: Option<MembershipEdge>,
     /// Identity shared only by the unique continuing writer.
-    pub family: Option<WriterFamily>,
+    pub(crate) family: Option<WriterFamily>,
     /// Up to seven most recent parts waiting to form an ID tree.
-    pub pending: Option<Arc<PendingSegment>>,
+    pub(crate) pending: Option<Arc<PendingSegment>>,
     /// Completed ID trees in descending order of their first slot.
-    pub segments: Option<Arc<SegmentList>>,
+    pub(crate) segments: Option<Arc<SegmentList>>,
 }
 
 /// A tree and the preceding disjoint trees in the retained ID forest.
@@ -304,7 +322,19 @@ pub(crate) struct PendingSegment {
 
 /// Exclusive visibility limit for IDs in a shared page. Empty edges contain no IDs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct VisibleSlots(pub u64);
+pub struct VisibleSlots(pub(crate) u64);
+
+impl From<TextCount> for VisibleSlots {
+    fn from(count: TextCount) -> Self {
+        Self(count.0)
+    }
+}
+
+impl From<VisibleSlots> for u64 {
+    fn from(value: VisibleSlots) -> Self {
+        value.0
+    }
+}
 
 /// A page and the exclusive membership bound visible through this snapshot.
 #[derive(Debug, Clone, Default)]
@@ -346,13 +376,13 @@ pub(crate) struct HashPage {
     /// Only snapshots on this writer continuation may fill unused slots.
     pub writer: WriterFamily,
     /// Publishing a cell never changes a previously initialized entry.
-    pub words: [std::sync::OnceLock<WordMeta>; 8],
+    pub words: [OnceLock<WordMeta>; 8],
     /// The last eight cells are shared by all views and acquired on the ninth insertion.
-    pub overflow: std::sync::OnceLock<Box<[std::sync::OnceLock<WordMeta>; 8]>>,
+    pub overflow: OnceLock<Box<[OnceLock<WordMeta>; 8]>>,
     /// One-based head of each high-nibble collision chain, zero when empty.
-    pub buckets: [std::sync::atomic::AtomicU8; 16],
+    pub buckets: [AtomicU8; 16],
     /// Number of cells already published.
-    pub used: std::sync::atomic::AtomicU8,
+    pub used: AtomicU8,
 }
 
 /// One-based link in a page's collision chain; zero terminates it.
@@ -380,8 +410,13 @@ pub(crate) struct CollisionId {
     pub older_limit: VisibleSlots,
 }
 
-/// A copied buffer starts unpublished. Debug reports initialization without traversing the retained view.
-#[derive(Default)]
-pub(crate) struct PublishedView(
-    pub std::sync::OnceLock<std::sync::Mutex<Option<FrozenDictionary>>>,
-);
+/// Borrowed readable range of a frozen or writable dictionary.
+#[derive(Clone, Copy, Debug)]
+pub struct DictionaryView<'a> {
+    /// Immutable prefix, including a worker seed when present.
+    pub(crate) prefix: &'a FrozenDictionary,
+    /// Packed, writable suffix if any.
+    pub(crate) own: Option<&'a SymbolSlots>,
+    /// Exclusive ID limit when reading a live dictionary.
+    pub(crate) next: Option<TextCount>,
+}

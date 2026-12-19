@@ -1,23 +1,21 @@
 //! Stable term numbers and names.
-
-use crate::terms::collections::vocabularies;
-use crate::terms::interface::{Term, Terms};
-use crate::terms::types::{
-    AbsenceCause, DeclarationKind, DeclaredTerm, DependencyKind, DependencyOrigin, MappingKind,
-    ParameterKind, ReasonName, Symbol, SymbolMeaning, UnknownReason, ValueKind, WordBlock,
-    Wordness,
-};
-
 use super::constants::{
     BLOCK_SIZE, DECLARATION_OWNER, DEPENDENCY_OWNER, MAPPING_OWNER, NO_MANIFESTS,
     NO_SUCH_CONSTRUCT, NOT_A_DOCUMENT, NOT_A_KEYED_DOCUMENT, NOT_CODE, NOT_YET_READ, ORIGIN_OWNER,
     PARAMETER_OWNER, TERM_BASE, UNKNOWN_OWNER, VALUE_OWNER,
 };
-use super::types::{ReasonBytes, ReasonTextBytes, SymbolBytes};
-use ryo_table::NameText;
-/// Resolves each closed term to its declared text and number.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct TermsService;
+use super::interface::{Term, TermsServicePort};
+use super::types::{ReasonName, ReasonSpelling};
+use crate::terms::collections::vocabularies::interface::{VocabulariesItem, VocabularyPoint};
+use crate::terms::types::{
+    AbsenceCause, DeclarationKind, DeclaredTerm, DependencyKind, DependencyOrigin, MappingKind,
+    ParameterKind, Symbol, SymbolMeaning, UnknownReason, ValueKind, WordBlock, Wordness,
+};
+use instrumentation::{Instruments, PointName};
+use ryo_table::table::types::NameText;
+use ryo_tree::tree_read::types::ChildOrdinal;
+use strum::IntoEnumIterator as _;
+
 /// First reserved symbol assigned to this vocabulary block.
 const fn start_of(block: WordBlock) -> Symbol {
     super::types::wrap_symbol(
@@ -34,19 +32,84 @@ const fn start_of(block: WordBlock) -> Symbol {
                 },
     )
 }
-/// Encode the closed word using its block and ordinal.
-pub(crate) fn term_symbol<T>(term: T) -> Symbol
-where
-    T: Term,
-{
-    (u32::from(start_of(T::BLOCK)) + u32::from(term.number())).into()
+impl<T: Term> From<T> for Symbol {
+    fn from(term: T) -> Self {
+        let ordinal: ChildOrdinal = term.into();
+        (u32::from(start_of(T::BLOCK)) + u32::from(ordinal)).into()
+    }
 }
-impl Terms for TermsService {
+impl From<VocabularyPoint> for PointName {
+    fn from(value: VocabularyPoint) -> Self {
+        Self::from(<&'static str>::from(value))
+    }
+}
+
+/// Read closed vocabularies during typing using the query worker's measurement adapter.
+#[derive(Clone)]
+pub(super) struct TermsService<I, D, P, V, M, K, O> {
+    /// The recorder selected for the whole vocabulary request.
+    instruments: I,
+    /// Closed declaration kind words.
+    declarations: D,
+    /// Closed parameter kind words.
+    parameters: P,
+    /// Closed value kind words.
+    values: V,
+    /// Closed mapping kind words.
+    mappings: M,
+    /// Closed dependency kind words.
+    dependencies: K,
+    /// Closed dependency origin words.
+    origins: O,
+}
+
+impl<I, D, P, V, M, K, O> TermsService<I, D, P, V, M, K, O>
+where
+    I: Instruments,
+    D: VocabulariesItem<Word = DeclarationKind>,
+    P: VocabulariesItem<Word = ParameterKind>,
+    V: VocabulariesItem<Word = ValueKind>,
+    M: VocabulariesItem<Word = MappingKind>,
+    K: VocabulariesItem<Word = DependencyKind>,
+    O: VocabulariesItem<Word = DependencyOrigin>,
+{
+    /// Bind the query worker's instruments.
+    pub(super) const fn new(
+        instruments: I,
+        declarations: D,
+        parameters: P,
+        values: V,
+        mappings: M,
+        dependencies: K,
+        origins: O,
+    ) -> Self {
+        Self {
+            instruments,
+            declarations,
+            parameters,
+            values,
+            mappings,
+            dependencies,
+            origins,
+        }
+    }
+}
+
+impl<I, D, P, V, M, K, O> TermsServicePort for TermsService<I, D, P, V, M, K, O>
+where
+    I: Instruments,
+    D: VocabulariesItem<Word = DeclarationKind>,
+    P: VocabulariesItem<Word = ParameterKind>,
+    V: VocabulariesItem<Word = ValueKind>,
+    M: VocabulariesItem<Word = MappingKind>,
+    K: VocabulariesItem<Word = DependencyKind>,
+    O: VocabulariesItem<Word = DependencyOrigin>,
+{
     fn term_symbol<T>(&self, term: T) -> Symbol
     where
         T: Term,
     {
-        term_symbol(term)
+        Symbol::from(term)
     }
     fn unknown_symbol(&self, reason: UnknownReason) -> Symbol {
         (u32::from(start_of(WordBlock::Unknown)) + u32::from(u8::from(reason))).into()
@@ -61,14 +124,14 @@ impl Terms for TermsService {
         };
         let ordinal = u32::from(number).into();
         let text = match within / BLOCK_SIZE {
-            0 => vocabularies::declaration_kind::item::spelling_at(ordinal),
-            1 => vocabularies::parameter_kind::item::spelling_at(ordinal),
-            2 => vocabularies::value_kind::item::spelling_at(ordinal),
-            3 => vocabularies::mapping_kind::item::spelling_at(ordinal),
-            4 => vocabularies::dependency_kind::item::spelling_at(ordinal),
+            0 => self.declarations.spelling_at(ordinal),
+            1 => self.parameters.spelling_at(ordinal),
+            2 => self.values.spelling_at(ordinal),
+            3 => self.mappings.spelling_at(ordinal),
+            4 => self.dependencies.spelling_at(ordinal),
             5 => return SymbolMeaning::Unknown(number.into()),
-            6 => vocabularies::dependency_origin::item::spelling_at(ordinal),
-            _ => None,
+            6 => self.origins.spelling_at(ordinal),
+            _ => return SymbolMeaning::Unassigned,
         };
         text.map_or(SymbolMeaning::Unassigned, SymbolMeaning::Word)
     }
@@ -81,14 +144,13 @@ impl Terms for TermsService {
         }
     }
     fn declared_terms(&self) -> impl Iterator<Item = DeclaredTerm> {
-        use strum::IntoEnumIterator as _;
         fn declared<T>(term: T) -> DeclaredTerm
         where
             T: Term,
         {
             DeclaredTerm {
-                symbol: term_symbol(term),
-                text: term.text(),
+                symbol: Symbol::from(term),
+                text: term.into(),
             }
         }
         DeclarationKind::iter()
@@ -98,41 +160,6 @@ impl Terms for TermsService {
             .chain(MappingKind::iter().map(declared))
             .chain(DependencyKind::iter().map(declared))
             .chain(DependencyOrigin::iter().map(declared))
-    }
-    fn words_of(&self, block: WordBlock) -> Vec<NameText<'static>> {
-        (0..=u8::MAX)
-            .map_while(|number| {
-                let ordinal = u32::from(number).into();
-                match block {
-                    WordBlock::Declaration => {
-                        vocabularies::declaration_kind::item::spelling_at(ordinal)
-                    }
-                    WordBlock::Parameter => {
-                        vocabularies::parameter_kind::item::spelling_at(ordinal)
-                    }
-                    WordBlock::Value => vocabularies::value_kind::item::spelling_at(ordinal),
-                    WordBlock::Mapping => vocabularies::mapping_kind::item::spelling_at(ordinal),
-                    WordBlock::Dependency => {
-                        vocabularies::dependency_kind::item::spelling_at(ordinal)
-                    }
-                    WordBlock::Origin => {
-                        vocabularies::dependency_origin::item::spelling_at(ordinal)
-                    }
-                    WordBlock::Unknown => None,
-                }
-            })
-            .collect()
-    }
-    fn owner_of(&self, block: WordBlock) -> NameText<'static> {
-        match block {
-            WordBlock::Declaration => DECLARATION_OWNER,
-            WordBlock::Parameter => PARAMETER_OWNER,
-            WordBlock::Value => VALUE_OWNER,
-            WordBlock::Mapping => MAPPING_OWNER,
-            WordBlock::Dependency => DEPENDENCY_OWNER,
-            WordBlock::Unknown => UNKNOWN_OWNER,
-            WordBlock::Origin => ORIGIN_OWNER,
-        }
     }
     fn reason_name(&self, cause: AbsenceCause) -> NameText<'static> {
         match cause {
@@ -144,23 +171,58 @@ impl Terms for TermsService {
             AbsenceCause::NoManifests => NO_MANIFESTS,
         }
     }
+    fn owner_of(&self, block: WordBlock) -> NameText<'static> {
+        vocabulary_owner(block)
+    }
+    fn words_of(&self, block: WordBlock) -> Vec<NameText<'static>> {
+        if block == WordBlock::Unknown {
+            return Vec::new();
+        }
+        self.instruments
+            .measure(VocabularyPoint::Words.into(), || match block {
+                WordBlock::Declaration => self.declarations.ordered_words(),
+                WordBlock::Parameter => self.parameters.ordered_words(),
+                WordBlock::Value => self.values.ordered_words(),
+                WordBlock::Mapping => self.mappings.ordered_words(),
+                WordBlock::Dependency => self.dependencies.ordered_words(),
+                WordBlock::Origin => self.origins.ordered_words(),
+                WordBlock::Unknown => Vec::new(),
+            })
+    }
 }
-/// Decodes the symbol from its little-endian representation.
-#[must_use = "use the decoded symbol"]
-pub const fn symbol_from_le_bytes(bytes: SymbolBytes) -> Symbol {
-    super::types::wrap_symbol(u32::from_le_bytes(bytes))
+
+/// The schema label belonging to this block.
+const fn vocabulary_owner(block: WordBlock) -> NameText<'static> {
+    match block {
+        WordBlock::Declaration => DECLARATION_OWNER,
+        WordBlock::Parameter => PARAMETER_OWNER,
+        WordBlock::Value => VALUE_OWNER,
+        WordBlock::Mapping => MAPPING_OWNER,
+        WordBlock::Dependency => DEPENDENCY_OWNER,
+        WordBlock::Unknown => UNKNOWN_OWNER,
+        WordBlock::Origin => ORIGIN_OWNER,
+    }
 }
-/// Decodes the unknown reason from its little-endian representation.
-#[must_use = "use the decoded unknown reason"]
-pub const fn unknown_reason_from_le_bytes(bytes: ReasonBytes) -> UnknownReason {
-    super::types::wrap_unknown_reason(u8::from_le_bytes(bytes))
+
+impl Symbol {
+    /// The symbol reserved for empty text by the file facts contract.
+    pub const EMPTY_WORD: Self = super::types::wrap_symbol(0);
+    /// The absence of a file symbol.
+    pub const NO_SYMBOL: Self = super::types::wrap_symbol(u32::MAX);
 }
-/// Constructs a reason name from UTF-8 bytes.
-///
-/// # Panics
-///
-/// Invalid UTF-8 cannot name a catalog entry.
-#[must_use = "use the decoded catalog spelling"]
-pub const fn reason_name_literal<const N: usize>(bytes: &'static ReasonTextBytes<N>) -> ReasonName {
-    super::types::wrap_reason_name(crate::catalog::service::checked_spelling(bytes))
+
+impl ReasonName {
+    /// Name a reason in a language declaration.
+    #[must_use = "the declared name is returned by value"]
+    pub const fn literal(value: ReasonSpelling) -> Self {
+        super::types::wrap_reason_name(value)
+    }
+}
+
+impl UnknownReason {
+    /// Construct a constant reason code. The language owns the allocation of codes.
+    #[must_use = "the declared reason is returned by value"]
+    pub const fn declared<const CODE: u8>() -> Self {
+        super::types::wrap_unknown_reason(CODE)
+    }
 }

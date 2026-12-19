@@ -1,5 +1,5 @@
 // One keyword field retains the selector kind and source order.
-use super::super::contract::{
+use super::super::reading::{
     BraceFormatFieldExpectedRow, Expected, expected_rows, file, name, node, number, span,
 };
 /// Expected `BraceFormatField` rows for these inputs.

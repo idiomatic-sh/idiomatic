@@ -3,10 +3,11 @@
 
 use super::errors::NotesError;
 use crate::domain::fact_notes::types::Note;
-use ryo_language::Bytes;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 
 /// What every `notes` adapter implements.
-pub(crate) trait NotesPort: Send + Sync {
+pub(crate) trait NotesOutboundPort: Send + Sync {
     /// Writes `note` into `out`, in place of what it held.
     fn write(&self, note: &Note<'_>, out: &mut Bytes);
 
@@ -15,5 +16,5 @@ pub(crate) trait NotesPort: Send + Sync {
     /// # Errors
     ///
     /// `NotANote` when they do not hold exactly one: bytes cut short, or followed by more, are none.
-    fn note_in<'a>(&self, bytes: &'a Bytes) -> Result<Note<'a>, NotesError>;
+    fn note_in<'a>(&self, bytes: ByteSlice<'a>) -> Result<Note<'a>, NotesError>;
 }

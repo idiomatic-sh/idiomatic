@@ -1,10 +1,12 @@
 //! The types of the `workspaces` concept: plain data, public fields and derives, with no constructor and no inherent impl.
-
 use crate::domain::conditions::types::PlatformCondition;
 use crate::domain::paths::types::{
     Asked, Entry, EntryName, Matching, Placement, RepoPath, Section,
 };
 use crate::domain::rust_targets::types::{Manifest, Pattern, Platform};
+use std::collections::BTreeSet;
+use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::ops::Deref;
 
 /// A configuration found above a directory: what it says that the answer depends on, placed in the repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,7 +46,7 @@ pub(crate) struct Looking {
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Reason(pub Box<str>);
 
-impl std::ops::Deref for Reason {
+impl Deref for Reason {
     type Target = str;
 
     fn deref(&self) -> &Self::Target {
@@ -52,8 +54,8 @@ impl std::ops::Deref for Reason {
     }
 }
 
-impl std::fmt::Display for Reason {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for Reason {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(&self.0)
     }
 }
@@ -74,4 +76,13 @@ pub(crate) enum Exclusion {
     Excluded,
     /// It does not.
     Included,
+}
+
+/// The exact root declaration used to discover the workspace's member manifests.
+#[derive(Debug)]
+pub(crate) struct WorkspaceMembers {
+    /// The successfully loaded workspace root, including shared dependencies.
+    pub root: Manifest,
+    /// Files declared or discovered as members.
+    pub members: BTreeSet<RepoPath>,
 }

@@ -1,279 +1,293 @@
-//! Resolve non-node physical inputs, read stored tables, and fill provider relations without invoking collaborators.
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
+//! The `inputs` service.
+
+use super::interface::InputsServicePort;
+use super::schema::{InputCount, ProducerLoan};
+use super::types::ResolvedInput;
+use crate::fact_reader::types::FactSource;
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::types::FrameLoan;
+use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::steps::types::PlanNodeId;
-use crate::prepare::types::{BoundSource, Demand, PreparedProgram, Producer, TreeForm};
-use crate::run::concepts::native_tables::service as native;
-use crate::run::concepts::resources::interface::Resources;
-use crate::run::interface::PlanInputs;
-use crate::run::schema::FactSource;
-use crate::run::types::{
-    FactRows, FileBuffers, HeldRows, NativeExtent, NodeTable, RunPhase, SourceSlot, TableHandle,
-    WriterSlot,
-};
-use ryo_table::{RowCount, StoredRead as _, Tables};
+use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::prepare::types::{BoundSource, Producer, TreeForm};
+use crate::run::concepts::input_reader::interface::InputReaderServicePort;
+use crate::run::concepts::input_store::interface::InputStoreServicePort;
+use crate::run::concepts::inputs::schema::StorageTable;
+use crate::run::concepts::native_rows::interface::NativeRowsServicePort as _;
+use crate::run::concepts::native_tables::interface::{NativeReadPolicy, NativeTablesServicePort};
+use crate::run::concepts::native_tables::schema::NativeProjection;
+use crate::run::concepts::writers::interface::{WriterSessionServicePort as _, WritersServicePort};
+#[cfg(debug_assertions)]
+use crate::run::types::FrameColoring;
+use crate::run::types::{FactRows, HeldRows, NativeExtent, NodeTable, RunPhase, WriterSlot};
+use crate::steps::schema::NodeAddress;
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use instrumentation::Instruments;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::borrow::Borrow;
+use std::cell::OnceCell;
 
-/// Outcome of resolving one input ordinal before pulling any upstream node or relation fill.
-pub(crate) enum ResolvedInput<'p, 't, S: Tables + 't> {
-    /// The input reader is already opened and counted.
-    Ready(S::Reader<'t>),
-    /// The input requires filling or reading a relation fact.
-    Fact(FactSource<'p>),
-    /// The input requires evaluating an upstream node first.
-    Node(PlanNodeId),
+/// Select the native table reader once for all inputs of this worker.
+#[derive(Clone)]
+pub(super) struct InputsService<Policy, Y, Run = ()> {
+    /// Borrow the observer and materializer as one configured unit.
+    policy: Policy,
+    /// Output allocation for inputs with a known shape but no rows.
+    writers: Y,
+    /// Exclusive evaluation loan, present only during a read.
+    run: Run,
 }
 
-/// Read the active frame first, then the constant memo.
-pub(crate) fn stored<S>(
-    buffers: &FileBuffers<S>,
-    node: PlanNodeId,
-) -> &NodeTable<TableHandle<S::Table>>
-where
-    S: Tables,
+impl<I: Instruments, T: NativeTablesServicePort, Y: WritersServicePort>
+    InputsService<NativeReadPolicy<I, T>, Y>
 {
-    let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
-    match buffers.as_ref().frame.get(ordinal) {
-        None | Some(NodeTable::Absent) => buffers
-            .as_ref()
-            .constants
-            .get(ordinal)
-            .unwrap_or(&NodeTable::Absent),
-        Some(value) => value,
-    }
-}
-
-/// An actual empty population and a known-empty evaluation both stop downstream work.
-pub(crate) fn stored_stop<S>(
-    buffers: &FileBuffers<S>,
-    node: PlanNodeId,
-) -> crate::stops::types::StopAnswer
-where
-    S: Tables,
-{
-    match stored(buffers, node) {
-        NodeTable::Empty => crate::stops::types::StopAnswer::Empty,
-        NodeTable::Materialized(table)
-            if usize::from(buffers.as_ref().store.read(table.as_ref()).rows()) == 0 =>
-        {
-            crate::stops::types::StopAnswer::Empty
+    /// Retain each independently selected collaborator.
+    pub(super) fn new(instruments: I, tables: T, writers: Y) -> Self {
+        Self {
+            policy: NativeReadPolicy {
+                instruments,
+                tables,
+            },
+            writers,
+            run: (),
         }
-        NodeTable::Absent | NodeTable::Materialized(_) => crate::stops::types::StopAnswer::Proceed,
     }
 }
 
-/// Add the physical reader's rows to the instrumentation count for this node.
-pub(crate) fn count_input(total: &mut instrumentation::CountAmount, rows: RowCount) {
-    let rows = u64::try_from(usize::from(rows)).unwrap_or(u64::MAX);
-    *total = u64::from(*total).saturating_add(rows).into();
-}
-
-/// Store an acquired table in the caller's frame and open its single immutable reader.
-pub(crate) fn read_held<'t, S>(
-    store: &S,
-    slot: &'t std::cell::OnceCell<S::Table>,
-    table: S::Table,
-) -> Result<S::Reader<'t>, OperatorFault>
-where
-    S: Tables + 't,
-{
-    slot.set(table)
-        .map_err(|_in_use| OperatorFault::WrongBinding)?;
-    slot.get()
-        .map(|stored| store.read(stored))
-        .ok_or(OperatorFault::NotRun)
-}
-
-/// Read an already-filled relation from `inputs` and validate its physical width.
-pub(crate) fn read_filled_fact<'t, S>(
-    buffers: &FileBuffers<S>,
-    inputs: &impl PlanInputs<S>,
-    source: FactSource<'_>,
-    slot: &'t std::cell::OnceCell<S::Table>,
-) -> Result<S::Reader<'t>, OperatorFault>
-where
-    S: Tables + 't,
-{
-    match PlanInputs::<S>::facts(inputs, source.relation) {
-        FactRows::Lent(table) => {
-            let reader = read_held(&buffers.as_ref().store, slot, table)?;
-            if usize::from(reader.width()) == ryo_table::table::service::columns(source.shape).len()
-            {
-                Ok(reader)
-            } else {
-                Err(OperatorFault::ShapeMismatch)
-            }
-        }
-        FactRows::Refused(reason) => Err(reason),
+impl<I, T, Y> AsRef<T> for InputsService<NativeReadPolicy<I, T>, Y> {
+    fn as_ref(&self) -> &T {
+        &self.policy.tables
     }
 }
-
-/// Fill a relation on first demand in this file and validate its physical width.
-/// A refused fill leaves the slot open so a kernel can retry after a stop leaf.
-pub(crate) fn fill_and_read_fact<'t, S>(
-    buffers: &mut FileBuffers<S>,
-    inputs: &mut impl PlanInputs<S>,
-    resources: &mut impl Resources,
-    source: FactSource<'_>,
-    slot: &'t std::cell::OnceCell<S::Table>,
-) -> Result<S::Reader<'t>, OperatorFault>
-where
-    S: Tables + 't,
+impl<I, T, Y> Borrow<Y> for InputsService<NativeReadPolicy<I, T>, Y> {
+    fn borrow(&self) -> &Y {
+        &self.writers
+    }
+}
+impl<I: Instruments, T: NativeTablesServicePort, Y: WritersServicePort> InputsServicePort
+    for InputsService<NativeReadPolicy<I, T>, Y>
 {
-    let demand = crate::prepare::service::demands(source.program)
-        .iter()
-        .find(|entry| entry.input == source.relation)
-        .map_or(&Demand::Exists, |entry| &entry.demand);
-    inputs.fill(source.relation, demand, buffers, resources.symbols())?;
-    let _first_fill = buffers.as_mut().fills.insert(source.relation);
-    read_filled_fact(buffers, inputs, source, slot)
+    type Kit = I;
+    fn observer(&self) -> &I {
+        &self.policy.instruments
+    }
+    type Reader<'a, 'p, D, S, P, R>
+        = InputsService<NativeReadPolicy<&'a I, &'a T>, &'a Y, &'a mut Evaluation<'p, D, S, P, R>>
+    where
+        Self: 'a,
+        'p: 'a,
+        D: 'p,
+        S: Tables + 'p,
+        P: PlanInputsServicePort<S> + 'p,
+        R: FileResourcesServicePort + 'p;
 }
 
-/// Borrow a populated relation or propagate its provider refusal.
-pub(crate) fn lent_relation<'p, S>(
-    program: &'p PreparedProgram,
-    id: PlanNodeId,
-    buffers: &FileBuffers<S>,
-    phase: &RunPhase<'_>,
-) -> Option<FactSource<'p>>
-where
+impl<
+    'a,
+    'p,
+    I: Instruments,
+    T: NativeTablesServicePort,
+    Y: WritersServicePort,
+    W: InputsServicePort<Kit = I> + AsRef<T> + Borrow<Y>,
+    D,
     S: Tables,
+    P,
+    R,
+> From<(&'a W, &'a mut Evaluation<'p, D, S, P, R>)>
+    for InputsService<NativeReadPolicy<&'a I, &'a T>, &'a Y, &'a mut Evaluation<'p, D, S, P, R>>
 {
-    let node = program
-        .as_ref()
-        .nodes
-        .get(crate::prepare::concepts::demands::service::plan_index(id).0)?;
-    if matches!(phase, RunPhase::File(_))
-        && matches!(stored(buffers, id), NodeTable::Absent)
-        && node.fault.is_none()
-        && matches!(node.call, OperatorCall::Base(_))
-        && !matches!(node.sources.as_slice(), [BoundSource::Tree { .. }])
-        && let [Producer::Relation(relation)] = node.producers.as_slice()
+    fn from((worker, run): (&'a W, &'a mut Evaluation<'p, D, S, P, R>)) -> Self {
+        Self {
+            policy: NativeReadPolicy {
+                instruments: worker.observer(),
+                tables: worker.as_ref(),
+            },
+            writers: <W as Borrow<Y>>::borrow(worker),
+            run,
+        }
+    }
+}
+impl<
+    'p,
+    I: Instruments,
+    T: NativeTablesServicePort,
+    Y: WritersServicePort,
+    D,
+    S: Tables,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+> InputReaderServicePort<'p, S>
+    for InputsService<NativeReadPolicy<&I, &T>, &Y, &mut Evaluation<'p, D, S, P, R>>
+{
+    fn resolve_input<'t>(
+        &mut self,
+        owner: PlanNodeId,
+        ordinal: SourceOrdinal,
+        slot: &'t OnceCell<S::Table>,
+    ) -> Result<ResolvedInput<'p, S::Reader<'t>>, OperatorFault>
+    where
+        S: 't,
     {
-        return Some(FactSource {
-            program,
-            relation: *relation,
-            shape: node.source_shapes.first()?,
-        });
-    }
-    None
-}
-
-/// Resolve an input ordinal as far as possible without invoking `Run::run` or instrumented fills.
-pub(crate) fn resolve_input<'p, 't, D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'p, D, S, P, R>,
-    owner: PlanNodeId,
-    ordinal: SourceOrdinal,
-    slot: &'t std::cell::OnceCell<S::Table>,
-) -> Result<ResolvedInput<'p, 't, S>, OperatorFault>
-where
-    S: Tables + 't,
-    P: PlanInputs<S>,
-    R: Resources,
-{
-    let bound = run
-        .program
-        .as_ref()
-        .nodes
-        .get(crate::prepare::concepts::demands::service::plan_index(owner).0)
-        .ok_or(OperatorFault::NotRun)?;
-    let source = *bound
-        .producers
-        .get(usize::from(ordinal))
-        .ok_or(OperatorFault::MissingInput)?;
-    let held = |rows: HeldRows<S::Table>| match rows {
-        HeldRows::Held(table) => Ok(table),
-        HeldRows::Withheld(input) => Err(OperatorFault::Withheld(input)),
-    };
-    let result = match source {
-        Producer::Node(id) => {
-            if let Some(fact) = lent_relation(run.program, id, run.buffers, &run.inputs.phase()) {
-                return Ok(ResolvedInput::Fact(fact));
-            }
-            return Ok(ResolvedInput::Node(id));
-        }
-        Producer::Frontier(place) => held(run.inputs.frontier(place))?,
-        Producer::Hosted(number) => held(run.inputs.hosted(number))?,
-        Producer::Supplied(number) => held(run.inputs.supplied(number))?,
-        Producer::Observation(place) => held(run.inputs.observation(place))?,
-        Producer::Relation(id) => match (
-            bound.sources.get(usize::from(ordinal)),
-            run.inputs.phase(),
-            run.inputs.native_extent(id),
-        ) {
-            (
-                Some(BoundSource::Tree { form, columns, .. }),
-                RunPhase::File(file),
-                extent @ (NativeExtent::Own | NativeExtent::Whole),
-            ) if *form != TreeForm::TokenLinks => native::materialize(
-                run.buffers,
-                run.inputs,
-                run.resources,
-                native::Projection {
-                    writer: if matches!(bound.call, OperatorCall::Base(_)) {
-                        WriterSlot::Output(owner)
-                    } else {
-                        WriterSlot::Source(SourceSlot {
-                            node: owner,
-                            input: ordinal,
-                        })
+        let run = &mut *self.run;
+        self.policy.instruments.measure_result(
+            concat!(module_path!(), stringify!(::resolve_input)).into(),
+            || {
+                let Some(bound) = run.program.as_ref().nodes.get(NodeAddress::from(owner).0) else {
+                    return Err(OperatorFault::NotRun);
+                };
+                let Some(&source) = bound.producers.get(usize::from(ordinal)) else {
+                    return Err(OperatorFault::MissingInput);
+                };
+                let held = |rows: HeldRows<S::Table>| match rows {
+                    HeldRows::Held(table) => Ok(table),
+                    HeldRows::Withheld(input) => Err(OperatorFault::Withheld(input)),
+                };
+                let result = match source {
+                    Producer::Node(id) => {
+                        if let ProducerLoan::Lent(fact) = ProducerLoan::from((
+                            run.program,
+                            id,
+                            &run.buffers.scratch,
+                            &run.inputs.phase(),
+                        )) {
+                            return Ok(ResolvedInput::Fact(fact));
+                        }
+                        return Ok(ResolvedInput::Node(id));
+                    }
+                    Producer::Frontier(place) => held(run.inputs.frontier(place))?,
+                    Producer::Hosted(number) => held(run.inputs.hosted(number))?,
+                    Producer::Supplied(number) => held(run.inputs.supplied(number))?,
+                    Producer::Observation(place) => held(run.inputs.observation(place))?,
+                    Producer::Relation(id) => match (
+                        bound.sources.get(usize::from(ordinal)),
+                        run.inputs.phase(),
+                        run.inputs.native_extent(id),
+                    ) {
+                        (
+                            Some(BoundSource::Tree { form, columns, .. }),
+                            RunPhase::File(file),
+                            extent @ (NativeExtent::Own | NativeExtent::Whole),
+                        ) if *form != TreeForm::TokenLinks => {
+                            let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
+                                return Err(OperatorFault::MissingInput);
+                            };
+                            T::Rows::from((
+                                self.policy.tables,
+                                FrameLoan(&mut *run.buffers),
+                                &*run.inputs,
+                                &mut *run.resources,
+                            ))
+                            .materialize(
+                                NativeProjection {
+                                    writer: if matches!(bound.call, OperatorCall::Base(_)) {
+                                        WriterSlot::Output(owner)
+                                    } else {
+                                        WriterSlot::Source
+                                    },
+                                    shape,
+                                    form: *form,
+                                    columns,
+                                },
+                                extent,
+                                file,
+                            )?
+                        }
+                        _ => {
+                            let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
+                                return Err(OperatorFault::MissingInput);
+                            };
+                            return Ok(ResolvedInput::Fact(FactSource {
+                                program: run.program,
+                                relation: id,
+                                shape,
+                            }));
+                        }
                     },
-                    shape: bound
-                        .source_shapes
-                        .get(usize::from(ordinal))
-                        .ok_or(OperatorFault::MissingInput)?,
-                    form: *form,
-                    columns,
-                },
-                extent,
-                file,
-            )?,
-            _ => {
-                return Ok(ResolvedInput::Fact(FactSource {
-                    program: run.program,
-                    relation: id,
-                    shape: bound
-                        .source_shapes
-                        .get(usize::from(ordinal))
-                        .ok_or(OperatorFault::MissingInput)?,
-                }));
+                };
+                let reader = run.buffers.store.read_held(slot, result)?;
+                run.rows_in = InputCount::from((run.rows_in, reader.rows())).0;
+                Ok(ResolvedInput::Ready(reader))
+            },
+        )
+    }
+
+    fn open_node_input<'t>(
+        &mut self,
+        owner: PlanNodeId,
+        ordinal: SourceOrdinal,
+        producer: PlanNodeId,
+        slot: &'t OnceCell<S::Table>,
+    ) -> Result<S::Reader<'t>, OperatorFault>
+    where
+        S: 't,
+    {
+        let run = &mut *self.run;
+        let Some(bound) = run.program.as_ref().nodes.get(NodeAddress::from(owner).0) else {
+            return Err(OperatorFault::NotRun);
+        };
+        #[cfg(debug_assertions)]
+        if matches!(run.buffers.scratch.coloring, FrameColoring::Colored(_)) {
+            debug_assert!(
+                !run.buffers.scratch.released_nodes.contains(&producer),
+                "reading PlanNodeId({producer:?}) after static release in same file"
+            );
+        }
+        let result = match StorageTable::from((&run.buffers.scratch, producer)).0 {
+            NodeTable::Materialized(value) => value.as_ref().clone(),
+            NodeTable::Absent => return Err(OperatorFault::NotRun),
+            NodeTable::Empty => {
+                let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
+                    return Err(OperatorFault::MissingInput);
+                };
+                Y::Session::from((self.writers, FrameLoan(&mut *run.buffers)))
+                    .empty_source(producer, shape)?
             }
-        },
-    };
-    let reader = read_held(&run.buffers.as_ref().store, slot, result)?;
-    count_input(&mut run.rows_in, reader.rows());
-    Ok(ResolvedInput::Ready(reader))
+        };
+        let reader = run.buffers.store.read_held(slot, result)?;
+        run.rows_in = InputCount::from((run.rows_in, reader.rows())).0;
+        Ok(reader)
+    }
 }
 
-/// Open an already-evaluated upstream node table into `slot` and record its row count.
-pub(crate) fn open_node_input<'t, D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    owner: PlanNodeId,
-    ordinal: SourceOrdinal,
-    producer: PlanNodeId,
-    slot: &'t std::cell::OnceCell<S::Table>,
-) -> Result<S::Reader<'t>, OperatorFault>
-where
-    S: Tables + 't,
-{
-    let bound = run
-        .program
-        .as_ref()
-        .nodes
-        .get(crate::prepare::concepts::demands::service::plan_index(owner).0)
-        .ok_or(OperatorFault::NotRun)?;
-    let result = match stored(run.buffers, producer) {
-        NodeTable::Materialized(value) => value.as_ref().clone(),
-        NodeTable::Absent => return Err(OperatorFault::NotRun),
-        NodeTable::Empty => {
-            let shape = bound
-                .source_shapes
-                .get(usize::from(ordinal))
-                .ok_or(OperatorFault::MissingInput)?;
-            crate::run::concepts::writers::service::empty_source(run.buffers, producer, shape)?
+impl<S: Tables> InputStoreServicePort for S {
+    fn read_held<'t>(
+        &self,
+        slot: &'t OnceCell<Self::Table>,
+        table: Self::Table,
+    ) -> Result<Self::Reader<'t>, OperatorFault>
+    where
+        Self: 't,
+    {
+        if slot.set(table).is_err() {
+            return Err(OperatorFault::WrongBinding);
         }
-    };
-    let reader = read_held(&run.buffers.as_ref().store, slot, result)?;
-    count_input(&mut run.rows_in, reader.rows());
-    Ok(reader)
+        let Some(stored) = slot.get() else {
+            return Err(OperatorFault::NotRun);
+        };
+        Ok(self.read(stored))
+    }
+
+    fn read_filled_fact<'t>(
+        &self,
+        source: FactSource<'_>,
+        slot: &'t OnceCell<Self::Table>,
+        facts: FactRows<Self::Table>,
+    ) -> Result<Self::Reader<'t>, OperatorFault>
+    where
+        Self: 't,
+    {
+        match facts {
+            FactRows::Lent(table) => {
+                let reader = self.read_held(slot, table)?;
+                if usize::from(reader.width()) == source.shape.as_ref().len() {
+                    Ok(reader)
+                } else {
+                    Err(OperatorFault::ShapeMismatch)
+                }
+            }
+            FactRows::Refused(reason) => Err(reason),
+        }
+    }
 }

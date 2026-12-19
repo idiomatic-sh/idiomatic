@@ -1,18 +1,23 @@
 //! The `sequence_element` relation: one row for each position of a sequence of a data document.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::SequenceElement;
 
-use crate::cells::types::{FileId, Flag, Integer, NodeId};
-use crate::terms::types::Symbol;
-use crate::terms::types::ValueKind;
-use ryo_table::ByteSpan;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `sequence_element`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct SequenceElement;
+impl RelationDeclaration for Declaration {
+    type Item = SequenceElement;
+}
 
 /// The declaration of `sequence_element`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! sequence_element {
+    (@marker) => {
+        /// `sequence_element`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct SequenceElement;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -39,7 +44,7 @@ macro_rules! sequence_element {
                 /// The value decoded when it is text, otherwise empty. Free text: a decoded string is whatever the file says.
                 decoded Decoded: Symbol => Symbol;
                 /// What the value is.
-                kind Kind: ValueKind => Symbol(term_symbol);
+                kind Kind: ValueKind => Symbol($crate::terms::types::Symbol::from);
                 /// The element: its file and where it starts.
                 occurrence Occurrence: NodeId => Node;
                 /// Its place in the sequence.
@@ -66,5 +71,3 @@ macro_rules! sequence_element {
         }
     };
 }
-
-sequence_element!(row_types);

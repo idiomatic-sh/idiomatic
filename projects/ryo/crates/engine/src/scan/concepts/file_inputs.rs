@@ -1,8 +1,11 @@
-//! Per-file `FileInputs` (`PlanInputs` + `ScreenFile`) and `FileResources` (`Resources` + `RenderRows`).
+//! Per-file `FileInputsReader` (`PlanInputs` + `ScreenFileServicePort`) and `FileResourcesReader` (`Resources` + `RenderRows`).
 
-pub(crate) mod service;
+mod constants;
+pub mod factory;
+pub mod interface;
+mod service;
 #[cfg(test)]
 mod service_test;
-pub(crate) mod types;
+pub mod types;
 #[cfg(test)]
 mod types_test;

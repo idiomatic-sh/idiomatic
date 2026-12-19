@@ -1,0 +1,49 @@
+description = "Check arguments at the command boundary."
+why = "Keep validation in this module and register its adjacent tests."
+content = '''
+//! Checked input for `{{ resource }} {{ part }}`.
+{% if scaffold | default(false) %}
+pub(super) struct {{ part | pascal }}Schema {
+    pub(super) input: compile_error!("TM: declare the raw argument fields"),
+}
+
+type Request = compile_error!("TM: supply the checked request type");
+
+impl TryFrom<{{ part | pascal }}Schema> for Request {
+    type Error = compile_error!("TM: supply the schema error type");
+
+    fn try_from(schema: {{ part | pascal }}Schema) -> Result<Self, Self::Error> {
+        compile_error!("TM: convert the raw fields into a checked request or a typed refusal")
+    }
+}
+{% endif %}
+#[cfg(test)]
+#[path = "schemas_test.rs"]
+mod tests;
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource name." }
+part = { type = "identifier", from = "directory-name", description = "The command name." }
+
+[given]
+file = 'src/ledger/post/schemas.rs'
+params = { resource = 'ledger', part = 'post' }
+
+[[scenarios]]
+id = 'filled-schemas'
+scenario = 'A command provides the required declarations.'
+given.files.'src/ledger/post/schemas.rs' = '''
+pub(super) struct PostSchema { pub(super) amount: String }
+#[cfg(test)]
+#[path = "schemas_test.rs"]
+mod tests;
+'''
+
+[[scenarios]]
+id = 'missing-schemas-shape'
+scenario = 'An unrelated function cannot replace the required declarations.'
+given.files.'src/ledger/post/schemas.rs' = 'fn unrelated() {}'
+then.findings = [
+  { rule = 'schemas#template', path = 'src/ledger/post/schemas.rs' },
+]

@@ -13,3 +13,6 @@ pub(crate) const PARSED: &str = "parsed";
 pub(crate) const MALFORMED: &str = "malformed";
 /// The outcome of a carrier whose flags the library refused, so that it never read the pattern.
 pub(crate) const MALFORMED_FLAGS: &str = "malformed-flags";
+
+/// Constructor identifier name recognized as a dynamic regular-expression carrier.
+pub(crate) const REGEXP_CONSTRUCTOR: &str = "RegExp";

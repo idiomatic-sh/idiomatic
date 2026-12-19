@@ -1,7 +1,11 @@
 //! Exercises population behavior through the table ports.
-use crate::support::tables::builder::*;
+use crate::support::tables::factory::*;
 use crate::support::tables::fake::CountingStore;
-use ryo_table::{CellKind, KeyReach, PopulationEquality, StoredRead as _, Tables as _};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _, table::types::CellKind,
+    table::types::KeyReach, table::types::PopulationEquality,
+    worker_tables::interface::WorkerTablesServicePort as _,
+};
 
 #[test]
 fn a_key_reads_only_its_files_pieces() {

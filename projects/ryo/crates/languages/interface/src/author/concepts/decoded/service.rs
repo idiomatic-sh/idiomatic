@@ -1,16 +1,16 @@
-//! Stateless service implementing decoded property reads and binary64 formatting/exactness.
-
+//! Worker-bound service implementing decoded property reads and binary64 formatting/exactness.
 use super::constants::{
     BINARY_DIGIT_BITS, EXPONENT_BIAS, EXPONENT_MASK, FLOAT_SUFFIX, FLOAT_TEXT_CAPACITY,
     HEX_DIGIT_BITS, MANTISSA_BITS, MANTISSA_MASK, OCTAL_DIGIT_BITS, PRINTED_DIGITS_LIMIT,
 };
-use super::interface::Decoded;
+use super::interface::DecodedServicePort;
 use super::types::{DecodedText, FloatBits, FloatBuffer};
 use crate::author::concepts::element_reads::types::{ElementPropertyKey, Elements};
 use crate::author::types::ByteSlice;
-use ryo_relations::Flag;
-use ryo_table::{NameText, Position};
-use ryo_tree::PropertyId;
+use instrumentation::{Instruments, PointName};
+use ryo_relations::cells::types::Flag;
+use ryo_table::table::types::{NameText, Position};
+use ryo_tree::tree_read::types::PropertyId;
 use std::io::Write as _;
 
 /// Bit width of one digit in a prefixed binary, octal, or hexadecimal literal.
@@ -41,48 +41,31 @@ impl FloatBits {
     }
 }
 
-impl FloatBuffer {
-    /// Borrows the underlying stack byte slice mutably inside the concept.
-    #[inline]
-    pub(super) const fn as_mut_slice(&mut self) -> &mut FloatTextSlice {
-        &mut self.0
+/// Shared property reader and binary64 decoder with the worker's recorder.
+#[derive(Clone, Debug)]
+pub(super) struct DecodedService<I: Instruments> {
+    /// Recorder selected when registering the language.
+    instruments: I,
+}
+
+impl<I: Instruments> DecodedService<I> {
+    /// Bind the recorder once before reading any file.
+    pub(super) fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-/// Stateless unit service for `Decoded` operations.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct DecodedService;
-
-impl Decoded for DecodedService {
+impl<I: Instruments> DecodedServicePort for DecodedService<I> {
     fn binary64_text<'b>(&self, bits: FloatBits, buffer: &'b mut FloatBuffer) -> NameText<'b> {
-        let value = f64::from_bits(u64::from(bits));
-        let storage = buffer.as_mut_slice();
-        let mut written = {
-            let mut rest: &mut [u8] = storage;
-            if write!(rest, "{value}").is_err() {
-                0_usize
-            } else {
-                FLOAT_TEXT_CAPACITY.saturating_sub(rest.len())
-            }
-        };
-        let needs_suffix = value.is_finite()
-            && !storage
-                .get(..written)
-                .unwrap_or_default()
-                .iter()
-                .any(|byte| matches!(byte, b'.' | b'e' | b'E'));
-        if needs_suffix && let Some(tail) = storage.get_mut(written..) {
-            let mut rest = tail;
-            if rest.write_all(FLOAT_SUFFIX).is_ok() {
-                written = FLOAT_TEXT_CAPACITY.saturating_sub(rest.len());
-            }
-        }
-        let text = storage
-            .get(..written)
-            .map_or_else(Default::default, |slice| {
-                std::str::from_utf8(slice).unwrap_or_default()
-            });
-        NameText::from(text)
+        self.instruments.measure_leaf(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                // Retain the published replay point across the service rename.
+                stringify!(Binary64Writer.binary64_text)
+            )),
+            || spell(bits, buffer),
+        )
     }
 
     fn decoded_at<'e>(&self, elements: &'e Elements, at: Position) -> DecodedText<'e> {
@@ -102,9 +85,9 @@ impl Decoded for DecodedService {
         at: Position,
         property: PropertyId,
     ) -> DecodedText<'e> {
-        let table = &elements.inner().engine;
+        let table = &elements.0.engine;
         let properties = &table.decoded;
-        let text = <&[u8]>::from(table.decoded_text.as_slice());
+        let text = table.decoded_text.as_ref();
         let target = ElementPropertyKey {
             element: at,
             property,
@@ -130,15 +113,48 @@ impl Decoded for DecodedService {
     }
 }
 
+/// Write the canonical decimal spelling directly into caller-owned storage.
+fn spell(bits: FloatBits, buffer: &mut FloatBuffer) -> NameText<'_> {
+    let value = f64::from_bits(u64::from(bits));
+    let storage: &mut FloatTextSlice = &mut buffer.0;
+    let mut written = {
+        let mut rest: &mut [u8] = storage;
+        if write!(rest, "{value}").is_err() {
+            0_usize
+        } else {
+            FLOAT_TEXT_CAPACITY.saturating_sub(rest.len())
+        }
+    };
+    let Some(spelling) = storage.get(..written) else {
+        return NameText::default();
+    };
+    let needs_suffix = value.is_finite()
+        && !spelling
+            .iter()
+            .any(|byte| matches!(byte, b'.' | b'e' | b'E'));
+    if needs_suffix && let Some(tail) = storage.get_mut(written..) {
+        let mut rest = tail;
+        if rest.write_all(FLOAT_SUFFIX).is_ok() {
+            written = FLOAT_TEXT_CAPACITY.saturating_sub(rest.len());
+        }
+    }
+    match storage.get(..written).map(std::str::from_utf8) {
+        Some(Ok(text)) => NameText::from(text),
+        Some(Err(_)) | None => NameText::default(),
+    }
+}
+
 /// Checks whether a decimal spelling matches `bits` printed to the same significant digits.
 fn decimal_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
     let value = f64::from_bits(u64::from(bits)).abs();
     let bytes = <&str>::from(written).as_bytes();
-    if !bytes
-        .iter()
-        .all(|byte| byte.is_ascii_digit() || *byte == b'.')
-    {
-        return Flag::Lowered;
+    let mut decimal_point = false;
+    for byte in bytes {
+        match byte {
+            b'0'..=b'9' => {}
+            b'.' if !decimal_point => decimal_point = true,
+            _ => return Flag::Lowered,
+        }
     }
     let digits = || bytes.iter().filter(|byte| byte.is_ascii_digit());
     let Some(first) = digits().position(|byte| *byte != b'0') else {
@@ -148,7 +164,7 @@ fn decimal_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
             Flag::Lowered
         };
     };
-    let end = if bytes.contains(&b'.') {
+    let end = if decimal_point {
         digits().count()
     } else {
         digits()
@@ -167,7 +183,7 @@ fn decimal_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
         return Flag::Lowered;
     }
     let mut buffer = FloatBuffer::default();
-    let storage = buffer.as_mut_slice();
+    let storage: &mut FloatTextSlice = &mut buffer.0;
     let printed_len = {
         let mut rest: &mut [u8] = storage;
         if write!(rest, "{value:.0$e}", significant - 1_usize).is_err() {
@@ -175,9 +191,10 @@ fn decimal_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
         }
         FLOAT_TEXT_CAPACITY.saturating_sub(rest.len())
     };
-    let printed = storage
-        .get(..printed_len)
-        .unwrap_or_default()
+    let Some(formatted) = storage.get(..printed_len) else {
+        return Flag::Lowered;
+    };
+    let printed = formatted
         .iter()
         .take_while(|byte| **byte != b'e')
         .filter(|byte| byte.is_ascii_digit());
@@ -241,7 +258,9 @@ fn prefixed_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
     let zeros = mantissa.trailing_zeros();
     let significant = mantissa >> zeros;
     let significant_bits = significant.bit_width();
-    let exponent = i64::try_from((raw >> MANTISSA_BITS) & EXPONENT_MASK).unwrap_or_default();
+    let Ok(exponent) = i64::try_from((raw >> MANTISSA_BITS) & EXPONENT_MASK) else {
+        return Flag::Lowered;
+    };
     let trailing = exponent - EXPONENT_BIAS - i64::from(MANTISSA_BITS) + i64::from(zeros);
     if length != i64::from(significant_bits) + trailing {
         return Flag::Lowered;
@@ -249,9 +268,9 @@ fn prefixed_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
     let mut bit_index = 0_u32;
     let mut started = false;
     for byte in digits {
-        let digit = char::from(*byte)
-            .to_digit(1_u32 << width)
-            .unwrap_or_default();
+        let Some(digit) = char::from(*byte).to_digit(1_u32 << width) else {
+            return Flag::Lowered;
+        };
         if !started && digit == 0_u32 {
             continue;
         }
@@ -268,4 +287,11 @@ fn prefixed_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
         }
     }
     Flag::Raised
+}
+
+impl Default for FloatBuffer {
+    #[inline]
+    fn default() -> Self {
+        Self([0_u8; FLOAT_TEXT_CAPACITY])
+    }
 }

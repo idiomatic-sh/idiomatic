@@ -1,32 +1,50 @@
-//! Borrowing column slices and resolving relation names allocate nothing.
-use ryo_relations::{Catalog as _, CatalogService, RelationLookup};
+//! Measure borrowed columns and lookup operations independently.
+use dhat::{HeapStats, Profiler};
+use instrumentation::Off;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
 
-#[test]
-fn columns_answer_a_static_slice() {
-    let _profiler = dhat::Profiler::builder().testing().build();
-    let before = dhat::HeapStats::get().total_blocks;
-    let mut total = 0;
-    for &relation in CatalogService.all() {
-        total += std::hint::black_box(CatalogService.columns(relation)).len();
+/// A transient block or a change in retained storage fails the observed workload.
+fn check_heap(workload: fn()) {
+    let before = HeapStats::get();
+    workload();
+    let after = HeapStats::get();
+    assert_eq!(before.total_blocks, after.total_blocks);
+    assert_eq!(before.total_bytes, after.total_bytes);
+    assert_eq!(before.curr_blocks, after.curr_blocks);
+    assert_eq!(before.curr_bytes, after.curr_bytes);
+}
+
+/// Ensure both cold operations allocate nothing, then calibrate with a live byte.
+fn measure_catalog() {
+    let _profiler = Profiler::builder().testing().build();
+    let mut observed = 0_usize;
+    crate::catalog::catalog_workloads(|workload| {
+        check_heap(workload);
+        observed += 1;
+    });
+    assert_eq!(observed, 2, "the heap probe must run both operations");
+    let catalog = crate::composition::catalog(Off);
+    let reader = crate::composition::catalog(Off);
+    for &relation in catalog.all() {
+        let first = std::hint::black_box(catalog.columns(relation));
+        assert!(std::ptr::eq(first, catalog.columns(relation)));
+        assert_eq!(first, reader.columns(relation));
     }
-    let after = dhat::HeapStats::get().total_blocks;
-    assert_eq!(CatalogService.all().len(), 82);
-    assert!(total > 82);
-    assert_eq!(before, after);
-    let before_lookup = dhat::HeapStats::get();
-    for &relation in CatalogService.all() {
-        let name = std::hint::black_box(CatalogService.name(relation));
-        assert_eq!(
-            CatalogService.relation_named(name),
-            RelationLookup::Found(relation)
-        );
+
+    let before = HeapStats::get();
+    let control = std::hint::black_box(Box::new(1_u8));
+    let live = HeapStats::get();
+    drop(control);
+    let released = HeapStats::get();
+    assert_eq!(live.total_blocks - before.total_blocks, 1);
+    assert_eq!(live.curr_bytes - before.curr_bytes, 1);
+    assert_eq!(released.total_blocks, live.total_blocks);
+    assert_eq!(released.curr_bytes, before.curr_bytes);
+    assert_eq!(released.curr_blocks, before.curr_blocks);
+}
+
+ryo_replay::allocation_cases! {
+    fn columns_answer_a_static_slice() {
+        measure_catalog();
     }
-    let missing = std::hint::black_box("missing relation");
-    assert_eq!(
-        CatalogService.relation_named(missing.into()),
-        RelationLookup::NotARelation
-    );
-    let after_lookup = dhat::HeapStats::get();
-    assert_eq!(before_lookup.total_blocks, after_lookup.total_blocks);
-    assert_eq!(before_lookup.curr_bytes, after_lookup.curr_bytes);
 }

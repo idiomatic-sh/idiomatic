@@ -1,6 +1,6 @@
 // A builtin read has availability but no invented declaration.
 
-use super::super::contract::{
+use super::super::reading::{
     BindingReadExpectedRow, Expected, expected_rows, file, name, node, number, span,
 };
 

@@ -1,0 +1,59 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.rs"
+roles = ["input"]
+sha256 = "81430514e12520a3da806888ce479745d21658057879ca49520863cd1e9b1f19"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "84cab0d7e64ce0b13106f87f69827257fd1615957c5cbddf37095589507f143c"
+
+[components]
+"rows.parameter" = "src/domain/bindings/service.rs"
+"fill.parameter" = "src/domain/relations/collections/relations/parameter/item.rs"
+
+[operations]
+"rows.parameter" = 1
+"fill.parameter" = 1
+
+[[points]]
+operation = "fill.parameter"
+point = "ryo_rust::domain::relations::collections::relations::parameter::item::ParameterItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"rows.parameter" = ["decoded-rows"]
+"fill.parameter" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.parameter" = "ryo_rust::domain::bindings::service::BindingWriter.parameter_rows"
+
+[[points]]
+operation = "rows.parameter"
+point = "ryo_rust::domain::bindings::service::BindingWriter.parameter_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.parameter"
+point = "ryo_rust::domain::bindings::service::BindingWriter.parameter_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.parameter"
+point = "symbols.intern"
+calls = 14
+counts = {}
+
+[[points]]
+operation = "fill.parameter"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
+calls = 8
+counts = {}

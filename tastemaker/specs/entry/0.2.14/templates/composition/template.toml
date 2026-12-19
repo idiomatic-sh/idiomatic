@@ -1,0 +1,56 @@
+description = "Inject the inbound workflow into a single SDK handle."
+why = "Production and tests supply the workflow and any opened handles to the same build. It forwards every input directly to the adjacent entry factory."
+content = '''
+//! Wiring for {{ resource }} {{ part }}.
+{% if scaffold | default(false) %}
+//! Carry opened connections in the supplied inputs when this operation needs clients.
+use super::interface::{ {{- part | pascal }}EntryServicePort, {{ part | pascal }}Inputs};
+compile_error!("TM: import the same {{ part | pascal }}UseCase contract as the entry");
+{%- endif %}
+
+pub(crate) fn build(
+    workflow: impl {{ part | pascal }}UseCase,
+    inputs: {{ part | pascal }}Inputs,
+) -> impl {{ part | pascal }}EntryServicePort {
+    super::factory::new(workflow, inputs)
+}
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource captured from the entry path." }
+part = { type = "identifier", from = "directory-name", description = "The operation name." }
+
+[given]
+file = "src/resources/maps/locate/composition.rs"
+params = { resource = "maps", part = "locate" }
+
+[[scenarios]]
+id = "completed"
+scenario = "The entry binds the workflow received from the external caller."
+given.files."src/resources/maps/locate/composition.rs" = '''
+use super::interface::{LocateEntryServicePort, LocateInputs};
+use coordinates::interface::LocateUseCase;
+
+pub(crate) fn build(workflow: impl LocateUseCase, inputs: LocateInputs) -> impl LocateEntryServicePort {
+    super::factory::new(workflow, inputs)
+}
+'''
+
+[[scenarios]]
+id = "renamed-build"
+scenario = "An alternate function name cannot provide the production entry point."
+given.files."src/resources/maps/locate/composition.rs" = '''
+pub(crate) fn wire(workflow: impl LocateUseCase, inputs: LocateInputs) -> impl LocateEntryServicePort {
+    super::factory::new(workflow, inputs)
+}
+'''
+then.findings = [{ rule = "composition#template", path = "src/resources/maps/locate/composition.rs" }]
+
+[[scenarios]]
+id = "missing-build"
+scenario = "Importing the contracts leaves the production entry point missing."
+given.files.'src/resources/maps/locate/composition.rs' = '''
+use super::interface::{LocateEntryServicePort, LocateInputs};
+use coordinates::interface::LocateUseCase;
+'''
+then.findings = [{ rule = "composition#template", path = "src/resources/maps/locate/composition.rs" }]

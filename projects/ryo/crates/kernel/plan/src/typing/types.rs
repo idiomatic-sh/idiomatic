@@ -1,10 +1,19 @@
 //! Typing types: argument fault taxonomy, located fault wrapper, typing state, and typed query output.
 
 use crate::typing::errors::TypingError;
-use ryo_operators::{StepCount, StepScope};
-use ryo_relations::{RelationName, Vocabulary, WordBlock};
-use ryo_ryoql::{Attribution, CheckedQuery, ParameterType, QuerySpan, StepName};
-use ryo_table::{CellKind, ColumnName, NameText};
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::run::types::StepCount;
+use ryo_relations::description::types::ColumnDescription;
+use ryo_relations::description::types::RelationName;
+use ryo_relations::terms::types::WordBlock;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::query_tokens::types::Attribution;
+use ryo_ryoql::query_tokens::types::QuerySpan;
+use ryo_ryoql::query_tokens::types::StepName;
+use ryo_ryoql::ryo_ql_syntax::types::ParameterType;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::NameText;
 use std::collections::HashMap;
 /// Why an operator argument cannot be used, displayed inside [`TypingError::BadArgument`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,7 +77,7 @@ pub struct LocatedFault {
     pub error: TypingError,
 }
 
-/// Successful output of typing a [`ryo_ryoql::CheckedQuery`].
+/// Successful output of typing a [`ryo_ryoql::check::types::CheckedQuery`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypedQuery {
     /// Historical typed step count (including hosted declarations and unreferenced steps).
@@ -79,7 +88,7 @@ pub struct TypedQuery {
 
 /// Whether a source step represents native syntax-child edges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NativeEdges {
+pub enum NativeEdges {
     /// Source comes directly from native child edges (`syntax-child`).
     Native,
     /// Any other relation or transformed step.
@@ -88,7 +97,7 @@ pub(crate) enum NativeEdges {
 
 /// Whether a named capture group exists in a parsed regular expression.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CapturePresence {
+pub enum CapturePresence {
     /// The capture group is defined.
     Found,
     /// No capture group with that name exists.
@@ -97,7 +106,7 @@ pub(crate) enum CapturePresence {
 
 /// Whether an operand matches a requested kind category.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OperandMatch {
+pub enum OperandMatch {
     /// Operand belongs to the checked kind category.
     Matches,
     /// Operand belongs to another kind category.
@@ -106,7 +115,7 @@ pub(crate) enum OperandMatch {
 
 /// Whether two kinds or operands are compatible under a comparison or join.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum KindCompat {
+pub enum KindCompat {
     /// Operands or columns are compatible.
     Compatible,
     /// Operands or columns are incompatible.
@@ -115,7 +124,7 @@ pub(crate) enum KindCompat {
 
 /// Whether a schema contains at least one matching column kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ColumnPresence {
+pub enum ColumnPresence {
     /// At least one matching column is present.
     Present,
     /// No matching column is present.
@@ -124,7 +133,7 @@ pub(crate) enum ColumnPresence {
 
 /// Whether a call supplies a named argument slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ArgPresence {
+pub enum ArgPresence {
     /// Argument is present on the call.
     Present,
     /// Argument is absent on the call.
@@ -133,7 +142,7 @@ pub(crate) enum ArgPresence {
 
 /// Error constructor selector for unique-argument validation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum UniqueArgError {
+pub enum UniqueArgError {
     /// Extra or repeated argument on `render-syntax` or `fits-rendered`.
     Semantic,
     /// Extra or repeated argument on `span-between`.
@@ -146,66 +155,51 @@ pub(crate) enum UniqueArgError {
 
 /// Position of a join side column within the combined field vector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FieldIndex(pub usize);
-
-/// Running count of typed steps (hosted declarations plus statements).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TypedStepCount(pub usize);
+pub struct FieldIndex(pub usize);
 
 /// Named call argument slot spelling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SlotName(pub &'static str);
+pub struct SlotName(pub &'static str);
 
 /// Borrowed join side alias spelling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct JoinSideAlias<'a>(pub &'a str);
+pub struct JoinSideAlias<'a>(pub &'a str);
 
 /// Borrowed column name key for lookups and checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ColumnKey<'a>(pub &'a str);
+pub struct ColumnKey<'a>(pub &'a str);
 
 /// Borrowed relation name key for resolution.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct RelationLookupKey<'a>(pub &'a str);
+pub struct RelationLookupKey<'a>(pub &'a str);
 
 /// Borrowed operator name spelling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct OpName<'a>(pub &'a str);
+pub struct OpName<'a>(pub &'a str);
 
 /// Borrowed relation signature cell type word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TypeWord<'a>(pub &'a str);
+pub struct TypeWord<'a>(pub &'a str);
 
 /// Indefinite article (`a` or `an`) for refusal wording.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Article(pub &'static str);
+pub struct Article(pub &'static str);
 
 /// Owned word or column spelling extracted from a call argument.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ArgWord(pub String);
+pub struct ArgWord(pub String);
 
 /// Borrowed named capture group target for regex HIR inspection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct CaptureGroup<'a>(pub &'a str);
-
-/// One typed column tracked during `judge`.
-#[derive(Clone, Debug)]
-pub(crate) struct TypedColumn {
-    /// Column name.
-    pub name: ColumnName,
-    /// Storage cell kind.
-    pub kind: CellKind,
-    /// Closed vocabulary metadata (for `UnknownWord` checks).
-    pub words: Vocabulary,
-}
+pub struct CaptureGroup<'a>(pub &'a str);
 
 /// Typed output of a single lowered statement or source.
 #[derive(Clone, Debug)]
-pub(crate) struct TypedStep {
+pub struct TypedStep {
     /// Optional local step name and identity.
-    pub name: Option<StepName>,
+    pub name: StepLabel,
     /// Output columns in order.
-    pub fields: Vec<TypedColumn>,
+    pub fields: Vec<ColumnDescription>,
     /// Whether the step is per-file or cross-file.
     pub scope: StepScope,
     /// Whether this source is a native syntax-child edge relation (for `SiblingOverTree`).
@@ -214,7 +208,7 @@ pub(crate) struct TypedStep {
 
 /// Resolved operand type in a filter or scalar expression.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OperandKind {
+pub enum OperandKind {
     /// Column of a step with its cell kind.
     Column(CellKind),
     /// Declared parameter with its parameter type.
@@ -226,7 +220,8 @@ pub(crate) enum OperandKind {
 }
 
 /// One addressable join side column entry.
-pub(crate) struct SideColumn<'a> {
+#[derive(Debug)]
+pub struct SideColumn<'a> {
     /// Side alias.
     pub alias: JoinSideAlias<'a>,
     /// Column name.
@@ -237,25 +232,63 @@ pub(crate) struct SideColumn<'a> {
 
 /// Pre-resolved closed vocabulary words and owner name for one [`WordBlock`].
 #[derive(Clone, Debug)]
-pub(crate) struct ClosedWordSet {
+pub struct ClosedWordSet {
     /// Human-readable owner of the closed vocabulary.
     pub owner: NameText<'static>,
     /// Allowed word spellings for this block.
     pub words: Vec<NameText<'static>>,
 }
 
+/// Completed work and source attribution when a statement session refuses a query.
+#[derive(Debug, PartialEq, Eq)]
+pub struct TypingRefusal {
+    /// Hosted declarations and statements successfully typed before the fault.
+    pub steps: StepCount,
+    /// First failure with its source attribution.
+    pub fault: Box<LocatedFault>,
+}
+
+/// A checked query with its catalog, vocabulary and hosted declarations resolved.
+#[derive(Debug)]
+pub struct PreparedTyping<'a> {
+    /// Checked query supplied to the typing service.
+    pub(crate) query: &'a CheckedQuery,
+    /// `CatalogServicePort` relations referenced by the query.
+    pub(crate) catalog_steps: HashMap<RelationName, TypedStep>,
+    /// Closed vocabulary sets referenced by the resolved relations.
+    pub(crate) closed_words: HashMap<WordBlock, ClosedWordSet>,
+    /// Typed hosted declarations in input order.
+    pub(crate) hosted: Vec<TypedStep>,
+}
+
 /// Mutable state for typing one [`CheckedQuery`].
-pub(crate) struct TypingState<'a> {
+#[derive(Debug)]
+pub struct TypingState<'a> {
     /// Checked query being typed.
-    pub query: &'a CheckedQuery,
+    pub(crate) query: &'a CheckedQuery,
     /// Pre-resolved catalog relations referenced by `query`.
-    pub catalog_steps: HashMap<RelationName, TypedStep>,
+    pub(crate) catalog_steps: HashMap<RelationName, TypedStep>,
     /// Pre-resolved closed vocabulary sets referenced by `catalog_steps`.
-    pub closed_words: HashMap<WordBlock, ClosedWordSet>,
+    pub(crate) closed_words: HashMap<WordBlock, ClosedWordSet>,
     /// Typed steps pushed so far (hosted declarations first, then query steps).
-    pub steps: Vec<TypedStep>,
-    /// Historical typed step counter (hosted + statements).
-    pub step_count: TypedStepCount,
+    pub(crate) steps: Vec<TypedStep>,
     /// Current statement span.
-    pub span: QuerySpan,
+    pub(crate) span: QuerySpan,
+}
+
+/// A query statement has a name, while a relation input is addressed by its source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepLabel {
+    /// The source has no statement binding.
+    Input,
+    /// An explicit statement binding.
+    Named(StepName),
+}
+/// Policies shared by the operator-specific typing workers.
+#[derive(Debug)]
+pub(crate) struct CallInputs<C, R> {
+    /// Validate arguments and column constraints.
+    pub(crate) checks: C,
+    /// Resolve references to prior statements.
+    pub(crate) resolve: R,
 }

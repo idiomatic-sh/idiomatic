@@ -1,19 +1,30 @@
 //! Unit tests for `PublishRequest` construction.
-
 use super::types::{MemoAdmissionGate, PublishRequest};
+use crate::answers::types::AnswerWordsIndex;
+use crate::answers::types::{AbsentWord, RowKeeping};
+use crate::cross_file::concepts::joined::types::ShardPaths;
 use crate::cross_file::concepts::last_reader::types::WorkScope;
-use crate::scan::concepts::answers::types::{AbsentWord, RowKeeping};
-use crate::scan::concepts::outcomes::types::BindingPlace;
+use crate::scan::types::BindingPlace;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use ryo_operators::prepare::types::LogicalProgram;
+
 use crate::scan::service_test::fake_store::Store;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
-use ryo_operators::{
-    CompareService, InputNumber, KernelsService, LogicalNode, OperatorCall, PlanInput,
-    PlanInputList, PlanNodeId, Prepare as _, PrepareService, ProjectArguments, StepScope,
-};
-use ryo_programs::BoundEmit;
-use ryo_symbols::FrozenDictionary;
-use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::ProjectArguments;
+use ryo_operators::prepare::interface::PrepareServicePort as _;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_programs::bind::types::BoundEmit;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 
 type TestStore = Store;
 
@@ -23,15 +34,16 @@ fn publish_request_holds_bound_emit_and_scope() {
         name: ColumnName::from("file".to_owned()),
         kind: CellKind::File,
     }]);
-    let mut logical = ryo_operators::prepare::service::logical_program();
+    let operations = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
     let src = PlanInput::Supplied(InputNumber::from(0_usize));
-    ryo_operators::prepare::service::input(&mut logical, src, shape);
+    operations.input(&mut logical, src, shape);
     let call = OperatorCall::Project(ProjectArguments {
         from: 0_usize.into(),
         columns: vec![ColumnName::from("file".to_owned())],
     });
     let inputs = [src];
-    let _id = ryo_operators::prepare::service::node(
+    let _id = operations.node(
         &mut logical,
         LogicalNode {
             call: &call,
@@ -39,15 +51,19 @@ fn publish_request_holds_bound_emit_and_scope() {
             scope: StepScope::PerFile,
         },
     );
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let prepare = crate::scan::service_test::test_prepare();
+    let mut dict =
+        crate::cross_file::service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     let emit = BoundEmit {
         node: PlanNodeId::from(0_u32),
         subject: ColumnNumber::from(0_u32),
         key: Box::new([]),
     };
-    let file_bytes = FxHashMap::default();
+    let file_sources = FxHashMap::default();
+    let mut answer_words = AnswerWordsIndex::default();
+    let empty_path_ids = FxHashMap::default();
+    let shard_paths = ShardPaths::borrowing(&[], &empty_path_ids);
     let req = PublishRequest::<TestStore> {
         plan: &plan,
         emit: &emit,
@@ -63,8 +79,10 @@ fn publish_request_holds_bound_emit_and_scope() {
         carried_for_memo: &[],
         project_for_memo: &[],
         hosted_for_memo: &[],
-        paths: &[],
-        file_bytes: &file_bytes,
+        paths: &shard_paths,
+        file_sources: &file_sources,
+        words: &dict,
+        answer_words: &mut answer_words,
     };
     assert_eq!(req.admit_memo, MemoAdmissionGate::Skip);
 }

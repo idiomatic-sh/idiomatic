@@ -1,0 +1,33 @@
+description = "Every path granted construction authority must be placed by a wiring template."
+why = "Cross-file role discovery needs to read implementations in roots as well as consumers. Give this check the same root patterns as the discovery rule and exclude the wiring templates by placement. A matching filename without that placement cannot grant itself permission."
+
+query = '''
+param roots: set<string>;
+let found = select file, span from "syntax-tree" where kind = "source-file" and glob_any(file, $roots);
+emit found subject "file" key("span");
+'''
+
+[params.roots]
+type = "set<string>"
+description = "The construction paths read by the cross-file role check."
+
+[diagnostic]
+primary = "span"
+message = "this construction path has no wiring template"
+help = "Place the composition root through its architectural spec or move this code to an ordinary module."
+
+[given]
+include = ["src/**/*.rs"]
+params = { roots = ["src/edges/*/wire.rs"] }
+
+[[scenarios]]
+id = "unplaced-root"
+scenario = "A file matching a privileged path must have a placement, even before it selects a collaborator."
+given.files.'src/edges/reader/wire.rs' = 'fn bind() {}'
+then.findings = [{ path = "src/edges/reader/wire.rs", line = 1 }]
+
+[[scenarios]]
+id = "ordinary-module"
+scenario = "Names outside the privileged locations carry no authority."
+given.files.'src/internal/wire.rs' = 'fn bind() {}'
+then.findings = []

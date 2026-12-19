@@ -1,7 +1,7 @@
 //! Verify closed wire-name conversions for operator points, counts, and outcomes.
 use super::constants::{FILL, ROWS_IN, ROWS_OUT, RUN};
 use crate::compare::types::Function;
-use crate::operator_catalog::concepts::name::types::OperatorName;
+use crate::operator_catalog::types::OperatorName;
 use crate::run::types::{OperatorsOutcome, OperatorsPoint};
 use instrumentation::{CountName, OutcomeName, PointName};
 
@@ -18,6 +18,10 @@ fn converts_operator_points_counts_and_outcomes_to_wire_names() {
         "Proceed"
     );
     assert_eq!(<&str>::from(PointName::from(RUN)), "operators.run");
+    assert_eq!(
+        <&str>::from(PointName::from(OperatorsPoint::WorkerRestrict)),
+        "operators.worker.restrict"
+    );
     assert_eq!(<&str>::from(PointName::from(FILL)), "operators.fill");
     assert_eq!(
         <&str>::from(PointName::from(OperatorsPoint::Prepare)),

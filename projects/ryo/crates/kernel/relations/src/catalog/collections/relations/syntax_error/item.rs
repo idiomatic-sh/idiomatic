@@ -1,17 +1,23 @@
 //! The `syntax_error` relation: a diagnostic of the parser, kept beside the recovered tree.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::SyntaxError;
 
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `syntax_error`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct SyntaxError;
+impl RelationDeclaration for Declaration {
+    type Item = SyntaxError;
+}
 
 /// The declaration of `syntax_error`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! syntax_error {
+    (@marker) => {
+        /// `syntax_error`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct SyntaxError;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -53,5 +59,3 @@ macro_rules! syntax_error {
         }
     };
 }
-
-syntax_error!(row_types);

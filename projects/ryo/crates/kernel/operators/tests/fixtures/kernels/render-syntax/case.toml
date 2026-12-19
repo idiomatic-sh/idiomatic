@@ -1,0 +1,82 @@
+corpus_revision = "9342229537b221021c571d26db34e83132d5f28f"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+operator = "render-syntax"
+producer = "Frozen output of the #193 native operator worker on the six-row workload with alternating rendered and nonapplicable expression responses from projects/ryo/crates/kernel/operators/tests/support/run/operations.rs."
+workload = "Rebuild the selected typed call, all source tables, source bytes, and dictionary from the original worker."
+schema = "Check complete returned row words, ordered names, physical column kinds and all decoded dictionary spellings."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "9e81dd144b29231f96d8b0136d087c8e867d28a8c5b706b65c16d04c5d6f2a95"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "840b17874be9dabb96d0e30dd22b9d7ec82c107ab9c07b7e654e1a7ac246b80d"
+
+[components]
+"kernel.unary-policy" = "src/kernels/concepts/scan_bindings/service.rs"
+"item.render-syntax" = "src/operator_catalog/collections/operators/render_syntax/item.rs"
+
+[operations]
+"kernel.unary-policy" = 1
+"policy.render" = 1
+"item.render-syntax" = 1
+
+[[points]]
+operation = "kernel.unary-policy"
+point = "ryo_operators::kernels::concepts::scan_bindings::service::single_source"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "item.render-syntax"
+point = "ryo_operators::operator_catalog::collections::operators::render_syntax::item::run"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.render"
+point = "operators.policy.writers"
+# The render operation opens its output through the worker's writer policy.
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.render"
+point = "operators.admission.decision"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.render"
+point = "operators.policy.kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.render"
+point = "operators.policy.resolve_input"
+calls = 1
+counts = {}
+outcomes = { Fact = 1 }
+
+[[points]]
+operation = "policy.render"
+point = "operators.policy.single_source"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.render"
+point = "operators.unary.render"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[expected_outputs]
+"kernel.unary-policy" = ["ordered-table-and-dictionary"]
+"policy.render" = ["ordered-table-and-dictionary"]
+"item.render-syntax" = ["ordered-table-and-dictionary"]

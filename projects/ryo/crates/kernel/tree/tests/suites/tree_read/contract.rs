@@ -1,15 +1,20 @@
 //! Exercise every direct public tree observation on one two-element tree.
-use ryo_table::{ByteSpan, Position};
-use ryo_tree::{tree_read::service::presence_of, *};
+use instrumentation::Off;
+use ryo_table::table::types::{ByteSpan, Position};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_read::types::*;
+use ryo_tree::trees::interface::TreesServicePort as _;
+
 #[test]
 fn tree_read_conforms() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
-    let mut writer_state = writer(&mut tree, 3.into());
+    let mut tree = crate::trees(Off).empty();
+    let writer_state = tree.writer(3.into());
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.decoded_token(2.into(), 1.into(), 0.into(), 1.into(), "x".into());
     writer_state.set_syntax_acceptance(SyntaxAcceptance::Accepted);
     writer_state.leave_node(1.into());
-    let read = finished(&mut writer_state);
+    let read = writer_state.finished();
     let root = Position::from(0);
     let token = Position::from(1);
     assert_eq!(read.kind_of(root), 1.into());
@@ -44,8 +49,5 @@ fn tree_read_conforms() {
     assert_eq!(read.ending_at(1.into()).collect::<Vec<_>>(), [root, token]);
     assert_eq!(read.form_of(token), ElementForm::Token);
     assert_eq!(read.implied_of(root), Implied::No);
-    assert_eq!(
-        presence_of(read.kinds_present(), 2.into()),
-        Presence::Present
-    );
+    assert_eq!(read.presence_of(2.into()), Presence::Present);
 }

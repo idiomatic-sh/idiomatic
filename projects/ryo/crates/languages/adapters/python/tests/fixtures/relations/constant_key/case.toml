@@ -1,0 +1,100 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "5e8c9722228866ca934665918cbf9bdf79b1ba922232aa1d714f2f5edc82762b"
+
+[[files]]
+path = "key.id.txt"
+roles = ["input"]
+sha256 = "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
+
+[components]
+"model.prepare_key_table" = "src/domain/model/service.rs"
+"analysis.constant_key" = "src/domain/key_facts/service.rs"
+"fill.constant_key.key" = "src/domain/relations/collections/relations/constant_key/item.rs"
+"fill.constant_key" = "src/domain/relations/collections/relations/constant_key/item.rs"
+
+[operations]
+"model.prepare_key_table" = 1
+"analysis.constant_key" = 1
+"fill.constant_key.key" = 1
+"fill.constant_key" = 1
+
+[[points]]
+operation = "fill.constant_key"
+point = "ryo_python::domain::relations::collections::relations::constant_key::item::ConstantKeyItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.constant_key.key"
+point = "ryo_python::domain::relations::collections::relations::constant_key::item::ConstantKeyItem.fill_key"
+calls = 1
+counts = { key_count = 1, key_ordinal = 1 }
+
+[expected_outputs]
+"model.prepare_key_table" = ["decoded-rows"]
+"analysis.constant_key" = ["decoded-rows"]
+"fill.constant_key.key" = ["decoded-rows"]
+"fill.constant_key" = ["decoded-rows"]
+
+[entry_clocks]
+"model.prepare_key_table" = "ryo_python::domain::model::service::KeyTablePreparer.prepare_key_table"
+"analysis.constant_key" = "ryo_python::domain::key_facts::service::KeyFactsService.keyed"
+
+[[points]]
+operation = "analysis.constant_key"
+point = "ryo_python::domain::key_facts::service::KeyFactsService.keyed"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.constant_key.key"
+point = "ryo_python::domain::key_facts::service::KeyFactsService.keyed"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.constant_key"
+point = "ryo_python::domain::key_facts::service::KeyFactsService.keyed"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "model.prepare_key_table"
+point = "ryo_python::domain::model::service::KeyTablePreparer.prepare_key_table"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.constant_key"
+point = "ryo_python::domain::model::service::KeyTablePreparer.prepare_key_table"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.constant_key.key"
+point = "ryo_python::domain::model::service::KeyTablePreparer.prepare_key_table"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.constant_key"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.constant_key.key"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

@@ -1,9 +1,19 @@
 //! Historical queue answers and exclusive source/reader boundaries for the ordered kernels.
-use super::item::Pairing;
-use super::types::Input;
+use super::types::{FileScope, Input, Pairing};
+use crate::cases::Recipe;
+use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::test_tables::{TestTable, TestWriter};
-use crate::{OperatorFault, OutputColumn, Side};
-use ryo_table::{CellKind, CellWord, ColumnName, Shape, ShapeColumn, TableWrite as _};
+use crate::{
+    operands::types::OutputColumn, operands::types::Side, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorName,
+};
+use instrumentation::Off;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 
 /// Exercise the actual two-sided join over public column readers and a separate writer.
 pub(crate) fn outcomes(
@@ -42,13 +52,11 @@ pub(crate) fn outcomes(
     let right_read = right_rows.reader();
     let keys = std::slice::from_ref(&key_name);
     let left_input = Input {
-        rows: &left_read,
         shape: &shape,
         keys,
         order: &order_name,
     };
     let right_input = Input {
-        rows: &right_read,
         shape: &shape,
         keys,
         order: &order_name,
@@ -68,14 +76,17 @@ pub(crate) fn outcomes(
         .collect::<Vec<_>>()
         .into();
     let mut writer = TestWriter::new(&out_shape);
-    super::item::run(
-        &left_input,
-        &right_input,
-        &output,
-        pairing,
-        excluded,
-        &mut writer,
-    )?;
+    {
+        let bindings = crate::run_factory::paired_columns(Off);
+        let mut active = pairs::open(&bindings, &left_read, &right_read, [], &mut writer);
+        pairs::ordered_pair(&mut active).pair_rows(
+            &left_input,
+            &right_input,
+            &output,
+            pairing,
+            excluded.map_or(FileScope::All, FileScope::Excluding),
+        )?;
+    }
     writer
         .finish()
         .rows_as_words()
@@ -94,7 +105,7 @@ fn ordered_match_succeeds() {
 }
 
 fn signed_orders() {
-    let dictionary = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
 
     crate::cases::check(
         "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/ordered_match/test.rs",
@@ -175,7 +186,7 @@ fn signed_orders() {
 }
 
 fn grouped_orders() {
-    let dictionary = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     crate::cases::check(
         "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/ordered_match/test.rs",
         "input_permutation_has_no_effect",
@@ -252,7 +263,7 @@ fn grouped_orders() {
 
 #[test]
 fn ordered_match_refuses() {
-    let dictionary = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
 
     crate::cases::check(
         "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/ordered_match/test.rs",
@@ -327,25 +338,28 @@ fn distinct_ordinals(
         },
     };
     let mut writer = TestWriter::new(&columns(&[(output_name.as_ref(), CellKind::Number)]));
-    let dictionary = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
-    super::item::run(
-        &Input {
-            rows: &lhs.reader(),
-            shape: &left,
-            keys: std::slice::from_ref(&left_key),
-            order: &left_order,
-        },
-        &Input {
-            rows: &rhs.reader(),
-            shape: &right,
-            keys: std::slice::from_ref(&right_key),
-            order: &right_order,
-        },
-        &[picked],
-        Pairing::Consume(&dictionary),
-        None,
-        &mut writer,
-    )?;
+    let dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
+    {
+        let bindings = crate::run_factory::paired_columns(Off);
+        let left_reader = lhs.reader();
+        let right_reader = rhs.reader();
+        let mut active = pairs::open(&bindings, &left_reader, &right_reader, [], &mut writer);
+        pairs::ordered_pair(&mut active).pair_rows(
+            &Input {
+                shape: &left,
+                keys: std::slice::from_ref(&left_key),
+                order: &left_order,
+            },
+            &Input {
+                shape: &right,
+                keys: std::slice::from_ref(&right_key),
+                order: &right_order,
+            },
+            &[picked],
+            Pairing::Consume(&dictionary),
+            FileScope::All,
+        )?;
+    }
     Ok(writer.finish().rows_as_words())
 }
 
@@ -390,4 +404,16 @@ mod dispatch;
 fn domain_physical_plan_collections_kernels_ordered_match_item_test_succeeds()
 -> Result<(), OperatorFault> {
     dispatch::test::check()
+}
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &crate::cases::operator_calls(),
+        operator_sample!(OrderedMatch, super::factory::new),
+        OperatorName::OrderedMatch,
+        &[0, 1],
+        crate::cases::projected(&[("origin", CellKind::Node), ("peer", CellKind::Node)]),
+        Recipe::Read,
+    );
 }

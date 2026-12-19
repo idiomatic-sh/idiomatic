@@ -1,7 +1,7 @@
 //! Control-flow graph identifiers, edge and step vocabularies, and fact rows.
 
-use ryo_relations::Flag;
-use ryo_table::Position;
+use ryo_relations::cells::types::Flag;
+use ryo_table::table::types::Position;
 
 /// Zero-based basic-block number within a file's control-flow graphs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

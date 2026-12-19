@@ -1,22 +1,20 @@
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason no relation reads it.
 
 use super::contract::{KindName, KindSample, Sample, SampleText, Why};
-
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::constants::{EXPRESSION, NAME, NEVER_WRITTEN, PART, STATEMENT, TYPE};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{TRIVIA, UNREAD_TEXT};
-use crate::domain::syntax::service::{kind_bits, kind_name, kinds};
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::constants::{LITERAL, OPERATOR, PUNCTUATION};
 use crate::domain::tokens::types::Token;
-
 /// Every kind, in the order of their numbers, with how the language shows it.
 pub(super) fn shown() -> Vec<KindSample> {
-    kinds()
+    syntax_types::kinds()
         .map(|kind| KindSample {
-            kind: KindName(<&str>::from(kind_name(kind)).into()),
-            bits: kind_bits(kind),
+            kind: KindName(<&str>::from(syntax_types::kind_name(kind)).into()),
+            bits: syntax_types::kind_bits(kind),
             sample: sample(kind),
         })
         .collect()

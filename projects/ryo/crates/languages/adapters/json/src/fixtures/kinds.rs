@@ -1,20 +1,28 @@
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason
 //! no relation reads it.
-
 use super::contract::{KindName, KindSample, Sample, SampleText, Why};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{PUNCTUATION, THROUGH_PARTS, TRIVIA, UNREAD_TEXT};
-use crate::domain::syntax::service::{kind_bits, kinds};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use ryo_language::KindBits;
+use strum::IntoEnumIterator as _;
+
+/// Independently enumerate all declared grammar variants in storage order.
+pub(crate) fn all() -> impl Iterator<Item = Kind> {
+    Node::iter()
+        .map(Kind::Node)
+        .chain(Token::iter().map(Kind::Token))
+        .chain(Extra::iter().map(Kind::Extra))
+}
 
 /// Every kind, in the order of their numbers, with how the language shows it.
 pub(super) fn shown() -> Vec<KindSample> {
-    kinds()
+    all()
         .map(|kind| KindSample {
             kind: KindName(format!("{kind:?}")),
-            bits: kind_bits(kind),
+            bits: KindBits::from(kind),
             sample: sample(kind),
         })
         .collect()

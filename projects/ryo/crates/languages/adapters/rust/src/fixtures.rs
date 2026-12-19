@@ -1,23 +1,19 @@
 //! What the language's conformance is held to besides the files of its fixtures: how each kind of its trees is shown and the typed rows
 //! each fixture must give.
+use self::contract::{Expected, Fixtures, Shape, Unfilled};
+use crate::outbound::syntax::fixtures::library;
 
 #[cfg(test)]
 pub(crate) mod consulted_test;
 pub(crate) mod contract;
 pub(crate) mod contracts;
 pub(crate) mod decode;
-mod invalid_manifest;
 pub(crate) mod kinds;
-mod packages;
-mod patched;
+pub(crate) mod manifest;
 pub(crate) mod project;
 #[cfg(test)]
 pub(crate) mod reading;
-#[cfg(not(bless))]
-mod relations;
-
-use self::contract::{Expected, Fixtures, Shape, Unfilled};
-use crate::outbound::syntax::fixtures::library;
+pub(crate) mod relations;
 
 /// The fixtures of the language.
 #[must_use = "returns the full fixture set used by crate tests"]
@@ -25,15 +21,22 @@ pub(crate) fn expected() -> Fixtures {
     Fixtures {
         kinds: kinds::shown(),
         relations: stated_relations(),
-        manifests: vec![
-            invalid_manifest::expected(),
-            packages::expected(),
-            patched::expected(),
-        ],
+        manifests: manifest::expected(),
         shape: Some(Shape::Walk(library::walk())),
         oracle: Some(library::oracle()),
         unfilled: stated_unfilled(),
     }
+}
+
+/// Select by fixture folder since more than one input can exercise a catalog relation.
+pub(crate) fn relation_fixture(folder: &str) -> Expected {
+    if let Some(reference) = relations::additional(folder) {
+        return reference;
+    }
+    relations::expected()
+        .into_iter()
+        .find(|reference| reference.relation == folder)
+        .expect("typed reference rows for the selected fixture folder")
 }
 
 /// The rows each relation read from trees is held to.

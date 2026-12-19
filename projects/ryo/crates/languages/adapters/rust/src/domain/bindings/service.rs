@@ -1,102 +1,179 @@
-//! The `bindings` service: free functions named by verb that read what a pattern binds, with no IO
-//! and no ports. A `let` or a parameter binds a name when its pattern is one name.
-
+//! Read Rust bindings and stream their rows in syntax order.
 use super::constants::NONE;
-use super::types::{
-    Annotated, Binding, BindingSpread, Constness, LetPattern, Patternness, PossibleConstant,
-    Preludeness,
-};
+use super::constants::SELF_VALUE;
+use super::interface::BindingsServicePort;
+use super::types::Annotated;
+use super::types::Binding;
+use super::types::BindingSpread;
+use super::types::Constness;
+use super::types::LetPattern;
+use super::types::Patternness;
+use super::types::PossibleConstant;
+use super::types::Preludeness;
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::FileParts;
+use crate::domain::file_view::types::VisitScope;
+use crate::domain::navigation::interface::NavigationServicePort;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{
-    child, end, first_body, first_node, is_root, kind, name_text, node_after, parent, start,
-};
-use crate::domain::syntax::types::{Kind, Rootness};
+use crate::domain::refinements::constants::POSITIONAL;
+use crate::domain::refinements::constants::RECEIVER;
+use crate::domain::refinements::constants::VARIADIC;
+use crate::domain::scopes::interface::ScopesServicePort;
+use crate::domain::scopes::types::Namelessness;
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::Rootness;
 use crate::domain::tokens::types::Token;
-use ryo_language::Tree;
+use ryo_language::AnnotatesRow;
+use ryo_language::AssignsRow;
+use ryo_language::ByteSpan;
+use ryo_language::CellsServicePort as Cells;
+use ryo_language::Dictionary;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::NameText;
+use ryo_language::ParameterRow;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
 
-/// The `NAME` node a `let` or a parameter at `owner` binds: its pattern is one name, and not a
-/// destructuring or a wildcard.
-#[must_use = "discarding the returned value drops computed data"]
-fn bound_name(tree: &Tree<'_>, owner: ryo_language::Position) -> Option<ryo_language::Position> {
-    let pattern = first_body(tree, owner)?;
-    if kind(tree, pattern) != Kind::Node(Node::IdentPat) {
-        return None;
-    }
-    child(tree, pattern, Kind::Node(Node::Name))
+use ryo_language::Symbol;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
+use ryo_language::author::concepts::element_reads::types::Tree;
+/// Rust bindings and their worker-bound policies.
+#[derive(Clone)]
+pub(super) struct BindingsService<I, V, E, C, A, S> {
+    /// Worker recorder.
+    instruments: I,
+    /// Visited file and symbol access.
+    view: V,
+    /// Typed syntax element reader.
+    elements: E,
+    /// Catalog cell encoder.
+    cells: C,
+    /// Syntax navigation selected by the worker.
+    navigation: A,
+    /// Lexical scopes and owners.
+    scopes: S,
 }
-
-/// Whether a kind of node is a pattern, or a part of one.
-fn is_pattern(kind: Kind) -> Patternness {
-    if matches!(
-        kind,
-        Kind::Node(
-            Node::BoxPat
-                | Node::ConstBlockPat
-                | Node::DerefPat
-                | Node::IdentPat
-                | Node::LiteralPat
-                | Node::MacroPat
-                | Node::OrPat
-                | Node::ParenPat
-                | Node::PathPat
-                | Node::RangePat
-                | Node::RecordPat
-                | Node::RecordPatField
-                | Node::RecordPatFieldList
-                | Node::RefPat
-                | Node::RestPat
-                | Node::SlicePat
-                | Node::TuplePat
-                | Node::TupleStructPat
-                | Node::WildcardPat
-        )
-    ) {
-        Patternness::Pattern
-    } else {
-        Patternness::NotPattern
-    }
-}
-
-/// Whether the name pattern at `at` is nested in the pattern of a `let`, and not the whole pattern: it binds one of the names a
-/// destructuring `let` binds.
-#[must_use = "discarding the returned value drops computed data"]
-fn in_let_pattern(tree: &Tree<'_>, at: ryo_language::Position) -> LetPattern {
-    let mut up = at;
-    while is_root(tree, up) == Rootness::Inner {
-        up = parent(tree, up);
-        let here = kind(tree, up);
-        if here == Kind::Node(Node::LetStmt) {
-            return if first_body(tree, up).is_some_and(|whole| whole != at) {
-                LetPattern::In
-            } else {
-                LetPattern::Outside
-            };
-        }
-        if is_pattern(here) == Patternness::NotPattern {
-            return LetPattern::Outside;
+impl<
+    I: Instruments,
+    V: FileViewServicePort,
+    E: ElementReads,
+    C: Cells,
+    A: NavigationServicePort,
+    S: ScopesServicePort,
+> BindingsService<I, V, E, C, A, S>
+{
+    /// Bind the worker's reader dependencies once.
+    pub(super) const fn new(
+        instruments: I,
+        view: V,
+        elements: E,
+        cells: C,
+        navigation: A,
+        scopes: S,
+    ) -> Self {
+        Self {
+            instruments,
+            view,
+            elements,
+            cells,
+            navigation,
+            scopes,
         }
     }
-    LetPattern::Outside
+    /// Classify syntax that may bind a name.
+    fn is_pattern(kind: Kind) -> Patternness {
+        if matches!(
+            kind,
+            Kind::Node(
+                Node::BoxPat
+                    | Node::ConstBlockPat
+                    | Node::DerefPat
+                    | Node::IdentPat
+                    | Node::LiteralPat
+                    | Node::MacroPat
+                    | Node::OrPat
+                    | Node::ParenPat
+                    | Node::PathPat
+                    | Node::RangePat
+                    | Node::RecordPat
+                    | Node::RecordPatField
+                    | Node::RecordPatFieldList
+                    | Node::RefPat
+                    | Node::RestPat
+                    | Node::SlicePat
+                    | Node::TuplePat
+                    | Node::TupleStructPat
+                    | Node::WildcardPat
+            )
+        ) {
+            Patternness::Pattern
+        } else {
+            Patternness::NotPattern
+        }
+    }
+    /// Recognize unqualified variants from the standard prelude.
+    fn is_prelude_variant(&self, tree: &Tree<'_>, name: Position) -> Preludeness {
+        let (from, to) = (
+            usize::try_from(u32::from(self.navigation.start(tree, name))).unwrap_or(usize::MAX),
+            usize::try_from(u32::from(self.navigation.end(tree, name))).unwrap_or(usize::MAX),
+        );
+        let source: &[u8] = tree.source.into();
+        if source.get(from..to) == Some(NONE) {
+            Preludeness::Prelude
+        } else {
+            Preludeness::NotPrelude
+        }
+    }
 }
-
-/// Whether the name node at `name` starts as a constant, a unit struct or a variant is written: such a name in a pattern may be one
-/// of those and not a binding, which the syntax alone does not say.
-#[must_use = "discarding the returned value drops computed data"]
-fn looks_like_constant(tree: &Tree<'_>, name: ryo_language::Position) -> Constness {
-    let (from, to) = (
-        usize::try_from(u32::from(start(tree, name))).unwrap_or(usize::MAX),
-        usize::try_from(u32::from(end(tree, name))).unwrap_or(usize::MAX),
-    );
-    let source: &[u8] = tree.source.into();
-    source
-        .get(from..to)
-        // the bytes of a node that are not text have no text, which the reader takes as an empty name: the row keeps its place either way
-        .and_then(|bytes| {
-            std::str::from_utf8(bytes)
-                .unwrap_or_default()
-                .chars()
-                .next()
-        })
+impl<
+    I: Instruments,
+    V: FileViewServicePort,
+    E: ElementReads,
+    C: Cells,
+    A: NavigationServicePort,
+    S: ScopesServicePort,
+> BindingsServicePort for BindingsService<I, V, E, C, A, S>
+{
+    fn bound_name(&self, tree: &Tree<'_>, owner: Position) -> Option<Position> {
+        let pattern = self.navigation.first_body(tree, owner)?;
+        if self.navigation.kind(tree, pattern) != Kind::Node(Node::IdentPat) {
+            return None;
+        }
+        self.navigation.child(tree, pattern, Kind::Node(Node::Name))
+    }
+    fn in_let_pattern(&self, tree: &Tree<'_>, at: Position) -> LetPattern {
+        let mut up = at;
+        while self.navigation.is_root(tree, up) == Rootness::Inner {
+            up = self.navigation.parent(tree, up);
+            let here = self.navigation.kind(tree, up);
+            if here == Kind::Node(Node::LetStmt) {
+                return if self
+                    .navigation
+                    .first_body(tree, up)
+                    .is_some_and(|whole| whole != at)
+                {
+                    LetPattern::In
+                } else {
+                    LetPattern::Outside
+                };
+            }
+            if Self::is_pattern(here) == Patternness::NotPattern {
+                return LetPattern::Outside;
+            }
+        }
+        LetPattern::Outside
+    }
+    fn looks_like_constant(&self, tree: &Tree<'_>, name: Position) -> Constness {
+        <&str>::from(NameText::from(SymbolText::from((
+            tree.source,
+            self.navigation.start(tree, name),
+            self.navigation.end(tree, name),
+        ))))
+        .chars()
+        .next()
         .map_or(Constness::NotConstant, |first| {
             if first.is_uppercase() {
                 Constness::Constant
@@ -104,200 +181,291 @@ fn looks_like_constant(tree: &Tree<'_>, name: ryo_language::Position) -> Constne
                 Constness::NotConstant
             }
         })
-}
-
-/// Whether the name node at `name` is `None`, the one name of the prelude that a pattern writes with no path: it is the variant
-/// and not a binding.
-#[must_use = "discarding the returned value drops computed data"]
-fn is_prelude_variant(tree: &Tree<'_>, name: ryo_language::Position) -> Preludeness {
-    let (from, to) = (
-        usize::try_from(u32::from(start(tree, name))).unwrap_or(usize::MAX),
-        usize::try_from(u32::from(end(tree, name))).unwrap_or(usize::MAX),
-    );
-    let source: &[u8] = tree.source.into();
-    if source.get(from..to) == Some(NONE) {
-        Preludeness::Prelude
-    } else {
-        Preludeness::NotPrelude
     }
-}
-
-/// The value a single-name `let` at `at` binds, when it is a string literal.
-#[must_use = "discarding the returned value drops computed data"]
-fn assigned_string(tree: &Tree<'_>, at: ryo_language::Position) -> Option<ryo_language::Position> {
-    node_after(tree, at, Kind::Token(Token::Eq)).filter(|each| {
-        kind(tree, *each) == Kind::Node(Node::Literal)
-            && child(tree, *each, Kind::Token(Token::String)).is_some()
-    })
-}
-
-/// Whether the element at `at` is a name in a destructuring `let` that starts as a constant does: it may be one, and then it binds
-/// nothing.
-#[must_use = "discarding the returned value drops computed data"]
-fn names_a_possible_constant(tree: &Tree<'_>, at: ryo_language::Position) -> PossibleConstant {
-    if kind(tree, at) == Kind::Node(Node::IdentPat)
-        && in_let_pattern(tree, at) == LetPattern::In
-        && child(tree, at, Kind::Node(Node::Name)).is_some_and(|name| {
-            looks_like_constant(tree, name) == Constness::Constant
-                && is_prelude_variant(tree, name) == Preludeness::NotPrelude
-        })
-    {
-        PossibleConstant::Possible
-    } else {
-        PossibleConstant::Impossible
-    }
-}
-
-/// The receiver and the parameters of the parameter list at `list`, in order.
-fn parameters_of<'a>(
-    tree: &'a Tree<'a>,
-    list: ryo_language::Position,
-) -> impl Iterator<Item = ryo_language::Position> + 'a {
-    ryo_language::ElementReads::children(&ryo_language::ElementReadsService, tree.elements, list)
-        .filter(|each| matches!(kind(tree, *each), Kind::Node(Node::SelfParam | Node::Param)))
-}
-
-/// How many arguments the parameter at `parameter` takes: the arguments left over when it is written `...` (the Rust Reference,
-/// "External blocks": variadic functions), else one.
-#[must_use = "discarding the returned value drops computed data"]
-fn spread(tree: &Tree<'_>, parameter: ryo_language::Position) -> BindingSpread {
-    if child(tree, parameter, Kind::Token(Token::Dot3)).is_some() {
-        BindingSpread::Rest
-    } else {
-        BindingSpread::One
-    }
-}
-
-/// What the parameter at `parameter` binds: its name when its pattern is one name, and with it the name's element; otherwise the
-/// parameter, which has no name (a destructuring pattern, a wildcard, no pattern at all).
-#[must_use = "discarding the returned value drops computed data"]
-fn binding_of(tree: &Tree<'_>, parameter: ryo_language::Position) -> Binding {
-    match bound_name(tree, parameter)
-        .and_then(|name| name_text(tree, name).map(|text| (name, text)))
-    {
-        Some((id, name)) => Binding { id, name },
-        None => Binding {
-            id: parameter,
-            name: ryo_language::NO_SYMBOL,
-        },
-    }
-}
-
-/// The types the element at `at` annotates, each with what it annotates: the parameters a name or a pattern binds and the result of a
-/// function, a closure's parameters, the pattern of a `let`, and a `const` or a `static` item, which its own node is known by.
-fn annotations<'a>(
-    tree: &'a Tree<'a>,
-    at: ryo_language::Position,
-) -> impl Iterator<Item = Annotated> + 'a {
-    let element = kind(tree, at);
-    let function =
-        element == Kind::Node(Node::Fn) && child(tree, at, Kind::Node(Node::Name)).is_some();
-    let list = if function || element == Kind::Node(Node::ClosureExpr) {
-        child(tree, at, Kind::Node(Node::ParamList))
-    } else {
-        None
-    };
-    let parameters = list.into_iter().flat_map(move |list| {
-        ryo_language::ElementReads::children(
-            &ryo_language::ElementReadsService,
-            tree.elements,
-            list,
-        )
-        .filter(move |each| kind(tree, *each) == Kind::Node(Node::Param))
-        .filter_map(move |parameter| {
-            Some(Annotated {
-                owner: bound_name(tree, parameter).unwrap_or(parameter),
-                annotation: node_after(tree, parameter, Kind::Token(Token::Colon))?,
+    fn assigned_string(&self, tree: &Tree<'_>, at: Position) -> Option<Position> {
+        self.navigation
+            .node_after(tree, at, Kind::Token(Token::Eq))
+            .filter(|each| {
+                self.navigation.kind(tree, *each) == Kind::Node(Node::Literal)
+                    && self
+                        .navigation
+                        .child(tree, *each, Kind::Token(Token::String))
+                        .is_some()
             })
-        })
-    });
-    let returned = if function {
-        child(tree, at, Kind::Node(Node::RetType)).and_then(|returned| first_node(tree, returned))
-    } else {
-        None
     }
-    .map(move |annotation| Annotated {
-        owner: at,
-        annotation,
-    });
-    let declared = if element == Kind::Node(Node::LetStmt) {
-        bound_name(tree, at)
-            .or_else(|| first_body(tree, at))
-            .zip(node_after(tree, at, Kind::Token(Token::Colon)))
-    } else {
-        None
+    fn names_a_possible_constant(&self, tree: &Tree<'_>, at: Position) -> PossibleConstant {
+        if self.navigation.kind(tree, at) == Kind::Node(Node::IdentPat)
+            && self.in_let_pattern(tree, at) == LetPattern::In
+            && self
+                .navigation
+                .child(tree, at, Kind::Node(Node::Name))
+                .is_some_and(|name| {
+                    self.looks_like_constant(tree, name) == Constness::Constant
+                        && self.is_prelude_variant(tree, name) == Preludeness::NotPrelude
+                })
+        {
+            PossibleConstant::Possible
+        } else {
+            PossibleConstant::Impossible
+        }
     }
-    .map(|(owner, annotation)| Annotated { owner, annotation });
-    let item = if matches!(element, Kind::Node(Node::Const | Node::Static)) {
-        node_after(tree, at, Kind::Token(Token::Colon))
-    } else {
-        None
-    }
-    .map(|annotation| Annotated {
-        owner: at,
-        annotation,
-    });
-    parameters.chain(returned).chain(declared).chain(item)
-}
-
-/// Stateless service implementing `Bindings`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct BindingsService;
-
-impl super::interface::Bindings for BindingsService {
-    fn bound_name(
-        &self,
-        tree: &Tree<'_>,
-        owner: ryo_language::Position,
-    ) -> Option<ryo_language::Position> {
-        bound_name(tree, owner)
-    }
-
-    fn in_let_pattern(&self, tree: &Tree<'_>, at: ryo_language::Position) -> LetPattern {
-        in_let_pattern(tree, at)
-    }
-
-    fn looks_like_constant(&self, tree: &Tree<'_>, name: ryo_language::Position) -> Constness {
-        looks_like_constant(tree, name)
-    }
-
-    fn assigned_string(
-        &self,
-        tree: &Tree<'_>,
-        at: ryo_language::Position,
-    ) -> Option<ryo_language::Position> {
-        assigned_string(tree, at)
-    }
-
-    fn names_a_possible_constant(
-        &self,
-        tree: &Tree<'_>,
-        at: ryo_language::Position,
-    ) -> PossibleConstant {
-        names_a_possible_constant(tree, at)
-    }
-
     fn parameters_of<'a>(
-        &self,
+        &'a self,
         tree: &'a Tree<'a>,
-        list: ryo_language::Position,
-    ) -> impl Iterator<Item = ryo_language::Position> + 'a {
-        parameters_of(tree, list)
+        list: Position,
+    ) -> impl Iterator<Item = Position> + 'a {
+        ElementReads::children(&self.elements, tree.elements, list).filter(|each| {
+            matches!(
+                self.navigation.kind(tree, *each),
+                Kind::Node(Node::SelfParam | Node::Param)
+            )
+        })
     }
-
-    fn spread(&self, tree: &Tree<'_>, parameter: ryo_language::Position) -> BindingSpread {
-        spread(tree, parameter)
+    fn spread(&self, tree: &Tree<'_>, parameter: Position) -> BindingSpread {
+        if self
+            .navigation
+            .child(tree, parameter, Kind::Token(Token::Dot3))
+            .is_some()
+        {
+            BindingSpread::Rest
+        } else {
+            BindingSpread::One
+        }
     }
-
-    fn binding_of(&self, tree: &Tree<'_>, parameter: ryo_language::Position) -> Binding {
-        binding_of(tree, parameter)
+    fn binding_of(&self, tree: &Tree<'_>, parameter: Position) -> Binding {
+        match self.bound_name(tree, parameter).and_then(|name| {
+            self.navigation
+                .name_text(tree, name)
+                .map(|text| (name, text))
+        }) {
+            Some((id, name)) => Binding { id, name },
+            None => Binding {
+                id: parameter,
+                name: Symbol::NO_SYMBOL,
+            },
+        }
     }
-
     fn annotations<'a>(
-        &self,
+        &'a self,
         tree: &'a Tree<'a>,
-        at: ryo_language::Position,
+        at: Position,
     ) -> impl Iterator<Item = Annotated> + 'a {
-        annotations(tree, at)
+        let element = self.navigation.kind(tree, at);
+        let function = element == Kind::Node(Node::Fn)
+            && self
+                .navigation
+                .child(tree, at, Kind::Node(Node::Name))
+                .is_some();
+        let list = if function || element == Kind::Node(Node::ClosureExpr) {
+            self.navigation.child(tree, at, Kind::Node(Node::ParamList))
+        } else {
+            None
+        };
+        let parameters = list.into_iter().flat_map(move |list| {
+            ElementReads::children(&self.elements, tree.elements, list)
+                .filter(move |each| self.navigation.kind(tree, *each) == Kind::Node(Node::Param))
+                .filter_map(move |parameter| {
+                    Some(Annotated {
+                        owner: self.bound_name(tree, parameter).unwrap_or(parameter),
+                        annotation: self.navigation.node_after(
+                            tree,
+                            parameter,
+                            Kind::Token(Token::Colon),
+                        )?,
+                    })
+                })
+        });
+        let returned = if function {
+            self.navigation
+                .child(tree, at, Kind::Node(Node::RetType))
+                .and_then(|returned| self.navigation.first_node(tree, returned))
+        } else {
+            None
+        }
+        .map(move |annotation| Annotated {
+            owner: at,
+            annotation,
+        });
+        let declared = if element == Kind::Node(Node::LetStmt) {
+            self.bound_name(tree, at)
+                .or_else(|| self.navigation.first_body(tree, at))
+                .zip(
+                    self.navigation
+                        .node_after(tree, at, Kind::Token(Token::Colon)),
+                )
+        } else {
+            None
+        }
+        .map(|(owner, annotation)| Annotated { owner, annotation });
+        let item = if matches!(element, Kind::Node(Node::Const | Node::Static)) {
+            self.navigation
+                .node_after(tree, at, Kind::Token(Token::Colon))
+        } else {
+            None
+        }
+        .map(|annotation| Annotated {
+            owner: at,
+            annotation,
+        });
+        parameters.chain(returned).chain(declared).chain(item)
+    }
+    fn parameter_rows<'a>(
+        &'a self,
+        file: &'a mut FileParts<'_>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = ParameterRow> + 'a {
+        let span = self.instruments.span(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(BindingWriter.parameter_rows)
+        )));
+        let tree = &file.tree;
+        let symbols = &mut *file.symbols;
+        let wanted = [
+            syntax_types::kind_bits(Kind::Node(Node::Fn)),
+            syntax_types::kind_bits(Kind::Node(Node::ClosureExpr)),
+        ];
+        self.view
+            .visited(tree.elements, VisitScope::OwnOnly)
+            .filter_map(move |at| {
+                let _span = &span;
+                if !wanted.contains(&self.elements.kind_at(tree.elements, at)) {
+                    return None;
+                }
+                if self.scopes.is_nameless_function(tree, at) != Namelessness::Named {
+                    return None;
+                }
+                let list = self
+                    .navigation
+                    .child(tree, at, Kind::Node(Node::ParamList))?;
+                Some((at, list))
+            })
+            .flat_map(move |(at, list)| {
+                self.parameters_of(tree, list)
+                    .enumerate()
+                    .map(move |item| (at, item))
+            })
+            .map(move |(at, (index, parameter))| {
+                let ordinal = Integer::from(i64::from(u32::try_from(index).unwrap_or(u32::MAX)));
+                if self.navigation.kind(tree, parameter) == Kind::Node(Node::SelfParam) {
+                    let (param_kind, refinement_name) = RECEIVER;
+                    let refinement =
+                        self.navigation
+                            .interned(tree, symbols, NameText::from(refinement_name));
+                    let name = self
+                        .navigation
+                        .interned(tree, symbols, NameText::from(SELF_VALUE));
+                    ParameterRow {
+                        id: self.cells.node_id(tree.file, parameter),
+                        kind: param_kind,
+                        refinement: self.view.cell(refinement, symbols, tree.source, words),
+                        name: self.view.cell(name, symbols, tree.source, words),
+                        ordinal,
+                        owner: self.cells.node_id(tree.file, at),
+                        file: tree.file,
+                        span: ByteSpan {
+                            start: self.navigation.start(tree, parameter),
+                            end: self.navigation.end(tree, parameter),
+                        },
+                    }
+                } else {
+                    let bound = self.binding_of(tree, parameter);
+                    let (param_kind, refinement_name) = match self.spread(tree, parameter) {
+                        BindingSpread::Rest => VARIADIC,
+                        BindingSpread::One => POSITIONAL,
+                    };
+                    let refinement =
+                        self.navigation
+                            .interned(tree, symbols, NameText::from(refinement_name));
+                    ParameterRow {
+                        id: self.cells.node_id(tree.file, bound.id),
+                        kind: param_kind,
+                        refinement: self.view.cell(refinement, symbols, tree.source, words),
+                        name: self.view.cell(bound.name, symbols, tree.source, words),
+                        ordinal,
+                        owner: self.cells.node_id(tree.file, at),
+                        file: tree.file,
+                        span: ByteSpan {
+                            start: self.navigation.start(tree, parameter),
+                            end: self.navigation.end(tree, parameter),
+                        },
+                    }
+                }
+            })
+    }
+    fn annotates_rows<'a>(
+        &'a self,
+        file: &'a mut FileParts<'_>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = AnnotatesRow> + 'a {
+        let span = self.instruments.span(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(BindingWriter.annotates_rows)
+        )));
+        let tree = &file.tree;
+        let symbols = &mut *file.symbols;
+        let wanted = [
+            syntax_types::kind_bits(Kind::Node(Node::Fn)),
+            syntax_types::kind_bits(Kind::Node(Node::ClosureExpr)),
+            syntax_types::kind_bits(Kind::Node(Node::LetStmt)),
+            syntax_types::kind_bits(Kind::Node(Node::Const)),
+            syntax_types::kind_bits(Kind::Node(Node::Static)),
+        ];
+        self.view
+            .visited(tree.elements, VisitScope::OwnOnly)
+            .filter(move |&at| {
+                let _span = &span;
+                wanted.contains(&self.elements.kind_at(tree.elements, at))
+            })
+            .flat_map(move |at| self.annotations(tree, at))
+            .map(move |annotated| {
+                let text = self.navigation.written(
+                    tree,
+                    symbols,
+                    self.navigation.start(tree, annotated.annotation),
+                    self.navigation.end(tree, annotated.annotation),
+                );
+                AnnotatesRow {
+                    occurrence: self.cells.node_id(tree.file, annotated.annotation),
+                    owner: self.cells.node_id(tree.file, annotated.owner),
+                    annotation: self.view.cell(text, symbols, tree.source, words),
+                    file: tree.file,
+                    span: ByteSpan {
+                        start: self.navigation.start(tree, annotated.annotation),
+                        end: self.navigation.end(tree, annotated.annotation),
+                    },
+                }
+            })
+    }
+    fn assigns_rows(&self, file: &mut FileParts<'_>) -> impl Iterator<Item = AssignsRow> {
+        let span = self.instruments.span(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(BindingWriter.assigns_rows)
+        )));
+        let tree = &file.tree;
+        let let_kind = syntax_types::kind_bits(Kind::Node(Node::LetStmt));
+        self.view
+            .visited(tree.elements, VisitScope::OwnOnly)
+            .filter_map(move |at| {
+                let _span = &span;
+                if self.elements.kind_at(tree.elements, at) != let_kind {
+                    return None;
+                }
+                let name = self.bound_name(tree, at)?;
+                let literal = self.assigned_string(tree, at)?;
+                Some(AssignsRow {
+                    occurrence: self.cells.node_id(tree.file, literal),
+                    binding: self.cells.node_id(tree.file, name),
+                    value: self.cells.node_id(tree.file, literal),
+                    owner: self.scopes.owner(tree, at),
+                    file: tree.file,
+                    span: ByteSpan {
+                        start: self.navigation.start(tree, literal),
+                        end: self.navigation.end(tree, literal),
+                    },
+                })
+            })
     }
 }

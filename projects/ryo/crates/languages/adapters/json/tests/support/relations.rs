@@ -56,7 +56,7 @@ pub(crate) struct RelationFixture {
 }
 
 /// Builds one `RelationFixture` entry.
-fn fixture(relation: Relation, input_name: &'static str, expected: Expected) -> RelationFixture {
+fn fixture(relation: Relation, expected: Expected, input_name: &'static str) -> RelationFixture {
     RelationFixture {
         relation,
         input_name,
@@ -64,48 +64,55 @@ fn fixture(relation: Relation, input_name: &'static str, expected: Expected) -> 
     }
 }
 
-/// Returns all 11 catalog relation fixtures for JSON.
-#[must_use = "returns all 11 catalog relation fixtures for conformance testing"]
-pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
-    vec![
-        fixture(Relation::Comment, "input.jsonc", comment::expected()),
-        fixture(Relation::Entry, "input.json", entry::expected()),
-        fixture(Relation::Mapping, "input.json", mapping::expected()),
-        fixture(
-            Relation::SemanticChild,
-            "input.json",
-            semantic_child::expected(),
-        ),
-        fixture(
-            Relation::SemanticSyntax,
-            "input.json",
-            semantic_syntax::expected(),
-        ),
+/// Typed expected rows for each member of this provider’s production collection.
+pub(crate) fn item_fixtures() -> Vec<RelationFixture> {
+    Vec::from([
+        fixture(Relation::Comment, comment::expected(), "input.jsonc"),
+        fixture(Relation::Entry, entry::expected(), "input.json"),
+        fixture(Relation::Mapping, mapping::expected(), "input.json"),
         fixture(
             Relation::SequenceElement,
-            "input.json",
             sequence_element::expected(),
+            "input.json",
         ),
         fixture(
             Relation::SourceLocation,
-            "input.json",
             source_location::expected(),
+            "input.json",
         ),
         fixture(
             Relation::StringLiteral,
-            "input.json",
             string_literal::expected(),
-        ),
-        fixture(
-            Relation::SyntaxChild,
             "input.json",
-            syntax_child::expected(),
         ),
         fixture(
             Relation::SyntaxError,
-            "input.json",
             syntax_error::expected(),
+            "input.json",
         ),
-        fixture(Relation::SyntaxTree, "input.json", syntax_tree::expected()),
-    ]
+    ])
+}
+
+/// All catalog fixtures, including independently handled projections and readers.
+pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
+    let mut cases = item_fixtures();
+    cases.extend([
+        fixture(
+            Relation::SemanticChild,
+            semantic_child::expected(),
+            "input.json",
+        ),
+        fixture(
+            Relation::SemanticSyntax,
+            semantic_syntax::expected(),
+            "input.json",
+        ),
+        fixture(
+            Relation::SyntaxChild,
+            syntax_child::expected(),
+            "input.json",
+        ),
+        fixture(Relation::SyntaxTree, syntax_tree::expected(), "input.json"),
+    ]);
+    cases
 }

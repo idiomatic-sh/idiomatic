@@ -1,6 +1,5 @@
 //! Public `ryo_language` contracts exercised as an external caller.
 #![cfg(test)]
-
 use ryo_language as subject;
 
 #[path = "support/project/fake.rs"]
@@ -16,18 +15,32 @@ mod suites;
 #[path = "support/walk/fake.rs"]
 mod walk_fixture;
 
-/// Builds a `Shape` matching every declared column of catalog `relation`.
-pub(crate) fn catalog_shape(relation: subject::Relation) -> ryo_table::Shape {
-    use subject::Catalog as _;
-    let cols: Vec<ryo_table::ShapeColumn> = subject::CatalogService
-        .columns(relation)
-        .iter()
-        .map(|&column| ryo_table::ShapeColumn {
-            name: <&str>::from(subject::CatalogService.column_name(column))
-                .to_owned()
-                .into(),
-            kind: subject::CatalogService.kind(column),
-        })
-        .collect();
-    ryo_table::Shape::from(cols)
-}
+#[path = "support/catalog/factory.rs"]
+mod catalog;
+
+#[path = "support/trees/factory.rs"]
+mod fixture_trees;
+
+#[path = "support/symbol_table/fake.rs"]
+mod recording_table;
+
+#[path = "support/terms/factory.rs"]
+mod fixture_terms;
+
+#[path = "support/spellings/factory.rs"]
+mod author_fixture;
+
+#[path = "support/connection/factory.rs"]
+mod connection_factory;
+
+#[path = "support/symbols/factory.rs"]
+mod fixture_symbols;
+
+#[path = "support/visit/factory.rs"]
+mod visit_fixture;
+
+#[path = "support/numbering/factory.rs"]
+mod numbering;
+
+#[path = "support/visit/fake.rs"]
+mod refusal;

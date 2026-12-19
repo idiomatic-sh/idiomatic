@@ -1,0 +1,90 @@
+description = "A file of the syntax port, which the parser library implements: `src/outbound/syntax/fixtures/fake_test.rs`."
+why = "The language is complete or says what it lacks: this file is placed at count 1 for every language, so a language added by its directory has it from the first scaffold, in the shape every other language has, and a language that lacks it is a finding at the language. The template asks for the declarations the file makes; the bodies and the language's words are the author's."
+content = '''
+{% if scaffold | default(false) -%}
+//! Check the injected test writer and fixture tree.
+
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::outbound::syntax::fixtures::contract::check;
+use crate::fixtures::contract::QuietKit;
+use super::SyntaxFake;
+
+type Input = compile_error!("TM: specify the fixture input type");
+type Value = compile_error!("TM: specify the expected result type");
+type Failure = compile_error!("TM: specify the refusal type");
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName(compile_error!("TM: name the successful operation")),
+        word: Word::Succeeds,
+        input: compile_error!("TM: construct a representative input"),
+        expect: Expect::Value(compile_error!("TM: state the independent expected answer")),
+    },
+];
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    compile_error!("TM: exercise the injected test writer and fixture tree")
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+    check(&SyntaxFake::new(QuietKit));
+}
+{% else -%}
+//! The `syntax` port's fake runs the port's contract.
+
+use crate::fixtures::contract::QuietKit;
+use super::super::contract::check;
+use super::SyntaxFake;
+
+#[test]
+fn succeeds() {
+    check(&SyntaxFake::new(QuietKit));
+}
+{% endif -%}
+'''
+
+[given]
+file = 'src/outbound/syntax/fixtures/fake_test.rs'
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'src/outbound/syntax/fixtures/fake_test.rs' = '''
+//! The `syntax` port's fake runs the port's contract.
+
+use crate::fixtures::contract::QuietKit;
+use super::super::contract::check;
+use super::SyntaxFake;
+
+#[test]
+fn succeeds() {
+    check(&SyntaxFake::new(QuietKit));
+}
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'src/outbound/syntax/fixtures/fake_test.rs' = '''
+//! The `syntax` port's fake runs the port's contract.
+
+use crate::fixtures::contract::QuietKit;
+use super::super::contract::check;
+use super::SyntaxFake;
+
+#[test]
+fn succeeds() {
+    check(&SyntaxFake::new(QuietKit));
+}
+
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-outbound-syntax-fixtures-fake-test#count', path = '.' },
+]

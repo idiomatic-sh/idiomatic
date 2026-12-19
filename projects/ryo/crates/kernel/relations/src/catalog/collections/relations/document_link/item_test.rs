@@ -1,9 +1,12 @@
 //! The `document_link` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{DocumentLink, DocumentLinkRow};
-use crate::{FileId, NodeId, Symbol};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::DocumentLinkRow;
+use crate::{
+    cells::types::{FileId, NodeId},
+    terms::types::Symbol,
+};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 fn row() -> DocumentLinkRow {
     DocumentLinkRow {
@@ -27,6 +30,6 @@ fn a_row_is_5_numbers_in_column_order() {
         CellWord::from(7_u64),
         CellWord::from(47_244_640_271_u64),
     ];
-    let actual = DocumentLink::words(row());
+    let actual = crate::cells::service_test::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

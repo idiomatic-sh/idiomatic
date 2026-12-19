@@ -1,0 +1,1 @@
+{"call":"Rows(SharedRows(RowStorage(RowsArguments { rows: [ConstantRow { cells: [LiteralText(\"key\")] }], columns: [ColumnName(\"name\")] })))","source":"fixture text","symbols":["django/ModelQuery","key"],"tables":[]}

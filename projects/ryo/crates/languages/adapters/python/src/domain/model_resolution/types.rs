@@ -26,3 +26,14 @@ pub(crate) struct ResolutionModel {
     /// The definition each name expression that is read resolves to; the position of no node when it resolves to none.
     pub resolved: Vec<Position>,
 }
+
+/// Namespace lookups for single-name resolution.
+#[derive(Clone, Debug)]
+pub(super) struct ResolutionInputs<C, D, N> {
+    /// Follow global and nonlocal declarations.
+    pub(super) declarations: C,
+    /// Look up the definitions indexed for a namespace.
+    pub(super) definitions: D,
+    /// Recognize builtin names.
+    pub(super) names: N,
+}

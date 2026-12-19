@@ -1,12 +1,12 @@
 //! In-memory fake of the `refusal` port for core unit tests.
 
-use super::super::interface::RefusalPort;
+use super::super::interface::RefusalOutboundPort;
 use super::super::types::Refusal;
-use ryo_relations::HostedRelation;
-use ryo_ryoql::RyoQlQuery;
+use ryo_relations::description::types::HostedRelation;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// Genuine in-memory fake implementing [`RefusalPort`] with configurable refusal answer.
+/// Genuine in-memory fake implementing [`RefusalOutboundPort`] with configurable refusal answer.
 #[derive(Clone, Debug)]
 pub(crate) struct RefusalFake {
     /// Answer returned by `refusal`.
@@ -38,7 +38,7 @@ impl RefusalFake {
     }
 }
 
-impl RefusalPort for RefusalFake {
+impl RefusalOutboundPort for RefusalFake {
     fn refusal(&self, _query: &RyoQlQuery, _hosted: &[HostedRelation]) -> Refusal {
         let mut count = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
         *count += 1_usize;

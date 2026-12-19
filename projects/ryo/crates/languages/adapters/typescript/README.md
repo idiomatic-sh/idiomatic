@@ -1,86 +1,76 @@
 # idiomatic-sh-ryo-typescript
 
-Ryo's TypeScript provider reads `.ts`, `.mts`, `.cts`, and `.tsx` through Oxc 0.142.0. JSX is enabled only for `.tsx`; ordinary TypeScript retains angle-bracket type assertions. Link it with `ryo_typescript::linked(instruments)`.
+Ryo’s TypeScript provider reads `.ts`, `.mts`, `.cts` and `.tsx` files so queries can trace declarations and imports. It recognizes JSX in `.tsx` files. This workspace example uses the private development dependency `ryo_provider_fixtures`. Applications select the services at registration.
 
-## Usage
-
-Link the language with `ryo_typescript::linked(instruments)` and hand the resulting connection to the engine or register it via `ryo_typescript::register`.
+## Usage example
 
 ```rust
-use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName};
+use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName, TreesServicePort};
+use ryo_language::author::concepts::{
+    builders, decoded, flow, keys, diagnostics, element_reads, files, project_context, source_trees, symbol_table, token_words,
+};
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::{ProjectDependencies, SourcePath};
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::types::Recognition;
+use ryo_language::project::types::{FlowRoles, TextRoles};
+use ryo_language::walk::concepts::registrar;
+use ryo_provider_fixtures as provider;
 
 #[derive(Clone, Copy)]
-struct QuietKit;
+struct Quiet;
 
-impl Instruments for QuietKit {
+impl Instruments for Quiet {
     type Start = ();
-    fn enter(&self, _point: PointName) -> Self::Start {}
-    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
-    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+    fn enter(&self, _: PointName) {}
+    fn leave(&self, _: (), _: &[MeasurementCount]) {}
+    fn outcome(&self, _: PointName, _: OutcomeName) {}
 }
 
-let language = ryo_typescript::linked(QuietKit).expect("typescript fixed names are valid");
-assert_eq!(language.name().as_ref(), "typescript");
+fn main() -> Result<(), FixedNamesError> {
+    let kit = Quiet;
+    let project = || ProjectDependencies {
+        files: files::factory::new(kit),
+        context: project_context::factory::new(kit),
+    };
+    let dictionaries = provider::dictionaries(kit);
+    let trees = provider::trees(kit);
+    let words = dictionaries.clone();
+    let lookup = trees.lookup().clone();
+    let table = |kit| symbol_table::factory::new(provider::terms(kit), kit);
+    let selected = ryo_language::factory::new(kit, project, move |observer: Quiet| {
+        let build = || builders::factory::new(
+            observer, element_reads::factory::new(observer), table(observer),
+        );
+        TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: provider::cells(observer),
+            source: source_trees::factory::new(observer, build(), |_, _, _| {}),
+            diagnostics: diagnostics::factory::new(observer, words.clone(), provider::cells(observer)),
+            relations: FlowRoles {
+                keys: keys::factory::new(observer),
+                flow_source: source_trees::factory::new(observer, build(), |_, _, _| {}),
+                decoded: decoded::factory::new(observer),
+                flow_words: flow::factory::new(observer),
+                terms: provider::terms(observer),
+            },
+        }
+    });
+    let registrar = registrar::factory::new(token_words::factory::new(table(kit), kit), trees, kit);
+    let typescript = ryo_typescript::factory::new(
+        selected,
+        dictionaries,
+        provider::cells(kit),
+        provider::catalog(kit),
+        provider::description(kit),
+        &registrar,
+    )?;
+    // Project inputs are borrowed only until registration finishes.
+    fn owns_inputs<T: 'static>(_: &T) {}
+    owns_inputs(&typescript);
+    let path = SourcePath::from("src/App.tsx");
+    assert_eq!(typescript.as_ref().walk.recognizes(path), Recognition::Reads);
+    Ok(())
+}
 ```
-
-## Domains
-
-### language
-
-Recognizes file extensions and identifies the provider.
-
-### nodes
-
-Names the standard's node vocabulary.
-
-### tokens
-
-Names the standard's token vocabulary.
-
-### extras
-
-Names the source gaps the standard has no node or token for.
-
-### syntax
-
-Translates the vocabulary into engine kinds.
-
-### names
-
-Reads static names and decoded values from the syntax tree.
-
-### scopes
-
-Finds lexical owners in that tree.
-
-### relations
-
-Contains the source readers, one item per relation.
-
-### packages
-
-Holds the parsed npm package and TypeScript project declarations, with each configuration's `paths`, `baseUrl` and `extends`.
-
-### manifests
-
-Reads repository package dependencies, workspace membership, file ownership, the file each import names, and the files whose imports were examined.
-
-### `fact_notes`
-
-Notes the modules each file imports when it is parsed, for the project of the same run to read; the `notes` port writes them as postcard bytes and reads them back.
-
-### links
-
-Links each import to the file of the repository it names: relative specifiers, `paths` and `baseUrl` of the nearest project configuration and those it extends.
-
-## Differences from the standard
-
-The authority is `@typescript-eslint/ast-spec`, not the TypeScript compiler's distinct AST. Its node and token inventories are pinned under `tests/fixtures/standard`; independent trees are generated by `@typescript-eslint/typescript-estree` 8.72.0 with TypeScript 6.0.3. Runtime parsing uses Oxc's typed AST without an intermediate JSON serialization. Its parser wrappers are projected into the standard's tree, including binding annotations and parameter properties.
-
-The element table adds whitespace and hashbang extras to preserve all source bytes, and expands the Program range to the entire file. Invalid input carries Oxc parser and early-syntax diagnostics; a reference-parser refusal requires a runtime diagnostic rather than an invented reference tree. Static relations report an unknown value for anonymous or dynamic names. They do not type-check, evaluate computed properties, or resolve imports through the TypeScript compiler.
-
-`package.json` uses strict JSON; `tsconfig.json` permits comments and trailing commas. Workspace globs and package dependencies are resolved against the supplied repository manifests, a dependency no package of the repository answers being a row with no target, each with the origin its spec writes (`workspace:` a workspace member, `file:`, `link:` or a relative path a path, a git URL, a host's shorthand or `owner/repository` git, any other URL an archive's url, else the registry): the `workspaces` of `package.json` (npm, Yarn and Bun), and the `packages` of `pnpm-workspace.yaml`, which is YAML. Catalogs are read from `pnpm-workspace.yaml` (`catalog` and `catalogs`, see <https://pnpm.io/catalogs>) and from the root `package.json` of Bun (`catalog` and `catalogs`, at the top level or beside the workspace packages, see <https://bun.com/docs/pm/catalogs>); a dependency written `catalog:` or `catalog:<name>` takes the version the nearest enclosing workspace catalog gives it, and one no catalog answers draws no edge and is reported as a partial fact. TypeScript project references connect the packages of the referenced directories. Source dependencies and analyzed sources are read as `links` says; `paths` mappings are not package dependency rows.
-
-## Reference regeneration
-
-From this crate's directory, run `npm ci --prefix tests/fixtures/standard`, then regenerate `tests/fixtures/standard/output.txt` with its `dump.mjs` script over the `.ts` and `.tsx` files in `tests/fixtures/{relations,suite,corpus}`. The pinned npm lockfile records the independent parser versions. Runtime Rust dependencies are pinned by the workspace lockfile.

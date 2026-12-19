@@ -1,13 +1,21 @@
 //! Historical scalar inputs retained against the selected build-139 executor.
-use super::item::GlobAnyItem;
-use crate::compare::collections::functions::interface::FunctionsItem as _;
-use crate::compare::service::{CompareService, holds};
-use crate::{Compare as _, PredicateOutcome};
+use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem as _, PredicateInput};
+use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
+use crate::compare::concepts::glob_pattern::types::{GlobText, TextGlobProgram};
+use crate::compare::service_test::registration::test::ScalarCase;
+use crate::compare::types::LiteralText;
+use crate::{
+    compare::interface::CompareServicePort as _, compare::types::Function,
+    compare::types::PredicateOutcome,
+};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use regex::bytes::RegexSet;
+use std::sync::Arc;
 
 #[test]
 fn matching_fixtures_contract_rows() {
-    let compare = CompareService::new(Off);
+    let compare = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     for (label, left, right, expected) in [
         (
             "text_star_crosses_separator",
@@ -89,9 +97,9 @@ fn matching_fixtures_contract_rows() {
         ),
     ] {
         let bound = compare
-            .bind(GlobAnyItem::NAME, right.as_bytes().into())
+            .bind(Function::GlobAny, right.as_bytes().into())
             .expect("captured literal binds");
-        let actual = holds(&bound, left.as_bytes().into());
+        let actual = PredicateOutcome::from((&bound, left.as_bytes().into()));
         crate::cases::check(
             "crates/ryo/crates/matching/src/inbound/use_cases/matching/fixtures/contract.rs",
             label,
@@ -102,7 +110,7 @@ fn matching_fixtures_contract_rows() {
 }
 #[test]
 fn matching_use_case_test_rows() {
-    let compare = CompareService::new(Off);
+    let compare = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     for (label, left, right, expected) in [
         (
             "text_glob_crosses_separator",
@@ -125,9 +133,9 @@ fn matching_use_case_test_rows() {
         ),
     ] {
         let bound = compare
-            .bind(GlobAnyItem::NAME, right.as_bytes().into())
+            .bind(Function::GlobAny, right.as_bytes().into())
             .expect("captured literal binds");
-        let actual = holds(&bound, left.as_bytes().into());
+        let actual = PredicateOutcome::from((&bound, left.as_bytes().into()));
         crate::cases::check(
             "crates/ryo/crates/matching/src/inbound/use_cases/matching/use_case_test.rs",
             label,
@@ -138,7 +146,7 @@ fn matching_use_case_test_rows() {
 }
 #[test]
 fn domain_comparing_collections_comparisons_glob_item_test_rows() {
-    let compare = CompareService::new(Off);
+    let compare = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     for (label, left, right, expected) in [
         (
             "a_star_crosses_directories_as_today",
@@ -220,9 +228,9 @@ fn domain_comparing_collections_comparisons_glob_item_test_rows() {
         ),
     ] {
         let bound = compare
-            .bind(GlobAnyItem::NAME, right.as_bytes().into())
+            .bind(Function::GlobAny, right.as_bytes().into())
             .expect("captured literal binds");
-        let actual = holds(&bound, left.as_bytes().into());
+        let actual = PredicateOutcome::from((&bound, left.as_bytes().into()));
         crate::cases::check(
             "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/glob/item_test.rs",
             label,
@@ -230,4 +238,93 @@ fn domain_comparing_collections_comparisons_glob_item_test_rows() {
             &actual,
         );
     }
+}
+
+#[test]
+fn function_contract() {
+    let kit = Recorder::default();
+    crate::cases::check_function(
+        &super::factory::new(
+            kit.clone(),
+            &crate::compare::concepts::glob_matching::factory::new(
+                kit.clone(),
+                crate::compare::concepts::glob_pattern::factory::new(kit.clone()),
+            ),
+        ),
+        &crate::compare::factory::new(crate::run_factory::native_evaluation(&kit), kit.clone()),
+        &kit,
+        Function::GlobAny,
+        &ScalarCase::Predicate {
+            right: b"src/*.rs",
+            accepted: &[b"src/items.rs"],
+            rejected: &[b"src/items.js"],
+        },
+    );
+}
+
+#[test]
+fn bound_glob_reuses_unicode_classes_across_subjects() {
+    let compare = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
+    let bound = compare
+        .bind(Function::GlobAny, "*a[è-ê][!😀-😂]".as_bytes().into())
+        .expect("Unicode class pattern binds");
+    for (subject, expected) in [
+        ("aé中", PredicateOutcome::Holds),
+        ("aé😁", PredicateOutcome::Fails),
+        ("a中aaê😃", PredicateOutcome::Holds),
+        ("aë中", PredicateOutcome::Fails),
+        ("aé", PredicateOutcome::Fails),
+        ("aé\0", PredicateOutcome::Holds),
+    ] {
+        assert_eq!(
+            PredicateOutcome::from((&bound, subject.as_bytes().into())),
+            expected,
+            "{subject:?}"
+        );
+    }
+}
+
+#[test]
+fn the_selected_compiler_receives_the_complete_alternative_list() {
+    struct Replacement;
+    impl GlobMatchingServicePort for Replacement {
+        fn compile_globs<'a>(
+            &self,
+            patterns: impl IntoIterator<Item = GlobText<'a>>,
+        ) -> TextGlobProgram {
+            assert_eq!(
+                patterns
+                    .into_iter()
+                    .map(|pattern| pattern.0)
+                    .collect::<Vec<_>>(),
+                ["a?c", "*.rs"]
+            );
+            TextGlobProgram {
+                compiled: RegexSet::new(["^substituted$"]).expect("literal pattern"),
+                interpreted: Arc::from([]),
+            }
+        }
+    }
+    let item = super::factory::new(Recorder::default(), &Replacement);
+    let alternatives = ["a?c", "*.rs"].map(|text| LiteralText::from(String::from(text)));
+    let FunctionResult::Bound(bound) = item
+        .apply(FunctionInput::Bind(PredicateInput::Alternatives(
+            &alternatives,
+        )))
+        .expect("valid glob list")
+    else {
+        panic!("binding must produce a predicate");
+    };
+    assert_eq!(
+        PredicateOutcome::from((&bound, b"substituted".as_slice().into())),
+        PredicateOutcome::Holds
+    );
+    assert_eq!(
+        PredicateOutcome::from((&bound, b"abc".as_slice().into())),
+        PredicateOutcome::Fails
+    );
+    assert_eq!(
+        PredicateOutcome::from((&bound, b"lib.rs".as_slice().into())),
+        PredicateOutcome::Fails
+    );
 }

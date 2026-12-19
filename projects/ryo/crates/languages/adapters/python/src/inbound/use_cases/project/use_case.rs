@@ -1,17 +1,7 @@
-//! The `project` use case implementing `ryo_language::project::interface::ProjectUseCase`.
-
-use super::service::{
-    ProjectPorts, ReaderFactory, check_missing_pyprojects, classify_demand, finalize_packages,
-    record_reading,
-};
+//! The `project` use case implementing `ProviderServicePort`.
+use crate::domain::dependencies::interface::DependenciesServicePort;
 use crate::domain::fact_notes::types::Note;
-use crate::domain::links::interface::Links as _;
-use crate::domain::links::service::LinksService;
-use crate::domain::manifests::interface::Manifests as _;
-use crate::domain::manifests::service::ManifestsService;
-use crate::domain::project_namespace::interface::ProjectNamespace as _;
-use crate::domain::project_namespace::service::ProjectNamespaceService;
-
+use crate::domain::links::interface::LinksServicePort;
 use crate::domain::links::types::Linked;
 use crate::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem;
 use crate::domain::manifests::collections::manifests::file_package::item::FilePackageItem;
@@ -21,117 +11,164 @@ use crate::domain::manifests::collections::manifests::package_dependency::item::
 use crate::domain::manifests::collections::manifests::project_namespace_membership::item::ProjectNamespaceMembershipItem;
 use crate::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem;
 use crate::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem;
-use crate::domain::packages::types::{ManifestValidations, MetadataDemand};
+use crate::domain::manifests::interface::{LinksDemand, ManifestsServicePort};
+use crate::domain::merging::interface::MergingServicePort;
+use crate::domain::packages::interface::PackagesServicePort;
+use crate::domain::packages::types::{
+    FileValidation, ManifestPath, ManifestValidations, MetadataDemand, Package, PackageSet,
+    PythonManifestRefusal, Reason as Said,
+};
+use crate::domain::project_namespace::interface::{
+    NamespaceQueriesServicePort as _, ProjectNamespaceServicePort,
+};
 use crate::domain::project_namespace::types::{
-    EntryKind, EntryPresence, EntryShape, MembershipState,
+    EntryKind, EntryPresence, EntryShape, MembershipState, NamespaceMemberships,
 };
-use crate::outbound::manifest_reading::types::ManifestRead;
-use crate::outbound::module_context::interface::ModuleContextPort;
-use crate::outbound::notes::interface::NotesPort;
-use crate::types::PythonPoint;
-use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::{
-    ByteSlice, Bytes, CountName, FileId, FilePath, Instruments, ManifestFile, ManifestName,
-    ManifestReader, MeasurementCount, Missing, NameText, ObservedEntries, ObservedEntryState,
-    PointName, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectDependency,
-    ProjectEntries, ProjectError, ProjectInventoryCompleteness, ProjectNamespaceMembershipRow,
-    ProjectRequest, ProjectSearchScope, Refused, Relation, ReportText, Repository, Resolved,
-    RowWriter, Rows, SourcePath, Support, SymbolTable as _, SymbolTableService, Symbols,
-    ToolMessage,
-};
+use crate::outbound::manifest_reading::types::{ManifestRead, ManifestReadings, RequestedMetadata};
+use crate::outbound::module_context::interface::ModuleContextOutboundPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
+use crate::types::ProjectPorts;
+use crate::types::{PythonManifests, PythonPoint};
+use core::marker::PhantomData;
+use ryo_language::AnalyzedSource;
+use ryo_language::CountName;
+use ryo_language::FileId;
+use ryo_language::FilePackage;
+use ryo_language::Instruments;
+use ryo_language::ManifestDiagnostic;
+use ryo_language::MeasurementCount;
+use ryo_language::Missing;
+use ryo_language::ModuleIdentity;
+use ryo_language::NameText;
+use ryo_language::PackageDependency;
+use ryo_language::PointName;
+use ryo_language::ProjectNamespaceMembership;
+use ryo_language::ProjectNamespaceMembershipRow;
+use ryo_language::Relation;
+use ryo_language::ReportText;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::SourceDependency;
+use ryo_language::WorkspaceMember;
+use ryo_language::author::concepts::files::interface::FilesServicePort;
+use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::EntryObservation;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::ManifestName;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ObservedEntryState;
+use ryo_language::author::types::PrimaryFileRole;
+use ryo_language::author::types::ProjectDependency;
+use ryo_language::author::types::ProjectEntries;
+use ryo_language::author::types::ProjectInventoryCompleteness;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::manifest::interface::ManifestReader;
+use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::PerFileSupport;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::concepts::manifest::types::Refused;
+use ryo_language::connection::concepts::manifest::types::Resolved;
+use ryo_language::connection::concepts::manifest::types::Support;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::project::concepts::linked::interface::ManifestPlan;
+use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
+use ryo_language::project::concepts::provider::interface::PerFileHandle;
+use ryo_language::project::concepts::provider::interface::PerFileServicePort as PerFileProject;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 
-/// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<R, C, N, I> {
+/// Shared project entry for grouped requests and the per-file capability.
+pub(super) struct ProjectUseCaseImpl<I, H, R, Ports> {
+    /// Measuring kit shared by both project entry points.
+    instruments: I,
+    /// Manifest symbols selected at the registration edge.
+    symbols: H,
+    /// The selected adapters can append readings but cannot modify prior results.
+    readers: R,
     /// Injected collaborators for manifest reading, module context, notes, and measurement.
-    ports: ProjectPorts<R, C, N, I>,
+    ports: Ports,
 }
 
-/// Manifest reading outputs bundled with all consulted manifest dependencies.
-#[derive(Default)]
-struct ReadPackages {
-    /// Linked package and validation data.
-    linked: Linked,
-    /// Manifest dependencies consulted during reading (such as `-r` includes).
-    consulted: Vec<ProjectDependency>,
-}
-
-impl<R, C, N, I> ProjectContract<R, C, N, I>
-where
-    R: ReaderFactory,
-    C: ModuleContextPort,
-    N: NotesPort,
-    I: Instruments,
-{
-    /// Builds `ProjectContract` from its injected ports.
+impl<I, H, R, Ports> ProjectUseCaseImpl<I, H, R, Ports> {
+    /// Builds `ProjectUseCaseImpl` from its injected ports.
     #[must_use = "returns a value that should be used by the caller"]
-    pub(crate) const fn new(ports: ProjectPorts<R, C, N, I>) -> Self {
-        Self { ports }
+    pub(super) const fn new(instruments: I, symbols: H, readers: R, ports: Ports) -> Self {
+        Self {
+            instruments,
+            symbols,
+            readers,
+            ports,
+        }
+    }
+}
+
+impl<R, C, N, I, F, P, M, L, S, G, A, D, H>
+    ProjectUseCaseImpl<I, H, R, ProjectPorts<C, N, F, P, M, L, S, G, A, D>>
+where
+    F: FilesServicePort + Send + Sync,
+    P: ProjectContextServicePort + Send + Sync,
+    L: LinksServicePort + Send + Sync,
+    M: ManifestsServicePort + Send + Sync,
+    S: ProjectNamespaceServicePort + Send + Sync,
+    G: MergingServicePort + Send + Sync,
+    A: PackagesServicePort + Send + Sync,
+    D: DependenciesServicePort + Send + Sync,
+    R: Fn(&[ManifestFile], &mut ManifestBatch<'_>) + Send + Sync,
+    C: ModuleContextOutboundPort,
+    N: NotesOutboundPort,
+    I: Instruments,
+    H: ManifestServicePort<Kit = I>,
+{
+    /// Bind one observation snapshot for lookup during this request.
+    fn observations<'a>(
+        &'a self,
+        observed: &'a ObservedEntries,
+    ) -> impl Fn(&FilePath, EntryShape) -> Option<EntryPresence> + 'a {
+        move |path, shape| self.observed_presence(observed, path, shape)
     }
 
-    /// Reads requested manifests across all configured adapters, emitting `python.project.manifest`.
-    fn read_packages(&self, request: &ProjectRequest) -> ReadPackages {
-        let Some(classification) = classify_demand(&request.wanted) else {
-            return ReadPackages::default();
-        };
-        let demand = classification.demand;
-        let projection_wanted = classification.projection == ryo_language::Flag::Raised;
-        let diagnostics_wanted = classification.diagnostics == ryo_language::Flag::Raised;
-        let mark = self
-            .ports
-            .instruments
-            .enter(PointName::from(PythonPoint::ProjectManifest));
-        let mut validation = ManifestValidations::default();
-        let mut found = Vec::new();
-        let mut refused = Vec::new();
-        let mut consulted = Vec::new();
-        let mut read_count = 0_u64;
+    /// Bind the declared inventory and any disk fallback for this request.
+    fn directory_lookup<'a>(
+        &'a self,
+        request: &'a ProjectRequest<'_>,
+    ) -> impl Fn(&FilePath, EntryShape) -> Option<EntryPresence> + 'a {
+        move |path, _| self.known_directory(request, path)
+    }
 
-        let mut demand_for = |manifest: &ManifestFile| -> Option<MetadataDemand> {
-            if request.files.contains(&manifest.path) {
-                Some(demand)
-            } else if projection_wanted {
-                Some(MetadataDemand::Projection)
-            } else {
-                None
+    /// Interprets an observed entry state as an `EntryPresence` for the requested `shape`.
+    fn observed_presence(
+        &self,
+        observed: &ObservedEntries,
+        path: &FilePath,
+        shape: EntryShape,
+    ) -> Option<EntryPresence> {
+        let state = self.ports.project_context.state(observed, path);
+        match state {
+            ObservedEntryState::Unknown => None,
+            ObservedEntryState::File => Some(EntryPresence::from(shape == EntryShape::File)),
+            ObservedEntryState::Directory => {
+                Some(EntryPresence::from(shape == EntryShape::Directory))
             }
-        };
-        let mut on_reading = |manifest: &ManifestFile, mut reading: ManifestRead| {
-            read_count = read_count.saturating_add(1_u64);
-            consulted.append(&mut reading.consulted);
-            record_reading(
-                &request.files,
-                manifest,
-                reading,
-                &mut found,
-                &mut refused,
-                &mut validation,
-            );
-        };
-        self.ports
-            .readers
-            .read_all(&request.manifests, &mut demand_for, &mut on_reading);
-        if diagnostics_wanted {
-            check_missing_pyprojects(&request.files, &mut validation);
-        }
-        self.ports.instruments.leave(
-            mark,
-            &[MeasurementCount {
-                name: CountName::from(crate::domain::language::constants::COUNT_MANIFESTS),
-                value: read_count.into(),
-            }],
-        );
-        ReadPackages {
-            linked: finalize_packages(found, refused, validation),
-            consulted,
+            ObservedEntryState::Other | ObservedEntryState::Missing => Some(EntryPresence::Absent),
         }
     }
 
     /// Determines whether `path` is provably an existing or absent directory from observed entries,
     /// host-supplied Given inventory, or Disk metadata so `candidates()` can prune child probes under
     /// `Absent` parents (REQ-LANGUAGES-8) while preserving full probing under `Unknown` parents.
-    fn known_directory(&self, request: &ProjectRequest, path: &FilePath) -> Option<EntryPresence> {
+    fn known_directory(
+        &self,
+        request: &ProjectRequest<'_>,
+        path: &FilePath,
+    ) -> Option<EntryPresence> {
         if let Some(observed) =
-            observed_presence(&request.observed_entries, path, EntryShape::Directory)
+            self.observed_presence(request.observed_entries, path, EntryShape::Directory)
         {
             return Some(observed);
         }
@@ -167,10 +204,10 @@ where
     }
 
     /// Decodes each serialized per-file note payload into `out`, keeping `None` for undecodable entries.
-    fn decode_notes(&self, raw: &[Bytes], out: &mut Vec<Option<Note>>) {
+    fn decode_notes(&self, raw: &[ByteSlice<'_>], out: &mut Vec<Option<Note>>) {
         out.clear();
         out.reserve(raw.len());
-        for bytes in raw {
+        for &bytes in raw {
             if let Ok(note) = self.ports.notes.note_in(bytes) {
                 out.push(Some(note));
             } else {
@@ -180,20 +217,17 @@ where
     }
 
     /// Decodes per-file notes and computes project namespace memberships across search roots.
-    fn resolve_namespace_memberships(
-        &self,
-        request: &ProjectRequest,
-    ) -> crate::domain::project_namespace::types::NamespaceMemberships {
+    fn resolve_namespace_memberships(&self, request: &ProjectRequest<'_>) -> NamespaceMemberships {
         let mut incomplete_notes = Vec::new();
         let notes: Vec<Option<Note>> = request
             .notes
             .iter()
             .enumerate()
-            .map(|(number, bytes)| {
+            .map(|(number, &bytes)| {
                 if let Ok(note) = self.ports.notes.note_in(bytes) {
                     Some(note)
                 } else {
-                    if !<&[u8]>::from(bytes.as_slice()).is_empty() {
+                    if !<&[u8]>::from(bytes).is_empty() {
                         incomplete_notes
                             .push(FileId::from(u32::try_from(number).unwrap_or(u32::MAX)));
                     }
@@ -201,13 +235,58 @@ where
                 }
             })
             .collect();
-        let roots = ProjectNamespaceService.imported_roots(&notes);
-        ProjectNamespaceService.memberships(
-            search_roots(&request.search_scope),
-            &roots,
-            incomplete_notes,
-            |path, shape| observed_presence(&request.observed_entries, path, shape),
-        )
+        let roots = self.ports.namespace.imported_roots(&notes);
+        {
+            let observe = self.observations(request.observed_entries);
+            self.ports.namespace.session()(observe)
+        }
+        .memberships(search_roots(request.search_scope), &roots, incomplete_notes)
+    }
+
+    /// Reads requested manifests across all configured adapters, emitting `python.project.manifest`.
+    fn read_packages(&self, request: &ProjectRequest<'_>) -> ReadPackages {
+        let Some(demand) = classify_demand(request.wanted) else {
+            return ReadPackages::default();
+        };
+        let diagnostics_wanted = !matches!(demand, MetadataDemand::Projection);
+        let mark = self
+            .instruments
+            .enter(PointName::from(PythonPoint::ProjectManifest));
+        let mut batch = ManifestBatch {
+            files: request.files,
+            demand,
+            readings: ManifestReadings::default(),
+        };
+        (self.readers)(request.manifests, &mut batch);
+        let ManifestReadings {
+            mut validation,
+            found,
+            mut refused,
+            consulted,
+            count: read_count,
+        } = batch.readings;
+        if diagnostics_wanted {
+            check_missing_pyprojects(request.files, &mut validation);
+        }
+        self.instruments.leave(
+            mark,
+            &[MeasurementCount {
+                name: CountName::from(crate::domain::language::constants::COUNT_MANIFESTS),
+                value: read_count.0.into(),
+            }],
+        );
+        refused.sort_by(|left, right| left.manifest.cmp(&right.manifest));
+        ReadPackages {
+            linked: Linked {
+                packages: PackageSet {
+                    packages: self.ports.merging.merged(found),
+                    refused,
+                },
+                manifest_validation: validation,
+                ..Linked::default()
+            },
+            consulted,
+        }
     }
 }
 
@@ -219,112 +298,75 @@ fn search_roots(scope: &ProjectSearchScope) -> Option<&[FilePath]> {
     }
 }
 
-/// Interprets an observed entry state as a `EntryPresence` for the requested `shape`.
-fn observed_presence(
-    observed: &ObservedEntries,
-    path: &FilePath,
-    shape: EntryShape,
-) -> Option<EntryPresence> {
-    let state = ProjectContextService.state(observed, path);
-    match state {
-        ObservedEntryState::Unknown => None,
-        ObservedEntryState::File => Some(EntryPresence::from(shape == EntryShape::File)),
-        ObservedEntryState::Directory => Some(EntryPresence::from(shape == EntryShape::Directory)),
-        ObservedEntryState::Other | ObservedEntryState::Missing => Some(EntryPresence::Absent),
-    }
-}
-
-impl<R, C, N, I> ProjectUseCase for ProjectContract<R, C, N, I>
+impl<R, C, N, I, F, P, M, L, S, G, A, D, H> PerFileProject
+    for ProjectUseCaseImpl<I, H, R, ProjectPorts<C, N, F, P, M, L, S, G, A, D>>
 where
-    R: ReaderFactory,
-    C: ModuleContextPort,
-    N: NotesPort,
+    F: FilesServicePort + Send + Sync,
+    P: ProjectContextServicePort + Send + Sync,
+    L: LinksServicePort + Send + Sync,
+    M: ManifestsServicePort + Send + Sync,
+    S: ProjectNamespaceServicePort + Send + Sync,
+    G: MergingServicePort + Send + Sync,
+    A: PackagesServicePort + Send + Sync,
+    D: DependenciesServicePort + Send + Sync,
+    R: Fn(&[ManifestFile], &mut ManifestBatch<'_>) + Send + Sync,
+    C: ModuleContextOutboundPort,
+    N: NotesOutboundPort,
     I: Instruments,
+    H: ManifestServicePort<Kit = I>,
 {
-    type Derived = Linked;
-
-    fn manifests(&self) -> &'static [ManifestName] {
-        self.ports.readers.manifests()
-    }
-
-    fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
-        crate::domain::language::service::primary_role(path, self.manifests())
-    }
-
-    fn project_entries(&self, request: &ProjectRequest, out: &mut ProjectEntries) {
-        if !request
-            .wanted
-            .contains(&Relation::ProjectNamespaceMembership)
-        {
-            return;
-        }
-        let mut notes = Vec::new();
-        self.decode_notes(&request.notes, &mut notes);
-        let roots = ProjectNamespaceService.imported_roots(&notes);
-        out.0.extend(ProjectNamespaceService.candidates(
-            search_roots(&request.search_scope),
-            &roots,
-            |path| self.known_directory(request, path),
-        ));
-    }
+    const SUPPORT: PerFileSupport = PerFileSupport::Supported;
+    const RELATIONS: &'static [Relation] = &[Relation::ProjectNamespaceMembership];
 
     fn file_entries(
         &self,
-        request: &ProjectRequest,
+        request: &ProjectRequest<'_>,
         file: FileId,
         bytes: &Bytes,
         out: &mut ProjectEntries,
     ) {
-        if !request
-            .wanted
-            .contains(&Relation::ProjectNamespaceMembership)
-        {
-            return;
-        }
-        let Ok(note) = self.ports.notes.note_in(bytes) else {
+        let Ok(note) = self.ports.notes.note_in(ByteSlice::from(bytes)) else {
             return;
         };
-        let roots: Vec<_> = ProjectNamespaceService
+        let roots: Vec<_> = self
+            .ports
+            .namespace
             .imported_roots_of(file, &note)
             .into_iter()
             .collect();
-        out.0.extend(ProjectNamespaceService.candidates(
-            search_roots(&request.search_scope),
-            &roots,
-            |path| self.known_directory(request, path),
-        ));
+        out.0.extend(
+            self.ports.namespace.session()(self.directory_lookup(request))
+                .candidates(search_roots(request.search_scope), &roots),
+        );
     }
 
     fn file_rows(
         &self,
-        request: &ProjectRequest,
+        request: &ProjectRequest<'_>,
         file: FileId,
         bytes: &Bytes,
         observed: &ObservedEntries,
         symbols: &mut Symbols,
-        rows: &mut impl RowWriter,
+        rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         let mut incomplete = Vec::new();
-        let roots: Vec<_> = if let Ok(note) = self.ports.notes.note_in(bytes) {
-            ProjectNamespaceService
+        let roots: Vec<_> = if let Ok(note) = self.ports.notes.note_in(ByteSlice::from(bytes)) {
+            self.ports
+                .namespace
                 .imported_roots_of(file, &note)
                 .into_iter()
                 .collect()
         } else {
-            if !<&[u8]>::from(bytes.as_slice()).is_empty() {
+            if !<&[u8]>::from(ByteSlice::from(bytes)).is_empty() {
                 incomplete.push(file);
             }
             Vec::new()
         };
-        let found = ProjectNamespaceService.memberships(
-            search_roots(&request.search_scope),
+        let found = self.ports.namespace.session()(self.observations(observed)).memberships(
+            search_roots(request.search_scope),
             &roots,
             incomplete,
-            |path, shape| observed_presence(observed, path, shape),
         );
-        let intern = |table: &mut Symbols, text: NameText<'_>| {
-            SymbolTableService.intern_derived(table, ByteSlice::from(&[][..]), text)
-        };
         for incomplete_file in &found.incomplete_notes {
             Rows::<ProjectNamespaceMembershipRow>::partial_at(
                 rows,
@@ -364,10 +406,14 @@ where
             };
             let row = ProjectNamespaceMembershipRow {
                 file: membership.file,
-                root: intern(symbols, NameText::from(membership.root.0.as_ref())),
-                path: intern(symbols, NameText::from(membership.path.0.as_ref())),
-                membership: intern(symbols, NameText::from(state)),
-                kind: intern(symbols, NameText::from(kind)),
+                root: self
+                    .symbols
+                    .intern(symbols, NameText::from(membership.root.0.as_ref())),
+                path: self
+                    .symbols
+                    .intern(symbols, NameText::from(membership.path.0.as_ref())),
+                membership: self.symbols.intern(symbols, NameText::from(state)),
+                kind: self.symbols.intern(symbols, NameText::from(kind)),
             };
             Rows::<ProjectNamespaceMembershipRow>::write(rows, row);
         }
@@ -375,25 +421,79 @@ where
             refused: Vec::new(),
             unlisted: Vec::new(),
             consulted: Vec::new(),
-            observed_entries: ProjectContextService.receipt(observed),
+            observed_entries: self.ports.project_context.receipt(observed).to_vec(),
             derived: (),
         })
     }
+}
 
-    fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<Linked>, ProjectError> {
-        if !request
-            .wanted
-            .iter()
-            .any(|each| ManifestsService.relations().contains(each))
-        {
-            return Ok(Resolved {
-                derived: Linked::default(),
-                refused: Vec::new(),
-                observed_entries: ProjectContextService.receipt(&request.observed_entries),
-                unlisted: Vec::new(),
-                consulted: Vec::new(),
-            });
-        }
+impl<R, C, N, I, F, P, M, L, S, G, A, D, H> ProviderServicePort
+    for ProjectUseCaseImpl<I, H, R, ProjectPorts<C, N, F, P, M, L, S, G, A, D>>
+where
+    F: FilesServicePort + Send + Sync,
+    P: ProjectContextServicePort + Send + Sync,
+    L: LinksServicePort + Send + Sync,
+    M: ManifestsServicePort + Send + Sync,
+    S: ProjectNamespaceServicePort + Send + Sync,
+    G: MergingServicePort + Send + Sync,
+    A: PackagesServicePort + Send + Sync,
+    D: DependenciesServicePort + Send + Sync,
+    R: Fn(&[ManifestFile], &mut ManifestBatch<'_>) + Send + Sync,
+    C: ModuleContextOutboundPort,
+    N: NotesOutboundPort,
+    I: Instruments,
+    H: ManifestServicePort<Kit = I>,
+{
+    type Derived = Linked;
+    type PerFile = Self;
+
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+        PerFileHandle::Supported(self)
+    }
+
+    fn manifests(&self) -> &'static [ManifestName] {
+        self.ports.manifest_names
+    }
+
+    fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                // Preserve the published clock ID across implementation renames.
+                stringify!(ProjectContract.primary_role)
+            )),
+            || {
+                self.ports
+                    .files
+                    .primary_role_from_manifests(path, self.manifests().iter().copied())
+            },
+        )
+    }
+
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
+        ProjectEntrySource::Provider(self, |project, request, out| {
+            if !request
+                .wanted
+                .contains(&Relation::ProjectNamespaceMembership)
+            {
+                return;
+            }
+            let mut notes = Vec::new();
+            project.decode_notes(request.notes, &mut notes);
+            let roots = project.ports.namespace.imported_roots(&notes);
+            out.0.extend(
+                project.ports.namespace.session()(project.directory_lookup(request))
+                    .candidates(search_roots(request.search_scope), &roots),
+            );
+        })
+    }
+
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
+        self.ports.project_context.receipt(observed)
+    }
+
+    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Linked>, ProjectError> {
         let ReadPackages {
             linked:
                 Linked {
@@ -411,30 +511,26 @@ where
                 reason: ToolMessage::from(each.reason.0.as_ref().to_owned()),
             })
             .collect();
-        let links_wanted = request
-            .wanted
-            .iter()
-            .any(|each| matches!(each, Relation::SourceDependency | Relation::AnalyzedSource));
-        let mut derived = if links_wanted {
-            let mut notes = Vec::new();
-            self.decode_notes(&request.notes, &mut notes);
-            LinksService.linked(&request.files, &notes, packages)
-        } else {
-            Linked {
-                packages,
-                ..Linked::default()
-            }
-        };
+        let mut derived =
+            if self.ports.manifests.links_demand(request.wanted) == LinksDemand::Needed {
+                let mut notes = Vec::new();
+                self.decode_notes(request.notes, &mut notes);
+                self.ports.links.linked(request.files, &notes, packages)
+            } else {
+                Linked {
+                    packages,
+                    ..Linked::default()
+                }
+            };
         if request.wanted.contains(&Relation::ModuleIdentity) {
             let mark = self
-                .ports
                 .instruments
                 .enter(PointName::from(PythonPoint::ProjectContext));
             let context_result = self.ports.module_context.resolve(request);
             let consulted_count = context_result.as_ref().map_or(0_u64, |ctx| {
                 u64::try_from(ctx.consulted.len()).unwrap_or(u64::MAX)
             });
-            self.ports.instruments.leave(
+            self.instruments.leave(
                 mark,
                 &[MeasurementCount {
                     name: CountName::from(crate::domain::language::constants::COUNT_CONSULTED),
@@ -444,6 +540,24 @@ where
             derived.module_context = context_result?;
         }
         derived.manifest_validation = validation;
+        if request.wanted.contains(&Relation::PackageDependency) {
+            derived.wirings = self
+                .ports
+                .dependencies
+                .wirings_in(request.files, &derived.packages);
+        }
+        if request.wanted.contains(&Relation::WorkspaceMember) {
+            derived.holdings = self
+                .ports
+                .packages
+                .holdings_in(request.files, &derived.packages);
+        }
+        if request.wanted.contains(&Relation::FilePackage) {
+            derived.placements = self
+                .ports
+                .packages
+                .placed_in(request.files, &derived.packages);
+        }
         if request
             .wanted
             .contains(&Relation::ProjectNamespaceMembership)
@@ -457,46 +571,223 @@ where
             refused,
             unlisted: Vec::new(),
             consulted,
-            observed_entries: ProjectContextService.receipt(&request.observed_entries),
+            observed_entries: self.receipt(request.observed_entries).to_vec(),
             derived,
         })
     }
 
-    fn package_dependency(
+    fn package_dependency<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::PackageDependency, Linked>> {
-        ryo_language::reads_manifests::<PackageDependencyItem>()
+    ) -> Support<ManifestReader<PackageDependency, Linked, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(PhantomData::<(PackageDependencyItem, Worker)>)
     }
 
-    fn workspace_member(&self) -> Support<ManifestReader<ryo_language::WorkspaceMember, Linked>> {
-        ryo_language::reads_manifests::<WorkspaceMemberItem>()
+    fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, Linked, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(PhantomData::<(WorkspaceMemberItem, Worker)>)
     }
 
-    fn source_dependency(&self) -> Support<ManifestReader<ryo_language::SourceDependency, Linked>> {
-        ryo_language::reads_manifests::<SourceDependencyItem>()
+    fn source_dependency<Worker>(&self) -> Support<ManifestReader<SourceDependency, Linked, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(PhantomData::<(SourceDependencyItem, Worker)>)
     }
 
-    fn file_package(&self) -> Support<ManifestReader<ryo_language::FilePackage, Linked>> {
-        ryo_language::reads_manifests::<FilePackageItem>()
+    fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Linked, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(PhantomData::<(FilePackageItem, Worker)>)
     }
 
-    fn analyzed_source(&self) -> Support<ManifestReader<ryo_language::AnalyzedSource, Linked>> {
-        ryo_language::reads_manifests::<AnalyzedSourceItem>()
+    fn analyzed_source<Worker>(&self) -> Support<ManifestReader<AnalyzedSource, Linked, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(PhantomData::<(AnalyzedSourceItem, Worker)>)
     }
 
-    fn manifest_diagnostic(
+    fn manifest_diagnostic<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, Linked>> {
-        ryo_language::reads_manifests::<ManifestDiagnosticItem>()
+    ) -> Support<ManifestReader<ManifestDiagnostic, Linked, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(PhantomData::<(ManifestDiagnosticItem, Worker)>)
     }
 
-    fn module_identity(&self) -> Support<ManifestReader<ryo_language::ModuleIdentity, Linked>> {
-        ryo_language::reads_manifests::<ModuleIdentityItem>()
+    fn module_identity<Worker>(&self) -> Support<ManifestReader<ModuleIdentity, Linked, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(PhantomData::<(ModuleIdentityItem, Worker)>)
     }
 
-    fn project_namespace_membership(
+    fn project_namespace_membership<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, Linked>> {
-        ryo_language::reads_manifests::<ProjectNamespaceMembershipItem>()
+    ) -> Support<ManifestReader<ProjectNamespaceMembership, Linked, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(PhantomData::<(ProjectNamespaceMembershipItem, Worker)>)
+    }
+}
+
+impl<P, I: ManifestServicePort> ManifestPlan<P, I> for PythonManifests
+where
+    P: ProviderServicePort<Derived = Linked>,
+{
+    type AnalyzedSource = AnalyzedSourceItem;
+    type FilePackage = FilePackageItem;
+    type ManifestDiagnostic = ManifestDiagnosticItem;
+    type ModuleIdentity = ModuleIdentityItem;
+    type PackageDependency = PackageDependencyItem;
+    type ProjectNamespaceMembership = ProjectNamespaceMembershipItem;
+    type SourceDependency = SourceDependencyItem;
+    type WorkspaceMember = WorkspaceMemberItem;
+}
+
+/// Manifest reading outputs bundled with all consulted manifest dependencies.
+#[derive(Default)]
+pub(super) struct ReadPackages {
+    /// Linked package and validation data.
+    pub(super) linked: Linked,
+    /// Manifest dependencies consulted during reading (such as `-r` includes).
+    pub(super) consulted: Vec<ProjectDependency>,
+}
+
+/// Classifies the manifest metadata demand implied by `wanted` relations.
+#[must_use = "returns the metadata demand and whether projection/diagnostics are requested"]
+fn classify_demand(wanted: &[Relation]) -> Option<MetadataDemand> {
+    let projection_wanted = wanted.iter().any(|relation| {
+        matches!(
+            relation,
+            Relation::PackageDependency
+                | Relation::WorkspaceMember
+                | Relation::SourceDependency
+                | Relation::FilePackage
+                | Relation::AnalyzedSource
+        )
+    });
+    let diagnostics_wanted = wanted.contains(&Relation::ManifestDiagnostic);
+    let demand = match (projection_wanted, diagnostics_wanted) {
+        (true, true) => MetadataDemand::Both,
+        (true, false) => MetadataDemand::Projection,
+        (false, true) => MetadataDemand::Diagnostics,
+        (false, false) => return None,
+    };
+    Some(demand)
+}
+
+/// Marks any `pyproject.toml` file in `files` not observed by a metadata validator as incomplete.
+fn check_missing_pyprojects(files: &[FilePath], validation: &mut ManifestValidations) {
+    for (index, file) in files.iter().enumerate() {
+        if file.as_ref().rsplit('/').next() == Some(crate::domain::packages::constants::PYPROJECT)
+            && !validation.files.iter().any(|observed| {
+                matches!(
+                    usize::try_from(u32::from(observed.file)),
+                    Ok(position) if position == index
+                )
+            })
+        {
+            validation.incomplete.push(Said(
+                format!(
+                    "{}{}",
+                    crate::domain::packages::constants::VALIDATOR_DID_NOT_OBSERVE,
+                    file.as_ref()
+                )
+                .into(),
+            ));
+        }
+    }
+}
+
+impl<'a> Extend<(&'a ManifestFile, ManifestRead)> for ManifestBatch<'_> {
+    fn extend<T>(&mut self, iter: T)
+    where
+        T: IntoIterator<Item = (&'a ManifestFile, ManifestRead)>,
+    {
+        let out = &mut self.readings;
+        for (manifest, mut reading) in iter {
+            out.count.0 = out.count.0.saturating_add(1);
+            out.consulted.append(&mut reading.consulted);
+            record_reading(
+                self.files,
+                manifest,
+                reading,
+                &mut out.found,
+                &mut out.refused,
+                &mut out.validation,
+            );
+        }
+    }
+}
+/// Records one manifest adapter reading into `found`, `refused`, and `validation`.
+fn record_reading(
+    files: &[FilePath],
+    manifest: &ManifestFile,
+    reading: ManifestRead,
+    found: &mut Vec<Package>,
+    refused: &mut Vec<PythonManifestRefusal>,
+    validation: &mut ManifestValidations,
+) {
+    if let Some(result) = reading.validation
+        && let Some(index) = files.iter().position(|file| file == &manifest.path)
+    {
+        if let Ok(index) = u32::try_from(index) {
+            validation.files.push(FileValidation {
+                file: FileId::from(index),
+                validation: result,
+            });
+        } else {
+            validation.incomplete.push(Said(
+                crate::domain::packages::constants::FILE_IDENTITY_EXCEEDS_CATALOG.into(),
+            ));
+        }
+    }
+    match reading.declaration {
+        Some(Ok(declared)) => found.push(Package {
+            manifest: ManifestPath(manifest.path.as_ref().into()),
+            declared,
+        }),
+        Some(Err(error))
+            if !refused
+                .iter()
+                .any(|each| each.manifest.0.as_ref() == manifest.path.as_ref()) =>
+        {
+            refused.push(PythonManifestRefusal {
+                manifest: ManifestPath(manifest.path.as_ref().into()),
+                reason: Said(error.to_string().into()),
+            });
+        }
+        Some(Err(_)) | None => {}
+    }
+}
+
+/// Primary paths, metadata requirements and accumulated results of one batch.
+pub(crate) struct ManifestBatch<'a> {
+    /// Paths with file identities for diagnostics.
+    files: &'a [FilePath],
+    /// Demand for primary files.
+    demand: MetadataDemand,
+    /// Results in adapter order.
+    readings: ManifestReadings,
+}
+
+impl From<(&ManifestBatch<'_>, &ManifestFile)> for RequestedMetadata {
+    fn from((batch, file): (&ManifestBatch<'_>, &ManifestFile)) -> Self {
+        Self(if batch.files.contains(&file.path) {
+            Some(batch.demand)
+        } else if !matches!(batch.demand, MetadataDemand::Diagnostics) {
+            Some(MetadataDemand::Projection)
+        } else {
+            None
+        })
     }
 }

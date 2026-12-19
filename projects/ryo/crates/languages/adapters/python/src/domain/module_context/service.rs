@@ -1,14 +1,15 @@
 //! Module identity preserves raw package directories and strips only the source extension.
 use super::constants;
-use super::interface::ModuleContext;
+use super::interface::{InventoryContextServicePort, ModuleContextServicePort};
 use super::types::{
     Basenames, Markers, ModuleDecision, ModuleDottedPath, PackageModule, PackageRootName,
 };
-use ryo_language::{NameText, ProjectInventoryCompleteness};
-use std::{
-    collections::BTreeSet,
-    path::{Component, Path, PathBuf},
-};
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::author::types::ProjectInventoryCompleteness;
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
 
 /// Derive a dotted identity only within a fully observed package ancestry.
 fn module_path(file: &Path, package: Option<&Path>) -> ModuleDecision {
@@ -31,7 +32,7 @@ fn module_path(file: &Path, package: Option<&Path>) -> ModuleDecision {
         };
         parts.push(directory);
     }
-    let Some(names) = ModuleContextService.basenames(file) else {
+    let Some(names) = basenames(file) else {
         return ModuleDecision::Unknown;
     };
     parts.push(<&str>::from(names.module));
@@ -45,20 +46,35 @@ fn module_path(file: &Path, package: Option<&Path>) -> ModuleDecision {
 }
 
 /// The `module_context` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModuleContextService;
+#[derive(Clone, Debug)]
+pub(super) struct ModuleContextService<I> {
+    /// Worker selected when the project was linked.
+    instruments: I,
+}
 
-impl ModuleContext for ModuleContextService {
+impl<I: Instruments> ModuleContextService<I> {
+    /// Bind the project kit before resolving any source paths.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+/// Extract the raw filename stem and enclosing directory.
+fn basenames(file: &Path) -> Option<Basenames<'_>> {
+    let name = file.file_name()?.to_str()?;
+    let module = name
+        .strip_suffix(constants::STUB_SUFFIX)
+        .or_else(|| name.strip_suffix(constants::MODULE_SUFFIX))?;
+    let package = file.parent()?.file_name()?.to_str()?;
+    Some(Basenames {
+        module: NameText::from(module),
+        package: NameText::from(package),
+    })
+}
+
+impl<I: Instruments> ModuleContextServicePort for ModuleContextService<I> {
     fn basenames<'a>(&self, file: &'a Path) -> Option<Basenames<'a>> {
-        let name = file.file_name()?.to_str()?;
-        let module = name
-            .strip_suffix(constants::STUB_SUFFIX)
-            .or_else(|| name.strip_suffix(constants::MODULE_SUFFIX))?;
-        let package = file.parent()?.file_name()?.to_str()?;
-        Some(Basenames {
-            module: NameText::from(module),
-            package: NameText::from(package),
-        })
+        basenames(file)
     }
 
     fn disk(&self, root: &Path, file: &Path, markers: &Markers) -> ModuleDecision {
@@ -91,34 +107,10 @@ impl ModuleContext for ModuleContextService {
         }
     }
 
-    fn given(
-        &self,
-        file: &Path,
-        files: &BTreeSet<PathBuf>,
-        completeness: ProjectInventoryCompleteness,
-    ) -> ModuleDecision {
-        let Some(mut directory) = file.parent() else {
-            return ModuleDecision::Unknown;
-        };
-        let mut package = None;
-        loop {
-            if !files.contains(&directory.join(constants::INIT_FILE)) {
-                return match completeness {
-                    ProjectInventoryCompleteness::CompleteWithinDeclaredScope => {
-                        module_path(file, package)
-                    }
-                    ProjectInventoryCompleteness::Partial => ModuleDecision::Unknown,
-                };
-            }
-            if directory.as_os_str().is_empty() {
-                return ModuleDecision::Unknown;
-            }
-            package = Some(directory);
-            let Some(parent) = directory.parent() else {
-                return ModuleDecision::Unknown;
-            };
-            directory = parent;
-        }
+    type Inventory = Self;
+
+    fn inventory(&self) -> Self::Inventory {
+        self.clone()
     }
 
     fn relative_to(&self, root: &Path, path: &Path) -> Option<PathBuf> {
@@ -146,5 +138,47 @@ impl ModuleContext for ModuleContextService {
             result.push(part);
         }
         Some(PathBuf::from(result))
+    }
+}
+
+impl<I: Instruments> InventoryContextServicePort for ModuleContextService<I> {
+    fn given(
+        &self,
+        file: &Path,
+        files: &BTreeSet<PathBuf>,
+        completeness: ProjectInventoryCompleteness,
+    ) -> ModuleDecision {
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                // Keep the capture identity stable across the worker migration.
+                stringify!(InventoryResolver.given)
+            )),
+            || {
+                let Some(mut directory) = file.parent() else {
+                    return ModuleDecision::Unknown;
+                };
+                let mut package = None;
+                loop {
+                    if !files.contains(&directory.join(constants::INIT_FILE)) {
+                        return match completeness {
+                            ProjectInventoryCompleteness::CompleteWithinDeclaredScope => {
+                                module_path(file, package)
+                            }
+                            ProjectInventoryCompleteness::Partial => ModuleDecision::Unknown,
+                        };
+                    }
+                    if directory.as_os_str().is_empty() {
+                        return ModuleDecision::Unknown;
+                    }
+                    package = Some(directory);
+                    let Some(parent) = directory.parent() else {
+                        return ModuleDecision::Unknown;
+                    };
+                    directory = parent;
+                }
+            },
+        )
     }
 }

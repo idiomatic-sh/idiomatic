@@ -1,4 +1,4 @@
-"""The repository's workflows are a thin edge over Asymptote 0.2.3: each starts only on its allowed triggers, checks through one `asymptote check` call, and delegates all non-check logic to hexagonal `ci/` jobs."""
+"""The repository's workflows are a thin edge over the pinned Asymptote CLI: each starts only on its allowed triggers, checks through one `asymptote check` call, and delegates all non-check logic to hexagonal `ci/` jobs."""
 
 from __future__ import annotations
 
@@ -432,8 +432,8 @@ def test_check_yml_is_a_five_job_fast_product_scoped_gate() -> None:
     go_steps = [step for step in linux_steps if step.get("uses", "").startswith("actions/setup-go@")]
     assert len(node_steps) == 1 and node_steps[0].get("if") == "matrix.product == 'tastemaker'"
     assert len(go_steps) == 1 and go_steps[0].get("if") == "matrix.product == 'tastemaker'"
-    linux_runs = [step.get("run", "") for step in linux_steps if "run" in step]
-    assert "uv run --script tools/install.py --profile pr-rust --no-build" in linux_runs
+    install_step = next(step for step in linux_steps if step.get("run") == "uv run --script tools/install.py --profile pr-rust --no-build")
+    assert install_step["env"]["PRODUCT"] == "${{ matrix.product }}"
     expected_check_run = (
         'asymptote check --format github --root "projects/$PRODUCT" --groups '
         "${{ github.event_name == 'pull_request' && 'pr --diff \"origin/${BASE_REF:-main}\"' || 'lint,clippy,pr-main' }}"
@@ -610,7 +610,8 @@ def test_release_test_jobs_partition_the_local_group_once_per_platform() -> None
         assert {row["runner"] for row in rows if row["group"] == "release-tests"} == runners
         for runner in runners:
             selected = [row for row in rows if row["runner"] == runner and row["group"] == "release-tests"]
-            assert [row["tool"] for row in selected] == expected
+            expected_for_runner = expected if runner == "ubuntu-26.04" else [tool for tool in expected if tool != "smoke"]
+            assert [row["tool"] for row in selected] == expected_for_runner
         assert all("tool" not in row for row in rows if row["group"] != "release-tests")
 
 
@@ -733,9 +734,13 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     assert checked_32bit_packages == kernel_packages
     assert by_id["bench"]["run"] == ["python3", "../../tools/perf/e2e-gate/e2e-gate.py", "--full"]
     assert by_id["bench"]["groups"] == ["bench"]
-    assert by_id["check-e2e-gate"]["run"] == ["python3", "../../ci/scripts/checks/check_e2e_gate.py"]
+    assert by_id["check-e2e-gate"]["run"] == [
+        "bash",
+        "-c",
+        "set -euo pipefail; python3 -B -c 'import pathlib; compile(pathlib.Path(\"../../tools/perf/e2e-gate/e2e-gate.py\").read_text(encoding=\"utf-8\"), \"e2e-gate.py\", \"exec\")'; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo test --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir \"${CARGO_TARGET_DIR:-../../target}\"",
+    ]
     assert "target" not in by_id["check-e2e-gate"]
-    assert {"pr", "pr-test"} <= set(by_id["check-e2e-gate"]["groups"])
+    assert {"pr", "pr-test", "pr-main", "check"} <= set(by_id["check-e2e-gate"]["groups"])
     # All 9 language adapters remain in `check` for nightly/release runs, while PR `pr-test` runs the single
     # cargo-metadata reverse-dependency runner `test-affected` across all three products (no overlapping manual test-* lists).
     lang_dirs = sorted(p.name for p in (ROOT / "projects/ryo/crates/languages/adapters").iterdir() if p.is_dir())
@@ -763,11 +768,41 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         "--workspace",
         "--locked",
     ]
+    retired_side_checks = {
+        "port-contracts",
+        "collection-contracts",
+        "boundary-tests",
+        "boundary-consumer",
+        "boundary-consumer-all-features",
+        "boundary-signatures",
+        "boundary-signatures-all-features",
+    }
+    native_replay_commands = {
+        "operator-baseline": ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "baseline"],
+        "component-replays": ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "check"],
+        "replay-audit": ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "audit"],
+    }
     for product in PRODUCTS:
         product_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / f"projects/{product}/asymptote.toml"))["tools"]}
-        assert {"lint", "pr"} <= set(product_tools["cargo-machete"]["groups"]), product
+        assert "cargo-machete" not in product_tools, product
+        assert retired_side_checks.isdisjoint(product_tools), product
         pr_main_tools = [tid for tid, t in product_tools.items() if "pr-main" in t["groups"]]
-        assert pr_main_tools == ["test-main"], (product, pr_main_tools)
+        expected_main_tools = ["test-main"]
+        if product == "ryo":
+            expected_main_tools.append("check-e2e-gate")
+            for tool_id, command in native_replay_commands.items():
+                tool = product_tools[tool_id]
+                assert {"pr", "pr-main", "pr-test", "check"} <= set(tool["groups"])
+                assert "target" not in tool
+                assert tool["run"] == command
+                expected_main_tools.append(tool_id)
+            timings_tool = product_tools["component-timings"]
+            assert {"pr-main", "bench"} <= set(timings_tool["groups"])
+            assert "pr" not in timings_tool["groups"]
+            assert "target" not in timings_tool
+            assert timings_tool["run"] == ["python3", "../../ci/scripts/checks/component_timings.py"]
+            expected_main_tools.append("component-timings")
+        assert pr_main_tools == expected_main_tools, (product, pr_main_tools)
         assert product_tools["test-main"]["run"] == expected_main_run, product
         assert product_tools["test-main"]["output"] == "junit", product
         assert "target" not in product_tools["test-main"], product
@@ -793,16 +828,31 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
             assert "--benches" not in " ".join(pr_clippy_tools[0]["run"]), product
             assert "--lib --bins --tests --examples" in " ".join(pr_clippy_tools[0]["run"]), product
             benches_clippy = product_tools["clippy-benches"]
-            assert benches_clippy["target"] == "**/benches/**", product
             assert {"pr", "pr-test"} <= set(benches_clippy["groups"]), product
             assert "--benches" in " ".join(benches_clippy["run"]), product
     for small in ("tastemaker", "asymptote"):
         small_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / f"projects/{small}/asymptote.toml"))["tools"]}
         assert small_tools["test-core"]["groups"] == ["check"], small
         assert small_tools["test-cli"]["groups"] == ["check"], small
-    asymptote_machete = {t["id"]: t for t in tomllib.loads(read(ROOT / "projects/asymptote/asymptote.toml"))["tools"]}["cargo-machete"]
-    tastemaker_machete = {t["id"]: t for t in tomllib.loads(read(ROOT / "projects/tastemaker/asymptote.toml"))["tools"]}["cargo-machete"]
-    assert tastemaker_machete["run"] == asymptote_machete["run"]
+
+
+@pytest.mark.parametrize("product", ["ryo", "tastemaker"])
+def test_pr_bench_clippy_selects_every_tracked_benchmark(product: str) -> None:
+    """Check both benchmark layouts with the same Git pathspec semantics as Asymptote."""
+    root = ROOT / "projects" / product
+    tools = tomllib.loads(read(root / "asymptote.toml"))["tools"]
+    target = next(tool["target"] for tool in tools if tool["id"] == "clippy-benches")
+
+    def tracked(*globs: str) -> set[str]:
+        command = ["git", "ls-files", "--", *(f":(glob){glob}" for glob in globs)]
+        return set(subprocess.run(command, cwd=root, check=True, capture_output=True, text=True).stdout.splitlines())
+
+    benches = tracked("**/benches/**")
+    benchmarks = tracked("**/benchmarks/**")
+    assert benches, product
+    if product == "ryo":
+        assert benchmarks, product
+    assert tracked(target) == benches | benchmarks
 
 
 def test_every_asymptote_target_glob_is_valid_git_pathspec_matching_tracked_files() -> None:
@@ -886,3 +936,35 @@ def test_a_linux_job_that_builds_rust_without_mold_is_refused() -> None:
     linked = {"jobs": {"check": {"runs-on": "ubuntu-26.04", "steps": [{"uses": MOLD + "x"}, {"run": "rustup toolchain install"}]}}}
     assert unlinked_problems(bare) == ["check: builds Rust before setting up mold"]
     assert unlinked_problems(linked) == []
+
+
+def test_documented_ryo_checks_are_selectable() -> None:
+    """The documented focused and stacked PR commands must select declared tools and groups."""
+    plan = read(ROOT / "tools/perf/e2e-gate/PLAN.md")
+    _, heading, section = plan.partition("## Local checks for each crate\n")
+    assert heading, "Missing local Ryo check instructions in PLAN.md"
+    instructions = section.split("\n## ", 1)[0]
+    assert "From `projects/ryo`" in instructions
+    examples = "\n".join(re.findall(r"asymptote check [^`\n]+", instructions))
+    tools = set(re.findall(r"--tool(?:=| )(\S+)", examples))
+    groups = {group for names in re.findall(r"--groups(?:=| )(\S+)", examples) for group in names.split(",")}
+    declared = tomllib.loads((ROOT / "projects/ryo/asymptote.toml").read_text())["tools"]
+    assert "tastemaker" in tools
+    assert {"no-compile", "pr-clippy", "pr-test", "pr"} <= groups
+    assert tools <= {tool["id"] for tool in declared}
+    assert groups <= {group for tool in declared for group in tool["groups"]}
+
+
+def test_ryo_no_compile_group_covers_lint_and_keeps_the_pr_gate_intact() -> None:
+    """The local migration loop must include TM and leave compiler-backed work for the second pass."""
+    tools = tomllib.loads(read(ROOT / "projects/ryo/asymptote.toml"))["tools"]
+
+    def members(*groups: str) -> set[str]:
+        return {tool["id"] for tool in tools if set(groups).intersection(tool["groups"])}
+
+    fast = members("no-compile")
+    later = members("pr-clippy", "pr-test")
+    assert fast == {"cargo-fmt", "tastemaker", "cargo-deny"}
+    assert fast == members("lint")
+    assert fast.isdisjoint(later)
+    assert fast | later == members("pr")

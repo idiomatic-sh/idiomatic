@@ -24,6 +24,18 @@ pub(super) struct Manifest {
     #[serde(default)]
     /// Number of logical operations per case.
     pub operations: BTreeMap<String, u64>,
+    /// Every declared operation must name its required output comparisons.
+    #[serde(default)]
+    pub expected_outputs: BTreeMap<String, Vec<String>>,
+    /// Crate-relative production source whose first measured entry identifies this component.
+    #[serde(default)]
+    pub components: BTreeMap<String, PathBuf>,
+    /// A single production span enclosing the other points of this component call.
+    #[serde(default)]
+    pub entry_clocks: BTreeMap<String, String>,
+    /// One sequential production call per logical operation.
+    #[serde(default)]
+    pub batch_clocks: BTreeMap<String, String>,
 }
 
 /// Wire format declared by the capture producer.

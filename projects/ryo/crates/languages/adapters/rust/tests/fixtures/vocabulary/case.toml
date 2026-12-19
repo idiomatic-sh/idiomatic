@@ -1,0 +1,31 @@
+corpus_revision = "3c70b2450a8f31b48b32afd5c2b52275385ead43"
+engine_revision = "3c70b2450a8f31b48b32afd5c2b52275385ead43"
+producer = "Ordered grammar from the provider enum declarations and explicit serialization spellings, independent of the walk."
+
+[[files]]
+path = "language.txt"
+roles = ["input"]
+sha256 = "87ee07307593493b96730dcbb36fd51e9fa4ba189696dad60758e89e6e7750bf"
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "5a75adfe6953c36b9b64a12c60335d61c80779ae51f2b78e441251276376a5f3"
+
+[components]
+"syntax.kind_names" = "src/domain/syntax/service.rs"
+
+[operations]
+"syntax.kind_names" = 1
+
+[entry_clocks]
+"syntax.kind_names" = "ryo_rust::domain::syntax::service::kind_names"
+
+[expected_outputs]
+"syntax.kind_names" = ["ordered-kinds"]
+
+[[points]]
+operation = "syntax.kind_names"
+point = "ryo_rust::domain::syntax::service::kind_names"
+calls = 1
+counts = {}

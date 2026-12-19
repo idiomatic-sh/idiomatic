@@ -1,38 +1,41 @@
 //! Schema declaration for Python's named `indent-region` file relation.
 
-use ryo_language::{CellKind, FileColumn, FileRelation, NameRef, name_ref_literal};
+use ryo_language::CellKind;
+use ryo_language::NameRef;
+use ryo_language::connection::types::FileColumn;
+use ryo_language::connection::types::FileRelation;
 
 /// Query name of Python's lexical indentation-region relation.
-pub(crate) const RELATION_NAME: NameRef<'static> = name_ref_literal(b"indent-region");
+pub(crate) const RELATION_NAME: NameRef<'static> = NameRef::literal("indent-region");
 
 /// Columns of `indent-region` in emission order.
 pub(crate) const COLUMNS: &[FileColumn] = &[
     FileColumn {
-        name: name_ref_literal(b"id"),
+        name: NameRef::literal("id"),
         kind: CellKind::Node,
     },
     FileColumn {
-        name: name_ref_literal(b"parent"),
+        name: NameRef::literal("parent"),
         kind: CellKind::Node,
     },
     FileColumn {
-        name: name_ref_literal(b"indentation"),
+        name: NameRef::literal("indentation"),
         kind: CellKind::Symbol,
     },
     FileColumn {
-        name: name_ref_literal(b"start-byte"),
+        name: NameRef::literal("start-byte"),
         kind: CellKind::Number,
     },
     FileColumn {
-        name: name_ref_literal(b"end-byte"),
+        name: NameRef::literal("end-byte"),
         kind: CellKind::Number,
     },
     FileColumn {
-        name: name_ref_literal(b"file"),
+        name: NameRef::literal("file"),
         kind: CellKind::File,
     },
     FileColumn {
-        name: name_ref_literal(b"span"),
+        name: NameRef::literal("span"),
         kind: CellKind::Span,
     },
 ];

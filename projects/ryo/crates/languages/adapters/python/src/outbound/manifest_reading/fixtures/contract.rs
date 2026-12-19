@@ -1,11 +1,14 @@
 //! What every `project` adapter must pass.
-
 use super::super::errors::ManifestReadingError;
-use super::super::interface::ManifestReadingPort;
+use super::super::interface::ManifestReadingOutboundPort;
 use super::super::types::Claim;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::selects;
-use ryo_language::{FilePath, ManifestFile, ManifestText};
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::packages::types::MetadataDemand;
+use crate::{cases, selects};
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
 
 /// What a row of the contract asks of an adapter.
 #[derive(Clone, Copy, Debug)]
@@ -91,7 +94,7 @@ pub(crate) const CASES: &[Case<Ask, Answer, Failure>] = &[
 /// When the implementation breaks the contract.
 pub(crate) fn check<P>(build: impl Fn(Vec<ManifestFile>) -> P, sample: Sample)
 where
-    P: ManifestReadingPort,
+    P: ManifestReadingOutboundPort,
 {
     let declared = |text: &'static str| -> Result<Answer, Failure> {
         let own = ManifestFile {
@@ -104,15 +107,10 @@ where
             text: ManifestText::from((*written).to_owned()),
         }));
         build(all)
-            .read(
-                &own,
-                crate::domain::packages::types::MetadataDemand::Projection,
-            )
+            .read(&own, MetadataDemand::Projection)
             .declaration
             .ok_or_else(|| ManifestReadingError::Unreadable {
-                reason: ryo_language::ToolMessage::from(
-                    "a projection read declared nothing".to_owned(),
-                ),
+                reason: ToolMessage::from("a projection read declared nothing".to_owned()),
             })?
             .map(|_| Answer::Read)
     };
@@ -139,6 +137,7 @@ where
             Ask::ReadsABrokenFile => declared(sample.broken),
         }
     };
-    run(CASES, Word::Succeeds, subject);
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Refuses, subject);
+    ryo_replay::report::contract_subject(module_path!(), &adapter);
 }

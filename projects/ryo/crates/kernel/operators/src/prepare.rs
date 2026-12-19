@@ -1,13 +1,16 @@
-/// Internal program preparation sub-concepts.
-pub(crate) mod concepts;
-mod constants;
+/// Program preparation and snapshot services.
+pub mod concepts;
+/// Wire names and static stop-flag masks observed at the prepare boundary.
+pub(crate) mod constants;
+
+pub mod factory;
 pub mod interface;
 pub(crate) mod schema;
 #[cfg(test)]
 mod schema_test;
-pub mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;
 #[cfg(test)]
-mod types_test;
+pub(crate) mod types_test;

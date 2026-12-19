@@ -41,3 +41,12 @@ pub(crate) enum Pairing {
     /// Pairing knowledge was lost or could not be fully built.
     Lost,
 }
+
+/// A token of the file: its id and its kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TokenAt {
+    /// Its id.
+    pub id: Position,
+    /// Its kind.
+    pub token: Token,
+}

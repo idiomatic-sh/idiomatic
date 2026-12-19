@@ -1,55 +1,101 @@
 //! Implementation of `FileView`: reading a walked TOML file's syntax and decoded tokens.
-
-use super::interface::FileView;
-use super::types::{DecodedSlice, Decodings, TextSlice, TomlSyntax, WrittenSlice};
-use crate::domain::syntax::service::kind_of;
-use crate::domain::syntax::types::Kind;
-use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Count, Dictionary, FileTree, Intern as _, NameText, NodeId,
-    Offset, Position, Symbol, TextBytes, TreeRead as _,
+use super::interface::{FileViewReadServicePort, FileViewServicePort};
+use super::types::{
+    DecodedSlice, Decodings, Modelled, ParserScratch, TextSlice, TomlFile, TomlScratch, TomlSyntax,
+    ViewPorts, WrittenSlice,
 };
+use crate::domain::key_slots::types::KeyText;
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
+use ryo_language::ByteSpan;
+use ryo_language::CellsServicePort as Cells;
+use ryo_language::Count;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::TextBytes;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::connection::types::WalkRequest;
 
-/// Stateless service implementing `FileView`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FileViewService;
+/// Opens the finished syntax tree and resolves its source text and relation cells.
+#[derive(Clone, Debug)]
+pub(super) struct FileViewService<I, State> {
+    /// Measurements for the worker.
+    instruments: I,
+    /// The worker owns its ports. A file reader borrows only that file's buffers.
+    state: State,
+}
 
-impl FileView for FileViewService {
-    fn kind(&self, syntax: &TomlSyntax<'_>, at: Position) -> Kind {
-        kind_of(syntax.table.kind_of(at))
+impl<D: Dictionaries<Instruments = I>, I: Instruments, C> FileViewService<I, ViewPorts<C, D>> {
+    /// Bind the collaborators selected by the provider.
+    pub(super) const fn new(instruments: I, dictionaries: D, cells: C) -> Self {
+        Self {
+            instruments,
+            state: ViewPorts {
+                dictionaries,
+                cells,
+            },
+        }
+    }
+}
+
+impl<D: Dictionaries<Instruments = I>, I, C> FileViewServicePort
+    for FileViewService<I, ViewPorts<C, D>>
+where
+    I: Instruments,
+    C: Cells + Clone + Send + Sync + 'static,
+{
+    type Instruments = I;
+    type Reader<'worker, 'f>
+        = FileViewService<&'worker I, &'f mut TomlScratch>
+    where
+        Self: 'worker;
+
+    fn key_text<'a>(&self, tree: &TomlSyntax<'a>, at: Position) -> KeyText<'a> {
+        KeyText(if self.kind(tree, at) == Kind::Token(Token::UnquotedKey) {
+            self.written(tree, at).0
+        } else {
+            self.decoded(tree, at)
+                .map_or_else(|| self.written(tree, at).0, |slice| slice.0)
+        })
     }
 
-    fn children<'f>(
-        &self,
-        syntax: &TomlSyntax<'f>,
-        at: Position,
-    ) -> impl Iterator<Item = Position> + use<'f> {
-        let table: &'f FileTree = syntax.table;
-        table.children_of(at).iter().copied()
+    fn kind(&self, syntax: &TomlSyntax<'_>, at: Position) -> Kind {
+        syntax_types::kind_of(Element::from((syntax.table, at)).kind)
+    }
+
+    fn children<'f>(&self, syntax: &TomlSyntax<'f>, at: Position) -> &'f [Position] {
+        Element::from((syntax.table, at)).children
     }
 
     fn parent(&self, syntax: &TomlSyntax<'_>, at: Position) -> Position {
-        syntax.table.parent_of(at)
+        Element::from((syntax.table, at)).parent
     }
 
     fn between<'f>(&self, syntax: &TomlSyntax<'f>, start: Offset, end: Offset) -> WrittenSlice<'f> {
-        let from = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
-        let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
-        let raw: &'f [u8] = syntax.text.into();
-        // the bytes of an element that are not text have no text, which a row takes as an empty name: the row keeps its place either way
-        WrittenSlice(
-            raw.get(from..to)
-                .map(|bytes| std::str::from_utf8(bytes).unwrap_or_default())
-                .unwrap_or_default(),
-        )
+        WrittenSlice(<&str>::from(NameText::from(SymbolText::from((
+            syntax.text,
+            start,
+            end,
+        )))))
     }
 
     fn written<'f>(&self, syntax: &TomlSyntax<'f>, at: Position) -> WrittenSlice<'f> {
-        let span = syntax.table.span_of(at);
+        let span = Element::from((syntax.table, at)).span;
         self.between(syntax, span.start, span.end)
     }
 
     fn decoded<'f>(&self, syntax: &TomlSyntax<'f>, at: Position) -> Option<DecodedSlice<'f>> {
-        let span = syntax.table.span_of(at);
+        let span = Element::from((syntax.table, at)).span;
         let slice = *syntax.decodings.places.get(&span)?;
         syntax
             .decodings
@@ -60,16 +106,19 @@ impl FileView for FileViewService {
     }
 
     fn span_at(&self, syntax: &TomlSyntax<'_>, at: Position) -> ByteSpan {
-        syntax.table.span_of(at)
+        Element::from((syntax.table, at)).span
     }
 
     fn node_cell(&self, syntax: &TomlSyntax<'_>, at: Position) -> NodeId {
-        CellsService.node_id(syntax.file, at)
+        self.state.cells.node_id(syntax.file, at)
     }
 
     fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
         let raw: &str = text.into();
-        let id = words.intern(TextBytes::from(raw.as_bytes()));
+        let id = self
+            .state
+            .dictionaries
+            .intern(words, TextBytes::from(raw.as_bytes()));
         Symbol::from(u32::from(id))
     }
 
@@ -90,5 +139,62 @@ impl FileView for FileViewService {
                 end: to,
             },
         );
+    }
+}
+
+impl<'worker, 'f, I, D, C>
+    From<(
+        &'worker FileViewService<I, ViewPorts<C, D>>,
+        &'f mut TomlScratch,
+    )> for FileViewService<&'worker I, &'f mut TomlScratch>
+{
+    fn from(
+        (worker, scratch): (
+            &'worker FileViewService<I, ViewPorts<C, D>>,
+            &'f mut TomlScratch,
+        ),
+    ) -> Self {
+        Self {
+            instruments: &worker.instruments,
+            state: scratch,
+        }
+    }
+}
+
+impl<'f, I: Instruments> FileViewReadServicePort<'f, I>
+    for FileViewService<&I, &'f mut TomlScratch>
+{
+    fn open(
+        self,
+        table: &'f FileColumns,
+        decodings: &'f Decodings,
+        request: &WalkRequest<'f>,
+    ) -> TomlFile<'f> {
+        let Self {
+            instruments,
+            state: scratch,
+        } = self;
+        let _open = instruments.span(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FileViewService.open)
+        )));
+        TomlFile {
+            syntax: TomlSyntax {
+                table,
+                text: request.source,
+                file: request.file,
+                decodings,
+            },
+            model: &mut scratch.model,
+            line_starts: &mut scratch.line_starts,
+            modelled: Modelled::Waiting,
+        }
+    }
+}
+
+impl<P> AsRef<Decodings> for ParserScratch<P> {
+    fn as_ref(&self) -> &Decodings {
+        &self.decodings
     }
 }

@@ -1,5 +1,5 @@
 // A standalone literal exposes format syntax without a method call.
-use super::super::contract::{
+use super::super::reading::{
     Expected, FormatSpecificationExpectedRow, expected_rows, file, name, node, number, span,
 };
 /// Independently specified complete decoded rows.

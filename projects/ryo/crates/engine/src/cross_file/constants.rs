@@ -22,6 +22,9 @@ pub(crate) const POINT_POPULATION_NUMBERS: &[u8] = b"cross_file.population.numbe
 /// Wire name for project population provider reads.
 pub(crate) const POINT_POPULATION_PROVIDER: &[u8] = b"cross_file.population.provider";
 
+/// Wire name for collecting a validated provider batch into engine rows.
+pub(crate) const POINT_POPULATION_COLLECT: &[u8] = b"cross_file.population.collect";
+
 /// Wire name for per-file project table reads during a file visit.
 pub(crate) const POINT_POPULATION_FILE_TABLES: &[u8] = b"cross_file.population.file_tables";
 
@@ -118,6 +121,17 @@ pub(crate) const REUSE_NODE_CELL_LIMIT: usize = 128;
 /// Maximum number of retained closed project populations kept in `ClosedPopulations`.
 pub(crate) const CLOSED_POPULATION_LIMIT: usize = 64;
 
+/// Maximum retained on-disk source bytes kept per shard in `LocateCache` before FIFO eviction.
+pub(crate) const LOCATE_DISK_BYTE_BUDGET: usize = 16_usize * 1024_usize * 1024_usize;
+
+/// Maximum bound host or materialized project tables cached per cross-file shard.
+pub(crate) const MAX_SHARD_CACHED_TABLES: usize = 32_usize;
+
+/// Maximum cumulative cell count (`rows * width`) retained across all cached host and project
+/// tables in one cross-file shard (`~2 MiB` raw cells), preventing large single-use tables
+/// from pinning RAM across unrelated heavy rules.
+pub(crate) const MAX_SHARD_CACHED_CELLS: usize = 262_144_usize;
+
 /// Sentinel cell word representing a null cell across all table encodings.
 pub(crate) const NULL_WORD: u64 = u64::MAX;
 
@@ -161,7 +175,7 @@ pub(crate) const MSG_UNREQUESTED_RELATION_PREFIX: &str = "unrequested project re
 /// Diagnostic prefix when a project relation row references an out-of-range file id.
 pub(crate) const MSG_UNBOUND_PROJECT_FILE_PREFIX: &str = "unbound project file in ";
 
-/// Diagnostic when a cut rule is missing one of its file frontiers.
+/// Diagnostic when a required file cut frontier was never dispatched during scanning.
 pub(crate) const MSG_MISSING_FRONTIER: &str = "missing file frontier";
 
 /// Diagnostic when a file frontier does not cover every crossing input.

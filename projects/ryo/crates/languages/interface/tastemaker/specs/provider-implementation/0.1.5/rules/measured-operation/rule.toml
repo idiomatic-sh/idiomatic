@@ -1,0 +1,240 @@
+description = "Measure every active operation that does work for the provider adapter’s own port."
+why = "The interface determines the operation names. Every active method of the implementation must measure its work through an instance dependency. The only exceptions are getters taking only self and returning a bare uppercase constant or self.field as their entire body. Calls, predicates and conversions perform work. Even an adapter with getters must have a measured operation. A helper, a gated implementation or another trait cannot prove that the adapter measures work. This syntax check recognizes the instrumentation protocol. It cannot prove runtime reachability or that two calls share a measurement token."
+query = '''
+let files = select path as file from "filesystem.file";
+let adapters = capture(from=files, path="file", pattern="{*base}/outbound/{port}/adapters/{member}/adapter.rs", captures=["base","port","member"]);
+let nodes = select id, kind from "syntax-tree" where text = "";
+let edges = select e.parent as parent, n.id as id, n.kind as kind from "syntax-child" as e join nodes as n on e.child = n.id;
+let roots = select id from nodes where kind = "source-file";
+let top = select e.id as id, e.kind as kind from roots as r join edges as e on r.id = e.parent;
+let gated = select declaration as id from "decorates" where target = "cfg" or (target = "cfg_attr" and matches(arguments,"\bcfg\s*\("));
+let active = antijoin(left=top, right=gated, left-on=["id"], right-on=["id"]);
+let uses = select id from active where kind = "use";
+let imports = select i.occurrence as id from "static-import" as i join adapters as c on i.file = c.file where i.target = concat("crate::outbound::",c.port,"::interface::",pascal(c.port),"OutboundPort") and i.binding = concat(pascal(c.port),"OutboundPort");
+let declarations = axis(from=uses, relation="syntax-child", direction=descendant, domain=imports);
+let candidates = select d.id as id, d.file as file from "defines" as d join adapters as c on d.file = c.file where d.kind = "implementation" and d.name = concat(pascal(c.port),"OutboundPort for ",pascal(c.port),pascal(c.member),"Adapter");
+let implementations = select c.id as id, c.file as file from candidates as c join active as a on c.id = a.id;
+let traits = select i.id as id, i.file as file, e.id as ty from implementations as i join edges as e on i.id = e.parent where e.kind = "path-type";
+let bound = select t.id as id, t.file as file, r.definition as binding from traits as t join "resolves" as r on t.ty = r.occurrence;
+let owned = select b.id as id, b.file as file from bound as b join declarations as d on b.binding = d.related;
+let bodies = select e.id as id, o.file as file from owned as o join edges as e on o.id = e.parent where e.kind = "assoc-item-list";
+let members = select e.id as id, b.file as file from bodies as b join edges as e on b.id = e.parent where e.kind = "fn";
+let operations = antijoin(left=members, right=gated, left-on=["id"], right-on=["id"]);
+let helpers = select id from nodes where kind = "fn" or kind = "closure-expr" or kind = "macro-call";
+let nested = antijoin(left=helpers, right=operations, left-on=["id"], right-on=["id"]);
+let blocked = union(left=gated, right=nested);
+let names = select id, text from "syntax-tree" where glob_any(text, "{measure,measure_leaf,measure_with_counts,enter,leave}");
+let tokens = select e.parent as site, n.text as name from names as n join "syntax-child" as e on n.id = e.child;
+let receivers = select a.expression as id, a.call as site, t.name as name from "call-argument" as a join tokens as t on a.call = t.site where a.position = 0;
+let paths = select occurrence as id from "reference" where target = "self";
+let instance = axis(from=receivers, relation="syntax-child", direction=descendant, domain=paths);
+let calls = select r.site as id, r.name as name from receivers as r join instance as i on r.id = i.id;
+let excluded = axis(from=blocked, relation="syntax-child", direction=descendant, domain=calls);
+let available = antijoin(left=calls, right=excluded, left-on=["id"], right-on=["related"]);
+let arguments = select c.id as id, c.name as name, a.position as pos from available as c join "call-argument" as a on c.id = a.call;
+let arities = group-count(from=arguments, keys=["id","name"], count="arity", distinct="pos");
+let enabled = select id, name from arities where (name = "enter" and arity = 2) or (glob_any(name, "{measure,measure_leaf,leave}") and arity = 3) or (name = "measure_with_counts" and arity = 4);
+let sites = axis(from=operations, relation="syntax-child", direction=descendant, domain=enabled);
+let protocol = select s.id as id, s.file as file, c.name as name from sites as s join enabled as c on s.related = c.id;
+let measured = select id, file from protocol where glob_any(name, "{measure,measure_leaf,measure_with_counts}");
+let started = select id, file from protocol where name = "enter";
+let finished = select id from protocol where name = "leave";
+let paired = select s.id as id, s.file as file from started as s join finished as f on s.id = f.id;
+let covered = union(left=measured, right=paired);
+let unchecked = antijoin(left=operations, right=covered, left-on=["id"], right-on=["id"]);
+let params = select o.id as id, e.id as list from unchecked as o join edges as e on o.id = e.parent where e.kind = "param-list";
+let receivers-only = select p.id as id from params as p join edges as e on p.list = e.parent where e.kind = "self-param";
+let inputs = select p.id as id from params as p join edges as e on p.list = e.parent where e.kind = "param";
+let getters = antijoin(left=receivers-only, right=inputs, left-on=["id"], right-on=["id"]);
+let blocks = select g.id as id, e.id as block from getters as g join edges as e on g.id = e.parent where e.kind = "block-expr";
+let lists = select b.id as id, e.id as list from blocks as b join edges as e on b.block = e.parent where e.kind = "stmt-list";
+let statements = select l.id as id, e.id as expr, e.kind as kind from lists as l join edges as e on l.list = e.parent;
+let counts = group-count(from=statements, keys=["id"], count="total", distinct="expr");
+let single = select s.id as id, s.expr as expr, s.kind as kind from statements as s join counts as c on s.id = c.id where c.total = 1;
+let literal-paths = select s.id as id, e.id as path from single as s join edges as e on s.expr = e.parent where s.kind = "path-expr" and e.kind = "path";
+let constants = select p.id as id from literal-paths as p join "reference" as r on p.path = r.occurrence where matches(r.target,"^[A-Z][A-Z0-9_]*$");
+let fields = select s.id as id, e.id as base from single as s join edges as e on s.expr = e.parent where s.kind = "field-expr" and e.kind = "path-expr";
+let bases = select f.id as id, e.id as path from fields as f join edges as e on f.base = e.parent where e.kind = "path";
+let direct-fields = select b.id as id from bases as b join paths as p on b.path = p.id;
+let metadata = union(left=constants, right=direct-fields);
+let unmeasured = antijoin(left=unchecked, right=metadata, left-on=["id"], right-on=["id"]);
+let failures = select m.file as file, f.span as span from unmeasured as m join "function" as f on m.id = f.id;
+let required = antijoin(left=operations, right=metadata, left-on=["id"], right-on=["id"]);
+let empty = antijoin(left=adapters, right=required, left-on=["file"], right-on=["file"]);
+let absent = select a.file as file, t.span as span from empty as a join "syntax-tree" as t on a.file = t.file where t.kind = "source-file";
+let missing = union(left=failures, right=absent);
+emit missing subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "The adapter needs an active measured operation and must measure each operation that performs work."
+help = "Import the owning interface and use the adapter’s injected instruments in every operation except a direct constant or field getter."
+
+[given]
+include = ["src/outbound/*/adapters/*/adapter.rs"]
+
+[[scenarios]]
+id = "protocol"
+scenario = "The provider names its methods and may use a measuring closure or enter and leave in one method."
+given.files.'src/outbound/cache/adapters/disk/adapter.rs' = '''
+use crate::outbound::cache::interface::CacheOutboundPort;
+impl<I: Instruments> CacheOutboundPort for CacheDiskAdapter<I> {
+    fn read(&self, key: Key) -> Option<Value> { self.kit.measure(point(), || load(key)) }
+}
+'''
+given.files.'src/outbound/text/adapters/local/adapter.rs' = '''
+use crate::outbound::text::interface::TextOutboundPort;
+impl TextOutboundPort for TextLocalAdapter {
+    fn write(&self, text: Text) {
+        let start = self.instrument.enter(point());
+        emit(text);
+        self.instrument.leave(start, &[]);
+    }
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "unmeasured"
+scenario = "An empty implementation, unrelated measured helper or a gated call cannot cover a port operation."
+given.files.'src/outbound/cache/adapters/disk/adapter.rs' = '''
+use crate::outbound::cache::interface::CacheOutboundPort;
+impl CacheOutboundPort for CacheDiskAdapter { /* not yet implemented */ }
+'''
+given.files.'src/outbound/cache/adapters/local/adapter.rs' = '''
+use crate::outbound::cache::interface::CacheOutboundPort;
+impl CacheOutboundPort for CacheLocalAdapter {
+    fn read(&self, key: Key) -> Option<Value> { self.client.load(key) }
+}
+impl CacheLocalAdapter { fn helper(&self) { self.kit.measure(point(), || do_work()); } }
+'''
+given.files.'src/outbound/cache/adapters/remote/adapter.rs' = '''
+use crate::outbound::cache::interface::CacheOutboundPort;
+impl CacheOutboundPort for CacheRemoteAdapter {
+    #[cfg(test)]
+    fn read(&self, key: Key) -> Option<Value> { self.kit.measure(point(), || load(key)) }
+}
+'''
+then.findings = [
+  { path = "src/outbound/cache/adapters/disk/adapter.rs", line = 1 },
+  { path = "src/outbound/cache/adapters/local/adapter.rs", line = 3 },
+  { path = "src/outbound/cache/adapters/remote/adapter.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "wrong-contract-or-receiver"
+scenario = "A foreign port, another receiver or unrelated entry and exit calls cannot substitute for a measured operation."
+given.files.'src/outbound/cache/adapters/disk/adapter.rs' = '''
+use foreign::interface::CacheOutboundPort;
+impl CacheOutboundPort for CacheDiskAdapter {
+    fn load(&self, key: Key) -> Option<Value> { self.kit.measure(point(), || fetch(key)) }
+}
+'''
+given.files.'src/outbound/cache/adapters/local/adapter.rs' = '''
+use crate::outbound::cache::interface::CacheOutboundPort;
+impl CacheOutboundPort for CacheLocalAdapter {
+    fn load(&self, key: Key) -> Option<Value> { other.measure(point(), || fetch(key)) }
+}
+'''
+given.files.'src/outbound/cache/adapters/remote/adapter.rs' = '''
+use crate::outbound::cache::interface::CacheOutboundPort;
+impl CacheOutboundPort for CacheRemoteAdapter {
+    fn load(&self, key: Key) -> Option<Value> { self.kit.enter(point()); fetch(key) }
+    fn record(&self, token: Token) { self.kit.leave(token, &[]); }
+}
+'''
+then.findings = [
+  { path = "src/outbound/cache/adapters/disk/adapter.rs", line = 1 },
+  { path = "src/outbound/cache/adapters/local/adapter.rs", line = 3 },
+  { path = "src/outbound/cache/adapters/remote/adapter.rs", line = 3 },
+  { path = "src/outbound/cache/adapters/remote/adapter.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "inactive-call"
+scenario = "A conditional call or an uninvoked closure does not measure the production operation."
+given.files.'src/outbound/cache/adapters/remote/adapter.rs' = '''
+use crate::outbound::cache::interface::CacheOutboundPort;
+impl CacheOutboundPort for CacheRemoteAdapter {
+    fn load(&self, key: Key) -> Option<Value> {
+        #[cfg(test)]
+        self.kit.measure(point(), || fetch(key));
+        fetch(key)
+    }
+}
+'''
+given.files.'src/outbound/cache/adapters/local/adapter.rs' = '''
+use crate::outbound::cache::interface::CacheOutboundPort;
+impl CacheOutboundPort for CacheLocalAdapter {
+    fn load(&self, key: Key) -> Option<Value> {
+        let ignored = || self.kit.measure(point(), || fetch(key));
+        fetch(key)
+    }
+}
+'''
+then.findings = [
+  { path = "src/outbound/cache/adapters/remote/adapter.rs", line = 3 },
+  { path = "src/outbound/cache/adapters/local/adapter.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "same-name"
+scenario = "A method sharing the protocol name but accepting no point or operation cannot witness measurement."
+given.files.'src/outbound/cache/adapters/local/adapter.rs' = '''
+use crate::outbound::cache::interface::CacheOutboundPort;
+impl CacheOutboundPort for CacheLocalAdapter {
+    fn size(&self) -> Size { self.client.measure() }
+}
+'''
+then.findings = [{ path = "src/outbound/cache/adapters/local/adapter.rs", line = 3 }]
+
+[[scenarios]]
+id = "measured-with-getters"
+scenario = "A constant and a field getter can accompany two independently measured operations."
+given.files.'src/outbound/cache/adapters/disk/adapter.rs' = '''
+use crate::outbound::cache::interface::CacheOutboundPort;
+impl CacheOutboundPort for CacheDiskAdapter {
+    fn formats(&self) -> &'static [Format] { FORMATS }
+    fn limit(&self) -> Limit { self.limit }
+    fn read(&self, key: Key) -> Option<Value> { self.kit.measure(point(), || load(key)) }
+    fn write(&self, value: Value) { self.kit.measure_leaf(point(), || store(value)); }
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "partial-measurement"
+scenario = "A measured read cannot cover a write, forwarding call, computation or work before an accessor return."
+given.files.'src/outbound/cache/adapters/disk/adapter.rs' = '''
+use crate::outbound::cache::interface::CacheOutboundPort;
+impl CacheOutboundPort for CacheDiskAdapter {
+    fn read(&self, key: Key) -> Option<Value> { self.kit.measure(point(), || load(key)) }
+    fn write(&self, value: Value) { store(value); }
+    fn size(&self) -> Size { self.client.size() }
+    fn total(&self) -> usize { self.used + self.free }
+    fn formats(&self) -> &'static [Format] { refresh(); FORMATS }
+    fn limit(&self) -> Limit { self.client.settings().limit }
+    fn available(&self) -> usize { refresh(); self.free }
+}
+'''
+then.findings = [
+  { path = "src/outbound/cache/adapters/disk/adapter.rs", line = 4 },
+  { path = "src/outbound/cache/adapters/disk/adapter.rs", line = 5 },
+  { path = "src/outbound/cache/adapters/disk/adapter.rs", line = 6 },
+  { path = "src/outbound/cache/adapters/disk/adapter.rs", line = 7 },
+  { path = "src/outbound/cache/adapters/disk/adapter.rs", line = 8 },
+  { path = "src/outbound/cache/adapters/disk/adapter.rs", line = 9 },
+]
+
+[[scenarios]]
+id = "only-getters"
+scenario = "A port with only metadata getters still needs an active measured operation."
+given.files.'src/outbound/cache/adapters/disk/adapter.rs' = '''
+use crate::outbound::cache::interface::CacheOutboundPort;
+impl CacheOutboundPort for CacheDiskAdapter {
+    fn formats(&self) -> &'static [Format] { FORMATS }
+    fn limit(&self) -> Limit { self.limit }
+}
+'''
+then.findings = [{ path = "src/outbound/cache/adapters/disk/adapter.rs", line = 1 }]

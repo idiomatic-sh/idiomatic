@@ -1,4 +1,5 @@
 //! Language typing forms relevant to the context of quoted expressions.
+use ryo_language::Position;
 /// Resolved standard-library typing forms, distinct from names with the same spelling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TypingForm {
@@ -27,4 +28,21 @@ pub(crate) enum TypeContext {
     Type,
     /// Quoted text remains an ordinary runtime value.
     Value,
+}
+
+/// Operations selected for one worker.
+pub(super) struct SemanticSyntaxInputs<N, Voc> {
+    /// Selected spelling.
+    pub(super) spelling: Voc,
+    /// Selected nodes.
+    pub(super) nodes: N,
+}
+
+/// Call arguments in source order, preserving keyword positions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Operand {
+    /// A positional expression.
+    Expression(Position),
+    /// A named argument.
+    Keyword(Position),
 }

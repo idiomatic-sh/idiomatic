@@ -1,14 +1,28 @@
 //! The `source_location` relation of the language: where every element of a walked file is, by its lines, its columns and its bytes.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TomlWalk;
-use ryo_language::{
-    ByteSlice, Integer, Offset, Position, SourceLocation, SourceLocationRow, TreeRead as _,
-};
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::TomlFile;
+use ryo_language::Integer;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::SourceLocation;
+use ryo_language::SourceLocationRow;
+use ryo_language::author::types::ByteSlice;
 
 /// Fills the `source_location` rows of one TOML file from its file tree.
-pub(crate) struct SourceLocationItem;
+pub(super) struct SourceLocationItem<I, V> {
+    /// Measuring kit bound once for this worker.
+    instruments: I,
+    /// Selected by the provider.
+    view: V,
+}
+
+impl<I, V> SourceLocationItem<I, V> {
+    /// Bind the collaborators selected by the provider.
+    pub(super) const fn new(instruments: I, view: V) -> Self {
+        Self { instruments, view }
+    }
+}
 
 /// One-based line and zero-based byte column within a TOML source file.
 #[derive(Clone, Copy, Debug)]
@@ -49,17 +63,18 @@ fn place(starts: &[Offset], offset: Offset) -> LinePlace {
 }
 
 ryo_language::fills! {
-    SourceLocationItem => SourceLocation, walk(TomlWalk) |file, _words, rows| {
+    SourceLocationItem<I, V: FileViewServicePort<Instruments = I>> => SourceLocation,
+    file<'f>(TomlFile<'f>) |file, _words, rows, _kit, owner| {
         let syntax = file.syntax;
         fill_line_starts(syntax.text, file.line_starts);
         let starts: &[Offset] = file.line_starts;
-        let count = u32::try_from(usize::from(syntax.table.element_count())).unwrap_or(u32::MAX);
+        let count = u32::try_from(usize::from(ryo_language::FileSummary::from(syntax.table).elements)).unwrap_or(u32::MAX);
         for id in (0_u32..count).map(Position::from) {
-            let span = FileViewService.span_at(&syntax, id);
+            let span = owner.view.span_at(&syntax, id);
             let start = place(starts, span.start);
             let end = place(starts, span.end);
             rows.write(SourceLocationRow {
-                id: FileViewService.node_cell(&syntax, id),
+                id: owner.view.node_cell(&syntax, id),
                 file: syntax.file,
                 span,
                 start_line: start.line,

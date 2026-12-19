@@ -1,0 +1,28 @@
+description = "The provider’s typed configuration for callers."
+why = "The caller chooses settings once at construction. Providers with a fixed grammar and no configurable behavior omit this file."
+content = '''
+//! Configuration supplied by the caller to the provider factory.
+
+/// Select the provider's behavior for all workers.
+#[derive(Default)]
+pub struct Settings {
+{% if scaffold | default(false) %}
+    // tastemaker-delete: Add the named values that vary for this provider.
+{% endif %}
+}
+
+compile_error!("TM: supply typed Settings fields, declare pub mod settings and select crate::settings::Settings as the final TextRoles type in D::Worker for new and build_walk");
+'''
+
+[given]
+file = "src/settings.rs"
+
+[[scenarios]]
+id = "selected"
+scenario = "The provider declares its own values."
+given.files.'src/settings.rs' = '#[derive(Debug, Clone, Default, PartialEq)] pub struct Settings { mode: Mode }'
+
+[[scenarios]]
+id = "missing"
+scenario = "An explicitly selected settings role owns its file."
+then.findings = [{ rule = "provider-settings#count", path = "." }]

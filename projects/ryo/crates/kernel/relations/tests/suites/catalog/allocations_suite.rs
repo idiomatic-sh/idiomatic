@@ -1,2 +1,2 @@
 //! The catalog allocations cases.
-mod allocations;
+pub(crate) mod allocations;

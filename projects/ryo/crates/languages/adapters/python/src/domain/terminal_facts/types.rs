@@ -19,3 +19,14 @@ pub(crate) enum AlternativeCoverage {
     /// No alternative may run.
     Partial,
 }
+
+/// Inputs selected for this worker at provider construction.
+#[derive(Debug)]
+pub(super) struct TerminalFactsInputs<G, Voc, T> {
+    /// Worker-selected spelling operations.
+    pub(super) spelling: Voc,
+    /// Syntax node access selected by the provider.
+    pub(super) nodes: G,
+    /// Selected statement outcome algebra.
+    pub(super) flow: T,
+}

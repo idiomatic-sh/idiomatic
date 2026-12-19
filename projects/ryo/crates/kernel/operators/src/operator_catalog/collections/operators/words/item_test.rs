@@ -1,12 +1,22 @@
 //! Restore the original word and path spellings through a prepared worker and its own dictionary.
 #![cfg(test)]
-use crate::{
-    CaptureArguments, CaptureSeparator, NodeTable, OperatorCall, OperatorFault, PlanInput,
-    Resources as _, WordsArguments, test_tables::TestTable, test_worker,
-};
+use crate::cases::Recipe;
+use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::operands::types::CaptureSeparator;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::CaptureArguments;
+use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::OperatorName;
+use crate::operator_catalog::types::WordsArguments;
+use crate::prepare::types::PlanInput;
+use crate::run::types::NodeTable;
+use crate::test_tables::TestTable;
+use crate::test_worker;
 use instrumentation::Off;
-use ryo_symbols::{Intern as _, Lookup as _};
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 const TEXT: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/text/test.rs";
@@ -38,15 +48,19 @@ fn output(
     texts: &[&str],
     provided: bool,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let shape = Shape::from(vec![ShapeColumn {
         name: "text".to_owned().into(),
         kind: CellKind::Symbol,
     }]);
-    let mut symbols =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut symbols = fixture_words.layer(&FrozenDictionary::default());
     let ids = texts
         .iter()
-        .map(|text| [u64::from(u32::from(symbols.intern(text.as_bytes().into())))])
+        .map(|text| {
+            [u64::from(u32::from(
+                fixture_words.intern(&mut symbols, text.as_bytes().into()),
+            ))]
+        })
         .collect::<Vec<_>>();
     let rows = ids.iter().map(<[_; 1]>::as_slice).collect::<Vec<_>>();
     let tables = if provided {
@@ -55,6 +69,8 @@ fn output(
         Vec::new()
     };
     let mut worker = test_worker::using_dictionary(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
         &[(call, &[PlanInput::Relation(0.into())])],
         &[shape],
         tables,
@@ -72,9 +88,10 @@ fn output(
         .map(|row| {
             row.into_iter()
                 .map(|id| {
-                    let bytes: &[u8] = output_symbols
-                        .text(u32::try_from(id).expect("native word ID").into())
-                        .into();
+                    let bytes: &[u8] = TextBytes::from(
+                        &output_symbols[u32::try_from(id).expect("native word ID").into()],
+                    )
+                    .into();
                     std::str::from_utf8(bytes)
                         .expect("authored UTF-8 word")
                         .to_owned()
@@ -206,4 +223,16 @@ fn refuses() {
             &output(&call, &[], false).unwrap_err(),
         );
     }
+}
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &crate::cases::operator_calls(),
+        operator_sample!(Words, super::factory::new),
+        OperatorName::Words,
+        &[0],
+        crate::cases::appended(&[("word", CellKind::Symbol)]),
+        Recipe::Read,
+    );
 }

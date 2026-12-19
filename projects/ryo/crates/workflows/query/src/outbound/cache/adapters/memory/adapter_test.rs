@@ -1,12 +1,8 @@
-//! Contract, cap-enforcement, and concurrency proofs for [`CacheMemoryAdapter`].
-
-use super::adapter::CacheMemoryAdapter;
+//! Contract, cap-enforcement, and concurrency proofs for `CacheMemoryAdapter`.
 use super::constants::KEPT_SCOPES;
 use super::types::KeptScopes;
-use crate::outbound::cache::factory::memory as memory_factory;
-use crate::outbound::cache::fixtures::contract::{check, check_retaining};
 use crate::outbound::cache::fixtures::fake::NoopInstruments;
-use crate::outbound::cache::interface::CachePort as _;
+use crate::outbound::cache::interface::CacheOutboundPort as _;
 use crate::outbound::cache::types::{Kept, KeptEntry, KeptKey, KeptRecord, KeptScope};
 use std::sync::Arc;
 
@@ -22,10 +18,10 @@ fn entry(seed: u8) -> KeptEntry {
 
 #[test]
 fn passes_contract_and_retaining_suite() {
-    let adapter = CacheMemoryAdapter::new(NoopInstruments);
-    check(&adapter);
-    let built = memory_factory(NoopInstruments);
-    check_retaining(&built);
+    let adapter = super::factory::new(NoopInstruments);
+    crate::outbound::cache::fixtures::contract::check(&adapter);
+    let built = super::factory::new(NoopInstruments);
+    crate::outbound::cache::fixtures::contract::check_retaining(&built);
 }
 
 #[test]
@@ -39,7 +35,7 @@ fn enforces_kept_scopes_bound_and_concurrent_updates() {
             .is_empty()
     );
 
-    let adapter = Arc::new(CacheMemoryAdapter::new(NoopInstruments));
+    let adapter = Arc::new(super::factory::new(NoopInstruments));
     let total_batches = u8::try_from(KEPT_SCOPES + 4_usize).expect("fits in u8");
     std::thread::scope(|scope| {
         for seed in 0_u8..total_batches {

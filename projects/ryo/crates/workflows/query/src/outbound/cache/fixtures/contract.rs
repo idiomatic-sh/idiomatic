@@ -1,11 +1,11 @@
 //! Shared behavioral contract every `cache` adapter and fake must pass.
 
 use super::super::constants::MAX_KEPT_SCOPES;
-use super::super::interface::CachePort;
-use super::super::types::{Kept, KeptEntry, KeptKey, KeptRecord, KeptScope};
+use super::super::interface::CacheOutboundPort;
+use super::super::types::{CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope};
 
-/// Verifies the baseline `CachePort` contract honored by every store (retaining or discard).
-pub(crate) fn check(adapter: &impl CachePort) {
+/// Verifies the baseline `CacheOutboundPort` contract honored by every store (retaining or discard).
+pub(crate) fn check(adapter: &impl CacheOutboundPort) {
     let initial = adapter.read().expect("fresh store read succeeds");
     assert!(
         initial.scopes.is_empty(),
@@ -23,22 +23,35 @@ pub(crate) fn check(adapter: &impl CachePort) {
     };
     adapter.keep(&updates).expect("keep succeeds");
 
+    let persistence = adapter.persistence();
     let after = adapter.read().expect("read after keep succeeds");
     assert!(
         after.scopes.len() <= MAX_KEPT_SCOPES,
         "retained scopes must never exceed MAX_KEPT_SCOPES"
     );
-    if !after.scopes.is_empty() {
-        assert_eq!(after.scopes, vec![entry]);
+    match persistence {
+        CachePersistence::Active => assert_eq!(after.scopes, vec![entry]),
+        CachePersistence::Discard => assert!(
+            after.scopes.is_empty(),
+            "discard store must read empty after keep"
+        ),
     }
 
     adapter
         .keep(&Kept::default())
         .expect("empty update keep succeeds");
+    let build = adapter
+        .build_identity()
+        .expect("healthy cache adapter must resolve build_identity");
+    assert!(
+        build.as_ref().is_none_or(|tag| !tag.as_ref().is_empty()),
+        "resolved build identity must be non-empty"
+    );
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
 /// Verifies retention, update-order replacement, and 8-scope eviction for retaining stores.
-pub(crate) fn check_retaining(adapter: &impl CachePort) {
+pub(crate) fn check_retaining(adapter: &impl CacheOutboundPort) {
     let first_key = KeptKey([11_u8; 16]);
     let second_key = KeptKey([12_u8; 16]);
     let initial = Kept {

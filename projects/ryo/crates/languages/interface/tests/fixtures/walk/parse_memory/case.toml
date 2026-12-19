@@ -1,0 +1,41 @@
+format = 1
+corpus = "Syntax-only visit with a higher in-visit peak exactly at the heap ceiling"
+corpus_revision = "ae48ec9c5eeb5b126cecf40c586c9ba2f91816ba"
+engine_revision = "ae48ec9c5eeb5b126cecf40c586c9ba2f91816ba"
+workload = "Syntax-only visit with a higher in-visit peak exactly at the heap ceiling"
+producer = "Handwritten memory request with independent expected answers."
+
+[components]
+"language.walk.parse_memory" = "src/walk/concepts/parse_memory/service.rs"
+
+[entry_clocks]
+"language.walk.parse_memory" = "ryo_language::walk::concepts::parse_memory::service::ParseMemoryService.check_multiplier"
+
+[operations]
+"language.walk.parse_memory" = 1
+
+[expected_outputs]
+"language.walk.parse_memory" = ["parse-report"]
+
+[[points]]
+operation = "language.walk.parse_memory"
+point = "ryo_language::walk::concepts::parse_memory::service::ParseMemoryService.check_multiplier"
+calls = 1
+counts = {}
+
+[[files]]
+path = "line.txt"
+roles = ["input"]
+sha256 = "e078cb80a315c1545d5396567810bf94dc360f30bfdaae14ca6aad6cf9fe768d"
+
+[[files]]
+path = "request.txt.capture"
+literal_path = "request.txt"
+roles = ["input"]
+sha256 = "08790312fd8cdd9e82656521667d5cc80d11c87c4244c57972fa9f7390df41a5"
+
+[[files]]
+path = "report.txt.capture"
+literal_path = "report.txt"
+roles = ["expected"]
+sha256 = "5258a075091f00ed2753c4b9034ac6e6e39b5b0bda36ac7eddcbda88412fe7e9"

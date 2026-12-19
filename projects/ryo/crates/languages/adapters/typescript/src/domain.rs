@@ -1,7 +1,8 @@
 //! The typescript domain: its kinds, its files and the readers of its relations.
 
-pub(crate) mod arguments;
 pub(crate) mod bindings;
+pub(crate) mod buffers;
+pub(crate) mod call_argument_reader;
 pub(crate) mod catalogs;
 pub(crate) mod decorations;
 pub(crate) mod expression_shapes;
@@ -23,9 +24,12 @@ pub(crate) mod packages;
 pub(crate) mod patterns;
 pub(crate) mod prologues;
 pub(crate) mod relations;
+pub(crate) mod requirements;
 pub(crate) mod resolutions;
 pub(crate) mod scopes;
+pub(crate) mod specifiers;
 pub(crate) mod syntax;
 pub(crate) mod syntax_reading;
 pub(crate) mod tokens;
 pub(crate) mod visibilities;
+pub(crate) mod word_assembly;

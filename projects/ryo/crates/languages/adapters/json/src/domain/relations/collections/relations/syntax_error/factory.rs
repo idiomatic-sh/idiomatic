@@ -1,0 +1,24 @@
+//! Construct the worker's `syntax_error` reader.
+use super::item::SyntaxErrorItem;
+use crate::domain::file_view::types::JsonFile;
+use ryo_language::Instruments;
+use ryo_language::SyntaxError;
+use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort;
+use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort;
+
+/// Bind the worker's instruments to the reader.
+pub(crate) fn new<I>(
+    instruments: I,
+    diagnostics: impl DiagnosticsServicePort + Send + Sync + 'static,
+) -> impl for<'f> FillBindingServicePort<
+    Instruments = I,
+    Relation = SyntaxError,
+    File<'f> = JsonFile<'f>,
+> + Send
++ Sync
++ 'static
+where
+    I: Instruments,
+{
+    SyntaxErrorItem::new(instruments, diagnostics)
+}

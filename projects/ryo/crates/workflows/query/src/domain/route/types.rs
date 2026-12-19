@@ -1,16 +1,13 @@
-//! Plain data types for file overlays, shard routing, and pure host table fills.
-
-use crate::domain::admit::types::HostRelation;
-use core::fmt;
-use ryo_engine::ExecutablePermission;
-use ryo_language::FilePath;
-use ryo_relations::FileId;
-use ryo_table::Shape;
+//! Plain data types for file overlays and shard routing.
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use instrumentation::PointName;
+use ryo_engine::scan::types::ExecutablePermission;
+use ryo_language::author::types::FilePath;
 use std::collections::BTreeMap;
 
 /// Owned UTF-8 source text supplied in memory for a case or overlay file.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SourceText(pub String);
+pub(crate) struct SourceText(pub String);
 
 impl From<String> for SourceText {
     #[inline]
@@ -40,15 +37,15 @@ impl AsRef<str> for SourceText {
     }
 }
 
-impl fmt::Display for SourceText {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for SourceText {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_str())
     }
 }
 
 /// Zero-based file ordinal in a call's effective file list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct FileIndex(pub usize);
+pub(crate) struct FileIndex(pub usize);
 
 impl From<usize> for FileIndex {
     #[inline]
@@ -66,7 +63,7 @@ impl From<FileIndex> for usize {
 
 /// Observed or supplied file byte length used for shard weighting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ByteLength(pub u64);
+pub(crate) struct ByteLength(pub u64);
 
 impl From<u64> for ByteLength {
     #[inline]
@@ -84,7 +81,7 @@ impl From<ByteLength> for u64 {
 
 /// Number of distinct rule bindings enabled for a file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct BindingCount(pub usize);
+pub(crate) struct BindingCount(pub usize);
 
 impl From<usize> for BindingCount {
     #[inline]
@@ -102,7 +99,7 @@ impl From<BindingCount> for usize {
 
 /// Cumulative weight assigned to a file or worker shard.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ShardWeight(pub u64);
+pub(crate) struct ShardWeight(pub u64);
 
 impl From<u64> for ShardWeight {
     #[inline]
@@ -118,9 +115,10 @@ impl From<ShardWeight> for u64 {
     }
 }
 
-/// Target maximum number of worker shards packed by [`super::service::pack_shards`].
+/// Target maximum number of worker shards packed by
+/// [`super::interface::RouteServicePort::pack_shards`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ShardBudget(pub usize);
+pub(crate) struct ShardBudget(pub usize);
 
 impl From<usize> for ShardBudget {
     #[inline]
@@ -138,7 +136,7 @@ impl From<ShardBudget> for usize {
 
 /// One in-memory overlay file entry participating in path merging.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OverlayEntry {
+pub(crate) struct OverlayEntry {
     /// Repository-relative overlay path.
     pub overlay_path: FilePath,
     /// File source text.
@@ -149,7 +147,7 @@ pub struct OverlayEntry {
 
 /// Result of merging base inventory paths with given and beside overlays.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MergedOverlay {
+pub(crate) struct MergedOverlay {
     /// Ordered effective file paths (base paths preserved in place, overlay-only appended).
     pub paths: Vec<FilePath>,
     /// Effective overlay entry winning at each overridden or appended path.
@@ -158,7 +156,7 @@ pub struct MergedOverlay {
 
 /// Weighted file descriptor scheduled into worker shards.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RouteFile {
+pub(crate) struct RouteFile {
     /// Zero-based file ordinal in the call's effective file list.
     pub index: FileIndex,
     /// Observed or supplied byte length (0 when stat is missing).
@@ -169,20 +167,35 @@ pub struct RouteFile {
 
 /// One deterministic worker shard assigned by least-loaded bin packing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Shard {
+pub(crate) struct Shard {
     /// File indices assigned to this shard in placement order.
     pub files: Vec<FileIndex>,
     /// Cumulative shard weight.
     pub total_weight: ShardWeight,
 }
 
-/// Pure `ryo_engine::HostTables` adapter backing one request's validated host relations.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RequestHosts {
-    /// Precomputed table shapes matching `relations` in order.
-    pub shapes: Vec<Shape>,
-    /// Validated host relations supplying rows.
-    pub relations: Vec<HostRelation>,
-    /// Map from repository-relative path to call-local [`FileId`].
-    pub path_index: BTreeMap<FilePath, FileId>,
+/// Closed vocabulary for route measurements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RoutePoint {
+    /// Merge disk and supplied sources before assigning file identifiers.
+    Merge,
+    /// Assign selected files to executable scan shards.
+    Plan,
+}
+
+impl From<RoutePoint> for PointName {
+    fn from(value: RoutePoint) -> Self {
+        match value {
+            RoutePoint::Merge => {
+                const { instrumentation::point_literal(super::constants::POINT_MERGE_OVERLAYS) }
+            }
+            RoutePoint::Plan => {
+                const {
+                    instrumentation::point_literal(
+                        super::constants::POINT_BUILD_ROUTED_SHARDS_WITH_KEEPING,
+                    )
+                }
+            }
+        }
+    }
 }

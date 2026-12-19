@@ -1,14 +1,23 @@
 //! Original two-provider delivery order observed through the running file worker.
 #![cfg(test)]
+use crate::file_run::interface::FileSessionServicePort as _;
+use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
+use crate::run::interface::RunServicePort as _;
+use crate::stops::types::StopAnswer;
 use crate::test_observed::{Observed, Supply};
-use crate::test_streams::project;
 use crate::test_tables::TestTable;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
-    AntijoinArguments, NodeTable, OperatorCall, OperatorFault, PlanInput, Run as _, SetArguments,
-    StepInputs, UnionArguments,
+    operands::types::StepInputs, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::AntijoinArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::SetArguments, operator_catalog::types::UnionArguments,
+    prepare::types::PlanInput, run::types::NodeTable, test_streams,
 };
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use std::cell::{Cell, RefCell};
 
 const SOURCE: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/provider/test.rs";
@@ -43,8 +52,10 @@ fn observe(
         TestTable::from_rows(&function, &[&[1, 0, 0, 1]]),
         TestTable::from_rows(&comment, &[]),
     ];
-    let kept = project(&["file"]);
+    let kept = test_streams::project(&["file"]);
     let mut work = crate::test_worker::restore_graph(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&kept, &[PlanInput::Relation(0.into())]),
             (&kept, &[PlanInput::Relation(1.into())]),
@@ -60,27 +71,17 @@ fn observe(
     .unwrap();
     let mut observed = Observed {
         input: &mut work.input,
-        reads: std::cell::RefCell::default(),
+        reads: RefCell::default(),
         fills: Vec::new(),
-        external: std::cell::Cell::default(),
+        external: Cell::default(),
         supply,
     };
-    let outcome = work
-        .driver
-        .run(
-            &work.plan,
-            work.node,
-            &mut work.worker,
-            &mut observed,
-            &mut work.context,
-        )
-        .map(
-            |()| match crate::run::service::table(&work.worker, work.node) {
-                NodeTable::Materialized(table) => table.rows_as_words(),
-                NodeTable::Empty => Vec::new(),
-                NodeTable::Absent => panic!("requested output was never made"),
-            },
-        );
+    let outcome = work.worker.file()(&mut observed, &mut work.context).run(&work.plan, work.node);
+    let outcome = outcome.map(|()| match work.worker.table(work.node) {
+        NodeTable::Materialized(table) => table.rows_as_words(),
+        NodeTable::Empty => Vec::new(),
+        NodeTable::Absent => panic!("requested output was never made"),
+    });
     assert_eq!(
         observed.external.get(),
         0,
@@ -94,6 +95,7 @@ fn succeeds() {
     let union = OperatorCall::Union(UnionArguments {
         left: 0.into(),
         right: 1.into(),
+        extra: Vec::new(),
     });
     crate::cases::check(
         SOURCE,
@@ -121,6 +123,7 @@ fn refuses() {
             OperatorCall::Union(UnionArguments {
                 left: 0.into(),
                 right: 1.into(),
+                extra: Vec::new(),
             }),
             1,
             vec![0, 1],
@@ -173,41 +176,156 @@ fn fill_survives_lending_and_width_errors() -> Result<(), OperatorFault> {
     let valid = TestTable::from_rows(&shape, &[&[1, 0, 0, 1]]);
     let short = TestTable::from_rows(&declared(&[("node", CellKind::Node)]), &[&[1]]);
     let mut work = crate::test_worker::restore_graph(
-        &[(&project(&["file"]), &[PlanInput::Relation(relation)])],
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
+        &[(
+            &test_streams::project(&["file"]),
+            &[PlanInput::Relation(relation)],
+        )],
         &[shape],
         vec![short],
         Off,
     )?;
     let mut observed = Observed {
         input: &mut work.input,
-        reads: std::cell::RefCell::default(),
+        reads: RefCell::default(),
         fills: Vec::new(),
         supply: Supply::Refuse(relation),
-        external: std::cell::Cell::default(),
-    };
-    let mut ask = |provider: &mut Observed<'_>, buffers: &mut _| {
-        work.driver
-            .run(&work.plan, work.node, buffers, provider, &mut work.context)
+        external: Cell::default(),
     };
     assert_eq!(
-        ask(&mut observed, &mut work.worker).unwrap_err(),
+        work.worker.file()(&mut observed, &mut work.context)
+            .run(&work.plan, work.node)
+            .unwrap_err(),
         OperatorFault::NotRun
     );
     observed.supply = Supply::All;
     assert_eq!(
-        ask(&mut observed, &mut work.worker).unwrap_err(),
+        work.worker.file()(&mut observed, &mut work.context)
+            .run(&work.plan, work.node)
+            .unwrap_err(),
         OperatorFault::ShapeMismatch
     );
     observed.input.tables = vec![valid];
-    ask(&mut observed, &mut work.worker)?;
-    let NodeTable::Materialized(answer) = crate::run::service::table(&work.worker, work.node)
-    else {
+    work.worker.file()(&mut observed, &mut work.context).run(&work.plan, work.node)?;
+    let NodeTable::Materialized(answer) = work.worker.table(work.node) else {
         panic!("the same fill must still supply the repaired table");
     };
     assert_eq!(answer.rows_as_words(), [[0]]);
     assert_eq!(observed.fills, [0]);
-    crate::run::service::ended(&mut work.worker);
-    ask(&mut observed, &mut work.worker)?;
+    work.worker.ended();
+    work.worker.file()(&mut observed, &mut work.context).run(&work.plan, work.node)?;
     assert_eq!(observed.fills, [0, 0]);
+    Ok(())
+}
+
+#[test]
+fn provider_writes_through_the_scoped_port_and_recomputes_empty_fills() -> Result<(), OperatorFault>
+{
+    let relation = 0.into();
+    let shape = declared(&[("length", CellKind::Number)]);
+    let stale = TestTable::from_rows(&shape, &[&[99]]);
+    let mut work = crate::test_worker::restore_graph(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
+        &[(
+            &test_streams::project(&["length"]),
+            &[PlanInput::Relation(relation)],
+        )],
+        std::slice::from_ref(&shape),
+        vec![stale],
+        Off,
+    )?;
+    let id = work
+        .context
+        .dictionaries
+        .intern(&mut work.context.dictionary, b"borrowed".as_slice().into());
+    let mut observed = Observed {
+        input: &mut work.input,
+        reads: RefCell::default(),
+        fills: Vec::new(),
+        supply: Supply::WriteLengths {
+            shape: shape.clone(),
+            words: vec![id],
+        },
+        external: Cell::default(),
+    };
+    work.worker.file()(&mut observed, &mut work.context).run(&work.plan, work.node)?;
+    let NodeTable::Materialized(answer) = work.worker.table(work.node) else {
+        panic!("the worker must read the provider's newly written table");
+    };
+    assert_eq!(answer.rows_as_words(), [[8]]);
+    assert_eq!(work.worker.frame().scratch.empty_fills_mask.0 & 1, 0);
+    work.worker.ended();
+    observed.supply = Supply::WriteLengths {
+        shape,
+        words: Vec::new(),
+    };
+    work.worker.file()(&mut observed, &mut work.context).run(&work.plan, work.node)?;
+    assert_eq!(observed.fills, [0, 0]);
+    assert_eq!(work.worker.frame().scratch.empty_fills_mask.0 & 1, 1);
+    assert_eq!(
+        observed.input.tables[0].rows_as_words(),
+        Vec::<Vec<u64>>::new()
+    );
+    Ok(())
+}
+
+#[test]
+fn empty_loan_after_refusal_invalidates_the_file_memo_without_refilling()
+-> Result<(), OperatorFault> {
+    let relation = 0.into();
+    let shape = declared(&[("file", CellKind::File)]);
+    let empty = TestTable::from_rows(&shape, &[]);
+    let mut work = crate::test_worker::restore_graph(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
+        &[(
+            &OperatorCall::Base(relation),
+            &[PlanInput::Relation(relation)],
+        )],
+        &[shape],
+        vec![empty],
+        Off,
+    )?;
+    let mut observed = Observed {
+        input: &mut work.input,
+        reads: RefCell::default(),
+        fills: Vec::new(),
+        supply: Supply::Refuse(relation),
+        external: Cell::default(),
+    };
+    assert_eq!(
+        work.worker.file()(&mut observed, &mut work.context).stopped(&work.plan, work.node),
+        StopAnswer::Proceed
+    );
+    assert_eq!(
+        work.worker.file()(&mut observed, &mut work.context)
+            .run(&work.plan, work.node)
+            .unwrap_err(),
+        OperatorFault::NotRun
+    );
+    assert_eq!(work.worker.frame().scratch.empty_fills_mask.0, 0);
+    assert_eq!(work.worker.frame().scratch.pending_loans, [relation]);
+    assert_eq!(observed.fills, [0]);
+    observed.supply = Supply::All;
+    work.worker.file()(&mut observed, &mut work.context).run(&work.plan, work.node)?;
+    assert_eq!(observed.fills, [0]);
+    assert_eq!(work.worker.frame().scratch.pending_loans.len(), 0);
+    assert_eq!(work.worker.frame().scratch.empty_fills_mask.0, 1);
+    // Remove only the table. The original Proceed must still be cached so the
+    // stop check can only discover emptiness by invalidating that decision.
+    work.worker.frame_owner().release_frame_slot(work.node);
+    let frame = work.worker.frame();
+    let cached = frame.scratch.known[0];
+    assert_eq!(cached.epoch, frame.scratch.known_epoch);
+    assert_eq!(cached.answer, StopAnswer::Proceed);
+    assert_eq!(cached.seen_empty_mask.0, 0);
+    assert!(matches!(work.worker.table(work.node), NodeTable::Absent));
+    assert_eq!(
+        work.worker.file()(&mut observed, &mut work.context).stopped(&work.plan, work.node),
+        StopAnswer::Empty
+    );
+    assert_eq!(observed.fills, [0]);
     Ok(())
 }

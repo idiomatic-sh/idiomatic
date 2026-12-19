@@ -1,86 +1,133 @@
-//! Implementation of `Slots`.
+//! Implementation of `SlotsServicePort`.
 
-use super::interface::Slots;
+use super::interface::SlotsServicePort;
 use super::types::{FieldSlot, Referencing};
-use crate::domain::assignments::interface::Assignments as _;
-use crate::domain::assignments::service::AssignmentsService;
-use crate::domain::file_view::types::WalkedTree;
-use crate::domain::go_names::interface::GoNames as _;
-use crate::domain::go_names::service::GoNamesService;
-use crate::domain::go_names::types::Dottedness;
+use crate::domain::assignments::interface::AssignmentsServicePort;
+use crate::domain::definitions::types::DeclarationReaders;
+use crate::domain::fields::interface::FieldsServicePort;
+use crate::domain::file_view::types::{WalkWords, WalkedTree};
+use crate::domain::go_names::interface::GoNamesServicePort;
+use crate::domain::go_names::types::{Dottedness, Unresolved};
 use crate::domain::nodes::types::Node;
-use crate::domain::roles::interface::Roles as _;
-use crate::domain::roles::service::RolesService;
-use crate::domain::signatures::interface::Signatures as _;
-use crate::domain::signatures::service::SignaturesService;
-use crate::domain::specs::interface::Specs as _;
-use crate::domain::specs::service::SpecsService;
-use crate::domain::syntax::service::{kind, nodes, parent};
+use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
+use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
+use crate::domain::spec_lookup::interface::SpecLookupServicePort;
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::ChildNodes;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use ryo_language::Element;
+use ryo_language::Instruments;
+use ryo_language::PointName;
 use ryo_language::Position;
-
-/// Stateless service implementing `Slots`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct SlotsService;
-
-/// The name of the function whose function type is at `function_type`.
-fn signature_name(tree: &WalkedTree<'_>, function_type: Position) -> Option<Position> {
-    SignaturesService
-        .signature(tree, parent(tree, function_type))
-        .name
+use ryo_language::ReferenceRow;
+/// Worker-bound reader for slots.
+#[derive(Debug)]
+pub(super) struct SlotsService<I, N, A, R, C, H, P> {
+    /// Worker traversal shared with the other declaration readers.
+    readers: DeclarationReaders<R, C, H, P>,
+    /// Recorder selected at worker construction.
+    instruments: I,
+    /// Worker-selected names.
+    names: N,
+    /// Reader for short declarations and range targets.
+    assignments: A,
 }
+impl<
+    I: Instruments,
+    N,
+    A: AssignmentsServicePort,
+    R: FieldsServicePort,
+    C: ScopeLookupServicePort,
+    H: SignatureLookupServicePort,
+    P: SpecLookupServicePort,
+> SlotsService<I, N, A, R, C, H, P>
+{
+    /// Bind this reader once for the worker.
+    pub(super) const fn new(
+        instruments: I,
+        names: N,
+        assignments: A,
+        readers: DeclarationReaders<R, C, H, P>,
+    ) -> Self {
+        Self {
+            readers,
+            instruments,
+            names,
+            assignments,
+        }
+    }
 
-/// Whether the assignment or `range` clause at `at` declares what it assigns to: it uses `:=`.
-fn defines(tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
-    AssignmentsService
-        .operator(tree, at)
-        .filter(|each| each.token == Token::Define)
-        .map(|each| each.at)
+    /// The name of the function whose function type is at `function_type`.
+    fn signature_name(&self, tree: &WalkedTree<'_>, function_type: Position) -> Option<Position> {
+        self.readers
+            .signatures
+            .signature(tree, Element::from((tree.table, function_type)).parent)
+            .name
+    }
 }
 
 /// The selection at `at` when it is the longest dotted name there: it is no operand of another selection.
 fn longest(tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
-    let above = parent(tree, at);
-    (!(kind(tree, above) == Kind::Node(Node::SelectorExpr)
-        && nodes(tree, above).next() == Some(at)))
+    let above = Element::from((tree.table, at)).parent;
+    (!(Kind::from((tree.table, above)) == Kind::Node(Node::SelectorExpr)
+        && ChildNodes::from((tree.table, above)).next() == Some(at)))
     .then_some(at)
 }
 
-impl Slots for SlotsService {
+impl<
+    I: Instruments,
+    N: GoNamesServicePort,
+    A: AssignmentsServicePort,
+    R: FieldsServicePort,
+    C: ScopeLookupServicePort,
+    H: SignatureLookupServicePort,
+    P: SpecLookupServicePort,
+> SlotsServicePort for SlotsService<I, N, A, R, C, H, P>
+{
     fn slot_of(&self, tree: &WalkedTree<'_>, ident: Position) -> FieldSlot {
-        let holder = parent(tree, ident);
-        let first = || nodes(tree, holder).next() == Some(ident);
-        match kind(tree, holder) {
+        let holder = Element::from((tree.table, ident)).parent;
+        let first = || ChildNodes::from((tree.table, holder)).next() == Some(ident);
+        match Kind::from((tree.table, holder)) {
             Kind::Node(Node::File | Node::SelectorExpr | Node::LabeledStmt | Node::BranchStmt) => {
                 FieldSlot::Elsewhere
             }
             Kind::Node(Node::Field)
-                if RolesService
+                if self
+                    .readers
+                    .fields
                     .field_names(tree, holder)
                     .any(|each| each == ident) =>
             {
                 FieldSlot::Declares
             }
             Kind::Node(Node::ValueSpec)
-                if SpecsService.names(tree, holder).any(|each| each == ident) =>
+                if self
+                    .readers
+                    .specs
+                    .names(tree, holder)
+                    .any(|each| each == ident) =>
             {
                 FieldSlot::Declares
             }
             Kind::Node(Node::ImportSpec)
-                if SpecsService.import_name(tree, holder) == Some(ident) =>
+                if self.readers.specs.import_name(tree, holder) == Some(ident) =>
             {
                 FieldSlot::Declares
             }
-            Kind::Node(Node::TypeSpec) if SpecsService.name(tree, holder) == Some(ident) => {
+            Kind::Node(Node::TypeSpec) if self.readers.specs.name(tree, holder) == Some(ident) => {
                 FieldSlot::Declares
             }
-            Kind::Node(Node::FuncType) if signature_name(tree, holder) == Some(ident) => {
+            Kind::Node(Node::FuncType) if self.signature_name(tree, holder) == Some(ident) => {
                 FieldSlot::Declares
             }
             Kind::Node(Node::AssignStmt | Node::RangeStmt)
-                if defines(tree, holder).is_some()
-                    && AssignmentsService
+                if self
+                    .assignments
+                    .operator(tree, holder)
+                    .is_some_and(|each| each.token == Token::Define)
+                    && self
+                        .assignments
                         .left(tree, holder)
                         .any(|each| each == ident) =>
             {
@@ -88,7 +135,8 @@ impl Slots for SlotsService {
             }
             Kind::Node(Node::KeyValueExpr)
                 if first()
-                    && kind(tree, parent(tree, holder)) == Kind::Node(Node::CompositeLit) =>
+                    && Kind::from((tree.table, Element::from((tree.table, holder)).parent))
+                        == Kind::Node(Node::CompositeLit) =>
             {
                 FieldSlot::Ambiguous
             }
@@ -97,8 +145,8 @@ impl Slots for SlotsService {
     }
 
     fn referencing(&self, tree: &WalkedTree<'_>, at: Position) -> Referencing {
-        if kind(tree, at) == Kind::Node(Node::SelectorExpr) {
-            return if GoNamesService.dottedness(tree, at) == Dottedness::Dotted
+        if Kind::from((tree.table, at)) == Kind::Node(Node::SelectorExpr) {
+            return if self.names.dottedness(tree, at) == Dottedness::Dotted
                 && longest(tree, at).is_some()
             {
                 Referencing::Used
@@ -111,5 +159,35 @@ impl Slots for SlotsService {
             FieldSlot::Ambiguous => Referencing::Unclear,
             FieldSlot::Declares | FieldSlot::Elsewhere => Referencing::Other,
         }
+    }
+
+    fn reference_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_>,
+        words: &'a WalkWords<'_>,
+    ) -> impl Iterator<Item = ReferenceRow> + 'a {
+        let measurement = self.instruments.span(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(SlotsService.reference_rows)
+        )));
+        [Kind::Node(Node::Ident), Kind::Node(Node::SelectorExpr)]
+            .into_iter()
+            .flat_map(move |wanted| &tree.table[syntax_types::kind_bits(wanted)])
+            .filter_map(move |&at| {
+                let _span = &measurement;
+                let target = match self.referencing(tree, at) {
+                    Referencing::Used => self.names.dotted(tree, words, at)?,
+                    Referencing::Unclear => self.names.unknown(Unresolved::AmbiguousKey),
+                    Referencing::Other => return None,
+                };
+                Some(ReferenceRow {
+                    occurrence: self.names.node(tree, at),
+                    owner: self.readers.scopes.owner(tree, at),
+                    target,
+                    file: tree.file,
+                    span: Element::from((tree.table, at)).span,
+                })
+            })
     }
 }

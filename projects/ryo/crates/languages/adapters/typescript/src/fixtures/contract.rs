@@ -1,13 +1,46 @@
 //! Local test-support contract types owned by the TypeScript language provider.
-
-use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Demand, Dictionary,
-    FactAnswer, FieldRequest, FileId, FilePath, FileProject, FileTree, FillItem, Instruments,
-    KindBits, LanguageConnection, LanguageNaming, MeasurementCount, NoteRequest, ObservedEntries,
-    ObservedEntryState, OutcomeName, PointName, ProjectSearchScope, RelationNeeds, RelationsItem,
-    SourcePath, Symbols, TableFill, VisitRequest, WalkError, WalkRequest,
+use super::reading as super_reading;
+use super::reading::{Cell, Expected};
+use ryo_language::CatalogMembership;
+use ryo_language::connection::concepts::facts::interface::{
+    CatalogFillServicePort as _, FileFactsServicePort,
 };
-use std::path::Path;
+use ryo_language::connection::concepts::typed_reader::interface::{
+    ConsumeServicePort, NumberedConsumerServicePort, VisitServicePort as _,
+};
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+use ryo_language::connection::concepts::walk_engine::interface::{
+    NumberedReaderServicePort, WalkEngineServicePort,
+};
+use ryo_language::connection::types::Coverage;
+use ryo_language::{CellKind, Relation, UnknownName};
+
+use ryo_language::CatalogServicePort as _;
+use ryo_language::CellWord;
+use ryo_language::ColumnNumber;
+use ryo_language::ColumnSet;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::KindBits;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::RelationsItem;
+use ryo_language::TableFillServicePort as TableFill;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
 
 /// Quiet `Instruments` implementation for unit tests.
 #[derive(Clone, Copy, Debug, Default)]
@@ -21,27 +54,6 @@ impl Instruments for QuietKit {
     fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
-}
-
-/// Empty `FileProject` implementation for unit tests without project entries.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct EmptyProject {
-    /// Undeclared search scope retained so `search_scope` can return a reference.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Missing
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
 }
 
 /// Text showing a single syntax kind in fixture verification.
@@ -77,10 +89,6 @@ pub(crate) struct KindSample {
     /// Sample or unreachable reason.
     pub(crate) sample: Sample,
 }
-
-/// Placeholder for expected relation rows in local unit-test fixture wiring.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Expected;
 
 /// Placeholder for expected manifest rows in local unit-test fixture wiring.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -129,82 +137,149 @@ impl TableFill for ColumnSink {
 }
 
 /// Summary of rows and columns produced by reading one sample through a `FillItem`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Reading {
-    /// Number of rows written for the item's relation.
-    pub(crate) rows: usize,
+    /// Complete coverage or exact evidence for the missing rows.
+    pub(crate) answer: FactAnswer,
+    /// Decoded rows, including duplicates.
+    pub(crate) rows: Vec<Vec<Cell>>,
     /// Number of columns written for the item's relation.
     pub(crate) columns: usize,
 }
 
-/// Walks `source` as `path` through `language` and fills `Item`'s relation into a column sink.
-///
-/// # Errors
-///
-/// Returns `WalkError` if walking `source` fails.
-pub(crate) fn reading<Item>(
-    language: &LanguageConnection,
-    path: SourcePath<'_>,
-    source: SampleText,
-) -> Result<Reading, WalkError>
-where
-    Item: FillItem,
-    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
-{
-    let walk = language.walk();
-    let mut reader = walk.open();
-    let mut tree = FileTree::default();
-    let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
-    let relation = <Item::Relation as RelationsItem>::relation();
-    let width = CatalogService.kinds(relation).len();
-    let cols: Box<[ColumnNumber]> = (0..width)
-        .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
-        .collect();
-    let demand = Demand::Columns(ColumnSet(cols));
-    let needs = [relation];
-    let request = VisitRequest {
-        request: WalkRequest {
-            path,
-            file: FileId::from(0_u32),
-            source: ByteSlice::from(source.0.as_bytes()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
-            fields: FieldRequest::Wanted,
-        },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
-    };
-    let mut summary = Reading::default();
-    reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
-        let mut sink = ColumnSink::default();
-        let words: &mut Dictionary = file.fact_words;
-        let answer = file.facts.fill(relation, &demand, words, &mut sink);
-        assert!(
-            !matches!(answer, FactAnswer::Refused(_)),
-            "item relation {relation:?} refused sample: {answer:?}"
-        );
-        summary.columns = sink.columns.len();
-        summary.rows = sink.columns.first().map_or(0_usize, Vec::len);
-    })?;
-    Ok(summary)
+/// Run a relation on an already linked worker with separately instrumented tree storage.
+pub(crate) struct RelationProbe<W, P> {
+    /// The worker chosen at the test edge.
+    language: LanguageConnection<W, P>,
 }
 
-/// Checks that `Item`'s relation is answered by `crate::linked(QuietKit)`.
-pub(crate) fn check_item<Item>()
+impl<W: WalkEngineServicePort, P> RelationProbe<W, P> {
+    /// Bind worker and storage before selecting any input.
+    pub(crate) fn new(language: LanguageConnection<W, P>) -> Self {
+        Self { language }
+    }
+
+    /// Walks `source` as `path` through `language` and fills relation `R` into a column sink.
+    ///
+    /// # Errors
+    ///
+    /// Returns `WalkError` if walking `source` fails.
+    pub(crate) fn reading<R>(
+        &self,
+        path: SourcePath<'_>,
+        source: SampleText,
+    ) -> Result<Reading, WalkError>
+    where
+        R: RelationsItem,
+        CatalogMembership: From<[R; 0]>,
+    {
+        let walk = self.language.as_ref().walk.as_ref();
+        assert_eq!(walk.coverage(R::RELATION), Coverage::Answers);
+        let mut reader = walk.open();
+
+        let mut symbols = Symbols::default();
+        let relation = R::RELATION;
+        let kinds = ryo_provider_fixtures::catalog(QuietKit).kinds(relation);
+        let width = kinds.len();
+        let cols: Box<[ColumnNumber]> = (0..width)
+            .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+            .collect();
+        let demand = Demand::Columns(ColumnSet(cols));
+        let request = VisitRequest {
+            request: WalkRequest {
+                path,
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(source.0.as_bytes()),
+                fields: FieldRequest::Wanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Wanted,
+        };
+        assert_eq!(width, R::TYPED_COLUMNS.len());
+        let mut probe = Probe {
+            path,
+            source,
+            unknowns: walk.unknown_reasons(),
+            kinds,
+            relation,
+            demand,
+            summary: None,
+        };
+        visit(&mut reader, request, &mut symbols, &mut probe)?;
+        Ok(probe.summary.expect("the walk must visit the file"))
+    }
+}
+/// Bind the file probe to the admitted reader.
+fn visit<R>(
+    reader: &mut R,
+    request: VisitRequest<'_>,
+    symbols: &mut Symbols,
+    probe: &mut Probe<'_>,
+) -> Result<(), WalkError>
 where
-    Item: FillItem,
-    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
+    R: NumberedReaderServicePort,
 {
-    let relation = <Item::Relation as RelationsItem>::relation();
-    let language = match crate::linked(QuietKit) {
-        Ok(linked) => linked,
-        Err(error) => panic!("typescript language links cleanly for item check: {error}"),
-    };
-    assert_eq!(
-        language.walk().coverage(relation),
-        ryo_language::Coverage::Answers,
-        "item relation {relation:?} must be answered by typescript walk",
-    );
+    R::Session::from((reader, probe)).visit(request, symbols)
+}
+/// Independent relation and expected column layout for one source.
+struct Probe<'a> {
+    /// File location.
+    path: SourcePath<'a>,
+    /// Source bytes under test.
+    source: SampleText,
+    /// Unknown spelling catalog.
+    unknowns: &'static [UnknownName],
+    /// Declared columns.
+    kinds: &'static [CellKind],
+    /// File relation.
+    relation: Relation,
+    /// All columns requested at once.
+    demand: Demand,
+    /// Exactly one walk observation.
+    summary: Option<Reading>,
+}
+/// A file probe bound to deferred relation facts.
+struct BoundProbe<'a, 'b, F>(&'a mut Probe<'b>, &'a mut F);
+impl<'b> NumberedConsumerServicePort for Probe<'b> {
+    type Session<'a, F: FileFactsServicePort + 'a>
+        = BoundProbe<'a, 'b, F>
+    where
+        Self: 'a;
+}
+impl<'a, 'b, F> From<(&'a mut Probe<'b>, &'a mut F)> for BoundProbe<'a, 'b, F> {
+    fn from((probe, facts): (&'a mut Probe<'b>, &'a mut F)) -> Self {
+        Self(probe, facts)
+    }
+}
+impl<F: FileFactsServicePort> ConsumeServicePort for BoundProbe<'_, '_, F> {
+    fn consume(self, file: NumberedFile<'_>, _symbols: &mut Symbols) {
+        let Self(probe, facts) = self;
+        let mut sink = ColumnSink::default();
+        let words: &mut Dictionary = file.fact_words;
+        let answer = F::Fill::from((facts, &mut sink)).fill(probe.relation, &probe.demand, words);
+        let width = probe.kinds.len();
+        assert_eq!(sink.columns.len(), width);
+        let count = sink.columns.first().map_or(0, Vec::len);
+        assert!(sink.columns.iter().all(|column| column.len() == count));
+        let lookup = &*words;
+        let decoded = super_reading::reading(
+            &sink.columns,
+            probe.kinds,
+            lookup,
+            probe.source.0.as_bytes(),
+            probe.path.as_ref(),
+            probe.unknowns,
+        );
+        assert!(
+            probe.summary.is_none(),
+            "duplicate visit for {:?}",
+            probe.path
+        );
+        probe.summary = Some(Reading {
+            answer,
+            columns: sink.columns.len(),
+            rows: super_reading::remap_nodes(decoded, &super_reading::dfs_order_map(file.tree)),
+        });
+    }
 }

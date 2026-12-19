@@ -1,236 +1,54 @@
-//! The `layout_facts` service: implementation of `LayoutFacts` over the tokens of a walked file.
-
-use super::interface::LayoutFacts;
-use super::types::{FileLines, IndentationRegion, LinePlace, LinkIndex, TokenAt};
+//! The `layout_facts` service: implementation of `LayoutFactsServicePort` over the tokens of a walked file.
+use super::interface::LayoutFactsServicePort;
+use super::interface::LayoutScanServicePort;
+use super::types::LayoutFactsInputs;
+use super::types::{FileLines, IndentationRegion, LinePlace, LinkIndex};
 use crate::domain::model_lexical::constants::NO_NODE;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
-use crate::domain::syntax::service::kind_of;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
-use crate::domain::token_links::types::{LinkKind, Opener, Pairing, TokenLink};
+use crate::domain::token_links::interface::TokenLinksServicePort;
+use crate::domain::token_links::interface::TokenScanServicePort as _;
+use crate::domain::token_links::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSpan, Count, Integer, Offset, Position, SyntaxCompleteness, TreeRead as _};
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::Element;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::author::types::SyntaxCompleteness;
 
-/// The closing bracket of an opening one.
-const fn closing(open: Token) -> Option<Token> {
-    if matches!(open, Token::Lpar) {
-        Some(Token::Rpar)
-    } else if matches!(open, Token::Lsqb) {
-        Some(Token::Rsqb)
-    } else if matches!(open, Token::Lbrace) {
-        Some(Token::Rbrace)
-    } else {
-        None
-    }
+/// Python token layout and indentation services.
+#[derive(Debug)]
+pub(super) struct LayoutFactsService<I, Source, Out = ()> {
+    /// Worker inputs or a borrow of the selected worker.
+    source: Source,
+    /// Kit selected by the provider.
+    instruments: I,
+    /// Destination borrowed by a bound projection.
+    emit: Out,
 }
 
-/// What the token `id` is linked to in one column of the index; none where it has no such link, and for an id that is no token
-/// of the file's own tree.
-fn linked(index: &LinkIndex, column: &[Position], id: Position) -> Option<Position> {
-    let place = u32::from(id).checked_sub(u32::from(index.first))?;
-    column
-        .get(usize::from(NodeService.index_of(Position::from(place))))
-        .copied()
-        .filter(|found| *found != NO_NODE)
-}
-
-/// The `layout_facts` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LayoutFactsService;
-
-impl LayoutFacts for LayoutFactsService {
-    fn tokens<'f>(&self, file: &SyntaxFile<'f>) -> impl Iterator<Item = TokenAt> + use<'f> {
-        let table = file.table;
-        let from = u32::try_from(usize::from(table.node_count())).unwrap_or(u32::MAX);
-        let to = u32::from(NodeService.own_end(file));
-        (from..to).filter_map(move |id| {
-            let pos = Position::from(id);
-            match kind_of(table.kind_of(pos)) {
-                Kind::Token(token) => Some(TokenAt { id: pos, token }),
-                Kind::Node(_) | Kind::Extra(_) => None,
-            }
-        })
-    }
-
-    fn token_links<F>(
-        &self,
-        file: &SyntaxFile<'_>,
-        stack: &mut Vec<Opener>,
-        each: &mut F,
-    ) -> Pairing
-    where
-        F: FnMut(TokenLink),
-    {
-        stack.clear();
-        let mut pairing = Pairing::Whole;
-        let mut previous: Option<Position> = None;
-        for TokenAt { id, token } in self.tokens(file) {
-            if token == Token::Errortoken {
-                pairing = Pairing::Lost;
-                previous = None;
-                stack.clear();
-                continue;
-            }
-            let mut paired = None;
-            let mut enclosing = stack.last().map(|opener| opener.at);
-            if closing(token).is_some() {
-                stack.push(Opener { token, at: id });
-            } else if matches!(token, Token::Rpar | Token::Rsqb | Token::Rbrace) {
-                match stack.pop() {
-                    Some(opener) if closing(opener.token) == Some(token) => {
-                        paired = Some(opener.at);
-                        enclosing = stack.last().map(|around| around.at);
-                    }
-                    Some(_) | None => {
-                        pairing = Pairing::Lost;
-                        stack.clear();
-                        enclosing = None;
-                    }
-                }
-            } else {
-                // Any other token opens and closes nothing.
-            }
-            if let Some(source) = previous.replace(id) {
-                each(TokenLink {
-                    source,
-                    target: id,
-                    kind: LinkKind::Next,
-                });
-            }
-            if let Some(source) = paired {
-                each(TokenLink {
-                    source,
-                    target: id,
-                    kind: LinkKind::Matching,
-                });
-            }
-            if let Some(target) = enclosing {
-                each(TokenLink {
-                    source: id,
-                    target,
-                    kind: LinkKind::Enclosing,
-                });
-            }
-        }
-        if !stack.is_empty() {
-            pairing = Pairing::Lost;
-            stack.clear();
-        }
-        pairing
-    }
-
-    fn link_index(&self, file: &SyntaxFile<'_>, stack: &mut Vec<Opener>, index: &mut LinkIndex) {
-        let first = u32::try_from(usize::from(file.table.node_count())).unwrap_or(u32::MAX);
-        let places = usize::from(NodeService.index_of(Position::from(
-            u32::from(NodeService.own_end(file)).saturating_sub(first),
-        )));
-        index.first = Position::from(first);
-        for column in [
-            &mut index.next,
-            &mut index.previous,
-            &mut index.pair,
-            &mut index.around,
-        ] {
-            column.clear();
-            column.resize(places, NO_NODE);
-        }
-        let put = |column: &mut Vec<Position>, at: Position, linked_to: Position| {
-            if let Some(slot) = column.get_mut(usize::from(
-                NodeService.index_of(Position::from(u32::from(at).saturating_sub(first))),
-            )) {
-                *slot = linked_to;
-            }
-        };
-        let (next, previous, pair, around) = (
-            &mut index.next,
-            &mut index.previous,
-            &mut index.pair,
-            &mut index.around,
-        );
-        index.pairing = self.token_links(file, stack, &mut |link| match link.kind {
-            LinkKind::Next => {
-                put(next, link.source, link.target);
-                put(previous, link.target, link.source);
-            }
-            LinkKind::Matching => {
-                put(pair, link.source, link.target);
-                put(pair, link.target, link.source);
-            }
-            LinkKind::Enclosing => put(around, link.source, link.target),
-        });
-    }
-
-    fn links_from<F>(&self, index: &LinkIndex, id: Position, each: &mut F)
-    where
-        F: FnMut(TokenLink),
-    {
-        if let Some(target) = linked(index, &index.around, id) {
-            each(TokenLink {
-                source: id,
-                target,
-                kind: LinkKind::Enclosing,
-            });
-        }
-        if let Some(target) = linked(index, &index.next, id) {
-            each(TokenLink {
-                source: id,
-                target,
-                kind: LinkKind::Next,
-            });
-        }
-        if let Some(target) = linked(index, &index.pair, id).filter(|closer| *closer > id) {
-            each(TokenLink {
-                source: id,
-                target,
-                kind: LinkKind::Matching,
-            });
+impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort>
+    LayoutFactsService<I, LayoutFactsInputs<G, L>>
+{
+    /// Binds the measuring kit at link time.
+    #[must_use = "returns an indentation scanner"]
+    pub(super) const fn new(nodes: G, links: L, instruments: I) -> Self {
+        Self {
+            source: LayoutFactsInputs { nodes, links },
+            instruments,
+            emit: (),
         }
     }
 
-    fn links_to<F>(&self, index: &LinkIndex, id: Position, each: &mut F)
-    where
-        F: FnMut(TokenLink),
-    {
-        if let Some(source) = linked(index, &index.previous, id) {
-            each(TokenLink {
-                source,
-                target: id,
-                kind: LinkKind::Next,
-            });
-        }
-        if let Some(source) = linked(index, &index.pair, id).filter(|opener| *opener < id) {
-            each(TokenLink {
-                source,
-                target: id,
-                kind: LinkKind::Matching,
-            });
-        }
-        let mut inside = linked(index, &index.next, id);
-        while let Some(source) = inside {
-            if linked(index, &index.around, source) != Some(id) {
-                break;
-            }
-            each(TokenLink {
-                source,
-                target: id,
-                kind: LinkKind::Enclosing,
-            });
-            let closer = linked(index, &index.pair, source).filter(|closer| *closer > source);
-            if let Some(closer) = closer
-                && linked(index, &index.around, closer) == Some(id)
-            {
-                each(TokenLink {
-                    source: closer,
-                    target: id,
-                    kind: LinkKind::Enclosing,
-                });
-            }
-            inside = linked(index, &index.next, closer.unwrap_or(source));
-        }
-    }
-
-    fn indent_regions(
+    /// Collects all indentation regions, stopping on a broken token pair.
+    fn scan(
         &self,
         file: &SyntaxFile<'_>,
         regions: &mut Vec<IndentationRegion>,
@@ -254,7 +72,7 @@ impl LayoutFacts for LayoutFactsService {
             indentation_end: Offset::from(0_u32),
         });
         for TokenAt { id, token } in self.tokens(file) {
-            let span = file.table.span_of(id);
+            let span = Element::from((file.table, id)).span;
             if token == Token::Indent {
                 if span.start > span.end || u32::from(span.end) > length {
                     return SyntaxCompleteness::Incomplete;
@@ -292,6 +110,145 @@ impl LayoutFacts for LayoutFactsService {
         }
         regions.sort_unstable_by_key(|region| region.id);
         SyntaxCompleteness::Complete
+    }
+
+    /// What the token `id` is linked to in one column of the index; none where it has no such link, and for an id that is no token
+    /// of the file's own tree.
+    fn linked(&self, index: &LinkIndex, column: &[Position], id: Position) -> Option<Position> {
+        let place = u32::from(id).checked_sub(u32::from(index.first))?;
+        column
+            .get(usize::from(
+                self.source.nodes.index_of(Position::from(place)),
+            ))
+            .copied()
+            .filter(|found| *found != NO_NODE)
+    }
+}
+
+impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsServicePort
+    for LayoutFactsService<I, LayoutFactsInputs<G, L>>
+{
+    fn tokens<'f>(
+        &self,
+        file: &SyntaxFile<'f>,
+    ) -> impl Iterator<Item = TokenAt> + use<'f, I, G, L> {
+        let table = file.table;
+        let from = u32::try_from(usize::from(FileSummary::from(table).nodes)).unwrap_or(u32::MAX);
+        let to = u32::from(self.source.nodes.own_end(file));
+        (from..to).filter_map(move |id| {
+            let pos = Position::from(id);
+            match syntax_types::kind_of(Element::from((table, pos)).kind) {
+                Kind::Token(token) => Some(TokenAt { id: pos, token }),
+                Kind::Node(_) | Kind::Extra(_) => None,
+            }
+        })
+    }
+
+    type Recorder = I;
+    fn instruments(&self) -> &I {
+        &self.instruments
+    }
+    type Scan<'a, Out: FnMut(TokenLink) + 'a>
+        = LayoutFactsService<&'a I, &'a Self, &'a mut Out>
+    where
+        Self: 'a;
+    fn link_index(&self, file: &SyntaxFile<'_>, stack: &mut Vec<Opener>, index: &mut LinkIndex) {
+        let first =
+            u32::try_from(usize::from(FileSummary::from(file.table).nodes)).unwrap_or(u32::MAX);
+        let places = usize::from(self.source.nodes.index_of(Position::from(
+            u32::from(self.source.nodes.own_end(file)).saturating_sub(first),
+        )));
+        index.first = Position::from(first);
+        for column in [
+            &mut index.next,
+            &mut index.previous,
+            &mut index.pair,
+            &mut index.around,
+        ] {
+            column.clear();
+            column.resize(places, NO_NODE);
+        }
+        let put = |column: &mut Vec<Position>, at: Position, linked_to: Position| {
+            if let Some(slot) = column.get_mut(usize::from(
+                self.source
+                    .nodes
+                    .index_of(Position::from(u32::from(at).saturating_sub(first))),
+            )) {
+                *slot = linked_to;
+            }
+        };
+        let (next, previous, pair, around) = (
+            &mut index.next,
+            &mut index.previous,
+            &mut index.pair,
+            &mut index.around,
+        );
+        index.pairing = Self::Scan::from((self, &mut |link: TokenLink| match link.kind {
+            LinkKind::Next => {
+                put(next, link.source, link.target);
+                put(previous, link.target, link.source);
+            }
+            LinkKind::Matching => {
+                put(pair, link.source, link.target);
+                put(pair, link.target, link.source);
+            }
+            LinkKind::Enclosing => put(around, link.source, link.target),
+        }))
+        .token_links(file, stack);
+    }
+
+    fn links_from(&self, index: &LinkIndex, id: Position) -> impl Iterator<Item = TokenLink> {
+        let edge = move |target, kind| TokenLink {
+            source: id,
+            target,
+            kind,
+        };
+        [
+            self.linked(index, &index.around, id)
+                .map(|at| edge(at, LinkKind::Enclosing)),
+            self.linked(index, &index.next, id)
+                .map(|at| edge(at, LinkKind::Next)),
+            self.linked(index, &index.pair, id)
+                .filter(|closer| *closer > id)
+                .map(|at| edge(at, LinkKind::Matching)),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    fn links_to(&self, index: &LinkIndex, id: Position) -> impl Iterator<Item = TokenLink> {
+        let edge = move |source, kind| TokenLink {
+            source,
+            target: id,
+            kind,
+        };
+        let direct = [
+            self.linked(index, &index.previous, id)
+                .map(|at| edge(at, LinkKind::Next)),
+            self.linked(index, &index.pair, id)
+                .filter(|opener| *opener < id)
+                .map(|at| edge(at, LinkKind::Matching)),
+        ];
+        // A nested pair contributes both endpoints. Jump over its contents.
+        let first = self.linked(index, &index.next, id);
+        // Each step consumes at least one token, even when a nested pair is skipped.
+        let enclosed = (0..index.next.len()).scan(first, move |inside, _| {
+            let source = inside.take()?;
+            if self.linked(index, &index.around, source) != Some(id) {
+                return None;
+            }
+            let closer = self
+                .linked(index, &index.pair, source)
+                .filter(|closer| *closer > source);
+            *inside = self.linked(index, &index.next, closer.unwrap_or(source));
+            Some([
+                Some(edge(source, LinkKind::Enclosing)),
+                closer
+                    .filter(|at| self.linked(index, &index.around, *at) == Some(id))
+                    .map(|at| edge(at, LinkKind::Enclosing)),
+            ])
+        });
+        direct.into_iter().chain(enclosed.flatten()).flatten()
     }
 
     fn line_starts(&self, file: &SyntaxFile<'_>, lines: &mut FileLines) {
@@ -361,5 +318,43 @@ impl LayoutFacts for LayoutFactsService {
                 u32::from(offset).saturating_sub(u32::from(start)),
             )),
         }
+    }
+
+    fn indent_regions(
+        &self,
+        file: &SyntaxFile<'_>,
+        regions: &mut Vec<IndentationRegion>,
+        open: &mut Vec<IndentationRegion>,
+    ) -> SyntaxCompleteness {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LayoutFactsService.indent_regions)
+        )));
+        let status = self.scan(file, regions, open);
+        self.instruments.leave(mark, &[]);
+        status
+    }
+}
+
+impl<'a, I: Instruments, Worker: LayoutFactsServicePort<Recorder = I>, Out>
+    From<(&'a Worker, &'a mut Out)> for LayoutFactsService<&'a I, &'a Worker, &'a mut Out>
+{
+    fn from((worker, emit): (&'a Worker, &'a mut Out)) -> Self {
+        Self {
+            source: worker,
+            instruments: worker.instruments(),
+            emit,
+        }
+    }
+}
+
+impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort, Out: FnMut(TokenLink)>
+    LayoutScanServicePort
+    for LayoutFactsService<&I, &LayoutFactsService<I, LayoutFactsInputs<G, L>>, &mut Out>
+{
+    fn token_links(&mut self, file: &SyntaxFile<'_>, stack: &mut Vec<Opener>) -> Pairing {
+        let worker = self.source;
+        L::Scan::from((&worker.source.links, &mut *self.emit)).scan(worker.tokens(file), stack)
     }
 }

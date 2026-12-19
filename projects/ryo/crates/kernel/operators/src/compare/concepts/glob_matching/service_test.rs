@@ -1,8 +1,14 @@
 //! Check the compiled selection and interpreter on every historical globbing input.
-use super::service::{bind, holds};
-use crate::PredicateOutcome;
-use crate::compare::concepts::glob_pattern::service::matches;
-use crate::compare::concepts::glob_pattern::types::{GlobMatch, GlobText, Subject};
+use super::interface::GlobMatchingServicePort;
+use crate::compare::concepts::glob_pattern::interface::GlobPatternServicePort as _;
+use crate::compare::concepts::glob_pattern::types::{
+    AuthoredGlob, GlobIndex, GlobMatch, GlobText, OwnedGlobText, Subject, TextGlobProgram,
+};
+use crate::compare::types::{BoundComparison, LiteralText};
+use crate::{compare::interface::CompareServicePort as _, compare::types::PredicateOutcome};
+use instrumentation::recording::Recorder;
+use std::sync::Arc;
+
 /// Original labels, subjects, patterns and expected verdicts.
 const CASES: &[(&str, &str, &str, PredicateOutcome)] = &[
     (
@@ -176,10 +182,16 @@ const CASES: &[(&str, &str, &str, PredicateOutcome)] = &[
 ];
 #[test]
 fn domain_globbing_service_test_rows() {
+    let kit = Recorder::default();
+    let functions = super::factory::new(
+        kit.clone(),
+        crate::compare::concepts::glob_pattern::factory::new(kit.clone()),
+    );
     for &(label, left, right, expected) in CASES {
-        let bound = bind([GlobText(right)]);
-        let interpreted = matches(GlobText(right), Subject(left)) == GlobMatch::Matches;
-        let actual = holds(&bound, left.as_bytes().into()) == PredicateOutcome::Holds;
+        let bound = functions.compile_globs([GlobText(right)]);
+        let interpreted = GlobMatch::from((GlobText(right), Subject(left))) == GlobMatch::Matches;
+        let actual =
+            PredicateOutcome::from((&bound, left.as_bytes().into())) == PredicateOutcome::Holds;
         assert_eq!(interpreted, actual, "{label}");
         let actual = if actual {
             PredicateOutcome::Holds
@@ -196,15 +208,141 @@ fn domain_globbing_service_test_rows() {
 }
 #[test]
 fn deep_braces_and_empty_sets_preserve_fallbacks() {
+    let kit = Recorder::default();
+    let functions = super::factory::new(
+        kit.clone(),
+        crate::compare::concepts::glob_pattern::factory::new(kit.clone()),
+    );
     let nested = format!("{}a{}", "{".repeat(300), "}".repeat(300));
-    let compiled = bind([GlobText(nested.as_str())]);
+    let compiled = functions.compile_globs([GlobText(nested.as_str())]);
     assert!(!compiled.interpreted.is_empty());
     assert_eq!(
-        holds(&compiled, b"a".as_slice().into()),
+        PredicateOutcome::from((&compiled, b"a".as_slice().into())),
         PredicateOutcome::Holds
     );
     assert_eq!(
-        holds(&bind([]), b"a".as_slice().into()),
+        PredicateOutcome::from((&functions.compile_globs([]), b"a".as_slice().into())),
         PredicateOutcome::Fails
+    );
+}
+
+#[test]
+fn compile_globs_records_how_alternatives_were_bound_and_keeps_unicode_matches() {
+    let kit = Recorder::default();
+    let compare =
+        crate::compare::factory::new(crate::run_factory::native_evaluation(&kit), kit.clone());
+    for (alternatives, expected) in [
+        (vec![], [false, false, false]),
+        (vec!["{if-expr,match-expr}"], [true, false, false]),
+        (vec!["a?c"], [false, true, false]),
+        (vec!["a?c", "{if-expr,match-expr}"], [true, true, false]),
+    ] {
+        let patterns = alternatives
+            .into_iter()
+            .map(|text| LiteralText::from(text.to_owned()))
+            .collect::<Vec<_>>();
+        let bound = compare.bind_globs(&patterns).expect("glob set binds");
+        let actual = ["if-expr", "aéc", "aééc"].map(|subject| {
+            PredicateOutcome::from((&bound, subject.as_bytes().into())) == PredicateOutcome::Holds
+        });
+        assert_eq!(actual, expected);
+    }
+    let snapshot = kit.snapshot().expect("all four compilation paths closed");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::compare::concepts::glob_matching::service::compile_globs"];
+    assert_eq!(point.calls, 4);
+    for outcome in ["Empty", "Compiled", "Interpreted", "Mixed"] {
+        assert_eq!(point.outcomes[outcome], 1);
+    }
+}
+
+#[test]
+fn compiled_glob_contract() {
+    let kit = Recorder::default();
+    check(&super::factory::new(
+        kit.clone(),
+        crate::compare::concepts::glob_pattern::factory::new(kit.clone()),
+    ));
+}
+
+#[derive(Debug)]
+struct Program {
+    expressions: &'static [&'static str],
+    interpreted: Arc<[OwnedGlobText]>,
+}
+
+impl PartialEq<Program> for TextGlobProgram {
+    fn eq(&self, other: &Program) -> bool {
+        self.compiled.patterns() == other.expressions && self.interpreted == other.interpreted
+    }
+}
+
+fn check(service: &impl GlobMatchingServicePort) {
+    let patterns = [GlobText("*.rs"), GlobText("a?c")];
+    let retained: Arc<[OwnedGlobText]> = [OwnedGlobText {
+        pattern: AuthoredGlob("a?c".into()),
+        required: GlobIndex(0)..GlobIndex(1),
+    }]
+    .into();
+    let mixed = Program {
+        expressions: &[r"(?s)^.*\.rs$"],
+        interpreted: retained,
+    };
+    let compiled = Program {
+        expressions: &[r"(?s)^.*\.rs$"],
+        interpreted: [].into(),
+    };
+    assert_eq!(service.compile_globs(patterns), mixed);
+    assert_eq!(service.compile_globs([GlobText("*.rs")]), compiled);
+    let expected = PredicateOutcome::Holds;
+    assert_eq!(
+        PredicateOutcome::from((
+            &service.compile_globs(patterns),
+            b"main.rs".as_slice().into()
+        )),
+        expected
+    );
+    assert_eq!(
+        PredicateOutcome::from((&service.compile_globs(patterns), "aéc".as_bytes().into())),
+        expected
+    );
+    let rejected = PredicateOutcome::Fails;
+    assert_eq!(
+        PredicateOutcome::from((
+            &service.compile_globs(patterns),
+            b"main.go".as_slice().into()
+        )),
+        rejected
+    );
+}
+
+#[test]
+fn a_prepared_interpreter_pattern_binds_without_recompilation() {
+    let kit = Recorder::default();
+    let patterns = crate::compare::concepts::glob_pattern::factory::new(kit.clone());
+    let pattern = patterns.prepare_pattern(GlobText("a?c"));
+    let program = TextGlobProgram::from(pattern);
+    assert!(program.compiled.is_empty());
+    assert_eq!(program.interpreted.len(), 1);
+    let bound = BoundComparison::from(program);
+    let worker =
+        crate::compare::factory::new(crate::run_factory::native_evaluation(&kit), kit.clone());
+    assert_eq!(
+        worker.holds(&bound, "aéc".as_bytes().into()),
+        PredicateOutcome::Holds
+    );
+    assert_eq!(
+        worker.holds(&bound, "aééc".as_bytes().into()),
+        PredicateOutcome::Fails
+    );
+    let snapshot = kit.snapshot().expect("pattern compilation completed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_operators::compare::concepts::glob_pattern::service::prepare_pattern"].calls,
+        1
+    );
+    assert!(
+        !points.contains_key(
+            "ryo_operators::compare::concepts::glob_matching::service::compile_globs"
+        )
     );
 }

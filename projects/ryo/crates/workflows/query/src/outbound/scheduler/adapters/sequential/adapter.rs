@@ -1,134 +1,234 @@
-//! Single-threaded inline implementation of [`SchedulerPort`].
+//! Single-threaded inline implementation of [`SchedulerOutboundPort`].
 
 use crate::outbound::scheduler::errors::SchedulerError;
-use crate::outbound::scheduler::interface::SchedulerPort;
+use crate::outbound::scheduler::interface::{
+    OwnerRunServicePort, SchedulerOutboundPort, SpreadRunServicePort, WorkersRunServicePort,
+};
 use crate::outbound::scheduler::types::{
-    JobCount, JobNumber, SchedulerCount, SchedulerOutcome, SchedulerPoint, Spread, SpreadCounts,
-    WorkerCount,
+    JobCount, JobNumber, SchedulerCount, SchedulerOutcome, SchedulerPoint, Spread,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 
-/// RAII span guard ensuring every entered instrumentation point leaves cleanly even on unwind.
-struct SpanGuard<'a, I: Instruments> {
-    /// Measuring kit.
-    instruments: &'a I,
-    /// Open span token consumed on drop.
-    start: Option<I::Start>,
-    /// Optional spread counts emitted on leave.
-    counts: Option<SpreadCounts>,
-}
-
-impl<'a, I: Instruments> SpanGuard<'a, I> {
-    /// Opens a span at `point`.
-    fn enter(instruments: &'a I, point: SchedulerPoint) -> Self {
-        Self {
-            instruments,
-            start: Some(instruments.enter(point.into())),
-            counts: None,
-        }
-    }
-
-    /// Opens a span at `point` with `(jobs_in, workers_out)` counts recorded on drop.
-    fn enter_counted(
-        instruments: &'a I,
-        point: SchedulerPoint,
-        jobs: JobCount,
-        workers: WorkerCount,
-    ) -> Self {
-        Self {
-            instruments,
-            start: Some(instruments.enter(point.into())),
-            counts: Some(SpreadCounts { jobs, workers }),
-        }
-    }
-}
-
-impl<I: Instruments> Drop for SpanGuard<'_, I> {
-    fn drop(&mut self) {
-        let Some(start) = self.start.take() else {
-            return;
-        };
-        match self.counts {
-            Some(SpreadCounts { jobs, workers }) => {
-                self.instruments.leave(
-                    start,
-                    &[
-                        MeasurementCount {
-                            name: SchedulerCount::JobsIn.into(),
-                            value: CountAmount::from(u64::from(u32::from(jobs))),
-                        },
-                        MeasurementCount {
-                            name: SchedulerCount::WorkersOut.into(),
-                            value: CountAmount::from(u64::from(u32::from(workers))),
-                        },
-                    ],
-                );
-            }
-            None => self.instruments.leave(start, &[]),
-        }
-    }
-}
-
 /// Scheduler adapter executing every job inline on the calling thread in deterministic order.
 #[derive(Debug)]
-pub(crate) struct SchedulerSequentialAdapter<I> {
+pub(super) struct SchedulerSequentialAdapter<I> {
     /// Measuring kit injected at construction.
     instruments: I,
 }
 
 impl<I> SchedulerSequentialAdapter<I> {
     /// Builds a single-worker sequential scheduler with `instruments`.
-    #[must_use = "use the constructed sequential scheduler adapter as a SchedulerPort"]
-    pub(crate) const fn new(instruments: I) -> Self {
+    #[must_use = "use the constructed sequential scheduler adapter as a SchedulerOutboundPort"]
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> SchedulerPort for SchedulerSequentialAdapter<I> {
-    fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
-    where
-        J: Send,
-        T: Send,
-        F: Fn(JobNumber, J) -> T + Sync,
-    {
+/// Borrowed writer binding [`SchedulerSequentialAdapter`] to one numbered-job closure.
+pub(super) struct SequentialSpreadWriter<'a, I: Instruments, F> {
+    /// Owning sequential scheduler adapter.
+    adapter: &'a SchedulerSequentialAdapter<I>,
+    /// Job closure executed inline for each item.
+    work: F,
+    /// Active spread span token closed on drop.
+    seq_spread_start: Option<I::Start>,
+    /// Counts emitted when closing the spread span.
+    seq_spread_counts: Option<[MeasurementCount; 2]>,
+}
+
+impl<'a, I: Instruments, F> From<(&'a SchedulerSequentialAdapter<I>, F)>
+    for SequentialSpreadWriter<'a, I, F>
+{
+    fn from((adapter, work): (&'a SchedulerSequentialAdapter<I>, F)) -> Self {
+        Self {
+            adapter,
+            work,
+            seq_spread_start: None,
+            seq_spread_counts: None,
+        }
+    }
+}
+
+impl<I: Instruments, F> Drop for SequentialSpreadWriter<'_, I, F> {
+    fn drop(&mut self) {
+        if let (Some(start), Some(counts)) =
+            (self.seq_spread_start.take(), self.seq_spread_counts.take())
+        {
+            self.adapter.instruments.leave(start, &counts);
+        }
+    }
+}
+
+impl<I, J, T, F> SpreadRunServicePort<J, T> for SequentialSpreadWriter<'_, I, F>
+where
+    I: Instruments,
+    J: Send,
+    T: Send,
+    F: Fn(JobNumber, J) -> T + Sync,
+{
+    fn spread(mut self, jobs: Vec<J>) -> Result<Spread<T>, SchedulerError> {
         let job_count = JobCount::from(u32::try_from(jobs.len()).unwrap_or(u32::MAX));
-        let _guard = SpanGuard::enter_counted(
-            &self.instruments,
-            SchedulerPoint::Spread,
-            job_count,
-            WorkerCount::from(1_u32),
+        let counts = [
+            MeasurementCount {
+                name: SchedulerCount::JobsIn.into(),
+                value: CountAmount::from(u64::from(u32::from(job_count))),
+            },
+            MeasurementCount {
+                name: SchedulerCount::WorkersOut.into(),
+                value: CountAmount::from(1_u64),
+            },
+        ];
+        self.seq_spread_start = Some(
+            self.adapter
+                .instruments
+                .enter(SchedulerPoint::Spread.into()),
         );
+        self.seq_spread_counts = Some(counts);
         let mut values = Vec::with_capacity(jobs.len());
         for (index, job) in jobs.into_iter().enumerate() {
             let number = JobNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
-            let _job_guard = SpanGuard::enter(&self.instruments, SchedulerPoint::Job);
-            values.push(work(number, job));
+            let _job_guard = self.adapter.instruments.span(SchedulerPoint::Job.into());
+            values.push((self.work)(number, job));
         }
-        self.instruments
+        self.adapter
+            .instruments
             .outcome(SchedulerPoint::Spread.into(), SchedulerOutcome::Ran.into());
         Ok(Spread { values })
     }
+}
 
-    fn on_owner<T, F>(&self, work: F) -> Result<T, SchedulerError>
-    where
-        T: Send,
-        F: FnOnce() -> T + Send,
-    {
-        let _guard = SpanGuard::enter(&self.instruments, SchedulerPoint::OnOwner);
-        let value = work();
-        self.instruments
+/// Borrowed writer binding [`SchedulerSequentialAdapter`] to one owner-thread callback.
+pub(super) struct SequentialOwnerWriter<'a, I, F> {
+    /// Owning sequential scheduler adapter.
+    adapter: &'a SchedulerSequentialAdapter<I>,
+    /// Callback executed inline.
+    work: F,
+}
+
+impl<'a, I, F> From<(&'a SchedulerSequentialAdapter<I>, F)> for SequentialOwnerWriter<'a, I, F> {
+    fn from((adapter, work): (&'a SchedulerSequentialAdapter<I>, F)) -> Self {
+        Self { adapter, work }
+    }
+}
+
+impl<I, T, F> OwnerRunServicePort<T> for SequentialOwnerWriter<'_, I, F>
+where
+    I: Instruments,
+    T: Send,
+    F: FnOnce() -> T + Send,
+{
+    fn on_owner(self) -> Result<T, SchedulerError> {
+        let _guard = self
+            .adapter
+            .instruments
+            .span(SchedulerPoint::OnOwner.into());
+        let value = (self.work)();
+        self.adapter
+            .instruments
             .outcome(SchedulerPoint::OnOwner.into(), SchedulerOutcome::Ran.into());
         Ok(value)
     }
+}
 
-    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
-    where
-        T: Send,
-        F: Fn(JobNumber, JobCount) -> T + Sync,
-    {
+/// Borrowed writer binding [`SchedulerSequentialAdapter`] to one per-worker callback.
+pub(super) struct SequentialWorkersWriter<'a, I: Instruments, F> {
+    /// Owning sequential scheduler adapter.
+    adapter: &'a SchedulerSequentialAdapter<I>,
+    /// Worker callback invoked inline up to one slot.
+    work: F,
+    /// Active workers-spread span token closed on drop.
+    seq_workers_start: Option<I::Start>,
+    /// Counts emitted when closing the workers-spread span.
+    seq_workers_counts: Option<[MeasurementCount; 2]>,
+}
+
+impl<'a, I: Instruments, F> From<(&'a SchedulerSequentialAdapter<I>, F)>
+    for SequentialWorkersWriter<'a, I, F>
+{
+    fn from((adapter, work): (&'a SchedulerSequentialAdapter<I>, F)) -> Self {
+        Self {
+            adapter,
+            work,
+            seq_workers_start: None,
+            seq_workers_counts: None,
+        }
+    }
+}
+
+impl<I: Instruments, F> Drop for SequentialWorkersWriter<'_, I, F> {
+    fn drop(&mut self) {
+        if let (Some(start), Some(counts)) = (
+            self.seq_workers_start.take(),
+            self.seq_workers_counts.take(),
+        ) {
+            self.adapter.instruments.leave(start, &counts);
+        }
+    }
+}
+
+impl<I, T, F> WorkersRunServicePort<T> for SequentialWorkersWriter<'_, I, F>
+where
+    I: Instruments,
+    T: Send,
+    F: Fn(JobNumber, JobCount) -> T + Sync,
+{
+    fn spread_workers(mut self, limit: JobCount) -> Result<Spread<T>, SchedulerError> {
         let active = u32::from(limit).min(1_u32);
         let share = JobCount::from(active);
-        let slots = vec![share; usize::try_from(active).unwrap_or(0_usize)];
-        self.spread(slots, work)
+        let total = usize::try_from(active).unwrap_or(0_usize);
+        let counts = [
+            MeasurementCount {
+                name: SchedulerCount::JobsIn.into(),
+                value: CountAmount::from(u64::from(active)),
+            },
+            MeasurementCount {
+                name: SchedulerCount::WorkersOut.into(),
+                value: CountAmount::from(1_u64),
+            },
+        ];
+        self.seq_workers_start = Some(
+            self.adapter
+                .instruments
+                .enter(SchedulerPoint::Spread.into()),
+        );
+        self.seq_workers_counts = Some(counts);
+        let mut values = Vec::with_capacity(total);
+        for index in 0_usize..total {
+            let number = JobNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
+            let _job_guard = self.adapter.instruments.span(SchedulerPoint::Job.into());
+            values.push((self.work)(number, share));
+        }
+        self.adapter
+            .instruments
+            .outcome(SchedulerPoint::Spread.into(), SchedulerOutcome::Ran.into());
+        Ok(Spread { values })
+    }
+}
+
+impl<I: Instruments> SchedulerOutboundPort for SchedulerSequentialAdapter<I> {
+    type SpreadSession<'a, J, T, F>
+        = SequentialSpreadWriter<'a, I, F>
+    where
+        Self: 'a,
+        J: Send + 'a,
+        T: Send + 'a,
+        F: Fn(JobNumber, J) -> T + Sync + 'a;
+
+    type OwnerSession<'a, T, F>
+        = SequentialOwnerWriter<'a, I, F>
+    where
+        Self: 'a,
+        T: Send + 'a,
+        F: FnOnce() -> T + Send + 'a;
+
+    type WorkersSession<'a, T, F>
+        = SequentialWorkersWriter<'a, I, F>
+    where
+        Self: 'a,
+        T: Send + 'a,
+        F: Fn(JobNumber, JobCount) -> T + Sync + 'a;
+
+    fn slots(&self) -> JobCount {
+        JobCount::from(1_u32)
     }
 }

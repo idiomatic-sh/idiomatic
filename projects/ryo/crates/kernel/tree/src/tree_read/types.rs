@@ -1,26 +1,15 @@
 //! Data carried by the file tree and its readers.
 
+use super::schema::{DecodedTokens, DiagnosticCodeStorage, SegmentRange, TextRecord, Topology};
+use ryo_table::table::types::{ByteSpan, Count, NameText, Offset, Position};
+use std::slice::Iter;
+use std::sync::OnceLock;
 mod conversions;
 
-use super::schema::{DecodedTokens, DiagnosticCodeStorage, SegmentRange, TextRecord, Topology};
 /// Native representation of ordinals, including the full four-byte range.
 type ChildOrdinalStorage = u32;
 /// The grammar's packed field, kind, property and structural flag storage.
 type GrammarWord = u16;
-use ryo_table::{ByteSpan, NameText, Offset, Position};
-use std::sync::OnceLock;
-
-/// Reusable columns and lazily initialized probes for one parsed file.
-///
-/// ```compile_fail,E0603
-/// use ryo_tree::tree_read::schema::Topology;
-/// ```
-pub struct FileTree<I = instrumentation::Off> {
-    /// Reusable storage and derived indexes for one file.
-    pub(crate) columns: FileColumns,
-    /// The index service chosen when the worker is composed.
-    pub(crate) indexes: ryo_table::IndexBuilder<I>,
-}
 
 /// A self-parented attached root and its classified field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,12 +48,7 @@ pub struct KindSet(pub [MaskWord; 4]);
 
 /// Zero-based position of an element among its parent’s children.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ChildOrdinal(ChildOrdinalStorage);
-
-/// Wrap the stored zero-based position of an element among its parent’s children.
-pub(super) const fn wrap_child_ordinal(value: ChildOrdinalStorage) -> ChildOrdinal {
-    ChildOrdinal(value)
-}
+pub struct ChildOrdinal(pub ChildOrdinalStorage);
 
 /// Borrowed report created during parsing or validation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,12 +65,7 @@ pub struct Diagnostic<'a> {
 
 /// Stable diagnostic identifier supplied by a parser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DiagnosticCode(DiagnosticCodeStorage);
-
-/// Wrap the stored stable diagnostic identifier supplied by a parser.
-pub(super) const fn wrap_diagnostic_code(value: DiagnosticCodeStorage) -> DiagnosticCode {
-    DiagnosticCode(value)
-}
+pub struct DiagnosticCode(pub DiagnosticCodeStorage);
 
 /// Classification and impact of a parser report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,21 +184,11 @@ pub struct Extent(u32);
 
 /// Grammar code naming the field an element fills.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct FieldCode(GrammarWord);
-
-/// Wrap the stored grammar code naming the field an element fills.
-pub(super) const fn wrap_field_code(value: GrammarWord) -> FieldCode {
-    FieldCode(value)
-}
+pub struct FieldCode(pub GrammarWord);
 
 /// Packed structural flags for tree elements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Flags(GrammarWord);
-
-/// Wrap the stored packed structural flags for tree elements.
-pub(super) const fn wrap_flags(value: GrammarWord) -> Flags {
-    Flags(value)
-}
+pub struct Flags(pub(super) GrammarWord);
 
 /// Whether a node was inserted by the grammar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -232,12 +201,7 @@ pub enum Implied {
 
 /// Numeric grammar kind of a node or token.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct KindBits(GrammarWord);
-
-/// Wrap the stored numeric grammar kind of a node or token.
-pub(super) const fn wrap_kind_bits(value: GrammarWord) -> KindBits {
-    KindBits(value)
-}
+pub struct KindBits(pub GrammarWord);
 
 /// Variable-width bitmap of grammar kinds present in one tree.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -245,12 +209,7 @@ pub struct KindsPresent(pub(crate) Vec<MaskWord>);
 
 /// Parser vocabulary code for a scalar node property.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct PropertyId(GrammarWord);
-
-/// Wrap the stored parser vocabulary code for a scalar node property.
-pub(super) const fn wrap_property_id(value: GrammarWord) -> PropertyId {
-    PropertyId(value)
-}
+pub struct PropertyId(pub GrammarWord);
 
 /// Result of a grammar membership or set-intersection query.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -337,39 +296,102 @@ pub enum NodeColumn {
     Text,
 }
 
-/// Keep the frequently read kind, field and ordinal headers together ahead of lazy index storage.
+/// Passive columns of a file. The default value represents an empty file.
+/// Only the writer can populate the columns and establish their matching lengths.
+///
+/// ```compile_fail,E0616
+/// let mut file = ryo_tree::tree_read::types::FileColumns::default();
+/// file.kind.clear();
+/// ```
+///
+/// ```compile_fail,E0603
+/// use ryo_tree::tree_read::schema::Topology;
+/// ```
+///
+/// ```compile_fail,E0603
+/// use ryo_tree::tree_read::service::TreeReadService;
+/// ```
 #[repr(C)]
 #[derive(Default)]
-pub(crate) struct FileColumns {
+pub struct FileColumns {
     /// Grammar kind by element position.
-    pub kind: Vec<KindBits>,
+    pub(crate) kind: Vec<KindBits>,
     /// Grammar field by element.
-    pub field: Vec<FieldCode>,
+    pub(crate) field: Vec<FieldCode>,
     /// Child ordinal by element.
-    pub ordinal: Vec<ChildOrdinal>,
+    pub(crate) ordinal: Vec<ChildOrdinal>,
     /// Presence bitset for grammar kinds in the finished file.
-    pub present: KindsPresent,
+    pub(crate) present: KindsPresent,
     /// Explicit token spellings by element position.
-    pub decoded: DecodedTokens,
+    pub(crate) decoded: DecodedTokens,
     /// Values ordered by element and property number.
-    pub properties: Vec<TextRecord<PropertyKey>>,
+    pub(crate) properties: Vec<TextRecord<PropertyKey>>,
     /// Shared arena for token, property and diagnostic text.
-    pub texts: ParserText,
+    pub(crate) texts: ParserText,
     /// Parser reports in occurrence order.
-    pub diagnostics: Vec<TextRecord<ReportRecord>>,
+    pub(crate) diagnostics: Vec<TextRecord<ReportRecord>>,
+    /// Parser verdict for this file.
+    pub(crate) acceptance: SyntaxAcceptance,
+    /// Finished embedded segments, in insertion order.
+    pub(crate) segments: Vec<SegmentRange>,
+    /// Nonzero self-parented positions in source order.
+    pub(crate) roots: OnceLock<Vec<AttachedRoot>>,
+    /// Position-based storage underlying tree navigation.
+    pub(crate) topology: Topology,
+    /// Structural summaries by position for a structured walk.
+    pub(crate) sets: Vec<ElementSets>,
+    /// Kinds requested by the enclosing-ancestor reader.
+    pub(crate) enclosing_sets: Vec<KindSet>,
+}
+
+/// Borrowed grammar columns and file extents after publication.
+#[derive(Clone, Copy, Debug)]
+pub struct FileSummary<'a> {
+    /// Grammar codes in element order.
+    pub kinds: &'a [KindBits],
+    /// Number of syntax nodes.
+    pub nodes: Count,
+    /// Number of nodes and tokens, including embedded segments.
+    pub elements: Count,
+    /// First position beyond the file's own elements.
+    pub own_end: Position,
     /// Parser verdict for this file.
     pub acceptance: SyntaxAcceptance,
-    /// Finished embedded segments, in insertion order.
-    pub segments: Vec<SegmentRange>,
-    /// Nonzero self-parented positions in source order.
-    pub roots: OnceLock<Vec<AttachedRoot>>,
-    /// Position-based storage underlying tree navigation.
-    pub topology: Topology,
-    /// Structural summaries by position for a structured walk.
-    pub sets: Vec<ElementSets>,
-    /// Kinds requested by the enclosing-ancestor reader.
-    pub enclosing_sets: Vec<KindSet>,
+    /// Number of diagnostics in parser order.
+    pub errors: Count,
 }
+
+/// The structural values in one borrowed syntax row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Element<'a> {
+    /// Grammar code for this element.
+    pub kind: KindBits,
+    /// Parent position, or this element's own position at a root.
+    pub parent: Position,
+    /// Source bytes of this element.
+    pub span: ByteSpan,
+    /// Grammar field or the no-field sentinel.
+    pub field: FieldCode,
+    /// Written order within the parent.
+    pub ordinal: ChildOrdinal,
+    /// Exclusive end of the element's descendants.
+    pub subtree_end: Position,
+    /// Direct syntax children without embedded roots.
+    pub children: &'a [Position],
+}
+
+/// Borrowed parser diagnostic rows in insertion order.
+#[derive(Debug)]
+pub struct DiagnosticRows<'a> {
+    /// Remaining report records in this file.
+    pub(crate) records: Iter<'a, TextRecord<ReportRecord>>,
+    /// Text shared by the report records.
+    pub(crate) texts: NameText<'a>,
+}
+
+/// Boundaries of the embedded language segments in insertion order.
+#[derive(Debug)]
+pub struct EmbeddedSpans<'a>(pub(crate) Iter<'a, SegmentRange>);
 
 /// Identity of one scalar property written on a node.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -383,9 +405,38 @@ pub(crate) struct PropertyKey {
 type ParserText = String;
 
 /// Parser report with its message kept in the shared UTF-8 arena.
+#[derive(Debug)]
 pub(crate) struct ReportRecord {
     /// Source byte range covered by the report.
     pub span: ByteSpan,
     /// Parser-supplied phase, impact and code.
     pub metadata: DiagnosticMetadata,
+}
+
+/// Operations on the file tree with independently measured costs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FileTreePoint {
+    /// Cold construction of the root list.
+    AttachedRoots,
+    /// Supply one fresh file worker.
+    Empty,
+    /// Materialize a span boundary index on first use.
+    OffsetIndex,
+    /// Build the ordered kind posting lists.
+    Postings,
+    /// Publish the bit set of populated kinds.
+    Present,
+    /// Search a populated property table and borrow the associated text.
+    Property,
+}
+
+/// Indicates whether a writer still has a pass to finalize.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Completion {
+    /// Parser may still append elements.
+    Open,
+    /// A classifier owns the field vector until it is published or the writer resets.
+    Classifying,
+    /// Columns were finalized for public reads.
+    Finished,
 }

@@ -1,4 +1,5 @@
 //! Whether a syntax node introduces a lexical environment.
+use ryo_language::Position;
 
 /// Whether a node opens a lexical environment of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,7 +16,7 @@ pub(crate) enum Declaredness {
     /// A function declaration.
     Function,
     /// The body of a method, a getter or a setter, with its key when the key is a name and not computed.
-    Method(Option<ryo_language::Position>),
+    Method(Option<Position>),
     /// A function expression or an arrow written as a value.
     Expression,
 }

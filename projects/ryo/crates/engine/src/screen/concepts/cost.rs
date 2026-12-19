@@ -1,7 +1,8 @@
-//! Witness test pricing contract and default implementation.
+//! Witness test pricing contract and caller-selected pricing and compaction policies.
 
+pub mod factory;
 pub mod interface;
-pub mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;

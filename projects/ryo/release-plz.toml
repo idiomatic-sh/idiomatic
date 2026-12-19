@@ -20,6 +20,7 @@ git_tag_name = "idiomatic-sh-ryo-v{{ version }}"
 changelog_update = true
 changelog_path = "CHANGELOG.md"
 changelog_include = [
+  "idiomatic-sh-ryo-column-pool",
   "idiomatic-sh-ryo-css",
   "idiomatic-sh-ryo-engine",
   "idiomatic-sh-ryo-go",
@@ -44,6 +45,10 @@ changelog_include = [
   "idiomatic-sh-ryo-typescript",
   "idiomatic-sh-ryo-validate",
 ]
+
+[[package]]
+name = "idiomatic-sh-ryo-column-pool"
+version_group = "ryo"
 
 [[package]]
 name = "idiomatic-sh-ryo-css"

@@ -1,6 +1,6 @@
 // The rows `relations/static_call/input.ts` must give.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, StaticCallExpectedRow, expected_rows, file, name, node, span,
 };
 

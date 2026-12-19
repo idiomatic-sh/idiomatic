@@ -1,0 +1,43 @@
+description = "Assign external names to the relation and its columns."
+why = "The descriptor, column names and proof refer to one registered marker type."
+content = '''
+//! Rule-language spellings of this relation and its columns.
+{% if scaffold | default(false) %}
+use super::item::Declaration;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::cells::interface::RelationsItem;
+use crate::catalog::types::{NameRef, Relation};
+
+/// Identity paired with this spelling in the catalog.
+pub(crate) const ID: Relation = Declaration::ID;
+
+/// The relation name used in queries.
+pub(crate) const NAME: NameRef<'static> = NameRef::literal("{{ entry | kebab }}");
+
+/// The spelling of one typed column.
+pub(crate) const fn column_name(
+    column: <<Declaration as RelationDeclaration>::Item as RelationsItem>::Column,
+) -> NameRef<'static> {
+    compile_error!("TM: map every {{ entry }} column to its external name")
+}
+{% endif %}
+'''
+
+[params]
+entry = { type = "identifier", description = "The member directory." }
+
+[given]
+file = 'call/constants.rs'
+params.entry = 'call'
+
+[[scenarios]]
+id = "present"
+scenario = "The catalog member supplies this role."
+given.files.'call/constants.rs' = '''
+pub(crate) const NAME: &str = "call";
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "A required declaration role cannot disappear."
+then.findings = [{ rule = "#count", path = "." }]

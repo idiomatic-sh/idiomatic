@@ -1,273 +1,145 @@
 //! Rule-group loading service, `Programs` constructor, and read-only selectors.
-
 use super::constants::{
     ACCEPTED_NAME, LOAD_ASSEMBLE_POINT_NAME, LOAD_LOWER_POINT_NAME, LOAD_PARSE_POINT_NAME,
     LOAD_POINT_NAME, REFUSED_NAME, ROWS_IN_NAME, ROWS_OUT_NAME,
 };
-use super::interface::Load;
+use super::interface::LoadServicePort;
+use super::types::PlanLookup;
+use super::types::ProgramAbsentWordView;
+use super::types::ProgramAdmissionView;
+use super::types::ProgramBasesView;
+use super::types::ProgramCoverageView;
+use super::types::ProgramCutView;
+use super::types::ProgramEmitView;
+use super::types::ProgramHostedView;
+use super::types::ProgramParts;
+use super::types::ProgramPlanView;
+use super::types::ProgramSymbolsView;
 use super::types::{
-    Admission, AdmittedRecord, LoadEntry, LoadRequest, LoadedRules, PlanLocation, ProgramBase,
-    Programs, ProgramsCount, ProgramsOutcome, ProgramsPoint, ProgramsState, RefusedRule,
-    RuleCoverage, RuleRefusal, SharedPrograms,
+    AdmittedRecord, CompactCatalog, CompactPlannedRule, LoadRequest, LoadedRules, PlanLocation,
+    PoolStepIndex, Programs, ProgramsCount, ProgramsOutcome, ProgramsPoint, ProgramsState,
+    SharedPrograms,
 };
+use super::types::{PlannedEntry, RowCounts, WorkerPlan};
 use crate::bind::constants::{BIND_POINT_NAME, BIND_RULE_POINT_NAME};
-use crate::load::concepts::assembly::service::{
-    classify_load_candidates, resolve_candidate_slot, seed_dictionary,
-};
-use crate::load::concepts::assembly::types::{
-    AssembledEntry, AssembledLoad, ClassifiedCandidates, SharedPlanBuild, SliceRuleCoverage,
-};
-use crate::load::concepts::catalog_parse::service::{
-    merge_declared_shapes, observed_producers, partition_pack_rules, record_parsed_rules,
-};
-use crate::load::concepts::catalog_parse::types::{ParsedLoad, RuleOrderEntry};
+use crate::load::concepts::assembly::interface::AssemblyServicePort;
+use crate::load::concepts::catalog_parse::interface::CatalogParseServicePort;
+use crate::load::errors::RuleRefusal;
+use crate::load::types::PlanOrigin;
+use crate::load::types::RestoredPool;
 use instrumentation::{
-    CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName, count_literal,
-    outcome_literal, point_literal,
+    CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_operators::{HostedNumber, OperatorFault, Prepare, PreparedProgram, RuleOrdinal};
-use ryo_plan::{
-    BindingSlice, Lower, LowerRequest, PackPrograms, Plan, PlanEmit, PlanError, PlannedRule,
-    RuleCut, RuleEmit,
-};
-use ryo_relations::{HostedRelation, KindVocabularies, Terms};
-use ryo_ryoql::{Parse, ParsedModules, QueryModuleCatalog, UnreadFragment};
-use ryo_symbols::{FrozenDictionary, TextId};
-use ryo_table::Count;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_plan::expansion::types::RuleEmit;
+use ryo_plan::lower::types::BindingSlice;
+use ryo_plan::lower::types::Plan;
+use ryo_plan::lower::types::PlannedRule;
+use ryo_plan::lower::types::WorkerRule;
+use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-/// Collaborator environment injected into [`LoadService`].
-pub trait LoadEnv: Send + Sync {
-    /// RyoQL's parser: each catalog parsed once, each pack's rules parsed.
-    type Parse: Parse;
-    /// Plan's lowering, called once per load over every pack.
-    type Lower: Lower;
-    /// Operators' prepare, which prepares each rule's own plan once at load.
-    type Prepare: Prepare + Send + Sync;
-    /// The declared terms used to seed ordinary public words.
-    type Terms: Terms + Send + Sync;
-    /// The measuring adapter.
-    type Instruments: Instruments;
-}
-
-/// Concrete [`Load`] service holding its injected collaborators.
+/// Load compatible packs in a single parse and assembly session.
 #[derive(Debug)]
-pub struct LoadService<E: LoadEnv> {
-    /// Parser collaborator.
-    parse: E::Parse,
-    /// Lowering collaborator.
-    lower: E::Lower,
-    /// Preparation collaborator.
-    prepare: E::Prepare,
-    /// Declared terms collaborator.
-    terms: E::Terms,
-    /// Measuring adapter.
-    instruments: E::Instruments,
+pub(super) struct LoadService<P, A, I> {
+    /// Parses each distinct catalog once.
+    parse: P,
+    /// Admits rules into the shared program.
+    assembly: A,
+    /// Measures the complete load.
+    instruments: I,
 }
-
-impl<E: LoadEnv> LoadService<E> {
-    /// Receives the dependencies used to parse, lower, prepare, seed, and measure a load.
-    #[must_use = "Constructing LoadService has no effect unless Load::load is called."]
-    pub fn new(
-        parse: E::Parse,
-        lower: E::Lower,
-        prepare: E::Prepare,
-        terms: E::Terms,
-        instruments: E::Instruments,
-    ) -> Self {
+impl<P: CatalogParseServicePort, A: AssemblyServicePort, I: Instruments> LoadService<P, A, I> {
+    /// Bind the dependencies chosen at construction.
+    pub(super) fn new(parse: P, assembly: A, instruments: I) -> Self {
         Self {
             parse,
-            lower,
-            prepare,
-            terms,
+            assembly,
             instruments,
         }
     }
-
-    /// Parse each distinct catalog once and each non-blank rule once, grouping by compatible catalog.
-    fn parse_packs(&self, request: &LoadRequest<'_>) -> ParsedLoad {
-        let producers = observed_producers(request);
-        let mut order = Vec::new();
-        let mut pre_refused: HashMap<RuleOrdinal, RuleRefusal> = HashMap::new();
-        let mut catalog_cache: HashMap<&QueryModuleCatalog, Result<ParsedModules, UnreadFragment>> =
-            HashMap::new();
-        let mut catalog_positions: HashMap<&QueryModuleCatalog, Count> = HashMap::new();
-        let mut packs: Vec<PackPrograms> = Vec::new();
-        let mut parsed_count = 0_usize;
-
-        for pack in request.packs {
-            for rule in pack.rules {
-                order.push(RuleOrderEntry {
-                    ordinal: rule.ordinal,
-                    role: rule.role,
-                });
-            }
-            if pack.rules.is_empty() {
+}
+/// Reconstruct a temporary [`Plan`] containing only the rules referenced by `workers` so fallback
+/// `Lower::logical` calls run without keeping all rule steps expanded in memory.
+impl From<(&CompactCatalog, &[WorkerRule])> for WorkerPlan {
+    fn from((catalog, workers): (&CompactCatalog, &[WorkerRule])) -> Self {
+        let mut rules = Vec::with_capacity(workers.len());
+        let mut indices = HashMap::with_capacity(workers.len());
+        for worker in workers {
+            if indices.contains_key(&worker.rule) {
                 continue;
             }
-            let fragments = if let Some(cached) = catalog_cache.get(pack.modules) {
-                cached.clone()
-            } else {
-                let parsed = self.parse.modules(pack.modules);
-                let _prev = catalog_cache.insert(pack.modules, parsed.clone());
-                parsed
+            let Some(&plan_pos) = catalog.indices.get(&worker.rule) else {
+                continue;
             };
-            let parsed_modules = match fragments {
-                Ok(modules) => modules,
-                Err(unread) => {
-                    for rule in pack.rules {
-                        let _prev =
-                            pre_refused.insert(rule.ordinal, RuleRefusal::Module(unread.clone()));
-                    }
-                    continue;
-                }
+            let Some(compact_rule) = catalog.rules.get(usize::from(plan_pos)) else {
+                continue;
             };
-            let pack_index = if let Some(existing) = catalog_positions.get(pack.modules).copied() {
-                existing
-            } else {
-                let index = Count::from(packs.len());
-                packs.push(PackPrograms {
-                    rules: Vec::new(),
-                    fragments: parsed_modules,
-                });
-                let _prev = catalog_positions.insert(pack.modules, index);
-                index
-            };
-            if let Some(target) = packs.get_mut(usize::from(pack_index)) {
-                let to_parse =
-                    partition_pack_rules(pack.rules, &producers, target, &mut pre_refused);
-                if !to_parse.texts.is_empty() {
-                    let parsed_programs = self.parse.rules(&to_parse.texts);
-                    let added = record_parsed_rules(
-                        &to_parse.rules,
-                        parsed_programs,
-                        &producers,
-                        target,
-                        &mut pre_refused,
-                    );
-                    parsed_count += usize::from(added);
+            let mut steps = Vec::with_capacity(compact_rule.step_indices.len());
+            for &pool_idx in &compact_rule.step_indices {
+                if let Some(call) = catalog.step_pool.get(usize::from(pool_idx)) {
+                    steps.push(call.clone());
                 }
             }
+            let next_pos = Count::from(rules.len());
+            let _prev = indices.insert(compact_rule.rule, next_pos);
+            rules.push(PlannedRule {
+                rule: compact_rule.rule,
+                steps,
+                emit: compact_rule.emit.clone(),
+                cut: compact_rule.cut.clone(),
+                slice: compact_rule.slice.clone(),
+                scopes: compact_rule.scopes.clone(),
+            });
         }
-        packs.retain(|pack| !pack.rules.is_empty());
-        ParsedLoad {
-            packs,
-            pre_refused,
-            order,
-            parsed_count: Count::from(parsed_count),
-        }
-    }
-
-    /// Assemble the frozen dictionary, catalogs, shared prepared program, entries, and refusals
-    /// while recording per-rule `LoadAssemble` outcomes inline.
-    fn assemble_load(
-        &self,
-        plan: Plan,
-        parsed: &ParsedLoad,
-        hosted_declarations: &[HostedRelation],
-    ) -> AssembledLoad {
-        let mut seeded = seed_dictionary(self.terms.declared_terms());
-        let mut unplanned_by_rule: HashMap<RuleOrdinal, PlanError> = HashMap::new();
-        for unplanned in &plan.unplanned {
-            let _prev = unplanned_by_rule.insert(unplanned.rule, unplanned.reason.clone());
-        }
-
-        let ClassifiedCandidates { slots, workers } =
-            classify_load_candidates(&plan, parsed, &unplanned_by_rule);
-        let shared_build = if workers.is_empty() {
-            None
-        } else {
-            Some(self.lower.logical(&plan, &workers, |logical, nodes| {
-                let prepared = self.prepare.prepare(logical, &[], &mut seeded.dictionary);
-                SharedPlanBuild {
-                    prepared: prepared.map(Arc::new),
-                    nodes,
-                }
-            }))
-        };
-
-        let mut refused_by_dense: HashMap<RuleOrdinal, OperatorFault> = HashMap::new();
-        if let Some(build) = &shared_build
-            && let Ok(shared_plan) = &build.prepared
-        {
-            for fault in ryo_operators::prepare::service::refused(shared_plan) {
-                let _entry = refused_by_dense
-                    .entry(fault.rule)
-                    .or_insert_with(|| fault.fault.clone());
-            }
-        }
-
-        let mut entries = Vec::with_capacity(slots.len());
-        let mut refused = Vec::new();
-        for slot in slots {
-            let entry = resolve_candidate_slot(
-                &plan,
-                hosted_declarations,
-                shared_build.as_ref(),
-                &refused_by_dense,
-                slot,
-            );
-            let label = if entry.result.is_ok() {
-                ProgramsOutcome::Accepted.into()
-            } else {
-                ProgramsOutcome::Refused.into()
-            };
-            self.instruments
-                .outcome(ProgramsPoint::LoadAssemble.into(), label);
-
-            if let Err(refusal) = &entry.result {
-                refused.push(RefusedRule {
-                    rule: entry.rule,
-                    refusal: refusal.clone(),
-                });
-            }
-            entries.push(entry);
-        }
-
-        let frozen = ryo_symbols::intern::service::freeze(seeded.dictionary);
-        let catalogs = vec![plan];
-        AssembledLoad {
-            symbols: frozen,
-            absent: seeded.absent,
-            catalogs,
-            entries,
-            refused,
-        }
+        Self(Plan {
+            relations: catalog.relations.clone(),
+            rules,
+            unplanned: catalog.unplanned.clone(),
+            indices,
+        })
     }
 }
-
-/// Borrowed catalog plan and planned rule resolved for an original load ordinal.
-pub(crate) struct PlannedEntry<'a> {
-    /// Owning catalog plan.
-    pub plan: &'a Plan,
-    /// Planned rule inside `plan`.
-    pub rule: &'a PlannedRule,
+/// Use a non-addressable index if this target cannot hold the pool offset.
+impl From<PoolStepIndex> for usize {
+    fn from(index: PoolStepIndex) -> Self {
+        Self::try_from(index.0).unwrap_or(Self::MAX)
+    }
 }
-
-/// Build `rows_in` and `rows_out` measurement counts.
-fn row_counts(input: Count, output: Count) -> [MeasurementCount; 2] {
-    [
-        MeasurementCount {
-            name: ProgramsCount::RowsIn.into(),
-            value: CountAmount::from(u64::try_from(usize::from(input)).unwrap_or(u64::MAX)),
-        },
-        MeasurementCount {
-            name: ProgramsCount::RowsOut.into(),
-            value: CountAmount::from(u64::try_from(usize::from(output)).unwrap_or(u64::MAX)),
-        },
-    ]
+impl From<(Count, Count)> for RowCounts {
+    fn from((input, output): (Count, Count)) -> Self {
+        Self([
+            MeasurementCount {
+                name: ProgramsCount::RowsIn.into(),
+                value: CountAmount::from(u64::try_from(usize::from(input)).unwrap_or(u64::MAX)),
+            },
+            MeasurementCount {
+                name: ProgramsCount::RowsOut.into(),
+                value: CountAmount::from(u64::try_from(usize::from(output)).unwrap_or(u64::MAX)),
+            },
+        ])
+    }
 }
 
 impl From<ProgramsPoint> for PointName {
     fn from(point: ProgramsPoint) -> Self {
         match point {
-            ProgramsPoint::Load => const { point_literal(LOAD_POINT_NAME) },
-            ProgramsPoint::LoadParse => const { point_literal(LOAD_PARSE_POINT_NAME) },
-            ProgramsPoint::LoadLower => const { point_literal(LOAD_LOWER_POINT_NAME) },
-            ProgramsPoint::LoadAssemble => const { point_literal(LOAD_ASSEMBLE_POINT_NAME) },
-            ProgramsPoint::Bind => const { point_literal(BIND_POINT_NAME) },
-            ProgramsPoint::BindRule => const { point_literal(BIND_RULE_POINT_NAME) },
+            ProgramsPoint::Load => const { instrumentation::point_literal(LOAD_POINT_NAME) },
+            ProgramsPoint::LoadParse => {
+                const { instrumentation::point_literal(LOAD_PARSE_POINT_NAME) }
+            }
+            ProgramsPoint::LoadLower => {
+                const { instrumentation::point_literal(LOAD_LOWER_POINT_NAME) }
+            }
+            ProgramsPoint::LoadAssemble => {
+                const { instrumentation::point_literal(LOAD_ASSEMBLE_POINT_NAME) }
+            }
+            ProgramsPoint::Bind => const { instrumentation::point_literal(BIND_POINT_NAME) },
+            ProgramsPoint::BindRule => {
+                const { instrumentation::point_literal(BIND_RULE_POINT_NAME) }
+            }
         }
     }
 }
@@ -275,8 +147,8 @@ impl From<ProgramsPoint> for PointName {
 impl From<ProgramsCount> for CountName {
     fn from(count: ProgramsCount) -> Self {
         match count {
-            ProgramsCount::RowsIn => const { count_literal(ROWS_IN_NAME) },
-            ProgramsCount::RowsOut => const { count_literal(ROWS_OUT_NAME) },
+            ProgramsCount::RowsIn => const { instrumentation::count_literal(ROWS_IN_NAME) },
+            ProgramsCount::RowsOut => const { instrumentation::count_literal(ROWS_OUT_NAME) },
         }
     }
 }
@@ -284,371 +156,268 @@ impl From<ProgramsCount> for CountName {
 impl From<ProgramsOutcome> for OutcomeName {
     fn from(outcome: ProgramsOutcome) -> Self {
         match outcome {
-            ProgramsOutcome::Accepted => const { outcome_literal(ACCEPTED_NAME) },
-            ProgramsOutcome::Refused => const { outcome_literal(REFUSED_NAME) },
+            ProgramsOutcome::Accepted => const { instrumentation::outcome_literal(ACCEPTED_NAME) },
+            ProgramsOutcome::Refused => const { instrumentation::outcome_literal(REFUSED_NAME) },
         }
     }
 }
 
-impl<E: LoadEnv> Load for LoadService<E> {
+impl<P: CatalogParseServicePort, A: AssemblyServicePort, I: Instruments> LoadServicePort
+    for LoadService<P, A, I>
+{
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
         let load_start = self.instruments.enter(ProgramsPoint::Load.into());
         let total_rules: usize = request.packs.iter().map(|pack| pack.rules.len()).sum();
 
-        let parse_start = self.instruments.enter(ProgramsPoint::LoadParse.into());
-        let parsed = self.parse_packs(&request);
-        self.instruments.leave(
-            parse_start,
-            &row_counts(Count::from(total_rules), parsed.parsed_count),
-        );
-
-        let declared = merge_declared_shapes(request.languages);
-        let kinds = KindVocabularies(
-            request
-                .languages
-                .iter()
-                .map(|language| language.vocabulary.clone())
-                .collect(),
-        );
-
-        let lower_start = self.instruments.enter(ProgramsPoint::LoadLower.into());
-        let pack_count = Count::from(parsed.packs.len());
-        let plan = if parsed.packs.is_empty() {
-            Plan {
-                relations: Vec::new(),
-                rules: Vec::new(),
-                unplanned: Vec::new(),
-                indices: HashMap::new(),
-            }
-        } else {
-            self.lower.lower(LowerRequest {
-                packs: &parsed.packs,
-                hosted: request.hosted,
-                declared: &declared,
-                kinds: &kinds,
-            })
-        };
-        let planned_count = Count::from(plan.rules.len());
-        self.instruments
-            .leave(lower_start, &row_counts(pack_count, planned_count));
-
-        let assemble_start = self.instruments.enter(ProgramsPoint::LoadAssemble.into());
-        let assembled = self.assemble_load(plan, &parsed, request.hosted);
-        let built = build_programs(
-            assembled.symbols,
-            assembled.absent,
-            assembled.catalogs,
-            assembled.entries,
-        );
-        let accepted_count = Count::from(built.as_ref().admitted.len());
-        let loaded = LoadedRules {
-            programs: built,
-            refused: assembled.refused,
-        };
-        self.instruments
-            .leave(assemble_start, &row_counts(planned_count, accepted_count));
-
+        let parsed = self.parse.parse_packs(&request);
+        let loaded = self.assembly.build(&request, parsed);
+        let accepted_count = Count::from(loaded.programs.0.0.admitted.len());
         self.instruments.leave(
             load_start,
-            &row_counts(Count::from(total_rules), accepted_count),
+            &RowCounts::from((Count::from(total_rules), accepted_count)).0,
         );
         loaded
     }
 }
 
-/// Construct [`Programs`] from shared-plan assembly entries produced by [`LoadService::load`].
-fn build_programs(
-    symbols: FrozenDictionary,
-    absent: TextId,
-    catalogs: Vec<Plan>,
-    rules: Vec<AssembledEntry>,
-) -> Programs {
-    let mut refusals = BTreeMap::new();
-    let mut admitted_index = BTreeMap::new();
-    let mut admitted = Vec::new();
-    let mut emit_index = BTreeMap::new();
-    let mut emits = Vec::new();
-    let mut ordinary_coverage = BTreeMap::new();
-    let mut slice_coverage = BTreeMap::new();
-    let mut coverages = Vec::new();
-    let mut plan_index = BTreeMap::new();
+impl From<ProgramParts> for Programs {
+    fn from(
+        ProgramParts {
+            symbols,
+            absent,
+            catalogs,
+            rules,
+        }: ProgramParts,
+    ) -> Self {
+        let catalogs: Vec<CompactCatalog> =
+            catalogs.into_iter().map(CompactCatalog::from).collect();
+        let mut refusals = BTreeMap::new();
+        let mut admitted_index = BTreeMap::new();
+        let mut admitted = Vec::new();
+        let mut emit_index = BTreeMap::new();
+        let mut emits = Vec::new();
+        let mut ordinary_coverage = BTreeMap::new();
+        let mut slice_coverage = BTreeMap::new();
+        let mut coverages = Vec::new();
+        let mut plan_index = BTreeMap::new();
 
-    for (catalog_pos, catalog) in catalogs.iter().enumerate() {
-        for (rule_pos, planned) in catalog.rules.iter().enumerate() {
-            let _prev = plan_index.insert(
-                planned.rule,
-                PlanLocation {
-                    catalog: Count::from(catalog_pos),
-                    planned: Count::from(rule_pos),
-                },
-            );
-            if let RuleEmit::Written(emit_info) = &planned.emit {
-                let pos = Count::from(emits.len());
-                emits.push(emit_info.clone());
-                let _prev_emit = emit_index.insert(planned.rule, pos);
-            }
-        }
-    }
-
-    for entry in rules {
-        match entry.result {
-            Ok(mut admitted_entry) => {
-                for SliceRuleCoverage {
-                    slice,
-                    coverage: rule_coverage,
-                } in admitted_entry.coverage.drain(..)
-                {
-                    let cov_pos = Count::from(coverages.len());
-                    coverages.push(rule_coverage);
-                    match slice {
-                        BindingSlice::Ordinary => {
-                            let _prev = ordinary_coverage.insert(entry.rule, cov_pos);
-                        }
-                        BindingSlice::FileSlice => {
-                            let _prev = slice_coverage.insert(entry.rule, cov_pos);
-                        }
-                    }
-                }
-                if let Some(&pos) = emit_index.get(&entry.rule)
-                    && let Some(slot) = emits.get_mut(usize::from(pos))
-                {
-                    *slot = admitted_entry.emit;
-                } else {
+        for (catalog_pos, catalog) in catalogs.iter().enumerate() {
+            for (rule_pos, planned) in catalog.rules.iter().enumerate() {
+                let _prev = plan_index.insert(
+                    planned.rule,
+                    PlanLocation {
+                        catalog: Count::from(catalog_pos),
+                        planned: Count::from(rule_pos),
+                    },
+                );
+                if let RuleEmit::Written(emit_info) = &planned.emit {
                     let pos = Count::from(emits.len());
-                    emits.push(admitted_entry.emit);
-                    let _prev_emit = emit_index.insert(entry.rule, pos);
+                    emits.push(emit_info.clone());
+                    let _prev_emit = emit_index.insert(planned.rule, pos);
                 }
-                let pos = Count::from(admitted.len());
-                admitted.push(admitted_entry.record);
-                let _prev = admitted_index.insert(entry.rule, pos);
-            }
-            Err(refusal) => {
-                let _prev = refusals.insert(entry.rule, refusal);
             }
         }
-    }
 
-    Programs::from(SharedPrograms(Arc::new(ProgramsState {
-        symbols,
-        absent,
-        catalogs,
-        refusals,
-        admitted_index,
-        admitted,
-        emit_index,
-        emits,
-        ordinary_coverage,
-        slice_coverage,
-        coverages,
-        plan_index,
-    })))
-}
-
-/// Owns the seed, its reserved absent word, lowered catalogs, and ordered rule outcomes.
-#[must_use = "Keep the constructed Programs value to read prepared rules and pass it to Bind::bind."]
-pub fn programs(
-    symbols: FrozenDictionary,
-    absent: TextId,
-    catalogs: Vec<Plan>,
-    rules: Vec<LoadEntry>,
-) -> Programs {
-    let mut refusals = BTreeMap::new();
-    let mut admitted_index = BTreeMap::new();
-    let mut admitted = Vec::new();
-    let mut emit_index = BTreeMap::new();
-    let mut emits = Vec::new();
-    let mut ordinary_coverage = BTreeMap::new();
-    let mut slice_coverage = BTreeMap::new();
-    let mut coverages = Vec::new();
-    let mut plan_index = BTreeMap::new();
-
-    for (catalog_pos, catalog) in catalogs.iter().enumerate() {
-        for (rule_pos, planned) in catalog.rules.iter().enumerate() {
-            let _prev = plan_index.insert(
-                planned.rule,
-                PlanLocation {
-                    catalog: Count::from(catalog_pos),
-                    planned: Count::from(rule_pos),
-                },
-            );
-            if let RuleEmit::Written(emit_info) = &planned.emit {
-                let pos = Count::from(emits.len());
-                emits.push(emit_info.clone());
-                let _prev_emit = emit_index.insert(planned.rule, pos);
-            }
-        }
-    }
-
-    for entry in rules {
-        match entry.result {
-            Ok(mut admitted_rule) => {
-                for (slice, rule_coverage) in admitted_rule.coverage.drain(..) {
-                    let cov_pos = Count::from(coverages.len());
-                    coverages.push(rule_coverage);
-                    match slice {
-                        BindingSlice::Ordinary => {
-                            let _prev = ordinary_coverage.insert(entry.rule, cov_pos);
-                        }
-                        BindingSlice::FileSlice => {
-                            let _prev = slice_coverage.insert(entry.rule, cov_pos);
+        for entry in rules {
+            match entry.result {
+                Ok(mut admitted_rule) => {
+                    for (slice, rule_coverage) in admitted_rule.coverage.drain(..) {
+                        let cov_pos = Count::from(coverages.len());
+                        coverages.push(rule_coverage);
+                        match slice {
+                            BindingSlice::Ordinary => {
+                                let _prev = ordinary_coverage.insert(entry.rule, cov_pos);
+                            }
+                            BindingSlice::FileSlice => {
+                                let _prev = slice_coverage.insert(entry.rule, cov_pos);
+                            }
                         }
                     }
+                    let pos = Count::from(admitted.len());
+                    admitted.push(AdmittedRecord {
+                        origin: PlanOrigin::Individual,
+                        plan: Arc::new(admitted_rule.plan),
+                        bases: admitted_rule.bases,
+                        hosted: admitted_rule.hosted,
+                        admission: admitted_rule.admission,
+                        cut: None,
+                    });
+                    let _prev = admitted_index.insert(entry.rule, pos);
                 }
-                let pos = Count::from(admitted.len());
-                admitted.push(AdmittedRecord {
-                    plan: Arc::new(admitted_rule.plan),
-                    bases: admitted_rule.bases,
-                    hosted: admitted_rule.hosted,
-                    admission: admitted_rule.admission,
-                    cut: None,
-                });
-                let _prev = admitted_index.insert(entry.rule, pos);
-            }
-            Err(refusal) => {
-                let _prev = refusals.insert(entry.rule, refusal);
+                Err(refusal) => {
+                    let _prev = refusals.insert(entry.rule, refusal);
+                }
             }
         }
+
+        Programs(SharedPrograms(Arc::new(ProgramsState {
+            symbols,
+            absent,
+            catalogs,
+            refusals,
+            admitted_index,
+            admitted,
+            emit_index,
+            emits,
+            ordinary_coverage,
+            slice_coverage,
+            coverages,
+            plan_index,
+            restored_pool: RestoredPool::default(),
+            shared_build: None,
+        })))
     }
-
-    Programs::from(SharedPrograms(Arc::new(ProgramsState {
-        symbols,
-        absent,
-        catalogs,
-        refusals,
-        admitted_index,
-        admitted,
-        emit_index,
-        emits,
-        ordinary_coverage,
-        slice_coverage,
-        coverages,
-        plan_index,
-    })))
 }
 
-/// Borrow the planned rule and its owning catalog plan for an original load ordinal.
-pub(crate) fn planned_rule(programs: &Programs, rule: RuleOrdinal) -> Option<PlannedEntry<'_>> {
-    let state = programs.as_ref();
-    let location = state.plan_index.get(&rule)?;
-    let catalog = state.catalogs.get(usize::from(location.catalog))?;
-    let planned = catalog.rules.get(usize::from(location.planned))?;
-    Some(PlannedEntry {
-        plan: catalog,
-        rule: planned,
-    })
+/// Use the retained refusal whenever the caller asks about a failed rule.
+fn missing_record(programs: &Programs, rule: RuleOrdinal) -> &RuleRefusal {
+    programs
+        .0
+        .0
+        .refusals
+        .get(&rule)
+        .unwrap_or(&RuleRefusal::MissingRecord)
 }
 
-/// Borrow any load-time refusal recorded for an original load ordinal.
-pub(crate) fn load_refusal(programs: &Programs, rule: RuleOrdinal) -> Option<&RuleRefusal> {
-    programs.as_ref().refusals.get(&rule)
+/// Borrow an admitted rule, retaining the reason a request was refused.
+fn admitted_rule(programs: &Programs, rule: RuleOrdinal) -> Result<&AdmittedRecord, &RuleRefusal> {
+    let state = programs.0.0.as_ref();
+    state
+        .admitted_index
+        .get(&rule)
+        .and_then(|position| state.admitted.get(usize::from(*position)))
+        .ok_or_else(|| missing_record(programs, rule))
 }
 
-/// Borrow the admitted rule data for an admitted ordinal.
-///
-/// # Panics
-///
-/// Panics if `rule` was not admitted in `programs`.
-fn admitted_rule(programs: &Programs, rule: RuleOrdinal) -> &AdmittedRecord {
-    let state = programs.as_ref();
-    let position = std::ops::Index::index(&state.admitted_index, &rule);
-    std::ops::Index::index(&state.admitted, usize::from(*position))
-}
-
-/// Lends the frozen load dictionary that workers seed from.
-#[must_use = "Seed worker dictionaries or resolve interned words from this FrozenDictionary."]
-pub fn symbols(programs: &Programs) -> &FrozenDictionary {
-    &programs.as_ref().symbols
-}
-
-/// Returns the reserved absent word preserved in every worker seed.
-#[must_use = "Use the absent TextId as the reserved NULL sentinel during evaluation."]
-pub fn absent_word(programs: &Programs) -> TextId {
-    programs.as_ref().absent
-}
-
-/// Lends the rule's own prepared graph prepared against the load dictionary.
-///
-/// # Panics
-///
-/// Panics if `rule` was not admitted in `programs`.
-#[must_use = "Borrow the PreparedProgram to evaluate or inspect this rule's own plan."]
-pub fn plan(programs: &Programs, rule: RuleOrdinal) -> &PreparedProgram {
-    &admitted_rule(programs, rule).plan
-}
-
-/// Lends the rule's lowered base occurrences for closed execution to select relations and seed inputs.
-///
-/// # Panics
-///
-/// Panics if `rule` was not admitted in `programs`.
-#[must_use = "Inspect the returned ProgramBase slice to seed closed-phase base nodes."]
-pub fn bases(programs: &Programs, rule: RuleOrdinal) -> &[ProgramBase] {
-    &admitted_rule(programs, rule).bases
-}
-
-/// Lends the rule's referenced host declaration indices.
-///
-/// # Panics
-///
-/// Panics if `rule` was not admitted in `programs`.
-#[must_use = "Inspect the referenced HostedNumber slice to attach caller tables."]
-pub fn hosted(programs: &Programs, rule: RuleOrdinal) -> &[HostedNumber] {
-    &admitted_rule(programs, rule).hosted
-}
-
-/// Lends the rule's load-time admission flags.
-///
-/// # Panics
-///
-/// Panics if `rule` was not admitted in `programs`.
-#[must_use = "Use the returned Admission flags to select the execution path."]
-pub fn admission(programs: &Programs, rule: RuleOrdinal) -> &Admission {
-    &admitted_rule(programs, rule).admission
-}
-
-/// Lends the rule's coverage for the selected binding slice.
-///
-/// # Panics
-///
-/// Panics if `rule` has no coverage recorded for `slice`.
-#[must_use = "Inspect the RuleCoverage to evaluate reachability and negative dependencies."]
-pub fn coverage(programs: &Programs, rule: RuleOrdinal, slice: BindingSlice) -> &RuleCoverage {
-    let state = programs.as_ref();
-    let table = match slice {
-        BindingSlice::Ordinary => &state.ordinary_coverage,
-        BindingSlice::FileSlice => &state.slice_coverage,
-    };
-    let position = std::ops::Index::index(table, &rule);
-    std::ops::Index::index(&state.coverages, usize::from(*position))
-}
-
-/// Lends the rule's emit descriptor from its lowered plan.
-///
-/// # Panics
-///
-/// Panics if `rule` has no written emit descriptor in `programs`.
-#[must_use = "Inspect the PlanEmit descriptor to map findings."]
-pub fn emit(programs: &Programs, rule: RuleOrdinal) -> &PlanEmit {
-    let state = programs.as_ref();
-    let position = std::ops::Index::index(&state.emit_index, &rule);
-    std::ops::Index::index(&state.emits, usize::from(*position))
-}
-
-/// Lends the rule's original lowered cut.
-///
-/// # Panics
-///
-/// Panics if `rule` is not present in `programs`.
-#[must_use = "Inspect the RuleCut to partition file and closed work."]
-pub fn cut(programs: &Programs, rule: RuleOrdinal) -> &RuleCut {
-    let state = programs.as_ref();
-    if let Some(&position) = state.admitted_index.get(&rule)
-        && let Some(remapped) = &std::ops::Index::index(&state.admitted, usize::from(position)).cut
-    {
-        return remapped;
+impl From<Plan> for CompactCatalog {
+    /// Deduplicate all per-rule `OperatorCall` vectors in `plan` into a shared pool, freeing duplicate
+    /// call storage while keeping lossless on-demand reconstruction for fallback `Bind::bind` calls.
+    fn from(plan: Plan) -> Self {
+        let mut step_pool: Vec<OperatorCall> = Vec::new();
+        let mut pool_index: HashMap<OperatorCall, PoolStepIndex> = HashMap::new();
+        let mut compact_rules = Vec::with_capacity(plan.rules.len());
+        for planned in plan.rules {
+            // Preserve first-seen order while reusing the rule's owned call storage.
+            let mut unique = planned.steps;
+            let mut indices = Vec::with_capacity(unique.len());
+            unique.retain(|call| {
+                if let Some(&existing) = pool_index.get(call) {
+                    indices.push(existing);
+                    return false;
+                }
+                let next = PoolStepIndex(u32::try_from(pool_index.len()).unwrap_or(u32::MAX));
+                let _prev = pool_index.insert(call.clone(), next);
+                indices.push(next);
+                true
+            });
+            if step_pool.is_empty() {
+                step_pool = unique;
+            } else {
+                step_pool.append(&mut unique);
+            }
+            compact_rules.push(CompactPlannedRule {
+                rule: planned.rule,
+                step_indices: indices.into_boxed_slice(),
+                emit: planned.emit,
+                cut: planned.cut,
+                slice: planned.slice,
+                scopes: planned.scopes,
+            });
+        }
+        step_pool.shrink_to_fit();
+        Self {
+            relations: plan.relations,
+            step_pool,
+            rules: compact_rules,
+            unplanned: plan.unplanned,
+            indices: plan.indices,
+        }
     }
-    let location = std::ops::Index::index(&state.plan_index, &rule);
-    let catalog = std::ops::Index::index(&state.catalogs, usize::from(location.catalog));
-    let planned = std::ops::Index::index(&catalog.rules, usize::from(location.planned));
-    &planned.cut
+}
+
+impl<'a> From<&'a Programs> for ProgramSymbolsView<'a> {
+    fn from(programs: &'a Programs) -> Self {
+        Self(&programs.0.0.symbols)
+    }
+}
+impl<'a> From<&'a Programs> for ProgramAbsentWordView {
+    fn from(programs: &'a Programs) -> Self {
+        Self(programs.0.0.absent)
+    }
+}
+impl<'a> From<(&'a Programs, RuleOrdinal)> for ProgramPlanView<'a> {
+    fn from((programs, rule): (&'a Programs, RuleOrdinal)) -> Self {
+        Self(admitted_rule(programs, rule).map(|record| record.plan.as_ref()))
+    }
+}
+impl<'a> From<(&'a Programs, RuleOrdinal)> for ProgramBasesView<'a> {
+    fn from((programs, rule): (&'a Programs, RuleOrdinal)) -> Self {
+        Self(admitted_rule(programs, rule).map(|record| record.bases.as_ref()))
+    }
+}
+impl<'a> From<(&'a Programs, RuleOrdinal)> for ProgramHostedView<'a> {
+    fn from((programs, rule): (&'a Programs, RuleOrdinal)) -> Self {
+        Self(admitted_rule(programs, rule).map(|record| record.hosted.as_ref()))
+    }
+}
+impl<'a> From<(&'a Programs, RuleOrdinal)> for ProgramAdmissionView<'a> {
+    fn from((programs, rule): (&'a Programs, RuleOrdinal)) -> Self {
+        Self(admitted_rule(programs, rule).map(|record| &record.admission))
+    }
+}
+impl<'a> From<(&'a Programs, RuleOrdinal, BindingSlice)> for ProgramCoverageView<'a> {
+    fn from((programs, rule, slice): (&'a Programs, RuleOrdinal, BindingSlice)) -> Self {
+        let state = programs.0.0.as_ref();
+        let table = match slice {
+            BindingSlice::Ordinary => &state.ordinary_coverage,
+            BindingSlice::FileSlice => &state.slice_coverage,
+        };
+        Self(
+            table
+                .get(&rule)
+                .and_then(|position| state.coverages.get(usize::from(*position)))
+                .ok_or_else(|| missing_record(programs, rule)),
+        )
+    }
+}
+impl<'a> From<(&'a Programs, RuleOrdinal)> for ProgramEmitView<'a> {
+    fn from((programs, rule): (&'a Programs, RuleOrdinal)) -> Self {
+        let state = programs.0.0.as_ref();
+        Self(
+            state
+                .emit_index
+                .get(&rule)
+                .and_then(|position| state.emits.get(usize::from(*position)))
+                .ok_or_else(|| missing_record(programs, rule)),
+        )
+    }
+}
+impl<'a> From<(&'a Programs, RuleOrdinal)> for ProgramCutView<'a> {
+    fn from((programs, rule): (&'a Programs, RuleOrdinal)) -> Self {
+        if let Ok(record) = admitted_rule(programs, rule)
+            && let Some(cut) = &record.cut
+        {
+            return Self(Ok(cut));
+        }
+        Self(
+            PlanLookup::from((programs, rule))
+                .0
+                .map(|entry| &entry.rule.cut)
+                .ok_or_else(|| missing_record(programs, rule)),
+        )
+    }
+}
+
+impl<'a> From<(&'a Programs, RuleOrdinal)> for PlanLookup<'a> {
+    fn from((programs, rule): (&'a Programs, RuleOrdinal)) -> Self {
+        let state = programs.0.0.as_ref();
+        Self(state.plan_index.get(&rule).and_then(|location| {
+            let plan = state.catalogs.get(usize::from(location.catalog))?;
+            let planned = plan.rules.get(usize::from(location.planned))?;
+            Some(PlannedEntry {
+                plan,
+                rule: planned,
+            })
+        }))
+    }
 }

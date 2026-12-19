@@ -1,13 +1,18 @@
 //! The `prose` service's cases: classifying inline Markdown kinds.
-
-use super::super::interface::InlineProse as _;
-use super::super::types::Inline;
-use super::InlineProseService;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::interface::InlineProseServicePort;
+use super::types::{Inline, Wording};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::{MarkdownSyntax, RowText};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
+use ryo_language::FileId;
+use ryo_language::Position;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
 
 /// Syntax kind to classify.
 type Input = Kind;
@@ -52,10 +57,68 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Classifies one Markdown syntax kind.
 fn subject(kind: Input) -> Value {
-    InlineProseService.inline_of(kind)
+    super::factory::new(
+        QuietKit,
+        crate::fixtures::contracts::build_view(
+            QuietKit,
+            ryo_provider_fixtures::dictionaries(QuietKit),
+        ),
+    )
+    .inline_of(kind)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |kind| Ok(subject(kind)));
+    assert_eq!(
+        crate::domain::relations::collections::relations::fixtures::contract::measured::<
+            ryo_language::Prose,
+        >(
+            concat!(
+                env!("CARGO_CRATE_NAME"),
+                "::domain::inline_prose::service::InlineProseService.visit_runs"
+            ),
+            12,
+            "prose/input.md",
+            include_bytes!("../../../tests/fixtures/relations/prose/input.md")
+        ),
+        11
+    );
+    check(&super::factory::new(
+        QuietKit,
+        crate::fixtures::contracts::build_view(
+            QuietKit,
+            ryo_provider_fixtures::dictionaries(QuietKit),
+        ),
+    ));
+    cases::run(CASES, Word::Succeeds, |kind| Ok(subject(kind)));
+}
+
+/// The title retains inline code while its prose run masks the same bytes.
+fn check(service: &impl InlineProseServicePort<QuietKit>) {
+    let source = b"# Hello `world`\n";
+    let (tree, decodings) = crate::fixtures::contracts::parse(QuietKit, source);
+    let syntax = MarkdownSyntax {
+        table: tree.as_ref(),
+        text: ByteSlice::from(source.as_slice()),
+        file: FileId::from(0_u32),
+        path: SourcePath::from("a.md"),
+        decodings: &decodings,
+    };
+    let at = Position::from(2_u32);
+    assert_eq!(
+        service.inline_of(Kind::Node(Node::InlineCode)),
+        Inline::Mask
+    );
+    assert_eq!(service.has_words(&syntax, at), Wording::Words);
+    let mut out = RowText::default();
+    let masked = RowText("Hello".to_owned());
+    let title = RowText("Hello world".to_owned());
+    assert_ne!(out, masked);
+    service.run_text(&syntax, at, &mut out);
+    assert_eq!(out, masked);
+    assert_ne!(out, title);
+    service.section_text(&syntax, at, &mut out);
+    assert_eq!(out, title);
+    let expected = [at];
+    assert_eq!(service.visit_runs(syntax).collect::<Vec<_>>(), expected);
 }

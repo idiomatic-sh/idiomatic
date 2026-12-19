@@ -1,0 +1,79 @@
+description = "Expose the provider factory and keep implementation modules private."
+why = "Consumers link and register through the factory. The provider owns its use cases, outbound ports and domain."
+content = '''
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+
+pub mod factory;
+pub(crate) mod inbound;
+pub(crate) mod outbound;
+
+mod domain;
+mod types;
+
+#[cfg(test)]
+mod lib_test;
+
+#[cfg(test)]
+pub(crate) mod cases;
+
+#[cfg(test)]
+pub(crate) mod fixtures;
+'''
+
+[given]
+file = 'src/lib.rs'
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The factory is public and the test support stays behind cfg(test).'
+given.files.'src/lib.rs' = '''
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+
+pub mod factory;
+pub(crate) mod inbound;
+pub(crate) mod outbound;
+
+mod domain;
+mod types;
+
+#[cfg(test)]
+mod lib_test;
+
+#[cfg(test)]
+pub(crate) mod cases;
+
+#[cfg(test)]
+pub(crate) mod fixtures;
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A provider can also publish settings.'
+given.files.'src/lib.rs' = '''
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+
+pub mod factory;
+pub(crate) mod inbound;
+pub(crate) mod outbound;
+
+mod domain;
+mod types;
+
+#[cfg(test)]
+mod lib_test;
+
+#[cfg(test)]
+pub(crate) mod cases;
+
+#[cfg(test)]
+pub(crate) mod fixtures;
+
+pub mod settings;
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-lib#count', path = '.' },
+]

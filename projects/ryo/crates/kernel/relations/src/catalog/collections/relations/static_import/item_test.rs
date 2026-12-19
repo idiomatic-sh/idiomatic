@@ -1,10 +1,10 @@
 //! The `static_import` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{StaticImport, StaticImportRow};
-use crate::Symbol;
-use crate::{FileId, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::StaticImportRow;
+use crate::cells::types::{FileId, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 fn row() -> StaticImportRow {
     StaticImportRow {
@@ -30,6 +30,6 @@ fn a_row_is_6_numbers_in_column_order() {
         CellWord::from(13_u64),
         CellWord::from(73_014_444_053_u64),
     ];
-    let actual = StaticImport::words(row());
+    let actual = crate::cells::service_test::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

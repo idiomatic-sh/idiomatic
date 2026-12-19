@@ -1,0 +1,155 @@
+description = "Declare a crate-visible factory and keep the component implementation private."
+why = "The caller receives a contract from factory::new. Exposing an implementation or its constructor creates a second path. A port owns the adapter’s contract, so all other adapter modules stay private."
+query = '''
+param implementation: string;
+let nodes = select id, file, kind, span from "syntax-tree" where text = "";
+let roots = select id, file, span from nodes where kind = "source-file";
+let children = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let direct = select l.file as file, r.id as id, r.kind as kind from roots as l join children as r on l.id = r.parent;
+let tests = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*((?:[^()]|\([^()]*\))*,\s*)?test\s*(,.*)?\))\s*\z");
+let items = antijoin(left=direct, right=tests, left-on=["id"], right-on=["id"]);
+let modules = select l.file as file, l.id as id, r.name as name from items as l join "defines" as r on l.id = r.id where l.kind = "module";
+let bodies = select parent as id from children where kind = "item-list";
+let files = antijoin(left=modules, right=bodies, left-on=["id"], right-on=["id"]);
+let implementations = select id, file from files where name = $implementation;
+let factories = select id, file from files where name = "factory";
+let crate-visible = select l.id as id from factories as l join "visibility" as r on l.id = r.declaration where r.text = "pub(crate)";
+let wrong-factory = antijoin(left=factories, right=crate-visible, left-on=["id"], right-on=["id"]);
+let visible = select l.id as id from items as l join children as r on l.id = r.parent where r.kind = "visibility";
+let exposed = select l.id as id from implementations as l join visible as r on l.id = r.id;
+let adapter-exports = select id from visible where $implementation = "adapter";
+let factory-items = select id from modules where name = "factory";
+let leaks = antijoin(left=adapter-exports, right=factory-items, left-on=["id"], right-on=["id"]);
+let forwarding = select id, file from items where kind = "use" or kind = "type-alias";
+let names = select occurrence as id, target, binding from "static-import";
+let uses = axis(from=forwarding, relation="syntax-child", direction=descendant, domain=names);
+let imports = select r.id as id, l.id as owner, l.file as file, r.target as target, r.binding as binding from uses as l join names as r on l.related = r.id;
+let definitions = select l.id as id, l.file as file, r.name as binding from forwarding as l join "defines" as r on l.id = r.id;
+let refs = select occurrence as id, target from "reference";
+let mentioned = axis(from=definitions, relation="syntax-child", direction=descendant, domain=refs);
+let aliases = select l.id as id, l.id as owner, l.file as file, r.target as target, l.binding as binding from mentioned as l join refs as r on l.related = r.id;
+let sources = union(left=imports, right=aliases);
+let paths = replace(from=sources, text="target", pattern="^(self::)?(r#)?", replacement="", output="local");
+let direct-paths = select id from paths where local = $implementation or starts_with(local, concat($implementation,"::")) or glob_any(local, concat("*::",$implementation,"::*")) or ends_with(local, concat("::",$implementation));
+let heads = replace(from=paths, text="local", pattern="::.*$", replacement="", output="head");
+let edges = select l.id as src, r.id as dst from heads as l join paths as r on l.file = r.file and l.head = r.binding;
+let reach = closure(edges=edges, source="src", destination="dst");
+let indirect-paths = select l.src as id from reach as l join direct-paths as r on l.dst = r.id;
+let paths-to-owner = union(left=direct-paths, right=indirect-paths);
+let forwarded = select l.owner as id from paths as l join paths-to-owner as r on l.id = r.id;
+let exports = select l.id as id from visible as l join forwarded as r on l.id = r.id;
+let visible-modules = union(left=exposed, right=leaks);
+let wrong-exports = union(left=visible-modules, right=exports);
+let invalid-factories = project(from=wrong-factory, columns=["id"]);
+let invalid = union(left=wrong-exports, right=invalid-factories);
+let bad = select l.file as file, l.span as span from nodes as l join invalid as r on l.id = r.id;
+let missing-implementation = antijoin(left=roots, right=implementations, left-on=["file"], right-on=["file"]);
+let missing-factory = antijoin(left=roots, right=factories, left-on=["file"], right-on=["file"]);
+let absent = union(left=missing-implementation, right=missing-factory);
+let missing = project(from=absent, columns=["file", "span"]);
+let failures = union(left=bad, right=missing);
+emit failures subject "file" key("span");
+'''
+
+[params.implementation]
+type = "string"
+description = "The private implementation module name, such as adapter, service or use_case."
+
+[diagnostic]
+primary = "span"
+message = "Declare a crate-visible factory module and a private implementation module."
+help = "Use pub(crate) mod factory and a private file module for the implementation. Keep the adapter’s settings and connections private."
+
+[given]
+include = ["*.rs"]
+params = { implementation = "adapter" }
+
+[[scenarios]]
+id = "adapter"
+scenario = "The enclosing crate sees only the adapter factory."
+given.files.'disk.rs' = 'mod adapter; pub(crate) mod factory; mod settings; mod connection;'
+
+[[scenarios]]
+id = "visible"
+scenario = "Visibility on another adapter item, including a forwarding import, leaks internals."
+given.files.'disk.rs' = '''
+pub mod factory;
+pub(crate) mod adapter;
+pub(crate) use adapter::Disk;
+pub(crate) mod settings;
+pub(super) mod connection;
+'''
+then.findings = [
+  { path = "disk.rs", line = 1 },
+  { path = "disk.rs", line = 2 },
+  { path = "disk.rs", line = 3 },
+  { path = "disk.rs", line = 4 },
+  { path = "disk.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "service"
+scenario = "Public service contracts and private service implementations coexist."
+given.params = { implementation = "service" }
+given.files.'ledger.rs' = 'pub mod interface; pub mod types; mod service; pub(crate) mod factory;'
+
+[[scenarios]]
+id = "use-case"
+scenario = "A use case may publish its own caller data and errors."
+given.params = { implementation = "use_case" }
+given.files.'plan.rs' = 'pub mod interface; pub mod types; pub mod errors; mod use_case; pub(crate) mod factory;'
+
+[[scenarios]]
+id = "missing"
+scenario = "Inline and test-only declarations cannot satisfy the component layout."
+given.files.'disk.rs' = 'mod adapter; pub(crate) mod factory {}'
+given.files.'memory.rs' = 'pub(crate) mod factory; #[cfg(test)] mod adapter;'
+given.files.'local.rs' = 'mod adapter; mod factory;'
+then.findings = [{ path = "disk.rs", line = 1 }, { path = "memory.rs", line = 1 }, { path = "local.rs", line = 1 }]
+
+[[scenarios]]
+id = "service-forwarding"
+scenario = "A visible use or type alias must not expose the private service, even through a renamed binding."
+given.params = { implementation = "service" }
+given.files.'ledger.rs' = '''
+mod service;
+pub(crate) mod factory;
+pub use service::ReadService;
+pub(crate) use self::service::{WriteService as Writer, Helper};
+pub(super) use service::*;
+use service::ReadService as Read;
+pub type Visible = Read;
+use self::service as inner;
+pub use inner::WriteService as Save;
+pub type Direct = service::ReadService;
+pub use interface::ReadServicePort;
+'''
+then.findings = [{ path = "ledger.rs", line = 3 }, { path = "ledger.rs", line = 4 }, { path = "ledger.rs", line = 5 }, { path = "ledger.rs", line = 7 }, { path = "ledger.rs", line = 9 }, { path = "ledger.rs", line = 10 }]
+
+[[scenarios]]
+id = "use-case-forwarding"
+scenario = "A use case implementation cannot be published under an alias."
+given.params = { implementation = "use_case" }
+given.files.'plan.rs' = '''
+mod use_case;
+pub(crate) mod factory;
+pub use use_case::PlanUseCaseImpl as Plan;
+pub(crate) use crate::plan::use_case::PlanUseCaseImpl;
+use interface::PlanUseCase;
+pub use types::Request;
+'''
+then.findings = [{ path = "plan.rs", line = 3 }, { path = "plan.rs", line = 4 }]
+
+[[scenarios]]
+id = "private-group"
+scenario = "Follow aliases per binding so a grouped private import can also contain a public contract."
+given.params = { implementation = "service" }
+given.files.'balance.rs' = '''
+mod service;
+pub(crate) mod factory;
+use self::{service::BalanceService as Actual, interface::BalanceServicePort as Contract};
+pub use Contract as Port;
+type Hidden = Actual;
+pub(crate) type Exposed = Hidden;
+'''
+then.findings = [{ path = "balance.rs", line = 6 }]

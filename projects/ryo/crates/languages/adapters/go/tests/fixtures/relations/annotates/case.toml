@@ -1,0 +1,58 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.go"
+roles = ["input"]
+sha256 = "8bf189f60a624feaed7438fafd9f152f444a2081bb828f2da661fae90c024a16"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "faa02e522822ca8bc7d560c38386b181f6f2b7f4ba96b3e2aee9d279377edb9d"
+
+[components]
+"rows.annotates" = "src/domain/definitions/service.rs"
+"fill.annotates" = "src/domain/relations/collections/relations/annotates/item.rs"
+
+[operations]
+"rows.annotates" = 1
+"fill.annotates" = 1
+
+[[points]]
+operation = "fill.annotates"
+point = "ryo_go::domain::relations::collections::relations::annotates::item::AnnotatesItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"rows.annotates" = ["decoded-rows"]
+"fill.annotates" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.annotates" = "ryo_go::domain::definitions::service::DefinitionsService.annotates_rows"
+
+[[points]]
+operation = "rows.annotates"
+point = "ryo_go::domain::definitions::service::DefinitionsService.annotates_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.annotates"
+point = "ryo_go::domain::definitions::service::DefinitionsService.annotates_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.annotates"
+point = "symbols.intern"
+calls = 13
+counts = {}
+
+[[points]]
+operation = "fill.annotates"
+point = "relations.cells.encode-row"
+calls = 13
+counts = {}

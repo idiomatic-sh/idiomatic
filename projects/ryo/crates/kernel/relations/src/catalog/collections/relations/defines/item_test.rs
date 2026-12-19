@@ -1,11 +1,11 @@
 //! The `defines` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{Defines, DefinesRow};
-use crate::DeclarationKind;
-use crate::Symbol;
-use crate::{FileId, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::DefinesRow;
+use crate::cells::types::{FileId, NodeId};
+use crate::terms::types::DeclarationKind;
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 fn row() -> DefinesRow {
     DefinesRow {
@@ -33,6 +33,6 @@ fn a_row_is_7_numbers_in_column_order() {
         CellWord::from(17_u64),
         CellWord::from(81_604_378_647_u64),
     ];
-    let actual = Defines::words(row());
+    let actual = crate::cells::service_test::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

@@ -3,10 +3,6 @@
 use crate::domain::model::types::WordBuffer;
 use ryo_language::Dictionary;
 
-/// Position inside `WordSink`'s scratch buffer where a composite name began.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct NameMark(pub usize);
-
 /// The words of a file the fillers write cells into, and the reusable buffer for names built from parts.
 #[derive(Debug)]
 pub(crate) struct WordSink<'w> {

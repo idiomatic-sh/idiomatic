@@ -1,0 +1,22 @@
+description = "Name the marker after the local relation."
+why = "The SDK plan names the marker directly. The worker owns its selected dependencies."
+content = '''
+pub(crate) struct {{ route | pascal }}Item;
+'''
+[params]
+route = { type = "identifier", from = "directory-name", description = "The local manifest relation." }
+
+[given]
+file = "collections/manifests/files/item.rs"
+params = { route = "files" }
+
+[[scenarios]]
+id = "declared"
+scenario = "Name the marker after the local relation."
+given.files."collections/manifests/files/item.rs" = '''pub(crate) struct FilesItem;'''
+
+[[scenarios]]
+id = "missing"
+scenario = "Omitting the declaration breaks the plan."
+given.files."collections/manifests/files/item.rs" = '''pub(crate) struct OtherItem;'''
+then.findings = [{ rule = "idiomatic.ryo.language/manifest-domain/marker#template", path = "collections/manifests/files/item.rs" }]

@@ -1,47 +1,41 @@
-//! Borrow immutable argument storage shared across logical graphs.
-use crate::operator_catalog::collections::operators::rows::item::RowsArguments;
-use crate::operator_catalog::concepts::arguments::types::{ItemStorage, SelectItem, SharedItems};
-use crate::operator_catalog::concepts::name::types::OperatorName;
-use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::interface::OperatorCatalog;
-use crate::operator_catalog::types::{OperatorCall, OperatorLookup, OperatorWord, SharedRows};
-
-impl From<Vec<SelectItem>> for SharedItems {
-    fn from(items: Vec<SelectItem>) -> Self {
-        ItemStorage(items.into()).into()
-    }
-}
-
-/// Borrow the selected output expressions in projection order.
-#[must_use = "the projected items retain the authored column order"]
-pub fn items(items: &SharedItems) -> &[SelectItem] {
-    &items.as_ref().0
-}
-/// Borrow the literal row source without cloning its cells.
-#[must_use = "these arguments describe the shared literal rows"]
-pub fn arguments(rows: &SharedRows) -> &RowsArguments {
-    &rows.as_ref().0
-}
-
+//! Resolve operator names and calculate output schemas with the selected bindings.
 use super::collections::operators;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
-
+use super::concepts::operator_bindings::interface::OperatorBindingsServicePort;
+use super::concepts::operator_selection::interface::OperatorSelectionServicePort;
+use super::schema::OperatorList;
+use crate::operands::types::StepInputs;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::interface::OperatorCatalogServicePort;
+use crate::operator_catalog::types::{OperatorCall, OperatorLookup, OperatorName, OperatorWord};
 use instrumentation::Instruments;
-use ryo_table::Shape;
+use operators::interface::OperatorsItem as _;
+use ryo_table::table::schema::Shape;
+
 /// Query-language operator metadata and row-free schema calculation.
 #[derive(Clone, Debug)]
-pub struct OperatorCatalogService<I> {
+pub(super) struct OperatorCatalogService<I, Ops> {
     /// Observer supplied by the composition root.
     instruments: I,
+    /// Operations for this catalog.
+    operators: Ops,
 }
-impl<I: Instruments> OperatorCatalogService<I> {
-    /// Select the observer used for schema calculations.
-    pub fn new(instruments: I) -> Self {
-        Self { instruments }
+impl<I, Ops> OperatorSelectionServicePort for OperatorCatalogService<I, Ops> {
+    type Items = Ops;
+    fn selected_operators(&self) -> &Self::Items {
+        &self.operators
+    }
+}
+impl<I: Instruments, Ops: OperatorBindingsServicePort> OperatorCatalogService<I, Ops> {
+    /// Install the operator collection and observer for schema calculations.
+    pub(super) fn new(operators: Ops, instruments: I) -> Self {
+        Self {
+            instruments,
+            operators,
+        }
     }
 }
 /// Catalog traversal order used for authoring and validation.
-const QUERY_OPERATORS: super::schema::OperatorList = &[
+const QUERY_OPERATORS: OperatorList = &[
     OperatorName::SpanBetween,
     OperatorName::SpanBounds,
     OperatorName::SourceMatches,
@@ -77,20 +71,25 @@ const QUERY_OPERATORS: super::schema::OperatorList = &[
     OperatorName::Prefixes,
     OperatorName::SubtreeClass,
 ];
-use operators::interface::OperatorsItem as _;
+
 /// Route catalog operations to the owner of each call.
 macro_rules! dispatch {
     ($( $variant:ident($arguments:ident) => $module:ident, $word:literal; )+) => {
         fn spelling(name:OperatorName)->OperatorWord<'static>{match name{OperatorName::Join=>super::constants::JOIN_SPELLING,$(OperatorName::$variant=>$word,)+}.into()}
-        pub(crate) fn identity(call:&OperatorCall)->OperatorName{match call{$(OperatorCall::$variant(_)=>operators::$module::item::$variant::NAME,)+}}
-        fn sources(call:&OperatorCall)->StepInputs{match call{$(OperatorCall::$variant(arguments)=>operators::$module::item::$variant::inputs(arguments),)+}}
-        pub(crate) fn shape_of(call:&OperatorCall,inputs:&[&Shape])->Result<Shape,OperatorFault>{
-            match call{$(OperatorCall::$variant(arguments)=>operators::$module::item::$variant::shape(arguments,inputs),)+}
+        impl From<&OperatorCall> for OperatorName {
+            fn from(call: &OperatorCall) -> Self {
+                match call { $(OperatorCall::$variant(_) => Self::$variant,)+ }
+            }
+        }
+        fn identity(call: &OperatorCall) -> OperatorName {
+            match call { $(OperatorCall::$variant(arguments) => operators::$module::factory::new(arguments).name(),)+ }
         }
     }
 }
 crate::operator_catalog::schema::collection!(dispatch);
-impl<I: Instruments> OperatorCatalog for OperatorCatalogService<I> {
+impl<I: Instruments, Ops: OperatorBindingsServicePort> OperatorCatalogServicePort
+    for OperatorCatalogService<I, Ops>
+{
     fn operators(&self) -> &'static [OperatorName] {
         QUERY_OPERATORS
     }
@@ -109,11 +108,11 @@ impl<I: Instruments> OperatorCatalog for OperatorCatalogService<I> {
             .map_or(OperatorLookup::Unknown, OperatorLookup::Named)
     }
     fn inputs(&self, call: &OperatorCall) -> StepInputs {
-        sources(call)
+        self.operators.sources(call)
     }
     fn shape(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         let start = self.instruments.enter(super::constants::SHAPE_POINT.into());
-        let result = shape_of(call, inputs);
+        let result = self.operators.shape_of(call, inputs);
         self.instruments.leave(start, &[]);
         result
     }

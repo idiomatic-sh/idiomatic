@@ -1,0 +1,42 @@
+format = 1
+corpus = "Resolve a relative link with parent segments, a query and a fragment."
+corpus_revision = "3ba127d0dae77167d2a45dda838d7f9314f7920e"
+engine_revision = "3ba127d0dae77167d2a45dda838d7f9314f7920e"
+workload = "Resolve a relative link with parent segments, a query and a fragment."
+producer = "Handwritten request and independent expected answers from the language author contract."
+
+[components]
+"language.targets.resolve" = "src/author/concepts/targets/service.rs"
+
+[entry_clocks]
+"language.targets.resolve" = "ryo_language::author::concepts::targets::service::TargetsService.resolve_target"
+
+[operations]
+"language.targets.resolve" = 1
+
+[expected_outputs]
+"language.targets.resolve" = ["resolved-target"]
+
+[[points]]
+operation = "language.targets.resolve"
+point = "ryo_language::author::concepts::targets::service::TargetsService.resolve_target"
+calls = 1
+counts = {}
+
+[[files]]
+path = "source.txt.capture"
+literal_path = "source.txt"
+roles = ["input"]
+sha256 = "a9f09e5fd39208124b216a0cac772b60ab660bf177b9ecd1ab87f18006cecdbc"
+
+[[files]]
+path = "target.txt.capture"
+literal_path = "target.txt"
+roles = ["input"]
+sha256 = "21c878ae88d304ec2433d54787b56be243bcdab1ba76e6c8467aebc6bd37ad24"
+
+[[files]]
+path = "resolved.txt.capture"
+literal_path = "resolved.txt"
+roles = ["expected"]
+sha256 = "b505957c5cb20f861fd90ca7b356847e61f454c2fd88235432aa36f3a22948a8"

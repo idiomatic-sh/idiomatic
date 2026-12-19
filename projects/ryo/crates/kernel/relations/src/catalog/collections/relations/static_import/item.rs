@@ -1,17 +1,23 @@
 //! The `static_import` relation: a name an import brings into scope.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::StaticImport;
 
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `static_import`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct StaticImport;
+impl RelationDeclaration for Declaration {
+    type Item = StaticImport;
+}
 
 /// The declaration of `static_import`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! static_import {
+    (@marker) => {
+        /// `static_import`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct StaticImport;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -51,5 +57,3 @@ macro_rules! static_import {
         }
     };
 }
-
-static_import!(row_types);

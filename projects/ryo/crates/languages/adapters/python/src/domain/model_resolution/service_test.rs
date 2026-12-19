@@ -1,15 +1,16 @@
 //! The `resolution` service's cases: the one definition the static rule gives the last name a parsed source reads.
-
-use super::interface::ModelResolution as _;
-use super::service::ModelResolutionService;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::model_definitions::interface::ModelDefinitions as _;
-use crate::domain::model_definitions::service::ModelDefinitionsService;
-
+use super::interface::ModelResolutionServicePort;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::model_definitions::interface::ModelDefinitionsServicePort as _;
+use crate::domain::model_lexical::interface::ModelLexicalServicePort as _;
 use crate::domain::model_lexical::types::{NameUse, NodeClass};
-use crate::domain::model_view::interface::SemanticsAccess as _;
+
 use crate::domain::model_view::types::ModelPart;
-use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::fixtures::library as model_view;
+use crate::outbound::syntax::fixtures::library::{IndexedModel, ModelFixture};
+use ryo_language::FileId;
 use ryo_language::Position;
 
 /// The source.
@@ -49,11 +50,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> Value {
+    let lookups =
+        crate::fixtures::contracts::model_lookups(crate::fixtures::contracts::scopes(), QuietKit);
     let mut answer = None;
-    viewed(
-        &mut ModelFixture::default(),
+    model_view::viewed(
+        &mut ModelFixture::new(&ryo_provider_fixtures::trees(QuietKit)),
         source,
-        ryo_language::file_id_from_le_bytes((0_u32).to_le_bytes()),
+        FileId::from(0_u32),
         &mut |view| {
             let model = view.semantics(ModelPart::Resolution).model;
             let last = (0..model.lexical.class.len()).rev().find(|number| {
@@ -62,19 +65,65 @@ fn subject(source: Input) -> Value {
             });
             answer = last
                 .and_then(|number| {
-                    ModelResolutionService.resolved_at(
+                    lookups.resolution.resolved_at(
                         &model.resolution,
                         Position::from(u32::try_from(number).unwrap_or(u32::MAX)),
                     )
                 })
-                .and_then(|found| ModelDefinitionsService.definition_of(&model.definitions, found))
+                .and_then(|found| lookups.definitions.definition_of(&model.definitions, found))
                 .map(|definition| u32::from(definition.named.start));
         },
     );
     answer
 }
 
+/// Exercise the production port against a parsed module with known bindings.
+fn check(service: &impl ModelResolutionServicePort) {
+    let mut fixture = ModelFixture::new(&ryo_provider_fixtures::trees(QuietKit));
+    let parsed = model_view::module(crate::fixtures::contracts::REBIND, fixture.settings);
+    let indexed = IndexedModel::new(&mut fixture, &parsed);
+    let mut file = indexed.view(&mut fixture, FileId::from(0));
+    let read = file.semantics(ModelPart::Resolution);
+    let model = read.model;
+    let at = Position::from(8);
+    let name = crate::fixtures::contracts::scopes().name_of(&model.lexical, at);
+    let binding = Some(Position::from(5));
+    assert_eq!(service.resolved_at(&model.resolution, at), binding);
+    assert_eq!(
+        service.resolve(&model.definitions, &model.lexical, read.tree, at, name),
+        binding
+    );
+    assert_eq!(
+        service.proof_of(
+            &model.definitions,
+            &model.lexical,
+            &model.names,
+            at,
+            name,
+            binding
+        ),
+        super::types::OriginProof::Proven
+    );
+}
+
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let declarations = crate::domain::model_declarations::factory::new(
+        crate::fixtures::contracts::scopes(),
+        QuietKit,
+    );
+    let definitions = crate::domain::model_definitions::factory::new(
+        crate::fixtures::contracts::scopes(),
+        declarations.clone(),
+        crate::fixtures::contracts::spelling(),
+        QuietKit,
+    );
+    check(&super::factory::new(
+        crate::fixtures::contracts::scopes(),
+        declarations,
+        definitions,
+        crate::fixtures::contracts::spelling(),
+        QuietKit,
+    ));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

@@ -1,9 +1,9 @@
 //! Typed failure rows preserve the primary identity, derived detail and real file origin.
-use super::super::interface::RelationsItem as _;
-use super::item::{FilesystemReadFailure, FilesystemReadFailureRow};
-use crate::FileId;
-use crate::Symbol;
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::FilesystemReadFailureRow;
+use crate::cells::types::FileId;
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn the_primary_file_detail_and_origin_have_distinct_columns() {
@@ -12,7 +12,7 @@ fn the_primary_file_detail_and_origin_have_distinct_columns() {
         CellWord::from(5_u64),
         CellWord::from(0_u64),
     ];
-    let actual = FilesystemReadFailure::words(FilesystemReadFailureRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(FilesystemReadFailureRow {
         path: FileId::from(3_u32),
         detail: Symbol::from(5_u32),
         span: ByteSpan {

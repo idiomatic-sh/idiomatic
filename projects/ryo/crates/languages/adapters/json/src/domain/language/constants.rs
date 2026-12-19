@@ -1,4 +1,6 @@
 //! The names of the `language` concept: the file names the language reads, text that came from disk.
+use ryo_language::author::types::ManifestName;
+use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
 
 /// The ending of the paths of json files.
 pub(crate) const EXTENSION: &str = ".json";
@@ -23,10 +25,10 @@ pub(crate) const COMMENTED_PREFIXES: [&str; 4] =
 
 /// The names of the directories the language never reads, at any depth: the dependency, environment and build directories of its
 /// ecosystem. None: RFC 8259 defines a data format and no package, environment or build directory, so every directory may hold json.
-pub(crate) const SKIPS: &[ryo_language::SkippedDirectory] = &[];
+pub(crate) const SKIPS: &[SkippedDirectory] = &[];
 
 /// Project manifest filenames read by JSON: none, as RFC 8259 defines a single-value data format.
-pub(crate) const MANIFESTS: &[ryo_language::ManifestName] = &[];
+pub(crate) const MANIFESTS: &[ManifestName] = &[];
 
 /// What the language is called, in listings: the name of its directory.
 pub(crate) const NAME: &str = "json";

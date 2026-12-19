@@ -1,7 +1,7 @@
 //! Types for binary64 bit patterns, stack formatting buffers, and decoded text lookups.
 
 use super::constants::FLOAT_TEXT_CAPACITY;
-use ryo_table::NameText;
+use ryo_table::table::types::NameText;
 
 /// Stack byte array backing `FloatBuffer`.
 type FloatTextStorage = [u8; FLOAT_TEXT_CAPACITY];
@@ -38,10 +38,3 @@ pub enum DecodedText<'e> {
 /// Bounded stack buffer for formatting one canonical binary64 spelling without allocation.
 #[derive(Clone, Copy, Debug)]
 pub struct FloatBuffer(pub(super) FloatTextStorage);
-
-impl Default for FloatBuffer {
-    #[inline]
-    fn default() -> Self {
-        Self([0_u8; FLOAT_TEXT_CAPACITY])
-    }
-}

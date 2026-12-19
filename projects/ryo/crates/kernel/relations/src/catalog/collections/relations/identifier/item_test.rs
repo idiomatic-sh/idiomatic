@@ -1,8 +1,11 @@
 //! Distinct values guard the inherited identifier row layout.
-use super::super::interface::RelationsItem as _;
-use super::item::{Identifier, IdentifierRow};
-use crate::{FileId, NodeId, Symbol};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::IdentifierRow;
+use crate::{
+    cells::types::{FileId, NodeId},
+    terms::types::Symbol,
+};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn canonical_identifier_keeps_original_byte_span() {
@@ -12,7 +15,7 @@ fn canonical_identifier_keeps_original_byte_span() {
         CellWord::from(7_u64),
         CellWord::from(47_244_640_269_u64),
     ];
-    let actual = Identifier::words(IdentifierRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(IdentifierRow {
         id: NodeId::from(3_u64),
         name: Symbol::from(5_u32),
         file: FileId::from(7_u32),

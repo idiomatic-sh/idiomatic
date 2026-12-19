@@ -1,3 +1,6 @@
-pub(crate) mod item;
+pub mod factory;
+mod item;
+pub mod types;
+
 #[cfg(test)]
-mod item_test;
+pub(crate) mod item_test;

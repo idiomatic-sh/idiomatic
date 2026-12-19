@@ -1,8 +1,9 @@
 //! The python domain's `spec_facts` concept: where the format specifications of the f-strings of a walked file stand, read from
 //! the node table.
 
+pub(crate) mod factory;
 pub(crate) mod interface;
-pub(crate) mod service;
+mod service;
 
 pub(crate) mod constants;
 #[cfg(test)]

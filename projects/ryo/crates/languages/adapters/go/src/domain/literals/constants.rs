@@ -1,7 +1,6 @@
 //! The words of the `literals` concept: how the language writes a string.
 
 use super::types::{Delimiter, Digits, Radix};
-
 /// What opens and closes an interpreted string.
 pub(crate) const QUOTE: Delimiter = Delimiter('"');
 

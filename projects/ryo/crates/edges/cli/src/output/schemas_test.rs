@@ -1,64 +1,26 @@
 //! What the schemas of this output accept and refuse, one row of `CASES` for each input: how a
 //! typed cell is printed, and how a `RunReport` is written to a stream that takes it, refuses it,
 //! or refuses its flush.
-
-use std::io::Write;
-use std::sync::{Arc, Mutex};
-
-use ryo_language::FilePath;
-use ryo_query::{
-    Cell, CellNode, CellNumber, CellSymbol, FlagState, Heading, NodeFile, ReadFailure, RunReport,
-    Slot, TabularRow, Unread,
+use super::CellSchema;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::output::RowWriter;
+use crate::output::render::types::{
+    DestinationService, DestinationServicePort as _, Document, Held,
 };
-use ryo_relations::NodeId;
-use ryo_table::{ByteSpan, NO_SPAN, Offset, RowCount};
-
-use super::{CellSchema, RowsSchema, RowsSchemaError};
-use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
-use crate::output::render::types::Document;
-
-/// A stream the test can read back.
-struct Shared(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Shared {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0
-            .lock()
-            .map_err(|poisoned| std::io::Error::other(poisoned.to_string()))?
-            .extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-/// A stream that refuses everything, as a reader that left does or as a full disk does.
-struct Refusing(std::io::ErrorKind);
-
-impl Write for Refusing {
-    fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
-        Err(self.0.into())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-/// A stream that takes every write and refuses the flush.
-struct RefusingFlush(std::io::ErrorKind);
-
-impl Write for RefusingFlush {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Err(self.0.into())
-    }
-}
+use crate::output::{CellDisplayServicePort, ReportWriterServicePort as _};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_language::author::types::FilePath;
+use ryo_query::inbound::use_cases::query::types::{
+    QueryCell as Cell, QueryDiagnostic as ReadFailure, QueryFlag as FlagState,
+    QueryNode as CellNode, QueryNodeFile as NodeFile, QueryNumber as CellNumber, QueryRoundTally,
+    QuerySlot as Slot, QueryTableRow as TabularRow, QueryValueText as CellSymbol, RunReport,
+    UnreadFile as Unread,
+};
+use ryo_relations::cells::types::{Locatedness, NodeId};
+use ryo_table::table::types::{ByteSpan, ColumnName as Heading, Offset, Position, RowCount};
+use std::io::{ErrorKind, Write as _};
 
 /// What the stream does with the answer.
 #[derive(Clone, Copy, Debug)]
@@ -66,9 +28,9 @@ enum Reader {
     /// It takes it.
     Takes,
     /// It refuses every write, with this error.
-    Refuses(std::io::ErrorKind),
+    Refuses(ErrorKind),
     /// It takes the writes and refuses the flush, with this error.
-    RefusesFlush(std::io::ErrorKind),
+    RefusesFlush(ErrorKind),
 }
 
 /// What a row offers the schemas.
@@ -85,7 +47,7 @@ type Input = Offered;
 /// Empty string when output matches expected, otherwise the unexpected actual string.
 type Value = String;
 /// Why the answer could not be written.
-type Failure = RowsSchemaError;
+type Failure = ErrorKind;
 
 /// A span value from `start` to `end`.
 fn span_slot(start: u32, end: u32) -> Slot {
@@ -134,7 +96,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_span_the_parser_gave_none_is_unlocated_and_json_null"),
         word: Word::Succeeds,
-        input: || Offered::Cell(Slot::Value(Cell::Span(NO_SPAN))),
+        input: || Offered::Cell(Slot::Value(Cell::Span(ByteSpan::NO_SPAN))),
         expect: Expect::Value(String::new()),
     },
     Case {
@@ -195,12 +157,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || {
             Offered::Rows(
                 Document::Lines,
-                Reader::Refuses(std::io::ErrorKind::BrokenPipe),
+                Reader::Refuses(ErrorKind::BrokenPipe),
                 1_usize,
                 1_usize,
             )
         },
-        expect: Expect::Error(RowsSchemaError::Closed),
+        expect: Expect::Error(ErrorKind::BrokenPipe),
     },
     Case {
         name: CaseName("a_stream_that_fails_fails_the_answer"),
@@ -208,15 +170,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || {
             Offered::Rows(
                 Document::Lines,
-                Reader::Refuses(std::io::ErrorKind::StorageFull),
+                Reader::Refuses(ErrorKind::StorageFull),
                 1_usize,
                 1_usize,
             )
         },
-        expect: Expect::Refusal(|error| match error {
-            RowsSchemaError::Failed { .. } => Selection::Matches,
-            RowsSchemaError::Closed => Selection::Differs,
-        }),
+        expect: Expect::Error(ErrorKind::StorageFull),
     },
     Case {
         name: CaseName("a_reader_that_left_before_the_flush_closes_the_answer"),
@@ -224,12 +183,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || {
             Offered::Rows(
                 Document::Whole,
-                Reader::RefusesFlush(std::io::ErrorKind::BrokenPipe),
+                Reader::RefusesFlush(ErrorKind::BrokenPipe),
                 1_usize,
                 1_usize,
             )
         },
-        expect: Expect::Error(RowsSchemaError::Closed),
+        expect: Expect::Error(ErrorKind::BrokenPipe),
     },
     Case {
         name: CaseName("a_flush_that_fails_fails_the_answer"),
@@ -237,15 +196,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || {
             Offered::Rows(
                 Document::Whole,
-                Reader::RefusesFlush(std::io::ErrorKind::StorageFull),
+                Reader::RefusesFlush(ErrorKind::StorageFull),
                 1_usize,
                 1_usize,
             )
         },
-        expect: Expect::Refusal(|error| match error {
-            RowsSchemaError::Failed { .. } => Selection::Matches,
-            RowsSchemaError::Closed => Selection::Differs,
-        }),
+        expect: Expect::Error(ErrorKind::StorageFull),
     },
 ];
 
@@ -256,7 +212,9 @@ fn wanted(input: &Offered) -> &'static str {
         Offered::Cell(Slot::Value(Cell::Symbol(_))) => "a \"name\"\n\"a \\\"name\\\"\"",
         Offered::Cell(Slot::Value(Cell::Number(_))) => "-7\n-7",
         Offered::Cell(Slot::Value(Cell::Flag(_))) => "true\n\"true\"",
-        Offered::Cell(Slot::Value(Cell::Span(span))) if *span == NO_SPAN => "unlocated\nnull",
+        Offered::Cell(Slot::Value(Cell::Span(span))) if *span == ByteSpan::NO_SPAN => {
+            "unlocated\nnull"
+        }
         Offered::Cell(Slot::Value(Cell::Span(_))) => "3..14\n{\"start\":3,\"end\":14}",
         Offered::Cell(Slot::Value(Cell::Node(node))) if matches!(node.file, NodeFile::Known(_)) => {
             "lib.rs#3\n\"lib.rs#3\""
@@ -281,36 +239,48 @@ fn subject(input: Input) -> Result<Value, Failure> {
     let expected = wanted(&input);
     let written = match input {
         Offered::Cell(slot) => {
-            let json = serde_json::to_string(&CellSchema(&slot)).unwrap_or_default();
-            format!("{}\n{json}", CellSchema(&slot))
+            let cells = ryo_relations::cells::factory::new(Off);
+            let cell = CellSchema {
+                slot: &slot,
+                cells: &cells,
+            };
+            let json = serde_json::to_string(&cell).expect("serialize a typed cell");
+            format!("{cell}\n{json}")
         }
         Offered::Rows(document, reader, total, shown) => {
-            let kept = Arc::new(Mutex::new(Vec::new()));
-            let out: Box<dyn Write + Send> = match reader {
-                Reader::Refuses(kind) => Box::new(Refusing(kind)),
-                Reader::RefusesFlush(kind) => Box::new(RefusingFlush(kind)),
-                Reader::Takes => Box::new(Shared(Arc::clone(&kept))),
+            let kept = Held::default();
+            let report = RunReport {
+                columns: vec![Heading::from("a".to_owned()), Heading::from("b".to_owned())],
+                rows: vec![TabularRow {
+                    cells: vec![
+                        Slot::Value(Cell::Symbol(CellSymbol::from("x"))),
+                        span_slot(0_u32, 2_u32),
+                        Slot::Value(Cell::Number(CellNumber::from(7_i64))),
+                        Slot::Nothing,
+                    ],
+                }],
+                unread: vec![Unread {
+                    path: FilePath::from("f.rs".to_owned()),
+                    reason: ReadFailure::from("why".to_owned()),
+                }],
+                total: RowCount::from(total),
+                shown: RowCount::from(shown),
+                round_tally: QueryRoundTally::default(),
             };
-            let mut report = RunReport::default();
-            report.columns = vec![Heading::from("a"), Heading::from("b")];
-            report.rows = vec![TabularRow {
-                cells: vec![
-                    Slot::Value(Cell::Symbol(CellSymbol::from("x"))),
-                    span_slot(0_u32, 2_u32),
-                    Slot::Value(Cell::Number(CellNumber::from(7_i64))),
-                    Slot::Nothing,
-                ],
-            }];
-            report.unread = vec![Unread {
-                path: FilePath::from("f.rs".to_owned()),
-                reason: ReadFailure::from("why".to_owned()),
-            }];
-            report.total = RowCount::from(total);
-            report.shown = RowCount::from(shown);
-            RowsSchema::new(out, document).write_report(&report)?;
-            kept.lock()
-                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                .unwrap_or_default()
+            let writer = RowWriter::new(ryo_relations::cells::factory::new(Off), document, Off);
+            let mut stream = match reader {
+                Reader::Refuses(kind) => DestinationService::Refusing(kind).stream(),
+                Reader::RefusesFlush(kind) => DestinationService::RefusingFlush(kind).stream(),
+                Reader::Takes => DestinationService::Captured(kept.clone()).stream(),
+            };
+            for chunk in writer.stream_report(&report) {
+                let text = chunk.map_err(|error| error.kind())?;
+                stream
+                    .write_all(text.as_bytes())
+                    .map_err(|error| error.kind())?;
+            }
+            stream.flush().map_err(|error| error.kind())?;
+            String::from_utf8_lossy(&kept.take()).into_owned()
         }
     };
     Ok(if written == expected {
@@ -322,15 +292,76 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }
 
 #[test]
 fn fails() {
-    run(CASES, Word::Fails, subject);
+    cases::run(CASES, Word::Fails, subject);
+}
+
+/// Give real slots a different, observable interpretation from the production codec.
+struct RemappedCells;
+
+impl CellDisplayServicePort for RemappedCells {
+    fn node_position(&self, node: NodeId) -> Position {
+        assert_eq!(node, NodeId::from(3_u64));
+        Position::from(97_u32)
+    }
+
+    fn location(&self, span: ByteSpan) -> Locatedness {
+        assert_eq!(Slot::Value(Cell::Span(span)), span_slot(2, 5));
+        Locatedness::Absent
+    }
+}
+
+#[test]
+fn both_encoders_use_the_bound_cell_interpretation() {
+    let report = RunReport {
+        columns: vec![
+            Heading::from("node".to_owned()),
+            Heading::from("span".to_owned()),
+        ],
+        rows: vec![TabularRow {
+            cells: vec![
+                Slot::Value(Cell::Node(CellNode {
+                    id: NodeId::from(3_u64),
+                    file: NodeFile::Known(FilePath::from("lib.rs".to_owned())),
+                })),
+                span_slot(2, 5),
+            ],
+        }],
+        unread: Vec::new(),
+        total: RowCount::from(1_usize),
+        shown: RowCount::from(1_usize),
+        round_tally: QueryRoundTally::default(),
+    };
+    for (document, expected) in [
+        (Document::Lines, "node\tspan\nlib.rs#97\tunlocated\n"),
+        (
+            Document::Whole,
+            "{\"columns\":[\"node\",\"span\"],\"rows\":[[\"lib.rs#97\",null]],\"count\":1,\"shown\":1,\"unread\":[]}\n",
+        ),
+    ] {
+        let kit = Recorder::default();
+        let writer = RowWriter::new(RemappedCells, document, kit.clone());
+        let held = Held::default();
+        let mut stream = DestinationService::Captured(held.clone()).stream();
+        for chunk in writer.stream_report(&report) {
+            let text = chunk.expect("encode report");
+            stream.write_all(text.as_bytes()).expect("write report");
+        }
+        stream.flush().expect("flush report");
+        assert_eq!(held.take(), expected.as_bytes());
+        let snapshot = kit.snapshot().expect("balanced measurements");
+        assert_eq!(
+            snapshot.threads[&std::thread::current().id()].points["cli.render.rows"].calls,
+            1
+        );
+    }
 }

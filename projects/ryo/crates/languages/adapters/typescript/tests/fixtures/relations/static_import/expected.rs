@@ -1,6 +1,6 @@
 // The rows `relations/static_import/input.ts` must give.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, StaticImportExpectedRow, expected_rows, file, name, node, span, unknown,
 };
 

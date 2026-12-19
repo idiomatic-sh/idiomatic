@@ -1,0 +1,31 @@
+corpus_revision = "d32f2ef288ca92abf2f9c04a1c1ff615d8efdf04"
+engine_revision = "d32f2ef288ca92abf2f9c04a1c1ff615d8efdf04"
+producer = "Provider conformance source and independently authored named relation rows."
+
+[[files]]
+path = "input.rs"
+roles = ["input"]
+sha256 = "3329a69719dfe821eb0e01637a31fe7edd720a8b42649820c8b2d3a4e0a69034"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "a56d32c95c1ec3901add9743616ec4da2a000a3b42ed29d222cf1f7ac72656f9"
+
+[components]
+"named.mention" = "src/domain/mention/service.rs"
+
+[operations]
+"named.mention" = 1
+
+[entry_clocks]
+"named.mention" = "ryo_rust::domain::mention::service::MentionService.fill"
+
+[expected_outputs]
+"named.mention" = ["decoded-rows"]
+
+[[points]]
+operation = "named.mention"
+point = "ryo_rust::domain::mention::service::MentionService.fill"
+calls = 1
+counts = {}

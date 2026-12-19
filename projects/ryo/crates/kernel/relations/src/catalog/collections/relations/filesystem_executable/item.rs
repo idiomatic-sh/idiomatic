@@ -1,15 +1,23 @@
 //! The `filesystem_executable` relation: known POSIX executable-bit observations supplied at the input edge.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::FilesystemExecutable;
 
-use crate::cells::types::{FileId, Flag};
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `filesystem_executable`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct FilesystemExecutable;
+impl RelationDeclaration for Declaration {
+    type Item = FilesystemExecutable;
+}
 
 /// The declaration of `filesystem_executable`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! filesystem_executable {
+    (@marker) => {
+        /// `filesystem_executable`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct FilesystemExecutable;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -41,5 +49,3 @@ macro_rules! filesystem_executable {
         }
     };
 }
-
-filesystem_executable!(row_types);

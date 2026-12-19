@@ -1,12 +1,27 @@
 //! Walk the actual four-element source tree through the injected file worker.
-use crate::test_probes::hierarchy;
+use crate::cases::Recipe;
+use crate::operator_catalog::concepts::operator_bindings;
+use crate::test_tables::TestTable;
 use crate::{
-    AxisArguments, Direction, ExistsMark, NativeExtent, NodeTable, OperatorCall, PlanInput,
-    TreeForm, TreeInput,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanConstant,
+    compare::types::PlanExpression, compare::types::RowComparison, compare::types::SourceAlias,
+    operands::types::CountMark, operands::types::Direction, operands::types::ExistsMark,
+    operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectSource,
+    operands::types::SelectedColumns, operator_catalog::errors::OperatorFault,
+    operator_catalog::interface::OperatorCatalogServicePort as _,
+    operator_catalog::types::AxisArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, operator_catalog::types::ProjectArguments,
+    operator_catalog::types::SelectArguments, prepare::types::PlanInput, prepare::types::TreeForm,
+    prepare::types::TreeInput, run::types::NativeExtent, run::types::NodeTable,
+    run::types::TextCarriage, test_probes, test_worker,
 };
-use crate::{test_tables::TestTable, test_worker};
+use Direction::{
+    Ancestor, Child, Descendant, NearestAncestor, NextSibling, Parent, PreviousSibling,
+};
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_relations::catalog::types::Relation;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 const ORIGIN: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/axis_tree/test.rs";
@@ -30,7 +45,8 @@ fn file_axis(
             })
             .to_vec(),
     );
-    let (tree, ids) = hierarchy();
+    let mut tree = crate::run_factory::empty_tree();
+    let ids = test_probes::hierarchy(&mut tree);
     let from = TestTable::from_rows(&id, &[&[u64::from(ids[start])]]);
     let domain = admitted
         .iter()
@@ -49,7 +65,7 @@ fn file_axis(
     });
     let native = TreeInput {
         relation: 1.into(),
-        catalog: ryo_relations::Relation::SyntaxChild,
+        catalog: Relation::SyntaxChild,
         slot: 0.into(),
         form: TreeForm::Edges,
         columns: &[],
@@ -59,7 +75,7 @@ fn file_axis(
         PlanInput::Tree(native),
         PlanInput::Hosted(2.into()),
     ];
-    let projection = OperatorCall::Project(crate::ProjectArguments {
+    let projection = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec!["related".to_owned().into(), "id".to_owned().into()],
     });
@@ -68,11 +84,18 @@ fn file_axis(
     if reverse {
         steps.push((&projection, input.as_slice()));
     }
-    let mut job = test_worker::restore_graph(&steps, &[id.clone(), edges, id], vec![], Off)
-        .expect("valid file traversal");
+    let mut job = test_worker::restore_graph(
+        tree,
+        crate::kernel_fixture::symbols(Off),
+        &steps,
+        &[id.clone(), edges, id],
+        vec![],
+        Off,
+    )
+    .expect("valid file traversal");
     job.input.hosted = vec![from.clone(), from, domain];
     job.context.bytes = b"abcd".to_vec();
-    job.input.tree = tree;
+
     job.input.extent = NativeExtent::Whole;
     let out = test_worker::execute(&mut job).expect("valid file traversal");
     (out, ids)
@@ -80,9 +103,6 @@ fn file_axis(
 
 #[test]
 fn axis_tree_succeeds() {
-    use Direction::{
-        Ancestor, Child, Descendant, NearestAncestor, NextSibling, Parent, PreviousSibling,
-    };
     for (label, dir, start, expected) in [
         (
             "descendants_in_the_tree_are_everything_below",
@@ -216,16 +236,15 @@ fn axis_succeeds() {
 
 #[test]
 fn refuses() {
-    use crate::{OperatorCatalog as _, OperatorCatalogService, OperatorFault};
     let axis = OperatorCall::Axis(AxisArguments {
         from: 0.into(),
         relation: 1.into(),
         domain: 2.into(),
-        direction: Direction::Parent,
+        direction: Parent,
         exists: ExistsMark::Unmarked,
     });
     let starts: Shape = Vec::<ShapeColumn>::new().into();
-    let catalog = OperatorCatalogService::new(Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let refused = catalog.shape(&axis, &[&starts, &starts]);
     crate::cases::check(
         COMPUTED,
@@ -238,17 +257,17 @@ fn refuses() {
 /// Read the native Elements relation and use its actual decoded text in the Select predicate.
 #[test]
 fn the_selected_element_domain_controls_the_native_walk() {
-    use crate::TextCarriage;
     let (starts, edges, elements) = walk_shapes();
     let mut outcomes = Vec::new();
     for filter in [true, false] {
-        let (tree, ids) = hierarchy();
+        let mut tree = crate::run_factory::empty_tree();
+        let ids = test_probes::hierarchy(&mut tree);
         let selected = domain_select(filter);
         let axis = OperatorCall::Axis(AxisArguments {
             from: 0.into(),
             relation: 1.into(),
             domain: 2.into(),
-            direction: Direction::Descendant,
+            direction: Descendant,
             exists: ExistsMark::Unmarked,
         });
         let native = |id: u32, catalog, form| {
@@ -261,20 +280,18 @@ fn the_selected_element_domain_controls_the_native_walk() {
             })
         };
         let mut work = test_worker::restore_graph(
+            tree,
+            crate::kernel_fixture::symbols(Off),
             &[
                 (
                     &selected,
-                    &[native(
-                        2,
-                        ryo_relations::Relation::SyntaxTree,
-                        TreeForm::Elements,
-                    )],
+                    &[native(2, Relation::SyntaxTree, TreeForm::Elements)],
                 ),
                 (
                     &axis,
                     &[
                         PlanInput::Hosted(0.into()),
-                        native(1, ryo_relations::Relation::SyntaxChild, TreeForm::Edges),
+                        native(1, Relation::SyntaxChild, TreeForm::Edges),
                         PlanInput::Node(0.into()),
                     ],
                 ),
@@ -286,7 +303,7 @@ fn the_selected_element_domain_controls_the_native_walk() {
         .expect("valid filtered tree walk");
         work.input.hosted = vec![TestTable::from_rows(&starts, &[&[u64::from(ids[0])]])];
         work.context.bytes = b"abcd".to_vec();
-        work.input.tree = tree;
+
         work.input.extent = NativeExtent::Whole;
         work.input.grammar_kinds = TestTable::vocabulary([0.into(); 4]);
         work.input.text_policy = vec![
@@ -325,10 +342,6 @@ fn the_selected_element_domain_controls_the_native_walk() {
 
 /// The caller either admits every domain element or filters it on its original decoded text.
 fn domain_select(filter: bool) -> OperatorCall {
-    use crate::{
-        Comparator, ExpressionColumn, PlanConstant, PlanExpression, RowComparison, RowCondition,
-        SelectArguments, SelectSource, SelectedColumns, SourceAlias,
-    };
     let text = PlanExpression::Column(ExpressionColumn {
         alias: SourceAlias::Unwritten,
         column: "text".to_owned().into(),
@@ -354,8 +367,8 @@ fn domain_select(filter: bool) -> OperatorCall {
         }],
         columns: SelectedColumns::All,
         condition,
-        probe: crate::ProbeMark::Unmarked,
-        count: crate::CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
     })
 }
 
@@ -395,3 +408,15 @@ fn domain_physical_plan_collections_kernels_directed_walk_item_test_succeeds() {
 }
 #[cfg(test)]
 mod graph;
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &crate::cases::operator_calls(),
+        operator_sample!(Axis, super::factory::new),
+        OperatorName::Axis,
+        &[0, 1, 2],
+        crate::cases::appended(&[("related", CellKind::Node)]),
+        Recipe::Read,
+    );
+}

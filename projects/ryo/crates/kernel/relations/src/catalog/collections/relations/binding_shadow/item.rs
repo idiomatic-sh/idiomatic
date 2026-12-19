@@ -1,13 +1,23 @@
 //! Concrete replacement and lexical-shadow associations between distinct declaration occurrences.
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-/// Concrete replacement and lexical-shadow associations between distinct declaration occurrences.
-#[derive(Clone, Copy, Debug)]
-pub struct BindingShadow;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::BindingShadow;
+
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = BindingShadow;
+}
+
 /// Declare the reusable static binding fact.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! binding_shadow {
+    (@marker) => {
+        /// Concrete replacement and lexical-shadow associations between distinct declaration occurrences.
+        #[derive(Clone, Copy, Debug)]
+        pub struct BindingShadow;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -43,4 +53,3 @@ macro_rules! binding_shadow {
         }
     };
 }
-binding_shadow!(row_types);

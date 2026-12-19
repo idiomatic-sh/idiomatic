@@ -1,10 +1,11 @@
 #![cfg_attr(doc, doc = include_str!("../README.md"))]
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+pub use resources::query;
+
+pub mod factory;
 
 mod domain;
 mod resources;
 
-pub use resources::query;
-
 #[cfg(test)]
-pub mod cases;
+pub(crate) mod cases;

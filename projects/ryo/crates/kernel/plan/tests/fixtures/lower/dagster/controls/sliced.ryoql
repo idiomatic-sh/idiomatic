@@ -1,0 +1,4 @@
+let violations = select id, file, span from "syntax-tree" where kind = "call";
+let modules = select file, path from "module-identity";
+let joined = select l.file as file, l.span as span, r.path as path from violations as l join modules as r on l.file = r.file;
+emit joined subject file key(span);

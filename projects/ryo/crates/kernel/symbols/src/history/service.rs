@@ -1,21 +1,31 @@
 //! Extend a snapshot's membership directory without rewriting earlier spelling bytes.
-use super::types::{BranchDigit, HashShift, PageWrite, VisibleRecord, WriterLine};
+use super::interface::HistoryServicePort;
+use super::types::{
+    BranchDigit, HashShift, HistoryEntries, HistoryPart, HistoryParts, HistorySlots, PageWrite,
+    VisibleRecord, WriterLine,
+};
+use crate::intern::types::DictionaryPoint;
+use crate::lookup::types::{TextBytes, TextLookup};
+use core::hash::BuildHasher;
+use instrumentation::Instruments;
+use std::collections::hash_map::RandomState;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
+use std::ops::Index;
 
 use crate::lookup::types::{
-    BucketLink, CollisionId, FragmentHistory, HashPage, HashedSlot, MembershipEdge, OrdinaryIndex,
-    PageNode, PendingCount, PendingSegment, SegmentChildren, SegmentList, SegmentRank, SegmentTree,
-    SpellingHash, SymbolSlots, TextId, VisibleSlots, WordMeta, WriterFamily,
+    BucketLink, CollisionId, FragmentHistory, HashPage, HashedSlot, HistoryCoverage,
+    MembershipEdge, OrdinaryIndex, PageNode, PendingCount, PendingSegment, SegmentChildren,
+    SegmentList, SegmentRank, SegmentTree, SpellingHash, SymbolSlots, TextId, VisibleSlots,
+    WordMeta, WriterFamily,
 };
-use std::sync::{
-    Arc, OnceLock,
-    atomic::{AtomicU8, Ordering},
-};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, OnceLock};
 
 impl Default for WriterFamily {
     fn default() -> Self {
-        let state = std::collections::hash_map::RandomState::new();
-        let low = u128::from(core::hash::BuildHasher::hash_one(&state, 0_u64));
-        let high = u128::from(core::hash::BuildHasher::hash_one(&state, 1_u64));
+        let state = RandomState::new();
+        let low = u128::from(BuildHasher::hash_one(&state, 0_u64));
+        let high = u128::from(BuildHasher::hash_one(&state, 1_u64));
         Self(low | (high << 64))
     }
 }
@@ -24,7 +34,7 @@ impl Default for WriterFamily {
 pub(crate) const UNBOUNDED: VisibleSlots = VisibleSlots(1 << 32);
 
 /// Allocate an empty write-once leaf for this continuation.
-pub(crate) fn new_page(writer: WriterFamily) -> HashPage {
+fn new_page(writer: WriterFamily) -> HashPage {
     HashPage {
         writer,
         words: std::array::from_fn(|_| OnceLock::new()),
@@ -34,19 +44,19 @@ pub(crate) fn new_page(writer: WriterFamily) -> HashPage {
     }
 }
 /// Publish an unbounded edge over a newly owned page.
-pub(crate) fn bound_node(node: PageNode) -> MembershipEdge {
+fn bound_node(node: PageNode) -> MembershipEdge {
     MembershipEdge {
         ceiling: UNBOUNDED,
         node: Some(Arc::new(node)),
     }
 }
 /// Select a branch by the next four bits of the spelling fingerprint.
-pub(crate) fn branch_digit(hash: SpellingHash, shift: HashShift) -> BranchDigit {
+fn branch_digit(hash: SpellingHash, shift: HashShift) -> BranchDigit {
     BranchDigit(usize::from((hash.0 >> shift.0).to_le_bytes()[0] & 15))
 }
 
 /// Locate the chain for the hash's high four bits.
-pub(crate) fn page_bucket(page: &HashPage, hash: SpellingHash) -> Option<&AtomicU8> {
+fn page_bucket(page: &HashPage, hash: SpellingHash) -> Option<&AtomicU8> {
     page.buckets.get(usize::from(hash.0.to_be_bytes()[0] >> 4))
 }
 
@@ -121,7 +131,7 @@ fn split_pages(words: Vec<HashedSlot>, shift: HashShift, writer: WriterFamily) -
     bound_node(PageNode::Branch(Box::new(children)))
 }
 /// Extend an owned leaf in place; a split or inherited edge returns its replacement.
-pub(crate) fn add_to_page(
+fn add_to_page(
     edge: &MembershipEdge,
     inherited: VisibleSlots,
     shift: HashShift,
@@ -187,7 +197,7 @@ pub(crate) fn add_to_page(
 }
 
 /// Initialize a full-hash collision group from a page's original ordinary insertion order.
-pub(crate) fn collision_node(first: HashedSlot, rest: &[HashedSlot]) -> MembershipEdge {
+fn collision_node(first: HashedSlot, rest: &[HashedSlot]) -> MembershipEdge {
     let first_id = Arc::new(CollisionId {
         id: first.id,
         older: None,
@@ -207,7 +217,7 @@ pub(crate) fn collision_node(first: HashedSlot, rest: &[HashedSlot]) -> Membersh
 }
 
 /// Locate the newest ID visible to a fork. Existing records and spelling buffers stay shared.
-pub(crate) fn visible_ids(
+fn visible_ids(
     ids: &Arc<CollisionId>,
     ceiling: VisibleSlots,
 ) -> impl Iterator<Item = VisibleRecord<'_>> {
@@ -228,7 +238,7 @@ pub(crate) fn visible_ids(
 
 /// Extend a same-hash chain, or build one radix level around its shared, visible prefix.
 /// The ordinary writer descends this level when adding a different full hash.
-pub(crate) fn extend_collision(
+fn extend_collision(
     hash: SpellingHash,
     head: &Arc<CollisionId>,
     ceiling: VisibleSlots,
@@ -274,18 +284,73 @@ impl Drop for CollisionId {
 }
 
 // Formatting a dictionary never recurses down an unbounded full-hash collision chain.
-impl std::fmt::Debug for CollisionId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Debug::fmt(&self.id, f)
+impl Debug for CollisionId {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Debug::fmt(&self.id, f)
     }
 }
 
+/// Bind each publication branch to the caller's measurement kit.
+#[derive(Clone)]
+pub(super) struct HistoryService<I> {
+    /// Measurements selected by the caller.
+    kit: I,
+}
+
+impl<I: Instruments> HistoryService<I> {
+    /// Bind the selected instruments and direct inputs.
+    pub(super) fn new(kit: I) -> Self {
+        Self { kit }
+    }
+}
+
+impl<I: Instruments> HistoryServicePort for HistoryService<I> {
+    type Instruments = I;
+    fn historical_find(
+        &self,
+        history: &FragmentHistory,
+        text: TextBytes<'_>,
+        hash: SpellingHash,
+        limit: VisibleSlots,
+    ) -> TextLookup {
+        if matches!(history.coverage, HistoryCoverage::Segments) {
+            return HistoryParts::from(history)
+                .flatten()
+                .find_map(|(id, word)| {
+                    (u64::from(u32::from(id)) < limit.0 && word == text)
+                        .then_some(TextLookup::Found(id))
+                })
+                .unwrap_or(TextLookup::Missing);
+        }
+        history
+            .common
+            .as_ref()
+            .and_then(|edge| find_page(history, edge, text, hash, limit))
+            .or_else(|| find_page(history, &history.members, text, hash, limit))
+            .map_or(TextLookup::Missing, TextLookup::Found)
+    }
+    fn publish_history(&self, part: HistoryPart<'_>) -> FragmentHistory {
+        self.kit.measure(DictionaryPoint::Publish.into(), || {
+            publish_history(part.prior, part.tail, part.line)
+        })
+    }
+}
+
+/// Read a sealed ordinary slot's fingerprint. Slot zero retains its intern-time hash.
+fn indexed_hash(words: &SymbolSlots, slot: TextId) -> SpellingHash {
+    let stored = || SpellingHash::from(TextBytes::from(&words.bytes[(&words.boundaries, slot)]));
+    if u32::from(slot) != 0 {
+        return stored();
+    }
+    debug_assert_eq!(words.first_hash, stored(), "cached slot zero hash");
+    words.first_hash
+}
+
 /// Add a formerly packed suffix to the membership and ID directories.
-pub(crate) fn publish_history(
+fn publish_history(
     prior: &FragmentHistory,
     part: &Arc<SymbolSlots>,
     line: WriterLine,
-    fingerprint: impl Fn(&SymbolSlots, TextId) -> SpellingHash,
 ) -> FragmentHistory {
     let mut next = prior.clone();
     let family = if matches!(line, WriterLine::Continue) {
@@ -300,9 +365,24 @@ pub(crate) fn publish_history(
         }
         WriterFamily::default()
     };
+    // A different publisher can hand us a segment-only branch. Build its directory
+    // once and keep sharing all existing spelling blocks with the frozen parent.
+    if matches!(prior.coverage, HistoryCoverage::Segments) {
+        for older in HistoryParts::from(prior) {
+            index_segment(&mut next, older.part, family);
+        }
+        next.coverage = HistoryCoverage::Indexed;
+    }
+    index_segment(&mut next, part, family);
+    next.family = Some(family);
+    retain_segment(prior, part, next)
+}
+
+/// Add the ordinary slots of one immutable block to this writer's pages.
+fn index_segment(next: &mut FragmentHistory, part: &SymbolSlots, family: WriterFamily) {
     let mut insert = |slot: TextId| {
         let entry = HashedSlot {
-            hash: fingerprint(part, slot),
+            hash: indexed_hash(part, slot),
             id: TextId::from(u32::from(part.first) + u32::from(slot)),
         };
         if let Some(edge) = add_to_page(&next.members, UNBOUNDED, HashShift(0), family, entry) {
@@ -315,11 +395,36 @@ pub(crate) fn publish_history(
             .for_each(|entry| insert(TextId::from(u32::from(entry.slot.0)))),
         OrdinaryIndex::Wide(index) => index.iter().for_each(|entry| insert(entry.slot)),
     }
+}
+
+/// Retain spelling bytes without constructing the production membership index.
+/// A replacement publisher and reader can use the sealed segments as their complete history.
+impl From<HistoryPart<'_>> for FragmentHistory {
+    fn from(part: HistoryPart<'_>) -> Self {
+        let prior = part.prior;
+        retain_segment(
+            prior,
+            part.tail,
+            Self {
+                coverage: HistoryCoverage::Segments,
+                pending: prior.pending.clone(),
+                segments: prior.segments.clone(),
+                ..Self::default()
+            },
+        )
+    }
+}
+
+/// Keep the exact same ID directory for indexed and unindexed histories.
+fn retain_segment(
+    prior: &FragmentHistory,
+    part: &Arc<SymbolSlots>,
+    mut next: FragmentHistory,
+) -> FragmentHistory {
     let count = prior
         .pending
         .as_ref()
         .map_or(1, |pending| pending.count.0 + 1);
-    next.family = Some(family);
     next.pending = if count < 8 {
         Some(Arc::new(PendingSegment {
             part: Arc::clone(part),
@@ -333,8 +438,8 @@ pub(crate) fn publish_history(
     next
 }
 
-/// spelling buffers and shares the older, disjoint ranges with the previous snapshot.
-pub(crate) fn pack_segment_group(
+/// Group spelling buffers and share older disjoint ranges with the previous snapshot.
+fn pack_segment_group(
     prior: &FragmentHistory,
     part: &Arc<SymbolSlots>,
     count: PendingCount,
@@ -382,7 +487,7 @@ pub(crate) fn pack_segment_group(
 }
 
 /// Locate the addressed segment without reading bytes from the spelling pool.
-pub(crate) fn segment_for(hist: &FragmentHistory, id: TextId) -> Option<&Arc<SymbolSlots>> {
+fn segment_for(hist: &FragmentHistory, id: TextId) -> Option<&Arc<SymbolSlots>> {
     let mut recent = hist.pending.as_deref();
     while let Some(segment) = recent {
         if id >= segment.part.first {
@@ -408,4 +513,118 @@ pub(crate) fn segment_for(hist: &FragmentHistory, id: TextId) -> Option<&Arc<Sym
         forest = list.next.as_deref();
     }
     None
+}
+/// Read the requested slot from its historical segment.
+fn historical_text(history: &FragmentHistory, id: TextId) -> TextBytes<'_> {
+    segment_for(history, id).map_or(TextBytes::from(&[][..]), |part| {
+        let slot = TextId::from(u32::from(id) - u32::from(part.first));
+        TextBytes::from(&part.bytes[(&part.boundaries, slot)])
+    })
+}
+
+/// Acquire the bucket head before following its immutable cells.
+fn find_page(
+    hist: &FragmentHistory,
+    mut edge: &MembershipEdge,
+    text: TextBytes<'_>,
+    hash: SpellingHash,
+    mut ceiling: VisibleSlots,
+) -> Option<TextId> {
+    let mut shift = HashShift(0);
+    loop {
+        ceiling = ceiling.min(edge.ceiling);
+        match edge.node.as_deref()? {
+            PageNode::Bucket(page) => {
+                let mut entry = page_bucket(page, hash)?.load(Ordering::Acquire);
+                while entry > 0 {
+                    let index = usize::from(entry) - 1;
+                    let word = page
+                        .words
+                        .get(index)
+                        .or_else(|| page.overflow.get()?.get(index - page.words.len()))?
+                        .get()?;
+                    if u64::from(u32::from(word.id)) < ceiling.0
+                        && word.hash == hash
+                        && historical_text(hist, word.id) == text
+                    {
+                        return Some(word.id);
+                    }
+                    let BucketLink(previous) = word.older;
+                    entry = previous;
+                }
+                return None;
+            }
+            PageNode::Branch(children) => {
+                edge = children.get(branch_digit(hash, shift).0)?;
+                shift.0 += 4;
+            }
+            PageNode::Collision { hash: stored, ids } => {
+                if *stored != hash {
+                    return None;
+                }
+                return visible_ids(ids, ceiling)
+                    .find(|entry| historical_text(hist, entry.record.id) == text)
+                    .map(|entry| entry.record.id);
+            }
+        }
+    }
+}
+
+/// Force synthetic collisions independently of the production hash function.
+#[cfg(test)]
+pub(super) fn insert_for_test(
+    edge: &MembershipEdge,
+    inherited: VisibleSlots,
+    shift: HashShift,
+    writer: WriterFamily,
+    entry: HashedSlot,
+) -> Option<MembershipEdge> {
+    add_to_page(edge, inherited, shift, writer, entry)
+}
+
+impl Index<TextId> for FragmentHistory {
+    type Output = [u8];
+    fn index(&self, index: TextId) -> &Self::Output {
+        historical_text(self, index).into()
+    }
+}
+
+impl<'a> From<&'a FragmentHistory> for HistoryParts<'a> {
+    fn from(history: &'a FragmentHistory) -> Self {
+        Self {
+            history,
+            through: Some(TextId::from(u32::MAX)),
+        }
+    }
+}
+
+impl<'a> Iterator for HistoryParts<'a> {
+    type Item = HistoryEntries<'a>;
+    fn next(&mut self) -> Option<Self::Item> {
+        let part = segment_for(self.history, self.through.take()?)?;
+        self.through = u32::from(part.first).checked_sub(1).map(TextId::from);
+        Some(history_entries(part.as_ref()))
+    }
+}
+
+/// Iterate the ordinary interned entries of one immutable history segment.
+fn history_entries(part: &SymbolSlots) -> HistoryEntries<'_> {
+    let slots = match &part.ordinary {
+        OrdinaryIndex::Compact(index) => HistorySlots::Compact(index.iter()),
+        OrdinaryIndex::Wide(index) => HistorySlots::Wide(index.iter()),
+    };
+    HistoryEntries { part, slots }
+}
+
+impl<'a> Iterator for HistoryEntries<'a> {
+    type Item = (TextId, TextBytes<'a>);
+    fn next(&mut self) -> Option<Self::Item> {
+        let local = match &mut self.slots {
+            HistorySlots::Compact(entries) => TextId::from(u32::from(entries.next()?.slot.0)),
+            HistorySlots::Wide(entries) => entries.next()?.slot,
+        };
+        let part = self.part;
+        let id = TextId::from(u32::from(part.first) + u32::from(local));
+        Some((id, TextBytes::from(&part.bytes[(&part.boundaries, local)])))
+    }
 }

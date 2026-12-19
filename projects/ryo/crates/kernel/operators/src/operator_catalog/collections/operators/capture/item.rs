@@ -1,132 +1,50 @@
-//! Arguments of the capture operator.
-use crate::compare::types::LiteralText;
-use crate::operator_catalog::concepts::arguments::types::CaptureSeparator;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::prepare::concepts::steps::types::StepNumber;
-use crate::run::concepts::resources::interface::Resources;
+//! Catalog and execution behavior for the capture operator.
+use crate::kernels::concepts::capture_kernel::interface::CaptureKernelServicePort;
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
+use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
+use crate::observation::interface::ObservationServicePort as _;
+use crate::operands::types::{CaptureSeparator, StepInputs};
+use crate::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryServicePort as CaptureDictionary;
+use crate::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionarySessionServicePort as _;
+use crate::operator_catalog::concepts::capture_dictionary::types::{
+    CaptureLookup, CapturedGroups, SlotOrdinal,
+};
+use crate::operator_catalog::concepts::capture_walk::types::{PathFragment, PatternFragment};
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::schema::{
+    DeclaredFieldIndex, ExtendedFields,
+};
+use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::row_write::schema::InternalRow;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::CaptureArguments;
 use crate::run::types::RunPhase;
-
-/// `capture`: every input row whose text column a pattern matches, with its named captures as columns.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct CaptureArguments {
-    /// The rows.
-    pub from: StepNumber,
-    /// The text column matched.
-    pub path: ryo_table::ColumnName,
-    /// The pattern, with its captures.
-    pub pattern: LiteralText,
-    /// The captures kept as columns.
-    pub captures: Vec<ryo_table::ColumnName>,
-    /// `separator`: the characters a `{name}` slot may not hold (a `{*name}` slot may); none given: any.
-    pub separator: CaptureSeparator,
-}
+use instrumentation::Instruments as _;
+use rustc_hash::FxHashMap;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use std::collections::VecDeque;
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &CaptureArguments) -> StepInputs {
+fn inputs(arguments: &CaptureArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use super::types::{CapturedGroups, PathFragment, PatternFragment, SlotOrdinal, SlotRange};
-use crate::operator_catalog::concepts::columns::service::{append, field, first};
-use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(
-    arguments: &CaptureArguments,
-    shapes: &[&Shape],
-) -> Result<Shape, OperatorFault> {
-    Ok(append(
-        first(shapes)?,
-        arguments
-            .captures
-            .iter()
-            .map(|name| field(name, CellKind::Symbol)),
-    ))
-}
-
-/// Enumerate all valid nonempty UTF-8 slot splits in source order.
-pub(super) fn walk<F>(
-    pattern: PatternFragment<'_>,
-    separators: PathFragment<'_>,
-    path: PathFragment<'_>,
-    remainder: PathFragment<'_>,
-    slots: &mut Vec<SlotRange>,
-    each: &mut F,
-) where
-    F: FnMut(&[SlotRange]),
-{
-    let (pattern, sep, whole, tail) = (pattern.0, separators.0, path.0, remainder.0);
-    let Some(open) = pattern.find('{') else {
-        if pattern == tail {
-            each(slots);
-        }
-        return;
-    };
-    let (literal, after_open) = pattern.split_at(open);
-    let crosses = after_open
-        .strip_prefix('{')
-        .is_some_and(|body| body.starts_with('*'));
-    let Some(from) = tail.strip_prefix(literal) else {
-        return;
-    };
-    let rest = after_open
-        .split_once('}')
-        .map(|(_, after)| after)
-        .unwrap_or_default();
-    let start = whole.len() - from.len();
-    if !rest.contains('{') {
-        let Some(end) = from.len().checked_sub(rest.len()) else {
-            return;
-        };
-        if end >= 1
-            && let (Some(slot), Some(after)) = (from.get(..end), from.get(end..))
-            && after == rest
-            && (crosses || !slot.chars().any(|ch| sep.contains(ch)))
-        {
-            slots.push(SlotRange(start..start + end));
-            each(slots);
-            let _slot = slots.pop();
-        }
-        return;
-    }
-    // Each split must be followed by the next literal. Test its first
-    // character so overlapping literals and every valid UTF-8 split survive.
-    let limit = if crosses || sep.is_empty() {
-        from.len()
-    } else {
-        from.char_indices()
-            .find(|(_, character)| sep.contains(*character))
-            .map_or(from.len(), |(offset, _)| offset)
-    };
-    let mut visit = |offset: ryo_table::Count| {
-        let end = usize::from(offset);
-        let Some(next_path) = from.get(end..) else {
-            return;
-        };
-        slots.push(SlotRange(start..start + end));
-        walk(
-            PatternFragment(rest),
-            separators,
-            path,
-            PathFragment(next_path),
-            slots,
-            each,
-        );
-        let _slot = slots.pop();
-    };
-    if rest.starts_with('{') {
-        for (end, _) in from.char_indices().skip(1).take_while(|(i, _)| *i <= limit) {
-            visit(end.into());
-        }
-        return;
-    }
-    if let Some(first) = rest.chars().next() {
-        for (end, _) in from.match_indices(first).take_while(|(i, _)| *i <= limit) {
-            if end > 0 {
-                visit(end.into());
-            }
-        }
-    }
+fn shape(arguments: &CaptureArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
+    Ok(Shape::from(ExtendedFields(
+        <&Shape>::try_from(InputShapes(shapes))?,
+        arguments.captures.iter().map(|name| ShapeColumn {
+            name: name.clone(),
+            kind: CellKind::Symbol,
+        }),
+    )))
 }
 
 /// Locate the requested capture columns once while preparing the step.
@@ -151,146 +69,98 @@ fn columns(arguments: &CaptureArguments) -> Vec<Option<SlotOrdinal>> {
         .collect()
 }
 
-/// Intern each selected group while its source spelling is still borrowed.
-fn match_groups(
-    arguments: &CaptureArguments,
-    separators: PathFragment<'_>,
-    text: PathFragment<'_>,
-    captures: &[Option<SlotOrdinal>],
-    slots: &mut Vec<SlotRange>,
-    symbols: &mut impl ryo_symbols::Intern,
-) -> CapturedGroups {
-    let mut ids = Vec::new();
-    let mut count = 0;
-    walk(
-        PatternFragment(arguments.pattern.as_ref()),
-        separators,
-        text,
-        text,
-        slots,
-        &mut |spans| {
-            count += 1;
-            for capture in captures {
-                let bytes = capture
-                    .and_then(|slot| spans.get(slot.0))
-                    .and_then(|range| text.0.as_bytes().get(range.0.clone()))
-                    .unwrap_or_default();
-                ids.push(symbols.intern(bytes.into()));
-            }
-        },
-    );
-    CapturedGroups {
-        matches: count.into(),
-        ids,
-    }
-}
+item!(CaptureItem, Capture, CaptureArguments);
 
-/// Enumerate capture slots and intern the matching spellings for this file.
-pub(crate) fn run(
-    arguments: &CaptureArguments,
-    source: &impl ryo_table::TableColumns,
-    shape: &Shape,
-    phase: &RunPhase<'_>,
-    resources: &mut impl Resources,
-    writer: &mut impl ryo_table::TableWrite,
-) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::columns::service::{all_columns, ordinal, row_numbers};
-    use ryo_symbols::Lookup as _;
-    use ryo_table::{CellWord, ColumnRead as _};
-    let captures = columns(arguments);
-    let sep = match &arguments.separator {
-        CaptureSeparator::Unwritten => PathFragment::default(),
-        CaptureSeparator::Written(separator) => PathFragment(separator.as_ref()),
-    };
-    let project = matches!(phase, RunPhase::AfterLastFile(_));
-    let path_column = ordinal(shape, &arguments.path)?;
-    let file = source.kind(path_column) == CellKind::File;
-    let path = source.column(path_column);
-    let output_columns = all_columns(source)?;
-    let mut cache = rustc_hash::FxHashMap::<CellWord, CapturedGroups>::default();
-    let mut recent = std::collections::VecDeque::with_capacity(2);
-    let mut slots = Vec::new();
-    let mut spelling = Vec::new();
-    for at in row_numbers(source.rows())? {
-        let key = path.at(at);
-        if u64::from(key) == u64::MAX {
-            continue;
-        }
-        if !project && recent.front() == Some(&key) && recent.len() == 2 {
-            recent.swap(0, 1);
-        }
-        if !cache.contains_key(&key) {
-            spelling.clear();
-            if file {
-                let frozen = resources.capture_path(key)?;
-                spelling.extend_from_slice(
-                    crate::run::concepts::resources::service::bytes(&frozen).into(),
+impl<'scan, Session> CaptureKernelServicePort for Session
+where
+    Session: UnaryServicePort<'scan>,
+{
+    type Arguments = CaptureArguments;
+    type Phase<'a> = RunPhase<'a>;
+    /// Enumerate capture slots and intern the matching spellings for this file.
+    fn capture(
+        &mut self,
+        arguments: &CaptureArguments,
+        shape: &Shape,
+        phase: &RunPhase<'_>,
+    ) -> Result<(), OperatorFault> {
+        let owner = self.worker();
+        let (source, resources, writer) = self.active_io();
+        let observer = owner.operation_observer();
+        observer.measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
+                let captures = columns(arguments);
+                let sep = match &arguments.separator {
+                    CaptureSeparator::Unwritten => PathFragment::default(),
+                    CaptureSeparator::Written(separator) => PathFragment(separator.as_ref()),
+                };
+                let project = matches!(phase, RunPhase::AfterLastFile(_));
+                let path_column =
+                    ColumnNumber::from(DeclaredFieldIndex::try_from((shape, &arguments.path))?);
+                let kind = source.kind(path_column);
+                let path = source.column(path_column);
+
+                let output_columns = source.all_columns()?;
+                let mut cache = FxHashMap::<CellWord, CapturedGroups>::default();
+                let mut recent = VecDeque::with_capacity(2);
+                let scan = (
+                    owner.capture_dictionary(),
+                    resources,
+                    PatternFragment(arguments.pattern.as_ref()),
+                    sep,
+                    captures.as_slice(),
                 );
-            } else {
-                let identifier = u32::try_from(u64::from(key))
-                    .map_err(|_cause| OperatorFault::UnboundCaptureText)?;
-                if identifier == u32::from(resources.absent_word()) {
-                    continue;
+                let mut dictionary =
+                    <<Session::Worker as UnaryBindingServicePort>::Dictionary as CaptureDictionary>::Session::from(scan);
+                for at in RowNumbers::try_from(source.rows())? {
+                    let key = path.at(at);
+                    if u64::from(key) == u64::MAX {
+                        continue;
+                    }
+                    if !project && recent.front() == Some(&key) && recent.len() == 2 {
+                        recent.swap(0, 1);
+                    }
+                    if !cache.contains_key(&key) {
+                        let lookup = observer.measure_leaf(
+                            concat!(module_path!(), stringify!(::match_groups)).into(),
+                            || dictionary.match_groups(key, kind),
+                        )?;
+                        let CaptureLookup::Examined(groups) = lookup else {
+                            continue;
+                        };
+                        if !project {
+                            if recent.len() == 2
+                                && let Some(old) = recent.pop_front()
+                            {
+                                let _expired = cache.remove(&old);
+                            }
+                            recent.push_back(key);
+                        }
+                        let _previous = cache.insert(key, groups);
+                    }
+                    if let Some(captured) = cache.get(&key) {
+                        if captures.is_empty() {
+                            for _ in 0..usize::from(captured.matches) {
+                                writer.project_row(InternalRow::from((&output_columns, at)).0);
+                            }
+                        } else {
+                            for capture in captured.ids.chunks_exact(captures.len()) {
+                                writer.project_row(InternalRow::from((
+                                    InternalRow::from((&output_columns, at)).0,
+                                    ProjectedRow {
+                                        kinds: capture.iter().map(|_| CellKind::Symbol),
+                                        values: capture
+                                            .iter()
+                                            .map(|id| u64::from(u32::from(*id)).into()),
+                                    },
+                                )).0);
+                            }
+                        }
+                    }
                 }
-                let symbols = resources.symbols();
-                if u64::from(identifier) >= u64::from(symbols.count()) {
-                    return Err(OperatorFault::UnboundCaptureText);
-                }
-                spelling.extend_from_slice(symbols.text(identifier.into()).into());
-            }
-            let Ok(text) = std::str::from_utf8(&spelling) else {
-                continue;
-            };
-            let groups = match_groups(
-                arguments,
-                sep,
-                PathFragment(text),
-                &captures,
-                &mut slots,
-                resources.symbols(),
-            );
-            if !project {
-                if recent.len() == 2
-                    && let Some(old) = recent.pop_front()
-                {
-                    let _expired = cache.remove(&old);
-                }
-                recent.push_back(key);
-            }
-            let _previous = cache.insert(key, groups);
-        }
-        if let Some(captured) = cache.get(&key) {
-            if captures.is_empty() {
-                for _ in 0..usize::from(captured.matches) {
-                    crate::operator_catalog::concepts::columns::service::selected(
-                        writer,
-                        source,
-                        &output_columns,
-                        at,
-                    );
-                }
-            } else {
-                for capture in captured.ids.chunks_exact(captures.len()) {
-                    crate::operator_catalog::concepts::columns::service::with_fields(
-                        writer,
-                        source,
-                        &output_columns,
-                        at,
-                        capture.len().into(),
-                        |_| CellKind::Symbol,
-                        |index| {
-                            capture
-                                .get(usize::from(index))
-                                .map_or_else(CellWord::default, |id| {
-                                    u64::from(u32::from(*id)).into()
-                                })
-                        },
-                    );
-                }
-            }
-        }
+                Ok(())
+            },
+        )
     }
-    Ok(())
 }
-
-item!(Capture, CaptureArguments);

@@ -1,9 +1,9 @@
-//! Shared behavioral contract that every `MemoryPort` adapter and fake must pass.
+//! Shared behavioral contract that every `MemoryOutboundPort` adapter and fake must pass.
 
-use super::super::interface::MemoryPort;
+use super::super::interface::MemoryOutboundPort;
 
-/// Runs the shared `MemoryPort` contract against any healthy implementation.
-pub(crate) fn check(adapter: &impl MemoryPort) {
+/// Runs the shared `MemoryOutboundPort` contract against any healthy implementation.
+pub(crate) fn check(adapter: &impl MemoryOutboundPort) {
     let budget = adapter
         .budget()
         .expect("healthy memory port resolves budget");
@@ -25,4 +25,5 @@ pub(crate) fn check(adapter: &impl MemoryPort) {
         u64::from(resident) > 0_u64,
         "live resident byte reading must be strictly positive"
     );
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

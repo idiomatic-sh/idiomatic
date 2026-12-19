@@ -3,7 +3,7 @@
 use crate::domain::terminal_flow::types::{Returns, TerminalOutcome};
 
 /// The `terminal_flow` concept interface.
-pub(crate) trait TerminalFlow {
+pub(crate) trait TerminalFlowServicePort {
     /// Check whether a terminal summary includes a return path.
     fn has_return(&self, value: TerminalOutcome) -> Returns;
 

@@ -1,13 +1,18 @@
 //! Rows, transitions and expected answers exported from the original finite-lattice cases.
 #![cfg(test)]
+use crate::test_tables::TestTable;
 use crate::{
-    OperatorCall, OperatorFault, PlanInput, StepInputs, WorklistArguments, test_tables::TestTable,
-    test_worker,
+    operands::types::StepInputs, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::WorklistArguments,
+    prepare::types::PlanInput, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::Intern as _;
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 use serde::Deserialize;
+
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/graphs/worklist/test.rs";
 const FIXTURE: &str = include_str!("../../../../../tests/fixtures/run/worklist.capture");
@@ -63,11 +68,16 @@ fn declaration(keyed: bool) -> OperatorCall {
     })
 }
 fn execute(case: &Case, guarded: bool) -> Result<Vec<Vec<u64>>, OperatorFault> {
-    let mut dict = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let fixture_words = crate::kernel_fixture::symbols(Off);
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let ids: Vec<_> = case
         .words
         .iter()
-        .map(|word| u64::from(u32::from(dict.intern(word.as_bytes().into()))))
+        .map(|word| {
+            u64::from(u32::from(
+                fixture_words.intern(&mut dict, word.as_bytes().into()),
+            ))
+        })
         .collect();
     let id = |n: u64| {
         *ids.get(usize::try_from(n).unwrap())
@@ -122,9 +132,17 @@ fn execute(case: &Case, guarded: bool) -> Result<Vec<Vec<u64>>, OperatorFault> {
     } else {
         vec![(&call, &sources[..])]
     };
-    let mut worker = test_worker::using_dictionary(&steps, &shapes, tables, Off, dict)?;
+    let mut worker = test_worker::using_dictionary(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
+        &steps,
+        &shapes,
+        tables,
+        Off,
+        dict,
+    )?;
     match test_worker::execute(&mut worker)? {
-        crate::NodeTable::Materialized(result) => {
+        NodeTable::Materialized(result) => {
             let mut rows = result.rows_as_words();
             for row in &mut rows {
                 let [.., before, after] = row.as_mut_slice() else {
@@ -141,8 +159,8 @@ fn execute(case: &Case, guarded: bool) -> Result<Vec<Vec<u64>>, OperatorFault> {
             }
             Ok(rows)
         }
-        crate::NodeTable::Empty => Ok(vec![]),
-        crate::NodeTable::Absent => Err(OperatorFault::NotRun),
+        NodeTable::Empty => Ok(vec![]),
+        NodeTable::Absent => Err(OperatorFault::NotRun),
     }
 }
 
@@ -169,9 +187,9 @@ fn input_fault_order() {
     assert!(matches!(
         (&roots, &edges, &lattice),
         (
-            OperatorFault::InvalidPattern { .. },
-            OperatorFault::InvalidPattern { .. },
-            OperatorFault::InvalidPattern { .. }
+            OperatorFault::InvalidPattern(_),
+            OperatorFault::InvalidPattern(_),
+            OperatorFault::InvalidPattern(_)
         )
     ));
     assert_ne!(roots, edges);

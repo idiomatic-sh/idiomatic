@@ -1,24 +1,37 @@
 //! The `tree_sitter_go` adapter runs the port's contract, and its own cases: the tree it writes for a file is the tree `go/ast` makes of
 //! it, the tokens of the table spell the file, and what the library says of a broken file is reported.
 
-use super::adapter::SyntaxTreeSitterGoAdapter;
-use super::fixtures::walk::{
-    Acceptance, acceptance, differs, parsed, pinned, refused_files, walked,
-};
-use super::types::TreeSitterScratch;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::service::{kind_name, kind_of, kinds as syntax_kinds};
+use super::fixtures::walk;
+use super::fixtures::walk::Acceptance;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Kind, kind_name};
+use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contract::Walked;
-use crate::outbound::syntax::fixtures::contract::check;
-use crate::outbound::syntax::interface::SyntaxPort as _;
-use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::{
-    ElementForm, FileTree, Position, TreeRead as _, TreeText as _, count_from_le_bytes, finished,
-};
+use crate::fixtures::reading;
+use crate::lib_test::wiring;
+use ryo_language::Element;
+use ryo_language::ElementForm;
+use ryo_language::FileColumns;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::TreeReadServicePort as _;
+use ryo_language::TreeReportsServicePort as _;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+/// Pinned standard-library output under the fixtures directory.
+const STANDARD: &str = "standard";
 
 /// What a row reads.
 #[derive(Clone, Copy, Debug)]
-enum Given {
+enum Input {
     /// The elements of a file, one line each: how deep, its kind and the bytes it spans.
     Outline(&'static [u8]),
     /// Whether the kinds of the elements of a file, white space left out, hold the kinds in a row, in order.
@@ -40,8 +53,6 @@ enum Given {
     Refused,
 }
 
-/// Case input type.
-type Input = Given;
 /// Case value type.
 type Value = Seen;
 /// Case failure type.
@@ -70,49 +81,41 @@ enum Seen {
     Refused(&'static [&'static str]),
 }
 
-/// The file tree the adapter reads `bytes` into.
-fn tree_of(bytes: &[u8]) -> FileTree {
-    let mut tree = FileTree::default();
-    let mut scratch = TreeSitterScratch::default();
-    let mut writer = ryo_language::writer(
-        &mut tree,
-        count_from_le_bytes(syntax_kinds().count().to_le_bytes()),
-    );
-    SyntaxTreeSitterGoAdapter.read(SyntaxSource(bytes), &mut scratch, &mut writer);
-    let _built = finished(&mut writer);
-    tree
-}
-
 /// Visits `tree` in pre-order (root, then children in source order), passing `(position, depth)` to `visit`.
 fn preorder(
-    tree: &FileTree,
+    tree: &FileColumns,
     at: Position,
     depth_val: usize,
     visit: &mut impl FnMut(Position, usize),
 ) {
     visit(at, depth_val);
-    for &child in tree.children_of(at) {
+    for &child in Element::from((tree, at)).children {
         preorder(tree, child, depth_val + 1, visit);
     }
 }
 
 /// The elements of the table, one line each: how deep, its kind and the bytes it spans.
 fn outline(bytes: &[u8]) -> Vec<String> {
-    let tree = tree_of(bytes);
-    if usize::from(tree.element_count()) == 0 {
+    let tree = reading::tree_of(bytes);
+    if usize::from(FileSummary::from(tree.as_ref()).elements) == 0 {
         return Vec::new();
     }
     let mut lines = Vec::new();
-    preorder(&tree, Position::from(0_u32), 0, &mut |at, depth_val| {
-        let span = tree.span_of(at);
-        lines.push(format!(
-            "{}{} {}..{}",
-            " ".repeat(depth_val),
-            <&str>::from(kind_name(kind_of(tree.kind_of(at)))),
-            u32::from(span.start),
-            u32::from(span.end)
-        ));
-    });
+    preorder(
+        tree.as_ref(),
+        Position::from(0_u32),
+        0,
+        &mut |at, depth_val| {
+            let span = Element::from((tree.as_ref(), at)).span;
+            lines.push(format!(
+                "{}{} {}..{}",
+                " ".repeat(depth_val),
+                <&str>::from(kind_name(syntax_types::kind_of(tree.kind_of(at)))),
+                u32::from(span.start),
+                u32::from(span.end)
+            ));
+        },
+    );
     lines
 }
 
@@ -133,38 +136,43 @@ fn kinds(bytes: &[u8]) -> Vec<String> {
 
 /// Our tree of the file, written as the Go program writes the standard's and read back the same way.
 fn ours(bytes: &[u8]) -> Walked {
-    let tree = tree_of(bytes);
+    let tree = reading::tree_of(bytes);
     let mut lines = Vec::new();
-    if usize::from(tree.element_count()) > 0 {
-        preorder(&tree, Position::from(0_u32), 0, &mut |at, depth_val| {
-            let span = tree.span_of(at);
-            lines.push(format!(
-                "tree {} {} {} {} {}",
-                depth_val,
-                if tree.form_of(at) == ElementForm::Token {
-                    "T"
-                } else {
-                    "N"
-                },
-                <&str>::from(kind_name(kind_of(tree.kind_of(at)))),
-                u32::from(span.start),
-                u32::from(span.end)
-            ));
-        });
+    if usize::from(FileSummary::from(tree.as_ref()).elements) > 0 {
+        preorder(
+            tree.as_ref(),
+            Position::from(0_u32),
+            0,
+            &mut |at, depth_val| {
+                let span = Element::from((tree.as_ref(), at)).span;
+                lines.push(format!(
+                    "tree {} {} {} {} {}",
+                    depth_val,
+                    if tree.form_of(at) == ElementForm::Token {
+                        "T"
+                    } else {
+                        "N"
+                    },
+                    <&str>::from(kind_name(syntax_types::kind_of(tree.kind_of(at)))),
+                    u32::from(span.start),
+                    u32::from(span.end)
+                ));
+            },
+        );
     }
-    parsed(&lines.join("\n"))
+    walk::parsed(&lines.join("\n"))
 }
 
 /// Whether the tokens of the table the adapter reads `bytes` into, joined, are `bytes`.
 fn spelled(bytes: &[u8]) -> bool {
-    let tree = tree_of(bytes);
-    if usize::from(tree.element_count()) == 0 {
+    let tree = reading::tree_of(bytes);
+    if usize::from(FileSummary::from(tree.as_ref()).elements) == 0 {
         return bytes.is_empty();
     }
     let mut joined = Vec::new();
-    preorder(&tree, Position::from(0_u32), 0, &mut |at, _| {
+    preorder(tree.as_ref(), Position::from(0_u32), 0, &mut |at, _| {
         if tree.form_of(at) == ElementForm::Token {
-            let span = tree.span_of(at);
+            let span = Element::from((tree.as_ref(), at)).span;
             let (start, end) = (
                 usize::try_from(u32::from(span.start)).unwrap_or(0),
                 usize::try_from(u32::from(span.end)).unwrap_or(0),
@@ -185,7 +193,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_function_is_a_func_decl_over_a_func_type_that_starts_at_func"),
         word: Word::Succeeds,
-        input: || Given::Outline(b"package p\nfunc f(a int) {}\n"),
+        input: || Input::Outline(b"package p\nfunc f(a int) {}\n"),
         expect: Expect::Value(Seen::Outline(
             "file 0..27 |  package-token 0..7 |  whitespace 7..8 |  ident 8..9 |   ident-token 8..9 |  whitespace 9..10 |  func-decl 10..26 |   func-type 10..23 |    func 10..14 |    whitespace 14..15 |    ident 15..16 |     ident-token 15..16 |    field-list 16..23 |     lparen 16..17 |     field 17..22 |      ident 17..18 |       ident-token 17..18 |      whitespace 18..19 |      ident 19..22 |       ident-token 19..22 |     rparen 22..23 |   whitespace 23..24 |   block-stmt 24..26 |    lbrace 24..25 |    rbrace 25..26 |  whitespace 26..27",
         )),
@@ -194,7 +202,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("the_tokens_of_a_file_spell_it"),
         word: Word::Succeeds,
         input: || {
-            Given::Spell(&[
+            Input::Spell(&[
                 b"package p\n\n// c\nfunc f() { return }\n",
                 b"package p\nvar a = `r\r\nw`\n",
                 b"",
@@ -209,7 +217,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_byte_order_mark_is_white_space"),
         word: Word::Succeeds,
-        input: || Given::Outline(b"\xef\xbb\xbfpackage p\n"),
+        input: || Input::Outline(b"\xef\xbb\xbfpackage p\n"),
         expect: Expect::Value(Seen::Outline(
             "file 0..13 |  whitespace 0..3 |  package-token 3..10 |  whitespace 10..11 |  ident 11..12 |   ident-token 11..12 |  whitespace 12..13",
         )),
@@ -217,7 +225,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("bytes_that_are_not_utf8_are_an_error_token_and_a_report"),
         word: Word::Succeeds,
-        input: || Given::Outline(b"package p\n\xff\xfe"),
+        input: || Input::Outline(b"package p\n\xff\xfe"),
         expect: Expect::Value(Seen::Outline(
             "file 0..12 |  package-token 0..7 |  whitespace 7..8 |  ident 8..9 |   ident-token 8..9 |  whitespace 9..10 |  error 10..12",
         )),
@@ -225,32 +233,32 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("bytes_that_are_not_utf8_are_reported_once"),
         word: Word::Succeeds,
-        input: || Given::Diagnoses(b"package p\n\xff\xfe"),
+        input: || Input::Diagnoses(b"package p\n\xff\xfe"),
         expect: Expect::Value(Seen::Diagnoses(1)),
     },
     Case {
         name: CaseName("a_file_that_is_well_formed_has_nothing_reported"),
         word: Word::Succeeds,
-        input: || Given::Diagnoses(b"package p\nfunc f() {}\n"),
+        input: || Input::Diagnoses(b"package p\nfunc f() {}\n"),
         expect: Expect::Value(Seen::Diagnoses(0)),
     },
     Case {
         name: CaseName("a_file_that_is_broken_still_has_its_tree_and_a_report"),
         word: Word::Succeeds,
-        input: || Given::Diagnoses(b"package p\nfunc f( {\n"),
+        input: || Input::Diagnoses(b"package p\nfunc f( {\n"),
         expect: Expect::Value(Seen::Diagnoses(1)),
     },
     Case {
         name: CaseName("reading_a_file_twice_gives_the_same_tree"),
         word: Word::Succeeds,
-        input: || Given::Twice(b"package p\n\nfunc f() { x := []int{1, 2}; _ = x }\n"),
+        input: || Input::Twice(b"package p\n\nfunc f() { x := []int{1, 2}; _ = x }\n"),
         expect: Expect::Value(Seen::Same(true)),
     },
     Case {
         name: CaseName("a_group_of_parameters_that_share_a_type_is_one_field_however_long"),
         word: Word::Succeeds,
         input: || {
-            Given::Count(
+            Input::Count(
                 b"package p\nfunc f(a, b, c, d, e, f, g, h, i, j, k, l *byte) {}\n",
                 "field",
             )
@@ -261,7 +269,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_declaration_after_a_label_is_a_statement"),
         word: Word::Succeeds,
         input: || {
-            Given::Holds(
+            Input::Holds(
                 b"package p\nfunc f() {\nL:\n\tvar a int\n}\n",
                 "labeled-stmt ident ident-token colon decl-stmt gen-decl",
             )
@@ -272,7 +280,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("the_star_of_a_conversion_to_a_pointer_is_the_star_of_the_conversion"),
         word: Word::Succeeds,
         input: || {
-            Given::Holds(
+            Input::Holds(
                 b"package p\nvar a = *(*[8]byte)(s)\n",
                 "star-expr mul call-expr paren-expr",
             )
@@ -283,7 +291,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_label_with_no_statement_has_the_empty_statement_go_parser_makes"),
         word: Word::Succeeds,
         input: || {
-            Given::Holds(
+            Input::Holds(
                 b"package p\nfunc f() {\nL:\n}\n",
                 "labeled-stmt ident ident-token colon empty-stmt rbrace",
             )
@@ -294,7 +302,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_default_clause_in_a_select_is_a_comm_clause"),
         word: Word::Succeeds,
         input: || {
-            Given::Holds(
+            Input::Holds(
                 b"package p\nfunc f() {\n\tselect {\n\tdefault:\n\t}\n}\n",
                 "select-stmt select block-stmt lbrace comm-clause default",
             )
@@ -305,7 +313,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_type_switch_has_the_assignment_and_the_assertion_go_parser_makes"),
         word: Word::Succeeds,
         input: || {
-            Given::Holds(
+            Input::Holds(
                 b"package p\nfunc f() {\n\tswitch t := x.(type) {\n\t}\n}\n",
                 "type-switch-stmt switch assign-stmt ident ident-token define type-assert-expr",
             )
@@ -316,7 +324,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_tree_that_is_not_go_parsers_is_a_difference"),
         word: Word::Succeeds,
         input: || {
-            Given::Standard(
+            Input::Standard(
                 "package p\n",
                 "tree 0 N file 0 10\ntree 1 T package-token 0 7\n",
             )
@@ -328,7 +336,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("every_pinned_relation_corpus_and_suite_file_has_go_parsers_tree"),
         word: Word::Succeeds,
-        input: || Given::Pinned,
+        input: || Input::Pinned,
         expect: Expect::Value(Seen::Pinned(&[])),
     },
     Case {
@@ -336,7 +344,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             "every_file_go_parser_refuses_and_the_language_does_not_read_to_its_tree_has_a_syntax_error",
         ),
         word: Word::Succeeds,
-        input: || Given::Refused,
+        input: || Input::Refused,
         expect: Expect::Value(Seen::Refused(&[])),
     },
 ];
@@ -344,8 +352,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs one `tree_sitter_go` adapter test scenario.
 fn subject(given: Input) -> Result<Value, Failure> {
     Ok(match given {
-        Given::Outline(bytes) => Seen::Outline(leaked(outline(bytes).join(" | "))),
-        Given::Holds(bytes, window) => {
+        Input::Outline(bytes) => Seen::Outline(leaked(outline(bytes).join(" | "))),
+        Input::Holds(bytes, window) => {
             let window: Vec<&str> = window.split(' ').collect();
             Seen::Holds(
                 kinds(bytes)
@@ -353,28 +361,29 @@ fn subject(given: Input) -> Result<Value, Failure> {
                     .any(|each| each.iter().eq(window.iter())),
             )
         }
-        Given::Count(bytes, kind) => {
+        Input::Count(bytes, kind) => {
             Seen::Count(kinds(bytes).iter().filter(|each| *each == kind).count())
         }
-        Given::Spell(files) => Seen::Spelled(files.iter().all(|bytes| spelled(bytes))),
-        Given::Diagnoses(bytes) => {
-            Seen::Diagnoses(usize::from(tree_of(bytes).syntax_error_count()))
+        Input::Spell(files) => Seen::Spelled(files.iter().all(|bytes| spelled(bytes))),
+        Input::Diagnoses(bytes) => {
+            Seen::Diagnoses(usize::from(reading::tree_of(bytes).syntax_error_count()))
         }
-        Given::Twice(bytes) => Seen::Same(outline(bytes) == outline(bytes)),
-        Given::Standard(text, block_text) => {
-            Seen::Standard(differs(&ours(text.as_bytes()), &parsed(block_text)).map(leaked))
-        }
-        Given::Refused => {
-            let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-            let files = refused_files(&fixtures);
+        Input::Twice(bytes) => Seen::Same(outline(bytes) == outline(bytes)),
+        Input::Standard(text, block_text) => Seen::Standard(
+            walk::differs(&ours(text.as_bytes()), &walk::parsed(block_text)).map(leaked),
+        ),
+        Input::Refused => {
+            let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+            let files = walk::refused_files(&fixtures);
             if files.is_empty() {
                 return Err(());
             }
             let mut failing = Vec::new();
             for path in files {
                 let bytes = std::fs::read(&path).map_err(drop)?;
-                let reported = usize::from(tree_of(&bytes).syntax_error_count()) > 0;
-                let refused = acceptance(&String::from_utf8_lossy(&bytes)) == Acceptance::Refused;
+                let reported = usize::from(reading::tree_of(&bytes).syntax_error_count()) > 0;
+                let refused =
+                    walk::acceptance(&String::from_utf8_lossy(&bytes)) == Acceptance::Refused;
                 if !(reported && refused) {
                     failing.push(leaked(
                         path.strip_prefix(&fixtures)
@@ -386,12 +395,12 @@ fn subject(given: Input) -> Result<Value, Failure> {
             }
             Seen::Refused(Box::leak(failing.into_boxed_slice()))
         }
-        Given::Pinned => {
-            let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-            if !fixtures.join("standard").join("output.txt").is_file() {
+        Input::Pinned => {
+            let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+            if !fixtures.join(STANDARD).join("output.txt").is_file() {
                 return Err(());
             }
-            let files = pinned(&fixtures);
+            let files = walk::pinned(&fixtures);
             if files.is_empty() {
                 return Err(());
             }
@@ -399,7 +408,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
             for path in files {
                 let bytes = std::fs::read(&path).map_err(drop)?;
                 let text = String::from_utf8_lossy(&bytes);
-                if differs(&ours(&bytes), &walked(&text)).is_some() {
+                if walk::differs(&ours(&bytes), &walk::walked(&text)).is_some() {
                     differing.push(leaked(
                         path.strip_prefix(&fixtures)
                             .unwrap_or(&path)
@@ -413,8 +422,68 @@ fn subject(given: Input) -> Result<Value, Failure> {
     })
 }
 
+/// Counts only the prefix reads made by the injected reader.
+#[derive(Clone, Default)]
+struct PrefixLog(Arc<AtomicUsize>);
+
+impl Instruments for PrefixLog {
+    type Start = PointName;
+    fn enter(&self, point: PointName) -> Self::Start {
+        point
+    }
+    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
+        assert_eq!(start, PointName::from("language.source.prefix"));
+        let _previous = self.0.fetch_add(1, Ordering::Relaxed);
+    }
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+/// Run the same syntax contract with a separately observable source reader.
+fn check_source_reader() {
+    let log = PrefixLog::default();
+    let measured = reading::parser_with(wiring::source(log.clone()));
+    crate::outbound::syntax::fixtures::contract::check(&measured);
+    assert_eq!(
+        log.0.load(Ordering::Relaxed),
+        crate::outbound::syntax::fixtures::contract::CASES.len()
+            + crate::outbound::syntax::fixtures::contract::REUSE.len()
+    );
+}
+
 #[test]
 fn succeeds() {
-    check(&SyntaxTreeSitterGoAdapter);
-    run(CASES, Word::Succeeds, subject);
+    check_source_reader();
+    crate::outbound::syntax::fixtures::contract::check(&reading::parser_with(wiring::source(
+        QuietKit,
+    )));
+    cases::run(CASES, Word::Succeeds, subject);
+
+    // The syntax tree must preserve the exact quoted bytes. Project facts decode
+    // this same import lazily when they need its logical path.
+    let source = br#"package p
+import "f\x6dt"
+"#;
+    let tree = reading::tree_of(source);
+    let mut strings = Vec::new();
+    preorder(
+        tree.as_ref(),
+        Position::from(0_u32),
+        0,
+        &mut |at, _depth| {
+            if syntax_types::kind_of(Element::from((tree.as_ref(), at)).kind)
+                == Kind::Token(Token::String)
+            {
+                let span = Element::from((tree.as_ref(), at)).span;
+                strings.push((
+                    u32::from(span.start),
+                    u32::from(span.end),
+                    tree.decoded_of(at),
+                ));
+            }
+        },
+    );
+    assert_eq!(
+        strings,
+        [(17_u32, 25_u32, ryo_language::TokenText::AsWritten)]
+    );
 }

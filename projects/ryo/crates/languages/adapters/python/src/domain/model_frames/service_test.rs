@@ -1,11 +1,11 @@
 //! The `frames` service's cases, on values alone: what a frame holds of a name after bindings, a deletion and a join.
-
-use super::interface::ModelFrames as _;
-use super::service::ModelFramesService;
+use super::interface::ModelFramesServicePort;
 use super::types::{FrameModel, NameAbsence};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model_lexical::types::NamespaceKey;
 use crate::domain::model_names::types::NameCode;
+use crate::fixtures::contract::QuietKit;
 use ryo_language::Position;
 
 /// What the two arms of an alternative do with the one name, after the frame around them bound it.
@@ -55,14 +55,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject((first, second): Input) -> Value {
+fn subject(service: &impl ModelFramesServicePort, (first, second): Input) -> Value {
+    let frames = service;
     let key = NamespaceKey {
         scope: Position::from(0),
         name: NameCode(0),
     };
     let mut model = FrameModel::default();
-    let root = ModelFramesService.open(&mut model, None);
-    ModelFramesService.assign(
+    let root = frames.open(&mut model, None);
+    frames.assign(
         &mut model,
         root,
         key,
@@ -71,18 +72,18 @@ fn subject((first, second): Input) -> Value {
     );
     let mut arms = Vec::new();
     for (arm, definition) in [(first, Position::from(2)), (second, Position::from(3))] {
-        let frame = ModelFramesService.open(&mut model, Some(root));
+        let frame = frames.open(&mut model, Some(root));
         match arm {
             Arm::Nothing => {}
             Arm::Binds => {
-                ModelFramesService.assign(&mut model, frame, key, definition, NameAbsence::Present);
+                frames.assign(&mut model, frame, key, definition, NameAbsence::Present);
             }
-            Arm::Deletes => ModelFramesService.delete(&mut model, frame, key),
+            Arm::Deletes => frames.delete(&mut model, frame, key),
         }
         arms.push(frame);
     }
-    ModelFramesService.join(&mut model, root, &arms);
-    ModelFramesService.lookup(&model, root, key).map(|found| {
+    frames.join(&mut model, root, &arms);
+    frames.lookup(&model, root, key).map(|found| {
         (
             usize::from(found.end).saturating_sub(usize::from(found.start)),
             found.absence,
@@ -90,7 +91,39 @@ fn subject((first, second): Input) -> Value {
     })
 }
 
+fn check(service: &impl ModelFramesServicePort) {
+    let mut model = FrameModel::default();
+    let key = NamespaceKey {
+        scope: Position::from(0),
+        name: NameCode(0),
+    };
+    let parent = service.open(&mut model, None);
+    let value = Position::from(8);
+    service.assign(&mut model, parent, key, value, NameAbsence::Present);
+    let child = service.open(&mut model, Some(parent));
+    assert_eq!(
+        service
+            .lookup(&model, child, key)
+            .map(|found| found.absence),
+        Some(NameAbsence::Present)
+    );
+    service.delete(&mut model, child, key);
+    assert_eq!(
+        service
+            .lookup(&model, child, key)
+            .map(|found| found.absence),
+        Some(NameAbsence::Absent)
+    );
+    assert_eq!(
+        service
+            .lookup(&model, parent, key)
+            .map(|found| found.absence),
+        Some(NameAbsence::Present)
+    );
+}
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let service = super::factory::new(QuietKit);
+    check(&service);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }

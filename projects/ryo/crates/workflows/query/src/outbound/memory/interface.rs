@@ -4,7 +4,7 @@ use super::errors::MemoryError;
 use super::types::MemoryBytes;
 
 /// Resolves the configured run memory budget and reads the current process resident memory.
-pub trait MemoryPort: Send + Sync {
+pub(crate) trait MemoryOutboundPort: Send + Sync {
     /// Resolves the maximum memory budget permitted for the run.
     ///
     /// # Errors

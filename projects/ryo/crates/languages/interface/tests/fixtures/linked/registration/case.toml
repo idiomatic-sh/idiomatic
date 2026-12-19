@@ -1,0 +1,31 @@
+format = 1
+corpus = "Numbered language registration"
+corpus_revision = "d177ef5002b00ce8fc56c496deb7c1ad89664091"
+engine_revision = "d177ef5002b00ce8fc56c496deb7c1ad89664091"
+workload = "Install one checked language walk and its project engine as a shared connection."
+producer = "Handwritten registration for the connection test adapter. The expected lines give the language name, build, walk kind count, ordered project manifests and shared ownership of both engines."
+
+[components]
+"language.connection.register" = "src/connection/service.rs"
+
+[operations]
+"language.connection.register" = 1
+
+[expected_outputs]
+"language.connection.register" = ["registration"]
+
+[[points]]
+operation = "language.connection.register"
+point = "language.connection.register"
+calls = 1
+counts = {}
+
+[[files]]
+path = "request.txt"
+roles = ["input"]
+sha256 = "ce16ab8738787a5b6d186754dac4730f9f85d035820304794c30f0577318d024"
+
+[[files]]
+path = "connection.txt"
+roles = ["expected"]
+sha256 = "fdc1a83596e474d247aa93c379d157022b3f43a23dfceb4aa3e81519643993a7"

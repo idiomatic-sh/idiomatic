@@ -1,9 +1,11 @@
-//! Per-file project population (`ProjectPopulation`, `ProjectTables`) and closed population
+//! Per-file project population (`ProjectPopulation`, `ProjectTablesServicePort`) and closed population
 //! retention (`ClosedPopulations`).
 
-pub mod service;
+pub mod factory;
+pub mod interface;
+mod service;
 #[cfg(test)]
-mod service_test;
+pub(crate) mod service_test;
 pub mod types;
 #[cfg(test)]
 mod types_test;

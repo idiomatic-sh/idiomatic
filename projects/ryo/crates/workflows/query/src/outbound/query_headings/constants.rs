@@ -1,6 +1,6 @@
 //! Measuring-vocabulary literals for the `query_headings` port.
 
-/// Measuring point recorded around [`super::interface::QueryHeadingsPort::headings`].
+/// Measuring point recorded around [`super::interface::QueryHeadingsOutboundPort::headings`].
 pub(crate) const QUERY_HEADINGS_RESOLVE_POINT: &[u8] = b"query_headings.resolve";
 
 /// Count name reporting how many headings were resolved.

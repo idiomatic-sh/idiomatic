@@ -1,67 +1,34 @@
-//! Contract for the `packages` domain concept.
-
-use std::collections::BTreeMap;
-
-#[cfg(test)]
+//! Read Cargo package ownership and workspace membership.
 use super::errors::PackagesError;
-use super::types::{Analysis, Cause, Dependency, Diagnosed, PackageRefusal};
-use crate::domain::paths::types::RepoPath;
-#[cfg(test)]
+use super::types::Packages as PackagesData;
+use crate::domain::paths::types::{RepoPath, Settlement};
 use crate::domain::rust_targets::types::Manifest;
 use crate::domain::workspaces::types::Looking;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use std::collections::BTreeSet;
 
-/// Operations provided by the `packages` domain concept.
-pub(crate) trait Packages {
-    /// The manifest of the workspace the package at `candidate` is in.
-    #[cfg(test)]
-    fn root_for(
+/// Read Cargo packages with the selected project policies.
+pub(crate) trait PackagesServicePort {
+    /// The manifest of the workspace the package at `candidate` is in: its own when it is in none or is left out of the one above it.
+    ///
+    /// # Errors
+    ///
+    /// `NotAMember` when a workspace above it neither holds it nor leaves it out, `NoWorkspaceToInheritFrom` when it takes a value from a
+    /// workspace it is not in, `Workspaces` when the workspace cannot be read.
+    fn workspace_root(
         &self,
         looking: &mut Looking,
         candidate: &RepoPath,
         manifest: &Manifest,
     ) -> Result<RepoPath, PackagesError>;
+    /// Gather manifest paths for package members, dependencies and target roots.
+    fn named_manifests(&self, packages: &PackagesData) -> BTreeSet<RepoPath>;
+    /// Select supplied Cargo manifests in the caller's order.
+    fn candidates(&self, supplied: &[ManifestFile]) -> Vec<RepoPath>;
+
+    /// Whether discovery can finish without further repository reads.
+    fn settled(&self, looking: &Looking) -> Settlement;
 
     /// What the manifests of the repository declare. `manifests` are the paths of the files named `Cargo.toml`.
-    fn read(&self, manifests: &[RepoPath], looking: &mut Looking) -> super::types::Packages;
-
-    /// The name `text` as a name made after the files were read: the manifests' texts are in no file's bytes.
-    fn named(
-        &self,
-        symbols: &mut ryo_language::Symbols,
-        text: ryo_language::NameText<'_>,
-    ) -> ryo_language::Symbol;
-
-    /// Why a manifest Cargo refused leaves the rows of a relation partly read.
-    fn refusal_cause(&self, refusal: &PackageRefusal) -> Cause;
-
-    /// Whether a refused manifest leaves which workspace holds it unread.
-    fn refused_membership(&self, refusal: &PackageRefusal) -> Analysis;
-
-    /// The manifests refused that are among the `files` the run lists.
-    fn diagnoses_in(
-        &self,
-        files: &[ryo_language::FilePath],
-        packages: &super::types::Packages,
-    ) -> Vec<Diagnosed>;
-
-    /// Whether the package a dependency is on is held by no workspace that was read.
-    fn is_unanalyzed(&self, packages: &super::types::Packages, dependency: &Dependency)
-    -> Analysis;
-
-    /// The manifests the packages name that are not among the `files` the run lists.
-    fn unlisted_among(
-        &self,
-        files: &[ryo_language::FilePath],
-        packages: &super::types::Packages,
-    ) -> Vec<RepoPath>;
-
-    /// The number of each manifest the packages name.
-    fn numbered(
-        &self,
-        files: &[ryo_language::FilePath],
-        packages: &super::types::Packages,
-    ) -> BTreeMap<RepoPath, ryo_language::FileId>;
-
-    /// Why a dependency on a package that no workspace holds leaves the rows partly read.
-    fn unanalyzed_cause(&self, dependency: &Dependency) -> Cause;
+    fn read(&self, manifests: &[RepoPath], looking: &mut Looking) -> PackagesData;
 }

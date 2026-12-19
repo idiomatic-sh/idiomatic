@@ -1,22 +1,14 @@
 //! Contract for the `links` domain concept.
 
-use super::types::{
-    GoFileIndex, ImportOutcome, Layout, Linked, Owner, PackageImportLink, UnlinkedFile,
-};
+use super::types::{GoFileIndex, ImportOutcome, Layout, Linked, Owner};
 use crate::domain::fact_notes::types::{ImportPath, Note};
-use crate::domain::modules::types::{Cause, Directory, GoModules, Manifest};
-use ryo_language::{ByteSpan, FileId, FilePath, ManifestInput};
-
+use crate::domain::modules::types::{Directory, GoModules, Manifest};
+use ryo_language::FileId;
+use ryo_language::author::types::FilePath;
 /// Operations for resolving cross-file Go package import links.
-pub(crate) trait Links {
+pub(crate) trait LinksServicePort: Send + Sync {
     /// Converts a `GoFileIndex` to a `FileId`.
     fn file_id(&self, place: GoFileIndex) -> FileId;
-    /// Returns the byte span of an import link.
-    fn link_span(&self, link: &PackageImportLink) -> ByteSpan;
-    /// Returns the partial-read cause for an unlinked file.
-    fn cause_of(&self, unresolved: &UnlinkedFile) -> Cause;
-    /// Borrows the resolved modules from a `ManifestInput<Linked>`.
-    fn modules_in<'a>(&self, input: &ManifestInput<'a, Linked>) -> &'a GoModules;
     /// Builds the package/module directory layout for a repository.
     fn layout_of<'a>(&self, files: &'a [FilePath], modules: &'a GoModules) -> Layout<'a>;
     /// Finds the nearest owning Go module for `directory`.

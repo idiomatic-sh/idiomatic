@@ -1,6 +1,6 @@
 //! The `manifest_reading` port's failures.
 
-use ryo_language::ToolMessage;
+use ryo_language::author::types::ToolMessage;
 
 /// Why an operation of `project` failed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

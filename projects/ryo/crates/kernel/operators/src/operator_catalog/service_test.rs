@@ -1,12 +1,21 @@
 //! Query vocabulary and source-order schema contracts.
-use super::service::OperatorCatalogService;
+use super::errors::OperatorFault;
+use super::interface::OperatorCatalogServicePort;
+use super::types::{OperatorWord, ProjectArguments};
+use crate::operator_catalog::concepts::operator_bindings;
+use crate::operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort;
+use crate::operator_catalog::concepts::operator_selection::interface::OperatorSelectionServicePort;
 use crate::{
-    OperatorCall, OperatorCatalog as _, OperatorLookup, OperatorName, SetArguments, StepInputs,
-    WorklistArguments,
+    operands::types::StepInputs, operator_catalog::errors::InvalidPatternFault,
+    operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::UnsupportedRenderFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorLookup,
+    operator_catalog::types::OperatorName, operator_catalog::types::SetArguments,
+    operator_catalog::types::WorklistArguments,
 };
+use CellKind::{File, Node, Number};
 use instrumentation::Off;
-use ryo_table::table::service::columns;
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 
 fn column(spelling: &str) -> ColumnName {
     spelling.to_owned().into()
@@ -23,8 +32,108 @@ fn schema(names: &[(&str, CellKind)]) -> Shape {
 }
 
 #[test]
+fn typed_call_tags_match_the_selected_items_for_every_physical_operator() {
+    let catalog = super::factory::new(operator_bindings::factory::new(Off), Off);
+    let mut observed = Vec::new();
+    for call in crate::test_operations::calls() {
+        let name = OperatorName::from(&call);
+        assert_eq!(catalog.name(&call), name);
+        observed.push(name);
+    }
+    for &name in catalog.operators() {
+        // Join is an authored alias of Select with no independent physical call.
+        if name != OperatorName::Join {
+            assert!(
+                observed.contains(&name),
+                "missing physical call for {name:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn catalog_contract() {
+    check(&super::factory::new(
+        operator_bindings::factory::new(Off),
+        Off,
+    ));
+}
+
+fn check(
+    catalog: &(
+         impl OperatorCatalogServicePort
+         + OperatorSelectionServicePort<Items: OperatorBindingsServicePort>
+     ),
+) {
+    let authored = [
+        OperatorName::SpanBetween,
+        OperatorName::SpanBounds,
+        OperatorName::SourceMatches,
+        OperatorName::RenderSyntax,
+        OperatorName::FitsRendered,
+        OperatorName::Replace,
+        OperatorName::OrderedMatch,
+        OperatorName::AsOf,
+        OperatorName::OrderedDfs,
+        OperatorName::Worklist,
+        OperatorName::Select,
+        OperatorName::Project,
+        OperatorName::Extend,
+        OperatorName::Join,
+        OperatorName::Union,
+        OperatorName::Intersection,
+        OperatorName::Difference,
+        OperatorName::Antijoin,
+        OperatorName::GroupCount,
+        OperatorName::GroupDigest,
+        OperatorName::GroupMin,
+        OperatorName::GroupMax,
+        OperatorName::GroupOrdinal,
+        OperatorName::Capture,
+        OperatorName::Words,
+        OperatorName::Rank,
+        OperatorName::Axis,
+        OperatorName::Rows,
+        OperatorName::Closure,
+        OperatorName::Follow,
+        OperatorName::Cycles,
+        OperatorName::Order,
+        OperatorName::Prefixes,
+        OperatorName::SubtreeClass,
+    ];
+    assert_eq!(catalog.operators(), authored);
+    assert_eq!(
+        catalog.find("project".into()),
+        OperatorLookup::Named(OperatorName::Project)
+    );
+    assert_eq!(catalog.find("base".into()), OperatorLookup::Unknown);
+    assert_eq!(
+        catalog.word(OperatorName::Project),
+        OperatorWord::from("project")
+    );
+
+    let project = OperatorCall::Project(ProjectArguments {
+        from: 7.into(),
+        columns: vec![column("line"), column("file")],
+    });
+    let input = schema(&[("file", File), ("id", Node), ("line", Number)]);
+    let expected = schema(&[("line", Number), ("file", File)]);
+    assert_eq!(
+        catalog.selected_operators().sources(&project),
+        StepInputs(vec![7.into()])
+    );
+    assert_eq!(catalog.name(&project), OperatorName::Project);
+    assert_eq!(catalog.inputs(&project), StepInputs(vec![7.into()]));
+    assert_eq!(catalog.shape(&project, &[&input]), Ok(expected));
+    assert_eq!(
+        catalog.shape(&project, &[]),
+        Err(OperatorFault::MissingInput)
+    );
+}
+
+#[test]
 fn every_name_round_trips() {
-    let catalog = OperatorCatalogService::new(Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let names = catalog.operators();
     assert_eq!(names.len(), 34);
     assert_eq!(names.first(), Some(&OperatorName::SpanBetween));
@@ -45,7 +154,7 @@ fn every_name_round_trips() {
 }
 #[test]
 fn inputs_in_written_order() {
-    let catalog = OperatorCatalogService::new(Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let left = 1.into();
     let right = 2.into();
     let call = OperatorCall::Difference(SetArguments {
@@ -67,8 +176,7 @@ fn inputs_in_written_order() {
 
 #[test]
 fn shape_from_inputs_only() {
-    use CellKind::{File, Node, Number};
-    let catalog = OperatorCatalogService::new(Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let roots = schema(&[("root", Node), ("file", File), ("state", Number)]);
     let edges = schema(&[
         ("source", Node),
@@ -112,17 +220,16 @@ fn shape_from_inputs_only() {
         ("before", Number),
         ("reached", Number),
     ]);
-    assert_eq!(columns(&actual), columns(&expected));
+    assert_eq!(actual.as_ref(), expected.as_ref());
     assert!(matches!(
         catalog.shape(&call, &[&lattice, &roots]),
-        Err(crate::OperatorFault::MissingInput)
+        Err(OperatorFault::MissingInput)
     ));
 }
 
 /// Keep the public text printed before moving the messages onto the error vocabulary.
 #[test]
 fn fault_messages_preserve_external_diagnostics() {
-    use super::errors::OperatorFault;
     let cases = [
         (OperatorFault::SourceNotText, "a source that is no text"),
         (OperatorFault::LiteralRowWidth, "literal row width"),
@@ -150,23 +257,21 @@ fn fault_messages_preserve_external_diagnostics() {
         (OperatorFault::WrongOperation, "wrong operation"),
         (OperatorFault::WrongTest, "wrong test"),
         (
-            OperatorFault::NoColumnNamed {
+            OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
                 name: "missing".to_owned().into(),
-                shape: schema(&[("second", CellKind::File), ("first", CellKind::Number)]),
-            },
+                shape: schema(&[("second", File), ("first", Number)]),
+            })),
             "no column missing in [\"second\", \"first\"]",
         ),
         (
-            OperatorFault::InvalidPattern {
+            OperatorFault::InvalidPattern(Box::new(InvalidPatternFault {
                 pattern: "[".to_owned().into(),
                 reason: "unclosed class".to_owned().into(),
-            },
+            })),
             "regex [: unclosed class",
         ),
         (
-            OperatorFault::MissingCapture {
-                capture: "word".to_owned().into(),
-            },
+            OperatorFault::MissingCapture(Box::new("word".to_owned().into())),
             "missing capture word",
         ),
         (
@@ -174,10 +279,10 @@ fn fault_messages_preserve_external_diagnostics() {
             "no column 98",
         ),
         (
-            OperatorFault::UnsupportedRender {
+            OperatorFault::UnsupportedRender(Box::new(UnsupportedRenderFault {
                 context: "annotation".to_owned().into(),
                 reason: 7.into(),
-            },
+            })),
             "unresolved render in annotation: 7",
         ),
         (
@@ -193,10 +298,10 @@ fn fault_messages_preserve_external_diagnostics() {
         (OperatorFault::Withheld(7.into()), "withheld input 7"),
     ];
     for (fault, expected) in cases {
-        let diagnostic: &dyn std::error::Error = &fault;
-        assert_eq!(diagnostic.to_string(), expected);
-        assert!(diagnostic.source().is_none());
+        assert_eq!(fault.to_string(), expected);
+        assert!(std::error::Error::source(&fault).is_none());
     }
 }
 
 mod schema;
+mod selection;

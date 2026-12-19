@@ -1,0 +1,42 @@
+description = "The public inbound trait and its operation."
+why = "The caller can name every value in the signature through this use case’s public contract modules."
+content = '''
+//! What `{{ part }}` offers its callers.
+{% if scaffold | default(false) %}
+use super::errors::{{ part | pascal }}Error;
+use super::types::{{ "{" }}{{ part | pascal }}Report, {{ part | pascal }}Request};
+{% endif %}
+/// Runs `{{ part }}` with dependencies bound at construction.
+pub trait {{ part | pascal }}UseCase {
+{%- if scaffold | default(false) %}
+    /// # Errors
+    ///
+    /// Returns the reason the operation failed.
+    fn {{ part }}(&self, request: {{ part | pascal }}Request) -> Result<{{ part | pascal }}Report, {{ part | pascal }}Error>;
+{%- endif %}
+}
+'''
+
+[params]
+part = { type = "identifier", from = "directory-name", description = "The use case name." }
+
+[given]
+file = 'interface.rs'
+params = { part = 'greet' }
+
+[[scenarios]]
+id = 'inbound-signature'
+scenario = 'The caller supplies a request and receives a report or an error.'
+given.files.'interface.rs' = '''
+use super::errors::GreetError;
+use super::types::{GreetReport, GreetRequest};
+
+pub trait GreetUseCase {
+    fn greet(&self, request: GreetRequest) -> Result<GreetReport, GreetError>;
+}
+'''
+
+[[scenarios]]
+id = 'missing-interface'
+scenario = 'The public trait must be present.'
+then.findings = [{ rule = '#count', path = '.' }]

@@ -1,9 +1,9 @@
 //! Independent distinct cells guard the public resolution fact layout.
-use super::super::interface::RelationsItem as _;
-use super::item::{BindingResolution, BindingResolutionRow};
-use crate::Symbol;
-use crate::{FileId, Integer, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::BindingResolutionRow;
+use crate::cells::types::{FileId, Integer, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn distinct_identities_and_depths_preserve_their_columns() {
@@ -19,7 +19,7 @@ fn distinct_identities_and_depths_preserve_their_columns() {
         CellWord::from(19_u64),
         CellWord::from(90_194_313_239_u64),
     ];
-    let actual = BindingResolution::words(BindingResolutionRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(BindingResolutionRow {
         reference: NodeId::from(3_u64),
         event: NodeId::from(5_u64),
         kind: Symbol::from(7_u32),

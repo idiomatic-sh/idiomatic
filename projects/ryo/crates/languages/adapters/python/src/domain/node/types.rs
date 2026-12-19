@@ -1,12 +1,18 @@
 //! The types of the `node` concept: the parser's own tree of one file, read in place. A syntax node has the id the walk gave it as it
 //! opened (pre-order, from zero), which the walk also keeps in the parser's own node index, so a typed child answers its id; the
 //! typed node of each id is kept beside the engine's node table.
-
 use crate::domain::labels::types::Field;
-use crate::domain::model::types::BindingAnnotationTiming;
+use crate::domain::model::types::TextBuffer;
+use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
-use ruff_python_ast::AnyNodeRef;
-use ryo_language::{FileId, FileTree, FileTreeWriter, NameText, Position, SyntaxCompleteness};
+use ruff_python_ast::{AnyNodeRef, Mod, ModExpression};
+use ryo_language::Count;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::author::types::SyntaxCompleteness;
 
 /// Whether the parser read the whole file, and whether its lexer did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,7 +35,7 @@ pub(crate) struct WalkedTree<'t> {
     /// Whether the module postpones the evaluation of its annotations.
     pub(crate) annotations: BindingAnnotationTiming,
     /// What a declaration without a value does to its name: binds it in a stub.
-    pub(crate) declarations: crate::domain::model::types::AnnotatedDeclarations,
+    pub(crate) declarations: AnnotatedDeclarations,
     /// The string literals the walk met since it last asked which of them are type expressions.
     pub(crate) strings: Vec<StringSite>,
     /// The imported names the walk met: the places of the aliases of the file's import statements.
@@ -40,15 +46,13 @@ pub(crate) struct WalkedTree<'t> {
     pub(crate) text: NameText<'t>,
     /// Whether the file was read whole.
     pub(crate) completeness: Wholeness,
-    /// The names the walk interned: of each node, and of each name token of the file's own tree.
-    pub(crate) names: crate::domain::model_lexical::types::WalkNames,
 }
 
 /// One walked file as a filler reads it: the engine's node table, the typed node of each syntax node and the text.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct SyntaxFile<'f> {
     /// The node table the walk wrote.
-    pub(crate) table: &'f FileTree,
+    pub(crate) table: &'f FileColumns,
     /// The typed node of each syntax node of the file's own tree, by its id.
     pub(crate) nodes: &'f [AnyNodeRef<'f>],
     /// Every typed node by its place, with its parent and the end of its subtree: the file's own tree, then the nodes of each
@@ -63,7 +67,7 @@ pub(crate) struct SyntaxFile<'f> {
 }
 
 /// A syntax node of a walked file: its id and its typed node.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Numbered<'f> {
     /// The id the walk gave it.
     pub(crate) id: Position,
@@ -72,7 +76,7 @@ pub(crate) struct Numbered<'f> {
 }
 
 /// A child of a node and the field it fills, as the typed node says it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ChildField<'t> {
     /// The child.
     pub(crate) child: AnyNodeRef<'t>,
@@ -112,8 +116,6 @@ pub(crate) struct StringSite {
 /// Reusable per-worker buffers handed to the syntax adapter and returned after each file.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct WalkBuffers {
-    /// Interned names of each node and name token.
-    pub(crate) names: crate::domain::model_lexical::types::WalkNames,
     /// Parent position per syntax node.
     pub(crate) parents: Vec<Position>,
     /// Subtree end position per syntax node.
@@ -125,17 +127,71 @@ pub(crate) struct WalkBuffers {
     /// Embedded annotation segments.
     pub(crate) segments: Vec<EmbeddedSite>,
     /// Open node end offsets during syntax walking.
-    pub(crate) open_ends: Vec<ryo_language::Offset>,
+    pub(crate) open_ends: Vec<Offset>,
     /// Reusable host list for string-annotation expansion rounds.
     pub(crate) hosts: Vec<Position>,
 }
 
-/// What a walk hands its caller, and what it asks of it.
+/// Completed syntax AST lent after walking a file, with token streams and temporary walk buffers
+/// already dropped so typed node indexing can be materialized lazily on demand.
 #[derive(Debug)]
-pub(crate) enum Walked<'b, 'w, 't> {
-    /// The tree so far, with the strings the walk met since it last asked: the caller answers the places of those the language
-    /// reads as type expressions, and the walk embeds the expression of each that parses as one.
-    Strings(&'b WalkedTree<'t>),
-    /// The whole tree, whose table the builder holds, lent while the parses live: the caller reads it and answers nothing.
-    Whole(&'b mut FileTreeWriter<'w>, &'b mut WalkedTree<'t>),
+pub(crate) struct WalkedAst {
+    /// Parsed module syntax (tokens already dropped); `None` only in syntax-port fakes.
+    pub(crate) module: Option<Mod>,
+    /// Parsed embedded string-annotation expressions in segment order (tokens already dropped).
+    pub(crate) embedded: Vec<ModExpression>,
+    /// Total syntax node count across module and embedded segments.
+    pub(crate) node_count: Count,
+    /// The parent of each syntax node, by its id; the root is its own.
+    pub(crate) parents: Vec<Position>,
+    /// Where the subtree of each syntax node ends, by its id.
+    pub(crate) ends: Vec<Position>,
+    /// The embedded segments written, in the order they were written.
+    pub(crate) segments: Vec<EmbeddedSite>,
+    /// Whether the module postpones the evaluation of its annotations.
+    pub(crate) annotations: BindingAnnotationTiming,
+    /// What a declaration without a value does to its name: binds it in a stub.
+    pub(crate) declarations: AnnotatedDeclarations,
+    /// Byte-preserving replacement text only for malformed UTF-8. Valid input stays borrowed from the request.
+    pub(crate) recovered: Option<TextBuffer>,
+    /// Whether the file was read whole.
+    pub(crate) completeness: Wholeness,
+}
+
+/// Immutable borrowed view of a walked AST's syntax trees for lazy typed-node indexing.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WalkedAstView<'t> {
+    /// Parsed module syntax; `None` only in syntax-port fakes.
+    pub(crate) module: Option<&'t Mod>,
+    /// Parsed embedded string-annotation expressions in segment order.
+    pub(crate) embedded: &'t [ModExpression],
+    /// Total syntax node count across module and embedded segments.
+    pub(crate) node_count: Count,
+}
+
+impl<'t> From<&'t WalkedAst> for WalkedAstView<'t> {
+    fn from(ast: &'t WalkedAst) -> Self {
+        Self {
+            module: ast.module.as_ref(),
+            embedded: &ast.embedded,
+            node_count: ast.node_count,
+        }
+    }
+}
+
+/// Pre-order typed node index materialized lazily from `WalkedAst` when a filler reads typed AST.
+#[derive(Debug)]
+pub(crate) struct TypedIndex<'t> {
+    /// The typed node of each syntax node, by its id (module followed by each embedded segment).
+    pub(crate) nodes: Vec<AnyNodeRef<'t>>,
+}
+
+/// Operations selected for one worker.
+pub(crate) struct TokenInputs<N, Voc, Q> {
+    /// Selected lookup.
+    pub(crate) lookup: Q,
+    /// Selected spelling.
+    pub(crate) spelling: Voc,
+    /// Selected nodes.
+    pub(crate) nodes: N,
 }

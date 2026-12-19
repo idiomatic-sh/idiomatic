@@ -1,10 +1,13 @@
 //! The `unresolved_names` service's cases: the reasons are declared in their order.
-
-use super::interface::UnresolvedNames as _;
-use super::service::UnresolvedNamesService;
+use super::interface::UnresolvedNamesServicePort;
 use super::types::Unresolved;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::language::constants::UNKNOWN_REASONS;
+use crate::fixtures::contract::QuietKit;
+use ryo_language::TermsServicePort as Terms;
+use ryo_language::UnknownReason;
+use ryo_replay::PointProbe;
 use strum::IntoEnumIterator as _;
 
 /// Nothing is given: the reasons are the subject.
@@ -30,24 +33,62 @@ fn subject((): Input) -> Result<Value, Failure> {
     let numbered = Unresolved::iter()
         .zip(UNKNOWN_REASONS)
         .all(|(reason, each)| {
-            UnresolvedNamesService.unknown(reason)
-                == ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, each.reason)
+            crate::domain::unresolved_names::factory::new(
+                ryo_provider_fixtures::terms(QuietKit),
+                QuietKit,
+            )
+            .unknown(reason)
+                == Terms::unknown_symbol(&ryo_provider_fixtures::terms(QuietKit), each.reason)
         });
     if !numbered
         || declared.get(..reasons.len()) != Some(reasons.as_slice())
         || declared.len() != reasons.len() + 1
         || declared.last() != Some(&"semantic-rendering-unsupported")
-        || UNKNOWN_REASONS[reasons.len()].reason
-            != ryo_language::unknown_reason_from_le_bytes((24_u8).to_le_bytes())
-        || UnresolvedNamesService.unknown(Unresolved::WildcardImport)
-            == UnresolvedNamesService.unknown(Unresolved::StarBase)
+        || UNKNOWN_REASONS[reasons.len()].reason != UnknownReason::from(24_u8)
+        || crate::domain::unresolved_names::factory::new(
+            ryo_provider_fixtures::terms(QuietKit),
+            QuietKit,
+        )
+        .unknown(Unresolved::WildcardImport)
+            == crate::domain::unresolved_names::factory::new(
+                ryo_provider_fixtures::terms(QuietKit),
+                QuietKit,
+            )
+            .unknown(Unresolved::StarBase)
     {
         return Err(());
     }
     Ok(true)
 }
 
+/// Qualified paths use the reserved origin reason.
+fn check(service: &impl UnresolvedNamesServicePort) {
+    let expected = Terms::unknown_symbol(
+        &ryo_provider_fixtures::terms(QuietKit),
+        UnknownReason::from(23),
+    );
+    assert_eq!(service.unknown_path(), expected);
+}
+
+/// Measure the fine-grained operation with its leaf clock selected.
+fn qualified_origin() {
+    const POINT: &str = "ryo_python::domain::unresolved_names::service::OriginSymbols.unknown_path";
+    let point = PointProbe::new(POINT);
+    let service = super::factory::new(
+        ryo_provider_fixtures::terms(point.worker().at_point(POINT)),
+        point.worker().at_point(POINT),
+    );
+    point
+        .verify_once(|| check(&service))
+        .expect("one selected leaf clock");
+}
+
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    check(&super::factory::new(
+        ryo_provider_fixtures::terms(QuietKit),
+        QuietKit,
+    ));
+    cases::run(CASES, Word::Succeeds, subject);
+    qualified_origin();
 }

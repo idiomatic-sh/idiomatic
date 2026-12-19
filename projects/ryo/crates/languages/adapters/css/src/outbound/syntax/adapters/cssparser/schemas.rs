@@ -3,16 +3,21 @@
 //! error.
 
 use super::constants::{
-    BAD_STRING, BAD_URL, REFUSED, UNMATCHED_BRACE, UNMATCHED_BRACKET, UNMATCHED_PARENTHESIS,
+    BAD_STRING, BAD_URL, IMPORT, REFUSED, RULE_BODIES, UNMATCHED_BRACE, UNMATCHED_BRACKET,
+    UNMATCHED_PARENTHESIS, URL,
 };
-use super::types::{Met, Pieces};
+use super::types::{
+    Body, Contents, CssText, DiagnosticSpan, Met, ParseDiagnostic, Pieces, Recovered, RecoveryList,
+};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::TextBuffer;
+use crate::domain::file_view::types::{TextBuffer, TextIndex, TextRange};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token as Lexeme;
-use cssparser::{ParseErrorKind, Token};
-use ryo_language::{NameText, ReportText};
+use cssparser::{Delimiter, ParseError, ParseErrorKind, Parser, Token};
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::ReportText;
 use std::fmt::Write as _;
 
 /// A token of the library.
@@ -174,17 +179,225 @@ pub(super) fn met(token: &Token<'_>) -> Met {
     }
 }
 
-/// Writes what the library says of an error of its rule parsers into `text`, cleared first.
-pub(super) fn error_message(kind: &ParseErrorKind<()>, text: &mut TextBuffer) {
-    text.0.clear();
+/// Appends what the library says of an error of its rule parsers into `text` and returns the written range.
+pub(super) fn append_error_message(kind: &ParseErrorKind<()>, text: &mut TextBuffer) -> TextRange {
+    let start = TextIndex(text.0.len());
     match kind {
         ParseErrorKind::Basic(basic) => {
             if write!(text.0, "{basic}").is_err() {
-                text.0.clear();
+                text.0.truncate(start.0);
                 text.0.push_str(REFUSED);
             }
         }
         ParseErrorKind::Custom(()) => text.0.push_str(REFUSED),
+    }
+    TextRange {
+        start,
+        end: TextIndex(text.0.len()),
+    }
+}
+
+/// Formats a recovered `cssparser` rule or declaration error into `error_text` and returns its diagnostic record.
+pub(super) fn recovered_diagnostic(
+    error: &ParseError<()>,
+    window: CssText<'_>,
+    before: TextIndex,
+    slice: Recovered<'_>,
+    list: RecoveryList,
+    error_text: &mut TextBuffer,
+) -> ParseDiagnostic {
+    let message = append_error_message(&error.kind, error_text);
+    let start = recovered_start(window, before, slice, list);
+    ParseDiagnostic::Error {
+        message,
+        start,
+        end: TextIndex(start.0 + slice.0.len()),
+    }
+}
+
+/// Resolves one recorded `ParseDiagnostic` into its file byte span and message text.
+pub(super) fn diagnostic_span(
+    base: TextIndex,
+    error_text: &TextBuffer,
+    diagnostic: ParseDiagnostic,
+) -> DiagnosticSpan<'_> {
+    match diagnostic {
+        ParseDiagnostic::Static {
+            message,
+            start,
+            end,
+        } => DiagnosticSpan {
+            from: offset(base, start),
+            to: offset(base, end),
+            message: NameText::from(<&str>::from(message)),
+        },
+        ParseDiagnostic::Error {
+            message,
+            start,
+            end,
+        } => DiagnosticSpan {
+            from: offset(base, start),
+            to: offset(base, end),
+            message: NameText::from(text_slice(error_text, message)),
+        },
+    }
+}
+
+/// Returns the substring in `text` covered by `range`, or empty if out of bounds.
+fn text_slice(text: &TextBuffer, range: TextRange) -> &str {
+    text.0.get(range.start.0..range.end.0).unwrap_or_default()
+}
+
+/// The offset in the file of a place of the readable stylesheet slice.
+pub(super) fn offset(base: TextIndex, at: TextIndex) -> Offset {
+    Offset::from(u32::try_from(base.0 + at.0).unwrap_or(u32::MAX))
+}
+
+/// Where the parser is, in bytes from the start of its text.
+pub(super) fn place(input: &Parser<'_>) -> TextIndex {
+    TextIndex(input.position().byte_index())
+}
+
+/// Whether the value `input` holds has a `{}` block at its top beside other content.
+pub(super) fn contents(input: &mut Parser<'_>) -> Contents {
+    let mut block = false;
+    let mut content = 0_usize;
+    while let Ok(token) = input.next() {
+        block |= matches!(token, Token::CurlyBracketBlock);
+        content += 1;
+    }
+    if block && content > 1 {
+        Contents::HoldsBlock
+    } else {
+        Contents::Plain
+    }
+}
+
+/// What the body of the at-rule `name` holds: rules for an at-rule CSS defines so, with or without a vendor prefix (`-webkit-`).
+pub(super) fn body_of(name: NameText<'_>) -> Body {
+    let raw: &str = name.into();
+    let unprefixed = raw
+        .strip_prefix('-')
+        .and_then(|rest| rest.split_once('-'))
+        .map_or(raw, |(_, rest)| rest);
+    if RULE_BODIES
+        .iter()
+        .any(|each| each.eq_ignore_ascii_case(unprefixed))
+    {
+        Body::Rules
+    } else {
+        Body::Components
+    }
+}
+
+/// Read a written URL or import without consuming the following parser input.
+pub(super) fn target<'a>(
+    parser: &mut Parser<'_>,
+    token: &'a Token<'_>,
+    text: &'a mut TextBuffer,
+) -> Option<NameText<'a>> {
+    if let Token::UnquotedUrl(url) = token {
+        return Some(NameText::from(url.as_ref()));
+    }
+    if let Token::Function(name) = token
+        && name.eq_ignore_ascii_case(URL)
+    {
+        let state = parser.state();
+        let found = parser.parse_nested_block(|inner| {
+            let url = inner.expect_string()?;
+            text.0.clear();
+            text.0.push_str(url.as_ref());
+            Ok::<_, ParseError<()>>(())
+        });
+        parser.reset(&state);
+        // A malformed URL has no resolved import target.
+        if found.is_err() {
+            return None;
+        }
+    } else if let Token::AtKeyword(name) = token
+        && name.eq_ignore_ascii_case(IMPORT)
+    {
+        let state = parser.state();
+        let found = parser.expect_url_or_string();
+        parser.reset(&state);
+        text.0.clear();
+        let Ok(target) = found else {
+            return None;
+        };
+        text.0.push_str(target.as_ref());
+    } else {
+        return None;
+    }
+    Some(NameText::from(text.0.as_str()))
+}
+
+/// Advances `scan` past leading whitespace, comments, CDO (`<!--`), and CDC (`-->`).
+fn skip_sheet_trivia(scan: &mut Parser<'_>) {
+    loop {
+        let state = scan.state();
+        if !matches!(
+            scan.next_including_whitespace_and_comments(),
+            Ok(Token::WhiteSpace(..) | Token::Comment(..) | Token::CDO | Token::CDC)
+        ) {
+            scan.reset(&state);
+            return;
+        }
+    }
+}
+
+/// Where the at-keyword that ends at `at` starts: the last token before it.
+pub(super) fn keyword_start(text: CssText<'_>, written: TextIndex, at: TextIndex) -> TextIndex {
+    let from = written.min(at);
+    let mut parser = Parser::new(text.0.get(from.0..at.0).unwrap_or_default());
+    let mut start = from;
+    loop {
+        let before = TextIndex(from.0 + place(&parser).0);
+        if parser.next_including_whitespace_and_comments().is_err() {
+            return start;
+        }
+        start = before;
+    }
+}
+
+/// Locates the exact start offset of a recovered `slice` within `window` (starting at `before`) without pointer arithmetic.
+pub(super) fn recovered_start(
+    window: CssText<'_>,
+    before: TextIndex,
+    slice: Recovered<'_>,
+    list: RecoveryList,
+) -> TextIndex {
+    let mut scan = Parser::new(window.0);
+    match list {
+        RecoveryList::RuleBody => loop {
+            scan.skip_whitespace();
+            let pos = place(&scan);
+            match scan.next_including_whitespace_and_comments() {
+                Ok(
+                    Token::CloseCurlyBracket
+                    | Token::WhiteSpace(..)
+                    | Token::Semicolon
+                    | Token::Comment(..),
+                ) => {}
+                Ok(_) | Err(_) => return TextIndex(before.0 + pos.0),
+            }
+        },
+        RecoveryList::Stylesheet => {
+            skip_sheet_trivia(&mut scan);
+            let pos = place(&scan);
+            if window
+                .0
+                .get(pos.0..)
+                .is_some_and(|rest| rest.starts_with(slice.0))
+            {
+                return TextIndex(before.0 + pos.0);
+            }
+            let delimiters = Delimiter::Semicolon | Delimiter::CurlyBracketBlock;
+            match scan.parse_until_after(delimiters, |_| Ok::<(), ParseError<()>>(())) {
+                Ok(()) | Err(_) => {}
+            }
+            skip_sheet_trivia(&mut scan);
+            TextIndex(before.0 + place(&scan).0)
+        }
     }
 }
 

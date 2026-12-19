@@ -4,25 +4,32 @@ use super::constants::{
     MODULE_MARKER_PATH_IS_NOT_UTF_8, PATH_SEPARATOR, PYTHON_EXTENSION, STUB_EXTENSION,
     UNRESOLVED_MODULE_CONTEXT_OBSERVATION,
 };
-use crate::domain::module_context::{
-    constants as module_constants,
-    interface::ModuleContext as _,
-    service::ModuleContextService,
-    types::{
-        Markers, ModuleContexts, ModuleDecision, ModuleIdentity, ModuleName, PackageDirectoryName,
-        PartialContext,
-    },
+use crate::domain::module_context::constants as module_constants;
+use crate::domain::module_context::interface::{
+    InventoryContextServicePort, ModuleContextServicePort,
+};
+use crate::domain::module_context::types::{
+    Markers, ModuleContexts, ModuleDecision, ModuleIdentity, ModuleName, PackageDirectoryName,
+    PartialContext,
 };
 use crate::domain::project_namespace::types::EntryPresence;
-use crate::outbound::module_context::interface::ModuleContextPort;
-use ryo_language::{
-    ByteSlice, DependencyFingerprint, FileId, FilePath, ProjectDependency, ProjectDependencyState,
-    ProjectError, ProjectInventoryCompleteness, ProjectRequest, Repository, ToolMessage,
-};
-use std::{
-    collections::BTreeSet,
-    path::{Component, Path, PathBuf},
-};
+use crate::outbound::module_context::interface::ModuleContextOutboundPort;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::DependencyFingerprint;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::ProjectDependency;
+use ryo_language::author::types::ProjectDependencyState;
+use ryo_language::author::types::ProjectInventoryCompleteness;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::errors::ProjectError;
+use std::collections::BTreeSet;
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
 
 /// 128-bit FNV-1a offset basis for consulted dependency fingerprints.
 const FNV1A_OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
@@ -40,8 +47,26 @@ fn fingerprint_bytes(bytes: ByteSlice<'_>) -> DependencyFingerprint {
 }
 
 /// Filesystem-backed package context; Given requests use only their inventory.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModuleContextFilesystemAdapter;
+#[derive(Debug)]
+pub(super) struct ModuleContextFilesystemAdapter<I, C, V> {
+    /// Resolve disk paths and source basenames.
+    context: C,
+    /// Resolve a supplied inventory without filesystem probes.
+    inventory: V,
+    /// Kit selected by the provider composition root.
+    instruments: I,
+}
+
+impl<I, C, V> ModuleContextFilesystemAdapter<I, C, V> {
+    /// Bind the inputs for the lifetime of this worker.
+    pub(super) const fn new(context: C, inventory: V, instruments: I) -> Self {
+        Self {
+            context,
+            inventory,
+            instruments,
+        }
+    }
+}
 
 /// Preserve a context lookup failure as an owned diagnostic.
 fn failed(reason: ToolMessage) -> ProjectError {
@@ -72,64 +97,64 @@ fn absolute(path: &Path) -> Result<PathBuf, ProjectError> {
     Ok(normalized)
 }
 
-/// Resolves one disk file's module decision by probing `__init__.py` markers bounded at `root`.
-fn resolve_disk_file(
-    root: &Path,
-    file_path: &Path,
-    markers: &mut Markers,
-    consulted: &mut Vec<ProjectDependency>,
-) -> Result<ModuleDecision, ProjectError> {
-    let full = absolute(&root.join(file_path))?;
-    loop {
-        match ModuleContextService.disk(root, &full, markers) {
-            ModuleDecision::Need(marker) => {
-                let (present, fingerprint) = match std::fs::metadata(&marker) {
-                    Ok(metadata) if metadata.is_file() => {
-                        let bytes = std::fs::read(&marker).map_err(|error| {
-                            failed(ToolMessage::from(format!(
-                                "cannot read {}: {error}",
+impl<I, C: ModuleContextServicePort, V> ModuleContextFilesystemAdapter<I, C, V> {
+    /// Resolves one disk file's module decision by probing `__init__.py` markers bounded at `root`.
+    fn resolve_disk_file(
+        &self,
+        root: &Path,
+        file_path: &Path,
+        markers: &mut Markers,
+        consulted: &mut Vec<ProjectDependency>,
+    ) -> Result<ModuleDecision, ProjectError> {
+        let full = absolute(&root.join(file_path))?;
+        loop {
+            match self.context.disk(root, &full, markers) {
+                ModuleDecision::Need(marker) => {
+                    let (present, fingerprint) = match std::fs::metadata(&marker) {
+                        Ok(metadata) if metadata.is_file() => {
+                            let bytes = std::fs::read(&marker).map_err(|error| {
+                                failed(ToolMessage::from(format!(
+                                    "cannot read {}: {error}",
+                                    marker.display()
+                                )))
+                            })?;
+                            (
+                                true,
+                                Some(fingerprint_bytes(ByteSlice::from(bytes.as_slice()))),
+                            )
+                        }
+                        Ok(_) => (false, None),
+                        Err(error) if error.kind() == ErrorKind::NotFound => (false, None),
+                        Err(error) => {
+                            return Err(failed(ToolMessage::from(format!(
+                                "cannot inspect {}: {error}",
                                 marker.display()
-                            )))
-                        })?;
-                        (
-                            true,
-                            Some(fingerprint_bytes(ByteSlice::from(bytes.as_slice()))),
-                        )
-                    }
-                    Ok(_) => (false, None),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => (false, None),
-                    Err(error) => {
-                        return Err(failed(ToolMessage::from(format!(
-                            "cannot inspect {}: {error}",
-                            marker.display()
-                        ))));
-                    }
-                };
-                let relative =
-                    ModuleContextService
-                        .relative_to(root, &marker)
-                        .ok_or_else(|| {
-                            failed(ToolMessage::from(
-                                MODULE_MARKER_CANNOT_BE_EXPRESSED_FROM_RUN_ROOT.to_owned(),
-                            ))
-                        })?;
-                let relative_text = relative.to_str().ok_or_else(|| {
-                    failed(ToolMessage::from(
-                        MODULE_MARKER_PATH_IS_NOT_UTF_8.to_owned(),
-                    ))
-                })?;
-                let state = match fingerprint {
-                    Some(digest) => ProjectDependencyState::Present(digest),
-                    None => ProjectDependencyState::Missing,
-                };
-                consulted.push(ProjectDependency {
-                    path: FilePath::from(relative_text.to_owned()),
-                    state,
-                });
-                let _previous = markers.0.insert(marker, present);
-            }
-            complete @ (ModuleDecision::Known(_) | ModuleDecision::Unknown) => {
-                return Ok(complete);
+                            ))));
+                        }
+                    };
+                    let relative = self.context.relative_to(root, &marker).ok_or_else(|| {
+                        failed(ToolMessage::from(
+                            MODULE_MARKER_CANNOT_BE_EXPRESSED_FROM_RUN_ROOT.to_owned(),
+                        ))
+                    })?;
+                    let relative_text = relative.to_str().ok_or_else(|| {
+                        failed(ToolMessage::from(
+                            MODULE_MARKER_PATH_IS_NOT_UTF_8.to_owned(),
+                        ))
+                    })?;
+                    let state = match fingerprint {
+                        Some(digest) => ProjectDependencyState::Present(digest),
+                        None => ProjectDependencyState::Missing,
+                    };
+                    consulted.push(ProjectDependency {
+                        path: FilePath::from(relative_text.to_owned()),
+                        state,
+                    });
+                    let _previous = markers.0.insert(marker, present);
+                }
+                complete @ (ModuleDecision::Known(_) | ModuleDecision::Unknown) => {
+                    return Ok(complete);
+                }
             }
         }
     }
@@ -178,104 +203,139 @@ fn record_given_consulted(
     }
 }
 
-impl ModuleContextPort for ModuleContextFilesystemAdapter {
-    fn resolve(&self, request: &ProjectRequest) -> Result<ModuleContexts, ProjectError> {
-        if !request.files.iter().any(|file| {
-            matches!(
-                Path::new(file.as_ref())
-                    .extension()
-                    .and_then(|extension| extension.to_str()),
-                Some(PYTHON_EXTENSION | STUB_EXTENSION)
-            )
-        }) {
-            return Ok(ModuleContexts::default());
-        }
-        let inventory: BTreeSet<_> = request
-            .files
-            .iter()
-            .map(|file| PathBuf::from(file.as_ref()))
-            .collect();
-        let root = match request.repository {
-            Repository::Disk => Some(absolute(Path::new(request.root.as_ref()))?),
-            Repository::Given => None,
-        };
-        let mut markers = Markers::default();
-        let mut result = ModuleContexts::default();
-        for (number, file) in request.files.iter().enumerate() {
-            let file_path = Path::new(file.as_ref());
-            if !matches!(
-                file_path
-                    .extension()
-                    .and_then(|extension| extension.to_str()),
-                Some(PYTHON_EXTENSION | STUB_EXTENSION)
-            ) {
-                continue;
-            }
-            let file_id = FileId::from(
-                u32::try_from(number)
-                    .map_err(|error| failed(ToolMessage::from(error.to_string())))?,
-            );
-            let decision = if let Some(root) = &root {
-                resolve_disk_file(root, file_path, &mut markers, &mut result.consulted)?
-            } else {
-                let completeness = request.given_inventory.completeness;
-                record_given_consulted(file_path, &inventory, completeness, &mut result.consulted);
-                ModuleContextService.given(file_path, &inventory, completeness)
-            };
-            match decision {
-                ModuleDecision::Known(Some(module)) => {
-                    let source = match &root {
-                        Some(root) => absolute(&root.join(file_path))?,
-                        None => file_path.to_path_buf(),
+impl<I, C, V> ModuleContextOutboundPort for ModuleContextFilesystemAdapter<I, C, V>
+where
+    I: Instruments,
+    C: ModuleContextServicePort + Send + Sync,
+    V: InventoryContextServicePort + Send + Sync,
+{
+    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<ModuleContexts, ProjectError> {
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ModuleContextFilesystemAdapter.resolve)
+            )),
+            || {
+                if !request.files.iter().any(|file| {
+                    matches!(
+                        Path::new(file.as_ref())
+                            .extension()
+                            .and_then(|extension| extension.to_str()),
+                        Some(PYTHON_EXTENSION | STUB_EXTENSION)
+                    )
+                }) {
+                    return Ok(ModuleContexts::default());
+                }
+                let inventory: BTreeSet<_> = request
+                    .files
+                    .iter()
+                    .map(|file| PathBuf::from(file.as_ref()))
+                    .collect();
+                let root = match request.repository {
+                    Repository::Disk => Some(absolute(Path::new(request.root.as_ref()))?),
+                    Repository::Given => None,
+                };
+                let mut markers = Markers::default();
+                let mut result = ModuleContexts::default();
+                for (number, file) in request.files.iter().enumerate() {
+                    let file_path = Path::new(file.as_ref());
+                    if !matches!(
+                        file_path
+                            .extension()
+                            .and_then(|extension| extension.to_str()),
+                        Some(PYTHON_EXTENSION | STUB_EXTENSION)
+                    ) {
+                        continue;
+                    }
+                    let file_id = FileId::from(
+                        u32::try_from(number)
+                            .map_err(|error| failed(ToolMessage::from(error.to_string())))?,
+                    );
+                    let decision = if let Some(root) = &root {
+                        self.resolve_disk_file(
+                            root,
+                            file_path,
+                            &mut markers,
+                            &mut result.consulted,
+                        )?
+                    } else {
+                        let completeness = request.given_inventory.completeness;
+                        record_given_consulted(
+                            file_path,
+                            &inventory,
+                            completeness,
+                            &mut result.consulted,
+                        );
+                        self.inventory.given(file_path, &inventory, completeness)
                     };
-                    let names = ModuleContextService.basenames(&source).ok_or_else(|| {
-                        failed(ToolMessage::from(
-                            KNOWN_MODULE_LACKS_SOURCE_PACKAGE_BASENAMES.to_owned(),
-                        ))
-                    })?;
-                    result.rows.push(ModuleIdentity {
-                        file: file_id,
-                        path: module.path,
-                        module_name: ModuleName(<&str>::from(names.module).to_owned()),
-                        package_name: PackageDirectoryName(<&str>::from(names.package).to_owned()),
-                        package_root_name: module.package_root_name,
-                    });
+                    match decision {
+                        ModuleDecision::Known(Some(module)) => {
+                            let source = match &root {
+                                Some(root) => absolute(&root.join(file_path))?,
+                                None => file_path.to_path_buf(),
+                            };
+                            let names = self.context.basenames(&source).ok_or_else(|| {
+                                failed(ToolMessage::from(
+                                    KNOWN_MODULE_LACKS_SOURCE_PACKAGE_BASENAMES.to_owned(),
+                                ))
+                            })?;
+                            result.rows.push(ModuleIdentity {
+                                file: file_id,
+                                path: module.path,
+                                module_name: ModuleName(<&str>::from(names.module).to_owned()),
+                                package_name: PackageDirectoryName(
+                                    <&str>::from(names.package).to_owned(),
+                                ),
+                                package_root_name: module.package_root_name,
+                            });
+                        }
+                        ModuleDecision::Known(None) => {}
+                        ModuleDecision::Unknown => result.partial = PartialContext(true),
+                        ModuleDecision::Need(_) => {
+                            return Err(failed(ToolMessage::from(
+                                UNRESOLVED_MODULE_CONTEXT_OBSERVATION.to_owned(),
+                            )));
+                        }
+                    }
                 }
-                ModuleDecision::Known(None) => {}
-                ModuleDecision::Unknown => result.partial = PartialContext(true),
-                ModuleDecision::Need(_) => {
-                    return Err(failed(ToolMessage::from(
-                        UNRESOLVED_MODULE_CONTEXT_OBSERVATION.to_owned(),
-                    )));
-                }
-            }
-        }
-        result
-            .consulted
-            .sort_by(|left, right| left.path.cmp(&right.path));
-        result.consulted.dedup();
-        Ok(result)
+                result
+                    .consulted
+                    .sort_by(|left, right| left.path.cmp(&right.path));
+                result.consulted.dedup();
+                Ok(result)
+            },
+        )
     }
 
     fn directory_presence(
         &self,
-        request: &ProjectRequest,
+        request: &ProjectRequest<'_>,
         path: &FilePath,
     ) -> Option<EntryPresence> {
-        if request.repository != Repository::Disk || request.root.as_ref().is_empty() {
-            return None;
-        }
-        let root = Path::new(request.root.as_ref());
-        if !root.is_dir() {
-            return None;
-        }
-        match std::fs::metadata(root.join(path.as_ref())) {
-            Ok(metadata) if metadata.is_dir() => Some(EntryPresence::Present),
-            Ok(_) => Some(EntryPresence::Absent),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                Some(EntryPresence::Absent)
-            }
-            Err(_) => None,
-        }
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ModuleContextFilesystemAdapter.directory_presence)
+            )),
+            || {
+                if request.repository != Repository::Disk || request.root.as_ref().is_empty() {
+                    return None;
+                }
+                let root = Path::new(request.root.as_ref());
+                if !root.is_dir() {
+                    return None;
+                }
+                match std::fs::metadata(root.join(path.as_ref())) {
+                    Ok(metadata) if metadata.is_dir() => Some(EntryPresence::Present),
+                    Ok(_) => Some(EntryPresence::Absent),
+                    Err(error) if error.kind() == ErrorKind::NotFound => {
+                        Some(EntryPresence::Absent)
+                    }
+                    Err(_) => None,
+                }
+            },
+        )
     }
 }

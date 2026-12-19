@@ -1,4 +1,4 @@
-//! The names of the `declarations` concept: which nodes declare their own name, and the note of a name declared more than once.
+//! The names of the `declarations` concept: which nodes declare their own name.
 
 use crate::domain::nodes::types::Node;
 use crate::domain::refinements::types::Declared;
@@ -22,6 +22,6 @@ pub(crate) const NAMED: [(Kind, Declared); 14] = [
     (Kind::Node(Node::ConstParam), Declared::ConstParameter),
 ];
 
-/// The note of a name that more than one `struct` or `enum` of the file declares.
-pub(crate) const MANY: ryo_language::NameNote =
-    ryo_language::NameNote::from_le_bytes(u32::MAX.to_le_bytes());
+/// Why `defines` is only partly read in a file with a name in a destructuring `let` that starts as a constant does.
+pub(crate) const NAME_LIKE_CONSTANT: &str =
+    "a name in a destructuring `let` that starts as a constant does may be one, and not a variable";

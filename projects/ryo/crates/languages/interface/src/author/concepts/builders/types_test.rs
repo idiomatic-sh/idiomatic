@@ -1,8 +1,8 @@
 //! Unit tests for `builders` helper types and `DecodedBuffer` formatting.
 
 use super::types::{DecodedBuffer, ElementPlacement, Parent};
-use ryo_table::Position;
-use ryo_tree::ChildOrdinal;
+use ryo_table::table::types::Position;
+use ryo_tree::tree_read::types::ChildOrdinal;
 use std::fmt::Write as _;
 
 #[test]

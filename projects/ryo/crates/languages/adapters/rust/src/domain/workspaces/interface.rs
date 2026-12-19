@@ -1,14 +1,12 @@
 //! Contract for the `workspaces` domain concept.
-
-use std::collections::BTreeSet;
-
 use super::errors::WorkspacesError;
-use super::types::{Exclusion, Looking, Reason, WorkspaceConfiguration};
+use super::types::{Exclusion, Looking, Reason, WorkspaceConfiguration, WorkspaceMembers};
 use crate::domain::paths::types::{RepoPath, Settlement};
 use crate::domain::rust_targets::types::{Manifest, WorkspaceSection};
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
 
 /// Operations provided by the `workspaces` domain concept.
-pub(crate) trait Workspaces {
+pub(crate) trait WorkspacesServicePort {
     /// The manifest at `path`, as it was told; why it cannot be read when it could not be, and a stand-in while it is wanted.
     fn load(&self, looking: &mut Looking, path: &RepoPath) -> Result<Manifest, Reason>;
 
@@ -17,7 +15,7 @@ pub(crate) trait Workspaces {
         &self,
         looking: &mut Looking,
         directory: &RepoPath,
-    ) -> Vec<WorkspaceConfiguration>;
+    ) -> impl Iterator<Item = WorkspaceConfiguration> + use<Self>;
 
     /// The manifest of the workspace the package at `path` is in, when there is one.
     fn root_of(&self, looking: &mut Looking, path: &RepoPath) -> Option<RepoPath>;
@@ -35,8 +33,10 @@ pub(crate) trait Workspaces {
         &self,
         looking: &mut Looking,
         root: &RepoPath,
-    ) -> Result<BTreeSet<RepoPath>, WorkspacesError>;
+    ) -> Result<WorkspaceMembers, WorkspacesError>;
 
     /// Whether a pass met anything it was not told: any of the things it asks about.
     fn settled(&self, looking: &Looking) -> Settlement;
+    /// Keep supplied Cargo manifest paths in input order for the workspace pass.
+    fn candidates(&self, supplied: &[ManifestFile]) -> Vec<RepoPath>;
 }

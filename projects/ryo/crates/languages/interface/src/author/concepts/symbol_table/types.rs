@@ -2,8 +2,11 @@
 
 use crate::author::types::{Bytes, NameNote};
 use hashbrown::HashTable;
-use ryo_relations::{NamePlace, Symbol, TextHash};
-use ryo_table::{CellWord, NameText, Offset};
+use ryo_relations::{
+    cells::types::{NamePlace, TextHash},
+    terms::types::Symbol,
+};
+use ryo_table::table::types::{Count, NameText, Offset};
 
 /// Outcome of resolving a cross-file or per-file `Name` to its stored `NamePlace`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,32 +32,11 @@ pub enum SymbolText<'a> {
 
 /// Per-file symbol table holding source spans, derived spellings, vocabulary cache, and notes.
 #[derive(Debug, Default)]
-pub struct Symbols(SymbolsEngine);
-
-impl From<SymbolsEngine> for Symbols {
-    #[inline]
-    fn from(engine: SymbolsEngine) -> Self {
-        Self(engine)
-    }
-}
-
-impl AsRef<SymbolsEngine> for Symbols {
-    #[inline]
-    fn as_ref(&self) -> &SymbolsEngine {
-        &self.0
-    }
-}
-
-impl AsMut<SymbolsEngine> for Symbols {
-    #[inline]
-    fn as_mut(&mut self) -> &mut SymbolsEngine {
-        &mut self.0
-    }
-}
+pub struct Symbols(pub(crate) SymbolsEngine);
 
 /// One 64-bit note word stored in per-file reader notes or word-stream codecs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct NoteWord(u64);
+pub(crate) struct NoteWord(pub(super) u64);
 
 impl From<u64> for NoteWord {
     #[inline]
@@ -67,13 +49,6 @@ impl From<NoteWord> for u64 {
     #[inline]
     fn from(word: NoteWord) -> Self {
         word.0
-    }
-}
-
-impl From<CellWord> for NoteWord {
-    #[inline]
-    fn from(word: CellWord) -> Self {
-        Self(u64::from(word))
     }
 }
 
@@ -110,6 +85,8 @@ pub(crate) struct SymbolsEngine {
     pub storage: Vec<SymbolStorage>,
     /// Owned byte arena for derived symbol spellings.
     pub derived: Bytes,
+    /// Bytes before this boundary already belong to published symbols.
+    pub committed: Count,
     /// Per-file notes attached to symbols or listed as words.
     pub notes: Notes,
     /// Cached symbols indexed by language kind number; `NO_SYMBOL` until populated.

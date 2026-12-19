@@ -1,6 +1,6 @@
 //! Constants and instrumentation identities owned by plan lowering.
 
-use ryo_table::{NameText, table::service::name_literal};
+use ryo_table::table::types::NameText;
 
 /// Path separator passed to `CaptureArguments` when none is written in a query.
 pub(crate) const CAPTURE_SEPARATOR: &str = "/";
@@ -93,30 +93,38 @@ pub(crate) const POINT_LOGICAL: &[u8] = b"plan.logical";
 /// Measuring point wire spelling for `PlanPoint::Judge`.
 pub(crate) const POINT_JUDGE: &[u8] = b"plan.judge";
 
+/// Physical column ordinal of the unique key (`id`) in `TreeForm::Elements` and `TreeForm::Places`.
+pub(crate) const TREE_ID_KEY_ORDINAL: u32 = 0_u32;
+/// Physical column ordinal of the unique key (`child`) in `TreeForm::Edges`.
+pub(crate) const TREE_EDGES_CHILD_KEY_ORDINAL: u32 = 1_u32;
+/// Physical column ordinal of source spelling (`text`) in `TreeForm::Elements` (cost-isolated).
+pub(crate) const TREE_ELEMENTS_TEXT_ORDINAL: u32 = 2_u32;
+/// Physical column ordinals of line/column positions in `TreeForm::Places` (cost-isolated).
+pub(crate) const TREE_PLACES_LINE_COL_ORDINALS: [u32; 4] = [3_u32, 4_u32, 7_u32, 8_u32];
+
 /// Native column names of `Places` tree readings in native column order.
 pub(crate) const PLACES_COLUMNS: &[NameText<'static>] = &[
-    name_literal(b"id"),
-    name_literal(b"file"),
-    name_literal(b"span"),
-    name_literal(b"start-line"),
-    name_literal(b"end-line"),
-    name_literal(b"start-byte"),
-    name_literal(b"end-byte"),
-    name_literal(b"start-column"),
-    name_literal(b"end-column"),
+    NameText("id"),
+    NameText("file"),
+    NameText("span"),
+    NameText("start-line"),
+    NameText("end-line"),
+    NameText("start-byte"),
+    NameText("end-byte"),
+    NameText("start-column"),
+    NameText("end-column"),
 ];
 
 /// Native column names of `Edges` tree readings in native column order.
-pub(crate) const EDGES_COLUMNS: &[NameText<'static>] =
-    &[name_literal(b"parent"), name_literal(b"child")];
+pub(crate) const EDGES_COLUMNS: &[NameText<'static>] = &[NameText("parent"), NameText("child")];
 
 /// Native column names of `TokenLinks` tree readings in native column order.
 pub(crate) const TOKEN_LINKS_COLUMNS: &[NameText<'static>] = &[
-    name_literal(b"source"),
-    name_literal(b"target"),
-    name_literal(b"link-kind"),
-    name_literal(b"file"),
-    name_literal(b"span"),
+    NameText("source"),
+    NameText("target"),
+    NameText("link-kind"),
+    NameText("file"),
+    NameText("span"),
 ];
 
 /// Crate-private instrumentation points owned by `domain/plan`.

@@ -1,0 +1,53 @@
+description = "Register a workflow layer's replay modules."
+why = "Only selected layers need a module in the benchmark target."
+content = '''
+{% if scaffold | default(false) and captures[role] | default([]) -%}
+//! Component replays for this layer.
+{% if role == "use-case" %}
+pub(crate) mod use_cases {
+{%- for name in captures[role] %}
+    pub(crate) mod {{ name }};
+{%- endfor %}
+}
+{% elif role == "port" and captures.port | length > 1 and captures.adapter | default([]) %}
+{#- Multiple ports share the adapter capture list. Only the explicitly selected pair is unambiguous. #}
+{% if port is defined and adapter is defined -%}
+pub(crate) mod {{ port }} {
+    pub(crate) mod {{ adapter }};
+}
+{% elif port is defined -%}
+pub(crate) mod {{ port }};
+{% endif -%}
+compile_error!("TM: declare the other outbound replay modules under their own ports");
+{% else %}
+{%- for name in captures[role] %}
+{%- if role == "port" and captures.adapter | default([]) %}
+pub(crate) mod {{ name }} {
+{%- for member in captures.adapter %}
+    pub(crate) mod {{ member }};
+{%- endfor %}
+}
+{%- else %}
+pub(crate) mod {{ name }};
+{%- endif %}
+{%- endfor %}
+{% endif -%}
+{% endif -%}
+'''
+
+[params]
+role = { type = "string", description = "The source role whose selections name this layer's replay modules." }
+
+[given]
+params = { role = "application" }
+file = "benches/application.rs"
+
+[[scenarios]]
+id = "registered"
+scenario = "Multiple services can share an application module."
+given.files.'benches/application.rs' = 'pub(crate) mod sort; pub(crate) mod fold;'
+
+[[scenarios]]
+id = "missing"
+scenario = "An expected module must exist."
+then.findings = [{ rule = "replay-index#count", path = "." }]

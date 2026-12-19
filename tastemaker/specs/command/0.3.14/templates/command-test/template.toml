@@ -1,0 +1,152 @@
+description = "Check command output and outcomes."
+why = "Run the command on accepted and refused arguments."
+content = '''
+//! Check command output and outcomes.
+{% if scaffold | default(false) %}
+compile_error!("TM: import Case, CaseName, Expect, Word and run for the case table");
+
+type Input = Vec<&'static str>;
+type Value = String;
+type Failure = compile_error!("TM: supply the command failure type");
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName(compile_error!("TM: name the succeeds case")),
+        word: Word::Succeeds,
+        input: compile_error!("TM: construct the succeeds input"),
+        expect: Expect::Value(compile_error!("TM: specify the expected value")),
+    },
+    Case {
+        name: CaseName(compile_error!("TM: name the refuses case")),
+        word: Word::Refuses,
+        input: compile_error!("TM: construct the refuses input"),
+        expect: Expect::Error(compile_error!("TM: specify the refusal")),
+    },
+];
+
+fn subject(line: Input) -> Result<Value, Failure> {
+    compile_error!("TM: run the command with line and capture output or failure")
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
+}
+{% else %}
+use crate::cases::{Case, Word, run};
+type Input = ();
+type Value = ();
+type Failure = ();
+const CASES: &[Case<Input, Value, Failure>] = &[];
+fn subject(line: Input) -> Result<Value, Failure> {}
+{% endif %}
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource, captured from the path of the command's part; the directory's own name where the part has no resource." }
+part = { type = "identifier", from = "directory-name", description = "The command's directory name." }
+
+[[scenarios]]
+id = 'example-command'
+scenario = 'The rendered template passes.'
+given.file = 'src/resources/greeting/show/command_test.rs'
+given.params = { resource = 'greeting', part = 'show' }
+given.files.'src/resources/greeting/show/command_test.rs' = '''
+//! What `greeting show` promises its caller, one row of `CASES` for each case it has.
+
+use crate::cases::{Case, Word, run};
+
+/// What a row gives the command: the command line, one argument at a time.
+type Input = Vec<&'static str>;
+/// What the command prints when it succeeds.
+type Value = String;
+/// How the command ends when it does not succeed.
+type Failure = crate::outcome::Outcome;
+
+/// The rows of this command's cases: a name, one case word, the command line it is given, and the answer it prints or the outcome it ends with.
+const CASES: &[Case<Input, Value, Failure>] = &[];
+
+/// Runs `greeting show` on one command line; the author states it.
+fn subject(line: Input) -> Result<Value, Failure> {
+    super::fixtures::run_line(super::composition::build(super::fixtures::edge(instrumentation::Off)), line)
+}
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template, such as its rows.'
+given.file = 'src/resources/greeting/show/command_test.rs'
+given.params = { resource = 'greeting', part = 'show' }
+given.files.'src/resources/greeting/show/command_test.rs' = '''
+//! What `greeting show` promises its caller, one row of `CASES` for each case it has.
+
+use crate::cases::{Case, Expect, Word, run};
+
+/// What a row gives the command: the command line, one argument at a time.
+type Input = Vec<&'static str>;
+/// What the command prints when it succeeds.
+type Value = String;
+/// How the command ends when it does not succeed.
+type Failure = crate::outcome::Outcome;
+
+/// The rows of this command's cases: a name, one case word, the command line it is given, and the answer it prints or the outcome it ends with.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: "a known greeting is printed",
+        word: Word::Succeeds,
+        input: || vec!["show", "--format", "json"],
+        expect: Expect::Value(String::from("{\"greeting\":\"hello\"}")),
+    },
+];
+
+/// Runs `greeting show` on one command line; the author states it.
+fn subject(line: Input) -> Result<Value, Failure> {
+    super::fixtures::run_line(super::composition::build(super::fixtures::edge(instrumentation::Off)), line)
+}
+
+/// The `succeeds` rows: the command line is accepted and the printed answer is the expected one. Template-owned.
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+given.file = 'src/resources/greeting/show/command_test.rs'
+given.params = { resource = 'greeting', part = 'show' }
+then.findings = [
+  { rule = 'command-test#count', path = '.' },
+]
+
+[[scenarios]]
+id = 'no-cases-table'
+scenario = 'The command has no table of cases.'
+given.file = 'src/resources/greeting/show/command_test.rs'
+given.params = { resource = 'greeting', part = 'show' }
+given.files.'src/resources/greeting/show/command_test.rs' = '''
+//! What `greeting show` promises its caller, one row of `CASES` for each case it has.
+
+use crate::cases::{Case, Word, run};
+
+/// What a row gives the command: the command line, one argument at a time.
+type Input = Vec<&'static str>;
+/// What the command prints when it succeeds.
+type Value = String;
+/// How the command ends when it does not succeed.
+type Failure = crate::outcome::Outcome;
+
+/// Runs `greeting show` on one command line; the author states it.
+fn subject(line: Input) -> Result<Value, Failure> {
+    super::fixtures::run_line(super::composition::build(super::fixtures::edge(instrumentation::Off)), line)
+}
+'''
+then.findings = [
+  { rule = 'command-test#template', path = 'src/resources/greeting/show/command_test.rs' },
+]

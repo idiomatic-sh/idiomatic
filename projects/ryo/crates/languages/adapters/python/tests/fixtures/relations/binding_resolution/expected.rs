@@ -1,6 +1,6 @@
 // Every BDD source of schedule-order resolution, one input each; rows recorded from a run and checked against clauses C1-C9.
 
-use super::super::contract::{
+use super::super::reading::{
     BindingResolutionExpectedRow, Expected, expected_rows, file, name, node, number, span,
 };
 

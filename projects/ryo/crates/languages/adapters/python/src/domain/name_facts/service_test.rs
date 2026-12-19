@@ -1,14 +1,13 @@
 //! The `name_facts` service's cases: the names the nodes of a source write.
+use super::interface::NameFactsServicePort;
 
-use super::interface::NameFacts as _;
-use super::service::NameFactsService;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::TextBuffer;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
-
+use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::types::Numbered;
-use crate::fixtures::syntax_files::with_file;
+use crate::fixtures as syntax_files;
+use crate::fixtures::contract::QuietKit;
 use ruff_python_ast::{AnyNodeRef, ArgOrKeyword};
 
 /// A source.
@@ -43,18 +42,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(source: Input) -> &'static str {
+fn subject(writer: &impl NameFactsServicePort, source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
-    with_file(source, &mut |file| {
+    syntax_files::with_file(source, &mut |file| {
         let mut names = TextBuffer::default();
-        for Numbered { id, node } in NodeService.typed_nodes(file) {
-            if let Some(found) = NameFactsService.imported(file, id, &mut names) {
+        for Numbered { id, node } in crate::fixtures::contracts::nodes().typed_nodes(file) {
+            if let Some(found) = writer.imported(file, id, &mut names) {
                 let binding = found.binding.map_or("*", |name| <&str>::from(name));
                 shown.push(format!("{binding}={}", <&str>::from(found.target)));
             }
-            if let Some(found) = NameFactsService.decoration(file, id, &mut names) {
+            if let Some(found) = writer.decoration(file, id, &mut names) {
                 let target = found.target.map_or("?", |name| <&str>::from(name));
-                let ordinal = i64::from(NameFactsService.decorator_ordinal(file, id));
+                let ordinal = i64::from(writer.decorator_ordinal(file, id));
                 shown.push(format!(
                     "@{ordinal} {target}({})",
                     <&str>::from(found.arguments)
@@ -62,7 +61,7 @@ fn subject(source: Input) -> &'static str {
             }
             if let AnyNodeRef::StmtClassDef(class) = node {
                 for expression in class.arguments.iter().flat_map(|arguments| &arguments.args) {
-                    match NameFactsService.base(expression, &mut names) {
+                    match writer.base(expression, &mut names) {
                         Some(reason) => shown.push(format!("base {reason:?}")),
                         None => shown.push(format!("base {}", names.0)),
                     }
@@ -76,13 +75,13 @@ fn subject(source: Input) -> &'static str {
                     };
                     shown.push(format!(
                         "passes {}",
-                        NameFactsService
+                        writer
                             .passed(expression)
                             .map_or("-", |name| <&str>::from(name))
                     ));
                 }
             }
-            if let Some(place) = NameFactsService.parameter_place(file, id) {
+            if let Some(place) = writer.parameter_place(file, id) {
                 shown.push(format!("{} #{}", place.word.0, i64::from(place.ordinal)));
             }
         }
@@ -90,7 +89,16 @@ fn subject(source: Input) -> &'static str {
     Box::leak(shown.join("|").into_boxed_str())
 }
 
+fn check(service: impl NameFactsServicePort) -> impl Fn(Input) -> Result<Value, Failure> {
+    move |input| Ok(subject(&service, input))
+}
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let writer = super::factory::new(
+        crate::fixtures::contracts::spelling(),
+        crate::fixtures::contracts::nodes(),
+        QuietKit,
+    );
+    let subject = check(writer);
+    cases::run(CASES, Word::Succeeds, subject);
 }

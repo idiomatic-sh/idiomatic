@@ -1,11 +1,16 @@
 //! Observe the original positive and negative physical dispatch through the injected recorder.
 #![cfg(test)]
+use crate::test_tables::TestTable;
 use crate::{
-    NodeTable, OperatorCall, OperatorFault, OrderedMatchArguments, OutputColumn, PlanInput,
-    ProjectArguments, Side, test_tables::TestTable, test_worker,
+    operands::types::OutputColumn, operands::types::Side, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OrderedMatchArguments,
+    operator_catalog::types::ProjectArguments, prepare::types::PlanInput, run::types::NodeTable,
+    test_worker,
 };
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/ordered_match/item_test.rs";
 
@@ -60,7 +65,15 @@ pub(in crate::operator_catalog::collections::operators::ordered_match::item_test
         ];
         let shapes = vec![shape.clone(); sources.len()];
         let tables = available.into_iter().take(sources.len()).collect();
-        let mut work = test_worker::restore(&call, sources, &shapes, tables, recorder.clone())?;
+        let mut work = test_worker::restore(
+            crate::run_factory::empty_tree(),
+            crate::kernel_fixture::symbols(Off),
+            &call,
+            sources,
+            &shapes,
+            tables,
+            recorder.clone(),
+        )?;
         let NodeTable::Materialized(result) = test_worker::execute(&mut work)? else {
             return Err(OperatorFault::NotRun);
         };

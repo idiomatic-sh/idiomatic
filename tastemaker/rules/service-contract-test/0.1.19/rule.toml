@@ -1,0 +1,103 @@
+description = "An active service test calls the shared checker with a subject."
+why = "Component-unit requires a test. This rule catches a disconnected checker. The executable suite checks the behavior."
+query = '''
+param roles: set<string>;
+param declarations: set<string>;
+param proofs: list<table>;
+let files = project(from="filesystem.file", columns=["path"]);
+let nested = capture(from=files, path="path", pattern="{*crate}/src/{*role}", captures=["crate","role"]);
+let direct = capture(from=files, path="path", pattern="src/{*role}", captures=["role"]);
+let root = extend(from=direct, values={"crate":"/"});
+let sources = union(left=nested, right=root);
+let selected = select path from sources where glob_any(role,$roles) and not glob_any(role,$declarations) and glob_any(role,"**/service.rs");
+let prescribed = rows(from=$proofs, columns=["package","spec","template","layout"]);
+let layouts = select l.path as file from "tastemaker.placed" as l join prescribed as r on l.package=r.package and l.spec=r.spec where r.layout="vocabulary" and glob_any(l.template,r.template);
+let vocabulary = replace(from=layouts,text="file",pattern="/vocabulary_test[.]rs$",replacement="/service.rs",output="path");
+let names-of-roles = replace(from=selected,text="path",pattern="^",replacement="",output="full");
+let prescribed-tests = select s.path as path,v.file as file from names-of-roles as s join vocabulary as v on s.full=v.path;
+let ordinary = antijoin(left=selected,right=prescribed-tests,left-on=["path"],right-on=["path"]);
+let expected = replace(from=ordinary,text="path",pattern="[.]rs$",replacement="_test.rs",output="test");
+let named-files = replace(from=files,text="path",pattern="^",replacement="",output="full");
+let adjacent = select e.path as path,f.path as file from expected as e join named-files as f on e.test=f.full;
+let test-roots = union(left=adjacent,right=prescribed-tests);
+
+let tree = select id,file,kind,text from "syntax-tree" where glob_any(file,"{**/*_test.rs,**/*_test/**/*.rs}");
+let nodes = select id,file,kind from tree where text="";
+let edges = select e.parent as parent,n.id as id,n.kind as kind from "syntax-child" as e join nodes as n on e.child=n.id;
+let roots = select id,file from nodes where kind="source-file";
+let top = select r.file as file,e.id as id,e.kind as kind from roots as r join edges as e on r.id=e.parent;
+let guarded = select declaration as id,occurrence from "decorates" where glob_any(target,"{ignore,cfg_attr,cfg}");
+let enabled = select occurrence from "decorates" where target="cfg" and matches(arguments,"\A\s*test\s*\z");
+let gates = antijoin(left=guarded,right=enabled,left-on=["occurrence"],right-on=["occurrence"]);
+let active = antijoin(left=top,right=gates,left-on=["id"],right-on=["id"]);
+let modules = select a.id as id,a.file as file from active as a where a.kind="module";
+let inline = select parent as id from edges where kind="item-list";
+let redirected = select declaration as id from "decorates" where target="path";
+let standard-modules = antijoin(left=modules,right=redirected,left-on=["id"],right-on=["id"]);
+let external = antijoin(left=standard-modules,right=inline,left-on=["id"],right-on=["id"]);
+let namespaces = select m.file as file,d.name as name from external as m join "defines" as d on m.id=d.id;
+let parents = replace(from=namespaces,text="file",pattern="[.]rs$",replacement="",output="dir");
+let children = capture(from=files,path="path",pattern="{*dir}/{name}.rs",captures=["dir","name"]);
+let declared = select p.file as src,c.path as dst from parents as p join children as c on p.dir=c.dir and p.name=c.name;
+let reaches = closure(edges=declared,source="src",destination="dst");
+let groups-of-tests = select t.path as path,r.dst as file from test-roots as t join reaches as r on t.file=r.src;
+let proofs-by-role = union(left=test-roots,right=groups-of-tests);
+let marked = select declaration as id from "decorates" where target="test";
+let tests = select a.id as id,a.file as file from active as a join marked as m on a.id=m.id where a.kind="fn";
+let calls = select owner,occurrence from "static-call" where target="check";
+let subjects = select call from "call-argument" where position=0;
+let wired = select c.owner as id from calls as c join subjects as s on c.occurrence=s.call;
+let runners = select t.file as file from tests as t join wired as w on t.id=w.id;
+let covered = select p.path as path from proofs-by-role as p join runners as r on p.file=r.file;
+let missing = antijoin(left=test-roots,right=covered,left-on=["path"],right-on=["path"]);
+emit missing subject "path" key("path");
+'''
+[params]
+declarations = { type = "set<string>", description = "Non-executable placements." }
+roles = { type = "set<string>", description = "Executable placements shared with component-unit." }
+proofs = { type = "list<table>", description = "Alternative test locations prescribed by the role." }
+
+[diagnostic]
+primary = "path"
+message = "No active test in {file} or its declared groups calls the shared checker."
+help = "Call check(subject) from a #[test] with the service under test."
+
+[given]
+include = ["**/*.rs"]
+params = { roles = ["**/service.rs"], declarations = [], proofs = [] }
+files.'src/read/service.rs' = 'struct ReadService;'
+
+[[scenarios]]
+id = "shared"
+scenario = "The checker may use a named expected value."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    const EXPECTED: u8 = 6;
+    assert_eq!(reader.read(5), EXPECTED);
+}
+'''
+
+[[scenarios]]
+id = "groups"
+scenario = "A declared group may own the runner."
+given.files.'src/read/service_test.rs' = 'mod rows;'
+given.files.'src/read/service_test/rows.rs' = 'mod test;'
+given.files.'src/read/service_test/rows/test.rs' = '#[test] fn reads() { check(reader); }'
+
+[[scenarios]]
+id = "detached"
+scenario = "Another service, an undeclared group and a helper cannot cover this service."
+given.files.'src/read/service_test.rs' = 'fn helper() { check(reader); } #[test] fn reads() { run(); }'
+given.files.'src/read/service_test/rows.rs' = '#[test] fn reads() { check(reader); }'
+given.files.'src/write/service_test.rs' = '#[test] fn writes() { check(writer); }'
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "missing-subject"
+scenario = "An ignored runner and a call without a subject do not connect the checker."
+given.files.'src/read/service_test.rs' = '''
+#[ignore] #[test] fn skipped() { check(reader); }
+#[test] fn reads() { check(); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]

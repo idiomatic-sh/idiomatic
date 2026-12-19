@@ -1,13 +1,14 @@
 //! The types of the `links` concept: plain data, public fields and derives, with no constructor and no inherent impl.
-
-use std::collections::{BTreeMap, BTreeSet};
-
-use ryo_language::{FilePath, Offset};
-
-use crate::domain::module_tree::types::{ModuleFacts, ModuleSegment, ModuleSpelling, Unfollowed};
+use crate::domain::module_tree::types::{
+    ModuleFacts, ModuleSegment, ModuleSpelling, ModuleTree, Unfollowed,
+};
 use crate::domain::package_index::types::ListIndex;
-use crate::domain::packages::types::PackageRefusal;
+use crate::domain::packages::types::Located;
 use crate::domain::paths::types::RepoPath;
+use ryo_language::FileId;
+use ryo_language::Offset;
+use ryo_language::author::types::FilePath;
+use std::collections::BTreeSet;
 
 /// What examining one file came to: the dependencies it has, and its place when it was analyzed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -43,9 +44,11 @@ pub(crate) struct Linked {
     /// The modules that could not be followed, and why: dependencies through them are not found.
     pub gaps: Vec<Unfollowed>,
     /// The file each of `gaps` is about, in the same order: `u32::MAX` when the file that declares the module is not listed.
-    pub gap_files: Vec<ryo_language::FileId>,
+    pub gap_files: Vec<FileId>,
     /// What the manifests declared, when the project has a manifest of the language: read once when the project was resolved.
-    pub packages: Option<crate::domain::packages::types::Packages>,
+    pub located: Option<Located>,
+    /// The requested file placements, in file order.
+    pub placement: Vec<Placed>,
 }
 
 /// A file and the package it belongs to.
@@ -55,17 +58,6 @@ pub(crate) struct Placed {
     pub place: ListIndex,
     /// The package's manifest, relative to the repository root.
     pub package: RepoPath,
-}
-
-/// What the manifests say about which package holds each file.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Packaged {
-    /// The files that belong to a package, in the order of their places.
-    pub files: Vec<Placed>,
-    /// The manifests that could not be read: the files they would have held are missing.
-    pub refused: Vec<PackageRefusal>,
-    /// The number of the file of each manifest the packages name: its place among the files the run lists, or after them.
-    pub listed: BTreeMap<RepoPath, ryo_language::FileId>,
 }
 
 /// One dependency of a file on another, before the place of the target is known: the target and where the path is written.
@@ -87,7 +79,7 @@ pub(crate) struct Drawn {
     /// The package's directory.
     pub directory: RepoPath,
     /// One tree for each crate root of the package.
-    pub trees: Vec<crate::domain::module_tree::types::ModuleTree>,
+    pub trees: Vec<ModuleTree>,
 }
 
 /// What every step of linking one run shares: the files it kept, the files it lists in the order of their places, and the facts of each
@@ -100,26 +92,6 @@ pub(crate) struct LinkRun<'a> {
     pub files: &'a [FilePath],
     /// The facts of each source file, by its place.
     pub facts: &'a [Option<ModuleFacts>],
-}
-
-/// The library of another package of the repository that a package depends on: the directory of that package and the library's root
-/// file.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ExternCrate {
-    /// The directory of the package depended on.
-    pub directory: RepoPath,
-    /// The root file of its library.
-    pub root: RepoPath,
-    /// How it is depended on: which of the package's targets may name it.
-    pub kind: ryo_language::DependencyKind,
-}
-
-/// The libraries of the repository each package's code can name, by the directory of the package, then by the name its code writes
-/// for each.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Externs {
-    /// The libraries, by the depending package's directory, then by name: one entry per kind the name is depended on as.
-    pub by_package: BTreeMap<RepoPath, BTreeMap<ModuleSegment, Vec<ExternCrate>>>,
 }
 
 /// Key into a file's local `use` binding index: enclosing inline modules plus the bound identifier.

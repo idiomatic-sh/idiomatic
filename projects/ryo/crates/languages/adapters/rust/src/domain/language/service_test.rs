@@ -1,10 +1,12 @@
 //! Unit tests for the `language` concept: file recognition and supported relation lookup.
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::Recognition;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 
-use super::service::reads;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::{Recognition, SourcePath};
-
-/// Scenarios exercising `language::service::reads`.
+/// Scenarios exercising `LanguageServicePort::recognizes`.
 #[derive(Clone, Copy)]
 enum Scenario {
     /// A `.rs` source path is recognized.
@@ -43,11 +45,26 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs `reads` for one scenario.
 fn subject(scenario: Scenario) -> Recognition {
     match scenario {
-        Scenario::RustSource(path) => reads(SourcePath::from(path)),
+        Scenario::RustSource(path) => {
+            super::factory::new(QuietKit).recognizes(SourcePath::from(path))
+        }
     }
+}
+
+/// A native suffix followed by another extension no longer matches.
+fn check(service: &impl LanguageServicePort) {
+    assert_eq!(
+        service.recognizes(SourcePath::from("lib.rs")),
+        Recognition::Reads
+    );
+    assert_eq!(
+        service.recognizes(SourcePath::from("lib.rs.bak")),
+        Recognition::Declines
+    );
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

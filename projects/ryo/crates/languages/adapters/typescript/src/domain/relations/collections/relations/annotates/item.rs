@@ -1,37 +1,28 @@
 //! TypeScript annotates rows.
-
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TypeScriptWalk;
-use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
-use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::Kind;
-use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::name_facts::interface::AnnotatesRowsServicePort as _;
+use crate::domain::name_facts::interface::NameFactsServicePort;
+use ryo_language::Annotates;
 
 /// Reads the `annotates` rows of one TypeScript file from its syntax tree.
-pub(crate) struct AnnotatesItem;
+pub(super) struct AnnotatesItem<I, N> {
+    /// Recorder selected by the worker.
+    instruments: I,
+    /// Worker-bound name facts operations.
+    names: N,
+}
+
+impl<I, N> AnnotatesItem<I, N> {
+    /// Bind the reader at worker construction.
+    pub(super) const fn new(instruments: I, names: N) -> Self {
+        Self { instruments, names }
+    }
+}
 
 // The engine fills `annotates` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    AnnotatesItem => ryo_language::Annotates, walk(TypeScriptWalk) |file, words, rows| {
-        /// One row of the relation.
-        type Row = <ryo_language::Annotates as ryo_language::RelationsItem>::Row;
-        let file = &*file;
-        let mut word_buf = file.model.word_buf.borrow_mut();
-        let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
-        for at in FileViewService.of_kinds(file, &[Kind::Node(Node::TSTypeAnnotation)]) {
-            let Some(annotation) = NameFactsService.nodes(file, at).next() else {
-                continue;
-            };
-            rows.write(Row {
-                occurrence: FileViewService.node_cell(file, at),
-                owner: FileViewService.node_cell(file, SyntaxReadingService.parent(file, at)),
-                annotation: NameFactsService.written(file, &mut words, annotation),
-                file: file.file,
-                span: FileViewService.span_at(file, annotation),
-            });
-        }
+    AnnotatesItem<I, N: NameFactsServicePort<Instruments = I>> => Annotates,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
+        N::AnnotatesRows::from((&owner.names,rows)).annotates_rows(file, words);
     }
 }

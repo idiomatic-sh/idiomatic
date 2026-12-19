@@ -1,0 +1,60 @@
+description = "Prove the operation opens the expected client."
+why = "Use the real connection path in isolation and check the client it returns."
+content = '''
+//! Opening clients for {{ resource }} {{ part }}.
+
+use crate::cases::{Case, CaseName, Expect, Word, run};
+
+type Input = compile_error!("TM: define an isolated connection fixture");
+type Value = compile_error!("TM: identify the observable client result");
+type Failure = compile_error!("TM: supply the connection failure type");
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("opens the requested client"),
+        word: Word::Succeeds,
+        input: compile_error!("TM: provide an isolated working resource"),
+        expect: Expect::Value(compile_error!("TM: specify the exact client result")),
+    },
+];
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    let settings = compile_error!("TM: build settings from the isolated test input");
+    let opened = super::connect(&settings)?;
+    compile_error!("TM: use the opened client and return the result observed for the fixture")
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource name." }
+part = { type = "identifier", from = "directory-name", description = "The operation name." }
+
+[given]
+file = "src/resources/greeting/show/connections_test.rs"
+params = { resource = "greeting", part = "show" }
+
+[[scenarios]]
+id = "checks-opened-client"
+scenario = "The connection test exercises the opened client."
+given.files."src/resources/greeting/show/connections_test.rs" = '''
+use crate::cases::{Case, CaseName, Expect, Word, run};
+type Input = ();
+type Value = bool;
+type Failure = std::convert::Infallible;
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { name: CaseName("opens the greeting store"), word: Word::Succeeds, input: || (), expect: Expect::Value(true) },
+];
+fn subject(_: Input) -> Result<Value, Failure> { Ok(super::connect().store.ends_with("greetings.toml")) }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "no-test"
+scenario = "An operation with connections requires a test."
+then.findings = [{ rule = "connections-test#count", path = "." }]

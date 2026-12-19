@@ -1,6 +1,8 @@
 //! Column-buffered `Rows` writer backed by `TableFill` spares.
 
-pub mod service;
+pub mod factory;
+pub mod interface;
+mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;

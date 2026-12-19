@@ -1,14 +1,23 @@
 //! For each read or deletion and each namespace on its lookup path, the event in effect there in schedule order.
-use crate::cells::types::{FileId, Integer, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-/// For each read or deletion and each namespace on its lookup path, the event in effect there in schedule order.
-#[derive(Clone, Copy, Debug)]
-pub struct BindingResolution;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::BindingResolution;
+
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = BindingResolution;
+}
+
 /// Declare the reusable static resolution fact.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! binding_resolution {
+    (@marker) => {
+        /// For each read or deletion and each namespace on its lookup path, the event in effect there in schedule order.
+        #[derive(Clone, Copy, Debug)]
+        pub struct BindingResolution;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -51,4 +60,3 @@ macro_rules! binding_resolution {
         }
     };
 }
-binding_resolution!(row_types);

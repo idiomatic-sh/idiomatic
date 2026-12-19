@@ -1,11 +1,20 @@
 //! Compare source and replacement words after the actual worker publishes its table.
-use crate::{
-    NodeTable, OperatorCall, OperatorFault, PlanInput, ReplaceArguments, Resources as _,
-    test_tables::TestTable, test_worker,
-};
+use crate::cases::Recipe;
+use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::OperatorName;
+use crate::operator_catalog::types::ReplaceArguments;
+use crate::prepare::types::PlanInput;
+use crate::run::types::NodeTable;
+use crate::test_tables::TestTable;
+use crate::test_worker;
 use instrumentation::Off;
-use ryo_symbols::{Intern as _, Lookup as _};
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 const ITEM: &str = "crates/ryo/crates/operators/src/domain/replace/service_test.rs";
 const EXECUTION: &str =
@@ -23,14 +32,15 @@ fn replace_input(
     text: &[u8],
     pattern: &str,
     replacement: &str,
-    input_cell: impl FnOnce(ryo_symbols::TextId) -> u64,
+    input_cell: impl FnOnce(TextId) -> u64,
 ) -> Result<Vec<u8>, OperatorFault> {
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let shape = Shape::from(vec![ShapeColumn {
         name: "original".to_owned().into(),
         kind: CellKind::Symbol,
     }]);
-    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
-    let original = words.reserve(text.into());
+    let mut words = fixture_words.layer(&FrozenDictionary::default());
+    let original = fixture_words.reserve(&mut words, text.into());
     let original_word = input_cell(original);
     let source = TestTable::from_rows(&shape, &[&[original_word]]);
     let call = OperatorCall::Replace(ReplaceArguments {
@@ -41,6 +51,8 @@ fn replace_input(
         output: "result".to_owned().into(),
     });
     let mut work = test_worker::using_dictionary(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
         &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],
         vec![source],
@@ -61,10 +73,10 @@ fn replace_input(
     assert_eq!(*unchanged, original_word);
     let ordinary = u32::try_from(*ordinary).unwrap().into();
     let output_symbols = work.context.symbols();
-    let bytes = <&[u8]>::from(output_symbols.text(ordinary)).to_vec();
+    let bytes = <&[u8]>::from(TextBytes::from(&output_symbols[ordinary])).to_vec();
     assert_eq!(
-        output_symbols.find(bytes.as_slice().into()),
-        ryo_symbols::TextLookup::Found(ordinary)
+        fixture_words.find(&*output_symbols, bytes.as_slice().into()),
+        ryo_symbols::lookup::types::TextLookup::Found(ordinary)
     );
     Ok(bytes)
 }
@@ -119,7 +131,7 @@ fn replace_succeeds() {
 fn refuses() {
     let fault = replaced("alpha", "[", "").unwrap_err();
     let refused =
-        matches!(fault,OperatorFault::InvalidPattern{pattern,..} if pattern.as_ref()=="[");
+        matches!(fault,OperatorFault::InvalidPattern(detail) if detail.pattern.as_ref()=="[");
     crate::cases::check(EXECUTION, "invalid_pattern_refused", &true, &refused);
 }
 
@@ -140,4 +152,16 @@ fn replacement_distinguishes_a_reserved_empty_spelling_from_a_missing_identity()
             Err(OperatorFault::ShapeMismatch)
         );
     }
+}
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &crate::cases::operator_calls(),
+        operator_sample!(Replace, super::factory::new),
+        OperatorName::Replace,
+        &[0],
+        crate::cases::appended(&[("output", CellKind::Symbol)]),
+        Recipe::Pattern,
+    );
 }

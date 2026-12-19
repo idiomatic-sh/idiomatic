@@ -1,16 +1,22 @@
 //! Run each DHAT observation in a fresh process with a single libtest worker.
 #![cfg(test)]
-#[path = "support/tree_read/builder.rs"]
-mod builder;
+use dhat::{Alloc, HeapStats};
+use instrumentation::Instruments;
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_tree::trees::interface::TreesServicePort;
+use std::io::Write;
+use std::process::Command;
+#[path = "support/tree_read/factory.rs"]
+mod factory;
 #[path = "suites/allocations.rs"]
 mod suites;
 #[global_allocator]
-static ALLOC: dhat::Alloc = dhat::Alloc;
+static ALLOC: Alloc = Alloc;
 fn blocks() -> u64 {
-    dhat::HeapStats::get().total_blocks
+    HeapStats::get().total_blocks
 }
 fn live_bytes() -> usize {
-    dhat::HeapStats::get().curr_bytes
+    HeapStats::get().curr_bytes
 }
 fn isolated(qualified: &str) -> bool {
     let (_, name) = qualified.split_once("::").expect("libtest module name");
@@ -18,7 +24,7 @@ fn isolated(qualified: &str) -> bool {
     if std::env::args().skip(1).eq(exact) {
         return true;
     }
-    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+    let output = Command::new(std::env::current_exe().expect("test executable"))
         .args(exact)
         .output()
         .expect("run isolated allocation test");
@@ -33,8 +39,36 @@ fn isolated(qualified: &str) -> bool {
         String::from_utf8_lossy(&output.stderr)
     );
     if std::env::args().any(|arg| arg == "--nocapture") {
-        std::io::Write::write_all(&mut std::io::stdout().lock(), &output.stdout)
+        Write::write_all(&mut std::io::stdout().lock(), &output.stdout)
             .expect("report isolated observation");
     }
     false
+}
+
+/// Bind the tree and both lazy offset indexes to one test worker.
+pub(crate) fn trees<I>(kit: I) -> impl TreesServicePort
+where
+    I: Instruments,
+{
+    let indexes = ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default());
+    let lookup = ryo_tree::tree_lookup::factory::new(
+        kit.clone(),
+        indexes,
+        ryo_tree::numbering::factory::new(kit.clone()),
+        ryo_tree::tree_text::factory::new(kit.clone()),
+    );
+    let cursor = kit.clone();
+    ryo_tree::factory::new(
+        kit.clone(),
+        lookup.clone(),
+        move || {
+            ryo_tree::tree_read::factory::new(
+                kit.clone(),
+                ryo_tree::numbering::factory::new(kit.clone()),
+                lookup.clone(),
+                ryo_tree::tree_write::factory::new(kit.clone()),
+            )
+        },
+        move || ryo_tree::locate::factory::new(cursor.clone()),
+    )
 }

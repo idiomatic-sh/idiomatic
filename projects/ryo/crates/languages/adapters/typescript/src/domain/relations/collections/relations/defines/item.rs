@@ -1,29 +1,52 @@
 //! TypeScript defines rows.
-
-use crate::domain::bindings::interface::Bindings as _;
-use crate::domain::bindings::service::BindingsService;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TypeScriptWalk;
-use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::bindings::interface::BindingsServicePort;
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::name_facts::interface::NameFactsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
+use ryo_language::Defines;
+use ryo_language::RelationsItem;
 
 /// Reads the `defines` rows of one TypeScript file from its syntax tree.
-pub(crate) struct DefinesItem;
+pub(super) struct DefinesItem<I, V, S, N, B> {
+    /// Recorder selected by the worker.
+    instruments: I,
+    /// Worker-bound file view operations.
+    views: V,
+    /// Worker-bound syntax reading operations.
+    syntax: S,
+    /// Worker-bound name facts operations.
+    names: N,
+    /// Worker-bound bindings operations.
+    bindings: B,
+}
+
+impl<I, V, S, N, B> DefinesItem<I, V, S, N, B> {
+    /// Bind the reader at worker construction.
+    pub(super) const fn new(instruments: I, views: V, syntax: S, names: N, bindings: B) -> Self {
+        Self {
+            instruments,
+            views,
+            syntax,
+            names,
+            bindings,
+        }
+    }
+}
 
 // The engine fills `defines` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    DefinesItem => ryo_language::Defines, walk(TypeScriptWalk) |file, words, rows| {
+    DefinesItem<I, V: FileViewServicePort<Instruments = I>, S: SyntaxReadingServicePort<Instruments = I>, N: NameFactsServicePort<Instruments = I>, B: BindingsServicePort<Instruments = I>> => Defines,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
         /// One row of the relation.
-        type Row = <ryo_language::Defines as ryo_language::RelationsItem>::Row;
+        type Row = <Defines as RelationsItem>::Row;
         let file = &*file;
+        let bindings = &owner.bindings;
         let mut word_buf = file.model.word_buf.borrow_mut();
-        let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
-        for at in FileViewService.of_kinds(
+        let mut words = owner.syntax.word_sink(words, &mut word_buf);
+        for at in owner.views.of_kinds(
             file,
             &[
                 Kind::Node(Node::FunctionDeclaration),
@@ -52,15 +75,15 @@ ryo_language::fills! {
                 Kind::Node(Node::CatchClause),
             ],
         ) {
-            for definition in BindingsService.definitions(file, at) {
+            for definition in bindings.definitions(file, at) {
                 rows.write(Row {
-                    id: FileViewService.node_cell(file, definition.id),
+                    id: owner.views.node_cell(file, definition.id),
                     kind: definition.kind,
-                    refinement: SyntaxReadingService.kind_symbol(file, &mut words, definition.id),
-                    name: NameFactsService.identifier(file, &mut words, definition.binding),
-                    owner: FileViewService.node_cell(file, definition.owner),
+                    refinement: owner.syntax.kind_symbol(file, &mut words, definition.id),
+                    name: owner.names.identifier(file, &mut words, definition.binding),
+                    owner: owner.views.node_cell(file, definition.owner),
                     file: file.file,
-                    span: FileViewService.span_at(file, definition.binding),
+                    span: owner.views.span_at(file, definition.binding),
                 });
             }
         }

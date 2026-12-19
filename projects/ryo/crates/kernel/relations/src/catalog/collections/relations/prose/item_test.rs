@@ -1,10 +1,10 @@
 //! The `prose` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{Prose, ProseRow};
-use crate::Symbol;
-use crate::{FileId, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::ProseRow;
+use crate::cells::types::{FileId, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 fn row() -> ProseRow {
     ProseRow {
@@ -28,6 +28,6 @@ fn a_row_is_5_numbers_in_column_order() {
         CellWord::from(7_u64),
         CellWord::from(47_244_640_271_u64),
     ];
-    let actual = Prose::words(row());
+    let actual = crate::cells::service_test::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

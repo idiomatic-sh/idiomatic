@@ -1,35 +1,29 @@
 //! Contract for assigning Rust grammar field roles to elements under their parents.
-
 use crate::domain::labels::types::Field;
-use crate::domain::syntax::types::{Kind, Leaf};
-use ryo_language::{FieldCode, NameText, Position};
+use crate::domain::syntax::types::{Leaf, TokenBitWord};
+use ryo_language::FieldCode;
+use ryo_language::FileColumns;
+use ryo_language::Instruments as InstrumentsPort;
+use ryo_language::Position;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 
-/// Navigation used by the grammar for field roles.
-pub(crate) trait FieldTree {
-    /// Parent position of `at` (root is self-parented).
-    fn parent(&self, at: Position) -> Position;
+/// Assign roles to the completed syntax tree of one file.
+pub(crate) trait FieldsServicePort {
+    /// Recorder type chosen for the walk.
+    type Instruments: InstrumentsPort;
 
-    /// Language kind of the element at `at`.
-    fn kind(&self, at: Position) -> Kind;
-
-    /// Whether the element at `at` is a node or token.
-    fn leaf(&self, at: Position) -> Leaf;
-
-    /// Direct children of `at` in source order.
-    fn children(&self, at: Position) -> impl Iterator<Item = Position> + '_;
-}
-
-/// Operations computing field codes, names, and roles for Rust tree elements.
-pub(crate) trait Fields {
-    /// Numeric field code stored in the file tree for `field`.
+    /// Numeric field code used to index the vocabulary.
     fn field_bits(&self, field: Field) -> FieldCode;
 
-    /// Kebab-case vocabulary name for `field`.
-    fn field_name(&self, field: Field) -> NameText<'static>;
+    /// Whether a recorded element is a token or node.
+    fn leaf_at(&self, token_bits: &[TokenBitWord], at: Position) -> Leaf;
 
-    /// Iterates every field role in ascending numeric order.
-    fn fields(&self) -> impl Iterator<Item = Field>;
+    /// The vocabulary indexed by the codes written by this classifier.
+    fn vocabulary(&self) -> FieldNames;
 
-    /// Role of the element at `at` under its parent in `tree`.
-    fn field_of(&self, tree: &impl FieldTree, at: Position) -> Field;
+    /// Bind this file's token mask for the duration of the tree's field pass.
+    fn classify<'a>(
+        &'a self,
+        token_bits: &'a [TokenBitWord],
+    ) -> impl Fn(&FileColumns, Position) -> FieldCode + 'a;
 }

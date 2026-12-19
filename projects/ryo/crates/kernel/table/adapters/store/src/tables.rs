@@ -1,11 +1,10 @@
-//! Columnar table storage, lending readers, packed transport blocks, populations and answer rows.
-
+//! Worker-local stores and table measurement names.
 pub mod concepts;
-pub mod constants;
-pub mod service;
-pub mod types;
-
+pub(crate) mod constants;
+pub(crate) mod factory;
+mod service;
 #[cfg(test)]
 mod service_test;
+pub mod types;
 #[cfg(test)]
 pub(crate) mod types_test;

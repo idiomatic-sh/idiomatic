@@ -11,6 +11,8 @@ pub(crate) mod binding_read;
 
 pub(crate) mod binding_use;
 
+pub(crate) mod source_location;
+
 pub(crate) mod syntax_error;
 
 pub(crate) mod comment;

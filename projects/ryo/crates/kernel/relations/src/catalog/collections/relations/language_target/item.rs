@@ -1,14 +1,22 @@
 //! The source-language parser target associated with a file.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::LanguageTarget;
 
-use crate::cells::types::{FileId, Integer};
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `language-target`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct LanguageTarget;
+impl RelationDeclaration for Declaration {
+    type Item = LanguageTarget;
+}
 
 #[macro_export]
 #[doc(hidden)]
 macro_rules! language_target {
+    (@marker) => {
+        /// `language-target`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct LanguageTarget;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -36,5 +44,3 @@ macro_rules! language_target {
         }
     };
 }
-
-language_target!(row_types);

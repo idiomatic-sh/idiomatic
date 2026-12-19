@@ -1,6 +1,7 @@
-//! Select marking passes: semijoin probes, count marks, and filtered-probe pushdowns.
+//! Select marking passes: semijoin probes and count marks.
 
-pub(crate) mod service;
+pub mod factory;
+pub mod interface;
+mod service;
 #[cfg(test)]
 mod service_test;
-pub(crate) mod types;

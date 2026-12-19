@@ -1,6 +1,6 @@
 // The rows `relations/syntax_error/input.ts` must give.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, SyntaxErrorExpectedRow, expected_rows, file, name, node, span,
 };
 

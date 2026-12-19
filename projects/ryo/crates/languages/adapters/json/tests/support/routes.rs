@@ -1,19 +1,43 @@
 //! Frozen build-139 routes verification for `idiomatic-sh-ryo-json`:
 //! holds the walk's catalog relations, completeness, node-table projections, token words, and
 //! language metadata against `tests/frozen/`.
-
-use super::contract::{
-    Cell, EmptyProject, QuietKit, all_columns, decode_columns, offset_to_point,
-    record_spelled_kinds, verify_all_spelled_kinds_seen,
-};
+use super::contract;
+use super::contract::{Cell, QuietKit, Want};
+use super::tables_fake::CheckFile;
 use super::tables_fake::ColumnSink;
-use ryo_language::{
-    AbsenceCause, ByteSlice, Catalog as _, CatalogService, Coverage, Expansions, FactAnswer,
-    FieldRequest, FileId, FileTree, Integer, LanguageConnection, LanguageNaming, NO_SYMBOL,
-    NameText, NoteRequest, Position, Recognition, Relation, RelationNeeds, SourcePath, Symbol,
-    SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _, VisitRequest,
-    WalkRequest,
-};
+use ryo_language::AbsenceCause;
+use ryo_language::CatalogServicePort as _;
+use ryo_language::Element;
+use ryo_language::Expansions;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Integer;
+use ryo_language::NameText;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::Symbol;
+use ryo_language::UnknownName;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::Recognition;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -77,27 +101,27 @@ fn digest(rows: Vec<String>, causes: &[&str]) -> (usize, String) {
 
 /// Renders one decoded `Cell` row using build-139's `Want` Debug format.
 fn render_row(row: &[Cell]) -> String {
-    let wants: Vec<super::contract::Want<'_>> = row.iter().map(Cell::as_want).collect();
+    let wants: Vec<Want<'_>> = row.iter().map(Cell::as_want).collect();
     format!("{wants:?}")
 }
 
 /// Returns the `(start, end, kind)` key of `position` in `tree`.
-fn node_key(tree: &FileTree, pos: u32) -> (u32, u32, u16) {
+fn node_key(tree: &FileColumns, pos: u32) -> (u32, u32, u16) {
     let idx = usize::try_from(pos).unwrap_or(usize::MAX);
-    if idx >= usize::from(tree.element_count()) {
+    if idx >= usize::from(FileSummary::from(tree).elements) {
         return (u32::MAX, u32::MAX, u16::MAX);
     }
     let at = Position::from(pos);
-    let span = tree.span_of(at);
+    let span = Element::from((tree, at)).span;
     (
         u32::from(span.start),
         u32::from(span.end),
-        u16::from(tree.kind_of(at)),
+        u16::from(Element::from((tree, at)).kind),
     )
 }
 
 /// Replaces `Cell::Node(pos)` cells with hashed `(start, end, kind)` ids.
-fn canonicalize_rows(tree: &FileTree, rows: Vec<Vec<Cell>>) -> Vec<String> {
+fn canonicalize_rows(tree: &FileColumns, rows: Vec<Vec<Cell>>) -> Vec<String> {
     rows.into_iter()
         .map(|row| {
             let mapped: Vec<Cell> = row
@@ -120,7 +144,7 @@ fn canonicalize_rows(tree: &FileTree, rows: Vec<Vec<Cell>>) -> Vec<String> {
 
 /// Looks up a catalog `Relation` from its Debug name in `tests/frozen/`.
 fn parse_relation(name: &str) -> Option<Relation> {
-    CatalogService
+    ryo_provider_fixtures::catalog(QuietKit)
         .all()
         .iter()
         .copied()
@@ -251,7 +275,7 @@ struct AdapterView<'a> {
     /// Sample path relative to `tests/fixtures/`.
     sample_rel: &'a str,
     /// Finished syntax tree.
-    tree: &'a FileTree,
+    tree: &'a FileColumns,
     /// Numbered token words slice.
     words: &'a [Symbol],
     /// Symbol arena for token spellings.
@@ -266,21 +290,21 @@ struct AdapterView<'a> {
 
 /// Checks `SyntaxTree`, `SyntaxChild`, `SemanticSyntax`, `SemanticChild`, and `words` digests.
 fn check_adapter_digests(view: &AdapterView<'_>, entries: &[(String, usize, String)]) {
-    let total = usize::from(view.tree.element_count());
-    let own = usize::try_from(u32::from(view.tree.own_end()))
+    let total = usize::from(FileSummary::from(view.tree).elements);
+    let own = usize::try_from(u32::from(FileSummary::from(view.tree).own_end))
         .unwrap_or(total)
         .min(total);
     for (label, want_count, want_hex) in entries {
         if label == "words" {
             let mut spelled = Vec::new();
             for raw in 0..total {
-                let sym = view.words.get(raw).copied().unwrap_or(NO_SYMBOL);
-                if sym == NO_SYMBOL {
+                let sym = view.words.get(raw).copied().unwrap_or(Symbol::NO_SYMBOL);
+                if sym == Symbol::NO_SYMBOL {
                     continue;
                 }
                 let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
                 let key = node_key(view.tree, u32::from(pos));
-                let word = match SymbolTableService.text_of(
+                let word = match super::wiring::table(QuietKit).text_of(
                     view.symbols,
                     ByteSlice::from(view.bytes),
                     sym,
@@ -328,27 +352,31 @@ fn render_tree_rows(view: &AdapterView<'_>, limit: usize) -> Vec<String> {
         let id = key_hash(node_key(view.tree, u32::from(pos)));
         let kind_text = view
             .kinds
-            .get(usize::from(u16::from(view.tree.kind_of(pos))))
+            .get(usize::from(u16::from(Element::from((view.tree, pos)).kind)))
             .map_or("", |name| <&str>::from(*name))
             .to_owned();
-        let sym = view.words.get(raw).copied().unwrap_or(NO_SYMBOL);
-        let word_text = if sym == NO_SYMBOL {
+        let sym = view.words.get(raw).copied().unwrap_or(Symbol::NO_SYMBOL);
+        let word_text = if sym == Symbol::NO_SYMBOL {
             String::new()
         } else {
-            match SymbolTableService.text_of(view.symbols, ByteSlice::from(view.bytes), sym) {
+            match super::wiring::table(QuietKit).text_of(
+                view.symbols,
+                ByteSlice::from(view.bytes),
+                sym,
+            ) {
                 SymbolText::Text(text) => <&str>::from(text).to_owned(),
                 SymbolText::NoBytes | SymbolText::NotUtf8 => String::new(),
             }
         };
-        let span = view.tree.span_of(pos);
+        let span = Element::from((view.tree, pos)).span;
         rendered.push(render_row(&[
             Cell::Node(id),
             Cell::Name(kind_text),
             Cell::Name(word_text),
             Cell::File(view.sample_rel.to_owned()),
             Cell::Span(
-                offset_to_point(view.bytes, span.start),
-                offset_to_point(view.bytes, span.end),
+                contract::offset_to_point(view.bytes, span.start),
+                contract::offset_to_point(view.bytes, span.end),
             ),
         ]));
     }
@@ -360,7 +388,7 @@ fn render_child_rows(view: &AdapterView<'_>, limit: usize) -> Vec<String> {
     let mut rendered = Vec::with_capacity(limit);
     for raw in 0..limit {
         let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-        let parent = view.tree.parent_of(pos);
+        let parent = Element::from((view.tree, pos)).parent;
         if parent == pos {
             continue;
         }
@@ -370,10 +398,14 @@ fn render_child_rows(view: &AdapterView<'_>, limit: usize) -> Vec<String> {
         }
         let parent_id = key_hash(node_key(view.tree, u32::from(parent)));
         let child_id = key_hash(node_key(view.tree, u32::from(pos)));
-        let ordinal = Integer::from(i64::from(u32::from(view.tree.ordinal_of(pos))));
+        let ordinal = Integer::from(i64::from(u32::from(
+            Element::from((view.tree, pos)).ordinal,
+        )));
         let field_text = view
             .fields
-            .get(usize::from(u16::from(view.tree.field_of(pos))))
+            .get(usize::from(u16::from(
+                Element::from((view.tree, pos)).field,
+            )))
             .map_or("none", |name| <&str>::from(*name))
             .to_owned();
         rendered.push(render_row(&[
@@ -389,9 +421,10 @@ fn render_child_rows(view: &AdapterView<'_>, limit: usize) -> Vec<String> {
 
 /// Checks one sample's catalog relation digests against `rel_entries`.
 fn check_sample_relations(
-    file: &mut ryo_language::NumberedFile<'_>,
+    facts: &mut impl FileFactsServicePort,
+    file: &mut NumberedFile<'_>,
     walk_req: WalkRequest<'_>,
-    unknowns: &[ryo_language::UnknownName],
+    unknowns: &[UnknownName],
     rel_entries: &[DigestEntry],
 ) -> usize {
     let sample_rel = <&str>::from(walk_req.path);
@@ -408,9 +441,9 @@ fn check_sample_relations(
         let Some(rel) = target else {
             continue;
         };
-        let kinds = CatalogService.kinds(rel);
-        let demand = all_columns(kinds.len());
-        let answer = file.facts.fill(rel, &demand, file.fact_words, &mut sink);
+        let kinds = ryo_provider_fixtures::catalog(QuietKit).kinds(rel);
+        let demand = contract::all_columns(kinds.len());
+        let answer = super::tables_fake::fill(facts, rel, &demand, file.fact_words, &mut sink);
         let (causes, refused): (Vec<&str>, Option<String>) = match &answer {
             FactAnswer::Partial(partial) => (vec![partial.cause.as_ref()], None),
             FactAnswer::Answered(_) => (Vec::new(), None),
@@ -420,8 +453,8 @@ fn check_sample_relations(
             refused.is_none(),
             "frozen route relation {sample_rel} {rel_name} unexpectedly refused: {refused:?}"
         );
-        let lookup = ryo_language::share(file.fact_words);
-        let decoded = decode_columns(&sink, kinds, &lookup, bytes, sample_rel, unknowns);
+        let lookup = &*file.fact_words;
+        let decoded = contract::decode_columns(&sink, kinds, lookup, bytes, sample_rel, unknowns);
         let rendered = canonicalize_rows(file.tree, decoded);
         let (got_count, got_hex) = digest_with_refusal(rendered, &causes, refused.as_deref());
         assert_eq!(
@@ -447,21 +480,19 @@ struct SampleCounts {
 
 /// Verifies every line of `tests/frozen/rows.digests`, `completeness.tsv`, and `adapter.digests`.
 fn check_frozen_samples(
-    linked: &LanguageConnection,
+    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
     fixtures_root: &Path,
     frozen_root: &Path,
 ) -> Result<(), String> {
     let tables = load_frozen_tables(frozen_root)?;
-    let walk = linked.walk();
+    let walk = linked.as_ref().walk.as_ref();
     let vocabulary = walk.vocabulary();
     let unknowns = walk.unknown_reasons();
-    let all_rels = CatalogService.all();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+
     let mut symbols = Symbols::default();
     let mut counts = SampleCounts::default();
     let mut seen_spelled = BTreeSet::new();
-    let project = EmptyProject::default();
     for (sample_rel, rel_entries) in &tables.rows {
         let full = fixtures_root.join(sample_rel);
         let bytes =
@@ -478,52 +509,33 @@ fn check_frozen_samples(
             path: SourcePath::from(sample_rel.as_str()),
             file: FileId::from(0_u32),
             source: ByteSlice::from(bytes.as_slice()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         };
         let visit = VisitRequest {
             request: walk_req,
-            needs: RelationNeeds(all_rels),
-            named: &[],
-            project: &project,
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Wanted,
         };
-        reader
-            .visit(visit, &mut tree, &mut symbols, &mut |mut file, syms| {
-                let got_syntax = format!("{:?}", file.completeness.syntax);
-                let got_lexical = format!("{:?}", file.completeness.lexical);
-                assert_eq!(
-                    &format!("{got_syntax:?}"),
-                    want_syntax,
-                    "syntax completeness mismatch for {sample_rel}"
-                );
-                assert_eq!(
-                    &format!("{got_lexical:?}"),
-                    want_lexical,
-                    "lexical completeness mismatch for {sample_rel}"
-                );
-                counts.completeness += 1;
-                counts.digests +=
-                    check_sample_relations(&mut file, walk_req, unknowns, rel_entries);
-                record_spelled_kinds(
-                    file.tree,
-                    file.words,
-                    &vocabulary.kinds.0,
-                    &mut seen_spelled,
-                );
-                let view = AdapterView {
-                    sample_rel,
-                    tree: file.tree,
-                    words: file.words,
-                    symbols: syms,
-                    kinds: &vocabulary.kinds.0,
-                    fields: &file.fields.0,
-                    bytes: &bytes,
-                };
-                check_adapter_digests(&view, adapter_entries);
-                counts.adapter += adapter_entries.len();
-            })
-            .map_err(|err| format!("walk of {sample_rel} failed: {err:?}"))?;
+        super::tables_fake::check_file(
+            &mut reader,
+            visit,
+            &mut symbols,
+            RouteCheck {
+                sample_rel,
+                rel_entries,
+                want_syntax,
+                want_lexical,
+                adapter_entries,
+                bytes: &bytes,
+                unknowns,
+                vocabulary: &vocabulary,
+                counts: &mut counts,
+                seen_spelled: &mut seen_spelled,
+                walk_req,
+            },
+        )
+        .map_err(|err| format!("walk of {sample_rel} failed: {err:?}"))?;
     }
     assert_eq!(
         counts.digests, 112,
@@ -538,7 +550,7 @@ fn check_frozen_samples(
         counts.adapter, 80,
         "expected all 80 frozen adapter digests to be verified"
     );
-    verify_all_spelled_kinds_seen(linked, &seen_spelled)?;
+    contract::verify_all_spelled_kinds_seen(linked, &seen_spelled)?;
     Ok(())
 }
 
@@ -555,12 +567,12 @@ struct MetadataCoverageCounts {
 
 /// Checks one `relation` line from `tests/frozen/metadata.tsv` and updates `counts`.
 fn check_metadata_relation(
-    linked: &LanguageConnection,
+    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
     parts: &[&str],
     line: &str,
     counts: &mut MetadataCoverageCounts,
 ) -> Result<(), String> {
-    let walk = linked.walk();
+    let walk = linked.as_ref().walk.as_ref();
     let rel_name = parts.get(1).copied().unwrap_or_default();
     let want_absence = parts.get(2).copied().unwrap_or_default();
     let want_expands = parts.get(3).copied().unwrap_or_default();
@@ -620,8 +632,11 @@ fn check_metadata_relation(
 
 /// Checks `tests/frozen/metadata.tsv` (skips, configuration, capabilities, unknown reasons,
 /// relation coverage/expansions, and sample recognition).
-fn check_frozen_metadata(linked: &LanguageConnection, frozen_root: &Path) -> Result<(), String> {
-    let walk = linked.walk();
+fn check_frozen_metadata(
+    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
+    frozen_root: &Path,
+) -> Result<(), String> {
+    let walk = linked.as_ref().walk.as_ref();
     let meta_path = frozen_root.join("metadata.tsv");
     let text =
         std::fs::read_to_string(&meta_path).map_err(|err| format!("read metadata.tsv: {err}"))?;
@@ -667,8 +682,7 @@ fn check_frozen_metadata(linked: &LanguageConnection, frozen_root: &Path) -> Res
             Some("recognizes") => {
                 let path = parts.get(1).copied().unwrap_or_default();
                 let want = parts.get(2).copied().unwrap_or_default() == "true";
-                let got = walk.recognizes(SourcePath::from(path), LanguageNaming::Detected)
-                    == Recognition::Reads;
+                let got = walk.recognizes(SourcePath::from(path)) == Recognition::Reads;
                 assert_eq!(got, want, "recognition mismatch for {path}");
             }
             other => {
@@ -708,7 +722,7 @@ fn check_frozen_metadata(linked: &LanguageConnection, frozen_root: &Path) -> Res
     }
     assert_eq!(
         counts.answered + counts.elsewhere + counts.absent + 4,
-        CatalogService.all().len(),
+        ryo_provider_fixtures::catalog(QuietKit).all().len(),
         "metadata.tsv plus the 4 post-139 relations must cover every catalog relation"
     );
     Ok(())
@@ -722,12 +736,87 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
         empty_digest, refused_digest,
         "Refused digest must be distinct from empty Answered digest"
     );
-    let linked =
-        ryo_json::linked(QuietKit).map_err(|err| format!("ryo_json::linked failed: {err}"))?;
+    let linked = contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_json::factory::new failed: {err}"))?;
     let root = Path::new(manifest_dir);
     let fixtures_root = root.join("tests/fixtures");
     let frozen_root = root.join("tests/frozen");
     check_frozen_metadata(&linked, &frozen_root)?;
     check_frozen_samples(&linked, &fixtures_root, &frozen_root)?;
     Ok(())
+}
+
+/// Check frozen relation and adapter digests for one sample.
+struct RouteCheck<'a> {
+    /// Path relative to the fixture root.
+    sample_rel: &'a str,
+    /// Frozen digests for the sample’s provider relations.
+    rel_entries: &'a [DigestEntry],
+    /// Expected syntax completeness.
+    want_syntax: &'a str,
+    /// Expected lexical completeness.
+    want_lexical: &'a str,
+    /// Frozen digests for rows projected from the syntax tree.
+    adapter_entries: &'a [DigestEntry],
+    /// Original sample used to interpret token spans.
+    bytes: &'a [u8],
+    /// Declared reasons for unresolved names.
+    unknowns: &'a [UnknownName],
+    /// Names of the worker’s kinds and fields.
+    vocabulary: &'a WalkVocabulary,
+    /// Totals checked across the corpus.
+    counts: &'a mut SampleCounts,
+    /// Kinds seen with at least one nonempty spelling.
+    seen_spelled: &'a mut BTreeSet<String>,
+    /// Original file identity and source.
+    walk_req: WalkRequest<'a>,
+}
+impl CheckFile for RouteCheck<'_> {
+    fn inspect(
+        self,
+        mut file: NumberedFile<'_>,
+        symbols: &mut Symbols,
+        facts: &mut impl FileFactsServicePort,
+    ) {
+        let Self {
+            sample_rel,
+            rel_entries,
+            want_syntax,
+            want_lexical,
+            adapter_entries,
+            bytes,
+            unknowns,
+            vocabulary,
+            counts,
+            seen_spelled,
+            walk_req,
+        } = self;
+
+        let got_syntax = format!("{:?}", file.completeness.syntax);
+        let got_lexical = format!("{:?}", file.completeness.lexical);
+        assert_eq!(
+            &format!("{got_syntax:?}"),
+            want_syntax,
+            "syntax completeness mismatch for {sample_rel}"
+        );
+        assert_eq!(
+            &format!("{got_lexical:?}"),
+            want_lexical,
+            "lexical completeness mismatch for {sample_rel}"
+        );
+        counts.completeness += 1;
+        counts.digests += check_sample_relations(facts, &mut file, walk_req, unknowns, rel_entries);
+        contract::record_spelled_kinds(file.tree, file.words, &vocabulary.kinds.0, seen_spelled);
+        let view = AdapterView {
+            sample_rel,
+            tree: file.tree,
+            words: file.words,
+            symbols,
+            kinds: &vocabulary.kinds.0,
+            fields: &file.fields.0,
+            bytes,
+        };
+        check_adapter_digests(&view, adapter_entries);
+        counts.adapter += adapter_entries.len();
+    }
 }

@@ -1,6 +1,5 @@
 //! Witness test families and fixed pricing data types.
-
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Witness test family used to order cheaper checks ahead of expensive checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -45,3 +44,7 @@ pub(crate) struct TestPrice {
     /// Highest family price across this sub-expression.
     pub cost: Count,
 }
+
+/// Crate-internal wrapper for classifying private screen instructions into a [`WitnessFamily`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ClassifiedFamily(pub(super) WitnessFamily);

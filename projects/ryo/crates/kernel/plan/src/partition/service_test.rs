@@ -1,65 +1,51 @@
 //! Unit tests for rule partitioning (`FileLocal`, `ProjectOnly`, `Split`), crossings, and cuts.
 
-use crate::cases::{LogEvent, TestEventLog, lower_service, sample_kinds, single_pack};
-use crate::expansion::service::{bases, calls, emit, emitted, readers};
+use crate::cases;
+use crate::cases::LogEvent;
+use crate::cases::TestEventLog;
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
+use crate::expansion::interface::ExpandRequest;
+use crate::expansion::interface::ExpansionServicePort as _;
+use crate::expansion::types::BaseUses;
+use crate::expansion::types::Emitted;
+use crate::expansion::types::Readers;
+use crate::expansion::types::RuleEmit;
 use crate::expansion::types::Steps;
-use crate::lower::interface::Lower as _;
-use crate::lower::service::{LowerEnv, LowerParts, LowerService};
-use crate::lower::types::{LowerRequest, RuleEmit};
-use crate::partition::interface::Partition;
-use crate::partition::service::{PartitionService, bytes, partitioned_rule};
-use crate::partition::types::{BaseUse, CrossingBound, PartitionedRule, RuleCut, RuleSlice};
-use crate::passes::service::PassesService;
+use crate::lower::interface::LowerServicePort as _;
+use crate::lower::types::LowerRequest;
+use crate::partition::interface::PartitionServicePort;
+use crate::partition::types::BaseUse;
+use crate::partition::types::CrossingBound;
+use crate::partition::types::PartitionedRule;
+use crate::partition::types::PartitionedRuleData;
+use crate::partition::types::RuleCut;
+use crate::partition::types::RuleSlice;
 use instrumentation::Off;
-use ryo_operators::{
-    CompareService, HostedNumber, OperatorCatalogService, RuleOrdinal, StepNumber, StepScope,
-};
-use ryo_relations::{
-    CatalogService, DescriptionService, HostColumnName, HostKind, HostRelationName, HostedColumn,
-    HostedRelation, TermsService,
-};
-use ryo_tree::Presence;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::steps::types::StepNumber;
+use ryo_relations::description::types::HostColumnName;
+use ryo_relations::description::types::HostKind;
+use ryo_relations::description::types::HostRelationName;
+use ryo_relations::description::types::HostedColumn;
+use ryo_relations::description::types::HostedRelation;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_tree::tree_read::types::Presence;
 
-/// Test-local [`Partition`] answering `FileLocal` for every rule to prove seam swapping.
+/// Test-local [`PartitionServicePort`] answering `FileLocal` for every rule to prove seam swapping.
 struct AlwaysFileLocal;
 
-impl Partition for AlwaysFileLocal {
+impl PartitionServicePort for AlwaysFileLocal {
     fn cut(&self, steps: &Steps, _rule: RuleOrdinal) -> PartitionedRule {
-        let count = calls(steps).len();
-        partitioned_rule(
-            RuleCut::FileLocal,
-            RuleSlice::Unsliced,
-            vec![StepScope::PerFile; count],
-        )
+        let count = steps[..].len();
+        PartitionedRule(PartitionedRuleData {
+            cut: RuleCut::FileLocal,
+            slice: RuleSlice::Unsliced,
+            scopes: vec![StepScope::PerFile; count],
+        })
     }
-}
-
-/// Environment wiring [`AlwaysFileLocal`].
-struct AlwaysFileLocalEnv;
-
-impl LowerEnv for AlwaysFileLocalEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Expand = crate::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
-    type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
-    type Passes = PassesService<Off>;
-    type Partition = AlwaysFileLocal;
-    type Instruments = Off;
-}
-
-/// Environment recording `PartitionService` events.
-struct RecordingPartitionEnv;
-
-impl LowerEnv for RecordingPartitionEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Expand = crate::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
-    type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
-    type Passes = PassesService<Off>;
-    type Partition = PartitionService<TestEventLog>;
-    type Instruments = Off;
 }
 
 /// Shared purely file-scoped syntax-tree query used across cut tests.
@@ -85,13 +71,16 @@ fn project_hosted(name: &str) -> HostedRelation {
 
 #[test]
 fn rule_cut_three_cases() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     let hosted = vec![project_hosted("ext-tags")];
 
     // 1. FileLocal: purely file-scoped syntax-tree query.
     let local_plan = service.lower(LowerRequest {
-        packs: &[single_pack("cut-local", FILE_LOCAL_SYNTAX_QUERY)],
+        packs: &[lower_fixture::single_pack(
+            "cut-local",
+            FILE_LOCAL_SYNTAX_QUERY,
+        )],
         hosted: &hosted,
         declared: &[],
         kinds: &kinds,
@@ -108,7 +97,7 @@ fn rule_cut_three_cases() {
 let p = select tag, group from \"ext-tags\" where tag = \"important\";
 emit p subject \"tag\" key(\"group\");";
     let project_plan = service.lower(LowerRequest {
-        packs: &[single_pack("cut-project", project_only_q)],
+        packs: &[lower_fixture::single_pack("cut-project", project_only_q)],
         hosted: &hosted,
         declared: &[],
         kinds: &kinds,
@@ -127,7 +116,7 @@ let p = select source, target, span from \"source-dependency\";
 let joined = select l.id, l.file, l.span, r.target from n as l join p as r on l.file = r.source;
 emit joined subject \"file\" key(\"span\");";
     let split_plan = service.lower(LowerRequest {
-        packs: &[single_pack("cut-split", split_q)],
+        packs: &[lower_fixture::single_pack("cut-split", split_q)],
         hosted: &hosted,
         declared: &[],
         kinds: &kinds,
@@ -149,8 +138,8 @@ emit joined subject \"file\" key(\"span\");";
 
 #[test]
 fn cut_contract_and_cutting_columns_and_keys() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     let hosted = vec![project_hosted("ext-tags")];
 
     // Cross-file reader only reads `file` and `span` from the per-file step (not `id` or `text`).
@@ -160,7 +149,7 @@ let p = select source, target, span from \"source-dependency\";
 let joined = select l.file, l.span, r.target from n as l join p as r on l.file = r.source;
 emit joined subject \"file\" key(\"span\");";
     let plan = service.lower(LowerRequest {
-        packs: &[single_pack("cut-cols", query)],
+        packs: &[lower_fixture::single_pack("cut-cols", query)],
         hosted: &hosted,
         declared: &[],
         kinds: &kinds,
@@ -170,20 +159,34 @@ emit joined subject \"file\" key(\"span\");";
         panic!("expected Split cut");
     };
     assert_eq!(cut.steps.len(), plan.rules[0].steps.len());
+    let [frontier] = cut.crossing.as_slice() else {
+        panic!("expected one file-local crossing");
+    };
+    assert_eq!(
+        frontier.columns.0.as_ref(),
+        &[
+            ryo_table::table::schema::ColumnNumber::from(1_u32),
+            ryo_table::table::schema::ColumnNumber::from(2_u32)
+        ]
+    );
+    assert!(
+        matches!(frontier.subject, ryo_operators::prepare::types::SubjectScope::AdmittedBy(column) if u32::from(column) == 1)
+    );
+    assert_eq!(frontier.bound, CrossingBound::All);
     for crossing in &cut.crossing {
         assert!(!crossing.columns.0.is_empty());
         for key in &crossing.keys {
-            let raw: &[u8] = bytes(&key.text).into();
-            assert_ne!(raw, []);
+            let raw: &[u8] = TextBytes::from(&key.text).into();
+            assert_ne!(raw, b"");
         }
-        assert_ne!(ryo_table::table::service::columns(&crossing.shape), []);
+        assert_ne!(crossing.shape.as_ref(), []);
     }
 }
 
 #[test]
 fn rewrites_preserve_per_file_and_cross_file_scopes_and_demand() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     let hosted = vec![project_hosted("ext-tags")];
 
     // Join on span alone across two per-file steps stays cross-file with unbounded demand.
@@ -193,7 +196,7 @@ let b = select id, file, span from \"syntax-tree\" where kind = \"alpha-item\";
 let j = select l.id, l.file, l.span from a as l join b as r on l.span = r.span;
 emit j subject \"file\" key(\"span\");";
     let span_plan = service.lower(LowerRequest {
-        packs: &[single_pack("span-join", span_join)],
+        packs: &[lower_fixture::single_pack("span-join", span_join)],
         hosted: &hosted,
         declared: &[],
         kinds: &kinds,
@@ -212,7 +215,7 @@ let b = select id, file, span from \"syntax-tree\" where kind = \"alpha-item\";
 let j = select l.id, l.file, l.span from a as l join b as r on l.id = r.id;
 emit j subject \"file\" key(\"span\");";
     let key_plan = service.lower(LowerRequest {
-        packs: &[single_pack("key-join", key_join)],
+        packs: &[lower_fixture::single_pack("key-join", key_join)],
         hosted: &hosted,
         declared: &[],
         kinds: &kinds,
@@ -223,25 +226,21 @@ emit j subject \"file\" key(\"span\");";
 
 #[test]
 fn fixture_partition_is_carried() {
-    let service = LowerService::<AlwaysFileLocalEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
-        expand: crate::ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), Off),
-        kind_check: crate::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
-        typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
-        passes: PassesService::new(Off),
-        partition: AlwaysFileLocal,
-        instruments: Off,
-    });
+    let service = setup::lower_with(
+        Off,
+        ryo_plan::lower::concepts::canonical::factory::new(Off),
+        setup::passes(Off),
+        AlwaysFileLocal,
+    );
     let hosted = vec![project_hosted("ext-tags")];
     let project_q = "\
 let p = select tag, group from \"ext-tags\" where tag = \"x\";
 emit p subject \"tag\" key(\"group\");";
     let plan = service.lower(LowerRequest {
-        packs: &[single_pack("carried-cut", project_q)],
+        packs: &[lower_fixture::single_pack("carried-cut", project_q)],
         hosted: &hosted,
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     assert!(plan.unplanned.is_empty(), "{:?}", plan.unplanned);
     assert!(matches!(plan.rules[0].cut, RuleCut::FileLocal));
@@ -251,30 +250,29 @@ emit p subject \"tag\" key(\"group\");";
 #[test]
 fn cut_distinguishes_base_scope_and_records_partition_point() {
     let log = TestEventLog::default();
-    let service = LowerService::<RecordingPartitionEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
-        expand: crate::ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), Off),
-        kind_check: crate::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
-        typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
-        passes: PassesService::new(Off),
-        partition: PartitionService::new(log.clone()),
-        instruments: Off,
-    });
+    let service = setup::lower_with(
+        Off,
+        ryo_plan::lower::concepts::canonical::factory::new(Off),
+        setup::passes(Off),
+        setup::partition(log.clone()),
+    );
     let proj_q = "\
 let d = select source, target, span from \"source-dependency\";
 emit d subject \"source\" key(\"span\");";
     let plan_local = service.lower(LowerRequest {
-        packs: &[single_pack("scope-local", FILE_LOCAL_SYNTAX_QUERY)],
+        packs: &[lower_fixture::single_pack(
+            "scope-local",
+            FILE_LOCAL_SYNTAX_QUERY,
+        )],
         hosted: &[],
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     let plan_proj = service.lower(LowerRequest {
-        packs: &[single_pack("scope-proj", proj_q)],
+        packs: &[lower_fixture::single_pack("scope-proj", proj_q)],
         hosted: &[],
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     assert!(matches!(plan_local.rules[0].cut, RuleCut::FileLocal));
     assert!(matches!(plan_proj.rules[0].cut, RuleCut::ProjectOnly));
@@ -292,18 +290,35 @@ emit d subject \"source\" key(\"span\");";
         .filter(|ev| matches!(ev, LogEvent::Enter(name) if name == "plan.partition"))
         .count();
     assert_eq!(partition_enters, 2);
+    let recorded: Vec<_> = log
+        .events()
+        .into_iter()
+        .filter_map(|event| {
+            if let LogEvent::Leave { point, counts } = event
+                && point == "plan.partition"
+            {
+                Some(counts)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        recorded,
+        vec![vec![("rows_in".to_owned(), 2), ("rows_out".to_owned(), 0)]; 2]
+    );
 }
 
-/// Partition wrapper verifying expansion read helpers during `Partition::cut`.
+/// Partitioner wrapper verifying expansion read helpers during `PartitionServicePort::cut`.
 struct ProvenanceCheck;
 
-impl Partition for ProvenanceCheck {
+impl PartitionServicePort for ProvenanceCheck {
     fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
-        let emit_info = emit(steps, rule);
+        let emit_info = &steps[rule];
         if let RuleEmit::Written(entry) = emit_info {
-            assert!(matches!(emitted(steps, entry.step), Presence::Present));
-            let _readers = readers(steps, entry.step);
-            let base_uses = bases(steps, StepNumber::from(0_usize));
+            assert!(matches!(steps[Emitted(entry.step)], Presence::Present));
+            assert_eq!(steps[Readers(entry.step)].len(), 0);
+            let base_uses = &steps[BaseUses(StepNumber::from(0_usize))];
             assert!(base_uses.iter().any(|base| matches!(
                 base,
                 BaseUse::Catalog { .. }
@@ -312,22 +327,8 @@ impl Partition for ProvenanceCheck {
                     | BaseUse::Observation(_)
             )));
         }
-        PartitionService::new(Off).cut(steps, rule)
+        setup::partition(Off).cut(steps, rule)
     }
-}
-
-/// Environment wiring [`ProvenanceCheck`].
-struct ProvenanceEnv;
-
-impl LowerEnv for ProvenanceEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Expand = crate::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
-    type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
-    type Passes = PassesService<Off>;
-    type Partition = ProvenanceCheck;
-    type Instruments = Off;
 }
 
 #[test]
@@ -346,24 +347,50 @@ fn cut_provenance_inspects_bases_and_emits() {
         ],
     }];
     let _unused_hosted_num = HostedNumber::from(0_u32);
-    let service = LowerService::<ProvenanceEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
-        expand: crate::ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), Off),
-        kind_check: crate::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
-        typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
-        passes: PassesService::new(Off),
-        partition: ProvenanceCheck,
-        instruments: Off,
-    });
+    let service = setup::lower_with(
+        Off,
+        ryo_plan::lower::concepts::canonical::factory::new(Off),
+        setup::passes(Off),
+        ProvenanceCheck,
+    );
     let query = "\
 let h = select file, tag from \"hosted-file-table\";
 emit h subject \"file\" key(\"tag\");";
     let plan = service.lower(LowerRequest {
-        packs: &[single_pack("prov", query)],
+        packs: &[lower_fixture::single_pack("prov", query)],
         hosted: &hosted,
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     assert!(plan.unplanned.is_empty(), "{:?}", plan.unplanned);
+}
+
+#[test]
+fn partition_contract() {
+    check(&super::factory::new(
+        setup::columns(Off),
+        Off,
+        setup::locality(Off),
+        setup::anchors(Off),
+        setup::crossings(Off),
+    ));
+}
+
+fn check(service: &impl PartitionServicePort) {
+    let pack = lower_fixture::single_pack("file-local", FILE_LOCAL_SYNTAX_QUERY);
+    let expanded =
+        setup::expansion(setup::relations(Off), setup::operators(Off), Off).expand(ExpandRequest {
+            pack: &pack,
+            hosted: &[],
+            declared: &[],
+            bound_observations: &[],
+        });
+    assert_eq!(
+        service.cut(&expanded.steps, RuleOrdinal::from(0_u32)),
+        PartitionedRule(PartitionedRuleData {
+            cut: RuleCut::FileLocal,
+            slice: RuleSlice::Unsliced,
+            scopes: vec![StepScope::PerFile; expanded.steps[..].len()]
+        })
+    );
 }

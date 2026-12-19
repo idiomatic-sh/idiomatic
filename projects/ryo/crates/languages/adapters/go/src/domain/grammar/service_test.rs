@@ -1,17 +1,23 @@
 //! The `grammar` service's cases: moving about the library's tree held as plain data, and where `go/ast` ends a node.
 
-use super::interface::Grammar as _;
-use super::service::GrammarService;
+use super::interface::{GrammarAssemblyServicePort, GrammarServicePort, GrammarSpanServicePort};
 use super::types::{
-    ByteIndex, Concrete, GoText, GrammarForm, Index, Naming, NodePresence, Raw, Role,
+    ByteIndex, Concrete, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw, Role,
 };
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
+use std::num::NonZeroU32;
+mod assembly;
+mod spans;
 
 /// What a row asks of the small tree below.
 #[derive(Clone, Copy, Debug)]
 enum Question {
+    /// Recreate every sibling and child link from parent-only preorder records.
+    Assemble,
     /// The children of the root, in order and backwards.
     Children,
     /// How many children the root has, and how many are named and not comments.
@@ -35,6 +41,12 @@ type Failure = ();
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("parent_records_rebuild_both_sibling_directions_and_discard_old_nodes"),
+        word: Word::Succeeds,
+        input: || Question::Assemble,
+        expect: Expect::Value("8"),
+    },
     Case {
         name: CaseName("the_children_of_a_node_are_met_in_order_and_back"),
         word: Word::Succeeds,
@@ -97,14 +109,18 @@ fn raw(
     span: (usize, usize),
     links: Links,
 ) -> Raw {
-    let place = |each: Option<usize>| each.map(Index);
+    let place = |each: Option<usize>| {
+        let val = each?;
+        let num = u32::try_from(val).ok()?;
+        NonZeroU32::new(num.saturating_add(1_u32)).map(NodeLink)
+    };
     Raw {
         form,
         role,
         naming,
         presence: NodePresence::Read,
-        start: ByteIndex(span.0),
-        end: ByteIndex(span.1),
+        start: ByteIndex(u32::try_from(span.0).unwrap_or(u32::MAX)),
+        end: ByteIndex(u32::try_from(span.1).unwrap_or(u32::MAX)),
         parent: place(links.parent),
         first: place(links.first),
         last: place(links.last),
@@ -200,6 +216,7 @@ fn tree() -> Concrete<'static> {
 
 fn answer(question: Input) -> String {
     let tree = tree();
+    let grammar = super::factory::new(QuietKit);
     let places = |found: Vec<Index>| {
         found
             .into_iter()
@@ -208,31 +225,53 @@ fn answer(question: Input) -> String {
             .join(" ")
     };
     match question {
+        Question::Assemble => {
+            let mut scratch = tree.nodes.clone();
+            let rebuilt = grammar.assemble(
+                tree.text,
+                &mut scratch,
+                tree.nodes.iter().copied().map(|raw| Raw {
+                    first: None,
+                    last: None,
+                    previous: None,
+                    next: None,
+                    ..raw
+                }),
+            );
+            assert_eq!(rebuilt, tree);
+            rebuilt.nodes.len().to_string()
+        }
         Question::Children => format!(
             "{} | {}",
-            places(GrammarService.children(&tree, Index(1)).collect()),
-            places(GrammarService.children_back(&tree, Index(1)).collect())
+            places(grammar.children(&tree, Index(1)).collect()),
+            places(grammar.children_back(&tree, Index(1)).collect())
         ),
         Question::Counts => format!(
             "{} children, {} named children, {} without comments",
-            usize::from(GrammarService.child_count(&tree, Index(1))),
-            usize::from(GrammarService.named_count(&tree, Index(1))),
-            GrammarService.named(&tree, Index(1)).count()
+            usize::from(grammar.child_count(&tree, Index(1))),
+            usize::from(grammar.named_count(&tree, Index(1))),
+            grammar.named(&tree, Index(1)).count()
         ),
         Question::Parts => format!(
             "type at {}, lbrace at {}",
-            GrammarService
+            grammar
                 .field(&tree, Index(1), Role::Type)
                 .map_or(0, |each| each.0),
-            GrammarService
+            grammar
                 .spelled(&tree, Index(1), Token::Lbrace)
                 .map_or(0, |each| each.0)
         ),
-        Question::Parent => format!("{:?}", GrammarService.parent_form(&tree, Index(2))),
-        Question::Ending(at) => GrammarService.ending(&tree, Index(at)).0.to_string(),
-        Question::NextToken(at) => GrammarService.next_token(&tree, Index(at)).0.to_string(),
-        Question::Label(at) => GrammarService
-            .empty_label(&tree, Index(at))
+        Question::Parent => format!("{:?}", grammar.parent_form(&tree, Index(2))),
+        Question::Ending(at) => grammar
+            .ending(&tree, Index(u32::try_from(at).unwrap_or(u32::MAX)))
+            .0
+            .to_string(),
+        Question::NextToken(at) => grammar
+            .next_token(&tree, Index(u32::try_from(at).unwrap_or(u32::MAX)))
+            .0
+            .to_string(),
+        Question::Label(at) => grammar
+            .empty_label(&tree, Index(u32::try_from(at).unwrap_or(u32::MAX)))
             .map_or_else(|| "none".to_owned(), |each| each.0.to_string()),
     }
 }
@@ -243,5 +282,67 @@ fn subject(question: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Verify the complete table, traversal order and interpreted source positions.
+fn check(service: &impl GrammarServicePort) {
+    let input = tree();
+    let label = Index(1);
+    let mut broken = tree();
+    let invalid = NonZeroU32::new(u32::MAX).map(NodeLink);
+    let Some(first) = broken.nodes.first_mut() else {
+        panic!("missing test root")
+    };
+    first.next = invalid;
+    first.previous = invalid;
+    let Some(parent) = broken.nodes.get_mut(1) else {
+        panic!("missing test statement")
+    };
+    parent.first = invalid;
+    parent.last = invalid;
+    assert_eq!(service.children(&broken, label).next(), None);
+    assert_eq!(service.children_back(&broken, label).next(), None);
+    let name = Index(2);
+    let expected = raw(
+        GrammarForm::Name,
+        Some(Role::Type),
+        Naming::Named,
+        (0, 1),
+        at(Some(1), None, None, Some(3), None),
+    );
+    assert_eq!(service.raw(&input, name), expected);
+    assert_eq!(service.form(&input, label), GrammarForm::Labeled);
+    assert_eq!(service.stop(&input, Index(4)), ByteIndex(8));
+    assert_eq!(
+        service.parent_form(&input, name),
+        Some(GrammarForm::Labeled)
+    );
+    assert_eq!(
+        service.children(&input, label).collect::<Vec<_>>(),
+        [name, Index(3), Index(4)]
+    );
+    assert_eq!(
+        service.children_back(&input, label).collect::<Vec<_>>(),
+        [Index(4), Index(3), name]
+    );
+    assert_eq!(service.named(&input, label).collect::<Vec<_>>(), [name]);
+    assert_eq!(
+        service.child_count(&input, label),
+        ryo_language::Count::from(3_usize)
+    );
+    assert_eq!(
+        service.named_count(&input, label),
+        ryo_language::Count::from(2_usize)
+    );
+    assert_eq!(service.first(&input, label), Some(name));
+    assert_eq!(service.field(&input, label, Role::Type), Some(name));
+    assert_eq!(
+        service.spelled(&input, label, Token::Lbrace),
+        Some(Index(3))
+    );
+    assert_eq!(service.next_token(&input, Index(3)), ByteIndex(20));
+    assert_eq!(service.empty_label(&input, label), Some(ByteIndex(20)));
+    assert_eq!(service.written(&input, name), GoText("L"));
 }

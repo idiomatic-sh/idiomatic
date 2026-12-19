@@ -1,11 +1,16 @@
 //! Verify the archived authoring catalog and its actual prepared and evaluated column layouts.
 #![cfg(test)]
+use crate::operator_catalog::concepts::operator_bindings;
+use crate::prepare::types::PreparedNode;
 use crate::{
-    NodeTable, OperatorCatalog as _, OperatorCatalogService, OperatorFault, OperatorLookup,
-    OperatorName, cases::check, prepare::service, test_operations, test_worker,
+    cases, operator_catalog::errors::OperatorFault,
+    operator_catalog::interface::OperatorCatalogServicePort as _,
+    operator_catalog::types::OperatorLookup, operator_catalog::types::OperatorName,
+    prepare::types::PlanInput, run::types::NodeTable, test_operations, test_worker,
 };
 use instrumentation::Off;
-use ryo_table::{StoredRead as _, table::service::columns};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use std::collections::BTreeSet;
 
 const METADATA: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/metadata/use_case_test.rs";
@@ -52,7 +57,7 @@ const AUTHORING: &[&str] = &[
 
 #[test]
 fn authoring_catalog() {
-    let catalog = OperatorCatalogService::new(Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let observed: Vec<_> = catalog
         .operators()
         .iter()
@@ -64,7 +69,7 @@ fn authoring_catalog() {
             word
         })
         .collect();
-    check(
+    cases::check(
         METADATA,
         "every_public_operator_has_its_registered_description_and_example",
         &AUTHORING,
@@ -78,13 +83,13 @@ fn authoring_catalog() {
 }
 
 fn executable_shapes(size: u32) -> usize {
-    let catalog = OperatorCatalogService::new(Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let shape = test_operations::schema();
-    let mut distinct = std::collections::BTreeSet::new();
+    let mut distinct = BTreeSet::new();
     for call in test_operations::calls() {
         let kind = catalog.name(&call);
         let mut work = test_operations::workload(kind, size, Off).expect("admit fixture");
-        let actual_call = service::call(&work.plan, work.node);
+        let actual_call = PreparedNode::from((&work.plan, work.node)).call;
         let count = if kind == OperatorName::Base {
             1
         } else {
@@ -94,7 +99,7 @@ fn executable_shapes(size: u32) -> usize {
             .shape(actual_call, &vec![&shape; count])
             .expect("catalog shape");
         assert_eq!(
-            service::shape(&work.plan, work.node),
+            PreparedNode::from((&work.plan, work.node)).shape,
             &expected,
             "{kind:?} prepared"
         );
@@ -103,15 +108,15 @@ fn executable_shapes(size: u32) -> usize {
                 assert!(
                     table
                         .names()
-                        .eq(columns(&expected).iter().map(|col| col.name.as_ref())),
+                        .eq(expected.as_ref().iter().map(|col| col.name.as_ref())),
                     "{kind:?} names"
                 );
                 assert_eq!(
                     usize::from(table.width()),
-                    columns(&expected).len(),
+                    expected.as_ref().len(),
                     "{kind:?} width"
                 );
-                for (index, column) in columns(&expected).iter().enumerate() {
+                for (index, column) in expected.as_ref().iter().enumerate() {
                     assert_eq!(
                         table.kind(u32::try_from(index).unwrap().into()),
                         column.kind,
@@ -133,7 +138,7 @@ fn empty_and_populated_shapes() {
         (0, "all_empty_operator_shapes_match_evaluation"),
         (4, "all_populated_operator_shapes_match_evaluation"),
     ] {
-        check(SCHEMA, label, &34, &executable_shapes(size));
+        cases::check(SCHEMA, label, &34, &executable_shapes(size));
     }
 }
 
@@ -142,15 +147,17 @@ fn missing_hosted_source() {
     let call = crate::test_streams::project(&["key"]);
     let shape = test_operations::schema();
     let mut work = test_worker::restore(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
         &call,
-        [crate::PlanInput::Hosted(0.into())],
+        [PlanInput::Hosted(0.into())],
         &[shape],
         vec![],
         Off,
     )
     .unwrap();
     let fault = test_worker::execute(&mut work).expect_err("host withheld");
-    check(
+    cases::check(
         SCHEMA,
         "hosted_without_its_request_source_refuses_at_the_real_owner",
         &OperatorFault::Withheld(0.into()),

@@ -1,0 +1,37 @@
+description = "Check a provider port against independent expected results."
+why = "Each implementation faces the same positive and negative cases."
+content = '''
+//! Shared cases for {{ port }}.
+{% if scaffold | default(false) %}
+use super::super::interface::{{ port | pascal }}OutboundPort;
+{% endif %}
+pub(crate) fn check(adapter: &impl {{ port | pascal }}OutboundPort) {
+    compile_error!("TM: check every method on representative inputs against independent values and expected errors");
+}
+'''
+
+[params]
+port = { type = "identifier", from = "directory-name", description = "The port selected by this placement." }
+
+[given]
+file = "fixtures/contract.rs"
+params = { port = "cache" }
+
+[[scenarios]]
+id = "filled"
+scenario = "The provider supplies the role at its canonical location."
+given.files.'fixtures/contract.rs' = '''
+pub(crate) fn check(adapter: &impl CacheOutboundPort) { assert_eq!(adapter.read(42), None); }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "deleted"
+scenario = "Removing this file leaves its role unsatisfied."
+then.findings = [{ rule = "#count", path = "." }]
+
+[[scenarios]]
+id = "missing-shared-check"
+scenario = "Both the fake and real adapters call check in this module."
+given.files.'fixtures/contract.rs' = 'pub(crate) fn check_other(adapter: &impl CacheOutboundPort) {}'
+then.findings = [{ rule = "contract#template", path = "fixtures/contract.rs" }]

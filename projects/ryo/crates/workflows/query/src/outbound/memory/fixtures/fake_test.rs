@@ -1,14 +1,12 @@
-//! Runs the shared `MemoryPort` contract and error-variant proofs against [`MemoryFake`].
-
+//! Runs the shared `MemoryOutboundPort` contract and error-variant proofs against [`MemoryFake`].
 use super::super::super::errors::MemoryError;
-use super::super::super::interface::MemoryPort as _;
+use super::super::super::interface::MemoryOutboundPort as _;
 use super::super::super::types::{MemoryBytes, MemoryFailure};
-use super::super::contract::check;
 use super::MemoryFake;
 
 #[test]
 fn passes_contract() {
-    check(&MemoryFake::with_bytes(
+    crate::outbound::memory::fixtures::contract::check(&MemoryFake::with_bytes(
         MemoryBytes::from(64_u64 * 1024_u64 * 1024_u64),
         MemoryBytes::from(8_u64 * 1024_u64 * 1024_u64),
     ));

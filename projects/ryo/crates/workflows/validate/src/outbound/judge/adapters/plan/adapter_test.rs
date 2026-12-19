@@ -1,89 +1,57 @@
-//! Contract and forwarding proofs for [`JudgePlanAdapter`].
-
-use super::adapter::JudgePlanAdapter;
+//! Contract and forwarding proofs for the bound adapter.
 use crate::outbound::check::fixtures::fake::NoopInstruments;
-use crate::outbound::judge::factory::plan as judge_factory;
-use crate::outbound::judge::fixtures::contract::check as check_contract;
-use crate::outbound::judge::fixtures::fake::{real_lower_service, sample_checked_query};
-use crate::outbound::judge::interface::JudgePort as _;
-use ryo_operators::{LogicalProgram, OperatorFault, StepCount, StepNumber};
-use ryo_plan::{
-    JudgedQuery, Lower, LowerRequest, Plan, PlanError, PlanLoweringError, StepNodes, UnknownKind,
-    WorkerRule,
+use crate::outbound::judge::fixtures::fake;
+use crate::outbound::judge::interface::JudgeOutboundPort as _;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::run::types::StepCount;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::lower::errors::{PlanError, PlanLoweringError, UnknownKind};
+use ryo_plan::lower::types::JudgedQuery;
+use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
+use ryo_replay::PointProbe;
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::query_tokens::types::{
+    Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryView,
+    RefusalMessage,
 };
-use ryo_relations::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
-use ryo_ryoql::{
-    Attribution, ByteOffset, CheckError, CheckedQuery, QueryOrigin, QuerySourceId, QuerySpan,
-    QueryTrace, QueryView, RefusalMessage,
-};
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// Local mock of `ryo_plan::Lower` verifying forwarding and refusing `logical`/`lower`.
-struct MockLower {
-    /// Scripted responses returned by `judge`.
-    answers: Mutex<VecDeque<Result<JudgedQuery, PlanError>>>,
-    /// Captured `(CheckedQuery, KindVocabularies)` pairs handed to `judge`.
-    observed: Arc<Mutex<Vec<(CheckedQuery, KindVocabularies)>>>,
-}
-
-impl Lower for MockLower {
-    fn judge(
-        &self,
-        query: &CheckedQuery,
-        kinds: &KindVocabularies,
-    ) -> Result<JudgedQuery, PlanError> {
-        self.observed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((query.clone(), kinds.clone()));
-        self.answers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop_front()
-            .expect("scripted judge response available")
-    }
-
-    fn logical<T>(
-        &self,
-        _plan: &Plan,
-        _worker_rules: &[WorkerRule],
-        _visit: impl FnOnce(&LogicalProgram<'_>, StepNodes) -> T,
-    ) -> T {
-        panic!("validate judge adapter must not build a logical program")
-    }
-
-    fn lower(&self, _request: LowerRequest<'_>) -> Plan {
-        panic!("validate judge adapter must not lower packs")
-    }
-}
-
 #[test]
 fn passes_contract() {
-    let adapter = JudgePlanAdapter::new(real_lower_service(), NoopInstruments);
-    check_contract(&adapter);
-    let built = judge_factory(real_lower_service(), NoopInstruments);
-    check_contract(&built);
+    let adapter = super::factory::new(fake::real_judge(), NoopInstruments);
+    crate::outbound::judge::fixtures::contract::check(&adapter);
+    let built =
+        crate::outbound::judge::adapters::plan::factory::new(fake::real_judge(), NoopInstruments);
+    crate::outbound::judge::fixtures::contract::check(&built);
 }
 
-#[test]
-fn judge_adapter_forwards_verdict() {
-    let checked = sample_checked_query();
-    let kinds = KindVocabularies(vec![KindVocabulary {
+fn demo_kinds() -> KindVocabularies {
+    KindVocabularies(vec![KindVocabulary {
         language: LanguageName::from(String::from("demo")),
         kinds: vec![KindWord::from(String::from("function_item"))],
         fields: Vec::new(),
         fixed: Vec::new(),
-    }]);
+    }])
+}
 
-    let typed_refusal = CheckError::Invalid {
+fn refusal() -> CheckError {
+    CheckError::Invalid {
         span: QuerySpan {
             start: ByteOffset::from(4_usize),
             end: ByteOffset::from(9_usize),
         },
         message: RefusalMessage::from(String::from("incompatible column type")),
-    };
+    }
+}
+
+#[test]
+fn judge_adapter_forwards_verdict() {
+    let checked = fake::sample_checked_query();
+    let kinds = demo_kinds();
+
+    let typed_refusal = refusal();
     let admission_span = QuerySpan {
         start: ByteOffset::from(7_usize),
         end: ByteOffset::from(12_usize),
@@ -95,44 +63,52 @@ fn judge_adapter_forwards_verdict() {
     });
 
     let observed = Arc::new(Mutex::new(Vec::new()));
-    let adapter = JudgePlanAdapter::new(
-        MockLower {
-            answers: Mutex::new(
-                vec![
-                    Ok(JudgedQuery {
-                        steps: StepCount::from(2_u64),
-                        headings: vec![ColumnName::from(String::from("id"))],
-                    }),
-                    Ok(JudgedQuery {
-                        steps: StepCount::from(7_u64),
-                        headings: vec![
-                            ColumnName::from(String::from("id")),
-                            ColumnName::from(String::from("kind")),
-                        ],
-                    }),
-                    Err(PlanError::Refused(typed_refusal.clone())),
-                    Err(PlanError::Admission {
-                        step: StepNumber::from(3_usize),
-                        origin: admission_origin.clone(),
-                        span: admission_span,
-                        fault: OperatorFault::MissingInput,
-                    }),
-                    Err(PlanError::UnknownKind(UnknownKind {
-                        word: KindWord::from(String::from("mystery_kind")),
-                        languages: vec![LanguageName::from(String::from("demo"))],
-                    })),
-                    Err(PlanError::Unplanned(PlanLoweringError::UnnamedColumn)),
-                    Err(PlanError::MissingEmit),
-                ]
-                .into(),
-            ),
-            observed: Arc::clone(&observed),
+    let point = PointProbe::new("validate.judge.plan");
+    let answers = Mutex::new(VecDeque::from([
+        Ok(JudgedQuery {
+            steps: StepCount::from(2_u64),
+            headings: vec![ColumnName::from(String::from("id"))],
+        }),
+        Ok(JudgedQuery {
+            steps: StepCount::from(7_u64),
+            headings: vec![
+                ColumnName::from(String::from("id")),
+                ColumnName::from(String::from("kind")),
+            ],
+        }),
+        Err(PlanError::Refused(typed_refusal.clone())),
+        Err(PlanError::Admission {
+            step: StepNumber::from(3_usize),
+            origin: admission_origin.clone(),
+            span: admission_span,
+            fault: OperatorFault::MissingInput,
+        }),
+        Err(PlanError::UnknownKind(UnknownKind {
+            word: KindWord::from(String::from("mystery_kind")),
+            languages: vec![LanguageName::from(String::from("demo"))],
+        })),
+        Err(PlanError::Unplanned(PlanLoweringError::UnnamedColumn)),
+        Err(PlanError::MissingEmit),
+    ]));
+    let calls = Arc::clone(&observed);
+    let adapter = super::factory::new(
+        move |query, vocabulary| {
+            calls
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((query.clone(), vocabulary.clone()));
+            answers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pop_front()
+                .expect("scripted judge response available")
         },
-        NoopInstruments,
+        point.worker(),
     );
 
-    let first = adapter
-        .judge(&checked, &kinds)
+    let first = point
+        .verify_once(|| adapter.judge(&checked, &kinds))
+        .expect("one measured judgment on the selected recorder")
         .expect("first verdict succeeds");
     assert_eq!(first.steps, StepCount::from(2_u64));
     assert_eq!(first.headings, vec![ColumnName::from(String::from("id"))]);

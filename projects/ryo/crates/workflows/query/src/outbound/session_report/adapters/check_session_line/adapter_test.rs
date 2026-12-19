@@ -1,27 +1,17 @@
-//! Contract, bounded-buffer, and formatter proofs for [`SessionReportCheckSessionLineAdapter`].
-
-use super::adapter::SessionReportCheckSessionLineAdapter;
-use super::connection::CheckSessionLineConnection;
+//! Contract, bounded-buffer, and formatter proofs for `SessionReportCheckSessionLineAdapter`.
 use super::constants::TALLY_BUFFER;
 use super::types::TallyBuffer;
-use crate::outbound::session_report::factory::check_session_line as check_session_line_factory;
-use crate::outbound::session_report::fixtures::contract::check;
 use crate::outbound::session_report::fixtures::fake::NoopInstruments;
-use crate::outbound::session_report::interface::SessionReportPort as _;
+use crate::outbound::session_report::interface::SessionReportOutboundPort as _;
 use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
 use instrumentation::recording::Recorder;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 
 #[test]
 fn passes_contract() {
-    let conn = CheckSessionLineConnection::new();
-    let adapter = SessionReportCheckSessionLineAdapter::new(conn, NoopInstruments);
-    check(&adapter);
-
-    let factory_conn = CheckSessionLineConnection::new();
-    let via_factory = check_session_line_factory(factory_conn, NoopInstruments);
-    check(&via_factory);
+    let adapter = super::factory::new(NoopInstruments);
+    crate::outbound::session_report::fixtures::contract::check(&adapter);
 }
 
 #[test]
@@ -33,8 +23,7 @@ fn tally_buffer_enforces_bound_and_formats_expected_lines() {
     );
 
     let recorder = Recorder::default();
-    let connection = CheckSessionLineConnection::new();
-    let adapter = SessionReportCheckSessionLineAdapter::new(connection.clone(), recorder.clone());
+    let adapter = super::factory::new(recorder.clone());
 
     let total_rounds = TALLY_BUFFER + 10_usize;
     for round_index in 0_usize..total_rounds {
@@ -64,6 +53,7 @@ fn tally_buffer_enforces_bound_and_formats_expected_lines() {
             productive: Count::from(2_usize),
             refused_files: Count::from(1_usize),
             refused: Count::from(2_usize),
+            bound_proofs: Count::from(7_usize),
             literal_positions: Count::from(11_usize),
             distinct_pairs: Count::from(12_usize),
             certified: Count::from(3_usize),
@@ -78,41 +68,35 @@ fn tally_buffer_enforces_bound_and_formats_expected_lines() {
         });
     }
 
-    assert_eq!(
-        usize::from(connection.buffered_len()),
-        TALLY_BUFFER,
-        "TallyBuffer must never retain more than TALLY_BUFFER snapshots"
+    let text = adapter
+        .report()
+        .expect("check_session_line adapter returns formatted report");
+    let expected = format!(
+        "UNANSWERED\t1\tearly line break error\n\
+         UNANSWERED\t2\tpermission denied\n\
+         ADMISSION_EPOCH reused_binding_entries=16\n\
+         TM_ROUND_COUNTS epochs={total_rounds} bulk_screen_files=17\n\
+         CHECK_SESSION live calls={} requests={} failed_calls={} programs=4 bindings=5 sources=6 \
+         reads=7 parses=8 distinct_pairs=12 skipped=1 evaluated=9 productive=2 empty=4 refused=1 \
+         prep=0.000000 read_parse=0.000000 first=0.000000 second=0.000000 project=0.000000 \
+         assembly=0.000000 admission=0.000000 bound_proofs=7 literal_positions=11 \
+         certified_pairs=3 requirement_programs=13 requirement_bindings=14 visit_projects=15\n",
+        total_rounds * 2,
+        total_rounds * 3,
+        total_rounds * 2,
     );
-
-    let mut out = Vec::new();
-    connection
-        .write(&mut out)
-        .expect("write via connection succeeds");
-    let text = String::from_utf8(out).expect("valid UTF-8 report");
-    assert!(
-        text.contains("UNANSWERED\t1\tearly line break error\n"),
-        "early evicted round reason must persist in cumulative totals with newlines/tabs sanitized: {text}"
-    );
-    assert!(text.contains("UNANSWERED\t2\tpermission denied\n"));
-    assert!(text.contains("ADMISSION_EPOCH reused_binding_entries=16\n"));
-    assert!(text.contains(&format!(
-        "TM_ROUND_COUNTS epochs={total_rounds} bulk_screen_files=17\n"
-    )));
-    assert!(text.contains(&format!(
-        "CHECK_SESSION live calls={}",
-        total_rounds * 2_usize
-    )));
-    assert!(text.contains("prep=0.000000"));
-    assert!(text.contains("visit_projects=15"));
-
-    let mut via_adapter = Vec::new();
-    adapter
-        .write(&mut via_adapter)
-        .expect("write via adapter succeeds");
     assert_eq!(
-        String::from_utf8(via_adapter).expect("utf8"),
-        text,
-        "connection and adapter must format identical output"
+        text.as_ref(),
+        expected,
+        "all cumulative totals and last-round fields"
+    );
+    assert_eq!(
+        adapter
+            .report()
+            .expect("repeated report retains tallies")
+            .as_ref(),
+        expected,
+        "repeated report calls must retain all tallies"
     );
 
     let snapshot = recorder.snapshot().expect("balanced spans");

@@ -1,14 +1,28 @@
 //! The `node` service's cases: the field a token fills under the node that holds it, and what a walked file answers for an id.
-
-use super::interface::Node as _;
-use super::service::NodeService;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::interface::NodeServicePort;
+use super::types::{WalkedAst, WalkedAstView};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::labels::types::Field;
 use crate::domain::node::types::Numbered;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::fixtures::syntax_files::with_file;
+use crate::fixtures::SyntaxFixture;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::{self as syntax_files, contracts};
 use ruff_python_ast::token::TokenKind;
-use ruff_python_ast::{AnyNodeRef, Expr, Stmt};
+use ruff_python_ast::{AnyNodeRef, Expr, PySourceType, Stmt};
+use ruff_python_parser::ParseOptions;
+use ryo_language::ByteSpan;
+use ryo_language::CellWord;
+use ryo_language::Count;
+use ryo_language::NameText;
+use ryo_language::Offset;
 use ryo_language::Position;
+use ryo_language::TreesServicePort as FileTrees;
+
+mod coordinates;
 
 /// What a case asks.
 #[derive(Clone, Copy, Debug)]
@@ -64,38 +78,164 @@ fn first_expression(body: &[Stmt]) -> Option<&Expr> {
     })
 }
 
-fn subject(asked: Input) -> Result<Value, Failure> {
+fn subject(service: &impl NodeServicePort, asked: Input) -> Result<Value, Failure> {
     match asked {
         Asked::Token(source, kind, named) => {
             let parsed = ruff_python_parser::parse_module(source).map_err(|_refused| ())?;
             let expression = first_expression(&parsed.syntax().body).ok_or(())?;
-            Ok(NodeService
+            Ok(service
                 .token_field(AnyNodeRef::from(expression), kind, named)
                 .into())
         }
         Asked::Ids(source) => {
             let mut found = String::new();
-            with_file(source, &mut |file| {
-                for Numbered { id, node } in NodeService.typed_nodes(file) {
-                    if NodeService.id_of(node) != Some(id)
-                        || NodeService.node_at(file, id).is_none()
-                    {
+            syntax_files::with_file(source, &mut |file| {
+                for Numbered { id, node } in service.typed_nodes(file) {
+                    if service.id_of(node) != Some(id) || service.node_at(file, id).is_none() {
                         found.push_str("a node does not answer its id; ");
                     }
                 }
-                let last = NodeService
+                let last = service
                     .typed_nodes(file)
                     .filter(|each| matches!(each.node, AnyNodeRef::ExprName(_)))
                     .last()
                     .map_or(Position::from(0), |each| each.id);
-                found.push_str(<&str>::from(NodeService.written(file, last)));
+                found.push_str(<&str>::from(service.written(file, last)));
             });
             Ok(Box::leak(found.into_boxed_str()))
         }
     }
 }
 
+/// Check coordinate and lookup round trips through the selected implementation.
+fn check(service: &impl NodeServicePort) {
+    let source = "value = other\n";
+    let parsed =
+        ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
+    let fixture = SyntaxFixture::new(
+        source,
+        parsed.syntax(),
+        FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
+    );
+    let file = fixture.file();
+    let [module, assignment, target, value] = file.nodes else {
+        panic!("an assignment with two names")
+    };
+    let expected = [*module, *assignment, *target, *value];
+    let numbered = [0, 1, 2, 3].map(|index: usize| Numbered {
+        id: Position::from(u32::try_from(index).expect("small fixture")),
+        node: expected[index],
+    });
+    let names = [numbered[2], numbered[3]];
+    let kind = Kind::Node(Node::Name);
+    let id = Position::from(3);
+    let key = CellWord::from(u64::from(contracts::node(3)));
+    let span = ByteSpan {
+        start: Offset::from(8),
+        end: Offset::from(13),
+    };
+    let text = NameText::from("other");
+    let mut words = contracts::projection_words();
+    let interned = contracts::symbol(&mut words, "other");
+    assert_eq!(service.id_of(*value), Some(id));
+    assert_eq!(service.table_id(file.tree.segments, id), id);
+    assert_eq!(service.place_of_id(file.tree, id), Some(id));
+    assert_eq!(service.keyed_id(file.file, key), Some(id));
+    assert_eq!(service.keyed_place(file.file, file.tree, key), Some(id));
+    assert_eq!(service.keyed_node(&file, key), Some(id));
+    // Four nodes, two names, two spaces, equals and newline.
+    assert_eq!(service.own_end(&file), Position::from(10));
+    assert_eq!(service.node_at(&file, id), Some(*value));
+    assert_eq!(service.typed_nodes(&file).collect::<Vec<_>>(), numbered);
+    assert_eq!(
+        service.nodes_of_kind(&file, kind).collect::<Vec<_>>(),
+        names
+    );
+    assert_eq!(service.semantic_node(&file, id), Some(*value));
+    assert_eq!(
+        service
+            .semantic_nodes_of_kind(&file, kind)
+            .collect::<Vec<_>>(),
+        names
+    );
+    assert_eq!(service.span_at(&file, id), span);
+    assert_eq!(service.node_cell(&file, id), contracts::node(3));
+    assert_eq!(service.text_between(&file, span.start, span.end), text);
+    assert_eq!(service.written(&file, id), text);
+    assert_eq!(
+        crate::domain::model_names::interface::NameBatchServicePort::word(
+            &contracts::spelling(),
+            &mut words,
+            text
+        ),
+        interned
+    );
+    assert_eq!(
+        service.token_field(*value, TokenKind::Identifier, Token::Name),
+        Field::Id
+    );
+    let scopes = [Position::from(1); 4];
+    assert_eq!(service.scope_id(&file, &scopes, id), Position::from(1));
+
+    let mut nodes = Vec::new();
+    assert_ne!(nodes, expected);
+    service.collect_mod_nodes(parsed.syntax(), &mut nodes);
+    assert_eq!(nodes, expected);
+
+    check_embedded_expression(service);
+
+    let ast = WalkedAst {
+        module: Some(parsed.syntax().clone()),
+        embedded: Vec::new(),
+        node_count: Count::from(4_usize),
+        parents: file.tree.parents.to_vec(),
+        ends: file.tree.ends.to_vec(),
+        segments: Vec::new(),
+        annotations: file.tree.annotations,
+        declarations: file.tree.declarations,
+        recovered: None,
+        completeness: file.completeness,
+    };
+    assert_eq!(service.index_ast(WalkedAstView::from(&ast)).nodes, expected);
+
+    check_round_trips(service);
+}
+
+fn check_embedded_expression(service: &impl NodeServicePort) {
+    let exprs = [ruff_python_parser::parse_expression("T")
+        .expect("annotation")
+        .into_syntax()];
+    let expression = [AnyNodeRef::from(exprs[0].body.as_ref())];
+    let mut embedded = Vec::new();
+    assert_ne!(embedded, expression);
+    service.collect_expr_nodes(&exprs, &mut embedded);
+    assert_eq!(embedded, expression);
+}
+
+fn check_round_trips(service: &impl NodeServicePort) {
+    syntax_files::with_file("value = 42\n", &mut |file| {
+        let mut count = 0_usize;
+        for Numbered { id, node } in service.typed_nodes(file) {
+            assert_eq!(service.id_of(node), Some(id));
+            let place = service
+                .place_of_id(file.tree, id)
+                .expect("original position");
+            assert_eq!(service.table_id(file.tree.segments, place), id);
+            let key = CellWord::from(u64::from(service.node_cell(file, id)));
+            assert_eq!(service.keyed_node(file, key), Some(id));
+            assert_eq!(service.keyed_id(ryo_language::FileId::from(1), key), None);
+            count += 1;
+        }
+        assert!(count > 0);
+    });
+}
+
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    check(&super::factory::new(
+        ryo_provider_fixtures::cells(QuietKit),
+        QuietKit,
+    ));
+    let service = super::factory::new(ryo_provider_fixtures::cells(QuietKit), QuietKit);
+    cases::run(CASES, Word::Succeeds, |input| subject(&service, input));
 }

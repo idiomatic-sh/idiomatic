@@ -1,0 +1,74 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.ts"
+roles = ["input"]
+sha256 = "eeeb58a989d7a833d4fc029fa12e13deb8b4eda979ad416acf30236315841402"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "8ba548ebf38230730ac96e7b07b66e5a00b0e7752be85294c66e5ec298d1ebe7"
+
+[components]
+"words.selection" = "src/domain/word_assembly/service.rs"
+"rows.decorates" = "src/domain/decorations/service.rs"
+"fill.decorates" = "src/domain/relations/collections/relations/decorates/item.rs"
+
+[operations]
+"words.selection" = 1
+"rows.decorates" = 1
+"fill.decorates" = 1
+
+[[points]]
+operation = "fill.decorates"
+point = "ryo_typescript::domain::relations::collections::relations::decorates::item::DecoratesItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"words.selection" = ["decoded-rows"]
+"rows.decorates" = ["decoded-rows"]
+"fill.decorates" = ["decoded-rows"]
+
+[entry_clocks]
+"words.selection" = "ryo_typescript::domain::word_assembly::service::WordAssemblyService.selection"
+"rows.decorates" = "ryo_typescript::domain::decorations::service::DecorationsService.decorates_rows"
+
+[[points]]
+operation = "rows.decorates"
+point = "ryo_typescript::domain::decorations::service::DecorationsService.decorates_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.decorates"
+point = "ryo_typescript::domain::decorations::service::DecorationsService.decorates_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.decorates"
+point = "symbols.intern"
+calls = 22
+counts = {}
+
+[[points]]
+operation = "words.selection"
+point = "ryo_typescript::domain::word_assembly::service::WordAssemblyService.selection"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.decorates"
+point = "ryo_typescript::domain::word_assembly::service::WordAssemblyService.selection"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.decorates"
+point = "relations.cells.encode-row"
+calls = 10
+counts = {}

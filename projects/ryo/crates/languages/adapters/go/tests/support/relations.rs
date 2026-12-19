@@ -2,7 +2,6 @@
 
 use super::contract::Expected;
 use ryo_language::Relation;
-
 /// Declares one fixture module by including its `expected.rs` file without `#[path]`.
 macro_rules! fixture_module {
     ($name:ident, $rel_path:literal) => {
@@ -60,6 +59,33 @@ fixture_module!(
 );
 fixture_module!(syntax_tree, "../fixtures/relations/syntax_tree/expected.rs");
 
+fixture_module!(fields, "../fixtures/relations/fields/expected.rs");
+fixture_module!(
+    scope_lookup,
+    "../fixtures/relations/scope_lookup/expected.rs"
+);
+fixture_module!(
+    signature_lookup,
+    "../fixtures/relations/signature_lookup/expected.rs"
+);
+fixture_module!(spec_lookup, "../fixtures/relations/spec_lookup/expected.rs");
+fixture_module!(
+    string_token,
+    "../fixtures/relations/string_token/expected.rs"
+);
+
+/// The independent answer for each single-lookup input.
+pub(super) fn lookup_expected(relation: Relation, file: &str) -> Option<Expected> {
+    match (relation, file) {
+        (Relation::Defines, "fields/input.go") => Some(fields::expected()),
+        (Relation::Scope, "scope_lookup/input.go") => Some(scope_lookup::expected()),
+        (Relation::Function, "signature_lookup/input.go") => Some(signature_lookup::expected()),
+        (Relation::Resolves, "spec_lookup/input.go") => Some(spec_lookup::expected()),
+        (Relation::StringLiteral, "string_token/input.go") => Some(string_token::expected()),
+        _ => None,
+    }
+}
+
 /// One catalog relation fixture: its `Relation` and decoded expected rows.
 pub(crate) struct RelationFixture {
     /// Catalog relation variant.
@@ -73,10 +99,9 @@ fn fixture(relation: Relation, expected: Expected) -> RelationFixture {
     RelationFixture { relation, expected }
 }
 
-/// Returns all 23 catalog relation fixtures for Go.
-#[must_use = "returns all 23 catalog relation fixtures for conformance testing"]
-pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
-    vec![
+/// Typed expected rows for each member of this provider’s production collection.
+pub(crate) fn item_fixtures() -> Vec<RelationFixture> {
+    Vec::from([
         fixture(Relation::Annotates, annotates::expected()),
         fixture(Relation::Assigns, assigns::expected()),
         fixture(Relation::CallArgument, call_argument::expected()),
@@ -91,14 +116,22 @@ pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
         fixture(Relation::Reference, reference::expected()),
         fixture(Relation::Resolves, resolves::expected()),
         fixture(Relation::Scope, scope::expected()),
-        fixture(Relation::SemanticChild, semantic_child::expected()),
-        fixture(Relation::SemanticSyntax, semantic_syntax::expected()),
         fixture(Relation::SourceLocation, source_location::expected()),
         fixture(Relation::StaticCall, static_call::expected()),
         fixture(Relation::StaticImport, static_import::expected()),
         fixture(Relation::StringLiteral, string_literal::expected()),
-        fixture(Relation::SyntaxChild, syntax_child::expected()),
         fixture(Relation::SyntaxError, syntax_error::expected()),
+    ])
+}
+
+/// All catalog fixtures, including independently handled projections and readers.
+pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
+    let mut cases = item_fixtures();
+    cases.extend([
+        fixture(Relation::SemanticChild, semantic_child::expected()),
+        fixture(Relation::SemanticSyntax, semantic_syntax::expected()),
+        fixture(Relation::SyntaxChild, syntax_child::expected()),
         fixture(Relation::SyntaxTree, syntax_tree::expected()),
-    ]
+    ]);
+    cases
 }

@@ -1,0 +1,48 @@
+description = "Bind a relation reader behind FillBindingServicePort."
+why = "Each worker supplies instruments and only the direct dependencies of this reader."
+content = '''
+//! Construct this worker's `{{ member }}` reader.
+
+pub(crate) fn new<I>(
+    instruments: I,
+    dependencies: compile_error!("TM: specify the direct dependencies of {{ member }} or omit this argument"),
+) -> impl for<'a> ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort<
+    Instruments = I,
+    Relation = super::item::CatalogRelation,
+    File<'a> = crate::domain::syntax::types::RelationFile<'a>,
+>
+where
+    I: ryo_language::Instruments,
+{
+    super::item::{{ member | pascal }}Item::new(instruments, dependencies)
+}
+'''
+
+[params]
+member = { type = "identifier", from = "directory-name", description = "The relation directory." }
+
+[given]
+file = "factory.rs"
+params = { member = "names" }
+
+[[scenarios]]
+id = "present"
+scenario = "The constructor binds the relation reader."
+given.files.'factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl FillBindingServicePort { super::item::NamesItem::new(kit) }'
+
+[[scenarios]]
+id = "absent"
+scenario = "The constructor must be present."
+then.findings = [{ rule = "factory#count", path = "." }]
+
+[[scenarios]]
+id = "wrong-constructor"
+scenario = "A component constructor cannot be public outside the crate."
+given.files."factory.rs" = "pub fn new(input: Input) -> impl Contract { Service::new(input) }"
+then.findings = [{ rule = "factory#template", path = "factory.rs" }]
+
+[[scenarios]]
+id = "renamed"
+scenario = "An alternate name cannot replace the crate-private entry point."
+given.files."factory.rs" = "pub(crate) fn build(input: Input) -> impl Contract { Service::new(input) }"
+then.findings = [{ rule = "factory#template", path = "factory.rs" }]

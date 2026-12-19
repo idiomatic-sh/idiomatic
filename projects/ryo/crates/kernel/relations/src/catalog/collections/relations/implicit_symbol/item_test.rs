@@ -1,9 +1,9 @@
 //! Independent distinct values guard the catalog layout without invented source positions.
-use super::super::interface::RelationsItem as _;
-use super::item::{ImplicitSymbol, ImplicitSymbolRow};
-use crate::Symbol;
-use crate::{FileId, Integer, NodeId};
-use ryo_table::CellWord;
+use super::item::Declaration;
+use crate::catalog::schema::ImplicitSymbolRow;
+use crate::cells::types::{FileId, Integer, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::CellWord;
 
 #[test]
 fn catalog_name_version_and_file_occupy_distinct_cells() {
@@ -15,7 +15,7 @@ fn catalog_name_version_and_file_occupy_distinct_cells() {
         CellWord::from(11_u64),
         CellWord::from(17_u64),
     ];
-    let actual = ImplicitSymbol::words(ImplicitSymbolRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(ImplicitSymbolRow {
         name: Symbol::from(5_u32),
         kind: Symbol::from(7_u32),
         scope: NodeId::from(13_u64),

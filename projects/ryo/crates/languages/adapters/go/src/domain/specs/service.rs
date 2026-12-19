@@ -1,146 +1,82 @@
-//! Implementation of `Specs`.
+//! Implementation of `SpecsServicePort`.
 
-use super::interface::Specs;
-use super::types::{Declares, Underlying};
+use super::interface::SpecsServicePort;
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use crate::domain::go_names::interface::GoNames as _;
-use crate::domain::go_names::service::GoNamesService;
+use crate::domain::go_names::interface::GoNamesServicePort;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{before, kind, nodes, parent, token, tokens};
-use crate::domain::syntax::types::{Kind, SiblingOrder};
-use crate::domain::tokens::types::Token;
-use ryo_language::{Cells as _, CellsService, Count, NodeId, Position, Symbol};
-
-/// Stateless service implementing `Specs`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct SpecsService;
-
-/// How many names the `ValueSpec` at `spec` declares: one more than the commas before its `=`.
-fn name_count(tree: &WalkedTree<'_>, spec: Position) -> Count {
-    Count::from(
-        1 + tokens(tree, spec)
-            .take_while(|each| each.token != Token::Assign)
-            .filter(|each| each.token == Token::Comma)
-            .count(),
-    )
+use crate::domain::spec_lookup::interface::SpecLookupServicePort;
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::ChildNodes;
+use crate::domain::syntax::types::Kind;
+use ryo_language::Element;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::ResolvesRow;
+use ryo_language::Symbol;
+/// Project rows using the worker's specs lookup.
+pub(super) struct SpecsService<I, R, N> {
+    /// Recorder for delivery through the last row.
+    instruments: I,
+    /// Syntax lookup.
+    specs: R,
+    /// Name resolution.
+    names: N,
 }
+impl<I: Instruments, R: SpecLookupServicePort, N: GoNamesServicePort> SpecsService<I, R, N> {
+    /// Bind once per worker.
+    pub(super) const fn new(instruments: I, specs: R, names: N) -> Self {
+        Self {
+            instruments,
+            specs,
+            names,
+        }
+    }
+    /// The name the `TypeSpec` at `spec` declares.
+    fn name_of_spec(
+        &self,
+        tree: &WalkedTree<'_>,
+        symbols: &WalkWords<'_>,
+        spec: Position,
+    ) -> Option<Symbol> {
+        self.names
+            .name_of(tree, symbols, self.specs.name(tree, spec)?)
+    }
 
-/// The name the `TypeSpec` at `spec` declares.
-fn name_of_spec(tree: &WalkedTree<'_>, symbols: &WalkWords<'_>, spec: Position) -> Option<Symbol> {
-    GoNamesService.name_of(tree, symbols, SpecsService.name(tree, spec)?)
-}
+    /// The `type` spec of the declaration `declaration` that is named `name`.
+    fn spec_named(
+        &self,
+        tree: &WalkedTree<'_>,
+        symbols: &WalkWords<'_>,
+        declaration: Position,
+        name: Symbol,
+    ) -> Option<Position> {
+        ChildNodes::from((tree.table, declaration)).find(|each| {
+            Kind::from((tree.table, *each)) == Kind::Node(Node::TypeSpec)
+                && self.name_of_spec(tree, symbols, *each) == Some(name)
+        })
+    }
 
-/// The `type` spec of the declaration `declaration` that is named `name`.
-fn spec_named(
-    tree: &WalkedTree<'_>,
-    symbols: &WalkWords<'_>,
-    declaration: Position,
-    name: Symbol,
-) -> Option<Position> {
-    nodes(tree, declaration).find(|each| {
-        kind(tree, *each) == Kind::Node(Node::TypeSpec)
-            && name_of_spec(tree, symbols, *each) == Some(name)
-    })
-}
-
-/// The type declaration of the scope `scope` that is named `name`.
-fn declares_type(
-    tree: &WalkedTree<'_>,
-    symbols: &WalkWords<'_>,
-    scope: Position,
-    name: Symbol,
-) -> Option<Position> {
-    nodes(tree, scope).find_map(|each| match kind(tree, each) {
-        Kind::Node(Node::GenDecl) => spec_named(tree, symbols, each, name),
-        Kind::Node(Node::DeclStmt) => nodes(tree, each)
-            .filter(|inner| kind(tree, *inner) == Kind::Node(Node::GenDecl))
-            .find_map(|inner| spec_named(tree, symbols, inner, name)),
-        Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
-    })
-}
-
-impl Specs for SpecsService {
-    fn declares(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Declares> {
-        tokens(tree, parent(tree, spec)).find_map(|each| {
-            if each.token == Token::Const {
-                Some(Declares::Constants)
-            } else if each.token == Token::Var {
-                Some(Declares::Variables)
-            } else if each.token == Token::Type {
-                Some(Declares::Types)
-            } else if each.token == Token::Import {
-                Some(Declares::Imports)
-            } else {
-                None
+    /// The type declaration of the scope `scope` that is named `name`.
+    fn declares_type(
+        &self,
+        tree: &WalkedTree<'_>,
+        symbols: &WalkWords<'_>,
+        scope: Position,
+        name: Symbol,
+    ) -> Option<Position> {
+        ChildNodes::from((tree.table, scope)).find_map(|each| {
+            match Kind::from((tree.table, each)) {
+                Kind::Node(Node::GenDecl) => self.spec_named(tree, symbols, each, name),
+                Kind::Node(Node::DeclStmt) => ChildNodes::from((tree.table, each))
+                    .filter(|inner| Kind::from((tree.table, *inner)) == Kind::Node(Node::GenDecl))
+                    .find_map(|inner| self.spec_named(tree, symbols, inner, name)),
+                Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
             }
         })
     }
 
-    fn names<'a>(
-        &self,
-        tree: &'a WalkedTree<'_>,
-        spec: Position,
-    ) -> impl Iterator<Item = Position> + 'a {
-        nodes(tree, spec).take(usize::from(name_count(tree, spec)))
-    }
-
-    fn value_type(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
-        let given = nodes(tree, spec).nth(usize::from(name_count(tree, spec)))?;
-        match token(tree, spec, Token::Assign) {
-            Some(assign) if before(tree, assign, given) == SiblingOrder::Before => None,
-            Some(_) | None => Some(given),
-        }
-    }
-
-    fn declared_type(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
-        nodes(tree, spec).last()
-    }
-
-    fn underlying(&self, tree: &WalkedTree<'_>, spec: Position) -> Underlying {
-        if token(tree, spec, Token::Assign).is_some() {
-            return Underlying::Alias;
-        }
-        match self.declared_type(tree, spec).map(|each| kind(tree, each)) {
-            Some(Kind::Node(Node::StructType)) => Underlying::Structure,
-            Some(Kind::Node(Node::InterfaceType)) => Underlying::Interface,
-            Some(Kind::Node(_) | Kind::Token(_) | Kind::Extra(_)) | None => Underlying::Other,
-        }
-    }
-
-    fn name(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
-        nodes(tree, spec)
-            .next()
-            .filter(|each| kind(tree, *each) == Kind::Node(Node::Ident))
-    }
-
-    fn import_name(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
-        let mut each = nodes(tree, spec);
-        let first = each.next()?;
-        (each.next().is_some() && kind(tree, first) == Kind::Node(Node::Ident)).then_some(first)
-    }
-
-    fn import_path(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
-        nodes(tree, spec).find(|each| kind(tree, *each) == Kind::Node(Node::BasicLit))
-    }
-
-    fn written_as_type(&self, tree: &WalkedTree<'_>, ident: Position) -> Option<Position> {
-        let above = parent(tree, ident);
-        let mut siblings = nodes(tree, above);
-        let first = siblings.next();
-        let last = nodes(tree, above).last();
-        let typed = match kind(tree, above) {
-            Kind::Node(
-                Node::StarExpr | Node::MapType | Node::ChanType | Node::Ellipsis | Node::ArrayType,
-            ) => Some(ident),
-            Kind::Node(Node::IndexExpr | Node::IndexListExpr | Node::CompositeLit) => first,
-            Kind::Node(Node::Field | Node::TypeAssertExpr) => last,
-            Kind::Node(Node::TypeSpec) => last.filter(|_| first != last),
-            Kind::Node(Node::ValueSpec) => self.value_type(tree, above),
-            Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
-        };
-        typed.filter(|each| *each == ident)
-    }
-
+    /// Read the binding of for this declaration.
     fn binding_of(
         &self,
         tree: &WalkedTree<'_>,
@@ -149,28 +85,48 @@ impl Specs for SpecsService {
         name: Symbol,
     ) -> Option<Position> {
         let mut above = at;
-        while parent(tree, above) != above {
-            above = parent(tree, above);
-            if matches!(kind(tree, above), Kind::Node(Node::File | Node::BlockStmt))
-                && let Some(found) = declares_type(tree, symbols, above, name)
+        while Element::from((tree.table, above)).parent != above {
+            above = Element::from((tree.table, above)).parent;
+            if matches!(
+                Kind::from((tree.table, above)),
+                Kind::Node(Node::File | Node::BlockStmt)
+            ) && let Some(found) = self.declares_type(tree, symbols, above, name)
             {
                 return Some(found);
             }
         }
         None
     }
+}
 
-    fn holder(&self, tree: &WalkedTree<'_>, at: Position) -> NodeId {
-        let mut above = at;
-        while parent(tree, above) != above {
-            above = parent(tree, above);
-            if matches!(
-                kind(tree, above),
-                Kind::Node(Node::TypeSpec | Node::FuncDecl)
-            ) {
-                return CellsService.node_id(tree.file, above);
-            }
-        }
-        CellsService.node_id(tree.file, above)
+impl<I: Instruments, R: SpecLookupServicePort, N: GoNamesServicePort> SpecsServicePort
+    for SpecsService<I, R, N>
+{
+    fn resolves_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_>,
+        words: &'a WalkWords<'_>,
+    ) -> impl Iterator<Item = ResolvesRow> + 'a {
+        let measurement = self.instruments.span(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ResolutionWriter.resolves_rows)
+        )));
+        tree.table[syntax_types::kind_bits(Kind::Node(Node::Ident))]
+            .iter()
+            .filter_map(move |&at| {
+                let _span = &measurement;
+                let typed = self.specs.written_as_type(tree, at)?;
+                let name = self.names.name_of(tree, words, typed)?;
+                let definition = self.binding_of(tree, words, at, name)?;
+                Some(ResolvesRow {
+                    occurrence: self.names.node(tree, at),
+                    owner: self.specs.holder(tree, at),
+                    name,
+                    definition: self.names.node(tree, definition),
+                    file: tree.file,
+                    span: Element::from((tree.table, at)).span,
+                })
+            })
     }
 }

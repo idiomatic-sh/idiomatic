@@ -1,17 +1,23 @@
 //! The `call_argument` relation: an argument of a call of a path written out, by its place among the arguments.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::CallArgument;
 
-use crate::cells::types::{FileId, Integer, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `call_argument`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct CallArgument;
+impl RelationDeclaration for Declaration {
+    type Item = CallArgument;
+}
 
 /// The declaration of `call_argument`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! call_argument {
+    (@marker) => {
+        /// `call_argument`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct CallArgument;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -54,5 +60,3 @@ macro_rules! call_argument {
         }
     };
 }
-
-call_argument!(row_types);

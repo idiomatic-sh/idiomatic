@@ -1,0 +1,36 @@
+format = 1
+corpus = "Single edge kind from a one-call module"
+corpus_revision = "3ba127d0dae77167d2a45dda838d7f9314f7920e"
+engine_revision = "3ba127d0dae77167d2a45dda838d7f9314f7920e"
+workload = "Single edge kind from a one-call module"
+producer = "Handwritten request and independent expected answers from the language author contract."
+
+[components]
+"language.flow.edge_word" = "src/author/concepts/flow/service.rs"
+
+[entry_clocks]
+"language.flow.edge_word" = "ryo_language::author::concepts::flow::service::FlowService.flow_edge_word"
+
+[operations]
+"language.flow.edge_word" = 1
+
+[expected_outputs]
+"language.flow.edge_word" = ["word"]
+
+[[points]]
+operation = "language.flow.edge_word"
+point = "ryo_language::author::concepts::flow::service::FlowService.flow_edge_word"
+calls = 1
+counts = {}
+
+[[files]]
+path = "kind.txt.capture"
+literal_path = "kind.txt"
+roles = ["input"]
+sha256 = "d255dadbc7b11822a92837c10a320123935ba8a70bccc6f2181c3ed8b8e30f12"
+
+[[files]]
+path = "word.txt.capture"
+literal_path = "word.txt"
+roles = ["expected"]
+sha256 = "33fb10fd6ea9a1d7e1e56f508ec9e1410b4e4fd878d5cef4bddea4ea8ce0cfbf"

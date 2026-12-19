@@ -1,0 +1,161 @@
+description = "A specialized language service may declare its own top-level `<Concept>Service` and implementations for that owner."
+why = "Vocabulary and syntax consumers depend on traits (DIP). The composition root injects configured services (DI). The language crate checks concrete behavior, constructor injection and operation placement through injected-components. This rule keeps other data in types.rs and traits in interface.rs. It checks written declarations at every depth using the final type name, without expanding macros."
+
+query = '''
+let nodes = select id, file, kind, span from "syntax-tree" where text = "";
+let roots = select id, file from nodes where kind = "source-file";
+let services = capture(from=roots, path="file", pattern="{*prefix}/{concept}/service.rs", captures=["prefix", "concept"]);
+let top = select r.child as id, l.concept as concept from services as l join "syntax-child" as r on l.id = r.parent;
+let supported = select l.id as id, l.concept as concept, r.kind as kind, r.name as name from top as l join "defines" as r on l.id = r.id where r.kind = "struct" or r.kind = "implementation";
+let allowed = select id from supported where name = concat(pascal(concept), "Service") or (kind = "implementation" and ends_with(name, concat(" for ", pascal(concept), "Service")));
+let restricted = select id, file, span, kind as name from nodes where glob_any(kind, "{struct,enum,union,trait,impl}");
+let bad = antijoin(left=restricted, right=allowed, left-on=["id"], right-on=["id"]);
+emit bad subject "file" key("span", "name");
+'''
+
+[diagnostic]
+primary = "span"
+message = "This `{name}` is outside the concept service's declarations."
+help = "Keep the top-level `<Concept>Service` and its implementations here. Move data to types.rs and the service trait to interface.rs."
+
+[given]
+include = ['**/service.rs']
+
+[[scenarios]]
+id = 'injected-service'
+scenario = 'The service implements its trait and delegates to a private helper.'
+given.files.'src/domain/locality/service.rs' = '''
+pub(crate) struct LocalityService<I>(I);
+impl<I: Instruments> LocalityService<I> {
+    pub(crate) fn new(kit: I) -> Self { Self(kit) }
+}
+impl<I: Instruments> LocalityServicePort for LocalityService<I> {
+    fn of(&self, path: &str) -> usize { length(path) }
+}
+fn length(path: &str) -> usize { path.len() }
+'''
+
+[[scenarios]]
+id = 'wrong-service'
+scenario = 'A different service cannot occupy the locality service file.'
+given.files.'src/domain/locality/service.rs' = '''
+struct OtherService<I>(I);
+impl<I: Instruments> LocalityServicePort for OtherService<I> { fn run(&self) {} }
+'''
+then.findings = [
+  { path = 'src/domain/locality/service.rs', line = 1 },
+  { path = 'src/domain/locality/service.rs', line = 2 },
+]
+
+[[scenarios]]
+id = 'with-struct'
+scenario = 'A struct: it is reported.'
+given.files.'src/domain/locality/service.rs' = '''
+//! The `locality` service.
+
+/// The locality of a path.
+fn of(path: &str) -> usize {
+    path.len()
+}
+
+/// A holder.
+pub struct Locality;
+'''
+then.findings = [
+  { path = 'src/domain/locality/service.rs', line = 9 },
+]
+
+[[scenarios]]
+id = 'with-enum'
+scenario = 'An enum: it is reported.'
+given.files.'src/domain/locality/service.rs' = '''
+//! The `locality` service.
+
+/// The locality of a path.
+fn of(path: &str) -> usize {
+    path.len()
+}
+
+/// A choice.
+pub enum Locality {
+    Near,
+}
+'''
+then.findings = [
+  { path = 'src/domain/locality/service.rs', line = 9 },
+]
+
+[[scenarios]]
+id = 'with-union'
+scenario = 'A union: it is reported.'
+given.files.'src/domain/locality/service.rs' = '''
+//! The `locality` service.
+
+/// The locality of a path.
+fn of(path: &str) -> usize {
+    path.len()
+}
+
+/// A view.
+pub union Locality {
+    byte: u8,
+}
+'''
+then.findings = [
+  { path = 'src/domain/locality/service.rs', line = 9 },
+]
+
+[[scenarios]]
+id = 'with-trait'
+scenario = 'A trait: it is reported.'
+given.files.'src/domain/locality/service.rs' = '''
+//! The `locality` service.
+
+/// The locality of a path.
+fn of(path: &str) -> usize {
+    path.len()
+}
+
+/// A role.
+pub trait Near {}
+'''
+then.findings = [
+  { path = 'src/domain/locality/service.rs', line = 9 },
+]
+
+[[scenarios]]
+id = 'with-impl'
+scenario = 'An impl block for unrelated data: it is reported.'
+given.files.'src/domain/locality/service.rs' = '''
+//! The `locality` service.
+
+/// The locality of a path.
+fn of(path: &str) -> usize {
+    path.len()
+}
+
+impl Default for Locality {
+    fn default() -> Self {
+        Self
+    }
+}
+'''
+then.findings = [
+  { path = 'src/domain/locality/service.rs', line = 8 },
+]
+
+[[scenarios]]
+id = 'nested-struct'
+scenario = 'A struct inside a function.'
+given.files.'src/domain/locality/service.rs' = '''
+//! The `locality` service.
+
+/// The locality of a path.
+fn of(path: &str) -> usize {
+    struct Counter(usize);
+    Counter(path.len()).0
+}
+'''
+then.findings = [
+  { path = 'src/domain/locality/service.rs', line = 5 },
+]

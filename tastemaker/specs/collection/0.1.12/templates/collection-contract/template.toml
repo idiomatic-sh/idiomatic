@@ -1,0 +1,133 @@
+description = "The shared cases every item of a collection runs: its private rows, and a `check` that runs them against one item; for a collection whose items implement an external crate's trait, a `check` that runs its own rows."
+why = "Holds every item of a collection to one promise, as a port's contract holds its implementations. `check` takes any `<Collection>Item`; when a collection binds an external `item-trait`, its contract delegates to the crate's shared fixture checker so no item duplicates those rows."
+content = '''
+{#- The trait of another crate the collection's items implement, from its `<collection>=<trait path>` pair; none for a collection with its own interface. -#}
+{#- The pairs arrive as their TOML text, `["relations=acme_storage::RecordItem"]`: the path is what follows `"<collection>=` up to its closing quote. -#}
+{%- set pairs = item_trait | default("") | string -%}
+{%- set marker = '"' ~ collection ~ '=' -%}
+{%- set path = ((pairs | split(marker))[1] | split('"'))[0] if marker in pairs else "" -%}
+{%- if path != "" -%}
+//! What every item of the `{{ collection }}` collection must pass: this crate’s local test rows.
+
+/// Runs this crate’s local cases against one item.
+pub(crate) fn check<Item: {{ path }}>() {
+    crate::fixtures::contract::check_item::<Item>();
+}
+{%- else -%}
+//! What every item of the `{{ collection }}` collection must pass.
+
+use super::super::interface::{{ collection | pascal }}Item;
+use crate::cases::Case;
+
+/// What a shared row is given.
+type Input = ();
+
+/// What a shared row expects when it succeeds.
+type Value = ();
+
+/// What a shared row expects when it is refused.
+type Failure = ();
+
+/// The shared rows: a name, one case word, an input and the expected value or error variant. Every item runs them.
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+{% if scaffold | default(false) %}    Case {
+        name: crate::cases::CaseName("accepts a valid request"),
+        word: crate::cases::Word::Succeeds,
+        input: super::request,
+        expect: crate::cases::Expect::Value(super::EXPECTED),
+    },
+{% endif %}];
+
+/// Runs the shared rows against one item.
+pub(crate) fn check(item: &impl {{ collection | pascal }}Item) {
+    crate::cases::run(CASES, crate::cases::Word::Succeeds, |input| item.run(input));
+}
+{%- endif %}
+'''
+
+[params]
+collection = { type = "identifier", description = "The collection, captured from its path." }
+item-trait = { type = "list<string>", description = "The `<collection>=<trait path>` pairs of the crate: a collection whose pair names an external trait delegates to `crate::fixtures::contract::check_item`." }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.file = 'src/collections/passes/fixtures/contract.rs'
+given.params = { collection = 'passes', item-trait = [] }
+given.files.'src/collections/passes/fixtures/contract.rs' = '''
+//! What every item of the `passes` collection must pass.
+
+use super::super::interface::PassesItem;
+use crate::cases::Case;
+
+/// What a shared row is given.
+type Input = ();
+
+/// What a shared row expects when it succeeds.
+type Value = ();
+
+/// What a shared row expects when it is refused.
+type Failure = ();
+
+/// The shared rows: a name, one case word, an input and the expected value or error variant. Every item runs them.
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[];
+
+/// Runs the shared rows against one item.
+pub(crate) fn check(item: &impl PassesItem) {
+    crate::cases::run(CASES, crate::cases::Word::Succeeds, |input| item.run(input));
+}
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.file = 'src/collections/passes/fixtures/contract.rs'
+given.params = { collection = 'passes', item-trait = [] }
+given.files.'src/collections/passes/fixtures/contract.rs' = '''
+//! What every item of the `passes` collection must pass.
+
+use super::super::interface::PassesItem;
+use crate::cases::Case;
+
+/// What a shared row is given.
+type Input = ();
+
+/// What a shared row expects when it succeeds.
+type Value = ();
+
+/// What a shared row expects when it is refused.
+type Failure = ();
+
+/// The shared rows: a name, one case word, an input and the expected value or error variant. Every item runs them.
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[];
+
+/// Runs the shared rows against one item.
+pub(crate) fn check(item: &impl PassesItem) {
+    crate::cases::run(CASES, crate::cases::Word::Succeeds, |input| item.run(input));
+}
+
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+given.file = 'src/collections/passes/fixtures/contract.rs'
+given.params = { collection = 'passes', item-trait = [] }
+then.findings = [
+  { rule = 'collection-contract#count', path = '.' },
+]
+
+[[scenarios]]
+id = 'external-trait'
+scenario = "A collection bound to an external trait runs the crate's shared item check."
+given.file = 'src/collections/relations/fixtures/contract.rs'
+given.params = { collection = 'relations', item-trait = ['relations=acme_storage::RecordItem'] }
+given.files.'src/collections/relations/fixtures/contract.rs' = '''
+//! What every item of the `relations` collection must pass: this crate’s local test rows.
+
+/// Runs this crate’s local cases against one item.
+pub(crate) fn check<Item: acme_storage::RecordItem>() {
+    crate::fixtures::contract::check_item::<Item>();
+}
+'''

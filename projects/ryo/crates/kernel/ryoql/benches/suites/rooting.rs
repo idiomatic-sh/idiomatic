@@ -1,44 +1,99 @@
 //! Original rooting phase observations reached through the public checker.
-use super::check::{Input, restore};
+use super::check;
+use super::check::Input;
+use super::linking::LinkingReplay;
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use std::marker::PhantomData;
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::query_tokens::types::{Attribution, QuerySourceId};
+
 /// Replay the authenticated root emit attribution expectation.
-pub(crate) struct RootingReplay<I>(PhantomData<I>);
-impl<I: Instruments> ReplayCase<I> for RootingReplay<I> {
+pub(crate) struct RootingReplay;
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for RootingReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.rooting");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
-    type Output<'a> = Vec<Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>>;
+    type Output<'a> = Vec<Result<CheckedQuery, CheckError>>;
     fn prepare(
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        restore(capture, kit, "rooting")
+        check::restore(capture, kit, "rooting")
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        super::check::checked(state)
+        check::checked(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        super::check::compare(
+        check::compare(
             expected,
             actual,
             checks,
             "root-emit-attribution",
-            |query, rows| {
-                let id = &query.source;
-                if let ryo_ryoql::Attribution::Located(origin) = &query.linked.emit_origin {
-                    rows.push(format!(
-                        "rooting\t{id}\t{}\t{}\t{}",
-                        origin.source_id,
-                        usize::from(origin.span.start),
-                        usize::from(origin.span.end)
-                    ));
-                }
-            },
+            |query, rows| rows.push(emit_site(query)),
         );
+    }
+}
+
+/// Attribute all linked step sites while preserving the root emit's own span.
+pub(crate) struct AttributionReplay;
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for AttributionReplay {
+    const OPERATION: OperationId = OperationId::new("ryoql.root-sites");
+    type Prepared = Input<I>;
+    type Expected = (Vec<String>, Vec<String>);
+    type Output<'a> = Vec<Result<CheckedQuery, CheckError>>;
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let data = check::primary(capture, kit, "linking")?;
+        let request = data
+            .prepared
+            .requests
+            .first()
+            .ok_or_else(|| ReplayError::new("missing primary query"))?;
+        let id = <&QuerySourceId>::from(&request.text);
+        let prefix = format!("rooting\t{id}\t");
+        let emit = crate::fixtures::text(capture, "front.capture")?
+            .lines()
+            .filter(|row| row.starts_with(&prefix))
+            .map(str::to_owned)
+            .collect();
+        Ok(Preparation {
+            prepared: data.prepared,
+            expected: (emit, data.expected),
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        check::checked(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let row = match actual.as_slice() {
+            [Ok(query)] => emit_site(query),
+            _ => String::from("expected one admitted root"),
+        };
+        check::matches_rows(checks, "root-emit-attribution", &expected.0, &[row]);
+        <LinkingReplay as ReplayCase<K, I>>::verify(&expected.1, actual, checks);
+    }
+}
+
+/// Project one emit location with its owning document and byte range.
+fn emit_site(query: &CheckedQuery) -> String {
+    match &query.linked.emit_origin {
+        Attribution::Located(origin) => format!(
+            "rooting\t{}\t{}\t{}\t{}",
+            query.source,
+            origin.source_id,
+            usize::from(origin.span.start),
+            usize::from(origin.span.end)
+        ),
+        Attribution::Unlocated => String::from("missing emit origin"),
     }
 }

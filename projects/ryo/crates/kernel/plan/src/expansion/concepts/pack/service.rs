@@ -1,62 +1,34 @@
-//! Pure pack-expansion state helpers: initialization, rollback, rule recording, and emit building.
-
-use crate::expansion::concepts::state::service::{
-    col_num, collect_imports, lookup_step, parameter_name, step_binding,
-};
+//! Pack expansion: initialization, rollback, rule recording, and emit building.
+use super::interface::{ObserverAction, PackServicePort};
+use crate::expansion::concepts::state::interface::StateServicePort;
 use crate::expansion::concepts::state::types::{
-    ObservationVisibility, ObservedOutputKey, PackExpander, ProgramScope, RollbackMark, ShapeSlot,
+    ObservationVisibility, ObservedOutputKey, PackExpander, ProgramScope, RollbackMark, StepBinding,
 };
 use crate::expansion::interface::ExpandRequest;
+use crate::expansion::types::EmitSubject;
+use crate::expansion::types::PlanEmit;
+use crate::expansion::types::RuleEmit;
+use crate::expansion::types::RuleRole;
 use crate::expansion::types::{
     ExpandedFailure, ExpandedRule, ExpandedUnplanned, Steps, StepsInner,
 };
-use crate::lower::types::{
-    EmitSubject, PackRule, PlanEmit, PlanLoweringError, RuleEmit, RuleRole, WrittenText,
-};
-use ryo_relations::Relation;
-use ryo_ryoql::WrittenProgram;
-use ryo_ryoql::parse::service::fragments as parsed_fragments;
-use ryo_ryoql::syntax::service::{step_spelling_text, written_parameter_text};
-use ryo_table::Shape;
-use ryo_tree::Presence;
-
-/// Construct a fresh [`PackExpander`] for one expansion pass.
-pub(crate) fn new_expander<'a>(
-    request: &ExpandRequest<'a>,
-    file_inventory: Option<Relation>,
-) -> PackExpander<'a> {
-    PackExpander {
-        steps: Steps::from(StepsInner {
-            calls: Vec::new(),
-            readers: Vec::new(),
-            inputs: Vec::new(),
-            shapes: Vec::new(),
-            emitted: Vec::new(),
-            emits: std::collections::HashMap::new(),
-            bases: Vec::new(),
-            unwritten: RuleEmit::Unwritten,
-            empty_shape: Shape::from(Vec::new()),
-            file_inventory,
-        }),
-        numbers: hashbrown::HashTable::new(),
-        hasher: hashbrown::DefaultHashBuilder::default(),
-        relations: Vec::new(),
-        relation_index: hashbrown::HashMap::new(),
-        fragments: parsed_fragments(&request.pack.fragments),
-        instances: hashbrown::HashMap::new(),
-        observed: hashbrown::HashMap::new(),
-        observations_open: ObservationVisibility::Closed,
-        hosted: request.hosted,
-        declared: request.declared,
-        bound_observations: request.bound_observations,
-    }
-}
+use crate::lower::errors::WrittenText;
+use crate::lower::types::PackRule;
+use crate::lower::types::RuleContext;
+use hashbrown::{DefaultHashBuilder, HashMap as HashbrownHashMap, HashTable};
+use instrumentation::Instruments;
+use ryo_relations::catalog::types::RelationLookup;
+use ryo_ryoql::program::types::WrittenProgram;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::schema::Shape;
+use ryo_tree::tree_read::types::Presence;
+use std::collections::HashMap;
 
 /// Roll back all steps, relations, and memo entries created after `mark`.
-pub(crate) fn rollback(expander: &mut PackExpander<'_>, mark: &RollbackMark) {
+fn rollback(expander: &mut PackExpander<'_>, mark: &RollbackMark) {
     let step_limit = mark.step_count.0;
     let relation_limit = mark.relation_count.0;
-    let inner = expander.steps.as_mut();
+    let inner = &mut expander.steps.0;
     inner.calls.truncate(step_limit);
     inner.shapes.truncate(step_limit);
     inner.emitted.truncate(step_limit);
@@ -81,102 +53,161 @@ pub(crate) fn rollback(expander: &mut PackExpander<'_>, mark: &RollbackMark) {
         .retain(|_, rel| usize::try_from(u32::from(*rel)).unwrap_or(usize::MAX) < relation_limit);
 }
 
-/// Record a lowered rule outcome into `rules`, `unplanned`, and `Steps.emits`/`emitted`.
-pub(crate) fn record_rule(
-    expander: &mut PackExpander<'_>,
-    rules: &mut Vec<ExpandedRule>,
-    unplanned: &mut Vec<ExpandedUnplanned>,
-    rule: &PackRule,
-    lowered: Result<RuleEmit, ExpandedFailure>,
-) {
-    match lowered {
-        Ok(emit) => {
-            let inner = expander.steps.as_mut();
-            if rule.role == RuleRole::Emits
-                && let RuleEmit::Written(written) = &emit
-                && let Some(slot) = inner.emitted.get_mut(usize::from(written.step))
-            {
-                *slot = Presence::Present;
-            }
-            drop(inner.emits.insert(rule.ordinal, emit.clone()));
-            rules.push(ExpandedRule {
-                ordinal: rule.ordinal,
-                role: rule.role,
-                emit,
-            });
+/// Resolve written observations and the rule's emit after expanding its statements.
+#[derive(Debug)]
+pub(super) struct PackService<I, S> {
+    /// Shared with the expansion service.
+    instruments: I,
+    /// Resolves names in the same scope as rule statements.
+    scopes: S,
+}
+
+impl<I: Instruments, S: StateServicePort> PackService<I, S> {
+    /// Bind output resolution to the expansion service's instruments.
+    pub(super) const fn new(instruments: I, scopes: S) -> Self {
+        Self {
+            instruments,
+            scopes,
         }
-        Err(failure) => {
-            unplanned.push(ExpandedUnplanned {
+    }
+}
+
+impl<I: Instruments, S: StateServicePort> PackServicePort for PackService<I, S> {
+    /// Construct a fresh [`PackExpander`] for one expansion pass.
+    fn begin_pack<'a>(
+        &self,
+        request: &ExpandRequest<'a>,
+        file_inventory: RelationLookup,
+    ) -> PackExpander<'a> {
+        PackExpander {
+            steps: Steps(StepsInner {
+                calls: Vec::new(),
+                readers: Vec::new(),
+                inputs: Vec::new(),
+                shapes: Vec::new(),
+                emitted: Vec::new(),
+                emits: HashMap::new(),
+                bases: Vec::new(),
+                unwritten: RuleEmit::Unwritten,
+                empty_shape: Shape::from(Vec::new()),
+                file_inventory,
+            }),
+            numbers: HashTable::new(),
+            hasher: DefaultHashBuilder::default(),
+            relations: Vec::new(),
+            relation_index: HashbrownHashMap::new(),
+            fragments: request.pack.fragments.as_ref(),
+            instances: HashbrownHashMap::new(),
+            observed: HashbrownHashMap::new(),
+            observations_open: ObservationVisibility::Closed,
+            hosted: request.hosted,
+            declared: request.declared,
+            bound_observations: request.bound_observations,
+        }
+    }
+    /// Record emit use for planned rules and preserve refusal identity otherwise.
+    fn record_rule(
+        &self,
+        expander: &mut PackExpander<'_>,
+        rule: &PackRule,
+        lowered: Result<RuleEmit, ExpandedFailure>,
+    ) -> Result<ExpandedRule, ExpandedUnplanned> {
+        match lowered {
+            Ok(emit) => {
+                let inner = &mut expander.steps.0;
+                if rule.role == RuleRole::Emits
+                    && let RuleEmit::Written(written) = &emit
+                    && let Some(slot) = inner.emitted.get_mut(usize::from(written.step))
+                {
+                    *slot = Presence::Present;
+                }
+                drop(inner.emits.insert(rule.ordinal, emit.clone()));
+                Ok(ExpandedRule {
+                    ordinal: rule.ordinal,
+                    role: rule.role,
+                    emit,
+                })
+            }
+            Err(failure) => Err(ExpandedUnplanned {
                 ordinal: rule.ordinal,
                 role: rule.role,
                 failure,
-            });
+            }),
         }
     }
-}
-
-/// Bind a rule's imports and declared parameter values into a fresh [`ProgramScope`].
-pub(crate) fn prepare_rule_scope<'p>(
-    rule: &PackRule,
-    program: &'p WrittenProgram,
-) -> Result<ProgramScope<'p>, ExpandedFailure> {
-    let mut scope = ProgramScope {
-        imports: collect_imports(&program.imports),
-        steps: hashbrown::HashMap::new(),
-        parameters: hashbrown::HashMap::new(),
-    };
-    let given_params = rule.context.parameters.get(&rule.rule);
-    for decl in &program.parameters {
-        let param = parameter_name(written_parameter_text(&decl.parameter));
-        let value = given_params
-            .and_then(|map| map.get(&param))
-            .ok_or_else(|| {
-                ExpandedFailure::Lowering(PlanLoweringError::NotGiven(WrittenText::from(
-                    param.as_ref().to_owned(),
-                )))
-            })?;
-        drop(scope.parameters.insert(param, value.clone()));
+    fn defer_observer(
+        &self,
+        expander: &mut PackExpander<'_>,
+        mark: &RollbackMark,
+        context: &RuleContext,
+        missing: &WrittenText,
+    ) -> ObserverAction {
+        if expander.observations_open == ObservationVisibility::Closed
+            && context.observations.iter().any(|obs| {
+                let name: &str = obs.name.as_ref();
+                name == missing.as_ref()
+            })
+        {
+            rollback(expander, mark);
+            ObserverAction::Retry
+        } else {
+            ObserverAction::Record
+        }
     }
-    Ok(scope)
-}
-
-/// Record a rule's declared observation outputs and resolve its final [`RuleEmit`].
-pub(crate) fn finish_written_program(
-    expander: &mut PackExpander<'_>,
-    scope: &ProgramScope<'_>,
-    rule: &PackRule,
-    program: &WrittenProgram,
-) -> Result<RuleEmit, ExpandedFailure> {
-    for obs in &program.observations {
-        let step_name = step_binding(step_spelling_text(&obs.step.0));
-        let step = lookup_step(scope, step_name).map_err(ExpandedFailure::Lowering)?;
-        let _prev = expander.observed.insert(
-            ObservedOutputKey {
-                rule: rule.ordinal,
-                output: obs.name.clone(),
-            },
-            step,
-        );
+    fn finish_written_program(
+        &self,
+        expander: &mut PackExpander<'_>,
+        scope: &ProgramScope<'_>,
+        rule: &PackRule,
+        program: &WrittenProgram,
+    ) -> Result<RuleEmit, ExpandedFailure> {
+        let point = concat!(module_path!(), stringify!(::finish_written_program)).into();
+        let result = self.instruments.measure(point, || {
+            for obs in &program.observations {
+                let step_name = StepBinding(obs.step.0.as_ref());
+                let step = self
+                    .scopes
+                    .lookup_step(scope, step_name)
+                    .map_err(ExpandedFailure::Lowering)?;
+                let _prev = expander.observed.insert(
+                    ObservedOutputKey {
+                        rule: rule.ordinal,
+                        output: obs.name.clone(),
+                    },
+                    step,
+                );
+            }
+            let emit_name = StepBinding(program.emit.step.0.as_ref());
+            let emit_step = self
+                .scopes
+                .lookup_step(scope, emit_name)
+                .map_err(ExpandedFailure::Lowering)?;
+            let inner = &expander.steps.0;
+            let emit_shape = inner
+                .shapes
+                .get(usize::from(emit_step))
+                .unwrap_or(&inner.empty_shape);
+            let subject_str = program.emit.subject.as_ref();
+            let subject_column = emit_shape
+                .as_ref()
+                .iter()
+                .position(|col| col.name.as_ref() == subject_str)
+                .map_or_else(
+                    || ColumnNumber::from(0_u32),
+                    |index| ColumnNumber::from(u32::try_from(index).unwrap_or(u32::MAX)),
+                );
+            Ok(RuleEmit::Written(PlanEmit {
+                step: emit_step,
+                subject: EmitSubject::from(subject_str.to_owned()),
+                key: program.emit.key.clone(),
+                subject_column,
+            }))
+        });
+        // A rejected producer must not publish a partial set of named outputs.
+        // Step numbers can be shared across rules, so discard by producer identity.
+        if result.is_err() && !program.observations.is_empty() {
+            expander.observed.retain(|key, _| key.rule != rule.ordinal);
+        }
+        result
     }
-    let emit_name = step_binding(step_spelling_text(&program.emit.step.0));
-    let emit_step = lookup_step(scope, emit_name).map_err(ExpandedFailure::Lowering)?;
-    let inner = expander.steps.as_ref();
-    let emit_shape = inner
-        .shapes
-        .get(usize::from(emit_step))
-        .unwrap_or(&inner.empty_shape);
-    let subject_str = program.emit.subject.as_ref();
-    let subject_column = ryo_table::table::service::columns(emit_shape)
-        .iter()
-        .position(|col| col.name.as_ref() == subject_str)
-        .map_or_else(
-            || col_num(ShapeSlot(usize::default())),
-            |index| col_num(ShapeSlot(index)),
-        );
-    Ok(RuleEmit::Written(PlanEmit {
-        step: emit_step,
-        subject: EmitSubject::from(subject_str.to_owned()),
-        key: program.emit.key.clone(),
-        subject_column,
-    }))
 }

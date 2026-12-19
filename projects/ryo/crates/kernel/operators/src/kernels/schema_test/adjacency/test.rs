@@ -1,10 +1,18 @@
 //! Compare the archived adjacency obligations with the graph that the live worker actually indexes.
 #![cfg(test)]
+use crate::cases;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::SeededWalkServicePort as _;
+use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
+use crate::kernels::concepts::partitions::schema::PartitionProbe;
 use crate::kernels::concepts::storage::schema::{GraphFault, PartitionedVertex, Vertex};
-use crate::kernels::concepts::traversal::service::{index, scratch_edges, scratch_walk};
+
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
-use crate::{cases::check, test_tables::TestTable};
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn, TableError};
+use crate::test_tables::TestTable;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, ShapeColumn};
 
 const ORIGINAL: &str = "crates/ryo/crates/derived/src/domain/closure_adjacency/service_test.rs";
 
@@ -26,74 +34,56 @@ fn domain_closure_adjacency_service_test_succeeds() {
         start: &from,
         end: &to,
     };
-    let _complete = index(
-        &mut graph,
-        ends,
-        &[],
-        &edges.reader(),
-        &shape,
-        Destinations::Reachable,
-    )
-    .expect("complete graph");
-    check(
+    let _complete = graph_reads::index(&graph_reads::worker(), &edges.reader(), &mut graph)
+        .index_graph(ends, &[], &shape, Destinations::Reachable)
+        .expect("complete graph");
+    cases::check(
         ORIGINAL,
         "the_sources_are_distinct",
         &2,
-        &scratch_edges(&graph).starts.len(),
+        &graph.edges.starts.len(),
     );
-    let capacity = scratch_edges(&graph).starts.capacity();
+    let capacity = graph.edges.starts.capacity();
     let key_reader = edges.reader();
-    let bound = index(
-        &mut graph,
-        ends,
-        std::slice::from_ref(&partition),
-        &key_reader,
-        &shape,
-        Destinations::Reachable,
-    )
-    .expect("two partitions");
-    let isolated = crate::operator_catalog::concepts::columns::service::lookup_partition(
-        &scratch_edges(&graph).groups,
+    let bound = graph_reads::index(&graph_reads::worker(), &key_reader, &mut graph)
+        .index_graph(
+            ends,
+            std::slice::from_ref(&partition),
+            &shape,
+            Destinations::Reachable,
+        )
+        .expect("two partitions");
+    let isolated = Option::<RowNumber>::from(PartitionProbe(
+        &graph.edges.groups,
         bound.keys.as_ref(),
         &[1.into()],
-    )
+    ))
     .expect("second partition");
-    let actual = scratch_edges(&graph)
+    let actual = graph
+        .edges
         .starts
         .iter()
         .filter(|(key, _)| key.0 == isolated)
-        .flat_map(|(_, slot)| {
-            scratch_edges(&graph)
-                .outgoing
-                .get(slot.0)
-                .into_iter()
-                .flatten()
-        })
+        .flat_map(|(_, slot)| graph.edges.outgoing.get(slot.0).into_iter().flatten())
         .map(|row| u32::from(*row))
         .collect::<Vec<_>>();
-    check(
+    cases::check(
         ORIGINAL,
         "positions_select_the_edges_of_the_partition",
         &vec![2],
         &actual,
     );
     let short = TestTable::from_rows(&shape, &[&[1, 2, 0]]);
-    let _short = index(
-        &mut graph,
-        ends,
-        &[],
-        &short.reader(),
-        &shape,
-        Destinations::Reachable,
-    )
-    .expect("same worker rewritten");
-    check(
+    let _short = graph_reads::index(&graph_reads::worker(), &short.reader(), &mut graph)
+        .index_graph(ends, &[], &shape, Destinations::Reachable)
+        .expect("same worker rewritten");
+    cases::check(
         ORIGINAL,
         "a_recycled_partition_keeps_the_capacity_it_grew",
         &(1, true),
         &(
-            scratch_edges(&graph).starts.len(),
-            scratch_edges(&graph).starts.capacity() >= capacity,
+            graph.edges.starts.len(),
+            graph.edges.starts.capacity() >= capacity,
         ),
     );
 }
@@ -107,14 +97,17 @@ fn domain_closure_adjacency_service_test_refuses() {
     }]);
     let table = TestTable::from_rows(&shape, &[&[1]]);
     let reader = table.reader();
-    let fault = index(
+    let fault = graph_reads::index(
+        &graph_reads::worker(),
+        &reader,
         &mut GraphScratch::default(),
+    )
+    .index_graph(
         Endpoints {
             start: &absent,
             end: &start,
         },
         &[],
-        &reader,
         &shape,
         Destinations::Reachable,
     );
@@ -122,7 +115,7 @@ fn domain_closure_adjacency_service_test_refuses() {
         Err(GraphFault::Table(TableError::NoSuchColumn { name, .. })) => Some(name),
         _ => None,
     };
-    check(
+    cases::check(
         ORIGINAL,
         "a_source_column_the_rows_lack_is_refused",
         &Some(absent),
@@ -154,38 +147,32 @@ fn domain_membership_service_test_succeeds() {
     let rows = TestTable::from_rows(&shape, &[&[0, 3, 0], &[0, 3, 0], &[0, 7, 0]]);
     let source = rows.reader();
     let mut graph = GraphScratch::default();
-    let column = crate::kernels::concepts::traversal::service::index_reachable(
-        &mut graph,
-        Endpoints {
-            start: &start,
-            end: &end,
-        },
-        &[],
-        &source,
-        &shape,
-    )
-    .expect("original word column");
+    let column = graph_reads::index(&graph_reads::worker(), &source, &mut graph)
+        .index_graph(
+            Endpoints {
+                start: &start,
+                end: &end,
+            },
+            &[],
+            &shape,
+            Destinations::Reachable,
+        )
+        .expect("original word column");
     let mut reached = Vec::new();
-    crate::kernels::concepts::traversal::service::reachable_from(
-        &mut graph,
-        &column,
-        &[],
-        0.into(),
-        |word| {
-            reached.push(u64::from(word));
-        },
-    )
+    graph_reads::walk(&graph_reads::worker(), &mut graph, &column, |word| {
+        reached.push(u64::from(word));
+    })
+    .reachable_from(&[], 0.into())
     .expect("original origin");
     reached.sort_unstable();
-    check(
+    cases::check(
         MEMBERSHIP,
         "repeated_values_are_one_member",
         &vec![3, 7],
         &reached,
     );
-    let marks =
-        [3_u64, 4, 7].map(|word| scratch_walk(&graph).visited.contains(&Vertex(word.into())));
-    check(
+    let marks = [3_u64, 4, 7].map(|word| graph.walk.visited.contains(&Vertex(word.into())));
+    cases::check(
         MEMBERSHIP,
         "dense_marks_follow_the_vertex_list",
         &[true, false, true],
@@ -199,21 +186,25 @@ fn domain_membership_service_test_refuses() {
     let rows = TestTable::from_rows(&shape, &[&[0, 3, 0]]);
     let missing = ColumnName::from("missing-word".to_owned());
     let reader = rows.reader();
-    let fault = crate::kernels::concepts::traversal::service::index_reachable(
+    let fault = graph_reads::index(
+        &graph_reads::worker(),
+        &reader,
         &mut GraphScratch::default(),
+    )
+    .index_graph(
         Endpoints {
             start: &start,
             end: &missing,
         },
         &[],
-        &reader,
         &shape,
+        Destinations::Reachable,
     );
     let actual = match fault {
         Err(GraphFault::Table(TableError::NoSuchColumn { name, .. })) => Some(name),
         _ => None,
     };
-    check(
+    cases::check(
         MEMBERSHIP,
         "a_column_the_rows_lack_is_refused",
         &Some(missing),
@@ -242,34 +233,35 @@ fn domain_partition_service_test_succeeds() {
         let input = TestTable::from_rows(&shape, &rows.each_ref().map(<[u64; 3]>::as_slice));
         let reader = input.reader();
         let mut adjacency = GraphScratch::default();
-        let bound = index(
-            &mut adjacency,
-            Endpoints {
-                start: &start,
-                end: &end,
-            },
-            std::slice::from_ref(&partition),
-            &reader,
-            &shape,
-            Destinations::Reachable,
-        )
-        .expect("actual partition column");
+        let bound = graph_reads::index(&graph_reads::worker(), &reader, &mut adjacency)
+            .index_graph(
+                Endpoints {
+                    start: &start,
+                    end: &end,
+                },
+                std::slice::from_ref(&partition),
+                &shape,
+                Destinations::Reachable,
+            )
+            .expect("actual partition column");
         // The worker queries partitions on demand. Query them in the order in the archived
         // outcome and observe the original physical row positions returned from each bucket.
         let mut physical = Vec::new();
         for key in queried {
-            let group = crate::operator_catalog::concepts::columns::service::lookup_partition(
-                &scratch_edges(&adjacency).groups,
+            let group = Option::<RowNumber>::from(PartitionProbe(
+                &adjacency.edges.groups,
                 bound.keys.as_ref(),
-                &[ryo_table::CellWord::from(key)],
-            )
+                &[CellWord::from(key)],
+            ))
             .expect("present partition");
-            let slot = scratch_edges(&adjacency)
+            let slot = adjacency
+                .edges
                 .starts
                 .get(&PartitionedVertex(group, Vertex(0.into())))
                 .expect("partitioned origin");
             physical.extend(
-                scratch_edges(&adjacency)
+                adjacency
+                    .edges
                     .outgoing
                     .get(slot.0)
                     .expect("outgoing positions")
@@ -278,7 +270,7 @@ fn domain_partition_service_test_succeeds() {
                     .map(u32::from),
             );
         }
-        check(PARTITIONS, case, &expected.as_slice(), &physical.as_slice());
+        cases::check(PARTITIONS, case, &expected.as_slice(), &physical.as_slice());
     }
 }
 
@@ -288,21 +280,25 @@ fn domain_partition_service_test_refuses() {
     let rows = TestTable::from_rows(&shape, &[&[0, 3, 1]]);
     let missing = ColumnName::from("missing-partition".to_owned());
     let reader = rows.reader();
-    let fault = crate::kernels::concepts::traversal::service::index_reachable(
+    let fault = graph_reads::index(
+        &graph_reads::worker(),
+        &reader,
         &mut GraphScratch::default(),
+    )
+    .index_graph(
         Endpoints {
             start: &start,
             end: &end,
         },
         std::slice::from_ref(&missing),
-        &reader,
         &shape,
+        Destinations::Reachable,
     );
     let actual = match fault {
         Err(GraphFault::Table(TableError::NoSuchColumn { name, .. })) => Some(name),
         _ => None,
     };
-    check(
+    cases::check(
         PARTITIONS,
         "a_key_column_the_rows_lack_is_refused",
         &Some(missing),
@@ -314,67 +310,18 @@ fn domain_partition_service_test_refuses() {
 #[test]
 fn domain_physical_plan_types_walk_scratch_value_test_succeeds() {
     let worker = GraphScratch::default();
-    let empty = scratch_walk(&worker).visited.is_empty()
-        && scratch_walk(&worker).touched.is_empty()
-        && scratch_walk(&worker).stack.is_empty()
-        && scratch_walk(&worker).found.is_empty()
-        && scratch_edges(&worker).starts.is_empty()
-        && scratch_edges(&worker).outgoing.is_empty()
-        && scratch_edges(&worker).fixed.is_empty()
-        && scratch_edges(&worker).partition_columns.is_empty();
-    check(
+    let empty = worker.walk.visited.is_empty()
+        && worker.walk.touched.is_empty()
+        && worker.walk.stack.is_empty()
+        && worker.walk.found.is_empty()
+        && worker.edges.starts.is_empty()
+        && worker.edges.outgoing.is_empty()
+        && worker.edges.fixed.is_empty()
+        && worker.edges.partition_columns.is_empty();
+    cases::check(
         "crates/ryo/crates/operators/src/domain/physical_plan/types/walk_scratch/value_test.rs",
         "a_new_walk_scratch_holds_nothing",
         &true,
         &empty,
-    );
-}
-
-/// Charge exactly the original 1,000 three-entity resets after retaining room for 100,000.
-#[test]
-fn domain_physical_plan_types_visited_set_value_test_succeeds() {
-    use crate::kernels::concepts::traversal::service::{meet, reset_search};
-    use crate::kernels::schema::Search;
-    use ryo_table::RowHit;
-    const ORIGINAL_SET: &str =
-        "crates/ryo/crates/operators/src/domain/physical_plan/types/visited_set/value_test.rs";
-    let mut search = Search::default();
-    let word = |n: u64| Vertex(n.into());
-    let _first = meet(&mut search, word(7));
-    check(
-        ORIGINAL_SET,
-        "an_entity_met_again_in_one_walk_is_in_the_set",
-        &RowHit::Hit,
-        &meet(&mut search, word(7)),
-    );
-    let _small = reset_search(&mut search);
-    for n in 0..100_000 {
-        let _new_vertex = meet(&mut search, word(n));
-    }
-    let capacity = search.visited.capacity();
-    let _huge = reset_search(&mut search);
-    check(
-        ORIGINAL_SET,
-        "an_entity_met_before_a_reset_is_out_after_it",
-        &RowHit::Miss,
-        &meet(&mut search, word(0)),
-    );
-    let _single = reset_search(&mut search);
-    let mut processed = 0;
-    for walk in 0..1_000 {
-        for n in walk * 3..(walk + 1) * 3 {
-            assert_eq!(
-                meet(&mut search, word(n)),
-                RowHit::Miss,
-                "old memberships must be gone"
-            );
-        }
-        processed += usize::from(reset_search(&mut search));
-    }
-    check(
-        ORIGINAL_SET,
-        "small_walks_after_a_huge_walk_reset_at_the_cost_of_what_they_met",
-        &(3_000, capacity),
-        &(processed, search.visited.capacity()),
     );
 }

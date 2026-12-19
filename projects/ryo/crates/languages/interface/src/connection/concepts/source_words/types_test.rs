@@ -1,9 +1,9 @@
 //! Unit tests for `SourceWords` and `IdentifierTest`.
-
-use super::interface::IdentifierTest;
+use super::interface::SourceWordsServicePort as IdentifierTest;
 use super::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{DeclaredColumn, Spelling, WordForm};
-use ryo_table::NameText;
+use ryo_relations::catalog::types::NameRef;
+use ryo_table::table::types::NameText;
 
 struct AlphaIdentifier;
 
@@ -26,15 +26,12 @@ impl IdentifierTest for AlphaIdentifier {
 fn source_words_formats_and_classifies() {
     static TESTER: AlphaIdentifier = AlphaIdentifier;
     static COLUMNS: &[DeclaredColumn] = &[DeclaredColumn {
-        relation: ryo_relations::catalog::service::name_ref_literal(b"defines"),
-        column: ryo_relations::catalog::service::name_ref_literal(b"name"),
+        relation: NameRef::literal("defines"),
+        column: NameRef::literal("name"),
         spelling: Spelling::Whole,
     }];
 
-    let declared = SourceWords::Declared {
-        identifier: &TESTER,
-        columns: COLUMNS,
-    };
+    let declared = SourceWords::Declared { columns: COLUMNS };
     let undeclared = SourceWords::Undeclared;
 
     assert!(
@@ -47,21 +44,18 @@ fn source_words_formats_and_classifies() {
         "Undeclared debug prints variant name"
     );
 
-    if let SourceWords::Declared {
-        identifier,
-        columns,
-    } = declared
-    {
+    if let SourceWords::Declared { columns } = declared {
         assert_eq!(columns.len(), 1_usize, "preserves declared columns");
-        let mut forms = [WordForm::NotIdentifier; 2];
-        identifier.classify(
-            &[NameText::from("alpha"), NameText::from("123")],
-            &mut forms,
-        );
-        assert_eq!(
-            forms,
-            [WordForm::Identifier, WordForm::NotIdentifier],
-            "IdentifierTest classifies identifiers and non-identifiers"
-        );
     }
+
+    let mut forms = [WordForm::NotIdentifier; 2];
+    TESTER.classify(
+        &[NameText::from("alpha"), NameText::from("123")],
+        &mut forms,
+    );
+    assert_eq!(
+        forms,
+        [WordForm::Identifier, WordForm::NotIdentifier],
+        "IdentifierTest classifies identifiers and non-identifiers"
+    );
 }

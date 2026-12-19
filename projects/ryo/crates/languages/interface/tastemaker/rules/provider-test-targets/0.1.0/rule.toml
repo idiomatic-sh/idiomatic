@@ -1,0 +1,121 @@
+description = "Each provider points, numbered and growth test runs under its declared Cargo harness."
+why = "Cargo can silently skip an undeclared test or run no tests when a main function is compiled with libtest. Each proof file and Cargo target must agree within the same provider."
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let manifests = capture(from=files, path="path", pattern="{*root}/Cargo.toml", captures=["root"]);
+let entries = project(from="entry", columns=["file", "owner", "occurrence", "key", "decoded", "text"]);
+let documents = select id from "syntax-tree" where kind = "toml";
+let keys = select r.occurrence as id from documents as l join entries as r on l.id = r.owner where r.key = "test";
+let elements = select r.occurrence as id from keys as l join "sequence-element" as r on l.id = r.owner;
+let tables = select r.id as id from elements as l join "mapping" as r on l.id = r.owner where r.kind = "sequence-member";
+let names = select r.file as file, r.owner as owner, r.decoded as target from tables as l join entries as r on l.id = r.owner where r.key = "name" and glob_any(r.decoded, "{numbered,points,growth}");
+let declared = select l.path as path, l.root as root, r.owner as owner, r.target as target from manifests as l join names as r on l.path = r.file;
+let disabled = select owner from entries where key = "harness" and text = "false";
+let direct = select l.path as path, l.root as root, l.target as target from declared as l join disabled as r on l.owner = r.owner;
+let harnessed = antijoin(left=declared, right=disabled, left-on=["owner"], right-on=["owner"]);
+let overrides = select owner from entries where glob_any(key, "{path,required-features}") or (key = "test" and text = "false");
+let hidden = select l.path as path, l.target as target from declared as l join overrides as r on l.owner = r.owner;
+let candidates = capture(from=files, path="path", pattern="{*root}/tests/{target}.rs", captures=["root", "target"]);
+let sources = select * from candidates where glob_any(target, "{numbered,points,growth}");
+let source-files = select id from "syntax-tree" where kind = "source-file";
+let top-level = select r.child as id from source-files as l join "syntax-child" as r on l.id = r.parent;
+let functions = select r.id as id, r.file as file, r.name as name from top-level as l join "function" as r on l.id = r.id;
+let guards = select declaration as id from "decorates" where glob_any(target, "{cfg,cfg_attr,ignore}");
+let active = antijoin(left=functions, right=guards, left-on=["id"], right-on=["id"]);
+let markers = select declaration as id from "decorates" where target = "test";
+let tests = select l.file as file from active as l join markers as r on l.id = r.id;
+let mains = select file from active where name = "main";
+let with-test = select l.path as path, l.root as root, l.target as target from sources as l join tests as r on l.path = r.file;
+let with-main = select l.path as path, l.root as root, l.target as target from sources as l join mains as r on l.path = r.file where l.target = "numbered";
+let no-test = antijoin(left=harnessed, right=with-test, left-on=["root", "target"], right-on=["root", "target"]);
+let no-main = antijoin(left=direct, right=with-main, left-on=["root", "target"], right-on=["root", "target"]);
+let absent = antijoin(left=sources, right=declared, left-on=["root", "target"], right-on=["root", "target"]);
+let a = project(from=no-test, columns=["path", "target"]);
+let b = project(from=no-main, columns=["path", "target"]);
+let c = project(from=absent, columns=["path", "target"]);
+let mismatches = union(left=a, right=b);
+let missing = union(left=c, right=hidden);
+let findings = union(left=mismatches, right=missing);
+emit findings subject "path" key("path", "target");
+'''
+
+[diagnostic]
+primary = "path"
+message = "The provider test {target} needs a matching Cargo target and executable entry."
+help = "Declare [[test]] with its conventional tests/{target}.rs path. Use libtest with #[test], or harness = false for a numbered test with main. Keep the proof enabled."
+
+[given]
+include = ["**/Cargo.toml", "**/tests/*.rs"]
+
+[[scenarios]]
+id = "main-and-libtest"
+scenario = "Numbered uses main and the measurement targets run with libtest."
+given.files."demo/Cargo.toml" = '''
+[[test]]
+name = "points"
+[[test]]
+name = "growth"
+[[test]]
+name = "numbered"
+harness = false
+'''
+given.files."demo/tests/numbered.rs" = "fn main() {}"
+given.files."demo/tests/points.rs" = "#[test] fn points() {}"
+given.files."demo/tests/growth.rs" = "#[test] fn growth() {}"
+
+[[scenarios]]
+id = "numbered-libtest"
+scenario = "A numbered proof may itself be a libtest test."
+given.files."demo/Cargo.toml" = '''[[test]]
+name = "numbered"'''
+given.files."demo/tests/numbered.rs" = "#[test] fn visit() {}"
+
+[[scenarios]]
+id = "cross-provider"
+scenario = "A target and its source must be in the same provider."
+given.files."first/Cargo.toml" = '''[[test]]
+name = "growth"'''
+given.files."second/tests/growth.rs" = "#[test] fn check() {}"
+then.findings = [{ path = "first/Cargo.toml" }, { path = "second/tests/growth.rs" }]
+
+[[scenarios]]
+id = "empty-libtest"
+scenario = "Libtest cannot run a main-only proof."
+given.files."demo/Cargo.toml" = '''[[test]]
+name = "numbered"'''
+given.files."demo/tests/numbered.rs" = "fn main() {}"
+then.findings = [{ path = "demo/Cargo.toml" }]
+
+[[scenarios]]
+id = "redirected"
+scenario = "A Cargo path override bypasses the file inspected by the provider contract."
+given.files."demo/Cargo.toml" = '''[[test]]
+name = "points"
+path = "other.rs"'''
+given.files."demo/tests/points.rs" = "#[test] fn points() {}"
+then.findings = [{ path = "demo/Cargo.toml" }]
+
+[[scenarios]]
+id = "ignored"
+scenario = "An ignored test cannot be the sole active proof."
+given.files."demo/Cargo.toml" = '''[[test]]
+name = "points"'''
+given.files."demo/tests/points.rs" = "#[test] #[ignore] fn points() {}"
+then.findings = [{ path = "demo/Cargo.toml" }]
+
+[[scenarios]]
+id = "metadata"
+scenario = "A matching metadata field cannot register a test."
+given.files."demo/Cargo.toml" = '''[package.metadata.test]
+name = "numbered"'''
+given.files."demo/tests/numbered.rs" = "#[test] fn visit() {}"
+then.findings = [{ path = "demo/tests/numbered.rs" }]
+
+[[scenarios]]
+id = "feature-disabled"
+scenario = "A feature gate may not hide the growth proof."
+given.files."demo/Cargo.toml" = '''[[test]]
+name = "growth"
+required-features = ["proof"]'''
+given.files."demo/tests/growth.rs" = "#[test] fn growth() {}"
+then.findings = [{ path = "demo/Cargo.toml" }]

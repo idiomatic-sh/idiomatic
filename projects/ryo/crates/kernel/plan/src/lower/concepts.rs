@@ -1,8 +1,10 @@
-//! Private sub-concepts implementing `lower`.
+//! Caller-selected collaborators for `lower`.
 
-pub(crate) mod bases;
-pub(crate) mod intern;
-pub(crate) mod judge;
-pub(crate) mod merge;
-pub(crate) mod refusal;
-pub(crate) mod split;
+pub mod canonical;
+pub mod cse;
+pub mod judge;
+pub mod merge;
+pub mod projection_bases;
+pub mod split;
+pub mod step_intern;
+pub mod unfold;

@@ -1,16 +1,8 @@
-//! Contract for TypeScript grammar field codes, names, and iteration.
+//! Field vocabulary published by the walk worker.
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 
-use super::types::Field;
-use ryo_language::{FieldCode, NameText};
-
-/// Operations computing field codes and names for TypeScript grammar roles.
-pub(crate) trait Fields {
-    /// Numeric field code stored in the file tree for `field`.
-    fn field_bits(&self, field: Field) -> FieldCode;
-
-    /// Kebab-case vocabulary name for `field`.
-    fn field_name(&self, field: Field) -> NameText<'static>;
-
-    /// Iterates every field role in ascending numeric order.
-    fn fields(&self) -> impl Iterator<Item = Field>;
+/// Publish one name per grammar field code, including the empty role at zero.
+pub(crate) trait FieldsServicePort {
+    /// Return names indexed by the code written on each edge of the tree.
+    fn names(&self) -> FieldNames;
 }

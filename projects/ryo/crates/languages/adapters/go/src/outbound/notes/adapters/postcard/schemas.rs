@@ -1,15 +1,15 @@
 //! What postcard writes and reads, which the adapter does not control, and its conversion from and into the language's own types: the
 //! wire shape of a file's note, written from the note without making a copy of it, and read into one.
 
-use serde::ser::SerializeStruct as _;
-use serde::{Deserialize, Serialize, Serializer};
-
 use super::constants::{END, IMPORT, IMPORT_FIELDS, IMPORTS, NOTE, NOTE_FIELDS, PATH, START, TEXT};
 use super::types::Leftover;
 use crate::domain::fact_notes::types::{ImportNote, ImportPath, ImportSpelling, Note};
 use crate::outbound::notes::errors::NotesError;
-use ryo_language::{ByteSlice, Bytes, Offset};
-
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
+use serde::ser::SerializeStruct as _;
+use serde::{Deserialize, Serialize, Serializer};
 /// A text, as it is written.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct TextSchema(String);
@@ -124,8 +124,8 @@ pub(super) fn write_as(note: &Note, out: &mut Bytes) {
 }
 
 /// The note `bytes` hold, when they hold exactly one.
-pub(super) fn note_from(bytes: &Bytes) -> Result<Note, NotesError> {
-    let raw: &[u8] = bytes.as_slice().into();
+pub(super) fn note_from(bytes: ByteSlice<'_>) -> Result<Note, NotesError> {
+    let raw: &[u8] = bytes.into();
     let (schema, rest) =
         postcard::take_from_bytes::<NoteSchema>(raw).map_err(|_not_a_note| NotesError::NotANote)?;
     match left(ByteSlice::from(rest)) {

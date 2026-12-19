@@ -1,29 +1,41 @@
 # idiomatic-sh-ryo-relations
 
-The catalog of built-in relations, their row schemas and their table encodings.
+Ryo’s relation catalog defines the columns, encodings and scope of built-in facts. The planner uses the scope to decide which facts it can query within one file and which require the whole project.
 
-## Domains
+## Usage example
 
-### catalog
+```rust
+use instrumentation::Off;
+use ryo_relations::{
+    terms::collections::vocabularies,
+    catalog::interface::CatalogServicePort,
+    catalog::{schema::Function, types::{Relation, RowScope}},
+    cells::interface::RelationsItem,
+    terms::interface::TermsServicePort,
+    terms::types::WordBlock,
+};
 
-The catalog resolves relation and column identities from their declared names.
+let description = ryo_relations::description::factory::new(Off);
+let terms = ryo_relations::terms::factory::new(
+    Off,
+    vocabularies::declaration_kind::factory::new(Off),
+    vocabularies::parameter_kind::factory::new(Off),
+    vocabularies::value_kind::factory::new(Off),
+    vocabularies::mapping_kind::factory::new(Off),
+    vocabularies::dependency_kind::factory::new(Off),
+    vocabularies::dependency_origin::factory::new(Off),
+);
+let cells = ryo_relations::cells::factory::new(Off);
+let writer = ryo_relations::row_writer::factory::new(Off);
+let form = ryo_relations::form::factory::new(cells.clone(), writer.clone(), Off);
+let catalog = ryo_relations::factory::new(description, terms, cells, writer, form, Off);
+assert_eq!(catalog.scope_of(Function::RELATION), RowScope::File);
+assert_eq!(
+    catalog.scope_of(Relation::PackageDependency),
+    RowScope::Project
+);
 
-### cells
-
-The fixed cell codec translates typed values, source spans and file positions to and from table words.
-
-### description
-
-Descriptions identify the origin, owner, vocabulary and language obligations of each relation.
-
-### form
-
-Relation forms determine how rows are filled, indexed or read directly from a tree.
-
-### row_writer
-
-Language adapters supply a typed writer for rows and partial reports.
-
-### terms
-
-The term vocabulary assigns stable symbol numbers to closed words and unknown reasons.
+let terms = catalog.terms();
+let declarations = terms.words_of(WordBlock::Declaration);
+assert_eq!(declarations.first().copied(), Some("function".into()));
+```

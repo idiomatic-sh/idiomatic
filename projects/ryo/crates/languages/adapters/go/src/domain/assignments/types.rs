@@ -2,7 +2,6 @@
 
 use crate::domain::tokens::types::Token;
 use ryo_language::Position;
-
 /// The operator of an assignment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Operator {

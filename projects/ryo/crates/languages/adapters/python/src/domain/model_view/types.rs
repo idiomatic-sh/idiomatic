@@ -1,14 +1,25 @@
 //! The types of the model's `view` part: plain data, public fields and derives, with no constructor and no inherent impl.
-
-use crate::domain::model::types::BindingSchedule;
+use crate::domain::annotation_evaluation::types::AnnotationScratch;
+use crate::domain::expression_types::types::Resolution;
+use crate::domain::format_syntax::types::FormatParseResult;
+use crate::domain::layout_facts::types::{FileLines, IndentationRegion, LinkIndex};
+use crate::domain::model::types::{BindingSchedule, KeyClass, KeyTable, KeyWord, TextBuffer};
 use crate::domain::model_definitions::types::DefinitionModel;
 use crate::domain::model_flow::types::{FlowModel, ScheduleOrder};
-use crate::domain::model_lexical::types::LexicalModel;
-use crate::domain::model_lexical::types::TypedTree;
+use crate::domain::model_lexical::types::{LexicalModel, TypedTree};
 use crate::domain::model_names::types::{FactWords, NameTable};
 use crate::domain::model_resolution::types::ResolutionModel;
+use crate::domain::node::types::{SyntaxFile, TypedIndex, WalkBuffers, WalkedAst};
+use crate::domain::spec_facts::types::OwnedField;
 use crate::domain::standard_library::types::TargetVersion;
-use ryo_language::{FileId, FileTree};
+use crate::domain::token_links::types::Opener;
+use core::cell::OnceCell;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::NameText;
+use ryo_language::Position;
+use ryo_language::author::concepts::keys::types::ShapeWord;
+use ryo_language::author::types::SyntaxCompleteness;
 use std::cell::RefCell;
 
 /// Which part of the model a filler reads: the flow part needs the lexical part.
@@ -32,18 +43,18 @@ pub(crate) enum ModelPart {
 }
 
 /// What a filler reads once the model is built.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct ModelRead<'v> {
     /// The model.
     pub model: &'v SemanticModel,
     /// The file's node table.
-    pub table: &'v FileTree,
+    pub table: &'v FileColumns,
     /// The parser's nodes, as the model read them.
     pub tree: TypedTree<'v, 'v>,
     /// The file's number in the run.
     pub file: FileId,
     /// Whether the syntax was read in full: a file whose syntax is not whole gives no complete answer from its model.
-    pub syntax: ryo_language::SyntaxCompleteness,
+    pub syntax: SyntaxCompleteness,
 }
 
 /// The text of a dotted or qualified name being written.
@@ -102,59 +113,6 @@ pub(crate) struct Built {
     pub reads_by_node: PartState,
 }
 
-use crate::domain::annotation_evaluation::types::AnnotationScratch;
-use crate::domain::expression_types::types::Resolution;
-use crate::domain::layout_facts::types::IndentationRegion;
-use crate::domain::layout_facts::types::{FileLines, LinkIndex};
-use crate::domain::model::types::KeyTable;
-use crate::domain::model::types::TextBuffer;
-use crate::domain::model::types::{KeyClass, KeyWord};
-use crate::domain::node::types::SyntaxFile;
-use crate::domain::spec_facts::types::OwnedField;
-use crate::domain::token_links::types::Opener;
-use ryo_language::{Position, ShapeWord};
-
-/// The Python language as the engine walks it, over the ports `P` its walk calls. Its fillers call no port, so a `fills!` item
-/// names the language with none (`PythonWalk`), and the same fillers serve the walk an edge composes over its ports.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct PythonWalk<P = ()> {
-    /// The ports the walk calls.
-    pub(crate) ports: P,
-}
-
-/// One walked file as the fillers read it: its syntax in place, the language version it is read under, and its semantic model,
-/// built by the first fill that needs it.
-#[derive(Debug)]
-pub(crate) struct PythonFile<'f> {
-    /// The file tree, the typed node of each syntax node and the text.
-    pub(crate) syntax: SyntaxFile<'f>,
-    /// The language version the file is read under.
-    pub(crate) target: TargetVersion,
-    /// The semantic model, lent from the worker's buffers.
-    pub(crate) model: &'f mut SemanticModel,
-    /// The parts of the model this file has built.
-    pub(crate) built: Built,
-    /// The analyses of the whole file this file has run for its fills by key.
-    pub(crate) analysed: Analysed,
-    /// The buffers the fillers write through, lent from the worker's.
-    pub(crate) buffers: &'f mut FillBuffers,
-}
-
-/// One walked file paired with the walk's borrowed ports (composed once at link time).
-#[derive(Debug)]
-pub(crate) struct PythonWalkFile<'f, N, B, F, L> {
-    /// The filler view of the walked file.
-    pub(crate) file: PythonFile<'f>,
-    /// Borrowed per-file notes codec from the walk's ports.
-    pub(crate) notes: &'f N,
-    /// Borrowed brace-format parser adapter.
-    pub(crate) brace_format: &'f B,
-    /// Borrowed percent-format parser adapter.
-    pub(crate) format_syntax: &'f F,
-    /// Borrowed string-annotation parser adapter.
-    pub(crate) literal_expression: &'f L,
-}
-
 /// Which analyses of the whole file have been run for the file in hand: each is run once, by the first fill by key that reads
 /// it, and every later fill by key of the file reads what it left in the worker's buffers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -169,13 +127,39 @@ pub(crate) struct Analysed {
     pub(crate) links: PartState,
 }
 
-/// The buffers a worker keeps from file to file: refilled for each file, never reallocated.
+/// The imports of a file that can name a typing form: the places of the aliases that bring a name of a typing module, and of
+/// those that bring a name of another module with generic classes. Kept by the worker from file to file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FormImports {
+    /// The aliases of `typing` and `typing_extensions`.
+    pub typing: Vec<Position>,
+    /// The aliases of the other modules with generic classes.
+    pub generic: Vec<Position>,
+}
+
+/// Reusable parser state shared by the module walk and embedded annotation rounds.
 #[derive(Debug, Default)]
 pub(crate) struct PythonScratch {
     /// The semantic model's buffers.
     pub(crate) model: SemanticModel,
-    /// The fillers' buffers.
-    pub(crate) buffers: FillBuffers,
+    /// Imports naming typing forms during annotation expansion.
+    pub(crate) forms: FormImports,
+    /// Name assembled while resolving annotation hosts.
+    pub(crate) path: QualifiedPath,
+    /// Reusable syntax traversal buffers.
+    pub(crate) walk: WalkBuffers,
+}
+
+/// Tree and Python model lent by the bound reader for one visit.
+pub(crate) struct ParsedModule<'a> {
+    /// Published engine tree.
+    pub(crate) table: &'a FileColumns,
+    /// Token-free module and embedded expressions.
+    pub(crate) ast: &'a WalkedAst,
+    /// Semantic buffers shared with string annotation resolution.
+    pub(crate) model: &'a mut SemanticModel,
+    /// Parts of the model already computed for this tree.
+    pub(crate) built: Built,
 }
 
 /// The buffers the fillers of a file write through: kept by the worker from file to file, so a fill allocates none of its own.
@@ -206,5 +190,64 @@ pub(crate) struct FillBuffers {
     /// Scratch open-region stack reused by indentation-region calculation.
     pub(crate) open_regions: Vec<IndentationRegion>,
     /// Scratch percent-format parse results reused by raw-format fillers.
-    pub(crate) format_parses: Vec<Option<crate::domain::format_syntax::types::FormatParseResult>>,
+    pub(crate) format_parses: Vec<Option<FormatParseResult>>,
+}
+
+/// One walked file as the fillers read it: its syntax in place, the language version it is read under, and its semantic model,
+/// built by the first fill that needs it.
+#[derive(Debug)]
+pub(crate) struct PythonFile<'f> {
+    /// The file tree, the typed node of each syntax node and the text.
+    pub(crate) syntax: SyntaxFile<'f>,
+    /// The language version the file is read under.
+    pub(crate) target: TargetVersion,
+    /// The semantic model, lent from the worker's buffers.
+    pub(crate) model: &'f mut SemanticModel,
+    /// The parts of the model this file has built.
+    pub(crate) built: Built,
+    /// The analyses of the whole file this file has run for its fills by key.
+    pub(crate) analysed: Analysed,
+    /// The buffers the fillers write through, lent from the worker's.
+    pub(crate) buffers: &'f mut FillBuffers,
+}
+
+/// Per-file syntax tree, stripped AST, and mutable buffers lent during a file visit.
+#[derive(Debug)]
+pub(crate) struct WalkFileState<'f> {
+    /// Finalized engine node table.
+    pub(crate) table: &'f FileColumns,
+    /// Stripped syntax AST lent for the duration of the visit.
+    pub(crate) ast: &'f WalkedAst,
+    /// Valid request text or the recovered parser text.
+    pub(crate) text: NameText<'f>,
+    /// File identifier for the run.
+    pub(crate) file_id: FileId,
+    /// Language version the file is read under.
+    pub(crate) target: TargetVersion,
+    /// Semantic model buffers lent from the worker.
+    pub(crate) model: &'f mut SemanticModel,
+    /// Parts of the semantic model built for this file.
+    pub(crate) built: Built,
+    /// Whole-file analyses built for this file.
+    pub(crate) analysed: Analysed,
+    /// Reusable filler buffers lent from the worker.
+    pub(crate) buffers: &'f mut FillBuffers,
+}
+
+/// Per-file visit state paired with its lazily initialized pre-order typed node index.
+#[derive(Debug)]
+pub(crate) struct PythonWalkState<'f> {
+    /// Borrowed syntax table, stripped AST, and per-file progress/scratch buffers.
+    pub(crate) file: WalkFileState<'f>,
+    /// Pre-order typed node index materialized lazily on the first filler that reads typed AST.
+    pub(crate) typed: OnceCell<TypedIndex<'f>>,
+}
+
+/// The buffers a worker's walk keeps from file to file: the file view's, and what it decides the type expressions through.
+#[derive(Debug)]
+pub(crate) struct PythonWalkScratch {
+    /// Syntax buffers and the model shared with annotation resolution.
+    pub(crate) file: PythonScratch,
+    /// Fill-only buffers never lent to the parser.
+    pub(crate) buffers: FillBuffers,
 }

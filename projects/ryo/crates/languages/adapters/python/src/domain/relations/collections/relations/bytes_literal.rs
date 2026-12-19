@@ -1,2 +1,6 @@
 //! Parser-decoded byte-string literal values.
-pub(crate) mod item;
+pub(crate) mod factory;
+mod item;
+
+#[cfg(test)]
+mod item_test;

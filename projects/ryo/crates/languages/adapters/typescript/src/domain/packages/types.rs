@@ -1,5 +1,11 @@
 //! Repository package declarations and the paths they connect.
-
+use ryo_language::DependencyKind;
+use ryo_language::DependencyOrigin;
+use ryo_language::FileId;
+use ryo_language::Optionality;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::manifest::types::Refused;
 use std::collections::BTreeMap;
 
 /// A manifest's path from the repository root, as the rows and the facts name it.
@@ -49,11 +55,11 @@ pub(crate) struct Requirement {
     /// The manifest a path or workspace spec points at, when the spec names one.
     pub target: Option<ManifestPath>,
     /// The section the manifest declares it in: dependencies, dev, peer or optional.
-    pub kind: ryo_language::DependencyKind,
+    pub kind: DependencyKind,
     /// Whether the dependent works without it.
-    pub optional: ryo_language::Optionality,
+    pub optional: Optionality,
     /// Where the spec says the package comes from; a `catalog:` spec, until it is resolved, says a registry.
-    pub origin: ryo_language::DependencyOrigin,
+    pub origin: DependencyOrigin,
     /// The catalog the spec points at, until a workspace's catalogs resolve it.
     pub catalog: Option<CatalogName>,
     /// The version spec as the manifest writes it.
@@ -124,7 +130,16 @@ pub(crate) struct PackageSet {
     /// The packages, in the order their facts came.
     pub entries: Vec<Package>,
     /// The manifests refused, with what the reader said.
-    pub refused: Vec<ryo_language::Refused>,
+    pub refused: Vec<Refused>,
+}
+
+/// Borrow the resolved declarations and file numbering for a single manifest relation.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PackageView<'a> {
+    /// Resolved declarations and refusals.
+    pub packages: &'a PackageSet,
+    /// Repository paths in file number order.
+    pub files: &'a [FilePath],
 }
 
 /// The stage at which a manifest was refused.
@@ -144,22 +159,22 @@ pub(crate) struct ReadAs(pub Box<str>);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Diagnosed {
     /// The manifest, by its place among the files of the run.
-    pub file: ryo_language::FileId,
+    pub file: FileId,
     /// The name the manifest is read as.
     pub read_as: ReadAs,
     /// The stage.
     pub stage: Stage,
     /// What was said.
-    pub reason: ryo_language::ToolMessage,
+    pub reason: ToolMessage,
 }
 
 /// One `package-dependency` row before it is written: the two manifests and the requirement between them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Dependency {
     /// The manifest that declares the dependency.
-    pub source: ryo_language::FileId,
+    pub source: FileId,
     /// The manifest of the package depended on; no file for a package the repository does not hold.
-    pub target: ryo_language::FileId,
+    pub target: FileId,
     /// What the dependent declared.
     pub requirement: Requirement,
     /// The spec the manifest, or the workspace that holds it, puts in the dependency's place.
@@ -172,7 +187,7 @@ pub(crate) struct PackageProjection<Row> {
     /// The rows, in order.
     pub rows: Vec<Row>,
     /// The manifests no row could be read from, with why.
-    pub refused: Vec<ryo_language::Refused>,
+    pub refused: Vec<Refused>,
 }
 
 /// A borrowed repository-relative path.

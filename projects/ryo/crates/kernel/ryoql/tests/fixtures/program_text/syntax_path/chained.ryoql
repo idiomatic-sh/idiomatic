@@ -1,0 +1,3 @@
+let a = syntax_path(from="syntax-tree", kinds=["path-type"]);
+let b = syntax_path(from=a, kinds=["path"]);
+emit b subject "file" key("span");

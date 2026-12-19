@@ -1,0 +1,116 @@
+description = "A domain crate factory passes the caller's inputs straight to one component factory."
+why = "The final caller chooses and configures collaborators. Recreating even one reader inside the crate prevents external substitution. Check the written delegation and require an executable external swap to verify behavior."
+query = '''
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let edges = select l.parent as parent, r.id as id, r.kind as kind, l.ordinal as pos from "syntax-child" as l join nodes as r on l.child = r.id;
+let files = select id, file, span from nodes where kind = "source-file";
+let functions = select id, file, span from nodes where kind = "fn";
+let direct = select l.id as id, r.file as file from edges as l join files as r on l.parent = r.id where l.kind = "fn";
+let named = select d.id as id, d.file as file from direct as d join "function" as f on d.id = f.id where f.name = "new";
+let visible = select l.id as id, l.file as file from named as l join "visibility" as r on l.id = r.declaration where r.text = "pub";
+let conditional = select declaration as id from "decorates" where glob_any(target, "{cfg,cfg_attr}");
+let production = antijoin(left=visible,right=conditional,left-on=["id"],right-on=["id"]);
+let counts = group-count(from=production,keys=["file"],count="total",distinct="id");
+let unique = select p.id as id, p.file as file from production as p join counts as n on p.file = n.file where n.total = 1;
+
+let bodies = select e.id as owner, b.id as id from unique as e join edges as b on e.id = b.parent where b.kind = "block-expr";
+let statements = select b.owner as owner, c.id as id from bodies as b join edges as c on b.id = c.parent where c.kind = "stmt-list";
+let tails = select b.owner as owner, c.id as id from statements as b join edges as c on b.id = c.parent where c.kind = "call-expr";
+let callees = select c.owner as owner, e.id as site from tails as c join edges as e on c.id = e.parent where e.kind = "path-expr";
+let calls = select c.owner as owner, c.site as site, s.target as target from callees as c join "static-call" as s on c.site = s.occurrence and c.owner = s.owner;
+let factory = select owner as id, site from calls where matches(target,"^crate::[a-zA-Z_][a-zA-Z0-9_]*::factory::new$");
+let others = select s.owner as id from statements as s join edges as e on s.id = e.parent where e.kind != "call-expr";
+let selectors = antijoin(left=factory,right=others,left-on=["id"],right-on=["id"]);
+
+let params = select c.id as owner, r.id as list from selectors as c join edges as r on c.id = r.parent where r.kind = "param-list";
+let parameters = select p.owner as owner, c.id as id, c.pos as pos from params as p join edges as c on p.list = c.parent where c.kind = "param";
+let patterns = select p.owner as owner, p.id as id, p.pos as pos, n.id as pat from parameters as p join edges as n on p.id = n.parent where n.kind = "ident-pat";
+let modified = select l.parent as pat from "syntax-child" as l join "syntax-tree" as r on l.child = r.id where glob_any(r.kind,"{mut-kw,ref-kw,at}");
+let simple = antijoin(left=patterns,right=modified,left-on=["pat"],right-on=["pat"]);
+let names = select p.owner as owner, p.id as id, p.pos as pos, n.id as name from simple as p join edges as n on p.pat = n.parent where n.kind = "name";
+let name-tokens = select n.owner as owner, n.id as id, n.pos as pos, r.child as token from names as n join "syntax-child" as r on n.name = r.parent;
+let inputs = select n.owner as owner, n.id as id, n.pos as pos, t.text as name from name-tokens as n join "syntax-tree" as t on n.token = t.id where t.kind = "ident";
+let args = select s.id as owner, a.expression as id, a.position as pos from selectors as s join "call-argument" as a on s.site = a.call;
+let expressions = select a.owner as owner, a.id as id, a.pos as pos from args as a join nodes as n on a.id = n.id where n.kind = "path-expr";
+let sources = select e.owner as owner, e.id as id, e.pos as pos, c.id as path from expressions as e join edges as c on e.id = c.parent where c.kind = "path";
+let forwarded = select s.owner as owner, s.id as id, s.pos as pos, r.target as name from sources as s join "reference" as r on s.path = r.occurrence;
+let pairs = select i.owner as owner, i.id as input, i.pos as declared, a.id as argument, a.pos as supplied from inputs as i join forwarded as a on i.owner = a.owner and i.name = a.name;
+let omitted = antijoin(left=parameters,right=pairs,left-on=["id"],right-on=["input"]);
+let substituted = antijoin(left=args,right=pairs,left-on=["id"],right-on=["argument"]);
+let crossed = select l.owner as owner from pairs as l join pairs as r on l.owner = r.owner where l.declared < r.declared and l.supplied >= r.supplied;
+let repeated = select l.owner as owner from pairs as l join pairs as r on l.input = r.input where l.supplied < r.supplied;
+let missing-inputs = select owner from omitted;
+let extras = select owner from substituted;
+let mismatch = union(left=missing-inputs,right=extras);
+let misordered = union(left=crossed,right=repeated);
+let incorrect = union(left=mismatch,right=misordered);
+let proven = antijoin(left=pairs,right=incorrect,left-on=["owner"],right-on=["owner"]);
+let invalid = antijoin(left=functions,right=proven,left-on=["id"],right-on=["owner"]);
+let absent = antijoin(left=files,right=functions,left-on=["file"],right-on=["file"]);
+let violations = select file, span from invalid;
+let missing = select file, span from absent;
+let findings = union(left=violations,right=missing);
+emit findings subject "file" key("span");
+'''
+
+
+[diagnostic]
+primary = "span"
+message = "Delegate factory::new directly to one component factory with the supplied inputs."
+help = "Choose implementations at the edge. Accept each selected port as an argument, then call crate::<component>::factory::new with each argument unchanged, once, in declaration order."
+
+[given]
+include = ["src/factory.rs"]
+
+[[scenarios]]
+id = "forward"
+scenario = "The edge passes selected ports to the public entry."
+given.files.'src/factory.rs' = "pub fn new(reader: impl ReaderServicePort, kit: impl Instruments) -> impl LedgerServicePort { crate::ledger::factory::new(reader, kit) }"
+
+[[scenarios]]
+id = "ambiguous"
+scenario = "The path identifies which local component owns the public entry."
+given.files.'src/factory.rs' = "pub fn new(input: Input) -> impl LedgerServicePort { factory::new(input) }"
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "hidden"
+scenario = "The public entry cannot hardwire a reader before constructing its consumer."
+given.files.'src/factory.rs' = "pub fn new(kit: impl Instruments) -> impl LedgerServicePort { let reader = crate::reader::factory::new(kit.clone()); crate::ledger::factory::new(reader, kit) }"
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "inline"
+scenario = "A nested call also chooses a collaborator."
+given.files.'src/factory.rs' = "pub fn new(kit: Kit) -> impl LedgerServicePort { crate::ledger::factory::new(other::factory::new(kit.clone()), kit) }"
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "helper"
+scenario = "A forwarding helper cannot hide composition."
+given.files.'src/factory.rs' = "pub fn new(input: Input) -> impl LedgerServicePort { assemble(input) }"
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "omitted"
+scenario = "Forward every input."
+given.files.'src/factory.rs' = "pub fn new(client: Client, kit: Kit) -> impl LedgerServicePort { crate::ledger::factory::new(kit) }"
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "duplicate"
+scenario = "A collaborator must not silently replace its sibling."
+given.files.'src/factory.rs' = "pub fn new(a: A, b: A) -> impl LedgerServicePort { crate::ledger::factory::new(a, a) }"
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "order"
+scenario = "Equal types cannot change the wiring."
+given.files.'src/factory.rs' = "pub fn new(a: A, b: A) -> impl LedgerServicePort { crate::ledger::factory::new(b, a) }"
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "static"
+scenario = "A global cannot replace the selected instance."
+given.files.'src/factory.rs' = "pub fn new(a: A) -> impl LedgerServicePort { crate::ledger::factory::new(DEFAULT) }"
+then.findings = [{ path = "src/factory.rs", line = 1 }]

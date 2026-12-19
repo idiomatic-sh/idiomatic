@@ -1,9 +1,13 @@
 //! The `uv` tables' cases: a workspace gives its members and its exclusions, a source its directory.
-
-use super::declared;
-use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
+use super::super::factory;
+use super::WorkspaceSchema;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Selection, Word};
+use crate::fixtures::contract;
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use crate::outbound::manifest_reading::fixtures::shown::{Files, declared_with};
+use crate::outbound::manifest_reading::fixtures;
+use crate::outbound::manifest_reading::fixtures::Files;
 
 /// The manifests of a case: the first is read.
 type Input = Files;
@@ -135,16 +139,30 @@ fn names_the_uv_shape(failure: &Failure) -> Selection {
 }
 
 fn subject(files: Input) -> Result<Value, Failure> {
-    declared_with(|path, text, _| declared(path, text), files)
+    fixtures::declared_by(|_| factory::new(contract::packages(), QuietKit), files)
         .map(|line| &*Box::leak(line.into_boxed_str()))
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    let workspace: WorkspaceSchema = toml::from_str("members = ['packages/*', 'tools/**']")
+        .expect("uv workspace exclusions are optional");
+    assert_eq!(
+        workspace
+            .members
+            .into_iter()
+            .map(crate::domain::patterns::types::Pattern::from)
+            .collect::<Vec<_>>(),
+        vec![
+            crate::domain::patterns::types::Pattern("packages/*".into()),
+            crate::domain::patterns::types::Pattern("tools/**".into())
+        ]
+    );
+    assert_eq!(workspace.exclude, Vec::<super::UvTextSchema>::new());
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

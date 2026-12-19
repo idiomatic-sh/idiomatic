@@ -1,17 +1,24 @@
 //! The `scope` relation: every scope of a file with the scope that directly encloses it. The module of a file is a scope too, and the
 //! one that encloses itself: of the scopes of a file, exactly one has its own node for its parent.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::Scope;
 
-use crate::cells::types::{FileId, NodeId};
-use ryo_table::ByteSpan;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `scope`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct Scope;
+impl RelationDeclaration for Declaration {
+    type Item = Scope;
+}
 
 /// The declaration of `scope`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! scope {
+    (@marker) => {
+        /// `scope`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Scope;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -47,5 +54,3 @@ macro_rules! scope {
         }
     };
 }
-
-scope!(row_types);

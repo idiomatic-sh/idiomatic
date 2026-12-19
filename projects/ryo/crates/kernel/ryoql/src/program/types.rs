@@ -1,10 +1,19 @@
 //! Written roots, fragments and their source locations.
-use crate::query_syntax::types::{ArgumentValue, Expression};
-use crate::query_tokens::types::{Attribution, Linking, QueryOrigin, StepName};
-use crate::query_tokens::types::{
-    QuerySourceId, QuerySpan, StepIdentity, TypeName, WrittenLiteral, WrittenName, WrittenParameter,
-};
-use ryo_table::ColumnName;
+use crate::query_syntax::types::ArgumentValue;
+use crate::query_syntax::types::Expression;
+use crate::query_tokens::types::Attribution;
+use crate::query_tokens::types::Linking;
+use crate::query_tokens::types::ObservationName;
+use crate::query_tokens::types::QueryOrigin;
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::StepIdentity;
+use crate::query_tokens::types::StepName;
+use crate::query_tokens::types::TypeName;
+use crate::query_tokens::types::WrittenLiteral;
+use crate::query_tokens::types::WrittenName;
+use crate::query_tokens::types::WrittenParameter;
+use ryo_table::table::types::ColumnName;
 use std::collections::BTreeMap;
 
 /// A whole query: its parameters, its steps and the one `emit`.
@@ -182,7 +191,7 @@ pub struct WrittenObservation {
     /// The actual source step.
     pub step: StepName,
     /// The exported name.
-    pub name: crate::query_tokens::types::ObservationName,
+    pub name: ObservationName,
     /// The complete declaration's source range.
     pub span: QuerySpan,
     /// Attribution preserved through hygienic fragment expansion.
@@ -205,7 +214,7 @@ pub(crate) struct DigestBuffered(pub usize);
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DigestLength(pub u64);
 
-/// Running SHA-256 state for computing [`crate::syntax::types::CatalogDigest`].
+/// Running SHA-256 state for computing [`crate::ryo_ql_syntax::schema::CatalogDigest`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CatalogDigestState {
     /// Eight 32-bit state words.

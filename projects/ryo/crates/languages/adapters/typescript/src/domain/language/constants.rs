@@ -1,8 +1,13 @@
 //! The names of the `language` concept: the file names the language reads, text that came from disk.
+use ryo_language::ReasonName;
+use ryo_language::UnknownName;
+use ryo_language::UnknownReason;
+use ryo_language::author::types::ManifestName;
+use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
 
 /// The ending of the paths of the files the language reads: TypeScript's, and JavaScript's, which TypeScript reads as well.
 pub(crate) const EXTENSIONS: &[&str] = &[
-    PLAIN_EXTENSION,
+    EXTENSION,
     JSX_EXTENSION,
     MODULE_EXTENSION,
     COMMONJS_EXTENSION,
@@ -13,8 +18,7 @@ pub(crate) const EXTENSIONS: &[&str] = &[
 ];
 
 /// The directories the language never reads: Node resolves installed packages from `node_modules` folders (Node.js docs, "Loading from `node_modules` folders").
-pub(crate) const SKIPS: &[ryo_language::SkippedDirectory] =
-    &[ryo_language::SkippedDirectory::literal(b"node_modules")];
+pub(crate) const SKIPS: &[SkippedDirectory] = &[SkippedDirectory::literal(b"node_modules")];
 
 /// The ending of the paths of TypeScript files with JSX.
 pub(crate) const JSX_EXTENSION: &str = ".tsx";
@@ -23,7 +27,7 @@ pub(crate) const MODULE_EXTENSION: &str = ".mts";
 /// The ending of the paths of TypeScript files that are always `CommonJS`.
 pub(crate) const COMMONJS_EXTENSION: &str = ".cts";
 /// The ending of the paths of plain TypeScript files.
-pub(crate) const PLAIN_EXTENSION: &str = ".ts";
+pub(crate) const EXTENSION: &str = ".ts";
 /// The ending of the paths of plain JavaScript files.
 pub(crate) const SCRIPT_EXTENSION: &str = ".js";
 /// The ending of the paths of JavaScript files with JSX.
@@ -43,16 +47,16 @@ pub(crate) const NAME: &str = "typescript";
 /// The compiler feature a file has when it is read as TypeScript, and lacks when it is read as JavaScript.
 pub(crate) const TYPESCRIPT_SYNTAX: &str = "typescript.syntax";
 /// Names requiring evaluation or an anonymous binding have no static name.
-pub(crate) const UNKNOWN_REASONS: &[ryo_language::UnknownName] = &[ryo_language::UnknownName {
-    reason: ryo_language::unknown_reason_from_le_bytes((0_u8).to_le_bytes()),
-    text: ryo_language::reason_name_literal(b"dynamic-or-anonymous"),
+pub(crate) const UNKNOWN_REASONS: &[UnknownName] = &[UnknownName {
+    reason: UnknownReason::declared::<0_u8>(),
+    text: ReasonName::literal("dynamic-or-anonymous"),
 }];
 
 /// All manifest basenames claimed across the four TypeScript manifest adapters (sorted).
-pub(crate) const TYPESCRIPT_MANIFESTS: &[ryo_language::ManifestName] = &[
-    ryo_language::ManifestName::literal(b"package.json"),
-    ryo_language::ManifestName::literal(b"pnpm-workspace.yaml"),
-    ryo_language::ManifestName::literal(b"tsconfig.json"),
+pub(crate) const TYPESCRIPT_MANIFESTS: &[ManifestName] = &[
+    ManifestName::literal(b"package.json"),
+    ManifestName::literal(b"pnpm-workspace.yaml"),
+    ManifestName::literal(b"tsconfig.json"),
 ];
 
 /// Measurement point name for syntax tree writing during a walk.

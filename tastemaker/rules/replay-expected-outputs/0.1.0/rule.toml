@@ -1,0 +1,397 @@
+description = "Every captured operation and component declares its expected comparisons in the same manifest."
+why = "The runner compares actual oracle names with the declaration. A sibling capture, an input-only artifact or a nested table cannot specify this operation's answer."
+
+query = '''
+let documents = select file, id from "syntax-tree" where kind = "toml";
+let entries = project(from="entry", columns=["file","owner","occurrence","key","kind","decoded"]);
+let sections = select e.file as file, e.occurrence as entry, e.key as section, e.kind as kind from entries as e join documents as d on e.owner = d.id;
+let tables = select s.section as section, m.id as id from sections as s join "mapping" as m on s.entry = m.owner where s.kind = "mapping";
+let fields = select e.file as file, t.section as section, e.key as operation, e.kind as kind, e.occurrence as entry from tables as t join entries as e on t.id = e.owner;
+let wanted = select file, operation from fields where section = "operations" or section = "components";
+let outputs = select file, operation, entry from fields where section = "expected_outputs" and kind = "sequence";
+let elements = project(from="sequence-element", columns=["owner","occurrence","kind","decoded"]);
+let names = select o.file as file, o.operation as operation, e.occurrence as item, e.kind as kind, e.decoded as value from outputs as o join elements as e on o.entry = e.owner;
+let named = select file, operation, item from names where kind = "string" and matches(value, "\S");
+let malformed = antijoin(left=names, right=named, left-on=["item"], right-on=["item"]);
+let complete = antijoin(left=named, right=malformed, left-on=["file","operation"], right-on=["file","operation"]);
+let missing = antijoin(left=wanted, right=complete, left-on=["file","operation"], right-on=["file","operation"]);
+let lists = select entry from sections where section = "files" and kind = "sequence-of-mappings";
+let members = select e.occurrence as element from lists as l join elements as e on l.entry = e.owner;
+let artifacts = select m.id as id from members as r join "mapping" as m on r.element = m.owner where m.kind = "sequence-member";
+let properties = select e.file as file, e.owner as owner, e.occurrence as entry, e.key as key, e.kind as kind, e.decoded as value from artifacts as a join entries as e on a.id = e.owner;
+let paths = select file, owner from properties where key = "path" and kind = "string" and matches(value, "\S");
+let hashes = select owner from properties where key = "sha256" and kind = "string" and matches(value, "\A[0-9a-fA-F]{64}\z");
+let roles = select owner, entry from properties where key = "roles" and kind = "sequence";
+let answers = select r.owner as owner from roles as r join elements as e on r.entry = e.owner where e.kind = "string" and e.decoded = "expected";
+let pinned = select p.file as file, p.owner as owner from paths as p join hashes as h on p.owner = h.owner;
+let backing = select p.file as file from pinned as p join answers as a on p.owner = a.owner;
+let unbacked = antijoin(left=documents, right=backing, left-on=["file"], right-on=["file"]);
+let absent = extend(from=unbacked, values={"operation": "[[files]]"});
+let gaps = project(from=absent, columns=["file","operation"]);
+let findings = union(left=missing, right=gaps);
+emit findings subject file key(operation);
+'''
+
+[diagnostic]
+primary = "file"
+message = "replay manifest lacks expected output evidence for {operation}"
+help = "Declare each operation and component under [expected_outputs] with a nonempty array of nonblank oracle names. Include a [[files]] entry with a path, the expected role and its SHA-256 digest."
+
+[given]
+include = ["**/case.toml"]
+
+[[scenarios]]
+id = "shared-artifact"
+scenario = "A combined input and expected file can back several comparisons."
+given.files.'a/case.toml' = '''
+[operations]
+"read.row" = 1
+[components]
+"read.row" = "src/read/service.rs"
+[expected_outputs]
+"read.row" = ["path", "cells"]
+[[files]]
+path = "payload.bin"
+roles = ["input", "expected"]
+sha256 = "abababababababababababababababababababababababababababababababab"
+'''
+
+[[scenarios]]
+id = "missing-declaration"
+scenario = "A component also listed as an operation still needs a declared comparison."
+given.files.'a/case.toml' = '''
+[operations]
+"read.row" = 1
+[components]
+"read.row" = "src/read/service.rs"
+[[files]]
+path = "payload.bin"
+roles = ["input", "expected"]
+sha256 = "abababababababababababababababababababababababababababababababab"
+'''
+then.findings = [{ path = "a/case.toml" }]
+
+[[scenarios]]
+id = "new-operation"
+scenario = "A new selector has no comparison just because its neighbor has one."
+given.files.'a/case.toml' = '''
+[operations]
+new = 1
+"read.row" = 1
+[components]
+"read.row" = "src/read/service.rs"
+[expected_outputs]
+"read.row" = ["path", "cells"]
+[[files]]
+path = "payload.bin"
+roles = ["input", "expected"]
+sha256 = "abababababababababababababababababababababababababababababababab"
+'''
+then.findings = [{ path = "a/case.toml" }]
+
+[[scenarios]]
+id = "component-only"
+scenario = "A component key also requires its own comparisons."
+given.files.'a/case.toml' = '''
+[operations]
+"read.row" = 1
+[components]
+new = "src/other/service.rs"
+"read.row" = "src/read/service.rs"
+[expected_outputs]
+"read.row" = ["path", "cells"]
+[[files]]
+path = "payload.bin"
+roles = ["input", "expected"]
+sha256 = "abababababababababababababababababababababababababababababababab"
+'''
+then.findings = [{ path = "a/case.toml" }]
+
+[[scenarios]]
+id = "nested-output"
+scenario = "Nested names cannot satisfy a top-level operation."
+given.files.'a/case.toml' = '''
+[operations]
+"read.row" = 1
+[components]
+"read.row" = "src/read/service.rs"
+[shadow.expected_outputs]
+"read.row" = ["path", "cells"]
+[[files]]
+path = "payload.bin"
+roles = ["input", "expected"]
+sha256 = "abababababababababababababababababababababababababababababababab"
+'''
+then.findings = [{ path = "a/case.toml" }]
+
+[[scenarios]]
+id = "sibling"
+scenario = "Each capture must declare its own answers."
+given.files.'a/case.toml' = '''
+[operations]
+"read.row" = 1
+[components]
+"read.row" = "src/read/service.rs"
+[[files]]
+path = "payload.bin"
+roles = ["input", "expected"]
+sha256 = "abababababababababababababababababababababababababababababababab"
+'''
+given.files.'b/case.toml' = '''
+[operations]
+"read.row" = 1
+[components]
+"read.row" = "src/read/service.rs"
+[expected_outputs]
+"read.row" = ["path", "cells"]
+[[files]]
+path = "payload.bin"
+roles = ["input", "expected"]
+sha256 = "abababababababababababababababababababababababababababababababab"
+'''
+then.findings = [{ path = "a/case.toml" }]
+
+[[scenarios]]
+id = "empty"
+scenario = "Reject a malformed oracle name list even when a valid neighbor exists."
+given.files.'a/case.toml' = '''
+[operations]
+"read.row" = 1
+[components]
+"read.row" = "src/read/service.rs"
+[expected_outputs]
+"read.row" = []
+[[files]]
+path = "payload.bin"
+roles = ["input", "expected"]
+sha256 = "abababababababababababababababababababababababababababababababab"
+'''
+then.findings = [{ path = "a/case.toml" }]
+
+[[scenarios]]
+id = "scalar"
+scenario = "Reject a malformed oracle name list even when a valid neighbor exists."
+given.files.'a/case.toml' = '''
+[operations]
+"read.row" = 1
+[components]
+"read.row" = "src/read/service.rs"
+[expected_outputs]
+"read.row" = "path"
+[[files]]
+path = "payload.bin"
+roles = ["input", "expected"]
+sha256 = "abababababababababababababababababababababababababababababababab"
+'''
+then.findings = [{ path = "a/case.toml" }]
+
+[[scenarios]]
+id = "blank"
+scenario = "Reject a malformed oracle name list even when a valid neighbor exists."
+given.files.'a/case.toml' = '''
+[operations]
+"read.row" = 1
+[components]
+"read.row" = "src/read/service.rs"
+[expected_outputs]
+"read.row" = ["path", "  "]
+[[files]]
+path = "payload.bin"
+roles = ["input", "expected"]
+sha256 = "abababababababababababababababababababababababababababababababab"
+'''
+then.findings = [{ path = "a/case.toml" }]
+
+[[scenarios]]
+id = "wrong-element"
+scenario = "Reject a malformed oracle name list even when a valid neighbor exists."
+given.files.'a/case.toml' = '''
+[operations]
+"read.row" = 1
+[components]
+"read.row" = "src/read/service.rs"
+[expected_outputs]
+"read.row" = ["path", 1]
+[[files]]
+path = "payload.bin"
+roles = ["input", "expected"]
+sha256 = "abababababababababababababababababababababababababababababababab"
+'''
+then.findings = [{ path = "a/case.toml" }]
+
+[[scenarios]]
+id = "nested-element"
+scenario = "Reject a malformed oracle name list even when a valid neighbor exists."
+given.files.'a/case.toml' = '''
+[operations]
+"read.row" = 1
+[components]
+"read.row" = "src/read/service.rs"
+[expected_outputs]
+"read.row" = [["path"]]
+[[files]]
+path = "payload.bin"
+roles = ["input", "expected"]
+sha256 = "abababababababababababababababababababababababababababababababab"
+'''
+then.findings = [{ path = "a/case.toml" }]
+
+[[scenarios]]
+id = "missing-files"
+scenario = "Comparisons require a pinned answer artifact."
+given.files.'a/case.toml' = '''
+[operations]
+"read.row" = 1
+[components]
+"read.row" = "src/read/service.rs"
+[expected_outputs]
+"read.row" = ["path", "cells"]
+'''
+then.findings = [{ path = "a/case.toml" }]
+
+[[scenarios]]
+id = "nested-files"
+scenario = "Only the root files array declares artifacts."
+given.files.'a/case.toml' = '''
+[operations]
+"read.row" = 1
+[components]
+"read.row" = "src/read/service.rs"
+[expected_outputs]
+"read.row" = ["path", "cells"]
+[[shadow.files]]
+path = "payload.bin"
+roles = ["input", "expected"]
+sha256 = "abababababababababababababababababababababababababababababababab"
+'''
+then.findings = [{ path = "a/case.toml" }]
+
+[[scenarios]]
+id = "wrong-role"
+scenario = "Input-only data cannot back an answer."
+given.files.'a/case.toml' = '''
+[operations]
+"read.row" = 1
+[components]
+"read.row" = "src/read/service.rs"
+[expected_outputs]
+"read.row" = ["path", "cells"]
+[[files]]
+path = "payload.bin"
+roles = ["input"]
+sha256 = "abababababababababababababababababababababababababababababababab"
+'''
+then.findings = [{ path = "a/case.toml" }]
+
+[[scenarios]]
+id = "invalid-digest"
+scenario = "An expected file must have a full hexadecimal digest."
+given.files.'a/case.toml' = '''
+[operations]
+"read.row" = 1
+[components]
+"read.row" = "src/read/service.rs"
+[expected_outputs]
+"read.row" = ["path", "cells"]
+[[files]]
+path = "payload.bin"
+roles = ["input", "expected"]
+sha256 = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+'''
+then.findings = [{ path = "a/case.toml" }]
+
+[[scenarios]]
+id = "split-evidence"
+scenario = "A digest on another artifact cannot pin the expected file."
+given.files.'a/case.toml' = '''
+[operations]
+"read.row" = 1
+[components]
+"read.row" = "src/read/service.rs"
+[expected_outputs]
+"read.row" = ["path", "cells"]
+[[files]]
+path = "payload.bin"
+roles = ["input", "expected"]
+[[files]]
+path = "other.bin"
+roles = ["input"]
+sha256 = "abababababababababababababababababababababababababababababababab"
+'''
+then.findings = [{ path = "a/case.toml" }]
+
+[[scenarios]]
+id = "nested-decoys"
+scenario = "Nested operations and components do not create top-level requirements."
+given.files.'a/case.toml' = '''
+[meta.operations]
+fake=1
+[meta.components]
+fake="other"
+[operations]
+"read.row" = 1
+[components]
+"read.row" = "src/read/service.rs"
+[expected_outputs]
+"read.row" = ["path", "cells"]
+[[files]]
+path = "payload.bin"
+roles = ["input", "expected"]
+sha256 = "abababababababababababababababababababababababababababababababab"
+'''
+
+[[scenarios]]
+id = "reference-artifact"
+scenario = "A reference fixture with no operations only needs its expected artifact."
+given.files.'a/case.toml' = '''
+[[files]]
+path = "payload.bin"
+roles = ["input", "expected"]
+sha256 = "abababababababababababababababababababababababababababababababab"
+'''
+
+[[scenarios]]
+id = "sibling-artifact"
+scenario = "An expected file in another case cannot back the current operation."
+given.files.'a/case.toml' = '''
+[operations]
+scan = 1
+[expected_outputs]
+scan = ["answer"]
+'''
+given.files.'b/case.toml' = '''
+[[files]]
+path = "answer.bin"
+roles = ["expected"]
+sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+'''
+then.findings = [{ path = "a/case.toml" }]
+
+[[scenarios]]
+id = "missing-digest"
+scenario = "An expected file without a digest leaves the reference unpinned."
+given.files.'a/case.toml' = '''
+[[files]]
+path = "answer.bin"
+roles = ["expected"]
+[operations]
+scan = 1
+[expected_outputs]
+scan = ["answer"]
+'''
+then.findings = [{ path = "a/case.toml" }]
+
+[[scenarios]]
+id = "empty-string"
+scenario = "An empty decoded string does not name a comparison."
+given.files.'a/case.toml' = '''
+[[files]]
+path = "answer.bin"
+roles = ["expected"]
+sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+[operations]
+scan = 1
+[expected_outputs]
+scan = [""]
+'''
+then.findings = [{ path = "a/case.toml" }]

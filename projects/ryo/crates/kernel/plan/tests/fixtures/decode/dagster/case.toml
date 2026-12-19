@@ -1,0 +1,54 @@
+format = 1
+corpus_matrix = true
+corpus = "dagster-io/dagster"
+corpus_revision = "176cae912b6531813f718d44bb7f2a1e06aed52f"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+image = "vec"
+image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d"
+source = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py"
+workload = "Decode repeated projection arguments and build operator calls with the captured syntax kind."
+
+[operations]
+"plan.expansion.decode-arguments" = 1
+
+[[files]]
+path = "controls/repeated.ryoql"
+roles = ["input"]
+sha256 = "0d93aff22cfb242e047802a3537a49cbd11087758c75fd0848315a16f0136388"
+
+[[files]]
+path = "controls/parameter.txt"
+roles = ["input"]
+sha256 = "472df7efe735cdadef5a6a25ffaee398cbf49d418d82330cd857dea648f09550"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "dcdeae28c19a6b617be83bae77803ff48eb325f030ac81809d578269a4565066"
+
+[[points]]
+operation = "plan.expansion.decode-arguments"
+point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.expansion.decode-arguments"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.expansion.decode-arguments"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.expansion.decode-arguments"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"plan.expansion.decode-arguments" = ["decoded-arguments"]

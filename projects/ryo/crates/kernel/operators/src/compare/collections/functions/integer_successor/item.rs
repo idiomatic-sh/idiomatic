@@ -1,6 +1,14 @@
 //! The integer successor comparison.
+use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem, PredicateInput};
+use crate::compare::types::{
+    BoundComparison, BoundPredicate, BoundSuccessor, Function, SuccessorInteger,
+};
+use crate::observation::interface::ObservationServicePort;
+use crate::operator_catalog::errors::OperatorFault;
+use instrumentation::Instruments as _;
+use ryo_symbols::lookup::types::TextBytes;
 /// Read the signed decimal integer spelling used by the original successor test.
-pub(crate) fn integer(text: ryo_symbols::TextBytes<'_>) -> Option<SuccessorInteger> {
+fn integer(text: TextBytes<'_>) -> Option<SuccessorInteger> {
     let Ok(value) = std::str::from_utf8(text.into()) else {
         return None;
     };
@@ -17,30 +25,28 @@ pub(crate) fn integer(text: ryo_symbols::TextBytes<'_>) -> Option<SuccessorInteg
     };
     Some(SuccessorInteger(number))
 }
-/// The right operand must be one greater without overflow.
-pub(crate) fn holds(
-    value: ryo_symbols::TextBytes<'_>,
-    right: Option<SuccessorInteger>,
-) -> crate::compare::types::PredicateOutcome {
-    if matches!((integer(value).and_then(|number| number.0.checked_add(1)),right),(Some(left),Some(next)) if left==next.0)
-    {
-        crate::compare::types::PredicateOutcome::Holds
-    } else {
-        crate::compare::types::PredicateOutcome::Fails
+
+/// The scalar implementation registered for this function.
+pub(super) struct IntegerSuccessorItem<Owner>(pub(super) Owner);
+impl<Owner: ObservationServicePort> FunctionsItem for IntegerSuccessorItem<Owner> {
+    const NAME: Function = Function::IntegerSuccessor;
+    fn apply(&self, input: FunctionInput<'_>) -> Result<FunctionResult, OperatorFault> {
+        let FunctionInput::Bind(PredicateInput::Single(right)) = input else {
+            return Err(OperatorFault::WrongBinding);
+        };
+        self.0.operation_observer().measure(
+            concat!(module_path!(), stringify!(::), stringify!(bind)).into(),
+            || {
+                Ok(FunctionResult::Bound(BoundComparison(
+                    BoundPredicate::Successor(BoundSuccessor::from(right)),
+                )))
+            },
+        )
     }
 }
 
-use super::super::interface::{FunctionOperation, FunctionsItem};
-use crate::compare::types::{BoundComparison, BoundPredicate, SuccessorInteger};
-
-/// The scalar implementation registered for this function.
-pub(crate) struct IntegerSuccessorItem;
-impl FunctionsItem for IntegerSuccessorItem {
-    const NAME: crate::compare::types::Function = crate::compare::types::Function::IntegerSuccessor;
-    const OPERATION: FunctionOperation = FunctionOperation::Predicate(|right| {
-        Ok(BoundComparison::from(BoundPredicate::Successor(integer(
-            right,
-        ))))
-    });
-    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::INTEGER_SUCCESSOR;
+impl From<TextBytes<'_>> for BoundSuccessor {
+    fn from(text: TextBytes<'_>) -> Self {
+        Self(integer(text))
+    }
 }

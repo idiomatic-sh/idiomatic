@@ -1,8 +1,10 @@
 //! The `analyzed_source` item's cases, every row in full: each file the parse noted is examined.
-
 use super::item::AnalyzedSourceItem;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::projects::{IMPORTS, WORKSPACE, read};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::manifest as projects;
+use crate::fixtures::manifest::{IMPORTS, WORKSPACE};
+use ryo_language::Relation;
 
 /// The manifests and files of a repository: each file with its path and its text.
 type Input = &'static [(&'static str, &'static str)];
@@ -27,7 +29,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Value {
-    let (written, _) = read::<AnalyzedSourceItem>(files);
+    let (written, _) =
+        projects::read::<AnalyzedSourceItem, _>(&crate::fixtures::manifest::worker(), files);
     let rows: Vec<u32> = written.rows.iter().map(|row| u32::from(row.path)).collect();
     // The rows are leaked: a case compares them with rows that live for the whole run.
     (Box::leak(rows.into_boxed_slice()), written.partial)
@@ -35,5 +38,13 @@ fn subject(files: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(
+        &crate::fixtures::manifest::worker(),
+        &AnalyzedSourceItem,
+        Relation::AnalyzedSource,
+        &["0", "1"],
+        &["0"],
+        &[],
+    );
 }

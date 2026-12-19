@@ -10,12 +10,27 @@ schema = "RYOTREE1 plus UTF-8 JSON separating observed inputs, finished-tree val
 path = "tree.bin"
 roles = ["input", "expected"]
 sha256 = "f30e3f5bdc31ef4edd7f67f327a6868f6f7ff265420d3c701d77d9974333a41d"
+[components]
+"tree.trees.empty" = "src/trees/service.rs"
+"tree.locate.place" = "src/locate/service.rs"
+"tree.read.offset_index" = "src/tree_lookup/service.rs"
+"tree.read.attached_roots" = "src/tree_read/service.rs"
+"tree.numbering.postings" = "src/numbering/service.rs"
+"tree.write.present" = "src/tree_write/service.rs"
+"tree.text.property" = "src/tree_text/service.rs"
+
 [operations]
+"tree.trees.empty" = 1
 "tree.tree_write.walk" = 43629
 "tree.tree_read.indexes" = 32275
 "tree.tree_text.read" = 32278
 "tree.numbering.place" = 11350
 "tree.locate.place" = 20390
+"tree.read.offset_index" = 1
+"tree.read.attached_roots" = 1
+"tree.numbering.postings" = 1
+"tree.write.present" = 1
+"tree.text.property" = 1
 
 [[points]]
 operation = "tree.locate.place"
@@ -28,3 +43,70 @@ operation = "tree.locate.place"
 point = "tree.locate.line_starts"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "tree.read.attached_roots"
+point = "tree.read.attached_roots"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "tree.read.offset_index"
+point = "tree.read.offset_index"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "tree.tree_write.walk"
+point = "tree.numbering.postings"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "tree.numbering.postings"
+point = "tree.numbering.postings"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "tree.tree_write.walk"
+point = "tree.write.present"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "tree.write.present"
+point = "tree.write.present"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "tree.tree_text.read"
+point = "tree.text.property"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "tree.text.property"
+point = "tree.text.property"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "tree.trees.empty"
+point = "tree.trees.empty"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"tree.trees.empty" = ["empty-file", "restored-kinds", "embedded-state"]
+"tree.tree_write.walk" = ["element-count", "node-count", "syntax-errors", "acceptance"]
+"tree.tree_read.indexes" = ["element-count", "kinds-and-fields", "parents-and-ordinals", "byte-spans-and-subtrees", "token-and-implied-forms", "ordered-children"]
+"tree.tree_text.read" = ["original-and-decoded-token-text", "property-text"]
+"tree.numbering.place" = ["preorder-parents-and-sibling-ordinals"]
+"tree.locate.place" = ["off-and-recorded-positions", "reversed-positions-after-file-reset", "source-lines-and-character-columns"]
+"tree.read.offset_index" = ["all-start-postings", "cached-start-postings"]
+"tree.read.attached_roots" = ["attached-root-count", "attached-root-positions-and-fields"]
+"tree.numbering.postings" = ["present-kinds", "ordered-kind-positions", "classified-fields"]
+"tree.write.present" = ["present-kinds", "ordered-kind-positions"]
+"tree.text.property" = ["recorded-property"]

@@ -1,0 +1,56 @@
+description = "The public failure type of a use case."
+why = "Give callers typed failures and translate internal errors at the inbound boundary."
+content = '''
+//! Failures of `{{ part }}`.
+{% if scaffold | default(false) %}
+#[derive(PartialEq, Eq)]
+{% endif %}
+#[derive(Debug, thiserror::Error)]
+pub enum {{ part | pascal }}Error {
+{% if scaffold | default(false) %}
+    #[error("TM: describe the {{ part }} failure")]
+    Failure(compile_error!("TM: define the {{ part }} failure variants and their error messages")),
+{% endif %}
+}
+'''
+
+[params]
+part = { type = "identifier", from = "directory-name", description = "The use case name." }
+
+[given]
+file = 'errors.rs'
+params = { part = 'greet' }
+
+[[scenarios]]
+id = 'inbound-error'
+scenario = 'The caller can distinguish refusals of the request.'
+given.files.'errors.rs' = '''
+#[derive(Debug, thiserror::Error)]
+pub enum GreetError {
+    #[error("empty name")]
+    EmptyName,
+}
+'''
+
+[[scenarios]]
+id = 'missing-errors'
+scenario = 'The use case must declare its failures.'
+then.findings = [{ rule = '#count', path = '.' }]
+
+[[scenarios]]
+id = "internal-error"
+scenario = "A crate-private error cannot satisfy the public contract."
+given.files.'errors.rs' = '''
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum GreetError { #[error("invalid input")] InvalidInput }
+'''
+then.findings = [{ rule = "errors#template", path = "errors.rs" }]
+
+[[scenarios]]
+id = "missing-error-derive"
+scenario = "The public enum still needs its error derive after the author supplies the variants."
+given.files.'errors.rs' = '''
+#[derive(Debug, PartialEq, Eq)]
+pub enum GreetError { InvalidInput }
+'''
+then.findings = [{ rule = "errors#template", path = "errors.rs" }]

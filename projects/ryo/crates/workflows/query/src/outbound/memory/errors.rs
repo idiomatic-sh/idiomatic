@@ -4,7 +4,7 @@ use super::types::{MemoryBytes, MemoryFailure};
 
 /// Why a memory budget or process resident-memory read failed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum MemoryError {
+pub(crate) enum MemoryError {
     /// The machine or process memory could not be read.
     #[error("cannot read the machine's memory: {reason}")]
     Unreadable {

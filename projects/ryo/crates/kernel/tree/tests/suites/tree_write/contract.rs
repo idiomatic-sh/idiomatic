@@ -1,9 +1,15 @@
 //! Public caller exercises each writer operation on a complete file.
-use ryo_tree::*;
+
+use instrumentation::Off;
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_read::types::*;
+use ryo_tree::tree_reports::interface::TreeReportsServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
 #[test]
 fn tree_write_conforms() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
-    let mut writer_state = writer(&mut tree, 5.into());
+    let mut tree = crate::trees(Off).empty();
+    let writer_state = tree.writer(5.into());
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.node_property(7.into(), "old".into());
     writer_state
@@ -33,13 +39,16 @@ fn tree_write_conforms() {
     );
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.leave_node(1.into());
-    let read = finished(&mut writer_state);
+    let read = writer_state.finished();
     assert_eq!(
         read.property_of(0.into(), 7.into()),
         PropertyText::Recorded("new-7".into())
     );
     assert_eq!(read.implied_of(1.into()), Implied::Yes);
-    assert_eq!(read.span_of(2.into()), ryo_table::NO_SPAN);
+    assert_eq!(
+        read.span_of(2.into()),
+        ryo_table::table::types::ByteSpan::NO_SPAN
+    );
     assert_eq!(read.field_of(1.into()), 3.into());
     assert_eq!(read.field_of(2.into()), 4.into());
     assert_eq!(read.acceptance_of(), SyntaxAcceptance::Rejected);

@@ -1,0 +1,78 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.go"
+roles = ["input"]
+sha256 = "0774176db26896cd553393efd14bd581f4afbf5b82aa711aa841984f3408c9ff"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "9f255c2de2f58a349f4d1d6bc22501958f7e4fb3e06c6b6d3975b975f2b62699"
+
+[components]
+"syntax.type_switch" = "src/domain/statements/service.rs"
+"syntax.interface" = "src/domain/expressions/service.rs"
+"rows.defines" = "src/domain/definitions/service.rs"
+"fill.defines" = "src/domain/relations/collections/relations/defines/item.rs"
+
+[operations]
+"syntax.type_switch" = 1
+"syntax.interface" = 1
+"rows.defines" = 1
+"fill.defines" = 1
+
+[[points]]
+operation = "fill.defines"
+point = "ryo_go::domain::relations::collections::relations::defines::item::DefinesItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"syntax.type_switch" = ["decoded-rows"]
+"syntax.interface" = ["decoded-rows"]
+"rows.defines" = ["decoded-rows"]
+"fill.defines" = ["decoded-rows"]
+
+[entry_clocks]
+"syntax.type_switch" = "ryo_go::domain::statements::service::StatementsService.type_switch"
+"syntax.interface" = "ryo_go::domain::expressions::service::ExpressionsService.interface"
+"rows.defines" = "ryo_go::domain::definitions::service::DefinitionsService.defines_rows"
+
+[[points]]
+operation = "rows.defines"
+point = "ryo_go::domain::definitions::service::DefinitionsService.defines_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "ryo_go::domain::definitions::service::DefinitionsService.defines_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "syntax.interface"
+point = "ryo_go::domain::expressions::service::ExpressionsService.interface"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "syntax.type_switch"
+point = "ryo_go::domain::statements::service::StatementsService.type_switch"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "symbols.intern"
+calls = 75
+counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "relations.cells.encode-row"
+calls = 39
+counts = {}

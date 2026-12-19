@@ -1,7 +1,5 @@
 //! The names of the `name_facts` concept.
-
-/// What an import of every name of a module writes in place of a name.
-pub(crate) const EVERYTHING: &str = "*";
+use ryo_language::NameText;
 
 /// A function defined outside a class.
 pub(crate) const FUNCTION: &str = "function";
@@ -42,24 +40,24 @@ pub(crate) const VAR_POSITIONAL: &str = "var-positional";
 /// `**kwargs`.
 pub(crate) const VAR_KEYWORD: &str = "var-keyword";
 /// Every word of this concept: a filler writes each the same in every file, so they are fixed names of the run.
-pub(crate) const FIXED_NAMES: &[&str] = &[
-    FUNCTION,
-    ASYNC_FUNCTION,
-    METHOD,
-    ASYNC_METHOD,
-    CLASS,
-    IMPORT,
-    FROM_IMPORT,
-    VARIABLE,
-    TYPE_ALIAS,
-    EXCEPTION,
-    PATTERN,
-    TYPE_VAR,
-    TYPE_VAR_TUPLE,
-    PARAM_SPEC,
-    POSITIONAL_ONLY,
-    POSITIONAL_OR_KEYWORD,
-    KEYWORD_ONLY,
-    VAR_POSITIONAL,
-    VAR_KEYWORD,
+pub(crate) const FIXED_NAMES: &[NameText<'static>] = &[
+    NameText(FUNCTION),
+    NameText(ASYNC_FUNCTION),
+    NameText(METHOD),
+    NameText(ASYNC_METHOD),
+    NameText(CLASS),
+    NameText(IMPORT),
+    NameText(FROM_IMPORT),
+    NameText(VARIABLE),
+    NameText(TYPE_ALIAS),
+    NameText(EXCEPTION),
+    NameText(PATTERN),
+    NameText(TYPE_VAR),
+    NameText(TYPE_VAR_TUPLE),
+    NameText(PARAM_SPEC),
+    NameText(POSITIONAL_ONLY),
+    NameText(POSITIONAL_OR_KEYWORD),
+    NameText(KEYWORD_ONLY),
+    NameText(VAR_POSITIONAL),
+    NameText(VAR_KEYWORD),
 ];

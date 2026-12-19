@@ -3,10 +3,10 @@
 use crate::domain::grammar::types::{ByteIndex, Index, Raw};
 use crate::domain::pieces::types::AstPieces;
 use crate::domain::tree_shapes::types::ShapeVisit;
-use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::Count;
 use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
 use tree_sitter::Parser;
-
 /// A spelling the language has no token for: the text the library names an anonymous node by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Unspelled<'a>(pub &'a str);
@@ -71,23 +71,23 @@ pub(super) struct WriteCursor<'b> {
     /// Where the last token written ends.
     pub end: Offset,
     /// How many bytes of the file the library read.
-    pub readable: ByteIndex,
+    pub readable: Count,
     /// The file's bytes.
-    pub bytes: SyntaxSource<'b>,
+    pub bytes: ByteSlice<'b>,
 }
 
-/// Per-worker reusable parser and intermediate buffers for `SyntaxTreeSitterGoAdapter`.
+/// Per-worker reusable parser and bounded-capacity scratch buffers for `SyntaxTreeSitterGoAdapter`.
 #[derive(Default)]
-pub(crate) struct TreeSitterScratch {
+pub(crate) struct TreeSitterBuffers {
     /// Lazily initialized tree-sitter Go parser reused across files.
     pub(crate) parser: Option<Parser>,
-    /// Reusable concrete syntax node table.
+    /// Reusable concrete syntax node table (retained up to a bounded high-water mark).
     pub(crate) nodes: Vec<Raw>,
     /// Reusable cursor parent stack during concrete tree construction.
     pub(crate) open_concrete: Vec<Index>,
     /// Reusable parser diagnostics buffer.
     pub(crate) reports: Vec<Report>,
-    /// Reusable arranged AST pieces buffer.
+    /// Reusable arranged AST pieces buffer (retained up to a bounded high-water mark).
     pub(crate) pieces: AstPieces,
     /// Reusable DFS stack for `domain::shapes::service::find_into`.
     pub(crate) pending: Vec<ShapeVisit>,

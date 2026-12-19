@@ -1,384 +1,691 @@
-//! `NumberedWalk` constructor, `WalkEngine`, `TypedReader`, `NumberedReader`, and `token_word`.
-
-use super::constants::{EMPTY_BYTES, PROJECTIONS};
-use super::types::{ClosureConsumer, Lend, NumberedWalk, TypedWalkReader};
-use crate::author::concepts::symbol_table::interface::SymbolTable as _;
-use crate::author::concepts::symbol_table::service::SymbolTableService;
+//! `NumberedService` constructor, `WalkEngine`, `TypedReader`, and `NumberedReader`.
+use super::constants::{
+    PROJECTIONS, RETAIN_NOTES_BYTES, RETAIN_WORDS, TRIGGER_NOTES_BYTES, TRIGGER_WORDS,
+};
+use super::interface::NumberedServicePort;
+use super::schema::{CheckedVocabulary, ReaderParts};
 use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author::errors::FixedNamesError;
-use crate::author::types::{ByteSlice, Bytes, CheckedNames, SourcePath};
-use crate::connection::concepts::file_visit::interface::FileVisit;
-use crate::connection::concepts::file_visit::types::FileFacts;
-use crate::connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
+use crate::author::concepts::token_words::interface::TokenWordsServicePort;
+use crate::author::types::{Bytes, SourcePath};
+use crate::connection::concepts::facts::interface::FileFactsServicePort;
+use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use crate::connection::concepts::fillers::interface::SyntaxRenderer as _;
+use crate::connection::concepts::parsed_file_visit::interface::{
+    ParsedFileVisitServicePort, ParsedVisitServicePort,
+};
+use crate::connection::concepts::parsed_file_visit::types::NumberedVisitState;
+use crate::connection::concepts::parsed_file_visit::types::ParsedFile;
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
 use crate::connection::concepts::source_words::types::SourceWords;
-use crate::connection::concepts::typed_reader::interface::{NumberedConsumer, TypedReader};
+use crate::connection::concepts::typed_reader::interface::ConsumeServicePort;
+use crate::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort as NumberedConsumer, TypedReaderServicePort as TypedReader,
+    VisitServicePort,
+};
 use crate::connection::concepts::typed_reader::types::NumberedFile;
 use crate::connection::concepts::vocabulary::types::{
-    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary, WordForm,
+};
+use crate::connection::concepts::walk_engine::interface::{
+    NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
 };
 use crate::connection::errors::WalkError;
-use crate::connection::interface::FactSource;
 use crate::connection::types::{
-    Coverage, FileRelation, LanguageNaming, NoteRequest, ProjectUse, Recognition, VisitRequest,
+    Coverage, FileRelation, LanguageNaming, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
-use crate::walk::interface::WalkUseCase;
+use crate::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
+use crate::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use crate::walk::concepts::walk_provider::interface::WalkScratchServicePort as _;
+use crate::walk::concepts::walk_provider::interface::WalkServicePort as _;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::interface::CatalogServicePort;
+use ryo_relations::catalog::types::{
+    Expansions, OptionalCapability, Provenance, Relation, RelationPromise,
+};
+use ryo_relations::description::interface::DescriptionServicePort;
+use ryo_relations::terms::types::{AbsenceCause, Symbol, UnknownName};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use std::panic::AssertUnwindSafe;
+
+use ryo_table::table::types::{Count, NameText};
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_read::types::KindBits;
+use ryo_tree::trees::interface::TreesServicePort;
+
+/// Count every callback and lend only the first model while its borrow is valid.
+impl<W: Fillers, T> ParsedVisitServicePort<W> for T
+where
+    T: for<'f, 'a> FnMut(ParsedFile<'f, &'a mut W::File<'f>>),
+{
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
+    where
+        W: 'file,
+    {
+        self(file);
+    }
+}
+
+/// A parser can report several models. Only its first one reaches the adapter.
+struct FirstModel<'a, T> {
+    /// Adapter selected by the registration.
+    receiver: T,
+    /// Parser callback count kept outside the adapter.
+    calls: &'a mut Count,
+}
+
+impl<'a, T> FirstModel<'a, T> {
+    /// Bind the parser's counter independently of the selected adapter.
+    pub(super) fn with(receiver: T, calls: &'a mut Count) -> Self {
+        Self { receiver, calls }
+    }
+    /// Keep the model lifetime tied to the borrowed syntax tree on every call.
+    fn into_visitor<W>(self) -> impl for<'f, 'b> FnMut(ParsedFile<'f, &'b mut W::File<'f>>)
+    where
+        W: Fillers,
+        T: ParsedVisitServicePort<W>,
+    {
+        let mut receiver = self.receiver;
+        move |file| {
+            *self.calls = Count::from(usize::from(*self.calls).saturating_add(1_usize));
+            if usize::from(*self.calls) == 1 {
+                receiver.visit(file);
+            }
+        }
+    }
+}
+
+impl<C: NumberedConsumer> NumberedConsumer for VisitReader<'_, Count, C> {
+    type Session<'a, F>
+        = VisitReader<'a, Self, F>
+    where
+        Self: 'a,
+        F: FileFactsServicePort + 'a;
+}
+
+impl<C: NumberedConsumer, F: FileFactsServicePort> ConsumeServicePort
+    for VisitReader<'_, VisitReader<'_, Count, C>, F>
+{
+    fn consume(self, file: NumberedFile<'_>, symbols: &mut Symbols) {
+        let calls = &mut *self.primary.primary;
+        *calls = Count::from(usize::from(*calls).saturating_add(1_usize));
+        if usize::from(*calls) == 1 {
+            C::Session::from((&mut *self.primary.secondary, self.secondary)).consume(file, symbols);
+        }
+    }
+}
+
+/// Classify refusal outcomes independently of the reader lifetime.
+fn walk_verdict(error: WalkError) -> OutcomeName {
+    match error {
+        WalkError::WorkerMismatch => OutcomeName::from(LanguageOutcome::WorkerMismatch),
+        WalkError::Library => OutcomeName::from(LanguageOutcome::Library),
+        WalkError::Unsupported => OutcomeName::from(LanguageOutcome::Unsupported),
+    }
+}
 
 /// Builds a single measurement count entry for `Instruments::leave`.
 const fn count_metric(name: CountName, value: CountAmount) -> [MeasurementCount; 1] {
     [MeasurementCount { name, value }]
 }
-use ryo_operators::TextCarriage;
-use ryo_relations::{
-    AbsenceCause, Catalog as _, CatalogService, Description as _, DescriptionService, Expansions,
-    NO_SYMBOL, OptionalCapability, Provenance, Relation, RelationPromise, Symbol, UnknownName,
-};
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
-use ryo_table::{Count, NameText, Position};
-use ryo_tree::{ElementForm, FileTree, KindBits, TokenText, TreeRead as _, TreeText as _};
 
-impl<W, I> NumberedWalk<W, I>
+impl<F, T> WalkFactoryServicePort for F
 where
-    W: WalkUseCase,
+    F: Fn() -> T + Send + Sync + 'static,
+    T: WalkProviderServicePort,
+{
+    type Worker = T;
+
+    fn worker(&self) -> Self::Worker {
+        self()
+    }
+}
+
+/// Workers sharing one frozen grammar and symbol vocabulary.
+pub(super) struct NumberedService<W, I, D, S, Trees, E, A, B>
+where
+    E: ParsedFileVisitServicePort<I> + Send + Sync + 'static,
+    A: CatalogServicePort + Send + Sync + 'static,
+    B: DescriptionServicePort + Send + Sync + 'static,
+    Trees: TreesServicePort,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
 {
-    /// Wraps a language's `WalkUseCase` and measuring kit, validating and freezing its fixed names.
-    ///
-    /// # Errors
-    ///
-    /// Returns `FixedNamesError::Empty` if any fixed name is empty, or `FixedNamesError::Twice`
-    /// if a fixed name appears more than once in `W::vocabulary().fixed`.
-    // ignore: idiomatic.arch/validation-at-edges - canonical public kernel checked-value constructor invoked by ryo_language::link!
-    pub fn new(walk: W, instruments: I) -> Result<Self, FixedNamesError> {
-        let vocab_start = instruments.enter(PointName::from(LanguagePoint::Vocabulary));
-        let WalkVocabulary { fields, fixed, .. } = W::vocabulary();
-        instruments.leave(vocab_start, &[]);
+    /// Tree factory selected at registration.
+    trees: Trees,
+    /// Per-file visitor and fact policies.
+    visits: E,
+    /// Available relations.
+    catalog: A,
+    /// Metadata about each declared relation.
+    description: B,
+    /// Grammar, checked worker and dictionary retained as a single registration.
+    registration: CheckedVocabulary<W, W::Worker, D>,
+    /// Shared spelling policy supplied at registration.
+    table: S,
+    /// Measuring adapter injected at link time.
+    instruments: I,
+}
 
-        let checked = CheckedNames::try_from(fixed.0.as_slice())?;
+impl<W, I, D, S, Trees, E, A, B> Debug for NumberedService<W, I, D, S, Trees, E, A, B>
+where
+    E: ParsedFileVisitServicePort<I> + Send + Sync + 'static,
+    A: CatalogServicePort + Send + Sync + 'static,
+    B: DescriptionServicePort + Send + Sync + 'static,
+    Trees: TreesServicePort,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
+    I: Instruments,
+{
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(core::any::type_name::<Self>())
+            .finish_non_exhaustive()
+    }
+}
 
-        let freeze_start = instruments.enter(PointName::from(LanguagePoint::VocabularyFreeze));
-        let mut base_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-        let _empty = base_words.intern(TextBytes::from(EMPTY_BYTES));
-        for &name in checked.as_slice() {
-            let text: &str = name.into();
-            let _id = base_words.intern(TextBytes::from(text.as_bytes()));
-        }
-        let base = ryo_symbols::intern::service::freeze(base_words);
-        instruments.leave(freeze_start, &[]);
+/// Validated worker and its provider-selected scratch, or a factory refusal.
+enum WorkerState<W: WalkProviderServicePort> {
+    /// Validated parser worker paired with its reusable scratch storage.
+    Ready {
+        /// Parser for this reader.
+        walk: W,
+        /// Storage reused across calls to the parser.
+        scratch: W::Scratch,
+    },
+    /// Factory produced a worker incompatible with the registered vocabulary.
+    Refused(WalkError),
+}
 
-        Ok(Self {
-            walk,
-            fields,
-            base,
+/// Per-worker reader opened from `NumberedService`, reusing scratch and per-file dictionaries.
+pub(super) struct TypedWalkReader<'a, W, I, D, S: TokenWordsServicePort, Trees, E>
+where
+    E: ParsedFileVisitServicePort<I> + Send + Sync + 'static,
+    Trees: TreesServicePort,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
+    I: Instruments,
+{
+    /// Owning numbered walk sharing vocabulary, frozen base, and instruments.
+    walk: &'a W::Worker,
+    /// Recorder shared with the language registration.
+    instruments: &'a I,
+    /// Validated grammar and fixed spellings.
+    vocabulary: &'a WalkVocabulary,
+    /// Worker tree storage and lookup operations.
+    trees: &'a Trees,
+    /// Dictionary layers retained across files.
+    dictionaries: &'a D,
+    /// Model delivery and fact preparation.
+    visits: &'a E,
+    /// Boundary at which syntax storage is released.
+    release: TreeLifetime,
+    /// Reusable syntax columns, staging buffers and posting indexes.
+    tree: Trees::File,
+    /// Per-reader parser and its reusable scratch, or the reason this factory produced an incompatible worker.
+    worker: WorkerState<W::Worker>,
+    /// Spelling policy and recorder retained across all files on this worker.
+    tokens: &'a S,
+    /// Reusable token-word buffer populated when `WordRequest::Wanted` is requested.
+    words: Vec<Symbol>,
+    /// Per-file dictionary layer for catalog fills and concrete renders.
+    fact_words: Dictionary,
+    /// Independent per-file dictionary layer for named relations.
+    named_words: Dictionary,
+    /// Reusable per-file notes buffer cleared before each visit.
+    notes: Bytes,
+}
+
+impl<W, I, D, S: TokenWordsServicePort, Trees, E> Debug
+    for TypedWalkReader<'_, W, I, D, S, Trees, E>
+where
+    E: ParsedFileVisitServicePort<I> + Send + Sync + 'static,
+    Trees: TreesServicePort,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
+    I: Instruments,
+{
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(core::any::type_name::<Self>())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Pairs two mutable references for one batch visit, publication gate, or file delivery.
+pub(super) struct VisitReader<'a, A, B> {
+    /// Primary borrowed participant (`TypedWalkReader`, publication `Count`, or active gate).
+    primary: &'a mut A,
+    /// Secondary borrowed participant (batch consumer `C` or deferred file facts `F`).
+    secondary: &'a mut B,
+}
+
+impl<'a, A, B> VisitReader<'a, A, B> {
+    /// Pair the primary and secondary participants for this scope.
+    pub(super) fn with(primary: &'a mut A, secondary: &'a mut B) -> Self {
+        Self { primary, secondary }
+    }
+}
+impl<'a, A, B> From<(&'a mut A, &'a mut B)> for VisitReader<'a, A, B> {
+    fn from((primary, secondary): (&'a mut A, &'a mut B)) -> Self {
+        Self::with(primary, secondary)
+    }
+}
+impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E, A, B>
+    NumberedService<W, I, D, S, Trees, E, A, B>
+where
+    E: ParsedFileVisitServicePort<I> + Send + Sync + 'static,
+    A: CatalogServicePort + Send + Sync + 'static,
+    B: DescriptionServicePort + Send + Sync + 'static,
+    Trees: TreesServicePort,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
+    D: InternServicePort<Instruments = I>,
+    I: Instruments,
+{
+    /// Bind the validated language to its selected reader policies.
+    pub(super) fn new(
+        checked: CheckedVocabulary<W, W::Worker, D>,
+        readers: ReaderParts<S, Trees, E>,
+        instruments: I,
+        catalog: A,
+        description: B,
+    ) -> Self {
+        Self {
+            trees: readers.trees,
+            visits: readers.visits,
+            catalog,
+            description,
+            registration: checked,
+            table: readers.tokens,
             instruments,
-        })
-    }
-
-    /// Opens one per-worker typed reader retaining the concrete `Fillers::File` consumer path.
-    #[must_use = "discarding the typed reader drops the opened worker state"]
-    pub fn open_typed(&self) -> impl TypedReader + '_ {
-        self.open_reader()
-    }
-
-    /// Allocates one worker reader with independent fact and named dictionary layers.
-    fn open_reader(&self) -> TypedWalkReader<'_, W, I> {
-        let instruments = &self.instruments;
-        let open_start = instruments.enter(PointName::from(LanguagePoint::Open));
-        let layer_start = instruments.enter(PointName::from(LanguagePoint::OpenLayer));
-        let fact_words = ryo_symbols::intern::service::layer(&self.base);
-        let named_words = ryo_symbols::intern::service::layer(&self.base);
-        instruments.leave(layer_start, &[]);
-        instruments.leave(open_start, &[]);
-        TypedWalkReader {
-            walk: self,
-            scratch: W::Scratch::default(),
-            words: Vec::new(),
-            fact_words,
-            named_words,
-            notes: Bytes::default(),
         }
     }
 }
 
-impl<W, I> WalkEngine for NumberedWalk<W, I>
+impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E, A, B> NumberedServicePort
+    for NumberedService<W, I, D, S, Trees, E, A, B>
 where
-    W: WalkUseCase,
+    E: ParsedFileVisitServicePort<I> + Send + Sync + 'static,
+    A: CatalogServicePort + Send + Sync + 'static,
+    B: DescriptionServicePort + Send + Sync + 'static,
+    Trees: TreesServicePort,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
+    D: InternServicePort<Instruments = I>,
+    I: Instruments,
+{
+    type Worker = W::Worker;
+    type Typed<'a>
+        = TypedWalkReader<'a, W, I, D, S, Trees, E>
+    where
+        Self: 'a;
+    /// Construct a reader's language worker against the registered grammar.
+    ///
+    /// # Errors
+    ///
+    /// A factory that changes the grammar or parser configuration after
+    /// registration cannot safely reuse the frozen dictionary or cached facts.
+    fn try_worker(&self) -> Result<W::Worker, WalkError> {
+        let worker = self.registration.workers.worker();
+        if worker.configuration_identity() != self.registration.walk.configuration_identity()
+            || worker.vocabulary() != self.registration.vocabulary
+        {
+            return Err(WalkError::WorkerMismatch);
+        }
+        Ok(worker)
+    }
+
+    /// Opens one per-worker typed reader retaining the concrete `Fillers::File` consumer path.
+    fn open_typed(&self) -> Self::Typed<'_> {
+        let instruments = &self.instruments;
+        let open_start = instruments.enter(PointName::from(LanguagePoint::Open));
+        let layer_start = instruments.enter(PointName::from(LanguagePoint::OpenLayer));
+        let fact_words = self
+            .registration
+            .dictionaries
+            .layer(&self.registration.base);
+        let named_words = self
+            .registration
+            .dictionaries
+            .layer(&self.registration.base);
+        instruments.leave(layer_start, &[]);
+        let reader = Self::Typed::new(
+            &self.registration,
+            &self.instruments,
+            ReaderParts {
+                trees: &self.trees,
+                visits: &self.visits,
+                tokens: &self.table,
+            },
+            self.try_worker(),
+            fact_words,
+            named_words,
+        );
+        instruments.leave(open_start, &[]);
+        reader
+    }
+}
+
+impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E, A, B> WalkEngine
+    for NumberedService<W, I, D, S, Trees, E, A, B>
+where
+    E: ParsedFileVisitServicePort<I> + Send + Sync + 'static,
+    A: CatalogServicePort + Send + Sync + 'static,
+    B: DescriptionServicePort + Send + Sync + 'static,
+    Trees: TreesServicePort,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
+    D: InternServicePort<Instruments = I>,
     I: Instruments,
 {
     fn capabilities(&self) -> Vec<OptionalCapability> {
-        let mut promised: Vec<OptionalCapability> = CatalogService
+        let mut promised: Vec<OptionalCapability> = self
+            .catalog
             .all()
             .iter()
             .copied()
-            .filter(|&relation| DescriptionService.provenance_of(relation) == Provenance::Trees)
-            .filter(|&relation| W::coverage(relation) != Coverage::Absent(AbsenceCause::NotYetRead))
-            .filter_map(|relation| match DescriptionService.promise_of(relation) {
+            .filter(|&relation| self.description.provenance_of(relation) == Provenance::Trees)
+            .filter(|&relation| {
+                self.registration.walk.coverage(relation)
+                    != Coverage::Absent(AbsenceCause::NotYetRead)
+            })
+            .filter_map(|relation| match self.description.promise_of(relation) {
                 RelationPromise::Baseline => None,
                 RelationPromise::Optional(capability) => Some(capability),
             })
             .collect();
-        promised.extend_from_slice(self.walk.capabilities());
+        promised.extend_from_slice(self.registration.walk.capabilities());
         promised
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
-        self.walk.configuration_identity()
+        self.registration.walk.configuration_identity()
     }
     fn coverage(&self, relation: Relation) -> Coverage {
-        W::coverage(relation)
+        self.registration.walk.coverage(relation)
     }
     fn includes_expansions(&self, relation: Relation) -> Expansions {
-        self.walk.includes_expansions(relation)
+        self.registration.walk.includes_expansions(relation)
     }
     fn kind_count(&self) -> Count {
-        W::KIND_COUNT
+        W::Worker::KIND_COUNT
     }
     fn named_declarations(&self) -> &'static [FileRelation] {
-        self.walk.named_declarations()
+        self.registration.walk.named_declarations()
     }
-    // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-    fn open(&self) -> Box<dyn NumberedReader + '_> {
-        Box::new(self.open_reader())
+    type Reader<'a>
+        = TypedWalkReader<'a, W, I, D, S, Trees, E>
+    where
+        Self: 'a;
+    fn open(&self) -> Self::Reader<'_> {
+        let mut reader = self.open_typed();
+        reader.release = TreeLifetime::Batch;
+        reader
     }
     fn projections(&self) -> &'static [Relation] {
         PROJECTIONS
     }
-    fn recognizes(&self, path: SourcePath<'_>, naming: LanguageNaming) -> Recognition {
-        self.walk.recognizes(path, naming)
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        self.registration.walk.recognizes(path)
+    }
+    fn render_support(&self) -> RenderSupport {
+        match <W::Worker as Fillers>::Renderer::RENDER {
+            Some(_) => RenderSupport::Supported,
+            None => RenderSupport::Unsupported,
+        }
     }
     fn skips(&self) -> &'static [SkippedDirectory] {
-        self.walk.skips()
+        self.registration.walk.skips()
     }
     fn source_words(&self) -> SourceWords {
-        self.walk.source_words()
+        self.registration.walk.source_words()
+    }
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        self.registration.walk.classify_source_words(texts, out);
     }
     fn spells(&self, kind: KindBits) -> TextCarriage {
-        W::spells(kind)
+        self.registration.walk.spells(kind)
     }
     fn unknown_reasons(&self) -> &'static [UnknownName] {
-        self.walk.unknown_reasons()
+        self.registration.walk.unknown_reasons()
     }
     fn uses_project(&self) -> ProjectUse {
-        self.walk.uses_project()
+        self.registration.walk.uses_project()
     }
     fn vocabulary(&self) -> WalkVocabulary {
-        W::vocabulary()
+        self.registration.walk.vocabulary()
     }
 }
 
-impl<W, I, C> FileVisit for Lend<'_, W, I, C>
+impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E> TypedReader
+    for TypedWalkReader<'_, W, I, D, S, Trees, E>
 where
-    W: WalkUseCase,
+    E: ParsedFileVisitServicePort<I> + Send + Sync + 'static,
+    Trees: TreesServicePort,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
+    D: InternServicePort<Instruments = I>,
+    I: Instruments,
+{
+    #[cfg(test)]
+    fn retained_kinds(&self) -> &[KindBits] {
+        self.tree.kind_codes()
+    }
+    fn release_tree(&mut self) {
+        self.tree.clear();
+    }
+    type Session<'a, C>
+        = VisitReader<'a, Self, C>
+    where
+        Self: 'a,
+        C: NumberedConsumer + 'a;
+}
+
+impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E, C> VisitServicePort
+    for VisitReader<'_, TypedWalkReader<'_, W, I, D, S, Trees, E>, C>
+where
+    E: ParsedFileVisitServicePort<I> + Send + Sync + 'static,
+    Trees: TreesServicePort,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
+    D: InternServicePort<Instruments = I>,
     I: Instruments,
     C: NumberedConsumer,
 {
-    fn visit<F>(&mut self, file: FileFacts<'_, F>)
-    where
-        F: FactSource,
-    {
-        self.visits = Count::from(usize::from(self.visits).saturating_add(1_usize));
-        let visit_count = usize::from(self.visits);
-        debug_assert!(visit_count == 1_usize, "walk must call visit at most once");
-        if visit_count > 1_usize {
-            return;
-        }
-        let FileFacts {
-            tree,
-            source,
-            facts,
-            ..
-        } = file;
-        let instruments = &self.walk.instruments;
-        let completeness = facts.completeness();
-        let count = usize::from(tree.element_count());
-        self.elements = CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX));
-        self.words.clear();
-        if self.needs.0.contains(&Relation::SyntaxTree) {
-            let token_start = instruments.enter(PointName::from(LanguagePoint::TokenWords));
-            self.words.reserve(count);
-            for index in 0..count {
-                let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
-                self.words.push(token_word(
-                    tree,
-                    source,
-                    self.symbols,
-                    at,
-                    W::spells(tree.kind_of(at)),
-                ));
-            }
-            let value = CountAmount::from(u64::try_from(self.words.len()).unwrap_or(u64::MAX));
-            instruments.leave(
-                token_start,
-                &count_metric(CountName::from(LanguageCount::Elements), value),
-            );
-        }
-        self.notes.as_mut_vec().clear();
-        if self.request.notes == NoteRequest::Wanted {
-            let notes_start = instruments.enter(PointName::from(LanguagePoint::Notes));
-            facts.notes(tree, source, self.notes);
-            let bytes = <&[u8]>::from(self.notes.as_slice()).len();
-            let value = CountAmount::from(u64::try_from(bytes).unwrap_or(u64::MAX));
-            instruments.leave(
-                notes_start,
-                &count_metric(CountName::from(LanguageCount::Bytes), value),
-            );
-        }
-
-        let consume_start = instruments.enter(PointName::from(LanguagePoint::Consume));
-        self.consume.consume(
-            NumberedFile {
-                tree,
-                words: self.words,
-                fact_words: self.fact_words,
-                named_words: self.named_words,
-                fields: &self.walk.fields,
-                completeness,
-                notes: self.notes,
-                facts,
-            },
-            self.symbols,
-        );
-        instruments.leave(consume_start, &[]);
-    }
-}
-
-impl<W, I> TypedReader for TypedWalkReader<'_, W, I>
-where
-    W: WalkUseCase,
-    I: Instruments,
-{
     fn visit(
         &mut self,
-        visit: VisitRequest<'_>,
-        tree: &mut FileTree,
+        VisitRequest {
+            request,
+            naming,
+            notes,
+            words,
+        }: VisitRequest<'_>,
         symbols: &mut Symbols,
-        consume: &mut impl NumberedConsumer,
     ) -> Result<(), WalkError> {
-        let VisitRequest { request, needs, .. } = visit;
-        let instruments = &self.walk.instruments;
+        let reader = &mut *self.primary;
+        let consumer = &mut *self.secondary;
+        let instruments = reader.instruments;
         let walk_point = PointName::from(LanguagePoint::Walk);
         let walk_start = instruments.enter(walk_point);
+        let checked = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let (walk, scratch) = match &mut reader.worker {
+                WorkerState::Ready { walk, scratch } => (walk, scratch),
+                WorkerState::Refused(error) => return Err(*error),
+            };
+            // Registration owns routing. Use the same classifier that selected this language.
+            if naming == LanguageNaming::Detected
+                && reader.walk.recognizes(request.path) != Recognition::Reads
+            {
+                return Err(WalkError::Unsupported);
+            }
 
-        let clear_start = instruments.enter(PointName::from(LanguagePoint::WalkClear));
-        ryo_symbols::intern::service::clear(&mut self.fact_words);
-        ryo_symbols::intern::service::clear(&mut self.named_words);
-        instruments.leave(clear_start, &[]);
+            let clear_start = instruments.enter(PointName::from(LanguagePoint::WalkClear));
+            reader.dictionaries.clear(&mut reader.fact_words);
+            reader.dictionaries.clear(&mut reader.named_words);
+            instruments.leave(clear_start, &[]);
 
-        let writer_start = instruments.enter(PointName::from(LanguagePoint::WalkWriter));
-        let mut writer = ryo_tree::tree_write::service::writer(tree, W::KIND_COUNT);
-        instruments.leave(writer_start, &[]);
+            let writer_start = instruments.enter(PointName::from(LanguagePoint::WalkWriter));
+            let writer = reader.tree.writer(W::Worker::KIND_COUNT);
+            instruments.leave(writer_start, &[]);
 
-        let mut lend = Lend {
-            walk: self.walk,
-            request,
-            needs,
-            words: &mut self.words,
-            fact_words: &mut self.fact_words,
-            named_words: &mut self.named_words,
-            notes: &mut self.notes,
-            symbols,
-            consume,
-            elements: CountAmount::from(0_u64),
-            visits: Count::from(0_usize),
-        };
-        let walk = &self.walk.walk;
-        let outcome = walk.walk(request, needs, &mut writer, &mut self.scratch, &mut lend);
-        let checked = match outcome {
-            Ok(()) if usize::from(lend.visits) == 0_usize => Err(WalkError::Unsupported),
-            other => other,
-        };
+            let mut publications = Count::from(0_usize);
+            let (outcome, elements, visits) = {
+                let mut state = NumberedVisitState {
+                    notes_request: notes,
+                    words_request: words,
+                    words: &mut reader.words,
+                    fact_words: &mut reader.fact_words,
+                    named_words: &mut reader.named_words,
+                    notes: &mut reader.notes,
+                    symbols,
+                    elements: CountAmount::from(0_u64),
+                };
+                let mut calls = Count::from(0_usize);
+                let mut gate = VisitReader {
+                    primary: &mut publications,
+                    secondary: &mut *consumer,
+                };
+                let outcome = {
+                    let receiver = FirstModel::with(
+                        E::Session::from((
+                            reader.visits,
+                            reader.walk,
+                            &reader.vocabulary.fields,
+                            &mut state,
+                            &mut gate,
+                            reader.trees.lookup(),
+                            reader.tokens,
+                        )),
+                        &mut calls,
+                    );
+                    <W::Worker as WalkProviderServicePort>::UseCase::from((
+                        &*walk,
+                        writer,
+                        &mut *scratch,
+                        &mut receiver.into_visitor::<W::Worker>(),
+                    ))
+                    .walk(request)
+                };
+                (outcome, state.elements, calls)
+            };
+
+            scratch.reset_after_file();
+            shrink_reader_buffers(&mut reader.words, &mut reader.notes);
+            reader.dictionaries.clear(&mut reader.fact_words);
+            reader.dictionaries.clear(&mut reader.named_words);
+
+            outcome?;
+            reader.visits.validate(visits)?;
+            if usize::from(visits) != 1 || usize::from(publications) != 1 {
+                return Err(WalkError::Unsupported);
+            }
+            Ok(elements)
+        }));
+        if checked.is_err() || matches!(reader.release, TreeLifetime::File) {
+            reader.tree.clear();
+        }
         match checked {
-            Ok(()) => {
+            Err(payload) => {
+                if let WorkerState::Ready { scratch, .. } = &mut reader.worker {
+                    scratch.reset_after_file();
+                }
+                shrink_reader_buffers(&mut reader.words, &mut reader.notes);
+                instruments.leave(walk_start, &[]);
+                std::panic::resume_unwind(payload)
+            }
+            Ok(Ok(elements)) => {
                 instruments.outcome(walk_point, OutcomeName::from(LanguageOutcome::Walked));
                 instruments.leave(
                     walk_start,
-                    &count_metric(CountName::from(LanguageCount::Elements), lend.elements),
+                    &count_metric(CountName::from(LanguageCount::Elements), elements),
                 );
                 Ok(())
             }
-            Err(error) => {
-                let verdict = match error {
-                    WalkError::Library => OutcomeName::from(LanguageOutcome::Library),
-                    WalkError::Unsupported => OutcomeName::from(LanguageOutcome::Unsupported),
-                };
-                instruments.outcome(walk_point, verdict);
+            Ok(Err(error)) => {
+                instruments.outcome(walk_point, walk_verdict(error));
                 instruments.leave(walk_start, &[]);
-                Err(WalkError::Unsupported)
+                Err(error)
             }
         }
     }
 }
 
-impl NumberedConsumer for ClosureConsumer<'_> {
-    fn consume<F>(&mut self, file: NumberedFile<'_, F>, symbols: &mut Symbols)
-    where
-        F: FactSource,
-    {
-        (self.0)(
-            NumberedFile {
-                tree: file.tree,
-                words: file.words,
-                fact_words: file.fact_words,
-                named_words: file.named_words,
-                fields: file.fields,
-                completeness: file.completeness,
-                notes: file.notes,
-                facts: file.facts,
-            },
-            symbols,
-        );
-    }
-}
-
-impl<W, I> NumberedReader for TypedWalkReader<'_, W, I>
+impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E> NumberedReader
+    for TypedWalkReader<'_, W, I, D, S, Trees, E>
 where
-    W: WalkUseCase,
+    E: ParsedFileVisitServicePort<I> + Send + Sync + 'static,
+    Trees: TreesServicePort,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
+    D: InternServicePort<Instruments = I>,
     I: Instruments,
 {
-    fn visit(
-        &mut self,
-        visit: VisitRequest<'_>,
-        tree: &mut FileTree,
-        symbols: &mut Symbols,
-        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
-        consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
-    ) -> Result<(), WalkError> {
-        let mut adapter = ClosureConsumer(consume);
-        TypedReader::visit(self, visit, tree, symbols, &mut adapter)
+    #[cfg(test)]
+    fn retained_kinds(&self) -> &[KindBits] {
+        self.tree.kind_codes()
+    }
+    fn release_tree(&mut self) {
+        self.tree = self.trees.empty();
+    }
+
+    type Session<'a, C>
+        = VisitReader<'a, Self, C>
+    where
+        Self: 'a,
+        C: NumberedConsumer + 'a;
+}
+
+/// Clears per-visit reader buffers and shrinks oversized allocations back to soft caps.
+fn shrink_reader_buffers(words: &mut Vec<Symbol>, notes: &mut Bytes) {
+    words.clear();
+    if words.capacity() > TRIGGER_WORDS {
+        words.shrink_to(RETAIN_WORDS);
+    }
+    let notes_vec = notes.as_mut();
+    notes_vec.clear();
+    if notes_vec.capacity() > TRIGGER_NOTES_BYTES {
+        notes_vec.shrink_to(RETAIN_NOTES_BYTES);
     }
 }
 
-/// Extracts and interns the text of a leaf element whose kind carries text, else `NO_SYMBOL`.
-pub(super) fn token_word(
-    tree: &FileTree,
-    source: ByteSlice<'_>,
-    symbols: &mut Symbols,
-    at: Position,
-    carriage: TextCarriage,
-) -> Symbol {
-    if carriage == TextCarriage::Omitted
-        || (tree.form_of(at) != ElementForm::Token && !tree.children_of(at).is_empty())
-    {
-        return NO_SYMBOL;
-    }
-    let text = match tree.decoded_of(at) {
-        TokenText::Decoded(decoded) => Some(decoded),
-        TokenText::AsWritten => {
-            let span = tree.span_of(at);
-            let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
-            let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
-            <&[u8]>::from(source).get(start..end).and_then(|slice| {
-                match core::str::from_utf8(slice) {
-                    Ok(valid) => Some(NameText::from(valid)),
-                    Err(_) => None,
+/// Retention policy for syntax storage between files.
+enum TreeLifetime {
+    /// Clear syntax after every file.
+    File,
+    /// Retain the last model until the caller releases the batch.
+    Batch,
+}
+impl<'a, W, I, D, S: TokenWordsServicePort, Trees, E> TypedWalkReader<'a, W, I, D, S, Trees, E>
+where
+    I: Instruments,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
+    Trees: TreesServicePort,
+    E: ParsedFileVisitServicePort<I> + 'static,
+{
+    /// Bind the checked worker and its two spelling layers to the reader.
+    pub(super) fn new(
+        registration: &'a CheckedVocabulary<W, W::Worker, D>,
+        instruments: &'a I,
+        readers: ReaderParts<&'a S, &'a Trees, &'a E>,
+        worker: Result<W::Worker, WalkError>,
+        fact_words: Dictionary,
+        named_words: Dictionary,
+    ) -> Self {
+        Self {
+            walk: &registration.walk,
+            instruments,
+            vocabulary: &registration.vocabulary,
+            trees: readers.trees,
+            dictionaries: &registration.dictionaries,
+            visits: readers.visits,
+            release: TreeLifetime::File,
+            tree: readers.trees.empty(),
+            worker: match worker {
+                Ok(walk) => {
+                    let scratch = walk.parser_scratch();
+                    WorkerState::Ready { walk, scratch }
                 }
-            })
+                Err(error) => WorkerState::Refused(error),
+            },
+            tokens: readers.tokens,
+            fact_words,
+            named_words,
+            words: Vec::new(),
+            notes: Bytes::default(),
         }
-    };
-    text.map_or(NO_SYMBOL, |spelling| {
-        SymbolTableService.intern_derived(symbols, source, spelling)
-    })
+    }
 }

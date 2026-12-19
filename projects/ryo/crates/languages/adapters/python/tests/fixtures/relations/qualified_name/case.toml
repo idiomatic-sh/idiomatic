@@ -1,0 +1,114 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "3a05af4ac0a76f55e9414786c28f21d2bb4c45d2e52169259820c11317d0c148"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "8f50130cbec04a312c573d285794299689d5c7f6814b4d799f72e9f5f5d0b444"
+
+[components]
+"names.unknown_origin" = "src/domain/unresolved_names/service.rs"
+"model.fixed_words" = "src/domain/model_names/service.rs"
+"rows.qualified_name" = "src/domain/lexical_facts/service.rs"
+"fill.qualified_name" = "src/domain/relations/collections/relations/qualified_name/item.rs"
+
+[operations]
+"names.unknown_origin" = 1
+"model.fixed_words" = 1
+"rows.qualified_name" = 1
+"fill.qualified_name" = 1
+
+[[points]]
+operation = "fill.qualified_name"
+point = "ryo_python::domain::relations::collections::relations::qualified_name::item::QualifiedNameItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"names.unknown_origin" = ["decoded-rows"]
+"model.fixed_words" = ["decoded-rows"]
+"rows.qualified_name" = ["decoded-rows"]
+"fill.qualified_name" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.qualified_name"
+point = "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.qualified_name"
+point = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.qualified_name"
+point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.qualified_name"
+point = "ryo_python::domain::model_resolution::service::ResolutionBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.qualified_name"
+point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[entry_clocks]
+"names.unknown_origin" = "ryo_python::domain::unresolved_names::service::OriginSymbols.unknown_path"
+"model.fixed_words" = "ryo_python::domain::model_names::service::NameBatch.fixed_words"
+"rows.qualified_name" = "ryo_python::domain::lexical_facts::service::LexicalWriter.qualified_name_rows"
+
+[[points]]
+operation = "rows.qualified_name"
+point = "ryo_python::domain::lexical_facts::service::LexicalWriter.qualified_name_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.qualified_name"
+point = "ryo_python::domain::lexical_facts::service::LexicalWriter.qualified_name_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "model.fixed_words"
+point = "ryo_python::domain::model_names::service::NameBatch.fixed_words"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.qualified_name"
+point = "ryo_python::domain::model_names::service::NameBatch.fixed_words"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "names.unknown_origin"
+point = "ryo_python::domain::unresolved_names::service::OriginSymbols.unknown_path"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.qualified_name"
+point = "symbols.intern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.qualified_name"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}

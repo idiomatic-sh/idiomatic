@@ -1,14 +1,14 @@
 //! Error, refusal, and provider-fault types for per-file scanning.
-
 use super::constants::{
     FAULT_FILE_NOT_VISITED, FAULT_NODE_OTHER_FILE, FAULT_NODE_OUTSIDE_TABLE,
     FAULT_SPAN_OUTSIDE_FILE,
 };
-use core::fmt;
-use ryo_language::{ToolMessage, WalkError};
-use ryo_operators::OperatorFault;
-use ryo_relations::{LanguageName, RelationName};
-use ryo_table::TableError;
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::errors::WalkError;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_relations::description::types::{LanguageName, RelationName};
+use ryo_table::table::errors::TableError;
 use thiserror::Error;
 
 /// Human-readable cause for a partial or refused relation read.
@@ -36,8 +36,8 @@ impl AsRef<str> for PartialCause {
     }
 }
 
-impl fmt::Display for PartialCause {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for PartialCause {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_str())
     }
 }
@@ -55,8 +55,8 @@ pub enum ProviderFault {
     SpanOutsideFile,
 }
 
-impl fmt::Display for ProviderFault {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for ProviderFault {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Self::FileNotVisited => f.write_str(FAULT_FILE_NOT_VISITED),
             Self::NodeOfAnotherFile => f.write_str(FAULT_NODE_OTHER_FILE),
@@ -91,8 +91,8 @@ impl AsRef<str> for BindingRefusal {
     }
 }
 
-impl fmt::Display for BindingRefusal {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for BindingRefusal {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_str())
     }
 }
@@ -122,8 +122,8 @@ impl AsRef<str> for ProjectRefusal {
     }
 }
 
-impl fmt::Display for ProjectRefusal {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for ProjectRefusal {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_str())
     }
 }

@@ -1,36 +1,35 @@
-//! Fallback [`QueryHeadingsPort`] adapter verifying non-blank query text and returning empty headings.
-
+//! Fallback [`QueryHeadingsOutboundPort`] adapter verifying non-blank query text and returning empty headings.
 use crate::outbound::query_headings::errors::QueryHeadingsError;
-use crate::outbound::query_headings::interface::QueryHeadingsPort;
+use crate::outbound::query_headings::interface::QueryHeadingsOutboundPort;
 use crate::outbound::query_headings::types::{
     Heading, QueryHeadingsCount, QueryHeadingsOutcome, QueryHeadingsPoint,
 };
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_ryoql::RyoQlQuery;
-use ryo_ryoql::syntax::service::root;
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 
-/// Fallback [`QueryHeadingsPort`] adapter used when no external validator/planner edge is wired.
+/// Fallback [`QueryHeadingsOutboundPort`] adapter used when no external validator/planner edge is wired.
 #[derive(Debug)]
-pub(crate) struct QueryHeadingsEmptyAdapter<I> {
+pub(super) struct QueryHeadingsEmptyAdapter<I> {
     /// Injected measurement kit.
     instruments: I,
 }
 
 impl<I> QueryHeadingsEmptyAdapter<I> {
     /// Builds an empty query-headings adapter with its measurement kit.
-    #[must_use = "use the constructed empty query-headings adapter as a QueryHeadingsPort"]
-    pub(crate) const fn new(instruments: I) -> Self {
+    #[must_use = "use the constructed empty query-headings adapter as a QueryHeadingsOutboundPort"]
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> QueryHeadingsPort for QueryHeadingsEmptyAdapter<I> {
+impl<I: Instruments> QueryHeadingsOutboundPort for QueryHeadingsEmptyAdapter<I> {
     fn headings(&self, query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
         let point = PointName::from(QueryHeadingsPoint::Resolve);
         let start = self.instruments.enter(point);
-        if <&str>::from(root(query)).trim().is_empty() {
+        if <&str>::from(QueryView::from(query)).trim().is_empty() {
             self.instruments
                 .outcome(point, OutcomeName::from(QueryHeadingsOutcome::Refused));
             self.instruments.leave(start, &[]);

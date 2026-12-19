@@ -1,0 +1,84 @@
+description = "Name the package, explain its purpose and demonstrate the public API in one Rust example."
+why = "The README also supplies the crate documentation. Its example shows how a caller connects the language to Ryo."
+content = '''
+# idiomatic-sh-ryo-{{ lang }}
+
+Ryo reads {{ lang }} files so queries can inspect their syntax trees and the relationships between source elements.
+
+## Usage example
+
+```rust
+{% if scaffold | default(false) -%}
+compile_error!("TM: call ryo_{{ lang }}::factory::new with instruments, ProjectDependencies for file classification and project context, dictionaries, cell encoder, catalog, description and registrar, then check a result");
+{% else -%}
+fn check<I, D, F, C, Roles>(
+    dependencies: D,
+    dictionaries: impl ryo_language::InternServicePort<Instruments = I>,
+    cells: impl ryo_language::CellsServicePort + Send + Sync + 'static,
+    catalog: impl ryo_language::CatalogServicePort + Send + Sync + 'static,
+    description: impl ryo_language::DescriptionServicePort + Send + Sync + 'static,
+    registrar: impl ryo_language::walk::concepts::registrar::interface::RegistrarServicePort,
+) -> Result<(), ryo_language::author::errors::FixedNamesError>
+where
+    I: ryo_language::Instruments,
+    D: ryo_language::project::interface::ProjectServicePort<I>,
+    D::Worker: Fn(I) -> Roles + Send + Sync + 'static,
+    D::Project: Fn() -> ryo_language::author::types::ProjectDependencies<F, C>,
+    F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync + 'static,
+    C: ryo_language::author::concepts::project_context::interface::ProjectContextServicePort + Send + Sync + 'static,
+{
+    let language = ryo_{{ lang }}::factory::new(dependencies, dictionaries, cells, catalog, description, registrar)?;
+    assert_eq!(language.as_ref().identity.name.as_ref(), "{{ lang }}");
+    Ok(())
+}
+{% endif -%}
+```
+'''
+
+[params]
+lang = { type = "identifier", from = "directory-name", description = "The language, its directory's name." }
+
+[given]
+file = 'README.md'
+params = { lang = 'demo' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'README.md' = '''
+# idiomatic-sh-ryo-demo
+
+Ryo reads demo files so queries can inspect their syntax trees and the relationships between source elements.
+
+## Usage example
+
+```rust
+fn check<I, D, F, C, Roles>(
+    dependencies: D,
+    dictionaries: impl ryo_language::InternServicePort<Instruments = I>,
+    cells: impl ryo_language::CellsServicePort + Send + Sync + 'static,
+    catalog: impl ryo_language::CatalogServicePort + Send + Sync + 'static,
+    description: impl ryo_language::DescriptionServicePort + Send + Sync + 'static,
+    registrar: impl ryo_language::walk::concepts::registrar::interface::RegistrarServicePort,
+) -> Result<(), ryo_language::author::errors::FixedNamesError>
+where
+    I: ryo_language::Instruments,
+    D: ryo_language::project::interface::ProjectServicePort<I>,
+    D::Worker: Fn(I) -> Roles + Send + Sync + 'static,
+    D::Project: Fn() -> ryo_language::author::types::ProjectDependencies<F, C>,
+    F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync + 'static,
+    C: ryo_language::author::concepts::project_context::interface::ProjectContextServicePort + Send + Sync + 'static,
+{
+    let language = ryo_demo::factory::new(dependencies, dictionaries, cells, catalog, description, registrar)?;
+    assert_eq!(language.as_ref().identity.name.as_ref(), "demo");
+    Ok(())
+}
+```
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-readme#count', path = '.' },
+]

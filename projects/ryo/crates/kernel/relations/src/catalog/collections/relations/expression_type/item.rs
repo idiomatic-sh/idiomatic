@@ -1,15 +1,22 @@
 //! Basic expression type classifications.
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::ExpressionType;
 
-#[derive(Clone, Copy, Debug)]
-/// Basic parser-derived expression type classifications.
-pub struct ExpressionType;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = ExpressionType;
+}
 
 #[macro_export]
 #[doc(hidden)]
 macro_rules! expression_type {
+    (@marker) => {
+        /// Basic parser-derived expression type classifications.
+        #[derive(Clone, Copy, Debug)]
+        pub struct ExpressionType;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -47,4 +54,3 @@ macro_rules! expression_type {
         }
     };
 }
-expression_type!(row_types);

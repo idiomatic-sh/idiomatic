@@ -13,13 +13,19 @@ pub struct Preparation<State, Oracle> {
 }
 
 /// One repeatable production workload with a separately checked answer.
-pub trait ReplayCase<I: Instruments> {
+///
+/// `Input` is the state supplied by the composition root before timing. The
+/// default passes the recorder directly. A caller can instead bind its concrete
+/// services and supply the inferred service type. The binding must use the
+/// supplied recorder. The runner checks the declared observations at runtime.
+pub trait ReplayCase<I: Instruments, Input = I> {
     /// Name used for selection and comparison.
     const OPERATION: OperationId;
     /// Inputs and mutable state restored before each sample.
     type Prepared;
-    /// Independent observations from the reference.
-    type Expected;
+    /// Independent observations that must agree across fresh preparations.
+    /// Keep run-specific verification context in `Prepared` and borrow it through `Output`.
+    type Expected: crate::Counterexample<Self> + PartialEq;
     /// Completed output, possibly borrowed from prepared state.
     type Output<'a>
     where
@@ -32,12 +38,13 @@ pub trait ReplayCase<I: Instruments> {
     /// Reports an unreadable capture or incompatible starting state.
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: Input,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError>;
     /// Execute the production work.
     fn run(state: &mut Self::Prepared) -> Self::Output<'_>;
     /// Record each independent reference expectation outside the collection interval.
-    /// Give one meaningful name to each logical check, including comparisons of entire sequences.
+    /// Match the names in this capture's `expected_outputs` exactly. Compare the returned
+    /// values or effects against an independent reference, including order and faults.
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a;

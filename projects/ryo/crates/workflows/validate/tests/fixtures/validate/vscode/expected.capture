@@ -1,6 +1,6 @@
-VALIDATE	oxc.bad-match-all-arg	steps=164	relations=semantic-syntax,semantic-child,string-literal,binding-read,binding-use,comment	operators=Select,Join,GroupMin,SpanBounds,Project,Union,Antijoin,GroupMax,GroupCount,SpanBetween,Closure,Replace,SourceMatches,OrderedMatch,Extend
-VALIDATE	eslint.no-debugger	steps=51	relations=semantic-syntax,comment	operators=Select,Replace,Union,SourceMatches,SpanBounds,Join,SpanBetween,OrderedMatch,Antijoin,Extend
+VALIDATE	oxc.bad-match-all-arg	steps=161	relations=semantic-syntax,semantic-child,string-literal,binding-read,binding-use,comment	operators=Select,Join,GroupMin,SpanBounds,Project,Union,Antijoin,GroupMax,GroupCount,SpanBetween,Closure,Replace,SourceMatches,OrderedMatch,Extend
+VALIDATE	eslint.no-debugger	steps=49	relations=semantic-syntax,comment	operators=Select,Replace,Union,SourceMatches,SpanBounds,Join,SpanBetween,OrderedMatch,Antijoin,Extend
 CHECK	oxc.bad-match-all-arg	relations=semantic-syntax,semantic-child,string-literal,binding-read,binding-use,comment	operators=Select,Join,GroupMin,SpanBounds,Project,Union,Antijoin,GroupMax,GroupCount,SpanBetween,Closure,Replace,SourceMatches,OrderedMatch,Extend	located=unlocated
 CHECK	eslint.no-debugger	relations=semantic-syntax,comment	operators=Select,Replace,Union,SourceMatches,SpanBounds,Join,SpanBetween,OrderedMatch,Antijoin,Extend	located=unlocated
-JUDGE	oxc.bad-match-all-arg	steps=164	headings=id,file,span
-JUDGE	eslint.no-debugger	steps=51	headings=id,file,span
+JUDGE	oxc.bad-match-all-arg	steps=161	headings=id,file,span
+JUDGE	eslint.no-debugger	steps=49	headings=id,file,span

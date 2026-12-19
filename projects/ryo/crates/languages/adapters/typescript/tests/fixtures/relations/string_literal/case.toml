@@ -1,0 +1,52 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.ts"
+roles = ["input"]
+sha256 = "4dc37c2bf8ddd188db9d5d6ca67f2797ec21484cb1d76eeceacdb08ff5c731b6"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "fd95aa3dffd099fc9ce775629c316096485db8d1eba236c3cf33f4d1bcd773c1"
+
+[components]
+"worker.reset" = "src/domain/buffers/service.rs"
+"fill.string_literal" = "src/domain/relations/collections/relations/string_literal/item.rs"
+
+[operations]
+"worker.reset" = 1
+"fill.string_literal" = 1
+
+[[points]]
+operation = "fill.string_literal"
+point = "ryo_typescript::domain::relations::collections::relations::string_literal::item::StringLiteralItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"worker.reset" = ["decoded-rows"]
+"fill.string_literal" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.string_literal"
+point = "symbols.intern"
+calls = 3
+counts = {}
+
+[entry_clocks]
+"worker.reset" = "ryo_typescript::domain::buffers::service::BuffersService.reset_after_file"
+
+[[points]]
+operation = "worker.reset"
+point = "ryo_typescript::domain::buffers::service::BuffersService.reset_after_file"
+calls = 1
+counts = { decoded_spans = 6, remaining_decoded_spans = 0, remaining_decoded_bytes = 0 }
+
+[[points]]
+operation = "fill.string_literal"
+point = "relations.cells.encode-row"
+calls = 3
+counts = {}

@@ -1,9 +1,12 @@
 //! The shape of the data this command does not control: its arguments become the service's request,
 //! and the service's report becomes the answer printed.
-
-use crate::outcome::remedy::{Next, PASS_TEXT_REMEDY, Remedy, RemedyText};
-use ryo_ryoql::{QueryView, RyoQlQuery};
-use ryo_validate::{ValidateReport, ValidateRequest};
+use crate::outcome::remedy::{Next, PASS_TEXT_REMEDY, RemedyText};
+use crate::output::render::types::{AnswerForm, EncodedAnswer};
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
+use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, ValidateRequest};
+use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::io::{Error as IoError, ErrorKind, Result as IoResult};
 
 /// Why the arguments were refused.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -36,15 +39,15 @@ impl TryFrom<ValidateArgumentsSchema> for ValidateRequest {
 
 /// What the command prints: plain text lines, or the same as JSON.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-pub(super) struct AnswerSchema {
+struct AnswerSchema {
     /// The relations the query reads.
-    pub(super) relations: Vec<String>,
+    relations: Vec<String>,
     /// The operations the query uses.
-    pub(super) operators: Vec<String>,
+    operators: Vec<String>,
 }
 
-impl std::fmt::Display for AnswerSchema {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for AnswerSchema {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         writeln!(f, "ok")?;
         writeln!(f, "relations: {}", self.relations.join(", "))?;
         writeln!(f, "operators: {}", self.operators.join(", "))
@@ -60,16 +63,30 @@ pub(super) fn request(text: String) -> Result<ValidateRequest, ValidateSchemaErr
     ValidateArgumentsSchema { text }.try_into()
 }
 
-/// The answer printed for the service's report, combining relation names with pre-spelled operators.
-#[must_use = "present AnswerSchema through crate::output::present"]
-pub(super) fn answer(report: ValidateReport, operators: Vec<String>) -> AnswerSchema {
-    AnswerSchema {
+/// Encodes the command's answer for `report` and `operators` in the representation requested by `form`.
+///
+/// # Errors
+///
+/// Returns [`std::io::ErrorKind::InvalidData`] if JSON serialization fails.
+pub(super) fn answer(
+    report: ValidateReport,
+    operators: Vec<String>,
+    form: AnswerForm,
+) -> IoResult<EncodedAnswer> {
+    let schema = AnswerSchema {
         relations: report
             .relations
             .into_iter()
             .map(|name| name.as_ref().to_owned())
             .collect(),
         operators,
+    };
+    match form {
+        AnswerForm::Text => Ok(EncodedAnswer::Text(schema.to_string())),
+        AnswerForm::Json => serde_json::to_string(&schema)
+            .map(EncodedAnswer::Json)
+            .map_err(|error| IoError::new(ErrorKind::InvalidData, error)),
+        AnswerForm::None => Ok(EncodedAnswer::None),
     }
 }
 
@@ -77,18 +94,12 @@ pub(super) fn answer(report: ValidateReport, operators: Vec<String>) -> AnswerSc
 #[path = "schemas_test.rs"]
 mod tests;
 
-/// What the user does next about a refusal of the arguments.
-impl Remedy for ValidateSchemaError {
-    fn next(&self) -> Next {
+impl ValidateSchemaError {
+    /// What the user does next about a refusal of the arguments.
+    #[must_use = "report the remedy alongside the error"]
+    pub(crate) fn next_action(&self) -> Next {
         match self {
             Self::BlankText => Next::Fix(RemedyText::from(PASS_TEXT_REMEDY)),
         }
-    }
-}
-
-impl crate::output::render::interface::Encoded for AnswerSchema {
-    // ignore: idiomatic.arch/no-dyn-trait - implements Encoded::json for runtime-selected output writer
-    fn json(&self, to: &mut dyn std::io::Write) -> std::io::Result<()> {
-        serde_json::to_writer(to, self).map_err(std::io::Error::from)
     }
 }

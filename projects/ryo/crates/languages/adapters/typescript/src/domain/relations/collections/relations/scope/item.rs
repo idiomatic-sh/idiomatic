@@ -1,55 +1,31 @@
 //! TypeScript scope rows from its standard syntax tree.
-
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TypeScriptWalk;
-use crate::domain::nodes::types::Node;
-use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
-use crate::domain::scopes::types::LexicalScope;
-use crate::domain::syntax::types::Kind;
-use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::scopes::interface::ScopeRowsServicePort as _;
+use crate::domain::scopes::interface::ScopesServicePort;
+use ryo_language::Scope;
 
 /// Reads the `scope` rows of one TypeScript file from its syntax tree.
-pub(crate) struct ScopeItem;
+pub(super) struct ScopeItem<I, L> {
+    /// Recorder selected by the worker.
+    instruments: I,
+    /// Worker-bound scopes operations.
+    scopes: L,
+}
+
+impl<I, L> ScopeItem<I, L> {
+    /// Bind the reader at worker construction.
+    pub(super) const fn new(instruments: I, scopes: L) -> Self {
+        Self {
+            instruments,
+            scopes,
+        }
+    }
+}
 
 // The engine fills `scope` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    ScopeItem => ryo_language::Scope, walk(TypeScriptWalk) |file, _words, rows| {
-        /// One row of the relation.
-        type Row = <ryo_language::Scope as ryo_language::RelationsItem>::Row;
-        let file = &*file;
-        for at in FileViewService.of_kinds(
-            file,
-            &[
-                Kind::Node(Node::Program),
-                Kind::Node(Node::FunctionDeclaration),
-                Kind::Node(Node::FunctionExpression),
-                Kind::Node(Node::ArrowFunctionExpression),
-                Kind::Node(Node::ClassDeclaration),
-                Kind::Node(Node::ClassExpression),
-                Kind::Node(Node::TSDeclareFunction),
-                Kind::Node(Node::TSEmptyBodyFunctionExpression),
-                Kind::Node(Node::TSModuleDeclaration),
-                Kind::Node(Node::TSModuleBlock),
-                Kind::Node(Node::BlockStatement),
-                Kind::Node(Node::CatchClause),
-                Kind::Node(Node::ForStatement),
-                Kind::Node(Node::ForInStatement),
-                Kind::Node(Node::ForOfStatement),
-                Kind::Node(Node::StaticBlock),
-            ],
-        ) {
-            if ScopesService.opens(SyntaxReadingService.kind(file, at)) != LexicalScope::Opens {
-                continue;
-            }
-            rows.write(Row {
-                parent: FileViewService.node_cell(file, ScopesService.enclosing(file, at)),
-                child: FileViewService.node_cell(file, at),
-                file: file.file,
-                span: FileViewService.span_at(file, at),
-            });
-        }
+    ScopeItem<I, L: ScopesServicePort<Instruments = I>> => Scope,
+    file<'f>(TypeScriptFile<'f>) |file, _words, rows, _kit, owner| {
+        L::ScopeRows::from((&owner.scopes,rows)).scope_rows(file);
     }
 }

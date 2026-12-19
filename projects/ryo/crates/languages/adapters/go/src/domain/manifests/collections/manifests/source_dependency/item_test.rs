@@ -2,9 +2,11 @@
 //! file of it, and why the relation is read in part.
 
 use super::item::SourceDependencyItem;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::projects::{IMPORTS, Reading, WITH_A_BROKEN_MANIFEST, WORKSPACE, reading};
-
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::manifest as projects;
+use crate::fixtures::manifest::{IMPORTS, Reading, WITH_A_BROKEN_MANIFEST, WORKSPACE};
+use ryo_language::Relation;
 /// The manifests and files of a repository: each file with its path and its text.
 type Input = &'static [(&'static str, &'static str)];
 /// What the item writes for it: every row, every column shown, and why it reads the relation only in part.
@@ -19,15 +21,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || IMPORTS,
         expect: Expect::Value(Reading {
             rows: &[
-                "cmd/tool/main.go > internal/store/sql.go at 21..53",
-                "cmd/tool/main.go > internal/store/store.go at 21..53",
-                "internal/store/store_test.go > internal/store/sql.go at 27..59",
-                "internal/store/store_test.go > internal/store/store.go at 27..59",
-                "main.go > internal/store/sql.go at 31..63",
-                "main.go > internal/store/store.go at 31..63",
+                r#"cmd/tool/main.go > internal/store/sql.go at 21..53 as "\"example.com/app/internal/store\"""#,
+                r#"cmd/tool/main.go > internal/store/store.go at 21..53 as "\"example.com/app/internal/store\"""#,
+                r#"internal/store/store_test.go > internal/store/sql.go at 27..59 as "\"example.com/app/internal/store\"""#,
+                r#"internal/store/store_test.go > internal/store/store.go at 27..59 as "\"example.com/app/internal/store\"""#,
+                r#"main.go > internal/store/sql.go at 31..63 as "\"example.com/app/internal/store\"""#,
+                r#"main.go > internal/store/store.go at 31..63 as "\"example.com/app/internal/store\"""#,
             ],
             causes: &[
-                "`example.com/app/missing` names a package of the module that no directory of Go files is",
+                "`example.com/app/missing` names a package of the module that no directory of Go files is (file 6)",
             ],
         }),
     },
@@ -48,16 +50,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || WITH_A_BROKEN_MANIFEST,
         expect: Expect::Value(Reading {
             rows: &[],
-            causes: &["b/go.mod declares no module the imports of its files could be linked to"],
+            causes: &[
+                "b/go.mod declares no module the imports of its files could be linked to (file 0)",
+            ],
         }),
     },
 ];
 
 fn subject(files: Input) -> Value {
-    reading::<SourceDependencyItem>(files)
+    projects::reading::<SourceDependencyItem, _>(&crate::fixtures::manifest::worker(), files)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(
+        &crate::fixtures::manifest::worker(),
+        &SourceDependencyItem,
+        Relation::SourceDependency,
+        CASES,
+    );
 }

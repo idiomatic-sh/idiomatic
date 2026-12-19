@@ -1,12 +1,13 @@
 //! The `model_lexical` concept's interface.
-
-use super::types::{LexicalModel, NodeClass, ScopeForm, SyntaxForm, TypedTree, WalkNames};
+use super::types::{ImportOrigin, LexicalModel, NodeClass, ScopeForm, SyntaxForm, TypedTree};
 use crate::domain::model_names::types::{NameCode, NameTable};
 use ruff_python_ast::AnyNodeRef;
-use ryo_language::{ByteSpan, Count, Position};
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::Position;
 
 /// The `model_lexical` concept interface.
-pub(crate) trait ModelLexical {
+pub(crate) trait ModelLexicalServicePort: BuildLexicalServicePort {
     /// Converts a node position to a slice index.
     #[must_use = "the caller indexes into per-node vectors with this offset"]
     fn index_of(&self, at: Position) -> Count;
@@ -48,10 +49,6 @@ pub(crate) trait ModelLexical {
     #[must_use = "returns a value that should be used by the caller"]
     fn name_of(&self, model: &LexicalModel, at: Position) -> NameCode;
 
-    /// The name the node carries, interned: a name's identifier, an attribute's attribute, an identifier's text; the code of no
-    /// name for every other node. The walk calls it as each node opens.
-    fn named(&self, names: &mut NameTable, node: AnyNodeRef<'_>) -> NameCode;
-
     /// How a node of the class `class` opens a namespace, when it opens one.
     #[must_use = "returns a value that should be used by the caller"]
     fn scope_form(&self, class: NodeClass) -> Option<ScopeForm>;
@@ -60,25 +57,21 @@ pub(crate) trait ModelLexical {
     #[must_use = "returns a value that should be used by the caller"]
     fn syntax_form(&self, class: NodeClass) -> SyntaxForm;
 
-    /// Reads the node just opened at `at` into the lexical part the walk writes: what it is, the scope it is evaluated in, its
-    /// name (interned into `names`), whether it is an annotation, and what it does with its name. Every earlier place, its
-    /// parent's included, is read before it; `nodes`, `parents` and `ends` hold the places so far (an open node ends after
-    /// itself).
+    /// Record one node, including its import origin when it is an alias. The caller interns
+    /// names before opening each node and visits earlier positions, including the parent, first.
     fn opened(
         &self,
         model: &mut LexicalModel,
-        names: &mut NameTable,
-        nodes: &[AnyNodeRef<'_>],
-        parents: &[Position],
-        ends: &[Position],
+        tree: TypedTree<'_, '_>,
         at: Position,
+        name: NameCode,
+        origin: Option<ImportOrigin>,
     );
+}
 
-    /// Builds the lexical part of the model for one file: the walk wrote it as each node opened (`opened`); it is copied, with
-    /// the names the walk interned.
+/// Builds the file's lexical model.
+pub(crate) trait BuildLexicalServicePort {
+    /// Builds the lexical part of the model and its name table directly from `tree` on demand,
+    /// reusing existing vector capacities across files.
     fn build(&self, model: &mut LexicalModel, names: &mut NameTable, tree: TypedTree<'_, '_>);
-
-    /// Forgets every name the walk interned and the lexical part it wrote, keeping the buffers: what a walk of the next file starts
-    /// from.
-    fn cleared(&self, walked: &mut WalkNames);
 }

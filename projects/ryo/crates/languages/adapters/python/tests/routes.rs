@@ -6,5 +6,9 @@
 mod support;
 
 fn main() {
-    support::run("routes", None, env!("CARGO_MANIFEST_DIR"));
+    assert_eq!(
+        support::run("routes", support::ManifestDir(env!("CARGO_MANIFEST_DIR"))),
+        Ok(()),
+        "frozen routes checks must pass"
+    );
 }

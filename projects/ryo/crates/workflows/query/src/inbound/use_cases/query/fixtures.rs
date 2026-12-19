@@ -1,182 +1,255 @@
-//! Local self-contained fakes for `query` use-case unit proofs (pure in-memory doubles).
+// ignore: idiomatic.arch/file-length - Cohesive unit-proof test doubles (FakeScan, CountingKernelLoad, and HarnessOptions/UseCaseParts builders) for the unified `query` use case (nu-hex closes inbound/use_cases/query/fixtures/ to contract.rs only).
 
+//! Self-contained test doubles and builders for unified `query` use-case unit proofs.
 use super::constants::{
     FIXTURE_BROKEN_MARKER, FIXTURE_BROKEN_QUERY, FIXTURE_BROKEN_RELATION, FIXTURE_COLUMN_LINES,
-    FIXTURE_CROSS_FILE_RELATION, FIXTURE_LINE_COUNT_QUERY, FIXTURE_MISSING_REASON,
-    FIXTURE_PARSE_EXPECT, FIXTURE_PREPARE_EXPECT, FIXTURE_RELATION_LINE_COUNT,
-    FIXTURE_REPO_PARTIAL, FIXTURE_REPO_ROOT, FIXTURE_RULE_ID_EXPECT,
+    FIXTURE_LINE_COUNT_QUERY, FIXTURE_MISSING_REASON, FIXTURE_PARSE_EXPECT, FIXTURE_PREPARE_EXPECT,
+    FIXTURE_RELATION_LINE_COUNT, FIXTURE_REPO_ROOT, FIXTURE_RULE_ID_EXPECT,
 };
-use crate::application::pipeline::types::{CaseSource, Corpus, CorpusQueryRequest, NamedQuery};
-use crate::domain::admit::types::{QueryApplicability, SourceLanguage};
-use crate::domain::route::types::RequestHosts;
-use crate::inbound::use_cases::query::use_case::{QueryEnv, QueryPorts, QueryUseCaseImpl};
+use super::interface::QueryUseCase;
+use super::types::{
+    BatchQueryRequest, ExecutableMode, InlineSource, QueryCorpus, QueryDiagnostic, QueryLanguage,
+    QueryProjectScope, QueryRule, QuerySourceBody, RefusalAttribution, RuleApplicability,
+    RulePathFilter, SelectedHeadings,
+};
+use crate::application::budget::factory as budget_factory;
+use crate::application::budget::interface::BudgetServicePort;
+use crate::application::budget::types::BudgetLimit;
+use crate::application::pipeline::concepts::slot_observer::factory as slot_observer_factory;
+use crate::application::pipeline::factory as pipeline_factory;
+use crate::application::pipeline::interface::PipelineServicePort;
+use crate::application::pipeline::types::{
+    CorePipelineParts, PipelineDomain, SelectedCache, SelectedCorpus, SelectedRefusal,
+    SelectedRuntime, SelectedSessionReport, SelectedStorage, UnclaimedPolicy,
+};
+use crate::cases_test::catalog as catalog_factory;
+use crate::cases_test::engine as engine_factory;
+use crate::cases_test::language::EmptyLanguage;
+use crate::cases_test::plan as plan_factory;
+use crate::cases_test::route as route_factory;
+use crate::cases_test::tables::{Store as FakeStore, TestTable as FakeAnswers};
+use crate::domain::admit::factory as admit_factory;
+use crate::domain::admit::interface::AdmitServicePort;
+use crate::domain::answer_codec::concepts::key_inputs::factory as key_inputs_factory;
+use crate::domain::answer_codec::concepts::key_inputs::interface::KeyInputsServicePort;
+use crate::domain::answer_codec::factory as answer_codec_factory;
+use crate::domain::answer_codec::interface::AnswerCodecServicePort;
+use crate::domain::decode::concepts::batch_decode::factory as batch_decode_factory;
+use crate::domain::decode::concepts::batch_decode::interface::BatchDecodeServicePort;
+use crate::domain::decode::factory as decode_factory;
+use crate::domain::decode::interface::DecodeServicePort;
+use crate::domain::route::concepts::engine_plan::factory as engine_plan_factory;
+use crate::domain::route::concepts::engine_plan::interface::EnginePlanServicePort;
+use crate::domain::route::interface::RouteServicePort;
 use crate::outbound::cache::fixtures::fake::CacheFake;
 use crate::outbound::corpus::fixtures::fake::CorpusFake;
-use crate::outbound::corpus::types::{ClosedInventory, ProjectAuthorityInputs, RepositorySource};
-use crate::outbound::load::interface::LoadPort;
-use crate::outbound::load::types::LoadGroups;
-use crate::outbound::path_globs::fixtures::fake::PathGlobsFake;
+use crate::outbound::corpus::types::CorpusFile;
+use crate::outbound::load::interface::LoadOutboundPort;
+use crate::outbound::load::types::{LoadGroup, LoadGroups};
+use crate::outbound::memory::fixtures::fake::MemoryFake;
+use crate::outbound::memory::types::{MemoryBytes, SelectedMemory};
+use crate::outbound::path_globs::adapters::globset::factory as globset_globs;
+use crate::outbound::query_headings::adapters::empty::factory as empty_headings;
+use crate::outbound::query_headings::interface::QueryHeadingsOutboundPort;
 use crate::outbound::refusal::fixtures::fake::RefusalFake;
+use crate::outbound::refusal::types::Refusal;
 use crate::outbound::scheduler::fixtures::fake::SchedulerFake;
-use crate::outbound::scheduler::types::WorkerCount;
+use crate::outbound::scheduler::types::{SchedulerFailure, SelectedScheduler, WorkerCount};
 use crate::outbound::session_report::fixtures::fake::SessionReportFake;
+use core::marker::PhantomData;
 use instrumentation::recording::Recorder;
-use ryo_engine::{
-    AnswerWords, ClosedPopulations, CrossFile, CrossFileAnswer, CrossFileAnswers, CrossFileError,
-    CrossFileRun, CrossFileSink, FileAnswers, Handover, Handovers, JobRules, OpenCounters,
-    PartialCause, PartialPlace, PartialRead, PartialRelation, ProjectInputs, ProjectPopulation,
-    RuleAnswer, RuleCount, RuleOutcome, Scan, ScanCounters, ScanFile, ScanInputs, ScanResult,
-    ScanWorkers, WorkerState,
+use instrumentation::{Instruments, Off};
+use ryo_engine::answers::types::{AnswerWords, RowKeeping};
+use ryo_engine::cross_file::interface::CrossFileServicePort;
+use ryo_engine::host_tables::interface::HostTablesServicePort;
+use ryo_engine::missing::interface::MissingServicePort;
+use ryo_engine::project_tables::interface::ProjectTablesServicePort;
+use ryo_engine::scan::concepts::catalog_snapshot::interface::CatalogSnapshotServicePort as _;
+use ryo_engine::scan::errors::PartialCause;
+use ryo_engine::scan::interface::{
+    CrossFileSinkServicePort, ScanPreparationServicePort, ScanServicePort, ScanSessionServicePort,
+    ScanWorkersServicePort, WorkerStateServicePort,
 };
-use ryo_language::{
-    FilePath, FileProject, GivenProjectInventory, LanguageConnection, LanguageError, LanguagePort,
-    LinkedNames, ManifestReading, ProjectAnswer, ProjectEntries, ProjectSearchScope, ProjectToRead,
-    SymbolTableService, UnknownReasons,
+use ryo_engine::scan::types::{
+    FileAnswers, FileRead, JobRules, OpenCounters, PartialRead, PartialRelation, RuleAnswer,
+    RuleCount, RuleOutcome, ScanCounters, ScanFile, ScanInputs, ScanResult,
 };
-use ryo_operators::{
-    CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
-    PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
+use ryo_language::author::types::{FilePath, RootPath, ToolMessage};
+use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort;
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::interface::PrepareServicePort;
+use ryo_operators::prepare::types::{PreparedProgram, RuleOrdinal, StepScope};
+use ryo_operators::steps::types::{RelationInput, StepNumber};
+use ryo_plan::expansion::types::{EmitSubject, PlanEmit, PlanRelation, RelationSource, RuleEmit};
+use ryo_plan::lower::errors::WrittenText;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::schema::RuleId;
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, LogicalInputs, Plan, PlannedRule, WorkerRule,
 };
-use ryo_plan::lower::service::{LowerEnv, LowerParts};
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
-use ryo_plan::{
-    BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerService, Plan, PlanEmit,
-    PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleId, RuleSlice, WorkerRule,
-    WrittenText,
-};
-use ryo_programs::{
+use ryo_plan::partition::types::{RuleCut, RuleSlice};
+use ryo_programs::load::errors::RuleRefusal;
+use ryo_programs::load::types::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
-    LoadedRules, RefusedRule, RuleCoverage, RuleRefusal, programs,
+    LoadedRules, ProgramParts, Programs, RefusedRule, RuleCoverage,
 };
-use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabularies, Relation, RelationName, RowWriter,
-    TermsService,
-};
-use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
-use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, StoreFactory,
-    WorkerShare,
-};
-use ryo_tree::LocateService;
+use ryo_relations::catalog::interface::CatalogServicePort;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::{HostedRelation, RelationName};
+use ryo_relations::row_writer::types::Missing;
+use ryo_ryoql::parse::types::RuleText;
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, ShapeColumn};
+use ryo_table::tables::types::WorkerShare;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::domain::route::service_test::fake_store::{
-    Store as FakeStore, TestTable as FakeAnswers,
-};
+pub(crate) mod contract;
 
-/// Scripted per-file scan behavior for `FakeScan`.
+/// Scripted per-file scan behavior for [`FakeScan`].
 #[derive(Clone, Debug)]
 pub(crate) enum ScanBehavior {
     /// Emit one row per scanned file carrying the file's byte length as a number at `(1, 1)`.
     EmitByteLength,
+    /// Emit `count` rows per scanned file numbered `1..=count`.
+    EmitFixedCount(usize),
+    /// Emit rows, syntax skips (len % 7 == 0), and partial reads (len % 5 == 0).
+    Rich,
 }
 
-/// Worker scratch handle for `FakeScan`.
+/// Worker scratch handle for [`FakeScan`].
 #[derive(Debug)]
 pub(crate) struct FakeScratch;
 
-impl WorkerState for FakeScratch {
+impl WorkerStateServicePort for FakeScratch {
     fn open_counters(&self) -> OpenCounters {
         OpenCounters::default()
     }
     fn close(self) {}
 }
 
-/// Self-contained fake [`Scan`] counting scan invocations and emitting deterministic rows.
-#[derive(Clone, Debug)]
-pub(crate) struct FakeScan {
-    /// Total file scans observed.
-    pub(crate) scans: Arc<AtomicUsize>,
-    /// Scripted answer behavior.
-    pub(crate) behavior: ScanBehavior,
-}
+/// Preparation reader bound to [`FakeScan`].
+pub(crate) struct FakeScanPrep;
 
-impl FakeScan {
-    /// Builds a scan fake with custom scripted behavior.
-    pub(crate) fn with_behavior(behavior: ScanBehavior) -> Self {
-        Self {
-            scans: Arc::new(AtomicUsize::new(0_usize)),
-            behavior,
-        }
+impl<'p, P, H, W> From<(&FakeScan<P, H>, &'p [H], &'p [W], &'p W)> for FakeScanPrep
+where
+    H: HostTablesServicePort + 'p,
+    W: SourceWordsServicePort + 'p,
+{
+    fn from(_: (&FakeScan<P, H>, &'p [H], &'p [W], &'p W)) -> Self {
+        Self
     }
 }
 
-impl ScanWorkers for FakeScan {
-    type Locate = LocateService<Recorder>;
-    type Store = FakeStore;
-    type Host = RequestHosts;
-    type Project = ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>;
-    type Shared<'p>
-        = ()
-    where
-        Self::Host: 'p;
-    type Scratch<'s>
-        = FakeScratch
-    where
-        Self: 's;
+impl<'p> ScanPreparationServicePort<'p> for FakeScanPrep {
+    type Shared = ();
+    fn share(self, _inputs: ScanInputs<'p>) -> Self::Shared {}
+}
 
-    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
-    where
-        Self::Host: 'p,
-    {
-    }
+/// Per-file scan session bound to [`FakeScan`].
+pub(crate) struct FakeScanSession<'a, P, H> {
+    scan: &'a FakeScan<P, H>,
+}
 
-    fn open<'s, 'p>(
-        &'s self,
-        _shared: &'s Self::Shared<'p>,
-        _share: WorkerShare,
-        _rules: JobRules<'s>,
-    ) -> Self::Scratch<'s>
-    where
-        Self::Host: 'p,
-    {
-        FakeScratch
+impl<'a, P, H, O, X>
+    From<(
+        &'a FakeScan<P, H>,
+        &'a [P],
+        &'a O,
+        &'a mut X,
+        &'a mut FakeScratch,
+    )> for FakeScanSession<'a, P, H>
+where
+    P: ProjectTablesServicePort<Recorder> + 'a,
+    H: HostTablesServicePort,
+    O: FileProjectServicePort + 'a,
+    X: CrossFileSinkServicePort<FakeStore, Recorder> + 'a,
+{
+    fn from(
+        parts: (
+            &'a FakeScan<P, H>,
+            &'a [P],
+            &'a O,
+            &'a mut X,
+            &'a mut FakeScratch,
+        ),
+    ) -> Self {
+        Self { scan: parts.0 }
     }
 }
 
-impl Scan for FakeScan {
-    fn scan<'s, X, O>(
-        &'s self,
-        file: ScanFile<'_, Self::Project, O>,
-        _scratch: &mut Self::Scratch<'s>,
-        findings: &mut FileAnswers<Self::Store>,
-        _cross_file: &mut X,
-    ) -> ScanResult
-    where
-        X: CrossFileSink<Self::Store>,
-        O: FileProject,
-    {
-        let _prev = self.scans.fetch_add(1_usize, Ordering::SeqCst);
-        let byte_len = match file.read {
-            ryo_engine::FileRead::Available { bytes, .. } => {
+impl<P, H> ScanSessionServicePort<FakeAnswers> for FakeScanSession<'_, P, H> {
+    fn scan(self, file: ScanFile<'_>, findings: &mut FileAnswers<FakeAnswers>) -> ScanResult {
+        let _prev = self.scan.scans.fetch_add(1_usize, Ordering::SeqCst);
+        let len = match file.read {
+            FileRead::Available { bytes, .. } => {
                 let slice: &[u8] = bytes.into();
                 u64::try_from(slice.len()).unwrap_or(u64::MAX)
             }
-            ryo_engine::FileRead::Missing(_) | ryo_engine::FileRead::Unreadable(_) => 0_u64,
+            FileRead::Missing(_) | FileRead::Unreadable(_) => 0_u64,
         };
-
         for enabled in file.rules.rules {
-            let answer = match &self.behavior {
+            let answer = match self.scan.behavior {
                 ScanBehavior::EmitByteLength => RuleAnswer::Rows {
                     rows: FakeAnswers::from_rows(
                         vec![CellKind::Number],
-                        vec![(vec![CellWord::from(byte_len)], 1_u32, 1_u32)],
+                        vec![(vec![CellWord::from(len)], 1_u32, 1_u32)],
                     ),
-                    words: AnswerWords::new(),
+                    words: AnswerWords::default(),
                     partial: Vec::new(),
                 },
+                ScanBehavior::EmitFixedCount(count) => {
+                    let rows = (1_u64..=u64::try_from(count).unwrap_or(u64::MAX))
+                        .map(|num| {
+                            (
+                                vec![CellWord::from(num)],
+                                u32::try_from(num).unwrap_or(1_u32),
+                                1_u32,
+                            )
+                        })
+                        .collect();
+                    RuleAnswer::Rows {
+                        rows: FakeAnswers::from_rows(vec![CellKind::Number], rows),
+                        words: AnswerWords::default(),
+                        partial: Vec::new(),
+                    }
+                }
+                ScanBehavior::Rich => {
+                    if len.is_multiple_of(7_u64) && len > 0_u64 {
+                        RuleAnswer::SyntaxRejected
+                    } else {
+                        let partial = if len.is_multiple_of(5_u64) && len > 0_u64 {
+                            vec![PartialRead {
+                                relation: PartialRelation::Catalog(Relation::FilesystemLineCount),
+                                cause: PartialCause::from("unrecognized".to_owned()),
+                                lacking: Missing::Any,
+                            }]
+                        } else {
+                            Vec::new()
+                        };
+                        RuleAnswer::Rows {
+                            rows: FakeAnswers::from_rows(
+                                vec![CellKind::Number],
+                                vec![(vec![CellWord::from(len)], 1_u32, 1_u32)],
+                            ),
+                            words: AnswerWords::default(),
+                            partial,
+                        }
+                    }
+                }
             };
             findings.rules.push(RuleOutcome {
                 binding: enabled.binding,
                 answer,
             });
         }
-
         ScanResult {
             counters: ScanCounters {
                 files_lent: Count::from(1_usize),
@@ -188,233 +261,122 @@ impl Scan for FakeScan {
             status: Ok(()),
         }
     }
+}
 
-    fn visit_file<O, R>(
-        &self,
-        _file: ryo_engine::WorkerFile<
-            '_,
-            '_,
-            Self::Store,
-            Self::Locate,
-            Self::Host,
-            Self::Project,
-            O,
-        >,
-        _reader: &mut R,
-    ) -> ScanResult
+/// Self-contained fake [`ScanServicePort`] counting scan invocations and emitting deterministic rows.
+#[derive(Clone, Debug)]
+pub(crate) struct FakeScan<P, H> {
+    marker: PhantomData<fn() -> (P, H)>,
+    /// Total file scans observed.
+    pub(crate) scans: Arc<AtomicUsize>,
+    /// Scripted answer behavior.
+    pub(crate) behavior: ScanBehavior,
+    instruments: Recorder,
+}
+
+impl<P, H> FakeScan<P, H> {
+    /// Builds a scan fake bound to `cross_file`'s population and `route`'s host-table type.
+    pub(crate) fn for_ports<Cf, Rt>(
+        _cross_file: &Cf,
+        _route: &Rt,
+        behavior: ScanBehavior,
+        instruments: Recorder,
+    ) -> Self
     where
-        O: FileProject,
-        R: ryo_language::TypedReader,
+        Cf: CrossFileServicePort<Instruments = Recorder, Store = FakeStore, Population = P>,
+        Rt: RouteServicePort<Host = H>,
     {
-        ScanResult {
-            counters: ScanCounters::default(),
-            status: Ok(()),
+        Self {
+            marker: PhantomData,
+            scans: Arc::new(AtomicUsize::new(0_usize)),
+            behavior,
+            instruments,
         }
     }
 }
 
-/// Self-contained fake [`CrossFile`] emitting scripted cross-file answers when called.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct FakeCrossFile {
-    /// Total cross-file calls observed.
-    pub(crate) calls: Arc<AtomicUsize>,
-    /// Optional row value emitted for each cross-file rule.
-    pub(crate) emit_word: Option<CellWord>,
-}
-
-impl CrossFile for FakeCrossFile {
-    type Store = FakeStore;
-    type Host = RequestHosts;
+impl<P, H> ScanWorkersServicePort for FakeScan<P, H>
+where
+    P: ProjectTablesServicePort<Recorder>,
+    H: HostTablesServicePort,
+{
     type Instruments = Recorder;
-    type Symbols = SymbolTableService;
-
-    fn project_population<O>(
-        &self,
-        _programs: &ryo_programs::Programs,
-        _selected: &[RuleOrdinal],
-        inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>
-    where
-        O: FileProject,
-    {
-        struct FakeCrossFileEnv;
-        impl ryo_engine::CrossFileEnv for FakeCrossFileEnv {
-            type Language = FakeLanguage;
-            type Stores = FakeStoreFactory;
-            type Host = RequestHosts;
-            type Catalog = CatalogService;
-            type Description = DescriptionService;
-            type Operators = OperatorCatalogService<Recorder>;
-            type Symbols = SymbolTableService;
-            type Run = RunService<
-                KernelsService<CompareService<Recorder>, Recorder>,
-                StopsService<Recorder>,
-                Recorder,
-            >;
-            type Locate = LocateService<Recorder>;
-            type Spread = ryo_engine::SerialSpread<Recorder>;
-            type Budget = ryo_engine::UnboundedBudget<Recorder>;
-            type Missing = DummyMissing;
-            type Instruments = Recorder;
-        }
-        let rec = Recorder::default();
-        let service =
-            ryo_engine::CrossFileService::new(ryo_engine::CrossFileParts::<FakeCrossFileEnv> {
-                language: FakeLanguage,
-                stores: FakeStoreFactory,
-                catalog: CatalogService,
-                description: DescriptionService,
-                operators: OperatorCatalogService::new(rec.clone()),
-                symbols: SymbolTableService,
-                run: RunService::new(
-                    KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
-                    StopsService::new(rec.clone()),
-                    rec.clone(),
-                ),
-                locate: LocateService::new(rec.clone()),
-                spread: ryo_engine::SerialSpread::new(rec.clone()),
-                budget: ryo_engine::UnboundedBudget::new(rec.clone()),
-                missing: DummyMissing,
-                instruments: rec,
-            });
-        let dummy_programs = programs(
-            FrozenDictionary::default(),
-            ryo_symbols::TextId::from(0_u32),
-            Vec::new(),
-            Vec::new(),
-        );
-        service.project_population(&dummy_programs, &[], inputs)
-    }
-
-    fn receive(&self, _handover: &mut Handover<Self::Store>) {}
-
-    fn cross_file<O>(
-        &self,
-        run: CrossFileRun<'_, Self::Host, O>,
-        _handed: Handovers<Self::Store>,
-        _retained: &mut ClosedPopulations<FakeAnswers>,
-    ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
-    where
-        O: FileProject,
-    {
-        let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
-        let mut rules = Vec::new();
-        if let Some(word) = self.emit_word {
-            for req in run.requests {
-                for closed in req.rules {
-                    rules.push(CrossFileAnswer {
-                        request: req.request,
-                        rule: closed.rule,
-                        answer: RuleAnswer::Rows {
-                            rows: FakeAnswers::from_rows(
-                                vec![CellKind::Number],
-                                vec![(vec![word], 2_u32, 3_u32)],
-                            ),
-                            words: AnswerWords::new(),
-                            partial: Vec::new(),
-                        },
-                        skipped: Box::new([]),
-                        partial: Box::new([ryo_engine::CrossFilePartial {
-                            at: PartialPlace::Repository,
-                            read: PartialRead {
-                                relation: PartialRelation::Named(RelationName::from(
-                                    FIXTURE_CROSS_FILE_RELATION.to_owned(),
-                                )),
-                                cause: PartialCause::from(FIXTURE_REPO_PARTIAL.to_owned()),
-                                lacking: ryo_relations::Missing::Any,
-                            },
-                        }]),
-                    });
-                }
-            }
-        }
-        Ok(CrossFileAnswers {
-            rules,
-            unread: Box::new([]),
-            dependencies: Vec::new(),
-        })
-    }
-}
-
-/// Minimal `StoreFactory` for empty population construction in `FakeCrossFile`.
-#[derive(Clone, Debug, Default)]
-struct FakeStoreFactory;
-
-impl StoreFactory for FakeStoreFactory {
     type Store = FakeStore;
-    fn worker(&self, _share: WorkerShare) -> Self::Store {
-        FakeStore
+    type Host = H;
+    type Project = P;
+    type Shared<'p> = ();
+    type Scratch<'s>
+        = FakeScratch
+    where
+        Self: 's;
+    type Preparation<'a, 'p, W>
+        = FakeScanPrep
+    where
+        Self: 'a,
+        Self::Host: 'p,
+        W: SourceWordsServicePort + 'p;
+
+    fn open<'s, 'p>(
+        &'s self,
+        _shared: &'s Self::Shared<'p>,
+        _share: WorkerShare,
+        _rules: JobRules<'s>,
+    ) -> Self::Scratch<'s>
+    where
+        'p: 's,
+    {
+        FakeScratch
     }
 }
 
-/// Minimal `MissingContribution` helper for empty population construction.
+impl<P, H> ScanServicePort for FakeScan<P, H>
+where
+    P: ProjectTablesServicePort<Recorder>,
+    H: HostTablesServicePort,
+{
+    type Session<'a, 's, O, X>
+        = FakeScanSession<'a, P, H>
+    where
+        Self: 's,
+        's: 'a,
+        O: FileProjectServicePort + 'a,
+        X: CrossFileSinkServicePort<Self::Store, Self::Instruments> + 'a,
+        Self::Project: 'a;
+
+    fn instruments(&self) -> &Self::Instruments {
+        &self.instruments
+    }
+}
+
+/// Minimal [`MissingServicePort`] helper for empty population construction.
 #[derive(Clone, Debug, Default)]
-struct DummyMissing;
+pub(crate) struct DummyMissing;
 
-impl ryo_engine::MissingContribution for DummyMissing {
-    fn missing_contribution(
-        &self,
-        _root: &ryo_language::RootPath,
-        _path: &FilePath,
-    ) -> ryo_language::ToolMessage {
-        ryo_language::ToolMessage::from(FIXTURE_MISSING_REASON.to_owned())
+impl MissingServicePort for DummyMissing {
+    fn missing_contribution(&self, _root: &RootPath, _path: &FilePath) -> ToolMessage {
+        ToolMessage::from(FIXTURE_MISSING_REASON.to_owned())
     }
 }
 
-/// Minimal `LanguagePort` with no linked languages.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct FakeLanguage;
-
-impl LanguagePort for FakeLanguage {
-    fn connections(&self) -> &[LanguageConnection] {
-        &[]
-    }
-    fn kind_vocabularies(&self) -> KindVocabularies {
-        KindVocabularies(Vec::new())
-    }
-    fn linked(&self) -> LinkedNames {
-        LinkedNames::default()
-    }
-    fn project(
-        &self,
-        _project: &ProjectToRead<'_>,
-        _symbols: &mut ryo_language::Symbols,
-        _rows: &mut dyn RowWriter,
-    ) -> Result<ProjectAnswer, LanguageError> {
-        Ok(ProjectAnswer::default())
-    }
-    fn project_entries(&self, _project: &ProjectToRead<'_>) -> ProjectEntries {
-        ProjectEntries::default()
-    }
-    fn reads_manifest(&self, _path: &FilePath) -> ManifestReading {
-        ManifestReading::NotRead
-    }
-    fn unknown_reasons(&self) -> UnknownReasons {
-        UnknownReasons::default()
-    }
+/// Assembles a minimal cross-file service over [`FakeStore`] and [`EmptyLanguage`].
+pub(crate) fn fake_cross_file(
+    rec: Recorder,
+) -> impl CrossFileServicePort<Store = FakeStore, Stores = FakeStore, Instruments = Recorder> {
+    engine_factory::cross_file(
+        Arc::new(FakeStore),
+        Arc::new(EmptyLanguage::default()),
+        DummyMissing,
+        engine_factory::budget(rec.clone()),
+        engine_factory::serial_spread(rec.clone()),
+        rec,
+    )
 }
 
-/// Environment wiring `LowerService::logical` for fixture program preparation.
-struct FixtureLowerEnv;
-
-impl LowerEnv for FixtureLowerEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Recorder>;
-    type Expand =
-        ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Recorder>, Recorder>;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Recorder>, Recorder>;
-    type Typing =
-        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Recorder>;
-    type Passes = PassesService<Recorder>;
-    type Partition = PartitionService<Recorder>;
-    type Instruments = Recorder;
-}
-
-/// Self-contained `LoadPort` test double building valid prepared `Programs` through public
-/// `ryo_programs::programs(...)` and refusing rules containing the broken fixture marker.
+/// Self-contained [`LoadOutboundPort`] test double building valid prepared `Programs` and refusing
+/// broken rules.
 #[derive(Clone, Debug)]
 pub(crate) struct CountingKernelLoad {
-    /// Total `LoadPort::load` envelope calls observed.
+    /// Total `LoadOutboundPort::load` calls observed.
     pub(crate) calls: Arc<AtomicUsize>,
 }
 
@@ -427,8 +389,7 @@ impl CountingKernelLoad {
     }
 }
 
-/// Builds one admitted rule entry from a prepared program.
-fn fixture_admitted_entry(rule: RuleOrdinal, plan: ryo_operators::PreparedProgram) -> LoadEntry {
+fn fixture_admitted_entry(rule: RuleOrdinal, plan: PreparedProgram) -> LoadEntry {
     LoadEntry {
         rule,
         result: Ok(AdmittedRule {
@@ -455,15 +416,15 @@ fn fixture_admitted_entry(rule: RuleOrdinal, plan: ryo_operators::PreparedProgra
     }
 }
 
-/// Loads one fixture rule group into [`LoadedRules`] via `LowerService::logical` + `PrepareService`.
 fn load_one_fixture_group(
-    group: &crate::outbound::load::types::LoadGroup<'_>,
-    lower: &LowerService<FixtureLowerEnv>,
-    prepare: &PrepareService<KernelsService<CompareService<Recorder>, Recorder>, Recorder>,
+    group: &LoadGroup<'_>,
+    lower: &impl LowerServicePort,
+    prepare: &impl PrepareServicePort,
 ) -> LoadedRules {
-    let mut dictionary = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let _empty = dictionary.intern(TextBytes::from(&[][..]));
-    let absent = dictionary.reserve(TextBytes::from(&[][..]));
+    let dictionary_service = catalog_factory::dictionaries(Off);
+    let mut dictionary = dictionary_service.layer(&FrozenDictionary::default());
+    let _empty = dictionary_service.intern(&mut dictionary, TextBytes::from(&[][..]));
+    let absent = dictionary_service.reserve(&mut dictionary, TextBytes::from(&[][..]));
     let mut planned_rules = Vec::new();
     let mut entries = Vec::new();
     let mut refused = Vec::new();
@@ -533,76 +494,39 @@ fn load_one_fixture_group(
             binding: BindingNumber(Count::from(0_usize)),
             slice: BindingSlice::Ordinary,
         }];
-        let prepared = lower.logical(&plan, &worker, |logical, _| {
-            prepare
-                .prepare(logical, &[], &mut dictionary)
-                .expect(FIXTURE_PREPARE_EXPECT)
-        });
+        let graph = lower.logical(&plan, &worker);
+        let inputs = LogicalInputs::from(&graph);
+        let logical = lower.program(&inputs);
+        let prepared = prepare
+            .prepare(&logical, &[], &mut dictionary)
+            .expect(FIXTURE_PREPARE_EXPECT);
         entries.push(fixture_admitted_entry(planned.rule, prepared));
     }
 
-    let frozen = ryo_symbols::intern::service::freeze(dictionary);
+    let frozen = dictionary_service.freeze(dictionary);
     LoadedRules {
-        programs: programs(frozen, absent, vec![plan], entries),
+        programs: Programs::from(ProgramParts {
+            symbols: frozen,
+            absent,
+            catalogs: vec![plan],
+            rules: entries,
+        }),
         refused,
     }
 }
 
-impl LoadPort for CountingKernelLoad {
+impl LoadOutboundPort for CountingKernelLoad {
     fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         let rec = Recorder::default();
-        let lower = LowerService::<FixtureLowerEnv>::new(LowerParts {
-            catalog: CatalogService,
-            operators: OperatorCatalogService::new(rec.clone()),
-            expand: ryo_plan::ExpansionService::new(
-                CatalogService,
-                OperatorCatalogService::new(rec.clone()),
-                rec.clone(),
-            ),
-            kind_check: ryo_plan::KindCheckService::new(
-                CatalogService,
-                CompareService::new(rec.clone()),
-                rec.clone(),
-            ),
-            typing: ryo_plan::TypingService::new(
-                CatalogService,
-                DescriptionService,
-                TermsService,
-                rec.clone(),
-            ),
-            passes: PassesService::new(rec.clone()),
-            partition: PartitionService::new(rec.clone()),
-            instruments: rec.clone(),
-        });
-        let prepare = PrepareService::new(
-            KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
-            rec,
-        );
-
+        let lower = plan_factory::lower(rec.clone());
+        let prepare = plan_factory::prepare(catalog_factory::dictionaries(rec.clone()), rec);
         groups
             .groups
             .iter()
             .map(|group| load_one_fixture_group(group, &lower, &prepare))
             .collect()
     }
-}
-
-/// Static test environment for [`QueryUseCaseImpl`].
-pub(crate) struct TestQueryEnv;
-
-impl QueryEnv for TestQueryEnv {
-    type CrossFile = FakeCrossFile;
-    type Scan = FakeScan;
-    type Language = FakeLanguage;
-    type Load = CountingKernelLoad;
-    type Corpus = CorpusFake;
-    type PathGlobs = PathGlobsFake;
-    type Cache = CacheFake;
-    type SessionReport = SessionReportFake;
-    type Refusal = RefusalFake;
-    type Scheduler = SchedulerFake;
-    type Instruments = Recorder;
 }
 
 /// Parses a valid minimal RyoQL query projecting a single `lines` number column.
@@ -620,79 +544,307 @@ pub(crate) fn rule_id(name: WrittenText) -> RuleId {
     RuleId::try_from(name).expect(FIXTURE_RULE_ID_EXPECT)
 }
 
-/// Builds a [`CorpusQueryRequest`] over in-memory given sources.
+/// Builds a [`BatchQueryRequest`] over in-memory given sources.
 pub(crate) fn given_request(
-    rules: BTreeMap<RuleId, NamedQuery>,
-    sources: Vec<CaseSource>,
-) -> CorpusQueryRequest {
-    CorpusQueryRequest {
-        project_inputs: ProjectAuthorityInputs {
-            repository: RepositorySource::FromCorpus,
-            inventory: ClosedInventory::FromCorpus,
-        },
-        given_project_inventory: GivenProjectInventory::default(),
-        source_language: SourceLanguage::Recognized,
+    rules: BTreeMap<RuleId, QueryRule>,
+    sources: Vec<InlineSource>,
+) -> BatchQueryRequest {
+    BatchQueryRequest {
         root: PathBuf::from(FIXTURE_REPO_ROOT),
-        project_search_scope: ProjectSearchScope::Undeclared,
+        corpus: QueryCorpus::Given(sources),
+        overlay: Vec::new(),
         rules,
-        files: Vec::new(),
-        hosted: Vec::new(),
-        corpus: Corpus::Given(sources),
-        beside: Vec::new(),
+        file_globs: Vec::new(),
+        host_tables: Vec::new(),
+        language: QueryLanguage::Recognized,
+        project: QueryProjectScope::default(),
     }
 }
 
-/// Builds one [`NamedQuery`] with default settings.
-pub(crate) fn named_query(query: RyoQlQuery) -> NamedQuery {
-    NamedQuery {
+/// Builds one [`QueryRule`] with default settings.
+pub(crate) fn named_query(query: RyoQlQuery) -> QueryRule {
+    QueryRule {
         observations: Vec::new(),
         query,
-        applicability: QueryApplicability::Always,
+        applicability: RuleApplicability::Always,
         parameters: BTreeMap::new(),
-        include: Vec::new(),
-        exclude: Vec::new(),
+        path_filter: RulePathFilter::default(),
     }
+}
+
+/// Builds a deterministic request with one `line_count` rule over `sources`.
+pub(crate) fn single_rule_request(sources: Vec<(&str, &str)>) -> BatchQueryRequest {
+    let mut rules = BTreeMap::new();
+    let _prev = rules.insert(
+        rule_id(WrittenText::from("r1".to_owned())),
+        named_query(line_count_query()),
+    );
+    let case_sources = sources
+        .into_iter()
+        .map(|(path, text)| InlineSource {
+            path: FilePath::from(path.to_owned()),
+            source: QuerySourceBody(text.to_owned()),
+            permission: ExecutableMode::PosixNotExecutable,
+        })
+        .collect();
+    given_request(rules, case_sources)
 }
 
 /// Bundle returned by [`build_use_case`] exposing fakes and counters for assertions.
-pub(crate) struct QueryHarness {
+pub(crate) struct QueryHarness<Q> {
     /// Subject under test.
-    pub(crate) use_case: QueryUseCaseImpl<TestQueryEnv>,
+    pub(crate) use_case: Q,
     /// Shared scan counter.
     pub(crate) scans: Arc<AtomicUsize>,
     /// Shared load counter.
     pub(crate) loads: Arc<AtomicUsize>,
 }
 
-/// Constructs a [`QueryUseCaseImpl`] wired with `workers`, `cache`, `refusal`, and `behavior`.
-pub(crate) fn build_use_case(
-    workers: WorkerCount,
-    cache: CacheFake,
-    refusal: RefusalFake,
-    behavior: ScanBehavior,
-) -> QueryHarness {
-    let scan = FakeScan::with_behavior(behavior);
+/// Builds a `PipelineDomain` bound to `route` and `kit`.
+pub(crate) fn test_domain<Rt, I>(
+    route: Rt,
+    kit: I,
+) -> PipelineDomain<
+    impl AdmitServicePort,
+    Arc<impl AnswerCodecServicePort>,
+    impl KeyInputsServicePort,
+    impl BatchDecodeServicePort<Kit = I>,
+    Rt,
+    impl EnginePlanServicePort,
+    impl CatalogServicePort + Send + Sync,
+>
+where
+    Rt: RouteServicePort,
+    I: Instruments,
+{
+    let cat = catalog_factory::catalog(kit.clone());
+    let admit = admit_factory::new(kit.clone());
+    let answer_codec = Arc::new(answer_codec_factory::new(kit.clone()));
+    let key_inputs = key_inputs_factory::new(answer_codec_factory::new(kit.clone()), kit.clone());
+    let batch_decode = batch_decode_factory::new(
+        decode_factory::new(ryo_engine::answers::factory::new(kit.clone()), kit.clone()),
+        kit.clone(),
+    );
+    let engine_plan = engine_plan_factory::new(
+        catalog_factory::catalog(kit.clone()),
+        catalog_factory::description(kit.clone()),
+        admit_factory::new(kit.clone()),
+        route_factory::new(kit.clone()),
+        kit.clone(),
+    );
+    let catalog_snapshot = ryo_engine::scan::concepts::catalog_snapshot::factory::new(
+        catalog_factory::catalog(kit.clone()),
+        kit,
+    )
+    .capture();
+    PipelineDomain {
+        admit,
+        answer_codec,
+        key_inputs,
+        batch_decode,
+        route,
+        engine_plan,
+        catalog_snapshot,
+        catalog: cat,
+    }
+}
+
+/// Options configuring [`build_custom_use_case`] for unified `query` and `rows` unit proofs.
+pub(crate) struct HarnessOptions {
+    /// Findings cache fake shared across runs.
+    pub(crate) cache: CacheFake,
+    /// In-memory corpus files for `Corpus::Disk` / `rows` calls.
+    pub(crate) corpus_files: Vec<CorpusFile>,
+    /// Refusal response returned by `RefusalFake`.
+    pub(crate) refusal: RefusalAttribution,
+    /// Scripted per-file scan behavior.
+    pub(crate) behavior: ScanBehavior,
+    /// When true, configures an unavailable scheduler.
+    pub(crate) fail_scheduler: bool,
+    /// Memory probe fake for `rows` and `check_budget`.
+    pub(crate) memory: MemoryFake,
+    /// Row retention policy.
+    pub(crate) row_keeping: RowKeeping,
+    /// Unclaimed non-code file policy.
+    pub(crate) unclaimed: UnclaimedPolicy,
+}
+
+impl Default for HarnessOptions {
+    fn default() -> Self {
+        Self {
+            cache: CacheFake::new(),
+            corpus_files: Vec::new(),
+            refusal: RefusalAttribution::Unspanned,
+            behavior: ScanBehavior::EmitByteLength,
+            fail_scheduler: false,
+            memory: MemoryFake::with_bytes(MemoryBytes::from(u64::MAX), MemoryBytes::from(0_u64)),
+            row_keeping: RowKeeping::OnePerKey,
+            unclaimed: UnclaimedPolicy::Ignore,
+        }
+    }
+}
+
+/// Function-pointer type for default empty custom-headings hook in [`UseCaseParts`].
+pub(crate) type DefaultHeadingsHook = fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic>;
+
+/// Bundle of collaborators ready to pass directly into `super::factory::new`.
+pub(crate) struct UseCaseParts<P, H, F, D, B> {
+    /// Bound pipeline service.
+    pub(crate) pipeline: P,
+    /// Selected query headings resolver.
+    pub(crate) headings: SelectedHeadings<H, F>,
+    /// Row decoder service.
+    pub(crate) decode: D,
+    /// Unified resident-memory budget guard.
+    pub(crate) budget: B,
+    /// Measurement recorder.
+    pub(crate) instruments: Recorder,
+    /// Shared scan counter.
+    pub(crate) scans: Arc<AtomicUsize>,
+    /// Shared load counter.
+    pub(crate) loads: Arc<AtomicUsize>,
+}
+
+/// Builds collaborators for `options` and `headings_fn` ready for `super::factory::new`.
+pub(crate) fn build_use_case_parts<H>(
+    options: HarnessOptions,
+    headings_fn: Option<H>,
+) -> UseCaseParts<
+    impl PipelineServicePort,
+    impl QueryHeadingsOutboundPort,
+    H,
+    impl DecodeServicePort,
+    impl BudgetServicePort,
+>
+where
+    H: Fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic> + Send + Sync,
+{
+    let rec = Recorder::default();
+    let route = route_factory::new(rec.clone());
+    let cross_file = fake_cross_file(rec.clone());
+    let scan = FakeScan::for_ports(&cross_file, &route, options.behavior, rec.clone());
     let scans = Arc::clone(&scan.scans);
     let load = CountingKernelLoad::new();
     let loads = Arc::clone(&load.calls);
-    let use_case = QueryUseCaseImpl::<TestQueryEnv>::new(
-        QueryPorts {
-            scan,
-            cross_file: FakeCrossFile::default(),
-            language: FakeLanguage,
-            load,
-            corpus: CorpusFake::from_files(Vec::new()),
-            path_globs: PathGlobsFake,
+    let domain = test_domain(route, rec.clone());
+    let core = CorePipelineParts {
+        scan,
+        cross_file,
+        language: EmptyLanguage::default(),
+        load,
+        path_globs: globset_globs::new(rec.clone()),
+    };
+    let corpus = Arc::new(SelectedCorpus::<CorpusFake, CorpusFake>::Memory(
+        CorpusFake::from_files(options.corpus_files),
+    ));
+    let observer_host = slot_observer_factory::new(
+        Arc::clone(&corpus),
+        Arc::clone(&domain.answer_codec),
+        rec.clone(),
+    );
+    let storage = SelectedStorage {
+        corpus,
+        observer_host,
+        cache: SelectedCache::<CacheFake, CacheFake, CacheFake>::Memory(options.cache),
+    };
+    let scheduler = if options.fail_scheduler {
+        SelectedScheduler::<Arc<SchedulerFake>, Arc<SchedulerFake>>::Unavailable(
+            SchedulerFailure::from("the fake was told to fail".to_owned()),
+        )
+    } else {
+        SelectedScheduler::<Arc<SchedulerFake>, Arc<SchedulerFake>>::Sequential(Arc::new(
+            SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+        ))
+    };
+    let runtime = SelectedRuntime {
+        session_report: SelectedSessionReport::<
+            SessionReportFake,
+            SessionReportFake,
+            SessionReportFake,
+        >::Off(SessionReportFake::default()),
+        refusal:
+            SelectedRefusal::<RefusalFake, fn(&RyoQlQuery, &[HostedRelation]) -> Refusal>::Port(
+                RefusalFake::answering(Refusal::from(options.refusal)),
+            ),
+        scheduler,
+    };
+    let pipeline = pipeline_factory::new(
+        core,
+        storage,
+        runtime,
+        domain,
+        options.row_keeping,
+        options.unclaimed,
+        rec.clone(),
+    );
+    let decode = decode_factory::new(ryo_engine::answers::factory::new(rec.clone()), rec.clone());
+    let budget = budget_factory::new(
+        SelectedMemory::Port(options.memory),
+        BudgetLimit::Probed,
+        rec.clone(),
+    );
+    let headings = match headings_fn {
+        Some(func) => SelectedHeadings::Custom(func),
+        None => SelectedHeadings::Port(empty_headings::new(rec.clone())),
+    };
+    UseCaseParts {
+        pipeline,
+        headings,
+        decode,
+        budget,
+        instruments: rec,
+        scans,
+        loads,
+    }
+}
+
+/// Builds default collaborators for direct `super::factory::new` invocation in contract tests.
+pub(crate) fn default_use_case_parts() -> UseCaseParts<
+    impl PipelineServicePort,
+    impl QueryHeadingsOutboundPort,
+    DefaultHeadingsHook,
+    impl DecodeServicePort,
+    impl BudgetServicePort,
+> {
+    build_use_case_parts(HarnessOptions::default(), None::<DefaultHeadingsHook>)
+}
+
+/// Constructs a `QueryUseCase` wired with `cache`, `refusal`, and `behavior`.
+pub(crate) fn build_use_case(
+    cache: CacheFake,
+    refusal: RefusalAttribution,
+    behavior: ScanBehavior,
+) -> QueryHarness<impl QueryUseCase> {
+    build_custom_use_case(
+        HarnessOptions {
             cache,
-            session_report: SessionReportFake::default(),
             refusal,
-            scheduler: SchedulerFake::with_workers(workers),
+            behavior,
+            ..HarnessOptions::default()
         },
-        Recorder::default(),
+        None::<DefaultHeadingsHook>,
+    )
+}
+
+/// Constructs a fully customizable `QueryUseCase` harness covering both `query` and `rows` modes.
+pub(crate) fn build_custom_use_case<H>(
+    options: HarnessOptions,
+    headings_fn: Option<H>,
+) -> QueryHarness<impl QueryUseCase>
+where
+    H: Fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic> + Send + Sync,
+{
+    let parts = build_use_case_parts(options, headings_fn);
+    let use_case = super::factory::new(
+        parts.pipeline,
+        parts.headings,
+        parts.decode,
+        parts.budget,
+        parts.instruments,
     );
     QueryHarness {
         use_case,
-        scans,
-        loads,
+        scans: parts.scans,
+        loads: parts.loads,
     }
 }

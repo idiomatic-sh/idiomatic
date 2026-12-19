@@ -1,14 +1,23 @@
 //! Ordered static name events within explicit evaluation phases.
-use crate::cells::types::{FileId, Integer, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-/// Ordered static name events within explicit evaluation phases.
-#[derive(Clone, Copy, Debug)]
-pub struct BindingEvent;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::BindingEvent;
+
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = BindingEvent;
+}
+
 /// Declare the reusable static binding fact.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! binding_event {
+    (@marker) => {
+        /// Ordered static name events within explicit evaluation phases.
+        #[derive(Clone, Copy, Debug)]
+        pub struct BindingEvent;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -48,4 +57,3 @@ macro_rules! binding_event {
         }
     };
 }
-binding_event!(row_types);

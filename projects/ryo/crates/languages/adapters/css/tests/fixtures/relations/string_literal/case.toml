@@ -1,0 +1,76 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.css"
+roles = ["input"]
+sha256 = "62be9c0ffe3614e83475e6991645dbaca3a33eddb34efaf7472c6472300231af"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "3a6806c27191af81054f27ce176d6c8b0da0b3d66595763e9ae535ddb57f347c"
+
+[components]
+"nodes.owned_string_rows" = "src/domain/nodes/service.rs"
+"rows.string_literal" = "src/domain/walked_targets/service.rs"
+"fill.string_literal" = "src/domain/relations/collections/relations/string_literal/item.rs"
+
+[operations]
+"nodes.owned_string_rows" = 4
+"rows.string_literal" = 4
+"fill.string_literal" = 1
+
+[[points]]
+operation = "fill.string_literal"
+point = "ryo_css::domain::relations::collections::relations::string_literal::item::StringLiteralItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"nodes.owned_string_rows" = ["decoded-rows"]
+"rows.string_literal" = ["decoded-rows"]
+"fill.string_literal" = ["decoded-rows"]
+
+# 3 decoded rows and one terminal pull per stream.
+[batch_clocks]
+"nodes.owned_string_rows" = "ryo_css::domain::nodes::service::emit_owned_string_rows"
+"rows.string_literal" = "ryo_css::domain::walked_targets::service::TargetWriter.string_literal_rows"
+
+[[points]]
+operation = "rows.string_literal"
+point = "ryo_css::domain::walked_targets::service::TargetWriter.string_literal_rows"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "fill.string_literal"
+point = "ryo_css::domain::walked_targets::service::TargetWriter.string_literal_rows"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "nodes.owned_string_rows"
+point = "ryo_css::domain::nodes::service::emit_owned_string_rows"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "fill.string_literal"
+point = "ryo_css::domain::nodes::service::emit_owned_string_rows"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "fill.string_literal"
+point = "symbols.intern"
+calls = 3
+counts = {}
+
+[[points]]
+# One encoded row for every independent row in expected.rs.
+operation = "fill.string_literal"
+point = "relations.cells.encode-row"
+calls = 3
+counts = {}

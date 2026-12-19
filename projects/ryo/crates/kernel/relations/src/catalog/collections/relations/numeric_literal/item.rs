@@ -1,17 +1,23 @@
 //! Canonical numeric payloads retain the original occurrence and source interval.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::NumericLiteral;
 
-use crate::cells::types::{FileId, Flag, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// The optional `numeric-literal` relation.
-#[derive(Clone, Copy, Debug)]
-pub struct NumericLiteral;
+impl RelationDeclaration for Declaration {
+    type Item = NumericLiteral;
+}
 
 /// Declare parser-decoded numeric literals without constraining integer precision to row words.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! numeric_literal {
+    (@marker) => {
+        /// The optional `numeric-literal` relation.
+        #[derive(Clone, Copy, Debug)]
+        pub struct NumericLiteral;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -53,5 +59,3 @@ macro_rules! numeric_literal {
         }
     };
 }
-
-numeric_literal!(row_types);

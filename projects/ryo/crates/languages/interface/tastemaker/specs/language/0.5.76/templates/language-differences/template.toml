@@ -1,0 +1,32 @@
+description = "Explain how the provider differs from the pinned standard."
+why = "The adapter test compares trees against independent fixtures. Reviewers need to know which projections and exceptions to expect and why."
+content = '''
+# {{ lang }} conformance
+
+## Differences from the standard
+
+Explain where the provider's trees or answers differ from the pinned standard and why, or state that they agree.
+'''
+
+[params]
+lang = { type = "identifier", from = "directory-name", description = "The language identifier." }
+
+[given]
+file = 'tests/standard.md'
+params = { lang = 'demo' }
+
+[[scenarios]]
+id = 'documented'
+scenario = 'The language describes its comparison with the standard.'
+given.files.'tests/standard.md' = '''
+# demo conformance
+
+## Differences from the standard
+
+The parser preserves whitespace so each tree can reproduce the source.
+'''
+
+[[scenarios]]
+id = 'missing'
+scenario = 'A missing conformance document is reported.'
+then.findings = [{ rule = 'language-differences#count', path = '.' }]

@@ -1,0 +1,5 @@
+[project]
+name="demo"
+dependencies=["requests>=2"]
+[tool.uv.sources]
+requests={git="https://github.com/psf/requests",tag="v2.32.0"}

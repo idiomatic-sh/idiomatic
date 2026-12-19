@@ -1,7 +1,6 @@
 //! The words of the `definitions` concept: what a declaration is in Go's own words.
 
-use crate::domain::signatures::types::SignatureRefinement;
-
+use crate::domain::signature_lookup::types::SignatureRefinement;
 /// A function declared outside a type.
 pub(crate) const FUNCTION: SignatureRefinement = SignatureRefinement("function");
 /// A function declared with a receiver.

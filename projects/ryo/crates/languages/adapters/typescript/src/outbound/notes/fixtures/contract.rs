@@ -1,10 +1,11 @@
 //! What every `notes` adapter must pass.
-
 use super::super::errors::NotesError;
-use super::super::interface::NotesPort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::super::interface::NotesOutboundPort;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::types::Note;
-use ryo_language::Bytes;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 
 /// What a row of the contract asks of an adapter.
 #[derive(Clone, Copy, Debug)]
@@ -59,16 +60,16 @@ fn shown(present: bool) -> Result<Value, NotesError> {
 }
 
 /// Puts `probe` to `adapter` and says what it answered.
-fn answer(adapter: &impl NotesPort, probe: Probe) -> Result<Value, NotesError> {
+fn answer(adapter: &impl NotesOutboundPort, probe: Probe) -> Result<Value, NotesError> {
     match probe {
-        Probe::NoNote => adapter.note_in(&Bytes::default()).map(|_| SOMETHING),
+        Probe::NoNote => adapter.note_in(ByteSlice::from(&[][..])).map(|_| SOMETHING),
         Probe::NotANote => adapter
-            .note_in(&Bytes::from(vec![2, 0, 0]))
+            .note_in(ByteSlice::from(&[2, 0, 0][..]))
             .map(|_| SOMETHING),
         Probe::Replaces => {
             let mut room = Bytes::from(vec![9, 9, 9, 9, 9, 9, 9, 9]);
             adapter.write(&Note::default(), &mut room);
-            let written = <&[u8]>::from(room.as_slice());
+            let written = <&[u8]>::from(ByteSlice::from(&room));
             shown(!written.is_empty() && written != [9, 9, 9, 9, 9, 9, 9, 9])
         }
     }
@@ -79,7 +80,8 @@ fn answer(adapter: &impl NotesPort, probe: Probe) -> Result<Value, NotesError> {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl NotesPort) {
-    run(CASES, Word::Succeeds, |probe| answer(adapter, probe));
-    run(CASES, Word::Refuses, |probe| answer(adapter, probe));
+pub(crate) fn check(adapter: &impl NotesOutboundPort) {
+    cases::run(CASES, Word::Succeeds, |probe| answer(adapter, probe));
+    cases::run(CASES, Word::Refuses, |probe| answer(adapter, probe));
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

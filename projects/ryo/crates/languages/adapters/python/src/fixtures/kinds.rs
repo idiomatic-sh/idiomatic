@@ -1,6 +1,5 @@
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason no relation reads it. The match
 //! has no wildcard arm, so a kind the standards gain is a compile error until it is shown.
-
 use super::contract::{KindName, KindSample, Sample, SampleText, Why};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
@@ -8,16 +7,16 @@ use crate::domain::syntax::constants::{
     EXPRESSION, EXTRA, LITERAL_TOKEN, NEVER_GIVEN, NO_TYPE_COMMENTS, NOT_A_FILE, NOT_IN_A_MODULE,
     NOT_SPLIT, OPERATOR, PART, PATTERN, PUNCTUATION, STATEMENT, TRIVIA, UNREAD_TEXT,
 };
-use crate::domain::syntax::service::{kind_bits, kinds};
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 
 /// Every kind, in the order of their numbers, with how the language shows it.
 pub(super) fn shown() -> Vec<KindSample> {
-    kinds()
+    syntax_types::kinds()
         .map(|kind| KindSample {
             kind: KindName(format!("{kind:?}").into()),
-            bits: kind_bits(kind),
+            bits: syntax_types::kind_bits(kind),
             sample: sample(kind),
         })
         .collect()

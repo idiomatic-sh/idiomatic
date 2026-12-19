@@ -1,12 +1,16 @@
 //! Local integration-test support owned by `idiomatic-sh-ryo-typescript`.
-
+use self::tables_fake as reading;
 mod allocation;
 mod conformance;
-mod contract;
+pub(crate) mod contract;
+
+// The unit and integration modules share the same typed row definitions.
+
 mod growth;
 mod numbered;
 mod points;
-mod relations;
+pub(crate) mod relations;
+pub(crate) mod replay;
 mod routes;
 mod tables_fake;
 
@@ -21,6 +25,7 @@ pub(crate) struct ManifestDir(pub(crate) &'static str);
 /// Returns a descriptive failure message if any integration check fails.
 pub(crate) fn run(target: &str, manifest_dir: ManifestDir) -> Result<(), String> {
     match target {
+        "replay" => replay::run(manifest_dir.0).map_err(|err| err.to_string()),
         "allocation" => allocation::check_allocations(manifest_dir.0),
         "conformance" => conformance::run(manifest_dir.0),
         "growth" => growth::run(manifest_dir.0),
@@ -30,3 +35,9 @@ pub(crate) fn run(target: &str, manifest_dir: ManifestDir) -> Result<(), String>
         other => Err(format!("unknown integration test target: {other}")),
     }
 }
+
+#[path = "support/provider/factory.rs"]
+mod wiring;
+
+#[path = "support/provider/fixtures.rs"]
+pub(crate) mod observe;

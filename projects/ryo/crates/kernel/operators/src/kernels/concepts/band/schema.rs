@@ -1,6 +1,9 @@
 //! Data contracts for two-source filter pushdown and sorted-band joins.
 use crate::compare::types::{Comparator, Scalar};
-use ryo_table::{CellKind, ColumnNumber};
+use crate::operands::types::ProbeMark;
+use crate::operator_catalog::collections::operators::select::types::Selection;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::CellKind;
 
 /// Which input of a two-source select plays a given role (`Left` = 0, `Right` = 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,7 +16,7 @@ pub(crate) enum BandSide {
 
 /// Whether a specialized pair/band path executed the select or fell back to standard select.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BandHandled {
+pub enum BandHandled {
     /// Specialized path executed the two-source select completely.
     Handled,
     /// Not eligible; caller should run the standard select path.
@@ -77,22 +80,13 @@ pub(crate) struct BandShape<'a> {
 
 /// Whether a two-source select executes within a single file or across multiple files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PairPhase {
-    /// Per-file execution where every row in native file tables shares the same file word.
+pub enum PairPhase {
+    /// Per-file execution where every `CellKind::File` cell is guaranteed to equal the open file.
+    SingleFileClean,
+    /// Per-file execution where inputs may carry synthetic or project-scoped file values.
     SingleFile,
     /// Cross-file execution where rows may originate from different files.
     CrossFile,
-}
-
-/// Execution context passed into two-source band and pushdown join executors.
-#[derive(Clone, Copy)]
-pub(crate) struct PairContext<'a, C> {
-    /// Pre-opened column cursors for both input sources (`columns[0]`, `columns[1]`).
-    pub columns: &'a [Vec<C>],
-    /// Logical column already bucket-filtered by `select_bucket` for each source, if any.
-    pub bucketed: [Option<ColumnNumber>; 2],
-    /// Single-file vs cross-file execution phase.
-    pub phase: PairPhase,
 }
 
 /// Decomposition of a two-source select predicate for single-source pushdown and equijoin execution.
@@ -105,4 +99,13 @@ pub(crate) struct SplitPair<'a> {
     pub right: Vec<&'a Scalar>,
     /// Cross-source conjuncts referencing both sources.
     pub cross: Vec<&'a Scalar>,
+}
+
+/// The same predicate and probe constraint must be used for every pair attempt.
+#[derive(Debug, Clone, Copy)]
+pub struct BandRequest<'a> {
+    /// Compiled candidate recipe supplied by the kernel.
+    pub(crate) select: &'a Selection,
+    /// Probe semantics for this request.
+    pub(crate) probe: &'a ProbeMark,
 }

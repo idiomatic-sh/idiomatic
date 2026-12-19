@@ -8558,7 +8558,9 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/port", include = ["greeting/src/outbound/{port}"], count = { min = 0 } },
+  { spec = "idiomatic.arch/concept", include = ["greeting/src/domain/{concept}"], count = { min = 0 } },
+  { spec = "idiomatic.arch/use-case", include = ["greeting/src/inbound/use_cases/{use-case}"], count = { min = 0 }, params = { implements = [], domain-libraries = [] } },
 ]
 '''
 then.only = ['idiomatic.arch/extension-point-ports']
@@ -9555,7 +9557,9 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/port", include = ["greeting/src/outbound/{port}"], count = { min = 0 } },
+  { spec = "idiomatic.arch/concept", include = ["greeting/src/domain/{concept}"], count = { min = 0 } },
+  { spec = "idiomatic.arch/use-case", include = ["greeting/src/inbound/use_cases/{use-case}"], count = { min = 0 }, params = { implements = [], domain-libraries = [] } },
 ]
 '''
 then.only = ['idiomatic.arch/collection-members']
@@ -10445,7 +10449,9 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/port", include = ["greeting/src/outbound/{port}"], count = { min = 0 } },
+  { spec = "idiomatic.arch/concept", include = ["greeting/src/domain/{concept}"], count = { min = 0 } },
+  { spec = "idiomatic.arch/use-case", include = ["greeting/src/inbound/use_cases/{use-case}"], count = { min = 0 }, params = { implements = [], domain-libraries = [] } },
 ]
 '''
 then.only = ['idiomatic.arch/use-case-module-beside']
@@ -11495,7 +11501,9 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/port", include = ["greeting/src/outbound/{port}"], count = { min = 0 } },
+  { spec = "idiomatic.arch/concept", include = ["greeting/src/domain/{concept}"], count = { min = 0 } },
+  { spec = "idiomatic.arch/use-case", include = ["greeting/src/inbound/use_cases/{use-case}"], count = { min = 0 }, params = { implements = [], domain-libraries = [] } },
 ]
 '''
 then.only = ['idiomatic.arch/item-contract']
@@ -12383,7 +12391,9 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/port", include = ["greeting/src/outbound/{port}"], count = { min = 0 } },
+  { spec = "idiomatic.arch/concept", include = ["greeting/src/domain/{concept}"], count = { min = 0 } },
+  { spec = "idiomatic.arch/use-case", include = ["greeting/src/inbound/use_cases/{use-case}"], count = { min = 0 }, params = { implements = [], domain-libraries = [] } },
 ]
 '''
 then.only = ['idiomatic.arch/crate/captured-workload']
@@ -13273,7 +13283,9 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/port", include = ["greeting/src/outbound/{port}"], count = { min = 0 } },
+  { spec = "idiomatic.arch/concept", include = ["greeting/src/domain/{concept}"], count = { min = 0 } },
+  { spec = "idiomatic.arch/use-case", include = ["greeting/src/inbound/use_cases/{use-case}"], count = { min = 0 }, params = { implements = [], domain-libraries = [] } },
 ]
 '''
 then.only = ['idiomatic.arch/crate/thiserror-in-errors']
@@ -14164,7 +14176,9 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/port", include = ["greeting/src/outbound/{port}"], count = { min = 0 } },
+  { spec = "idiomatic.arch/concept", include = ["greeting/src/domain/{concept}"], count = { min = 0 } },
+  { spec = "idiomatic.arch/use-case", include = ["greeting/src/inbound/use_cases/{use-case}"], count = { min = 0 }, params = { implements = [], domain-libraries = [] } },
 ]
 '''
 then.only = ['idiomatic.arch/crate/error-shape']
@@ -15014,7 +15028,9 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/port", include = ["greeting/src/outbound/{port}"], count = { min = 0 } },
+  { spec = "idiomatic.arch/concept", include = ["greeting/src/domain/{concept}"], count = { min = 0 } },
+  { spec = "idiomatic.arch/use-case", include = ["greeting/src/inbound/use_cases/{use-case}"], count = { min = 0 }, params = { implements = [], domain-libraries = [] } },
 ]
 '''
 then.only = ['idiomatic.arch/bdd-members']
@@ -15899,7 +15915,9 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/port", include = ["greeting/src/outbound/{port}"], count = { min = 0 } },
+  { spec = "idiomatic.arch/concept", include = ["greeting/src/domain/{concept}"], count = { min = 0 } },
+  { spec = "idiomatic.arch/use-case", include = ["greeting/src/inbound/use_cases/{use-case}"], count = { min = 0 }, params = { implements = [], domain-libraries = [] } },
 ]
 '''
 then.only = ['idiomatic.arch/crate/bdd-runner']

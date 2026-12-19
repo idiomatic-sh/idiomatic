@@ -1,10 +1,10 @@
 //! The `semantic_syntax` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{SemanticSyntax, SemanticSyntaxRow};
-use crate::Symbol;
-use crate::{FileId, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::SemanticSyntaxRow;
+use crate::cells::types::{FileId, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 fn row() -> SemanticSyntaxRow {
     SemanticSyntaxRow {
@@ -28,6 +28,6 @@ fn a_row_is_5_numbers_in_column_order() {
         CellWord::from(11_u64),
         CellWord::from(55_834_574_865_u64),
     ];
-    let actual = SemanticSyntax::words(row());
+    let actual = crate::cells::service_test::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

@@ -1,0 +1,1184 @@
+description = "Exercise the production builder with distinct baseline and replacement cases."
+why = "A substitution proof needs different inputs and observable expectations in the table used by the subject."
+query = '''
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let files = select file, span from nodes where kind = "source-file";
+let edges = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let excluded = select declaration as id from "decorates" where glob_any(target, "{ignore,should_panic,cfg,cfg_attr}");
+let raw-constants = select id, file from "defines" where kind = "constant" and name = "CASES";
+let constants = antijoin(left=raw-constants,right=excluded,left-on=["id"],right-on=["id"]);
+let borrows = select c.file as file,e.id as id from constants as c join edges as e on c.id=e.parent where e.kind="ref-expr";
+let tables = select b.file as file,e.id as related from borrows as b join edges as e on b.id=e.parent where e.kind="array-expr";
+let raw-cases = select l.file as file, r.id as id from tables as l join edges as r on l.related = r.parent where r.kind = "record-expr";
+let decorated-rows = select parent as id from edges where kind="attr";
+let cases = antijoin(left=raw-cases,right=decorated-rows,left-on=["id"],right-on=["id"]);
+let lists = select l.file as file, l.id as row, r.id as id from cases as l join edges as r on l.id = r.parent where r.kind = "record-expr-field-list";
+let fields = select l.file as file, l.row as row, r.id as id from lists as l join edges as r on l.id = r.parent where r.kind = "record-expr-field";
+let names = select l.id as field, r.id as id from fields as l join edges as r on l.id = r.parent where r.kind = "name-ref";
+let parts = select l.field as field, r.child as token from names as l join "syntax-child" as r on l.id = r.parent;
+let keys = select l.field as field, r.text as key from parts as l join "syntax-tree" as r on l.token = r.id;
+let expressions = select l.file as file, l.row as row, l.id as field, r.id as id from fields as l join edges as r on l.id = r.parent where r.kind != "name-ref";
+let values = select l.file as file, l.row as row, l.id as id, r.key as key from expressions as l join keys as r on l.field = r.field;
+let shapes = select l.file as file, l.row as row, l.key as key, r.shape as shape from values as l join "expression-shape" as r on l.id = r.id;
+let words-of-cases = select id, row from values where key = "word";
+let references = select occurrence as id from "reference" where target = "Word::Succeeds" or ends_with(target, "::Word::Succeeds");
+let word-paths = select w.row as row,e.id as id from words-of-cases as w join edges as e on w.id=e.parent where e.kind="path";
+let successes = select p.row as row from word-paths as p join references as r on p.id=r.id;
+let inputs = select l.file as file, l.row as row, l.shape as shape from shapes as l join successes as r on l.row = r.row where l.key = "input";
+let value-sites = select e.parent as id from edges as e join "static-call" as c on e.id=c.occurrence where glob_any(c.target,"{Expect::Value,*::Expect::Value}");
+let expected-values = select v.row as row from values as v join value-sites as e on v.id=e.id where v.key="expect";
+let outputs = select s.row as row,s.shape as shape from shapes as s join expected-values as v on s.row=v.row where s.key="expect";
+let rows = select l.file as file, l.row as row, l.shape as input, r.shape as output from inputs as l join outputs as r on l.row = r.row;
+let pairs = select l.file as file from rows as l join rows as r on l.file = r.file where l.input != r.input and l.output != r.output;
+let subjects = select id, file from "defines" where kind = "function" and name = "subject";
+let marked = select declaration as id from "decorates" where target = "test";
+let valid-subjects = antijoin(left=subjects,right=excluded,left-on=["id"],right-on=["id"]);
+let paramlists = select l.id as owner, l.file as file, r.id as id from valid-subjects as l join edges as r on l.id = r.parent where r.kind = "param-list";
+let arguments = select l.owner as owner, l.file as file, r.id as id from paramlists as l join edges as r on l.id = r.parent where r.kind = "param";
+let patterns = select id from nodes where kind = "ident-pat";
+let arities = group-count(from=arguments,keys=["owner"],count="n",distinct="id");
+let single = select a.owner as owner,a.file as file,a.id as id from arguments as a join arities as c on a.owner=c.owner where c.n=1;
+let params = axis(from=single, relation="syntax-child", direction=descendant, domain=patterns);
+let sources = select owner, file, related as id from params;
+let bodies = select l.id as owner,l.file as file,r.id as id from valid-subjects as l join edges as r on l.id=r.parent where r.kind="block-expr";
+let statements = select l.owner as owner,l.file as file,r.id as id from bodies as l join edges as r on l.id=r.parent where r.kind="stmt-list";
+let locals = select s.owner as owner,s.file as file,e.id as id from statements as s join edges as e on s.id=e.parent where e.kind="let-stmt";
+let local-slots = select l.owner as owner,l.file as file,e.id as id from locals as l join edges as e on l.id=e.parent where e.kind="ident-pat";
+let slots = union(left=sources,right=local-slots);
+let labels = select l.id as slot, l.file as file, l.owner as owner, r.id as id from slots as l join edges as r on l.id = r.parent where r.kind = "name";
+let words = select l.slot as slot, l.file as file, l.owner as owner, r.child as token from labels as l join "syntax-child" as r on l.id = r.parent;
+let bindings = select l.slot as slot, l.file as file, l.owner as owner, r.text as name from words as l join "syntax-tree" as r on l.token = r.id where r.kind = "ident";
+let shadows = select l.owner as owner from bindings as l join bindings as r on l.owner=r.owner and l.name=r.name where l.slot!=r.slot;
+let paths = select e.parent as expr,r.owner as owner,r.target as name from edges as e join "reference" as r on e.id=r.occurrence where e.kind="path";
+let ident-exprs = select p.expr as expr,p.owner as owner,p.name as name from paths as p join nodes as n on p.expr=n.id where n.kind="path-expr";
+let reads = select b.slot as slot,p.expr as expr from bindings as b join ident-exprs as p on b.owner=p.owner and b.name=p.name;
+let supplied = select r.expr as id from reads as r join sources as s on r.slot=s.id;
+let local-statements = select l.id as slot,e.parent as stmt from local-slots as l join edges as e on l.id=e.id;
+let assigned = select l.slot as slot,e.id as expr from local-statements as l join edges as e on l.stmt=e.parent where glob_any(e.kind,"*-expr");
+let bound-uses = select a.expr as src,r.expr as dst from assigned as a join reads as r on a.slot=r.slot;
+let callee-nodes = select e.parent as expr,c.occurrence as site,c.target as target,c.owner as owner,c.file as file from edges as e join "static-call" as c on e.id=c.occurrence where e.kind="path-expr";
+let qualified = select expr,site,owner,file from callee-nodes where target="super::composition::build";
+let imports = select file,binding from "static-import" where target="super::composition::build";
+let masked-imports = select i.file as file,i.binding as binding from imports as i join bindings as b on i.file=b.file and i.binding=b.name;
+let unmasked = antijoin(left=imports,right=masked-imports,left-on=["file","binding"],right-on=["file","binding"]);
+let imported = select c.expr as expr,c.site as site,c.owner as owner,c.file as file from callee-nodes as c join unmasked as i on c.file=i.file and c.target=i.binding;
+let wiring = union(left=qualified,right=imported);
+let calls = select w.expr as expr,w.owner as owner,w.site as site,w.file as file from wiring as w join valid-subjects as s on w.owner=s.id;
+let build-counts = group-count(from=calls,keys=["owner"],count="n",distinct="site");
+let once = select c.owner as owner,c.expr as expr,c.site as site,c.file as file from calls as c join build-counts as n on c.owner=n.owner where n.n=1;
+let all-args = select c.site as site,a.position as pos,a.expression as id from once as c join "call-argument" as a on c.site=a.call;
+let invalid-args = select a.site as site from all-args as a join nodes as n on a.id=n.id where not glob_any(n.kind,"{path-expr,field-expr}");
+let expected-args = select a.site as site,a.id as id from all-args as a where a.pos=0;
+let wrappers = select a.id as id,b.id as expr from nodes as a join edges as b on a.id=b.parent where glob_any(a.kind,"{field-expr,try-expr,paren-expr}") and glob_any(b.kind,"*-expr");
+let projections = select expr as src,id as dst from wrappers;
+let transfers = union(left=projections,right=bound-uses);
+let constructors = select expr,site from callee-nodes where ends_with(target,"::new");
+let operands = select a.expression as src,c.expr as dst from constructors as c join "call-argument" as a on c.site=a.call;
+let input-edges = union(left=transfers,right=operands);
+let input-paths = closure(edges=input-edges,source="src",destination="dst");
+let derived = select p.dst as id from input-paths as p join supplied as s on p.src=s.id;
+let provided = union(left=supplied,right=derived);
+let from-case = select a.site as site from expected-args as a join provided as p on a.id=p.id;
+let unsupplied = antijoin(left=all-args,right=provided,left-on=["id"],right-on=["id"]);
+let missing-args = select site from unsupplied;
+let unsupported = union(left=invalid-args,right=missing-args);
+let active = select b.owner as owner,b.expr as expr,b.file as file,b.site as site from once as b join from-case as c on b.site=c.site;
+let supported = antijoin(left=active,right=unsupported,left-on=["site"],right-on=["site"]);
+let named = antijoin(left=supported,right=shadows,left-on=["owner"],right-on=["owner"]);
+let legacy = select occurrence as id from "reference" where glob_any(target,"{Parts,*Parts,*Parts::new,compose,*::compose}");
+let old-paths = axis(from=subjects,relation="syntax-child",direction=descendant,domain=legacy);
+let modified = select l.parent as id from "syntax-child" as l join "syntax-tree" as r on l.child=r.id where r.kind="mut-kw";
+let mutable = select b.owner as owner from bindings as b join modified as m on b.slot=m.id;
+let stable = antijoin(left=named,right=mutable,left-on=["owner"],right-on=["owner"]);
+let selected = antijoin(left=stable,right=old-paths,left-on=["owner"],right-on=["id"]);
+let direct = select owner,file,expr from selected;
+let bound = select s.owner as owner,s.file as file,b.dst as expr from selected as s join bound-uses as b on s.expr=b.src;
+let receivers = union(left=direct,right=bound);
+let receiver-calls = select r.owner as owner,r.file as file,e.parent as id from receivers as r join edges as e on r.expr=e.id;
+let methods = select r.owner as owner,r.file as file,r.id as id from receiver-calls as r join nodes as n on r.id=n.id where n.kind="method-call-expr";
+let member-names = select m.id as id,e.id as name from methods as m join edges as e on m.id=e.parent where e.kind="name-ref";
+let method-parts = select m.id as id,e.child as token from member-names as m join "syntax-child" as e on m.name=e.parent;
+let copies = select m.id as id from method-parts as m join "syntax-tree" as t on m.token=t.id where glob_any(t.text,"{clone,to_owned,as_ref,into}");
+let observed = antijoin(left=methods,right=copies,left-on=["id"],right-on=["id"]);
+let conversions = select expr,site from callee-nodes where glob_any(target,"{Ok,Result::Ok,*::from}");
+let multiple = select call from "call-argument" where position>0;
+let unary = antijoin(left=conversions,right=multiple,left-on=["site"],right-on=["call"]);
+let wrapped = select a.expression as src,c.expr as dst from unary as c join "call-argument" as a on c.site=a.call;
+let result-edges = union(left=transfers,right=wrapped);
+let outputs-from = closure(edges=result-edges,source="src",destination="dst");
+let answers = select o.owner as owner,o.file as file,p.dst as id from observed as o join outputs-from as p on o.id=p.src;
+let results = union(left=observed,right=answers);
+let tails = select s.owner as owner,e.id as id from statements as s join edges as e on s.id=e.parent where glob_any(e.kind,"*-expr");
+let exercised = select r.file as file from results as r join tails as t on r.owner=t.owner and r.id=t.id;
+let named-tests = select id from "defines" where kind="function" and name="succeeds";
+let tests = intersection(left=named-tests,right=marked);
+let enabled = antijoin(left=tests,right=excluded,left-on=["id"],right-on=["id"]);
+let test-bodies = select t.id as id,e.id as body from enabled as t join edges as e on t.id=e.parent where e.kind="block-expr";
+let lists-of-tests = select b.id as id,e.id as list from test-bodies as b join edges as e on b.body=e.parent where e.kind="stmt-list";
+let test-lines = select l.id as id,e.id as stmt from lists-of-tests as l join edges as e on l.list=e.parent where e.kind="expr-stmt";
+let direct-run = select l.id as owner,e.id as expr from lists-of-tests as l join edges as e on l.list=e.parent where e.kind="call-expr";
+let line-run = select l.id as owner,e.id as expr from test-lines as l join edges as e on l.stmt=e.parent where e.kind="call-expr";
+let test-calls = union(left=direct-run,right=line-run);
+let runner-bindings = axis(from=test-bodies,relation="syntax-child",direction=descendant,domain=patterns);
+let runner-labels = select b.id as owner,e.id as label from runner-bindings as b join edges as e on e.parent=b.related where e.kind="name";
+let runner-tokens = select b.owner as owner,e.child as token from runner-labels as b join "syntax-child" as e on b.label=e.parent;
+let masked-runs = select b.owner as owner from runner-tokens as b join "syntax-tree" as t on b.token=t.id where glob_any(t.text,"{run,CASES,subject}");
+let invocations = antijoin(left=test-calls,right=masked-runs,left-on=["owner"],right-on=["owner"]);
+let runner-shadows = select file from "defines" where name="run" and kind="function";
+let untrusted = select file from "static-import" where binding="run" and target!="crate::cases::run";
+let other-runners = union(left=runner-shadows,right=untrusted);
+let run-functions = select file,site as id,expr from callee-nodes where target="run";
+let bare-runs = antijoin(left=run-functions,right=other-runners,left-on=["file"],right-on=["file"]);
+let explicit-runs = select file,site as id,expr from callee-nodes where target="crate::cases::run";
+let case-runners = union(left=bare-runs,right=explicit-runs);
+let runs = select r.file as file,r.id as id from case-runners as r join invocations as i on r.expr=i.expr;
+let tables-run = select l.file as file,l.id as id from runs as l join "call-argument" as r on l.id=r.call where r.passes="CASES" and r.position=0;
+let case-words = select l.file as file,l.id as id,r.expression as expr from tables-run as l join "call-argument" as r on l.id=r.call where r.position=1;
+let success-runs = select w.file as file,w.id as id from case-words as w join ident-exprs as p on w.expr=p.expr where glob_any(p.name,"{Word::Succeeds,*::Word::Succeeds}");
+let runners = select l.file as file from success-runs as l join "call-argument" as r on l.id=r.call where r.passes="subject" and r.position=2;
+let driven = select l.file as file from exercised as l join runners as r on l.file = r.file;
+let proven = select l.file as file from pairs as l join driven as r on l.file = r.file;
+let found = antijoin(left=files, right=proven, left-on=["file"], right-on=["file"]);
+emit found subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "span"
+message = "The composition test needs a baseline, a replacement and a subject that exercises build."
+help = "Give CASES two inline Succeeds rows with different inputs and expectations. Run subject, pass all supplied inputs to super::composition::build and return the observed method answer."
+
+[given]
+include = ["composition_test.rs"]
+
+[[scenarios]]
+id = "pair"
+scenario = "Two different rows exercise build."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> { super::composition::build(input).run() }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "empty"
+scenario = "An empty table proves nothing."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+];
+fn subject(input: Input) -> Result<Value, Failure> { super::composition::build(input).run() }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "baseline"
+scenario = "The baseline alone proves no substitution."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+];
+fn subject(input: Input) -> Result<Value, Failure> { super::composition::build(input).run() }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "same-expectation"
+scenario = "Trivia does not change an expected value."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value( ( "hello" ) ) },
+];
+fn subject(input: Input) -> Result<Value, Failure> { super::composition::build(input).run() }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "same-input"
+scenario = "Two labels cannot substitute an input."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> { super::composition::build(input).run() }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "bypass"
+scenario = "A helper that calls build cannot replace the subject."
+given.files."composition_test.rs" = '''
+fn helper(input: Input) { super::composition::build(input); }
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> { Ok(input) }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "bound"
+scenario = "A named result can be exercised by the subject."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> { let service = super::composition::build(input); Ok(service.read()) }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "discarded"
+scenario = "A standalone build call has no observed result."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> { super::composition::build(input); Ok("fixed") }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "wildcard"
+scenario = "A wildcard cannot observe a service."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> { let _ = super::composition::build(input); Ok("fixed") }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "unused"
+scenario = "A named but unused service proves nothing."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> { let service = super::composition::build(input); Ok("fixed") }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "direct"
+scenario = "Importing build keeps the same observation."
+given.files."composition_test.rs" = '''
+use super::composition::build;
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> { build(input).read() }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "alias"
+scenario = "An imported alias can also call build."
+given.files."composition_test.rs" = '''
+use super::composition::build as wire;
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> { wire(input).read() }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "local"
+scenario = "A local function with the same name cannot stand in for production."
+given.files."composition_test.rs" = '''
+fn build(input: Input) -> Service { Service::new(input) }
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> { build(input).read() }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "failure"
+scenario = "A refusal cannot double as a replacement success."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Refuses, input: || "new", expect: Expect::Error("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> { super::composition::build(input).run() }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "nested"
+scenario = "Rows in a separate array cannot substitute CASES."
+given.files."composition_test.rs" = '''
+const OTHER: &[Case] = &[
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+];
+fn subject(input: Input) -> Result<Value, Failure> { super::composition::build(input).run() }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "fixed"
+scenario = "Ignoring the row cannot demonstrate the replacement."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> { super::composition::build(defaults()).read() }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "drop"
+scenario = "Dropping the result is no observation."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> { drop(super::composition::build(input)); Ok("fixed") }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "named-drop"
+scenario = "Dropping a named result is no observation."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> { let service = super::composition::build(input); drop(service); Ok("fixed") }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "destructured"
+scenario = "A row can supply an operation and a request."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject((operation, request): Input) -> Result<Value, Failure> { super::composition::build(operation).run(request) }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "bypass-subject"
+scenario = "Running another function leaves the subject disconnected."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> { super::composition::build(input).run() }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, other); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "command"
+scenario = "A command receives all three typed caller inputs."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let command = super::composition::build(input.operation, input.settings, input.output);
+    command.run(input.request)
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "entry"
+scenario = "An SDK entry returns the answer for the substituted workflow."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input.workflow, input.inputs).validate(input.request)
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "report"
+scenario = "An entry may return a typed field from the resulting report."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let entry = super::composition::build(input.workflow, input.inputs);
+    let report = entry.validate(request())?;
+    Ok(u64::from(report.steps))
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "configured"
+scenario = "The supplied greeting reaches the operation before the production build."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(greeting: Input) -> Result<Value, Failure> {
+    let connections = super::connections::GreetingShowConnections { store: "memory".into() };
+    let operation = GreetingWorkflow::new(connections.store, greeting);
+    let service = super::composition::build(operation);
+    Ok(service.greeting())
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "legacy"
+scenario = "The discontinued composition path cannot stand in for production."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::compose(input, super::factory::new).run()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "legacy-parts"
+scenario = "Wrapping caller data in a parts record bypasses the typed builder."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let values = GreetingParts { operation: input }; super::composition::build(values).run()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "legacy-callback"
+scenario = "The factory cannot be supplied as a build callback."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input, super::factory::new).run()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "inline-callback"
+scenario = "A closure is not a typed builder argument."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input, |op| make(op)).read()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "local-callback"
+scenario = "A named closure cannot substitute for typed inputs."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let bind = |op| make(op); super::composition::build(input, bind).read()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "fixed-operation"
+scenario = "Using the case only in the request leaves the selected operation fixed."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let operation = Workflow::new(defaults()); super::composition::build(operation).read(input)
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "secondary-input"
+scenario = "Changing only settings leaves the operation fixed."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let operation = Workflow::new(defaults()); super::composition::build(operation, input.settings, input.output).run()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "discarded-request"
+scenario = "An ignored method answer does not prove the replacement."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input).run(); Ok("fixed")
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "bound-fixed"
+scenario = "A named service with an ignored result does not prove the replacement."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let entry = super::composition::build(input); let _answer = entry.run(); Ok("fixed")
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "observed-input"
+scenario = "Returning some request data cannot replace the answer."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let entry = super::composition::build(input.operation); entry.run(); Ok(input.request)
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrong-module"
+scenario = "Another composition module cannot select the operation under test."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    other::composition::build(input).read()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrong-call"
+scenario = "Using the service as an argument is not observing a service method."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    other.run(super::composition::build(input))
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "shadow"
+scenario = "Shadowing the case cannot supply the selected operation."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let input = defaults(); super::composition::build(input).run()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "reassigned"
+scenario = "Reassigning the selected operation breaks the path from the row."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let mut operation = input; operation = defaults(); super::composition::build(operation).run()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "rewired"
+scenario = "A replacement after the build changes the answer source."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let mut entry = super::composition::build(input); entry = fake(); entry.run()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "two-builds"
+scenario = "One successful path cannot mask a second builder."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let _extra = super::composition::build(defaults()); super::composition::build(input).run()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrong-shape"
+scenario = "A fixed function path is not a supplied typed input."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input, other::bind).run()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "aliased-callback"
+scenario = "A renamed factory cannot become a builder argument."
+given.files."composition_test.rs" = '''
+use super::factory::new as bind;
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input, bind).run()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "alias-rebound"
+scenario = "A variable must not shadow an imported build alias."
+given.files."composition_test.rs" = '''
+use super::composition::build as wire;
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let wire = fake; wire(input).run()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "no-marker"
+scenario = "An ordinary function named succeeds does not execute cases."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input).run()
+}
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "ignored"
+scenario = "An ignored test does not execute the substitution."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input).run()
+}
+#[test] #[ignore] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrong-word"
+scenario = "The runner must exercise the successful rows."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input).run()
+}
+#[test] fn succeeds() { run(CASES, Word::Refuses, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "inactive"
+scenario = "A runner inside an unused closure never observes the rows."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input).run()
+}
+#[test] fn succeeds() { let _hidden = || run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrong-runner"
+scenario = "A locally declared dummy runner cannot exercise the rows."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input).run()
+}
+fn run(_: Cases, _: Word, _: Subject) {}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrong-expectation"
+scenario = "A failure expectation cannot serve as a successful replacement."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Error("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input).run()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "hidden-table"
+scenario = "A discarded array does not supply the row table."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = { let _discarded = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+]; &[] };
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input).run()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "hidden-word"
+scenario = "Merely referencing Succeeds does not select it."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: { let _ = Word::Succeeds; Word::Fails }, input: || "old", expect: Expect::Value("hello") },
+    Case { word: { let _ = Word::Succeeds; Word::Fails }, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input).run()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "simple-alias"
+scenario = "An immutable operation taken from the case can be passed by name."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let operation = input.operation; super::composition::build(operation).run(input.request)
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "typed-settings"
+scenario = "A caller may construct the settings and output before the build."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let settings = Settings::new(input.level); let output = input.output; super::composition::build(input.operation, settings, output).run()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "without-client"
+scenario = "A workflow with no external clients is still supplied by the caller."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(greeting: Input) -> Result<Value, Failure> {
+    let operation = GreetingWorkflow::new(greeting);
+    let service = super::composition::build(operation);
+    Ok(service.greeting())
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "validation"
+scenario = "A named typed SDK input carries a shared recorder into dispatch."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let log = input.inputs.instruments.clone();
+    let entry = super::composition::build(input.workflow, input.inputs);
+    let report = entry.validate(request())?;
+    assert_eq!(log.calls(), 1);
+    Ok(u64::from(report.steps))
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "cloned"
+scenario = "Cloning the configured entry never calls the operation."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let entry = super::composition::build(input); Ok(entry.clone())
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "untyped-factory"
+scenario = "A local factory alias cannot serve as an entry."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let bind = super::factory::new; super::composition::build(input, bind).run()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "runner-alias"
+scenario = "A closure that ignores the cases must not replace the runner."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input).run()
+}
+#[test] fn succeeds() { let run = |_,_,_| (); run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "hidden-cases"
+scenario = "An inactive table cannot supply the rows."
+given.files."composition_test.rs" = '''
+#[cfg(any())]
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input).run()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "hidden-row"
+scenario = "The replacement row must be active."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    #[cfg(any())]
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input).run()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "disconnected-table"
+scenario = "A local table must not mask the active rows."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input).run()
+}
+#[test] fn succeeds() { let CASES = &[]; run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "runner-switch"
+scenario = "A local subject cannot intercept the runner."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input).run()
+}
+#[test] fn succeeds() { let subject = fake; run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "more-inputs"
+scenario = "Additional collaborators also come from the case."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input.operation, input.settings, input.output, input.formatter).run(input.arguments)
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "fixed-extra"
+scenario = "A fourth collaborator must still come from the case."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input.operation, input.settings, input.output, FORMATTER).run(input.arguments)
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "fixed-settings"
+scenario = "A fixed collaborator does not come from the case."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input.operation, SETTINGS, OUTPUT).run(input.arguments)
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "fixed-local"
+scenario = "An independently created settings object is not the one supplied."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let settings = Settings::new(level); super::composition::build(input.operation, settings, input.output).run(input.arguments)
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "workflow-factory"
+scenario = "A workflow factory may create the supplied operation."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let operation = lighting::factory::new(input.client, input.kit); super::composition::build(operation, input.settings, input.output).run(input.arguments)
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "field"
+scenario = "Caller fields can be named parts or factory."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    super::composition::build(input.parts, input.factory).run()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "new-parts"
+scenario = "A legacy parts constructor is not a typed input."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let parts = GreetingParts::new(input); super::composition::build(parts).run()
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "storage"
+scenario = "A literal connection can accompany the supplied workflow argument."
+given.files."composition_test.rs" = '''
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { word: Word::Succeeds, input: || "old", expect: Expect::Value("hello") },
+    Case { word: Word::Succeeds, input: || "new", expect: Expect::Value("world") },
+];
+fn subject(greeting: Input) -> Result<Value, Failure> {
+    let operation = GreetingWorkflow::new("local", greeting); let service = super::composition::build(operation); Ok(service.greeting())
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''

@@ -1,67 +1,44 @@
-//! Implementation of `Catalogs`: dependency specs, catalogs, and `catalog:` resolution.
-
-use super::constants::{
-    ALIAS_PREFIX, ANYWHERE, CATALOG_PREFIX, DEFAULT, FILE_MANIFEST, FILE_PREFIX, GIT_PREFIXES,
-    GIT_SUFFIX, LINK_PREFIX, PATH_STARTS, SEMVER_PREFIX, URL_PREFIXES, WORKSPACE_PREFIX,
-};
-use super::interface::Catalogs;
-use crate::domain::packages::constants::{SEPARATOR, UNRESOLVED_CATALOG};
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
+//! Catalog entries, overrides and resolution.
+use super::interface::{CatalogEntriesServicePort, CatalogsServicePort};
+use crate::domain::packages::constants::UNRESOLVED_CATALOG;
+use crate::domain::packages::interface::PackageLocationsServicePort;
 use crate::domain::packages::types::{
-    Binding, Catalog, CatalogName, CatalogTable, Containment, Directory, ManifestPath, PackageName,
+    Binding, Catalog, CatalogName, CatalogTable, Containment, ManifestPath, PackageName,
     PackageSet, RepositoryPath, Requirement, Spec, Version,
 };
-use ryo_language::{
-    DependencyKind, DependencyOrigin, FilePath, Flag, Optionality, Refused, ToolMessage,
+use crate::domain::requirements::constants::{
+    ALIAS_PREFIX, ANYWHERE, DEFAULT, SEMVER_PREFIX, WORKSPACE_PREFIX,
 };
+use crate::domain::requirements::interface::RequirementsServicePort;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::manifest::types::Refused;
+use ryo_language::{DependencyOrigin, Flag, Instruments, PointName};
 use std::collections::BTreeMap;
 
-/// Stateless service implementing `Catalogs`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct CatalogsService;
-
-/// Directory named by `spec` (`file:`, `link:`, `./`, `../`).
-fn directory_of(spec: Spec<'_>) -> Option<RepositoryPath<'_>> {
-    let text = spec.0.trim();
-    text.strip_prefix(FILE_PREFIX)
-        .or_else(|| text.strip_prefix(LINK_PREFIX))
-        .or_else(|| {
-            PATH_STARTS
-                .iter()
-                .any(|start| text.starts_with(start))
-                .then_some(text)
-        })
-        .map(RepositoryPath)
+/// The selected project policies for catalogs.
+#[derive(Clone)]
+pub(super) struct CatalogsService<I, P, R> {
+    /// Observer attached to this worker.
+    instruments: I,
+    /// Selected package path rules.
+    packages: P,
+    /// Version requirement policy.
+    requirements: R,
 }
-
-/// Infers `DependencyOrigin` from `spec`.
-fn origin_of(spec: Spec<'_>) -> DependencyOrigin {
-    let text = spec.0.trim();
-    if text.starts_with(WORKSPACE_PREFIX) {
-        DependencyOrigin::Workspace
-    } else if directory_of(spec).is_some() {
-        DependencyOrigin::Path
-    } else if GIT_PREFIXES.iter().any(|prefix| text.starts_with(prefix)) {
-        DependencyOrigin::Git
-    } else if URL_PREFIXES.iter().any(|prefix| text.starts_with(prefix)) {
-        if text.split('#').next().unwrap_or(text).ends_with(GIT_SUFFIX) {
-            DependencyOrigin::Git
-        } else {
-            DependencyOrigin::Url
+impl<I, P, R> CatalogsService<I, P, R>
+where
+    I: Instruments,
+{
+    /// Retain the root selections.
+    pub(super) const fn new(instruments: I, packages: P, requirements: R) -> Self {
+        Self {
+            instruments,
+            packages,
+            requirements,
         }
-    } else if !text.starts_with(ALIAS_PREFIX)
-        && !text.starts_with('@')
-        && text.split('#').next().is_some_and(|repository| {
-            repository.split('/').count() == 2 && !repository.contains(' ')
-        })
-    {
-        DependencyOrigin::Git
-    } else {
-        DependencyOrigin::Registry
     }
 }
-
 /// Looks up `binding` in default or named catalog `name`.
 fn spec_of<'a>(
     catalogs: &'a CatalogTable,
@@ -80,59 +57,10 @@ fn spec_of<'a>(
     }
 }
 
-impl Catalogs for CatalogsService {
-    fn requirement(
-        &self,
-        base: Directory<'_>,
-        binding: Binding<'_>,
-        spec: Spec<'_>,
-        kind: DependencyKind,
-        optional: Optionality,
-    ) -> Requirement {
-        if let Some(name) = spec.0.strip_prefix(CATALOG_PREFIX) {
-            return Requirement {
-                binding: PackageName(binding.0.into()),
-                package: PackageName(binding.0.into()),
-                target: None,
-                kind,
-                optional,
-                origin: DependencyOrigin::Registry,
-                catalog: Some(CatalogName(name.trim().into())),
-                spec: Version(spec.0.into()),
-                written_catalog: Version(spec.0.into()),
-            };
-        }
-        let name = spec
-            .0
-            .strip_prefix(ALIAS_PREFIX)
-            .map_or(binding.0, |alias| {
-                alias
-                    .rsplit_once('@')
-                    .filter(|(name, _)| !name.is_empty())
-                    .map_or(alias, |(name, _)| name)
-            });
-        Requirement {
-            binding: PackageName(binding.0.into()),
-            package: PackageName(name.into()),
-            origin: origin_of(spec),
-            target: directory_of(spec).map(|path| {
-                PackagesService.relative(
-                    base,
-                    RepositoryPath(&format!(
-                        "{}{SEPARATOR}{FILE_MANIFEST}",
-                        path.0.trim_end_matches(SEPARATOR)
-                    )),
-                )
-            }),
-            kind,
-            optional,
-            catalog: None,
-            spec: Version(spec.0.into()),
-            written_catalog: Version(Box::default()),
-        }
-    }
-
-    fn revision_of<'a>(&self, spec: &'a Version, origin: DependencyOrigin) -> Spec<'a> {
+impl<'a> From<&'a Requirement> for Spec<'a> {
+    fn from(requirement: &'a Requirement) -> Self {
+        let spec = &requirement.spec;
+        let origin = requirement.origin;
         if origin != DependencyOrigin::Git {
             return Spec(<&str>::default());
         }
@@ -144,21 +72,9 @@ impl Catalogs for CatalogsService {
                 .unwrap_or_default(),
         )
     }
-
-    fn overridden(&self, key: Binding<'_>) -> Option<PackageName> {
-        let name = key.0.strip_prefix(ANYWHERE).unwrap_or(key.0);
-        let rest = match name.strip_prefix('@') {
-            Some(scoped) => match scoped.split_once('/') {
-                Some((scope, rest)) if !scope.is_empty() => rest,
-                Some(_) | None => return None,
-            },
-            None => name,
-        };
-        let plain = !rest.is_empty() && !rest.contains(['@', '/', '>', '*', ' ']);
-        plain.then(|| PackageName(name.into()))
-    }
-
-    fn exactness(&self, spec: &Version) -> Flag {
+}
+impl From<&Version> for Flag {
+    fn from(spec: &Version) -> Self {
         let text = spec.0.trim();
         let version = text
             .strip_prefix(WORKSPACE_PREFIX)
@@ -184,6 +100,21 @@ impl Catalogs for CatalogsService {
             && !version.contains(char::is_whitespace);
         if whole { Flag::Raised } else { Flag::Lowered }
     }
+}
+
+impl<I, P, R> CatalogEntriesServicePort for CatalogsService<I, P, R> {
+    fn overridden(&self, key: Binding<'_>) -> Option<PackageName> {
+        let name = key.0.strip_prefix(ANYWHERE).unwrap_or(key.0);
+        let rest = match name.strip_prefix('@') {
+            Some(scoped) => match scoped.split_once('/') {
+                Some((scope, rest)) if !scope.is_empty() => rest,
+                Some(_) | None => return None,
+            },
+            None => name,
+        };
+        let plain = !rest.is_empty() && !rest.contains(['@', '/', '>', '*', ' ']);
+        plain.then(|| PackageName(name.into()))
+    }
 
     fn catalog<Name, Range>(&self, entries: BTreeMap<Name, Range>) -> Catalog
     where
@@ -197,8 +128,17 @@ impl Catalogs for CatalogsService {
                 .collect(),
         )
     }
+}
 
+impl<I: Instruments, P: PackageLocationsServicePort, R: RequirementsServicePort> CatalogsServicePort
+    for CatalogsService<I, P, R>
+{
     fn resolved(&self, packages: &mut PackageSet) -> Vec<Refused> {
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(CatalogsService.resolved)
+        )));
         let roots: Vec<(ManifestPath, CatalogTable)> = packages
             .entries
             .iter()
@@ -211,12 +151,12 @@ impl Catalogs for CatalogsService {
             let nearest = roots
                 .iter()
                 .filter(|(root, _)| {
-                    PackagesService.within(
-                        PackagesService.directory(RepositoryPath(&root.0)),
+                    self.packages.within(
+                        self.packages.directory(RepositoryPath(&root.0)),
                         RepositoryPath(&manifest.0),
                     ) == Containment::Inside
                 })
-                .max_by_key(|(root, _)| PackagesService.directory(RepositoryPath(&root.0)).0.len());
+                .max_by_key(|(root, _)| self.packages.directory(RepositoryPath(&root.0)).0.len());
             for requirement in &mut package.declared.requirements {
                 let Some(name) = requirement.catalog.clone() else {
                     continue;
@@ -226,8 +166,8 @@ impl Catalogs for CatalogsService {
                 });
                 if let Some((root, version)) = version {
                     let written = requirement.written_catalog.clone();
-                    *requirement = self.requirement(
-                        PackagesService.directory(RepositoryPath(&root.0)),
+                    *requirement = self.requirements.requirement(
+                        self.packages.directory(RepositoryPath(&root.0)),
                         Binding(&requirement.binding.0),
                         Spec(&version.0),
                         requirement.kind,
@@ -246,6 +186,7 @@ impl Catalogs for CatalogsService {
                 }
             }
         }
+        self.instruments.leave(start, &[]);
         refused
     }
 }

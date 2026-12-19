@@ -1,0 +1,33 @@
+description = "Test-only inputs shared by an adapter's tests."
+why = "The implementation has one fixtures.rs when several cases share input. Its contract belongs to the port."
+content = '''
+//! Test inputs for the {{ part }} adapter.
+#![cfg(test)]
+compile_error!("TM: provide the shared test inputs for {{ part }}");
+'''
+
+[params]
+part = { type = "identifier", from = "directory-name", description = "The implementation name." }
+
+[given]
+file = "src/names/adapters/memory/fixtures.rs"
+params = { part = "memory" }
+
+[[scenarios]]
+id = "shared-input"
+scenario = "An adapter provides a test-only sample."
+given.files."src/names/adapters/memory/fixtures.rs" = '''
+#![cfg(test)]
+pub(super) const SAMPLE: &str = "Ada";
+'''
+
+[[scenarios]]
+id = "ungated-input"
+scenario = "Shared inputs cannot ship in the production build."
+given.files."src/names/adapters/memory/fixtures.rs" = 'pub(super) const SAMPLE: &str = "Ada";'
+then.findings = [{ rule = "adapter-fixture#template", path = "src/names/adapters/memory/fixtures.rs" }]
+
+[[scenarios]]
+id = "file-missing"
+scenario = "A requested adapter fixture file must exist."
+then.findings = [{ rule = "adapter-fixture#count", path = "." }]

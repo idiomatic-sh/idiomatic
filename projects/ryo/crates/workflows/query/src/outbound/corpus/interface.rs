@@ -2,14 +2,14 @@
 
 use super::errors::CorpusError;
 use super::types::{
-    CorpusEntry, CorpusInventory, CorpusListing, FileExecutable, FileStat, FileVersion,
-    OriginatingRoot, ReadFailure, RootState,
+    ConsultedAncestor, CorpusEntry, CorpusInventory, CorpusListing, FileStat, FileVersion,
+    RequestRoot, RootState,
 };
-use ryo_language::{FilePath, ObservedEntryState};
+use ryo_language::author::types::{FilePath, ObservedEntryState};
 use std::path::Path;
 
 /// Owns repository file discovery, content reads, metadata stats, and project entry observations.
-pub trait CorpusPort: Send + Sync {
+pub(crate) trait CorpusOutboundPort: Send + Sync {
     /// Lists the files of one request: walks the root for `Walked`, or retains caller paths for
     /// `Listed` with no filesystem calls.
     ///
@@ -30,10 +30,6 @@ pub trait CorpusPort: Send + Sync {
     /// Reports whether a project may be read beneath this corpus's root.
     fn root(&self) -> RootState;
 
-    /// Reopens a missing contribution at closed collection to capture the host error or fallback
-    /// refusal text.
-    fn missing_contribution(&self, root: &OriginatingRoot, path: &FilePath) -> ReadFailure;
-
     /// Returns live metadata for a regular file, missing path, or non-file entry.
     ///
     /// # Errors
@@ -42,18 +38,17 @@ pub trait CorpusPort: Send + Sync {
     /// `NotFound`.
     fn stat(&self, path: &FilePath) -> Result<FileStat, CorpusError>;
 
-    /// Reads the effective executable permission for `path`, preserving native errors including
-    /// `NotFound`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ReadFailure`] when the file or its metadata cannot be read.
-    fn executable(&self, path: &FilePath) -> Result<FileExecutable, ReadFailure>;
-
     /// Observes whether `path` is a file, directory, other entry, missing, or unknown for project
-    /// lookups, memoized per corpus value.
+    /// lookups.
     fn observe_entry(&self, path: &Path) -> ObservedEntryState;
 
-    /// Visits recorded entry observations in sorted native-path order, lending each path.
-    fn observed(&self, visit: impl FnMut(&Path, ObservedEntryState));
+    /// Validates one pure parent-ancestor consulted dependency above the repository root for cache
+    /// publication and invalidation without widening `inventory`, `read`, `stat`, or
+    /// `observe_entry` containment.
+    fn consulted_ancestor(&self, path: &FilePath) -> ConsultedAncestor;
+
+    /// Returns a handle to this corpus re-rooted at `root` for dynamic per-request disk roots.
+    fn for_root(&self, root: RequestRoot) -> Self
+    where
+        Self: Sized;
 }

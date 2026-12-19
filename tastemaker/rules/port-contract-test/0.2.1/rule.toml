@@ -1,0 +1,338 @@
+description = "Every outbound adapter and port fake has its own active, unconditional test calling its port's shared behavior checker on its own implementation."
+why = "Starting from the implementation catches a deleted test. A sibling adapter, a different port, an ignored or cfg-gated test, a conditional or dead checker call (such as inside `if false`, `while`, a closure, or a `#[cfg]` block), an unused helper, or importing/substituting the port's fake or a sibling adapter (including via `use ... as Alias`) cannot cover this implementation. Symmetrically, a fake test cannot import or substitute a real adapter."
+
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let adapters = capture(from=files, path="path", pattern="{*base}/outbound/{port}/adapters/{member}/adapter.rs", captures=["base","port","member"]);
+let tests = capture(from=files, path="path", pattern="{*base}/outbound/{port}/adapters/{member}/adapter_test.rs", captures=["base","port","member"]);
+let adapter-tests = select a.path as path, t.path as file, a.port as port from adapters as a join tests as t on a.base = t.base and a.port = t.port and a.member = t.member;
+let adapter-members = select a.path as path, t.path as file, a.port as port, a.member as member from adapters as a join tests as t on a.base = t.base and a.port = t.port and a.member = t.member;
+let fakes = capture(from=files, path="path", pattern="{*base}/outbound/{port}/fixtures/fake.rs", captures=["base","port"]);
+let fake-files = capture(from=files, path="path", pattern="{*base}/outbound/{port}/fixtures/fake_test.rs", captures=["base","port"]);
+let fake-tests = select a.path as path, t.path as file, a.port as port from fakes as a join fake-files as t on a.base = t.base and a.port = t.port;
+let pairs = union(left=adapter-tests, right=fake-tests);
+let imports = select file, target, binding from "static-import";
+let calls = select file, target, owner, occurrence from "static-call";
+let imported = select c.file as file, c.owner as owner, c.occurrence as occurrence, i.target as target from calls as c join imports as i on c.file = i.file and c.target = i.binding;
+let candidates = union(left=calls, right=imported);
+let absolute = capture(from=candidates, path="target", pattern="crate::outbound::{port}::fixtures::contract::check", captures=["port"]);
+let qualified = select file, owner, occurrence, port from absolute;
+let relative = select c.file as file, c.owner as owner, c.occurrence as occurrence, t.port as port from candidates as c join fake-tests as t on c.file = t.file where c.target = "super::super::contract::check";
+let checks = union(left=qualified, right=relative);
+
+let marked = select declaration from "decorates" where target = "test";
+let ignored = select declaration from "decorates" where target = "ignore";
+let all-cfg = select declaration, target, arguments from "decorates" where glob_any(target, "{cfg,cfg_attr}");
+let test-cfg = select declaration, target, arguments from all-cfg where target = "cfg" and matches(arguments, "^\s*test\s*$");
+let non-test-cfg-rows = antijoin(left=all-cfg, right=test-cfg, left-on=["declaration","target","arguments"], right-on=["declaration","target","arguments"]);
+let non-test-cfg = project(from=non-test-cfg-rows, columns=["declaration"]);
+let disabled = union(left=ignored, right=non-test-cfg);
+let active = antijoin(left=marked, right=disabled, left-on=["declaration"], right-on=["declaration"]);
+let invoked = select c.file as file, c.port as port, c.owner as owner, c.occurrence as occurrence from checks as c join active as a on c.owner = a.declaration;
+
+let branch-nodes = select id from "syntax-tree" where text = "" and glob_any(kind, "{if-expr,while-expr,loop-expr,match-expr,for-expr}");
+let async-kws = select id from "syntax-tree" where text != "" and kind = "async-kw";
+let async-blocks = select l.parent as id from "syntax-child" as l join async-kws as r on l.child = r.id;
+let closures = select id from "syntax-tree" where text = "" and kind = "closure-expr";
+let run-calls = select occurrence as call from calls where target = "run" or ends_with(target, "::run");
+let observe-names = select id from "syntax-tree" where text = "observe";
+let observe-calls = select l.parent as call from "syntax-child" as l join observe-names as r on l.child = r.id;
+let allowed-wrappers = union(left=run-calls, right=observe-calls);
+let run-args = select a.expression as id from allowed-wrappers as r join "call-argument" as a on r.call = a.call;
+let dead-closures = antijoin(left=closures, right=run-args, left-on=["id"], right-on=["id"]);
+let stmt-lists = select id from "syntax-tree" where text = "" and kind = "stmt-list";
+let ret-exprs = select id from "syntax-tree" where text = "" and kind = "return-expr";
+let expr-stmts = select id from "syntax-tree" where text = "" and kind = "expr-stmt";
+let stmt-children = select l.id as list, r.child as stmt, r.ordinal as ordinal from stmt-lists as l join "syntax-child" as r on l.id = r.parent;
+let es-children = select l.id as stmt, r.child as child from expr-stmts as l join "syntax-child" as r on l.id = r.parent;
+let ret-expr-stmts = select l.stmt as id from es-children as l join ret-exprs as r on l.child = r.id;
+let direct-rets = union(left=ret-expr-stmts, right=ret-exprs);
+let ret-in-list = select l.list as list, l.ordinal as ret_ord from stmt-children as l join direct-rets as r on l.stmt = r.id;
+let after-ret-stmts = select l.stmt as id from stmt-children as l join ret-in-list as r on l.list = r.list where l.ordinal > r.ret_ord;
+let cfg-nodes = select declaration as id from non-test-cfg;
+let guarded-1 = union(left=branch-nodes, right=async-blocks);
+let guarded-2 = union(left=guarded-1, right=dead-closures);
+let guarded-3 = union(left=guarded-2, right=after-ret-stmts);
+let guarded-nodes = union(left=guarded-3, right=cfg-nodes);
+let check-occs = select occurrence as id from invoked;
+let guarded-ancestors = axis(from=check-occs, relation="syntax-child", direction=ancestor, domain=guarded-nodes);
+let guarded-calls = project(from=guarded-ancestors, columns=["id"]);
+let unconditional-invoked = antijoin(left=invoked, right=guarded-calls, left-on=["occurrence"], right-on=["id"]);
+
+let subjects = select call, expression from "call-argument" where position = 0;
+let exercising = select i.file as file, i.port as port, i.owner as owner, i.occurrence as occurrence, s.expression as subject from unconditional-invoked as i join subjects as s on i.occurrence = s.call;
+
+let refs = select file, owner, occurrence, target from "reference";
+let fn-refs = select e.file as file, e.owner as owner, r.occurrence as occurrence, r.target as target from exercising as e join refs as r on e.file = r.file and e.owner = r.owner;
+let adapter-fn-refs = select a.path as path, a.port as port, a.member as member, r.owner as owner, r.occurrence as occurrence, r.target as target from adapter-members as a join fn-refs as r on a.file = r.file;
+let fake-ref-named = select path, owner from adapter-fn-refs where target = concat(pascal(port), "Fake") or ends_with(target, concat("::", pascal(port), "Fake"));
+let fake-mod-refs = select path, owner, occurrence as id from adapter-fn-refs where matches(target, "(^|::)fake::[^:]+");
+let subject-exprs = select owner, subject as id from exercising;
+let subject-expr-ids = project(from=subject-exprs, columns=["id"]);
+let arg-lists = select id from "syntax-tree" where text = "" and kind = "arg-list";
+let subject-or-args = union(left=subject-expr-ids, right=arg-lists);
+let fake-mod-nearest-subj = axis(from=fake-mod-refs, relation="syntax-child", direction=nearest-ancestor, domain=subject-or-args);
+let fake-mod-in-subject-hit = select l.id as id from fake-mod-nearest-subj as l join subject-expr-ids as r on l.related = r.id;
+let fake-mod-in-subject-a = select l.path as path, l.owner as owner from fake-mod-refs as l join fake-mod-in-subject-hit as r on l.id = r.id;
+let fake-mod-in-subject-b = select l.path as path, l.owner as owner from fake-mod-refs as l join subject-exprs as r on l.id = r.id and l.owner = r.owner;
+let let-stmts = select id from "syntax-tree" where text = "" and kind = "let-stmt";
+let let-or-args = union(left=let-stmts, right=arg-lists);
+let fake-nearest-let = axis(from=fake-mod-refs, relation="syntax-child", direction=nearest-ancestor, domain=let-or-args);
+let fake-in-let = select l.id as id, l.related as related from fake-nearest-let as l join let-stmts as r on l.related = r.id;
+let fake-let-owners = select l.path as path, l.owner as owner, r.related as stmt from fake-mod-refs as l join fake-in-let as r on l.id = r.id;
+let ident-pats = select id from "syntax-tree" where text = "" and kind = "ident-pat";
+let let-children = select l.path as path, l.owner as owner, c.child as pat from fake-let-owners as l join "syntax-child" as c on l.stmt = c.parent;
+let let-pats = select l.path as path, l.owner as owner, l.pat as pat from let-children as l join ident-pats as p on l.pat = p.id;
+let pat-names = select id from "syntax-tree" where text = "" and kind = "name";
+let pat-children = select l.path as path, l.owner as owner, c.child as name_node from let-pats as l join "syntax-child" as c on l.pat = c.parent;
+let let-name-nodes = select l.path as path, l.owner as owner, l.name_node as name_node from pat-children as l join pat-names as n on l.name_node = n.id;
+let ident-tokens = select id, text from "syntax-tree" where text != "" and kind = "ident";
+let name-children = select l.path as path, l.owner as owner, c.child as tok from let-name-nodes as l join "syntax-child" as c on l.name_node = c.parent;
+let fake-let-bindings = select l.path as path, l.owner as owner, t.text as binding from name-children as l join ident-tokens as t on l.tok = t.id;
+let adapter-ref-occs = select occurrence as id, owner, target from adapter-fn-refs;
+let subject-ref-desc = axis(from=adapter-ref-occs, relation="syntax-child", direction=ancestor, domain=subject-expr-ids);
+let subject-ref-a = select l.owner as owner, l.target as target from adapter-ref-occs as l join subject-ref-desc as r on l.id = r.id;
+let subject-ref-b = select l.owner as owner, l.target as target from adapter-ref-occs as l join subject-exprs as r on l.id = r.id and l.owner = r.owner;
+let subject-refs = union(left=subject-ref-a, right=subject-ref-b);
+let fake-mod-via-let = select l.path as path, l.owner as owner from fake-let-bindings as l join subject-refs as r on l.owner = r.owner and l.binding = r.target;
+let fake-mod-bad-1 = union(left=fake-mod-in-subject-a, right=fake-mod-in-subject-b);
+let fake-mod-bad = union(left=fake-mod-bad-1, right=fake-mod-via-let);
+let fake-ref-sub = union(left=fake-ref-named, right=fake-mod-bad);
+let sib-ref-raw = select path, member, owner, target from adapter-fn-refs where matches(target, "(^|::)adapters::[^:]+");
+let sib-ref-tail = replace(from=sib-ref-raw, text="target", pattern="^.*adapters::", replacement="", output="tail");
+let sib-ref-other = replace(from=sib-ref-tail, text="tail", pattern="::.*$", replacement="", output="other");
+let sib-ref-abs = select path, owner from sib-ref-other where other != member;
+let sib-super-ref-raw = select path, member, owner, target from adapter-fn-refs where matches(target, "^super::super::[^:]+");
+let sib-super-ref-tail = replace(from=sib-super-ref-raw, text="target", pattern="^super::super::", replacement="", output="tail");
+let sib-super-ref-other = replace(from=sib-super-ref-tail, text="tail", pattern="::.*$", replacement="", output="other");
+let sib-ref-rel = select path, owner from sib-super-ref-other where other != member and not glob_any(other, "{types,fixtures}");
+let sib-ref-sub = union(left=sib-ref-abs, right=sib-ref-rel);
+let fake-fn-refs = select f.path as path, f.port as port, r.owner as owner, r.target as target from fake-tests as f join fn-refs as r on f.file = r.file;
+let fake-adap-ref-sub = select path, owner from fake-fn-refs where matches(target, "(^|::)adapters::[^:]+");
+let cheated-refs-1 = union(left=fake-ref-sub, right=sib-ref-sub);
+let cheated-fns = union(left=cheated-refs-1, right=fake-adap-ref-sub);
+
+let adapter-imports = select a.path as path, a.port as port, a.member as member, i.target as target, i.binding as binding from adapter-members as a join imports as i on a.file = i.file;
+let fake-imp-named = select path from adapter-imports where target = concat(pascal(port), "Fake") or ends_with(target, concat("::", pascal(port), "Fake"));
+let fake-imp-aliased-mod = select path from adapter-imports where (target = "fake" or ends_with(target, "::fake")) and binding != "fake";
+let fake-imp-sub = union(left=fake-imp-named, right=fake-imp-aliased-mod);
+let sib-imp-mod = select path from adapter-imports where target = "adapters" or target = "super::super" or ends_with(target, "::adapters");
+let sib-imp-raw = select path, member, target from adapter-imports where matches(target, "(^|::)adapters::[^:]+");
+let sib-imp-tail = replace(from=sib-imp-raw, text="target", pattern="^.*adapters::", replacement="", output="tail");
+let sib-imp-other = replace(from=sib-imp-tail, text="tail", pattern="::.*$", replacement="", output="other");
+let sib-imp-member = select path from sib-imp-other where other != member;
+let sib-imp-super-raw = select path, member, target from adapter-imports where matches(target, "^super::super::[^:]+");
+let sib-imp-super-tail = replace(from=sib-imp-super-raw, text="target", pattern="^super::super::", replacement="", output="tail");
+let sib-imp-super-other = replace(from=sib-imp-super-tail, text="tail", pattern="::.*$", replacement="", output="other");
+let sib-imp-super-member = select path from sib-imp-super-other where other != member and not glob_any(other, "{types,fixtures}");
+let sib-imp-1 = union(left=sib-imp-mod, right=sib-imp-member);
+let sib-imp-sub = union(left=sib-imp-1, right=sib-imp-super-member);
+let fake-imports = select f.path as path, i.target as target from fake-tests as f join imports as i on f.file = i.file;
+let fake-adap-imp-sub = select path from fake-imports where target = "adapters" or ends_with(target, "::adapters") or matches(target, "(^|::)adapters::[^:]+");
+let cheated-files-1 = union(left=fake-imp-sub, right=sib-imp-sub);
+let cheated-files = union(left=cheated-files-1, right=fake-adap-imp-sub);
+
+let paired-fns = select p.path as path, e.owner as owner from pairs as p join exercising as e on p.file = e.file and p.port = e.port;
+let honest-fns = antijoin(left=paired-fns, right=cheated-fns, left-on=["path","owner"], right-on=["path","owner"]);
+let covered-paths = project(from=honest-fns, columns=["path"]);
+let covered = antijoin(left=covered-paths, right=cheated-files, left-on=["path"], right-on=["path"]);
+let production = select path, port from adapters;
+let doubles = select path, port from fakes;
+let implementations = union(left=production, right=doubles);
+let missing = antijoin(left=implementations, right=covered, left-on=["path"], right-on=["path"]);
+emit missing subject "path" key("path");
+'''
+
+[diagnostic]
+primary = "path"
+message = "implementation {path} has no active unconditional test calling the shared {port} contract on its own implementation"
+help = "In the adjacent adapter_test.rs or fake_test.rs, call crate::outbound::{port}::fixtures::contract::check unconditionally from a non-ignored, non-cfg-gated #[test] on this implementation, never importing or substituting the port's fake or a sibling adapter."
+
+[given]
+include = ["**/*.rs"]
+files.'demo/src/outbound/cache/adapters/memory/adapter.rs' = "pub struct Memory;"
+
+[[scenarios]]
+id = "direct"
+scenario = "An active test calls the matching shared checker."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "use crate::outbound::cache::fixtures::contract::check;\n#[test] fn shared() { check(&Memory); }"
+
+[[scenarios]]
+id = "qualified"
+scenario = "A fully qualified call identifies the port without a use declaration."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "#[test] fn shared() { crate::outbound::cache::fixtures::contract::check(&Memory); }"
+
+[[scenarios]]
+id = "alias"
+scenario = "A test imports the checker under a local alias."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "use crate::outbound::cache::fixtures::contract::check as verify;\n#[test] fn shared() { verify(&Memory); }"
+
+[[scenarios]]
+id = "group"
+scenario = "A grouped import can supply a constructor and sample."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "use crate::outbound::cache::fixtures::contract::{check, Sample};\n#[test] fn shared() { check(|kit| Memory::new(kit), Sample); }"
+
+[[scenarios]]
+id = "absent"
+scenario = "Removing the entire test file does not remove the obligation."
+then.findings = [{ path = "demo/src/outbound/cache/adapters/memory/adapter.rs" }]
+
+[[scenarios]]
+id = "wrong-port"
+scenario = "A different port has a checker with the same name."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "use crate::outbound::disk::fixtures::contract::check;\n#[test] fn shared() { check(&Memory); }"
+then.findings = [{ path = "demo/src/outbound/cache/adapters/memory/adapter.rs" }]
+
+[[scenarios]]
+id = "sibling"
+scenario = "The test must belong to the selected adapter."
+given.files.'demo/src/outbound/cache/adapters/disk/adapter_test.rs' = "use crate::outbound::cache::fixtures::contract::check;\n#[test] fn shared() { check(&Memory); }"
+then.findings = [{ path = "demo/src/outbound/cache/adapters/memory/adapter.rs" }]
+
+[[scenarios]]
+id = "other-crate"
+scenario = "An identical port in another crate cannot supply the test."
+given.files.'other/src/outbound/cache/adapters/memory/adapter_test.rs' = "use crate::outbound::cache::fixtures::contract::check;\n#[test] fn shared() { check(&Memory); }"
+then.findings = [{ path = "demo/src/outbound/cache/adapters/memory/adapter.rs" }]
+
+[[scenarios]]
+id = "dead-helper"
+scenario = "A disconnected helper and another active test do not combine."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "use crate::outbound::cache::fixtures::contract::check;\nfn helper() { check(&Memory); } #[test] fn unrelated() { assert!(true); }"
+then.findings = [{ path = "demo/src/outbound/cache/adapters/memory/adapter.rs" }]
+
+[[scenarios]]
+id = "ignore"
+scenario = "An ignored test never runs in the ordinary suite."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "use crate::outbound::cache::fixtures::contract::check;\n#[ignore]\n#[test] fn shared() { check(&Memory); }"
+then.findings = [{ path = "demo/src/outbound/cache/adapters/memory/adapter.rs" }]
+
+[[scenarios]]
+id = "cfg-gated-and-dead-branch-calls-rejected"
+scenario = "Stacked #[cfg(test)] #[cfg(any())], dead branches, for/async blocks, post-return calls, and closures wrapped in drop/Some/let do not discharge the obligation."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = '''
+use crate::outbound::cache::fixtures::contract::check;
+#[cfg(test)]
+#[cfg(any())]
+#[test]
+fn stacked_disabled() { check(&Memory); }
+#[test]
+fn dead_branch() { if false { check(&Memory); } }
+#[test]
+fn dead_for() { for _ in 0..0 { check(&Memory); } }
+#[test]
+fn dead_async() { let _ = async { check(&Memory); }; }
+#[test]
+fn after_return() { return; check(&Memory); }
+#[test]
+fn dead_drop_closure() { drop(|| check(&Memory)); }
+#[test]
+fn dead_some_closure() { let _ = Some(|| check(&Memory)); }
+'''
+then.findings = [{ path = "demo/src/outbound/cache/adapters/memory/adapter.rs" }]
+
+[[scenarios]]
+id = "empty"
+scenario = "A checker needs an implementation argument."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "use crate::outbound::cache::fixtures::contract::check;\n#[test] fn shared() { check(); }"
+then.findings = [{ path = "demo/src/outbound/cache/adapters/memory/adapter.rs" }]
+
+[[scenarios]]
+id = "unrelated"
+scenario = "A local checker with the same name is insufficient."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "fn check(_: &Memory) {} #[test] fn shared() { check(&Memory); }"
+then.findings = [{ path = "demo/src/outbound/cache/adapters/memory/adapter.rs" }]
+
+[[scenarios]]
+id = "brand-new"
+scenario = "Adding a new adapter discovers it without a spec edit."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "use crate::outbound::cache::fixtures::contract::check;\n#[test] fn shared() { check(&Memory); }"
+given.files.'demo/src/outbound/cache/adapters/new/adapter.rs' = "struct New;"
+then.findings = [{ path = "demo/src/outbound/cache/adapters/new/adapter.rs" }]
+
+[[scenarios]]
+id = "both-implementations"
+scenario = "The port's fake and adapter independently call the shared checker."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "#[test] fn shared() { crate::outbound::cache::fixtures::contract::check(&Memory); }"
+given.files.'demo/src/outbound/cache/fixtures/fake.rs' = "struct CacheFake;"
+given.files.'demo/src/outbound/cache/fixtures/fake_test.rs' = "use super::super::contract::{Sample, check}; #[test] fn shared() { check(|_| CacheFake, Sample); }"
+
+[[scenarios]]
+id = "unexercised-fake"
+scenario = "An adapter, helper, ignored check and another port's checker cannot cover the fake."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "#[test] fn shared() { crate::outbound::cache::fixtures::contract::check(&Memory); }"
+given.files.'demo/src/outbound/cache/fixtures/fake.rs' = "struct CacheFake;"
+given.files.'demo/src/outbound/cache/fixtures/fake_test.rs' = '''
+use super::super::contract::check;
+fn unused() { check(&CacheFake); }
+#[test] #[ignore] fn disabled() { check(&CacheFake); }
+#[test] fn wrong() { crate::outbound::other::fixtures::contract::check(&CacheFake); }
+'''
+then.findings = [{ path = "demo/src/outbound/cache/fixtures/fake.rs" }]
+
+[[scenarios]]
+id = "fake-sample-helper-allowed"
+scenario = "Importing or binding a sample helper from the port's fake fixture module, or passing a fake helper as an argument to the adapter's own constructor, does not reject an adapter test exercising its own adapter."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = '''
+use crate::outbound::cache::fixtures::contract::check;
+use crate::outbound::cache::fixtures::fake::{self, checked};
+#[test] fn shared() {
+    let _sample = checked();
+    let _other = fake::sample();
+    let adapter = super::factory::new(fake::real_dep());
+    check(&adapter);
+}
+'''
+
+[[scenarios]]
+id = "reject-fake-module-and-adapters-module-aliases"
+scenario = "Calling fake::reading(..) directly or via a local binding as the checker subject, aliasing fixtures::fake, aliasing the adapters module, or relative sibling aliasing (`use super::super::disk as other`) in adapter_test.rs is rejected."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = '''
+use crate::outbound::cache::fixtures::fake;
+#[test] fn shared() { crate::outbound::cache::fixtures::contract::check(&fake::reading()); }
+'''
+given.files.'demo/src/outbound/cache/adapters/redis/adapter.rs' = "pub struct Redis;"
+given.files.'demo/src/outbound/cache/adapters/redis/adapter_test.rs' = '''
+use crate::outbound::cache::fixtures::fake;
+#[test] fn shared() { let subject = fake::reading(); crate::outbound::cache::fixtures::contract::check(&subject); }
+'''
+given.files.'demo/src/outbound/cache/adapters/disk/adapter.rs' = "pub struct Disk;"
+given.files.'demo/src/outbound/cache/adapters/disk/adapter_test.rs' = '''
+use crate::outbound::cache::adapters as all_adapters;
+#[test] fn shared() { crate::outbound::cache::fixtures::contract::check(&all_adapters::memory::factory::new()); }
+'''
+given.files.'demo/src/outbound/cache/adapters/sqlite/adapter.rs' = "pub struct Sqlite;"
+given.files.'demo/src/outbound/cache/adapters/sqlite/adapter_test.rs' = '''
+use super::super::disk as other;
+#[test] fn shared() { crate::outbound::cache::fixtures::contract::check(&other::factory::new()); }
+'''
+then.findings = [
+  { path = "demo/src/outbound/cache/adapters/memory/adapter.rs" },
+  { path = "demo/src/outbound/cache/adapters/redis/adapter.rs" },
+  { path = "demo/src/outbound/cache/adapters/disk/adapter.rs" },
+  { path = "demo/src/outbound/cache/adapters/sqlite/adapter.rs" },
+]
+
+[[scenarios]]
+id = "reject-fake-sibling-alias-and-symmetric-fake-substitution"
+scenario = "Aliasing the port's fake or a sibling adapter via `use ... as Subject`, or substituting a real adapter inside `fake_test.rs`, is rejected."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = '''
+use crate::outbound::cache::fixtures::fake::CacheFake as Subject;
+#[test] fn shared() { crate::outbound::cache::fixtures::contract::check(&Subject); }
+'''
+given.files.'demo/src/outbound/cache/adapters/disk/adapter.rs' = "pub struct Disk;"
+given.files.'demo/src/outbound/cache/adapters/disk/adapter_test.rs' = '''
+use crate::outbound::cache::adapters::memory::factory as other;
+#[test] fn shared() { crate::outbound::cache::fixtures::contract::check(&other::new()); }
+'''
+given.files.'demo/src/outbound/cache/fixtures/fake.rs' = "struct CacheFake;"
+given.files.'demo/src/outbound/cache/fixtures/fake_test.rs' = '''
+use crate::outbound::cache::adapters::memory::factory as real_adapter;
+use super::super::contract::check;
+#[test] fn shared() { check(&real_adapter::new()); }
+'''
+then.findings = [
+  { path = "demo/src/outbound/cache/adapters/memory/adapter.rs" },
+  { path = "demo/src/outbound/cache/adapters/disk/adapter.rs" },
+  { path = "demo/src/outbound/cache/fixtures/fake.rs" },
+]

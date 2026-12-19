@@ -1,16 +1,29 @@
 //! Compare native join answers and actual source reads on the original four-element file.
 #![cfg(test)]
+
+use crate::file_run::interface::FileSessionServicePort as _;
+use crate::prepare::types::PreparedNode;
+use crate::run::interface::RunServicePort;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
+
+use crate::test_observed::{Observed, Supply};
+use crate::test_tables::Store;
+use crate::test_tables::TestTable;
+use crate::test_worker::Work;
 use crate::{
-    NodeTable, OperatorCall, OperatorFault, PlanExpression, PlanInput, RowCondition, TreeForm,
-    TreeInput,
-    test_observed::{Observed, Supply},
-    test_probes::hierarchy,
-    test_streams::{all_selected, column, join, literal, node, output},
-    test_tables::TestTable,
-    test_worker,
+    compare::types::Comparator, compare::types::ExpressionPair, compare::types::PlanExpression,
+    compare::types::RowComparison, operands::types::RowCondition, operands::types::SelectedColumns,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
+    run::types::NativeExtent, run::types::NodeTable, test_probes, test_streams, test_worker,
 };
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_relations::catalog::types::Relation;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use std::cell::{Cell, RefCell};
 
 fn shape(fields: &[(&str, CellKind)]) -> Shape {
     fields
@@ -33,39 +46,39 @@ fn element_shape() -> Shape {
 }
 fn elements() -> PlanInput<'static> {
     PlanInput::Tree(TreeInput {
-        catalog: ryo_relations::Relation::SyntaxTree,
+        catalog: Relation::SyntaxTree,
         relation: 1.into(),
         slot: 0.into(),
         form: TreeForm::Elements,
         columns: &[],
     })
 }
-fn open(work: &mut test_worker::Work<Off>) -> [u32; 4] {
-    let (tree, ids) = hierarchy();
-    work.input.tree = tree;
-    work.input.extent = crate::NativeExtent::Whole;
+fn open(
+    work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
+) -> [u32; 4] {
+    let ids = test_probes::hierarchy(&mut work.input.tree);
+    work.input.extent = NativeExtent::Whole;
     work.input.grammar_kinds = TestTable::vocabulary([0.into(); 4]);
     work.input.text_policy = vec![
-        crate::TextCarriage::Omitted,
-        crate::TextCarriage::Omitted,
-        crate::TextCarriage::Carries,
-        crate::TextCarriage::Omitted,
+        crate::run::types::TextCarriage::Omitted,
+        crate::run::types::TextCarriage::Omitted,
+        crate::run::types::TextCarriage::Carries,
+        crate::run::types::TextCarriage::Omitted,
     ];
     work.context.bytes = b"abcd".to_vec();
     ids
 }
 fn equal_keys(left: &str, right: &str) -> PlanExpression {
-    let OperatorCall::Select(select) = join(left, right, &[]) else {
+    let OperatorCall::Select(select) = test_streams::join(left, right, &[]) else {
         panic!("expected select")
     };
     let RowCondition::Tested(test) = select.condition else {
         panic!("expected equality")
     };
-    crate::compare::service::expression(&test).clone()
+    test.as_ref().clone()
 }
 #[test]
 fn span_join_succeeds() -> Result<(), OperatorFault> {
-    use crate::Run as _;
     let driver = shape(&[
         ("source_file", CellKind::File),
         ("source_span", CellKind::Span),
@@ -82,12 +95,13 @@ fn span_join_succeeds() -> Result<(), OperatorFault> {
             [("source_span", "span"), ("source_file", "file")],
         ),
     ] {
-        let OperatorCall::Select(mut select) = join(keys[0].0, keys[0].1, &[("id", "r", "id")])
+        let OperatorCall::Select(mut select) =
+            test_streams::join(keys[0].0, keys[0].1, &[("id", "r", "id")])
         else {
             panic!("expected select")
         };
         select.condition = RowCondition::Tested(
-            PlanExpression::And(crate::ExpressionPair {
+            PlanExpression::And(ExpressionPair {
                 left: Box::new(equal_keys(keys[0].0, keys[0].1)),
                 right: Box::new(equal_keys(keys[1].0, keys[1].1)),
             })
@@ -95,6 +109,8 @@ fn span_join_succeeds() -> Result<(), OperatorFault> {
         );
         let call = OperatorCall::Select(select);
         let mut work = test_worker::restore_graph(
+            crate::run_factory::empty_tree(),
+            crate::kernel_fixture::symbols(Off),
             &[(&call, &[PlanInput::Relation(0.into()), elements()])],
             &[driver.clone(), element_shape()],
             vec![table.clone()],
@@ -103,26 +119,17 @@ fn span_join_succeeds() -> Result<(), OperatorFault> {
         let ids = open(&mut work);
         let mut input = Observed {
             input: &mut work.input,
-            reads: std::cell::RefCell::default(),
+            reads: RefCell::default(),
             fills: vec![],
-            external: std::cell::Cell::default(),
+            external: Cell::default(),
             supply: Supply::All,
         };
-        work.driver.run(
-            &work.plan,
-            work.node,
-            &mut work.worker,
-            &mut input,
-            &mut work.context,
-        )?;
-        let NodeTable::Materialized(rows) = crate::run::service::table(&work.worker, work.node)
-        else {
+        work.worker.file()(&mut input, &mut work.context).run(&work.plan, work.node)?;
+        let NodeTable::Materialized(rows) = work.worker.table(work.node) else {
             return Err(OperatorFault::NotRun);
         };
         assert_eq!(*input.reads.borrow(), [0]);
-        let kinds = ryo_table::table::service::columns(crate::prepare::service::shape(
-            &work.plan, work.node,
-        ));
+        let kinds = PreparedNode::from((&work.plan, work.node)).shape.as_ref();
         assert_eq!(kinds.len(), 1);
         assert_eq!(kinds[0].kind, CellKind::Node);
         let expected = [2_usize, 3, 0].map(|at| vec![u64::from(ids[at])]).to_vec();
@@ -137,50 +144,52 @@ fn span_join_succeeds() -> Result<(), OperatorFault> {
 }
 #[test]
 fn tree_join_succeeds() -> Result<(), OperatorFault> {
-    let OperatorCall::Select(mut select) = all_selected() else {
+    let OperatorCall::Select(mut select) = test_streams::all_selected() else {
         panic!("expected select")
     };
     select.condition = RowCondition::Tested(
-        PlanExpression::Compare(crate::RowComparison {
-            comparator: crate::Comparator::NotEqual,
-            left: Box::new(column("text")),
-            right: Box::new(literal("")),
+        PlanExpression::Compare(RowComparison {
+            comparator: Comparator::NotEqual,
+            left: Box::new(test_streams::column("text")),
+            right: Box::new(test_streams::literal("")),
         })
         .into(),
     );
-    select.columns = crate::SelectedColumns::Items(
-        vec![crate::SelectItem {
+    select.columns = SelectedColumns::Items(
+        vec![crate::operands::types::SelectItem {
             name: "token_id".to_owned().into(),
-            value: column("id"),
+            value: test_streams::column("id"),
         }]
         .into(),
     );
     let tokens = OperatorCall::Select(select);
     let mut results = vec![];
     for (left, right, first, second, tree_side) in [
-        (node(0), elements(), "token_id", "id", "r"),
-        (elements(), node(0), "id", "token_id", "l"),
+        (test_streams::node(0), elements(), "token_id", "id", "r"),
+        (elements(), test_streams::node(0), "id", "token_id", "l"),
     ] {
-        let joined = join(
+        let joined = test_streams::join(
             first,
             second,
             &[("id", tree_side, "id"), ("text", tree_side, "text")],
         );
         let mut work = test_worker::restore_graph(
+            crate::run_factory::empty_tree(),
+            crate::kernel_fixture::symbols(Off),
             &[(&tokens, &[elements()]), (&joined, &[left, right])],
             &[element_shape(), element_shape()],
             vec![],
             Off,
         )?;
         let ids = open(&mut work);
-        let rows = output(&mut work, 1)?;
+        let rows = test_streams::output(&mut work, 1)?;
         let expected = vec![
             (u64::from(ids[1]), b"a".to_vec()),
             (u64::from(ids[3]), b"b".to_vec()),
         ];
         let decoded = rows
             .iter()
-            .map(|row| (row[0], crate::test_streams::text(&mut work, row[1])))
+            .map(|row| (row[0], test_streams::text(&mut work, row[1])))
             .collect::<Vec<_>>();
         assert_eq!(decoded, expected);
         results.push(decoded);

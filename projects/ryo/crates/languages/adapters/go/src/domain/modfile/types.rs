@@ -1,8 +1,6 @@
-//! The types of the `modfile` concept: what it reads a line of a `go.mod` file into,
-//! and `GoTreeWriter` bridging `Output` into `FileTreeWriter`.
+//! The types of the `modfile` concept: what it reads a line of a `go.mod` file into.
 
-use ryo_language::{FileTreeWriter, Offset};
-
+use ryo_language::Offset;
 /// What a piece of a line is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PieceKind {
@@ -31,16 +29,9 @@ pub(super) struct Piece {
 
 /// Whether a block is open after a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Opened {
+pub(super) enum OpenedDirective {
     /// No block is open.
     Closed,
     /// A block is open, from where it starts: its lines follow, up to its `)`.
     Open(Offset),
-}
-
-/// The walk's file tree writer, written through `Output`: every element with no field; the fields are given to the tree when it is
-/// written, by `classify_written_fields`, which reads each element's role from the finished siblings.
-pub(crate) struct GoTreeWriter<'b, 'w> {
-    /// What it is written through.
-    pub builder: &'b mut FileTreeWriter<'w>,
 }

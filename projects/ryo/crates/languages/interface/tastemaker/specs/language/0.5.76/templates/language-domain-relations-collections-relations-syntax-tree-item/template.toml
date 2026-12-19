@@ -1,0 +1,101 @@
+description = "A file of the `relations` collection (the syntax_tree item): item.rs."
+why = "The syntax tree uses the same worker-bound streaming contract and independent local cases as every selected relation."
+content = '''
+//! Read `syntax_tree` from the open file.
+
+use crate::domain::syntax::types::RelationFile;
+use ryo_language::Instruments;
+
+pub(super) type CatalogRelation = ryo_language::SyntaxTree;
+
+pub(super) struct SyntaxTreeItem<I, D> {
+    instruments: I,
+    dependencies: D,
+}
+
+impl<I, D> SyntaxTreeItem<I, D> {
+    pub(super) const fn new(instruments: I, dependencies: D) -> Self {
+        Self { instruments, dependencies }
+    }
+}
+
+ryo_language::fills! {
+    SyntaxTreeItem<I, D: Send> => CatalogRelation, file<'f>(RelationFile<'f>) |file, words, rows, _kit, owner| {
+        compile_error!("TM: stream syntax_tree rows from file through rows using words and owner.dependencies")
+    }
+}
+'''
+
+[params]
+lang = { type = "identifier", from = "directory-name", description = "The provider name." }
+
+[given]
+params = { lang = "demo" }
+file = 'src/domain/relations/collections/relations/syntax_tree/item.rs'
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'src/domain/relations/collections/relations/syntax_tree/item.rs' = '''
+//! Read `syntax_tree` from the open file.
+
+use crate::domain::syntax::types::RelationFile;
+use ryo_language::Instruments;
+
+pub(super) type CatalogRelation = ryo_language::SyntaxTree;
+
+pub(super) struct SyntaxTreeItem<I, D> {
+    instruments: I,
+    dependencies: D,
+}
+
+impl<I, D> SyntaxTreeItem<I, D> {
+    pub(super) const fn new(instruments: I, dependencies: D) -> Self {
+        Self { instruments, dependencies }
+    }
+}
+
+ryo_language::fills! {
+    SyntaxTreeItem<I, D: Send> => CatalogRelation, file<'f>(RelationFile<'f>) |file, words, rows, _kit, owner| {
+        compile_error!("TM: stream syntax_tree rows from file through rows using words and owner.dependencies")
+    }
+}
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'src/domain/relations/collections/relations/syntax_tree/item.rs' = '''
+//! Read `syntax_tree` from the open file.
+
+use crate::domain::syntax::types::RelationFile;
+use ryo_language::Instruments;
+
+pub(super) type CatalogRelation = ryo_language::SyntaxTree;
+
+pub(super) struct SyntaxTreeItem<I, D> {
+    instruments: I,
+    dependencies: D,
+}
+
+impl<I, D> SyntaxTreeItem<I, D> {
+    pub(super) const fn new(instruments: I, dependencies: D) -> Self {
+        Self { instruments, dependencies }
+    }
+}
+
+ryo_language::fills! {
+    SyntaxTreeItem<I, D: Send> => CatalogRelation, file<'f>(RelationFile<'f>) |file, words, rows, _kit, owner| {
+        compile_error!("TM: stream syntax_tree rows from file through rows using words and owner.dependencies")
+    }
+}
+
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-domain-relations-collections-relations-syntax-tree-item#count', path = '.' },
+]

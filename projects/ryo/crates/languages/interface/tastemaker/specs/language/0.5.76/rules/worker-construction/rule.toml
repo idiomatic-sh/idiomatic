@@ -1,0 +1,342 @@
+description = "The provider's walk factory constructs a worker from its bound dependencies."
+why = "Passing a writer, visitor or kit into a factory operation lets a caller replace the composition root's choice. Keep the dependency factory on the connection and obtain worker parts through its receiver. Check written methods of WalkFactoryServicePort implementations regardless of implementation name, generic arguments, or method name. Check every top-level entry in the provider factory, independently of where its factory is implemented. The kit and immutable dependency factory come first. Forward the same binding to build_walk. When build_walk also needs typed settings, pass the fifth constructor input as the third builder argument. Walk operations on the resulting worker still take runtime requests. This syntax check does not expand macros or infer data flow."
+query = '''
+let nodes = select id, kind from "syntax-tree" where text = "";
+let children = select l.parent as parent, l.ordinal as pos, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let separators = select l.parent as id, l.ordinal as pos from "syntax-child" as l join "syntax-tree" as r on l.child = r.id where r.kind = "for-kw";
+let headers = select l.id as id, r.id as ty from separators as l join children as r on l.id = r.parent where r.pos < l.pos and r.kind = "path-type";
+let paths = select l.id as id, r.id as path from headers as l join children as r on l.ty = r.parent where r.kind = "path";
+let written = select l.id as id, r.file as file, r.target as target from paths as l join "reference" as r on l.path = r.occurrence;
+let imported = select l.id as id, l.file as file, r.target as target from written as l join "static-import" as r on l.file = r.file and l.target = r.binding;
+let names = union(left=written, right=imported);
+let factories = select id from names where target = "WalkFactoryServicePort" or ends_with(target, "::WalkFactoryServicePort");
+let lists = select c.id as id from factories as f join children as c on f.id = c.parent where c.kind = "assoc-item-list";
+let methods = select c.id as id from lists as l join children as c on l.id = c.parent where c.kind = "fn";
+let params = select m.id as id, c.id as list from methods as m join children as c on m.id = c.parent where c.kind = "param-list";
+let receivers = select p.id as id from params as p join children as c on p.list = c.parent where c.kind = "self-param";
+let extra = select p.id as id from params as p join children as c on p.list = c.parent where c.kind = "param";
+let valid = antijoin(left=receivers, right=extra, left-on=["id"], right-on=["id"]);
+let bad = antijoin(left=methods, right=valid, left-on=["id"], right-on=["id"]);
+let operations = select f.file as file, f.span as span, f.name as name from bad as b join "function" as f on b.id = f.id;
+let wrong-method = extend(from=operations, values={"problem":"must take only its receiver"});
+
+let roots = select id from nodes where kind = "source-file";
+let top = select c.id as id from roots as r join children as c on r.id = c.parent where c.kind = "fn";
+let entries = select f.id as id, f.name as name, f.file as file, f.span as span from top as t join "function" as f on t.id = f.id where f.name = "new";
+let routes = select f.id as owner, c.occurrence as site, c.target as target from entries as f join "static-call" as c on f.id = c.owner where c.target = "build_walk";
+let site-counts = group-count(from=routes, keys=["owner"], count="total", distinct="site");
+let unique = select s.owner as owner, s.site as site, s.target as target from routes as s join site-counts as n on s.owner = n.owner where n.total = 1;
+let calls = select s.owner as owner, s.target as target, c.parent as call from unique as s join children as c on s.site = c.id;
+let arguments = select l.owner as owner, l.target as target, r.id as list from calls as l join children as r on l.call = r.parent where r.kind = "arg-list";
+let values = select l.owner as owner, l.target as target, r.id as id, r.pos as pos from arguments as l join children as r on l.list = r.parent where ends_with(r.kind, "-expr");
+let preceding = select r.owner as owner, r.target as target, r.id as id, l.id as earlier from values as l join values as r on l.owner = r.owner where l.pos < r.pos;
+let positions = group-count(from=preceding, keys=["owner","target","id"], count="before", distinct="earlier");
+let arg-counts = group-count(from=values, keys=["owner"], count="total", distinct="id");
+let offsets-by-call = select l.owner as owner, l.id as id, l.target as target, l.before as offset, r.total as total from positions as l join arg-counts as r on l.owner = r.owner;
+let chosen = select owner, id from offsets-by-call where total = 2 and offset = 1;
+let paths-used = select l.owner as owner, r.id as id from chosen as l join children as r on l.id = r.parent where r.kind = "path";
+let directly-passed = select l.owner as owner, r.target as name from paths-used as l join "reference" as r on l.id = r.occurrence;
+let field-nodes = select c.owner as owner,c.id as field,e.id as id from chosen as c join children as e on c.id=e.parent where e.kind="name-ref";
+let tokens = select f.owner as owner,f.field as field,e.child as id from field-nodes as f join "syntax-child" as e on f.id=e.parent;
+let worker-fields = select f.owner as owner,f.field as field from tokens as f join "syntax-tree" as t on f.id=t.id where t.text="worker";
+let objects = select w.owner as owner,c.id as id from worker-fields as w join children as c on w.field=c.parent where c.kind="path-expr";
+let object-paths = select o.owner as owner,c.id as id from objects as o join children as c on o.id=c.parent where c.kind="path";
+let selections = select p.owner as owner from object-paths as p join "reference" as r on p.id=r.occurrence where r.target="selection";
+let qualified-extraction = select l.owner as owner,r.occurrence as call from selections as l join "static-call" as r on l.owner=r.owner where r.target="ryo_language::project::interface::ProjectServicePort::into_worker";
+let all-use-ids = select occurrence as id from "static-import";
+let gates = select declaration as id from "decorates" where glob_any(target,"{cfg,cfg_attr}");
+let gated-uses = axis(from=gates,relation="syntax-child",direction=descendant,domain=all-use-ids);
+let conditional = select related as id from gated-uses;
+let disabled = union(left=gates,right=conditional);
+let candidates-imported = antijoin(left="static-import",right=disabled,left-on=["occurrence"],right-on=["id"]);
+let binding-counts = group-count(from="static-import",keys=["file","binding"],count="n",distinct="occurrence");
+let actual-imports = select i.file as file,i.binding as binding,i.target as target from candidates-imported as i join binding-counts as c on i.file=c.file and i.binding=c.binding where c.n=1;
+let imported-extraction = select s.owner as owner,s.occurrence as call from "static-call" as s join actual-imports as i on s.file=i.file where i.target="ryo_language::project::interface::ProjectServicePort" and i.binding="ProjectServicePort" and s.target="ProjectServicePort::into_worker";
+let identified = union(left=qualified-extraction,right=imported-extraction);
+let local-types = select file from "defines" where kind!="import" and glob_any(name,"{ProjectServicePort,ryo_language}");
+let sdk-aliases = select file from "static-import" where binding="ryo_language" and target!="ryo_language";
+let named-redirects = union(left=local-types,right=sdk-aliases);
+let wildcard-tokens = select id from "syntax-tree" where text="*";
+let use-items = select id,file from "syntax-tree" where kind="use";
+let wildcard-uses = axis(from=use-items,relation="syntax-child",direction=descendant,domain=wildcard-tokens);
+let root-files = select id,file from "syntax-tree" where kind="source-file";
+let root-items = select c.child as id,r.file as file from "syntax-child" as c join root-files as r on c.parent=r.id;
+let root-globs = select r.file as file from root-items as r join wildcard-uses as w on r.id=w.id;
+let module-blocked = select f.id as owner from "function" as f join root-globs as d on f.file=d.file;
+let imported-stars = select id from wildcard-uses;
+let functions-with-body = select id from "function";
+let local-globs = axis(from=imported-stars,relation="syntax-child",direction=nearest-ancestor,domain=functions-with-body);
+let local-blocked = select related as owner from local-globs;
+let glob-blocked = union(left=module-blocked,right=local-blocked);
+let named-blocked = select f.id as owner from "function" as f join named-redirects as d on f.file=d.file;
+let blocked = union(left=named-blocked,right=glob-blocked);
+let all-extractions = antijoin(left=identified,right=blocked,left-on=["owner"],right-on=["owner"]);
+let used-extractions = select x.owner as owner,x.call as call from all-extractions as x join selections as s on x.owner=s.owner;
+let initializers = select x.owner as owner,x.call as call,c.parent as id from used-extractions as x join children as c on x.call=c.id where c.kind="path-expr";
+let assignments = select x.owner as owner,x.call as call,c.parent as stmt from initializers as x join children as c on x.id=c.id where c.kind="call-expr";
+let targets = select x.owner as owner,x.call as call,c.id as pat from assignments as x join children as c on x.stmt=c.parent where c.kind="ident-pat";
+let target-names = select x.owner as owner,x.call as call,c.id as id from targets as x join children as c on x.pat=c.parent where c.kind="name";
+let target-tokens = select x.owner as owner,x.call as call,c.child as id from target-names as x join "syntax-child" as c on x.id=c.parent;
+let selectors = select x.owner as owner,x.call as call from target-tokens as x join "syntax-tree" as t on x.id=t.id where t.text="selection";
+let extracted = select s.owner as owner,a.expression as id from selectors as s join "call-argument" as a on s.call=a.call where a.position=0;
+let extracted-paths = select a.owner as owner,c.id as id from extracted as a join children as c on a.id=c.parent where c.kind="path";
+let extracted-inputs = select a.owner as owner,r.target as name from extracted-paths as a join "reference" as r on a.id=r.occurrence;
+let forwarded = union(left=directly-passed,right=extracted-inputs);
+
+let slots = select l.parent as owner, r.id as id, r.pos as pos from children as l join children as r on l.id = r.parent where l.kind = "param-list" and r.kind = "param";
+let prior = select r.owner as owner, r.id as id, l.id as earlier from slots as l join slots as r on l.owner = r.owner where l.pos < r.pos;
+let first-params = antijoin(left=slots,right=prior,left-on=["owner","id"],right-on=["owner","id"]);
+let input = select l.owner as owner,l.id as id from first-params as l join entries as r on l.owner=r.id;
+let patterns = select id from nodes where kind = "ident-pat";
+let labels = select l.id as pat, r.id as id from patterns as l join children as r on l.id = r.parent where r.kind = "name";
+let words = select l.pat as pat, r.child as token from labels as l join "syntax-child" as r on l.id = r.parent;
+let named = select l.pat as pat, r.text as name from words as l join "syntax-tree" as r on l.token = r.id where r.kind = "ident";
+let incoming = select l.owner as owner, r.id as pat from input as l join children as r on l.id = r.parent where r.kind = "ident-pat";
+let mutable = select l.parent as pat from "syntax-child" as l join "syntax-tree" as r on l.child = r.id where r.kind = "mut-kw";
+let immutable = antijoin(left=incoming, right=mutable, left-on=["pat"], right-on=["pat"]);
+let requested = select l.owner as owner, r.name as name from immutable as l join named as r on l.pat = r.pat;
+let bound = axis(from=entries, relation="syntax-child", direction=descendant, domain=patterns);
+let bindings = select l.id as owner, l.related as pat, r.name as name from bound as l join named as r on l.related = r.pat;
+let counts = group-count(from=bindings, keys=["owner","name"], count="total", distinct="pat");
+let selected = select l.owner as owner, l.name as name from requested as l join counts as r on l.owner = r.owner and l.name = r.name where r.total = 1;
+let passed-through = select l.owner as owner from selected as l join forwarded as r on l.owner = r.owner and l.name = r.name;
+let replaced = select owner from counts where name="selection" and total>1;
+let writable = select b.owner as owner from bindings as b join mutable as m on b.pat=m.pat where b.name="selection";
+let substitutions = union(left=replaced,right=writable);
+let same = antijoin(left=passed-through,right=substitutions,left-on=["owner"],right-on=["owner"]);
+let missing = antijoin(left=entries, right=same, left-on=["id"], right-on=["owner"]);
+let rejected = select file, span, name from missing;
+let wrong-entry = extend(from=rejected, values={"problem":"must pass exactly the kit and the unchanged worker factory to build_walk"});
+let findings = union(left=wrong-method, right=wrong-entry);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "`{name}` {problem}."
+help = "Pass the caller's dependency factory to build_walk in new. Obtain a fresh writer and visitor from that factory when constructing the worker."
+
+[given]
+include = ["src/factory.rs"]
+
+[[scenarios]]
+id = "bound"
+scenario = "The connection owns the factory. Runtime input stays on the worker."
+given.files."src/factory.rs" = '''
+impl<D> ryo_language::WalkFactoryServicePort for Connection<D> {
+    type Worker = Session;
+    fn worker(&self) -> Self::Worker { Session::new(self.source.parts()) }
+}
+impl WalkServicePort for Session { fn walk(&mut self, input: Data) {} }
+'''
+
+[[scenarios]]
+id = "parts"
+scenario = "Packing dependencies into a single argument still permits per-call selection."
+given.files."src/factory.rs" = '''
+impl<I, W, V> ryo_language::WalkFactoryServicePort<W, V> for SessionBuilder<I> {
+    fn bind(&self, parts: ryo_language::WalkWorkerParts<W, V>) -> Self::Worker { todo!() }
+}
+'''
+then.findings = [{ path = "src/factory.rs", line = 2 }]
+
+[[scenarios]]
+id = "other-names"
+scenario = "Renaming the implementation or splitting the arguments does not bypass the factory contract."
+given.files."src/factory.rs" = '''
+impl WalkFactoryServicePort for Supplier {
+    fn open(&mut self, output: O, observer: V) -> Session { todo!() }
+    fn fresh() -> Session { todo!() }
+    fn next(&self, kit: K) -> Session { todo!() }
+}
+'''
+then.findings = [
+  { path = "src/factory.rs", line = 2 },
+  { path = "src/factory.rs", line = 3 },
+  { path = "src/factory.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "forward"
+scenario = "A direct import alias and an unfamiliar parameter name preserve both obligations."
+given.files."src/factory.rs" = '''
+use ryo_language::WalkFactoryServicePort as Port;
+impl Port for Supply { fn worker(&self) -> Job { todo!() } }
+pub fn new(selected: D, dict: T, registrar: &mut R) { let walk = build_walk(kit.clone(), selected); }
+'''
+
+[[scenarios]]
+id = "replaced"
+scenario = "Constructing a replacement drops the caller choice."
+given.files."src/factory.rs" = '''
+pub fn new(source: D, dict: T, registrar: &mut R) { build_walk(kit.clone(), Other::new()); }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "shadow"
+scenario = "A shadowing variable cannot supply the factory."
+given.files."src/factory.rs" = '''
+pub fn new(source: D, dict: T, registrar: &mut R) { let source = replacement(); build_walk(kit.clone(), source); }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "missing-route"
+scenario = "Constructing directly bypasses the walk builder."
+given.files."src/factory.rs" = '''
+pub fn new(source: D, dict: T, registrar: &mut R) { Supply::new(kit, source); }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "mutable-input"
+scenario = "A mutable factory can be replaced."
+given.files."src/factory.rs" = '''
+pub fn new(mut source: D, dict: T, registrar: &mut R) { source = replacement(); build_walk(kit.clone(), source); }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "settings"
+scenario = "Typed settings travel in the selected worker."
+given.files."src/factory.rs" = '''
+pub fn new(source: D, dict: T, registrar: &mut R) where D::Worker: Fn(K) -> TextRoles<W, L, C, (), Diag, crate::settings::Settings> { build_walk(kit.clone(), source); }
+'''
+
+[[scenarios]]
+id = "extra-argument"
+scenario = "An additional argument cannot cover a replacement."
+given.files."src/factory.rs" = '''
+pub fn new(source: D, dict: T, registrar: &mut R) { build_walk(kit.clone(), replacement(), source); }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "twice"
+scenario = "Two calls cannot cover a replacement."
+given.files."src/factory.rs" = '''
+pub fn new(source: D, dict: T, registrar: &mut R) { build_walk(kit.clone(), source); build_walk(kit.clone(), replacement()); }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "moved-implementation"
+scenario = "Moving the worker implementation leaves new responsible for forwarding."
+given.files."src/factory.rs" = '''
+pub fn new(source: D, dict: T, registrar: &mut R) { build_walk(kit, replacement()); }
+'''
+given.files."src/connection.rs" = "impl WalkFactoryServicePort for Supply { fn worker(&self) -> Job { todo!() } }"
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "configured-walk"
+scenario = "A separate settings argument cannot override the selected worker."
+given.files."src/factory.rs" = '''
+pub fn new(chosen: D, dict: T, registrar: &mut R, options: S) { build_walk(kit.clone(), chosen, options); }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "configured-substitution"
+scenario = "A replacement cannot stand in for caller settings."
+given.files."src/factory.rs" = '''
+pub fn new(chosen: D, dict: T, registrar: &mut R, options: S) { build_walk(kit.clone(), chosen, replacement()); }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "configured-worker-substitution"
+scenario = "Declaring the correct role does not authorize a different worker."
+given.files."src/factory.rs" = '''
+pub fn new(dependencies: D, dict: T, registrar: &mut R) where D::Worker: Fn(K) -> TextRoles<W, L, C, (), Diag, crate::settings::Settings> { build_walk(kit.clone(), other); }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "imported-worker"
+scenario = "Check the actual worker binding (imported-worker)."
+given.files."src/factory.rs" = '''
+use ryo_language::project::interface::ProjectServicePort;
+pub fn new(source: D) { let selection = ProjectServicePort::into_worker(source); build_walk(kit.clone(), selection.worker); }
+'''
+
+[[scenarios]]
+id = "discarded-selection"
+scenario = "Check the actual worker binding (discarded-selection)."
+given.files."src/factory.rs" = '''
+use ryo_language::project::interface::ProjectServicePort;
+pub fn new(source: D) { let _ = ProjectServicePort::into_worker(source); let selection = other(); build_walk(kit.clone(), selection.worker); }
+'''
+then.findings = [{ path = "src/factory.rs", line = 2 }]
+
+[[scenarios]]
+id = "substituted-worker"
+scenario = "Check the actual worker binding (substituted-worker)."
+given.files."src/factory.rs" = '''
+use ryo_language::project::interface::ProjectServicePort;
+pub fn new(source: D) { let selection = ProjectServicePort::into_worker(source); build_walk(kit.clone(), FakeWorker); }
+'''
+then.findings = [{ path = "src/factory.rs", line = 2 }]
+
+[[scenarios]]
+id = "conditional"
+scenario = "A conditional or conflicting import cannot select the SDK worker."
+given.files."src/factory.rs" = '''
+#[cfg(test)] use ryo_language::project::interface::ProjectServicePort;
+pub fn new(source: D) { let selection = ProjectServicePort::into_worker(source); build_walk(kit.clone(), selection.worker); }
+'''
+then.findings = [{ path = "src/factory.rs", line = 2 }]
+
+[[scenarios]]
+id = "other-scope"
+scenario = "A conditional or conflicting import cannot select the SDK worker."
+given.files."src/factory.rs" = '''
+#[cfg(test)] use ryo_language::project::interface::ProjectServicePort; use other::ProjectServicePort;
+pub fn new(source: D) { let selection = ProjectServicePort::into_worker(source); build_walk(kit.clone(), selection.worker); }
+'''
+then.findings = [{ path = "src/factory.rs", line = 2 }]
+
+[[scenarios]]
+id = "mutable-selection"
+scenario = "The worker must come from the immutable SDK selection (mutable-selection)."
+given.files."src/factory.rs" = '''
+use ryo_language::project::interface::ProjectServicePort;
+pub fn new(source: D) { let mut selection = ProjectServicePort::into_worker(source); selection = fake(); build_walk(kit.clone(), selection.worker); }
+'''
+then.findings = [{ path = "src/factory.rs", line = 2 }]
+
+[[scenarios]]
+id = "shadowed-selection"
+scenario = "The worker must come from the immutable SDK selection (shadowed-selection)."
+given.files."src/factory.rs" = '''
+use ryo_language::project::interface::ProjectServicePort;
+pub fn new(source: D) { let selection = ProjectServicePort::into_worker(source); let selection = fake(); build_walk(kit.clone(), selection.worker); }
+'''
+then.findings = [{ path = "src/factory.rs", line = 2 }]
+
+[[scenarios]]
+id = "local-type"
+scenario = "The worker must come from the immutable SDK selection (local-type)."
+given.files."src/factory.rs" = '''
+use ryo_language::project::interface::ProjectServicePort;
+pub fn new(source: D) { struct ProjectServicePort; let selection = ProjectServicePort::into_worker(source); build_walk(kit.clone(), selection.worker); }
+'''
+then.findings = [{ path = "src/factory.rs", line = 2 }]
+
+[[scenarios]]
+id = "glob-shadow"
+scenario = "A wildcard import can redirect an otherwise qualified SDK selection."
+given.files."src/factory.rs" = '''
+use foreign::*;
+pub fn new(source: D) {  let selection = ryo_language::project::interface::ProjectServicePort::into_worker(source); build_walk(kit.clone(), selection.worker); }
+'''
+then.findings = [{ path = "src/factory.rs", line = 2 }]
+
+[[scenarios]]
+id = "unrelated-glob"
+scenario = "A nested sibling module does not change how the worker factory resolves names."
+given.files."src/factory.rs" = '''
+mod helpers { use foreign::*; }
+pub fn new(source: D) {  let selection = ryo_language::project::interface::ProjectServicePort::into_worker(source); build_walk(kit.clone(), selection.worker); }
+'''

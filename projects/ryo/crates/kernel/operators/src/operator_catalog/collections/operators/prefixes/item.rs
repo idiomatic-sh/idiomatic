@@ -1,91 +1,103 @@
-//! Arguments of the prefixes operator.
-use crate::compare::types::LiteralText;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::prepare::concepts::steps::types::StepNumber;
-use crate::run::concepts::resources::interface::Resources;
-
-/// `prefixes`: each input row once for every dotted prefix of a text column: the text itself and each
-/// part of it that ends before a separator.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct PrefixesArguments {
-    /// The rows.
-    pub from: StepNumber,
-    /// The text column.
-    pub text: ryo_table::ColumnName,
-    /// The separator.
-    pub separator: LiteralText,
-    /// The column each prefix is written to.
-    pub output: ryo_table::ColumnName,
-}
+//! Catalog and execution behavior for the prefixes operator.
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort as _;
+use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::kernels::concepts::prefixes_kernel::interface::PrefixesKernelServicePort;
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
+use crate::observation::interface::ObservationServicePort as _;
+use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::schema::{
+    DeclaredFieldIndex, ExtendedFields,
+};
+use crate::operator_catalog::concepts::paired_columns::schema::{
+    InputShapes, LowOrdinal, RowNumbers,
+};
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::row_write::schema::InternalRow;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::PrefixesArguments;
+use instrumentation::Instruments as _;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &PrefixesArguments) -> StepInputs {
+fn inputs(arguments: &PrefixesArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::{append, field, first};
-use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(
-    arguments: &PrefixesArguments,
-    shapes: &[&Shape],
-) -> Result<Shape, OperatorFault> {
-    Ok(append(
-        first(shapes)?,
-        [field(&arguments.output, CellKind::Symbol)],
-    ))
+fn shape(arguments: &PrefixesArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
+    Ok(Shape::from(ExtendedFields(
+        <&Shape>::try_from(InputShapes(shapes))?,
+        [ShapeColumn {
+            name: arguments.output.clone(),
+            kind: CellKind::Symbol,
+        }],
+    )))
 }
 
-/// Write each segment prefix in the order it occurs in the spelling.
-pub(crate) fn run(
-    arguments: &PrefixesArguments,
-    input: &impl ryo_table::TableColumns,
-    shape: &Shape,
-    resources: &mut impl Resources,
-    writer: &mut impl ryo_table::TableWrite,
-) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::columns::service::{all_columns, ordinal, row_numbers};
-    use ryo_symbols::{Intern as _, Lookup as _};
-    use ryo_table::ColumnRead as _;
-    let output_columns = all_columns(input)?;
-    let text_column = input.column(ordinal(shape, &arguments.text)?);
-    let sep = arguments.separator.as_ref().as_bytes();
-    if sep.is_empty() {
-        return Err(OperatorFault::WrongBinding);
+impl<'scan, Session> PrefixesKernelServicePort for Session
+where
+    Session: UnaryServicePort<'scan>,
+{
+    type Arguments = PrefixesArguments;
+    /// Write each segment prefix in the order it occurs in the spelling.
+    fn prefixes(
+        &mut self,
+        arguments: &PrefixesArguments,
+        shape: &Shape,
+    ) -> Result<(), OperatorFault> {
+        let owner = self.worker();
+        let (input, resources, writer) = self.active_io();
+        let symbols = resources.symbols();
+
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
+                let output_columns = input.all_columns()?;
+                let text_column = input.column(ColumnNumber::from(DeclaredFieldIndex::try_from(
+                    (shape, &arguments.text),
+                )?));
+                let sep = arguments.separator.as_ref().as_bytes();
+                if sep.is_empty() {
+                    return Err(OperatorFault::WrongBinding);
+                }
+                let mut text = Vec::new();
+
+                for at in RowNumbers::try_from(input.rows())? {
+                    let value = text_column.at(at);
+                    if u64::from(value) == u64::MAX {
+                        continue;
+                    }
+                    text.clear();
+                    text.extend_from_slice(
+                        TextBytes::from(&symbols[LowOrdinal::from(value).0.into()]).into(),
+                    );
+                    for prefix in text
+                        .windows(sep.len())
+                        .enumerate()
+                        .filter(|(_, bytes)| *bytes == sep)
+                        .filter_map(|(end, _)| text.get(..end))
+                        .chain(std::iter::once(text.as_slice()))
+                    {
+                        let word_id =
+                            u64::from(u32::from(owner.literals().intern(symbols, prefix.into())))
+                                .into();
+                        writer.project_row(
+                            InternalRow::from((&output_columns, at, CellKind::Symbol, word_id)).0,
+                        );
+                    }
+                }
+                Ok(())
+            },
+        )
     }
-    let mut text = Vec::new();
-    let symbols = resources.symbols();
-    for at in row_numbers(input.rows())? {
-        let value = text_column.at(at);
-        if u64::from(value) == u64::MAX {
-            continue;
-        }
-        text.clear();
-        text.extend_from_slice(
-            symbols
-                .text(crate::operator_catalog::concepts::columns::service::low_ordinal(value))
-                .into(),
-        );
-        for prefix in text
-            .windows(sep.len())
-            .enumerate()
-            .filter(|(_, bytes)| *bytes == sep)
-            .filter_map(|(end, _)| text.get(..end))
-            .chain(std::iter::once(text.as_slice()))
-        {
-            let word_id = u64::from(u32::from(symbols.intern(prefix.into()))).into();
-            crate::operator_catalog::concepts::columns::service::with_field(
-                writer,
-                input,
-                &output_columns,
-                at,
-                CellKind::Symbol,
-                word_id,
-            );
-        }
-    }
-    Ok(())
 }
 
-item!(Prefixes, PrefixesArguments);
+item!(PrefixesItem, Prefixes, PrefixesArguments);

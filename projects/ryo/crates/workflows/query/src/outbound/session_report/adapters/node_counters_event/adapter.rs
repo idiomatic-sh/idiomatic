@@ -1,28 +1,28 @@
-//! Tracing `ryo::node_counters` implementation of [`SessionReportPort`].
+//! Tracing `ryo::node_counters` implementation of [`SessionReportOutboundPort`].
 
 use crate::outbound::session_report::constants::NODE_COUNTERS_EVENT_MESSAGE;
-use crate::outbound::session_report::interface::SessionReportPort;
+use crate::outbound::session_report::interface::SessionReportOutboundPort;
 use crate::outbound::session_report::types::{
-    RoundTally, SessionReportOutcome, SessionReportPoint,
+    RoundTally, SessionReportOutcome, SessionReportPoint, SessionReportText,
 };
 use instrumentation::Instruments;
 
 /// Session report adapter emitting `tracing::info!` events on target `"ryo::node_counters"`.
 #[derive(Debug)]
-pub(crate) struct SessionReportNodeCountersEventAdapter<I> {
+pub(super) struct SessionReportNodeCountersEventAdapter<I> {
     /// Measuring kit injected at construction.
     instruments: I,
 }
 
 impl<I> SessionReportNodeCountersEventAdapter<I> {
     /// Builds a tracing node-counters adapter with measuring `instruments`.
-    #[must_use = "use the constructed node-counters-event adapter as a SessionReportPort"]
-    pub(crate) const fn new(instruments: I) -> Self {
+    #[must_use = "use the constructed node-counters-event adapter as a SessionReportOutboundPort"]
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> SessionReportPort for SessionReportNodeCountersEventAdapter<I> {
+impl<I: Instruments> SessionReportOutboundPort for SessionReportNodeCountersEventAdapter<I> {
     fn round(&self, tally: &RoundTally) {
         let start = self.instruments.enter(SessionReportPoint::Round.into());
         let runs = u64::try_from(usize::from(tally.step_runs)).unwrap_or(u64::MAX);
@@ -38,5 +38,9 @@ impl<I: Instruments> SessionReportPort for SessionReportNodeCountersEventAdapter
             SessionReportOutcome::Emitted.into(),
         );
         self.instruments.leave(start, &[]);
+    }
+
+    fn report(&self) -> Option<SessionReportText> {
+        None
     }
 }

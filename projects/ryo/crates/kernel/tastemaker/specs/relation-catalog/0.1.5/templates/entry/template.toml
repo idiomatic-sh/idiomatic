@@ -1,0 +1,31 @@
+description = "Declare the private descriptor, spelling module and test."
+why = "The descriptor, column names and proof refer to one registered marker type."
+match = "declarations"
+content = '''
+//! The `{{ entry }}` relation.
+
+pub(crate) mod constants;
+mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+
+[params]
+entry = { type = "identifier", description = "The member directory." }
+
+[given]
+file = 'call.rs'
+params.entry = 'call'
+
+[[scenarios]]
+id = "present"
+scenario = "The catalog member supplies this role."
+given.files.'call.rs' = '''
+pub(crate) mod constants; mod item; #[cfg(test)] mod item_test;
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "A required declaration role cannot disappear."
+then.findings = [{ rule = "#count", path = "." }]

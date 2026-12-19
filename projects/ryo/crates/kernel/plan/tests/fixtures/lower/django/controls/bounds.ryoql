@@ -1,0 +1,3 @@
+let hits = select d.id, d.file, d.span from "syntax-tree" as d where d.kind = "module";
+let bounds = span-bounds(from=hits, span="span", start-output="lo", end-output="hi");
+emit bounds subject file key(span);

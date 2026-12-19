@@ -1,15 +1,13 @@
-//! Contract for filling Rust's language-owned `mention` named relation.
-
+//! Rust identifier mentions are emitted by the named relation callback.
+use super::types::RustMention;
 use crate::domain::file_view::types::RustFile;
-use ryo_language::{Dictionary, FileRows, TableFill};
-
-/// Fills the `mention` named relation for one walked Rust file.
-pub(crate) trait Mention {
-    /// Writes all `mention` rows into `sink` in `MENTION.columns` order.
+use ryo_language::Dictionary;
+/// Classify and encode mentions in the registration's declared column order.
+pub(crate) trait MentionServicePort {
+    /// Stream one complete row for each identifier inside a token tree.
     fn fill(
         &self,
         file: &mut RustFile<'_>,
         words: &mut Dictionary,
-        sink: &mut (impl TableFill + ?Sized),
-    ) -> FileRows;
+    ) -> impl Iterator<Item = RustMention>;
 }

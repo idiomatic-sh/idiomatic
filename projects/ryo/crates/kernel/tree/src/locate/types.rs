@@ -1,5 +1,6 @@
 //! Source coordinates, file bytes and their domain representations.
 
+use ryo_table::table::types::Offset;
 /// Measurement points recorded by the coordinate service.
 pub(super) enum TreePoint {
     /// File-local work is complete and the same allocation can serve the next file.
@@ -9,6 +10,10 @@ pub(super) enum TreePoint {
 }
 
 /// One-based line number.
+///
+/// ```compile_fail,E0603
+/// let _value = ryo_tree::locate::types::Line(1);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Line(LineStorage);
 
@@ -22,12 +27,12 @@ impl From<Line> for u32 {
         value.0
     }
 }
-/// Construct a position from its decoded storage word.
-pub(super) const fn wrap_line(value: LineStorage) -> Line {
-    Line(value)
-}
 
 /// One-based character position within a line.
+///
+/// ```compile_fail,E0603
+/// let _value = ryo_tree::locate::types::LineColumn(1);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LineColumn(LineColumnStorage);
 
@@ -40,10 +45,6 @@ impl From<LineColumn> for u32 {
     fn from(value: LineColumn) -> Self {
         value.0
     }
-}
-/// Construct a position from its decoded storage word.
-pub(super) const fn wrap_column(value: LineColumnStorage) -> LineColumn {
-    LineColumn(value)
 }
 
 /// A file's source bytes borrowed while placing an offset.
@@ -76,12 +77,6 @@ pub enum Place {
     Missing,
 }
 
-/// Little-endian storage for a line.
-pub(super) type EncodedLine = [u8; 4];
-
-/// Little-endian storage for a line column.
-pub(super) type EncodedColumn = [u8; 4];
-
 /// Native storage of the one-based coordinate.
 type LineStorage = u32;
 
@@ -92,7 +87,7 @@ type LineColumnStorage = u32;
 #[derive(Clone, Debug)]
 pub(super) struct LineIndex {
     /// Indexed byte offsets, including the first line.
-    pub offsets: Vec<ryo_table::Offset>,
+    pub offsets: Vec<Offset>,
     /// Zero-based line containing the previous valid query.
     pub last: LineSlot,
 }

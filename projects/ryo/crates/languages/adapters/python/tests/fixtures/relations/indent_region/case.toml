@@ -1,0 +1,41 @@
+corpus_revision = "d32f2ef288ca92abf2f9c04a1c1ff615d8efdf04"
+engine_revision = "d32f2ef288ca92abf2f9c04a1c1ff615d8efdf04"
+producer = "Provider conformance source and independently authored named relation rows."
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "7cb2f33d72bae348ceefa7c846985d7d75c5e376ce237f97f7d5a876b95d7a7f"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "60c4885f8f9db1ddf68aab0ff6fd09d0ce65a0d12e477d88ea8f8a28ca56f459"
+
+[components]
+"layout.indents" = "src/domain/layout_facts/service.rs"
+"named.indent_region" = "src/domain/indent_region/service.rs"
+
+[operations]
+"layout.indents" = 1
+"named.indent_region" = 1
+
+[entry_clocks]
+"layout.indents" = "ryo_python::domain::layout_facts::service::LayoutFactsService.indent_regions"
+"named.indent_region" = "ryo_python::domain::indent_region::service::IndentRegionService.fill"
+
+[expected_outputs]
+"layout.indents" = ["decoded-rows"]
+"named.indent_region" = ["decoded-rows"]
+
+[[points]]
+operation = "named.indent_region"
+point = "ryo_python::domain::indent_region::service::IndentRegionService.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "layout.indents"
+point = "ryo_python::domain::layout_facts::service::LayoutFactsService.indent_regions"
+calls = 1
+counts = {}

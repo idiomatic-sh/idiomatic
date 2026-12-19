@@ -1,0 +1,58 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.go"
+roles = ["input"]
+sha256 = "a5a5bf4c0d8f1dcf3bc14d3cf881377e1c1ce528933d11fa1af0a2daad4d23cd"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "57964383dd5033fa3772f32dabbad3a49213c775dcbadb4b91daf63195700345"
+
+[components]
+"rows.reference" = "src/domain/slots/service.rs"
+"fill.reference" = "src/domain/relations/collections/relations/reference/item.rs"
+
+[operations]
+"rows.reference" = 1
+"fill.reference" = 1
+
+[[points]]
+operation = "fill.reference"
+point = "ryo_go::domain::relations::collections::relations::reference::item::ReferenceItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"rows.reference" = ["decoded-rows"]
+"fill.reference" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.reference" = "ryo_go::domain::slots::service::SlotsService.reference_rows"
+
+[[points]]
+operation = "rows.reference"
+point = "ryo_go::domain::slots::service::SlotsService.reference_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "ryo_go::domain::slots::service::SlotsService.reference_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "symbols.intern"
+calls = 18
+counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "relations.cells.encode-row"
+calls = 19
+counts = {}

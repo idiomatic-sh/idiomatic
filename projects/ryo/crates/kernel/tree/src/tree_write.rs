@@ -1,12 +1,6 @@
-//! Write nodes and tokens in parser traversal order.
-
-mod constants;
+//! The `tree_write` component.
+pub mod factory;
 pub mod interface;
-pub mod service;
-pub mod types;
-
+mod service;
 #[cfg(test)]
 pub(crate) mod service_test;
-
-#[cfg(test)]
-mod types_test;

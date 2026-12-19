@@ -1,7 +1,4 @@
-//! Constants and cache bounds for the `ignore` corpus adapter.
-
-/// Maximum number of physical entry observations retained in [`super::types::ObservedEntriesCache`].
-pub(super) const OBSERVED_ENTRIES_CACHE: usize = 65_536_usize;
+//! Constants for the `ignore` corpus adapter.
 
 /// Git metadata directory excluded from walked inventories.
 pub(super) const GIT_DIRECTORY: &str = ".git";
@@ -17,9 +14,6 @@ pub(super) const NANOS_PER_SECOND: u64 = 1_000_000_000_u64;
 #[cfg(unix)]
 pub(super) const POSIX_EXEC_MASK: u32 = 0o100_u32;
 
-/// Maximum byte length readable into four-byte engine offsets (`u32::MAX`).
-pub(super) const MAX_READ_FILE_BYTES: u64 = 4_294_967_295_u64;
-
 /// Diagnostic message when a listed or read target is not a regular file (e.g. FIFO, socket, dir).
 pub(super) const NOT_REGULAR_FILE_MESSAGE: &str = "entry is not a regular file";
 
@@ -34,3 +28,27 @@ pub(super) const CANONICAL_SEPARATOR: char = '/';
 
 /// Canonical separator string used when normalizing platform paths.
 pub(super) const CANONICAL_SEPARATOR_STR: &str = "/";
+
+/// 128-bit FNV-1a offset basis matching language project dependency fingerprints.
+pub(super) const FNV1A_OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+
+/// 128-bit FNV-1a prime matching language project dependency fingerprints.
+pub(super) const FNV1A_PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+
+/// Stack buffer size used when streaming-hashing a consulted ancestor configuration file.
+pub(super) const ANCESTOR_HASH_BUFFER_BYTES: usize = 16_384_usize;
+
+/// Parent-directory path segment leading an ancestor dependency path.
+pub(super) const PARENT_SEGMENT: &str = "..";
+
+/// Current-directory path segment rejected inside canonical ancestor dependency paths.
+pub(super) const CURRENT_SEGMENT: &str = ".";
+
+/// Backslash character rejected inside canonical ancestor dependency paths.
+pub(super) const BACKSLASH_CHAR: char = '\\';
+
+/// Drive/volume colon character rejected inside canonical ancestor dependency paths.
+pub(super) const COLON_CHAR: char = ':';
+
+/// NUL character rejected inside canonical ancestor dependency paths.
+pub(super) const NUL_CHAR: char = '\0';

@@ -1,16 +1,35 @@
 //! Demand-driven early empty decisions.
-/// Checks whether a node is already known empty in the current file.
-pub trait Stops<S: ryo_table::Tables>: Send + Sync {
-    /// Decide whether execution can stop before making any producer.
-    fn stopped<P, R>(
-        &self,
-        program: &crate::prepare::types::PreparedProgram,
-        node: crate::prepare::concepts::steps::types::PlanNodeId,
-        buffers: &mut crate::run::types::FileBuffers<S>,
-        inputs: &mut P,
-        resources: &mut R,
-    ) -> crate::stops::types::StopAnswer
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::types::FrameLoan;
+use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::prefix::interface::PrefixServicePort;
+use crate::run::types::FileBuffers;
+use crate::stop_file::interface::StopFileServicePort;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+/// Select the syntax matcher and decision policy for this worker.
+pub trait StopsServicePort<S: WorkerTablesServicePort>: Send + Sync {
+    /// Scalar vocabulary selected for this worker.
+    type Selection;
+    /// Syntax worker shared by active scans and lazy probes.
+    type Prefix: PrefixServicePort;
+    /// Configuration borrowed by each file loan.
+    type Decision;
+    /// Loan selected at worker assembly for this prefix and storage backend.
+    type File<'a, P, R>: StopFileServicePort<Selection = Self::Selection>
+        + From<(
+            &'a Self::Decision,
+            &'a Self::Prefix,
+            FrameLoan<&'a mut FileBuffers<S>>,
+            &'a P,
+            &'a mut R,
+        )> + 'a
     where
-        P: crate::run::interface::PlanInputs<S>,
-        R: crate::run::concepts::resources::interface::Resources;
+        Self: 'a,
+        S: 'a,
+        P: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
+    /// Borrow the configured syntax worker.
+    fn prefix(&self) -> &Self::Prefix;
+    /// Borrow the configured decision policy.
+    fn decision(&self) -> &Self::Decision;
 }

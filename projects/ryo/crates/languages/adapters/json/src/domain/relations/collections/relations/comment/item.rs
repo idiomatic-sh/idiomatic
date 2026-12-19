@@ -2,30 +2,48 @@
 //! with its text after the `//` or between the `/*` and the `*/`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::JsonWalk;
-use crate::domain::syntax::service::kind_bits;
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::JsonFile;
 use crate::domain::syntax::types::Kind;
-use crate::domain::walked_values::interface::WalkedValues as _;
-use crate::domain::walked_values::service::WalkedValuesService;
-use ryo_language::{Comment, Flag, RelationsItem, TreeRead as _};
+use crate::domain::walked_values::interface::WalkedValuesServicePort;
+use ryo_language::Comment;
+use ryo_language::Flag;
+use ryo_language::RelationsItem;
 
 /// The item the engine's fill of the relation is registered on.
-pub(crate) struct CommentItem;
+pub(super) struct CommentItem<I, V, W> {
+    /// Measuring kit bound once for this worker.
+    instruments: I,
+    /// Syntax operations.
+    view: V,
+    /// JSON value and ordinal queries.
+    values: W,
+}
+
+impl<I, V, W> CommentItem<I, V, W> {
+    /// Bind the collaborators selected by the provider.
+    pub(super) const fn new(instruments: I, view: V, values: W) -> Self {
+        Self {
+            instruments,
+            view,
+            values,
+        }
+    }
+}
 
 ryo_language::fills! {
-    CommentItem => Comment, walk(JsonWalk) |file, words, rows| {
+    CommentItem<I, V: FileViewServicePort<Instruments = I>, W: WalkedValuesServicePort<I>> => Comment,
+    file<'f>(JsonFile<'f>) |file, words, rows, _kit, owner| {
         /// One row of the relation.
         type Row = <Comment as RelationsItem>::Row;
         let syntax = file.syntax;
         for extra in [Extra::LineComment, Extra::BlockComment] {
-            for &id in syntax.table.ids_of_kind(kind_bits(Kind::Extra(extra))) {
+            for &id in &syntax.table[ryo_language::KindBits::from(Kind::Extra(extra))] {
                 rows.write(Row {
-                    id: FileViewService.node_cell(&syntax, id),
-                    text: WalkedValuesService.comment_text(&syntax, words, id),
+                    id: owner.view.node_cell(&syntax, id),
+                    text: owner.values.comment_text(&syntax, words, id),
                     file: syntax.file,
-                    span: FileViewService.span_at(&syntax, id),
+                    span: owner.view.span_at(&syntax, id),
                     doc: Flag::Lowered,
                 });
             }

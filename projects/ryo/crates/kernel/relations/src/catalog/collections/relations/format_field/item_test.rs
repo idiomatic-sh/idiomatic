@@ -1,9 +1,9 @@
 //! The field shape distinguishes positional conversion selectors from decoded mapping keys.
-use super::super::interface::RelationsItem as _;
-use super::item::{FormatField, FormatFieldRow};
-use crate::Symbol;
-use crate::{FileId, Integer, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::FormatFieldRow;
+use crate::cells::types::{FileId, Integer, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn format_field_retains_its_conversion_and_consumption_modes() {
@@ -18,7 +18,7 @@ fn format_field_retains_its_conversion_and_consumption_modes() {
         CellWord::from(8_u64),
         CellWord::from((0x9_u64 << 32_u32) | 0x9),
     ];
-    let actual = FormatField::words(FormatFieldRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(FormatFieldRow {
         id: NodeId::from(1_u64),
         ordinal: Integer::from(2_i64),
         argument_kind: Symbol::from(3_u32),

@@ -1,7 +1,18 @@
 //! Original graph behavior through borrowed table columns and a real table writer.
-use crate::kernels::schema::GraphScratch;
+use crate::cases::Recipe;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::GraphPublishServicePort as _;
+use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
+use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
+use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::test_tables::{TestTable, TestWriter};
-use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _};
+use crate::{
+    operands::types::EdgeKeys, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::EdgeArguments, operator_catalog::types::OperatorName,
+};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 
 /// Build the input schema in the order used by the source control.
 fn shape() -> Shape {
@@ -19,34 +30,35 @@ fn evaluate(
     edges: &[&[u64]],
     keys: &[&str],
     scratch: &mut GraphScratch,
-) -> Result<Vec<Vec<u64>>, crate::OperatorFault> {
+) -> Result<Vec<Vec<u64>>, OperatorFault> {
     let input = shape();
     let source = TestTable::from_rows(&input, edges);
-    let arguments = crate::EdgeArguments {
+    let arguments = EdgeArguments {
         edges: 0.into(),
         source: "from".to_owned().into(),
         destination: "to".to_owned().into(),
-        keys: crate::EdgeKeys::Written(keys.iter().map(|name| (*name).to_owned().into()).collect()),
+        keys: EdgeKeys::Written(keys.iter().map(|name| (*name).to_owned().into()).collect()),
     };
-    let result = super::item::shape(&arguments, &[&input])?;
+    let result = super::factory::new(&arguments).shape(&[&input])?;
     let mut output = TestWriter::new(&result);
     let partitions = match &arguments.keys {
-        crate::EdgeKeys::Written(names) => names.as_slice(),
-        crate::EdgeKeys::Unwritten => &[],
+        EdgeKeys::Written(names) => names.as_slice(),
+        EdgeKeys::Unwritten => &[],
     };
-    crate::kernels::concepts::traversal::service::traverse(
-        scratch,
-        crate::kernels::schema::Endpoints {
-            start: &arguments.source,
-            end: &arguments.destination,
-        },
-        partitions,
-        &source.reader(),
-        &input,
-        &mut output,
-        crate::kernels::schema::Destinations::Fixed,
-    )
-    .map_err(crate::kernels::concepts::traversal::service::graph_fault)?;
+    graph_reads::index(&graph_reads::worker(), &source.reader(), &mut *scratch)
+        .index_graph(
+            Endpoints {
+                start: &arguments.source,
+                end: &arguments.destination,
+            },
+            partitions,
+            &input,
+            Destinations::Fixed,
+        )
+        .and_then(|columns| {
+            graph_reads::publish(&graph_reads::worker(), scratch, &columns, &mut output)
+                .write_graph(Destinations::Fixed)
+        })?;
     Ok(output.finish().rows_as_words())
 }
 
@@ -54,10 +66,12 @@ fn evaluate(
 fn missing_partition_column_retains_the_requested_name_and_input_shape() {
     assert_eq!(
         evaluate(&[], &["absent"], &mut GraphScratch::default()),
-        Err(crate::OperatorFault::NoColumnNamed {
-            name: "absent".to_owned().into(),
-            shape: shape(),
-        })
+        Err(OperatorFault::NoColumnNamed(Box::new(
+            crate::operator_catalog::errors::NoColumnNamedFault {
+                name: "absent".to_owned().into(),
+                shape: shape(),
+            }
+        )))
     );
 }
 
@@ -97,5 +111,17 @@ fn scenario_follow_answers_each_source_s_fixed_points_and_no_row_for_a_dead_end(
     assert_eq!(
         evaluate(&[&[9, 10, 0, 0]], &[], &mut scratch).expect("dead end"),
         Vec::<Vec<u64>>::new()
+    );
+}
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &crate::cases::operator_calls(),
+        operator_sample!(Follow, super::factory::new),
+        OperatorName::Follow,
+        &[0],
+        crate::cases::projected(&[("parent", CellKind::Node), ("child", CellKind::Node)]),
+        Recipe::Read,
     );
 }

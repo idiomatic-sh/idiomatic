@@ -1,6 +1,16 @@
 //! Unit tests for `SkippedDirectory::literal` and `ParseConfigurationIdentity::literal`.
-
-use super::types::{ParseConfigurationIdentity, SkippedDirectory};
+use super::factory;
+use super::interface::VocabularyServicePort;
+use super::types::{
+    FieldNames, ParseConfigurationIdentity, SegmentSeparator, SkippedDirectory, WalkKinds,
+    WalkVocabulary,
+};
+use crate::author::types::FixedNames;
+use instrumentation::Off;
+use ryo_relations::description::types::{
+    FieldWord, FixedName, KindVocabulary, KindWord, LanguageName,
+};
+use ryo_table::table::types::NameText;
 
 #[test]
 fn literal_constructors_preserve_valid_utf8() {
@@ -16,6 +26,16 @@ fn literal_constructors_preserve_valid_utf8() {
         "edition=2024",
         "ParseConfigurationIdentity literal preserves UTF-8"
     );
+    assert_eq!(
+        char::from(SegmentSeparator::DOT),
+        '.',
+        "SegmentSeparator::DOT preserves dot char"
+    );
+    assert_eq!(
+        char::from(SegmentSeparator::COLON),
+        ':',
+        "SegmentSeparator::COLON preserves colon char"
+    );
 }
 
 #[test]
@@ -28,4 +48,40 @@ fn skipped_directory_literal_rejects_invalid_utf8() {
 #[should_panic(expected = "ParseConfigurationIdentity::literal requires valid UTF-8 bytes")]
 fn parse_configuration_identity_literal_rejects_invalid_utf8() {
     let _invalid = ParseConfigurationIdentity::literal(&[0xff_u8]);
+}
+
+#[test]
+fn projection_keeps_repeat_and_empty_slots_at_their_original_codes() {
+    check(&factory::new(Off));
+}
+
+fn check(service: &impl VocabularyServicePort) {
+    let language = LanguageName::from("sample".to_owned());
+    let names = WalkVocabulary {
+        kinds: WalkKinds(vec![
+            NameText::from("Z"),
+            NameText::from("A"),
+            NameText::from("Z"),
+        ]),
+        fields: FieldNames(vec![NameText::from(""), NameText::from("x")]),
+        fixed: FixedNames(vec![NameText::from("keyword")]),
+    };
+    let exported = service.project(&language, names);
+    assert_eq!(
+        exported,
+        KindVocabulary {
+            language,
+            kinds: vec![
+                KindWord::from("Z".to_owned()),
+                KindWord::from("A".to_owned()),
+                KindWord::from("Z".to_owned())
+            ],
+            fields: vec![
+                FieldWord::from(String::new()),
+                FieldWord::from("x".to_owned())
+            ],
+            fixed: vec![FixedName::from("keyword".to_owned())],
+        },
+        "projection must preserve all ordered slots"
+    );
 }

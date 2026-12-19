@@ -1,0 +1,7 @@
+error[E0046]: not all trait items implemented, missing: `named`
+  --> tests/ui/fail_fillers_missing_named.rs:17:1
+   |
+17 | impl Fillers for MissingNamed {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `named` in implementation
+   |
+   = help: implement the missing item: `fn named<Sink>(&self) -> NamedFills<Self, Sink> where Sink: ?Sized, Sink: TableFillServicePort { todo!() }`

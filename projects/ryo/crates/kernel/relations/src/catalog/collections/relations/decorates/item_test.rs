@@ -1,10 +1,10 @@
 //! The `decorates` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{Decorates, DecoratesRow};
-use crate::Symbol;
-use crate::{FileId, Integer, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::DecoratesRow;
+use crate::cells::types::{FileId, Integer, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 fn row() -> DecoratesRow {
     DecoratesRow {
@@ -32,6 +32,6 @@ fn a_row_is_7_numbers_in_column_order() {
         CellWord::from(13_u64),
         CellWord::from(73_014_444_053_u64),
     ];
-    let actual = Decorates::words(row());
+    let actual = crate::cells::service_test::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

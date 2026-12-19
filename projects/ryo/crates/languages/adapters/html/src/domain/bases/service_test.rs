@@ -1,10 +1,13 @@
 //! The `bases` service's cases: a URL of a document is resolved against the base the document names, else against the file.
-
-use super::interface::Bases as _;
-use super::service::BasesService;
-use super::types::{UrlBuffer, Whose};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::{NameText, SourcePath, WrittenTarget};
+use super::interface::BasesServicePort;
+use super::types::{Base, LinkTarget, Whose};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::NameText;
+use ryo_language::author::concepts::targets::types::ResolvedTarget;
+use ryo_language::author::concepts::targets::types::WrittenTarget;
+use ryo_language::author::types::SourcePath;
 
 /// The `href` of the document's `<base>`, if it has one; the URL written in the document, and whose it is.
 type Input = (Option<&'static str>, &'static str, Whose);
@@ -15,6 +18,17 @@ type Failure = ();
 
 /// Expected target pairs for each case row in `docs/a.html`.
 const CASES: &[Case<(Input, &'static str), Value, Failure>] = &[
+    Case {
+        name: CaseName("a_fragment_only_base_keeps_the_document_directory"),
+        word: Word::Succeeds,
+        input: || {
+            (
+                (Some("#section"), "guide.html", Whose::Other),
+                "docs/guide.html",
+            )
+        },
+        expect: Expect::Value(String::new()),
+    },
     Case {
         name: CaseName("with_no_base_a_url_is_resolved_against_the_file"),
         word: Word::Succeeds,
@@ -72,6 +86,17 @@ const CASES: &[Case<(Input, &'static str), Value, Failure>] = &[
         expect: Expect::Value(String::new()),
     },
     Case {
+        name: CaseName("a_query_inside_a_fragment_is_not_a_directory"),
+        word: Word::Succeeds,
+        input: || {
+            (
+                (Some("/assets/#more?path=/other/"), "x.html", Whose::Other),
+                "assets/x.html",
+            )
+        },
+        expect: Expect::Value(String::new()),
+    },
+    Case {
         name: CaseName("an_empty_base_is_the_file_itself"),
         word: Word::Succeeds,
         input: || ((Some(""), "x.html", Whose::Other), "docs/x.html"),
@@ -116,22 +141,49 @@ const CASES: &[Case<(Input, &'static str), Value, Failure>] = &[
 
 /// Resolves one `(base, written, whose)` triple and checks it against `expected`.
 fn subject(((base, written, whose), expected): (Input, &'static str)) -> Value {
-    let at = BasesService.based(
+    let service = crate::domain::bases::factory::new(
+        QuietKit,
+        ryo_language::author::concepts::targets::factory::new(QuietKit),
+        ryo_language::author::concepts::targets::factory::new(QuietKit),
+    );
+    let at = service.based(
         SourcePath::from("docs/a.html"),
         base.map(|href| WrittenTarget(NameText::from(href))),
     );
-    let mut scratch = UrlBuffer::default();
-    let actual = <&str>::from(BasesService.resolved(
-        &at,
-        WrittenTarget(NameText::from(written)),
-        whose,
-        &mut scratch,
-    ));
+    let target = service.resolved(&at, WrittenTarget(NameText::from(written)), whose);
+    let actual = <&str>::from(NameText::from(&target));
     assert_eq!(actual, expected, "resolved target mismatch");
     String::new()
 }
 
+/// A link uses the effective document base, never the original document directory.
+fn check(service: &impl BasesServicePort) {
+    assert_eq!(
+        service
+            .based(SourcePath::from("pages/about.html"), None)
+            .base,
+        Base::Absent
+    );
+    let at = service.based(
+        SourcePath::from("pages/about.html"),
+        Some(WrittenTarget(NameText::from("/theme/"))),
+    );
+    assert_eq!(
+        service.resolved(
+            &at,
+            WrittenTarget(NameText::from("index.css")),
+            Whose::Other,
+        ),
+        LinkTarget::Resolved(ResolvedTarget::from(String::from("theme/index.css")))
+    );
+}
+
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(
+        QuietKit,
+        ryo_language::author::concepts::targets::factory::new(QuietKit),
+        ryo_language::author::concepts::targets::factory::new(QuietKit),
+    ));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

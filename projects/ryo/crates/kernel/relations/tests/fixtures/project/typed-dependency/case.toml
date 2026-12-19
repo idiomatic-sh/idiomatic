@@ -1,0 +1,51 @@
+corpus_revision = "99481bb2a4bb97869b76f81e024d592655007c0c"
+engine_revision = "99481bb2a4bb97869b76f81e024d592655007c0c"
+producer = "Hand-authored project dependency and file-scoped partial. The span packs start times 2^32 plus end."
+workload = "Encode a typed source dependency and drain the corresponding project row batch into an ordered sink."
+schema = "Input row holds source file, target file, byte start, byte end and written symbol. The partial holds file and report. Expected lines record relation, stored words and exact partial scope."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "f193a9a1d9b316c4671edec7b45f1013dcebb51f853d8d13ff4cbdffe488914d"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "5ddac93d9bf267484eb34d17b8281b89c4f7d50bc325ac1e8b73552c552f99c6"
+
+[components]
+"relations.row_writer.partial" = "src/row_writer/service.rs"
+"relations.cells.encode-row" = "src/cells/service.rs"
+"relations.form.project" = "src/form/service.rs"
+
+[operations]
+"relations.row_writer.partial" = 1
+"relations.cells.encode-row" = 1
+"relations.form.project" = 2
+
+[batch_clocks]
+"relations.form.project" = "relations.form.project"
+
+[[points]]
+operation = "relations.cells.encode-row"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "relations.form.project"
+point = "relations.form.project"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "relations.row_writer.partial"
+point = "relations.row_writer.partial"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"relations.row_writer.partial" = ["ordered-row-and-partial"]
+"relations.cells.encode-row" = ["encoded-dependency"]
+"relations.form.project" = ["ordered-row-and-partial"]

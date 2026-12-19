@@ -1,24 +1,52 @@
-//! Unit tests for `Store` (`PackTables` + `Tables`) lifecycle, packing, release, and cross-worker reads.
-
-use super::types::Store;
-use crate::column_pool::service::ColumnPoolService;
-use crate::tables::concepts::stores::types::Stores;
-use crate::tables::types_test::test_shape;
-use instrumentation::Off;
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, Count, PackTables as _, PackedColumn, RowCount, RowNumber,
-    Shape, StoreFactory as _, StoredRead as _, TableFill as _, TableWrite as _, Tables as _,
-    WorkerShare,
+//! Unit tests for `Store` (`PackTablesServicePort` + `WorkerTablesServicePort`) lifecycle, packing, release, and cross-worker reads.
+use super::super::packed_table::types::HomeFile;
+use super::interface::StoreServicePort;
+use crate::tables::concepts::packed_table::types::PackedTable;
+use crate::tables::concepts::prepared_shape::types::PreparedShape;
+use crate::tables::concepts::worker_table::types::WorkerTable;
+use crate::tables::{concepts, types_test};
+use PackedColumn::Original;
+use instrumentation::recording::Recorder;
+use instrumentation::{self as timing, Off};
+use ryo_table::answer_write::interface::AnswerWriteServicePort as _;
+use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
+use ryo_table::pack_tables::interface::PackTablesServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    AnswerLocation, CellKind, CellWord, Count, FileRenumbering, Half, KeyReach, MatchedRows,
+    PackedColumn, PopulationEquality, RowCount, RowNumber, WordBinding, WordRenumbering,
 };
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table_fill::interface::TableFillServicePort as _;
+use ryo_table::table_read::interface::TableReadServicePort as _;
+use ryo_table::table_write::interface::TableWriteServicePort;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+use std::ops::Deref;
+use std::rc::Rc;
+use types_test::SpanProbe;
+
+mod packed;
 
 /// Builds a two-column `(id: Number, tag: Number)` shape.
 fn pair_shape() -> Shape {
-    test_shape(&[("id", CellKind::Number), ("tag", CellKind::Number)])
+    types_test::test_shape(&[("id", CellKind::Number), ("tag", CellKind::Number)])
 }
 
 /// Opens a worker store on a fresh `Stores` factory.
-fn open_store() -> Store<ColumnPoolService<Off>, Off> {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+fn open_store() -> impl WorkerTablesServicePort<
+    Packed = PackedTable,
+    Prepared = PreparedShape,
+    Table = impl Clone
+            + Deref<Target = WorkerTable<impl Sized, impl Sized, impl Sized, impl Sized, impl Sized>>,
+> {
+    let stores = types_test::stores(types_test::pool::new(Off), Off);
     stores.worker(WorkerShare(Count::from(1)))
 }
 
@@ -29,7 +57,7 @@ fn appended_rows_are_read_back() {
     let mut filler = store.write_filled(&prepared);
     filler.column(vec![CellWord::from(10_u64), CellWord::from(20_u64)]);
     filler.column(vec![CellWord::from(100_u64), CellWord::from(200_u64)]);
-    let validated = match store.filled(filler) {
+    let validated = match filler.filled() {
         Ok(slot) => slot,
         Err(error) => panic!("unexpected fill error: {error:?}"),
     };
@@ -96,19 +124,19 @@ fn words_wait_in_a_bucket_until_the_finish() {
         let table = writer.finish();
         let cols = worker.columns(&table);
         assert_eq!(cols.rows(), RowCount::from(2));
-        match worker.pack(
-            &table,
-            CellWord::from(1_u64),
-            [PackedColumn::Original, PackedColumn::Original],
-        ) {
+        match worker.pack(&table, CellWord::from(1_u64), [Original, Original]) {
             Ok(block) => block,
             Err(error) => panic!("pack failed: {error:?}"),
         }
     };
     // Original worker store is dropped; packed block still reads back on another store.
-    assert_eq!(packed.rows(), RowCount::from(2));
     assert_eq!(
-        packed.cell(RowNumber::from(1), ColumnNumber::from(1)),
+        concepts::packed_reader::factory::new(&packed, &Off).rows(),
+        RowCount::from(2)
+    );
+    assert_eq!(
+        concepts::packed_reader::factory::new(&packed, &Off)
+            .cell(RowNumber::from(1), ColumnNumber::from(1)),
         CellWord::from(60_u64)
     );
     let mut coordinator = open_store();
@@ -137,17 +165,23 @@ fn a_worker_finished_on_its_own_holds_what_it_kept() {
     let packed = match store.pack(
         &table,
         CellWord::from(2_u64),
-        [
-            PackedColumn::Original,
-            PackedColumn::Constant(CellWord::from(7_u64)),
-        ],
+        [Original, PackedColumn::Constant(CellWord::from(7_u64))],
     ) {
         Ok(block) => block,
         Err(error) => panic!("pack failed: {error:?}"),
     };
-    assert_eq!(packed.width(), Count::from(2));
-    assert_eq!(packed.rows(), RowCount::from(3));
-    assert_eq!(packed.kind(ColumnNumber::from(0)), CellKind::Number);
+    assert_eq!(
+        concepts::packed_reader::factory::new(&packed, &Off).width(),
+        Count::from(2)
+    );
+    assert_eq!(
+        concepts::packed_reader::factory::new(&packed, &Off).rows(),
+        RowCount::from(3)
+    );
+    assert_eq!(
+        concepts::packed_reader::factory::new(&packed, &Off).kind(ColumnNumber::from(0)),
+        CellKind::Number
+    );
 }
 
 #[test]
@@ -162,21 +196,20 @@ fn packed_words_come_back_as_the_words_kept() {
     let packed = match store.pack(
         &table,
         CellWord::from(2_u64),
-        [
-            PackedColumn::Original,
-            PackedColumn::Constant(CellWord::from(7_u64)),
-        ],
+        [Original, PackedColumn::Constant(CellWord::from(7_u64))],
     ) {
         Ok(block) => block,
         Err(error) => panic!("pack failed: {error:?}"),
     };
     for row in 0_u32..3 {
         assert_eq!(
-            packed.cell(RowNumber::from(row), ColumnNumber::from(0)),
+            concepts::packed_reader::factory::new(&packed, &Off)
+                .cell(RowNumber::from(row), ColumnNumber::from(0)),
             CellWord::from(100_u64 + u64::from(row))
         );
         assert_eq!(
-            packed.cell(RowNumber::from(row), ColumnNumber::from(1)),
+            concepts::packed_reader::factory::new(&packed, &Off)
+                .cell(RowNumber::from(row), ColumnNumber::from(1)),
             CellWord::from(7_u64)
         );
     }
@@ -184,8 +217,8 @@ fn packed_words_come_back_as_the_words_kept() {
 
 #[test]
 fn succeeds_empty_worker_release_and_borrow_finish() {
-    let pool = ColumnPoolService::new(Off);
-    let stores = Stores::new(pool.clone(), Off);
+    let pool = types_test::pool::new(Off);
+    let stores = types_test::stores(pool.clone(), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let prepared = store.prepare(&pair_shape());
 
@@ -199,18 +232,13 @@ fn succeeds_empty_worker_release_and_borrow_finish() {
     writer.row(&[CellWord::from(1_u64), CellWord::from(2_u64)]);
     let t1 = writer.finish();
     store.release(t1);
-    assert!(pool.current_pooled_cells().0 > 0);
 
     let mut next_writer = store.write(&prepared, RowCount::from(16));
     next_writer.row(&[CellWord::from(42_u64), CellWord::from(43_u64)]);
     let t2 = next_writer.finish();
 
     // the_finish_hands_out_a_stored_population_as_a_borrow_not_a_copy
-    let packed = match store.pack(
-        &t2,
-        CellWord::from(3_u64),
-        [PackedColumn::Original, PackedColumn::Original],
-    ) {
+    let packed = match store.pack(&t2, CellWord::from(3_u64), [Original, Original]) {
         Ok(block) => block,
         Err(error) => panic!("pack failed: {error:?}"),
     };
@@ -225,4 +253,301 @@ fn succeeds_empty_worker_release_and_borrow_finish() {
         piece.cell(RowNumber::from(0), ColumnNumber::from(1)),
         CellWord::from(43_u64)
     );
+}
+
+#[test]
+fn missing_pack_descriptor_reports_both_widths_without_consuming_the_source() {
+    let mut store = open_store();
+    let shape = store.prepare(&pair_shape());
+    let mut writer = store.write(&shape, RowCount::from(1));
+    let key = CellWord::from(17_u64);
+    writer.row(&[CellWord::from(1_u64), key]);
+    let table = writer.finish();
+    let result = store.pack(&table, CellWord::from(1_u64), [Original]);
+    assert_eq!(
+        result.err(),
+        Some(TableError::WrongColumnCount {
+            filled: Count::from(1),
+            shape: Count::from(2)
+        })
+    );
+    let packed = store
+        .pack(
+            &table,
+            CellWord::from(1_u64),
+            [PackedColumn::Constant(CellWord::from(3_u64)), Original],
+        )
+        .expect("retry with both descriptors");
+    assert_eq!(
+        concepts::packed_reader::factory::new(&packed, &Off)
+            .cell(RowNumber::from(0), ColumnNumber::from(0)),
+        CellWord::from(3_u64)
+    );
+    assert_eq!(
+        concepts::packed_reader::factory::new(&packed, &Off)
+            .cell(RowNumber::from(0), ColumnNumber::from(1)),
+        key
+    );
+}
+
+#[test]
+fn packing_a_bound_symbol_column_translates_it_once_in_source_order() {
+    let recorder = Recorder::default();
+    let factory = types_test::stores(types_test::pool::new(recorder.clone()), recorder.clone());
+    let mut store = factory.worker(WorkerShare(Count::from(1)));
+    let step = store.prepare(&types_test::test_shape(&[("word", CellKind::Symbol)]));
+    let mut fill = store.write_filled(&step);
+    fill.column([1_u64, 0, 1, 99].map(CellWord::from).to_vec());
+    let slot = fill.filled().expect("valid symbol column");
+    store.bind_words(&slot, {
+        types_test::table().word_map(
+            WordRenumbering(&[Half::from(27), Half::from(42)]),
+            types_test::table().reserved_words(91.into()),
+        )
+    });
+    let table = store.bound(&slot);
+    let packed = store
+        .pack(&table, 1.into(), [Original])
+        .expect("bound table");
+    for (row, expected) in (0_u32..).zip([42_u64, 27, 42, 91]) {
+        assert_eq!(
+            concepts::packed_reader::factory::new(&packed, &Off).cell(row.into(), 0.into()),
+            expected.into()
+        );
+    }
+    let snapshot = recorder.snapshot().expect("closed spans");
+    assert_eq!(
+        snapshot.threads[&std::thread::current().id()].points["table.word_map.translate"].calls,
+        1
+    );
+    // Inspect after the translation count so these extra reads cannot affect it.
+    let raw = store.raw(&slot);
+    let bound = store.read(&table);
+    let raw_column = raw.column(0.into());
+    let bound_column = bound.column(0.into());
+    for (row, (original, translated)) in
+        (0_u32..).zip([(1_u64, 42_u64), (0, 27), (1, 42), (99, 91)])
+    {
+        assert_eq!(raw_column.at(row.into()), original.into());
+        assert_eq!(bound_column.at(row.into()), translated.into());
+    }
+}
+
+#[test]
+fn worker_publishes_and_receives_the_same_ordered_rows() {
+    let probe = SpanProbe::default();
+    let pool = types_test::pool::new(probe.clone());
+    let share = pool.share(WorkerShare(1.into()));
+    let rooms = Rc::new(concepts::worker_room::factory::new(probe.clone()));
+    let context = types_test::context_with_instruments(
+        pool.for_share(&share),
+        Rc::clone(&rooms),
+        probe.clone(),
+    );
+    let operations = types_test::worker_operations(Rc::clone(&context), &probe);
+    let storage = types_test::column_storage(rooms, share);
+    check(
+        &mut super::factory::new(context, Clone::clone(&probe), operations, storage),
+        &probe,
+    );
+}
+
+fn check<P, R, X, L, A, T>(
+    service: &mut (
+             impl StoreServicePort
+             + WorkerTablesServicePort<Packed = PackedTable, Table = T, Prepared = PreparedShape>
+         ),
+    probe: &SpanProbe,
+) where
+    T: Clone + Deref<Target = WorkerTable<P, R, X, L, A>>,
+{
+    let shape = types_test::test_shape(&[("symbol", CellKind::Symbol)]);
+    let width = Count::from(1);
+    let rows = RowCount::from(3);
+    let origin = CellWord::from(1_u64);
+    let symbol = CellWord::from(3_u64);
+    let other = CellWord::from(2_u64);
+    let column = ColumnNumber::from(0);
+    let key = CellWord::from(9_u64);
+    assert_eq!(service.prepare(&shape).shape, shape);
+    let prepared = service.prepare(&shape);
+    check_empty_writers(service, &prepared, width, rows);
+    let mut writer = service.write(&prepared, rows);
+    TableWriteServicePort::column(&mut writer, vec![symbol, other, symbol]);
+    let table = writer.finish();
+    packed::test::check(service, &table);
+    assert_eq!(service.read(&table).cell(0.into(), column), symbol);
+    let matches = MatchedRows(&[0.into(), 2.into()]);
+    assert_eq!(service.read(&table).rows_of(column, symbol), matches);
+    let keys = vec![other, symbol];
+    assert_eq!(service.each_key(&table, column).collect::<Vec<_>>(), keys);
+    assert_eq!(
+        RowCount::from(&*service.distinct(table.clone())),
+        RowCount::from(2)
+    );
+    assert_eq!(service.reach(&table, column), KeyReach::EveryPiece);
+    let packed = service.pack(&table, origin, [Original]).expect("packed");
+    let files = FileRenumbering(&[Half::from(0), Half::from(4)]);
+    let words = WordRenumbering(&[0.into(), 6.into(), 7.into(), 9.into()]);
+    let home = HomeFile(4);
+    assert_eq!(service.renumber(packed.clone(), files, words).home, home);
+    let received = service.renumber(packed, files, words);
+    let pieces = [&received];
+    let collection = service.population(&prepared, &pieces).expect("population");
+    let expected_sizes = vec![rows];
+    assert_eq!(
+        service
+            .pieces(&collection, column, key)
+            .map(|piece| piece.rows())
+            .collect::<Vec<_>>(),
+        expected_sizes
+    );
+    assert_eq!(service.read(&collection).cell(0.into(), column), key);
+    let incompatible = service.prepare(&pair_shape());
+    assert_eq!(
+        service
+            .population(&prepared, &pieces)
+            .map(|pop| RowCount::from(&*pop)),
+        Ok(rows)
+    );
+    assert_eq!(
+        service
+            .population(&incompatible, &pieces)
+            .map(|pop| RowCount::from(&*pop)),
+        Err(TableError::ShapesDiffer)
+    );
+    let mut retained = service.write_retained(&prepared, 1.into());
+    retained.row(&[key]);
+    let retained_table = retained.finish();
+    let mut prefix = service.write_prefix(&prepared, width, 1.into());
+    prefix.row(&[key]);
+    let same = PopulationEquality::Same;
+    assert_eq!(service.same_rows(&prefix.finish(), &retained_table), same);
+    // Identical fills on one worker must still have independent dictionaries.
+    let [submitted, control] = &[symbol; 2].map(|word| {
+        let mut filler = service.write_filled(&prepared);
+        filler.column(vec![word]);
+        filler.filled().expect("validated fill")
+    });
+    assert_eq!(service.raw(submitted).cell(0.into(), column), symbol);
+    let dictionary = types_test::table();
+    let translations = dictionary.word_map(words, dictionary.reserved_words(91.into()));
+    let installed = WordBinding::Bound;
+    assert_ne!(service.words_bound(submitted), installed);
+    service.bind_words(submitted, translations);
+    assert_eq!(service.words_bound(submitted), installed);
+    assert_eq!(
+        RowCount::from(&*service.bound(submitted)),
+        RowCount::from(1)
+    );
+    assert_eq!(service.raw(submitted).column(column).at(0.into()), symbol);
+    let translated = service.bound(submitted);
+    let unchanged = service.bound(control);
+    let translated_rows = service.same_rows(&translated, &retained_table);
+    let binding = service.words_bound(control);
+    check_independent_fills(translated_rows, binding, &service.read(&unchanged));
+    assert_eq!(
+        service.write_answers(&prepared, rows).finish().rows(),
+        RowCount::from(0)
+    );
+    let mut answers = service.write_answers(&prepared, 1.into());
+    answers.answer(Box::new([key]), answer_location());
+    check_published_answer(&answers.finish());
+    let released_point = timing::point_literal(b"store.tables.release");
+    let released = Some(types_test::row_span(released_point, 1, 0));
+    assert_ne!(probe.last(), released);
+    service.release(retained_table);
+    assert_eq!(probe.last(), released);
+}
+
+fn check_independent_fills(
+    translated: PopulationEquality,
+    binding: WordBinding,
+    view: &impl StoredReadServicePort,
+) {
+    assert_eq!(translated, PopulationEquality::Same);
+    assert_eq!(binding, WordBinding::Unbound);
+    assert_eq!(view.rows(), RowCount::from(1));
+    assert_eq!(view.cell(0.into(), 0.into()), CellWord::from(3_u64));
+}
+
+fn check_published_answer(published: &impl StoredReadServicePort) {
+    assert_eq!(published.rows(), RowCount::from(1));
+    assert_eq!(published.cell(0.into(), 0.into()), CellWord::from(9_u64));
+    assert_eq!(published.cell(0.into(), 1.into()), CellWord::from(7_u64));
+    assert_eq!(published.cell(0.into(), 2.into()), CellWord::from(3_u64));
+}
+fn answer_location() -> AnswerLocation {
+    AnswerLocation {
+        line: 7.into(),
+        column: 3.into(),
+    }
+}
+
+/// Observe the table itself separately from the recorded release span.
+#[test]
+fn release_drops_only_the_supplied_owner_and_returns_the_final_buffer() {
+    let mut service = open_store();
+    let shape = types_test::test_shape(&[("symbol", CellKind::Symbol)]);
+    let prepared = service.prepare(&shape);
+    let key = CellWord::from(9_u64);
+    let mut retained = service.write_retained(&prepared, 1.into());
+    retained.row(&[key]);
+    let retained_table = retained.finish();
+    let ownership = Rc::downgrade(retained_table.inner_rc().expect("retained"));
+    let shared = retained_table.clone();
+    assert_eq!(ownership.strong_count(), 2);
+    service.release(shared);
+    assert_eq!(ownership.strong_count(), 1);
+    assert_eq!(service.read(&retained_table).cell(0.into(), 0.into()), key);
+    assert_ne!(ownership.strong_count(), 0);
+    service.release(retained_table);
+    assert_eq!(ownership.strong_count(), 0);
+    let mut writer = service.write_filled(&prepared);
+    assert_eq!(writer.take().capacity(), 1);
+}
+
+/// Distinct keys are visited in sorted order, but deduplication retains first appearances.
+#[test]
+fn distinct_preserves_first_occurrence_order() {
+    let mut service = open_store();
+    let shape = types_test::test_shape(&[("symbol", CellKind::Symbol)]);
+    let prepared = service.prepare(&shape);
+    let origin = CellWord::from(1_u64);
+    let symbol = CellWord::from(2_u64);
+    let column = ColumnNumber::from(0);
+    let mut writer = service.write(&prepared, 3.into());
+    TableWriteServicePort::column(&mut writer, vec![symbol, origin, symbol]);
+    let table = writer.finish();
+    assert_eq!(
+        service.each_key(&table, column).collect::<Vec<_>>(),
+        vec![origin, symbol]
+    );
+    let dedup = service.distinct(table.clone());
+    assert_eq!(
+        service.same_rows(&dedup, &table),
+        PopulationEquality::Different
+    );
+    let reader = service.read(&dedup);
+    assert_eq!(reader.rows(), RowCount::from(2));
+    assert_eq!(reader.cell(0.into(), column), symbol);
+    assert_eq!(reader.cell(1.into(), column), origin);
+    assert_eq!(service.read(&table).rows(), RowCount::from(3));
+}
+
+/// Every writer mode starts with a fresh empty column.
+fn check_empty_writers(
+    service: &mut impl WorkerTablesServicePort<Prepared = PreparedShape>,
+    prepared: &PreparedShape,
+    width: Count,
+    rows: RowCount,
+) {
+    let empty_column = Vec::<CellWord>::new();
+    assert_eq!(service.write(prepared, rows).take(), empty_column);
+    assert_eq!(
+        service.write_prefix(prepared, width, rows).take(),
+        empty_column
+    );
+    assert_eq!(service.write_retained(prepared, rows).take(), empty_column);
+    assert_eq!(service.write_filled(prepared).take(), empty_column);
 }

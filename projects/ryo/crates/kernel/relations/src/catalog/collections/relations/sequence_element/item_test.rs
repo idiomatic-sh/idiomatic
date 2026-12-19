@@ -1,11 +1,11 @@
 //! The `sequence_element` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{SequenceElement, SequenceElementRow};
-use crate::Symbol;
-use crate::ValueKind;
-use crate::{FileId, Flag, Integer, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::SequenceElementRow;
+use crate::cells::types::{FileId, Flag, Integer, NodeId};
+use crate::terms::types::Symbol;
+use crate::terms::types::ValueKind;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 fn row() -> SequenceElementRow {
     SequenceElementRow {
@@ -45,6 +45,6 @@ fn a_row_is_13_numbers_in_column_order() {
         CellWord::from(41_u64),
         CellWord::from(16_u64),
     ];
-    let actual = SequenceElement::words(row());
+    let actual = crate::cells::service_test::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

@@ -1,5 +1,5 @@
 //! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
-
+use core::panic::AssertUnwindSafe;
 use std::fmt::Debug;
 
 /// The case word of a row: the words a part's cases are named with.
@@ -87,8 +87,7 @@ where
             ));
             continue;
         }
-        let Ok(answer) =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| subject((case.input)())))
+        let Ok(answer) = std::panic::catch_unwind(AssertUnwindSafe(|| subject((case.input)())))
         else {
             failed.push(format!("{}: the subject panicked\n", case.name.0));
             continue;
@@ -98,13 +97,13 @@ where
             (Expect::Refusal(selector), Err(actual)) => selector(actual) == Selection::Matches,
             _ => false,
         };
-        let expected: &dyn Debug = match &case.expect {
-            Expect::Value(value) => value,
-            Expect::Refusal(_) => &case.word,
-        };
         if !met {
+            let expected = match &case.expect {
+                Expect::Value(value) => format!("{value:?}"),
+                Expect::Refusal(_) => format!("{:?}", case.word),
+            };
             failed.push(format!(
-                "{}: expected {expected:?}, answered {answer:?}\n",
+                "{}: expected {expected}, answered {answer:?}\n",
                 case.name.0
             ));
         }

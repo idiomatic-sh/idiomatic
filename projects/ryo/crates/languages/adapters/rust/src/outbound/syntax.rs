@@ -1,9 +1,7 @@
-//! The `syntax` port.
+//! The parser worker lends its configured adapter to one engine writer at a time.
 
 pub(crate) mod adapters;
-pub(crate) mod factory;
 pub(crate) mod interface;
-pub(crate) mod types;
 
 #[cfg(test)]
 pub(crate) mod fixtures;

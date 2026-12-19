@@ -1,6 +1,6 @@
 // The rows `relations/call_argument/input.py` must give.
 
-use super::super::contract::{
+use super::super::reading::{
     CallArgumentExpectedRow, Expected, expected_rows, file, name, node, number, span,
 };
 

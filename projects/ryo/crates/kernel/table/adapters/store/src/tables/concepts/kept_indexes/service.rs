@@ -1,62 +1,72 @@
 //! Lazy column index creation and lookup over `ryo_table::IndexBuilder` via `IndexService`.
 
 use super::types::KeptIndexes;
-use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::types::{StoreCount, StorePoint};
 use instrumentation::{Instruments, MeasurementCount};
-use ryo_table::row_lookup::service::get;
-use ryo_table::{CellWord, ColumnIndex, ColumnNumber, Count, IndexBuilder, IndexKey, MatchedRows};
+use ryo_table::row_lookup::interface::RowLookupServicePort;
+use ryo_table::row_lookup::types::ColumnIndex;
+use ryo_table::row_lookup::types::IndexKey;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::MatchedRows;
 use std::cell::OnceCell;
-use std::rc::Rc;
+use std::cell::RefCell;
 
-/// Lazily allocates, builds, and caches per-column row indexes using the worker's room and instruments.
-#[derive(Debug)]
-pub(crate) struct IndexService<I> {
-    /// Worker room supplying recycled index-building buffers.
-    room: Rc<WorkerRoom>,
-    /// Measuring adapter recording index build points.
+use super::interface::KeptIndexesServicePort;
+
+/// Build and reuse per-column row indexes.
+pub(super) struct KeptIndexesService<I, L>
+where
+    I: Instruments,
+    L: RowLookupServicePort,
+{
+    /// Injected lookup.
+    lookup: RefCell<L>,
+    /// Injected instruments.
     instruments: I,
 }
-
-impl<I> IndexService<I> {
-    /// Constructs an index service over `room` and `instruments`.
-    #[must_use = "discarding the index service drops its room and measuring adapter"]
-    pub(crate) const fn new(room: Rc<WorkerRoom>, instruments: I) -> Self {
-        Self { room, instruments }
+impl<I, L> KeptIndexesService<I, L>
+where
+    I: Instruments,
+    L: RowLookupServicePort,
+{
+    /// Retain this worker's configured inputs.
+    pub(super) fn new(lookup: L, instruments: I) -> Self {
+        Self {
+            lookup: RefCell::new(lookup),
+            instruments,
+        }
     }
-
-    /// Allocates empty lazy index slots for `width` columns without building any index yet.
-    #[must_use = "discarding the index table drops its lazy slots"]
-    pub(crate) fn new_kept(&self, width: Count) -> KeptIndexes {
+}
+impl<I, L> KeptIndexesServicePort for KeptIndexesService<I, L>
+where
+    I: Instruments,
+    L: RowLookupServicePort,
+{
+    fn new_kept(&self, width: Count) -> KeptIndexes {
         KeptIndexes {
             slots: core::iter::repeat_with(OnceCell::new)
                 .take(usize::from(width))
                 .collect(),
-            room: Rc::clone(&self.room),
         }
     }
-}
-
-impl<I: Instruments> IndexService<I> {
-    /// Gets or lazily builds the `ColumnIndex` for `column` using the exact-size key iterator.
-    pub(crate) fn get_or_build<'a, K>(
+    fn get_or_build<'a, K>(
         &self,
         kept: &'a KeptIndexes,
         column: ColumnNumber,
-        keys: impl FnOnce() -> K,
-    ) -> Option<&'a ColumnIndex>
+        keys: K,
+    ) -> Result<&'a ColumnIndex, ColumnNumber>
     where
         K: ExactSizeIterator<Item = IndexKey>,
     {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        let slot = kept.slots.get(col_idx)?;
-        Some(slot.get_or_init(|| {
+        let slot = kept.slots.get(col_idx).ok_or(column)?;
+        Ok(slot.get_or_init(|| {
             let start = self.instruments.enter(StorePoint::ReaderIndex.into());
-            let key_iter = keys();
+            let key_iter = keys;
             let row_count = key_iter.len();
-            let builder = IndexBuilder::new(self.instruments.clone());
-            let mut spare = kept.room.index_spare.borrow_mut();
-            let index = builder.build(key_iter, &mut spare);
+            let index = self.lookup.borrow_mut().build(key_iter);
             self.instruments.leave(
                 start,
                 &[
@@ -73,11 +83,16 @@ impl<I: Instruments> IndexService<I> {
             index
         }))
     }
-}
-
-/// Borrows the matching row ordinals for `key` from an already-built `ColumnIndex`.
-#[inline]
-#[must_use = "discarding matched rows drops the index lookup result"]
-pub(crate) fn rows_for(index: &ColumnIndex, key: CellWord) -> MatchedRows<'_> {
-    get(index, IndexKey::from(u64::from(key)))
+    fn rows_for<'a>(&self, index: &'a ColumnIndex, key: CellWord) -> MatchedRows<'a> {
+        self.lookup
+            .borrow()
+            .get(index, IndexKey::from(u64::from(key)))
+    }
+    fn recycle(&self, kept: &mut KeptIndexes) {
+        for slot in &mut kept.slots {
+            if let Some(index) = slot.take() {
+                let _retained = self.lookup.borrow_mut().give_back(index);
+            }
+        }
+    }
 }

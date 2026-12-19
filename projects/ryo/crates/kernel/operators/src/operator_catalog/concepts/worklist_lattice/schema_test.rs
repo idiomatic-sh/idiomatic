@@ -1,41 +1,36 @@
-//! Verify finite worklist lattice validation and least-upper-bound queries.
-use super::schema::Lattice;
-use crate::operator_catalog::collections::operators::worklist::item::{
-    bottom, join_states, read_lattice, state_id, state_word,
-};
-use crate::operator_catalog::errors::OperatorFault;
+//! Verify that the index retains only source positions, even for repeated bounds.
+use super::interface::WorklistLatticeServicePort;
+use super::interface::WorklistLatticeSessionServicePort as _;
+use super::schema::LatticeOrder;
+use super::schema::{BoundRow, Lattice};
+use crate::test_dispatch;
 use crate::test_tables::TestTable;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use instrumentation::Off;
+use ryo_table::table_columns::interface::TableColumnsServicePort;
 
 #[test]
-fn validates_chain_lattice_and_rejects_cycles() {
-    let shape = Shape::from(vec![
-        ShapeColumn {
-            name: String::from("lo").into(),
-            kind: CellKind::Number,
-        },
-        ShapeColumn {
-            name: String::from("hi").into(),
-            kind: CellKind::Number,
-        },
-    ]);
-    let chain = TestTable::from_rows(&shape, &[&[0, 1], &[1, 2]]);
-    let chain_reader = chain.reader();
-    let mut scratch = Lattice::default();
-    let order = read_lattice(&mut scratch, &chain_reader, 0.into(), 1.into())
-        .expect("valid chain")
-        .expect("nonempty lattice");
-    let low = bottom(&order);
-    let mid = state_id(&order, 1.into()).expect("mid state");
-    let top = state_id(&order, 2.into()).expect("top state");
-    assert_eq!(state_word(&order, low).expect("bottom word"), 0.into());
-    assert_eq!(join_states(&order, low, mid).expect("join"), mid);
-    assert_eq!(join_states(&order, mid, top).expect("join"), top);
+fn compact_state_index_retains_source_positions() {
+    let shape = test_dispatch::numeric_shape(2);
+    let input = TestTable::from_rows(&shape, &[&[7, 9], &[9, 11]]);
+    let mut index = Lattice::default();
+    let worker = super::factory::new(Off);
+    let LatticeOrder::Bottom(bottom) = open(&worker, &input.reader(), &mut index)
+        .read_lattice(0.into(), 1.into())
+        .expect("chain")
+    else {
+        panic!("expected the least state")
+    };
+    assert_eq!(bottom.0, 0);
+    assert!(
+        matches!(index.states.as_slice(),[BoundRow::Lower(first),_,BoundRow::Upper(last)] if u32::from(*first)==0 && u32::from(*last)==1)
+    );
+    assert_eq!(index.joins.len(), 9);
+}
 
-    let cycle = TestTable::from_rows(&shape, &[&[0, 1], &[1, 0]]);
-    let cycle_reader = cycle.reader();
-    assert!(matches!(
-        read_lattice(&mut scratch, &cycle_reader, 0.into(), 1.into()),
-        Err(OperatorFault::NotALattice)
-    ));
+fn open<'a, B, T>(worker: &'a B, reader: &'a T, index: &'a mut Lattice) -> B::Session<'a, T>
+where
+    B: WorklistLatticeServicePort,
+    T: TableColumnsServicePort,
+{
+    B::Session::from((worker.lattice_policy(), reader, index))
 }

@@ -6,7 +6,7 @@ use crate::domain::paths::types::Matching;
 use crate::domain::rust_targets::types::Pattern;
 
 /// What every `pattern_matching` adapter implements.
-pub(crate) trait PatternMatchingPort: Send + Sync {
+pub(crate) trait PatternMatchingOutboundPort: Send + Sync {
     /// Whether `text`, a path, matches `pattern`, where `*` and `?` and `[..]` stand for part of one segment of the path and
     /// never for a `/`.
     ///

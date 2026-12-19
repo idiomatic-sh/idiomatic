@@ -1,0 +1,19 @@
+description = "Register the manifest collection."
+why = "The SDK plan names the marker directly. The worker owns its selected dependencies."
+content = '''
+pub(crate) mod manifests;
+'''
+
+[given]
+file = "collections.rs"
+
+[[scenarios]]
+id = "declared"
+scenario = "Register the manifest collection."
+given.files."collections.rs" = '''pub(crate) mod manifests;'''
+
+[[scenarios]]
+id = "missing"
+scenario = "Omitting the declaration breaks the plan."
+given.files."collections.rs" = '''mod unrelated;'''
+then.findings = [{ rule = "idiomatic.ryo.language/manifest-domain/manifest-registry#template", path = "collections.rs" }]

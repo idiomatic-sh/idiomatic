@@ -1,37 +1,19 @@
 //! `WorkerTable` handle and its internal computed, filled, and population storage forms.
 
-use crate::column_pool::interface::ColumnPool;
-use crate::column_pool::types::PoolColumns;
-use crate::tables::concepts::kept_indexes::service::IndexService;
+use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort;
 use crate::tables::concepts::kept_indexes::types::KeptIndexes;
-use crate::tables::concepts::population::service::PopulationService;
-use crate::tables::concepts::population::types::Population;
-use crate::tables::concepts::prepared_shape::service::return_spare;
-use crate::tables::concepts::worker_column::service::ColumnService;
+use crate::tables::concepts::packed_population::types::Population;
+use crate::tables::concepts::worker_column::interface::WorkerColumnServicePort;
 use crate::tables::concepts::worker_column::types::ColumnCache;
-use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::RoomStamp;
-use instrumentation::Instruments;
-use ryo_table::{CellWord, RowCount, Shape, WordMap};
-use std::cell::{OnceCell, RefCell};
+use ryo_table::column_pool::interface::ColumnPoolServicePort;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::RowCount;
+use ryo_table::table::types::WordMap;
+use std::cell::OnceCell;
 use std::rc::Rc;
-
-/// Shared worker-local context owning the pool, instruments, and constructed sub-concept services once.
-#[derive(Debug)]
-pub(crate) struct WorkerContext<P, I> {
-    /// Column pool acquiring and reclaiming worker buffers.
-    pub pool: P,
-    /// Measuring adapter recording worker store points.
-    pub instruments: I,
-    /// Worker room service managing shared scratch, schema interning, and piece postings.
-    pub rooms: Rc<RoomService<I>>,
-    /// Lazy per-column row index service.
-    pub indexes: Rc<IndexService<I>>,
-    /// Lent-column translation service for filled tables.
-    pub columns: ColumnService<I>,
-    /// Population assembly, routing, and materialization service.
-    pub population: Rc<PopulationService<I>>,
-}
 
 /// Stable domain identifier distinguishing worker tables without pointer identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -39,109 +21,97 @@ pub(crate) struct TableId(pub RoomStamp);
 
 /// Shared inner payload for a validated language fill (shared between `ValidatedFill` and `WorkerTable`).
 #[derive(Debug)]
-pub(crate) struct FilledInner {
+pub struct FilledInner {
     /// Declared shape of the filled table.
-    pub shape: Shape,
+    pub(crate) shape: Shape,
     /// Number of filled rows.
-    pub rows: RowCount,
+    pub(crate) rows: RowCount,
     /// Untranslated columns submitted by the language provider.
-    pub columns: Vec<Vec<CellWord>>,
+    pub(crate) columns: Vec<Vec<CellWord>>,
     /// Once-installed symbol map translating file-local words to run words.
-    pub word_map: OnceCell<WordMap>,
+    pub(crate) word_map: OnceCell<WordMap>,
     /// Threshold-triggered per-column translation cache.
-    pub cache: ColumnCache,
+    pub(crate) cache: ColumnCache,
     /// Lazily-built column indexes over run-namespace values.
-    pub indexes: KeptIndexes,
-    /// Per-shape spare column pool receiving columns when this fill drops.
-    pub spare: Rc<RefCell<Vec<Vec<CellWord>>>>,
-}
-
-impl Drop for FilledInner {
-    fn drop(&mut self) {
-        let released = core::mem::take(&mut self.columns);
-        if !released.is_empty() {
-            return_spare(&self.spare, released);
-        }
-    }
+    pub(crate) indexes: KeptIndexes,
 }
 
 /// Owned columnar storage for computed or retained tables.
 #[derive(Debug)]
-pub(crate) struct OwnedInner {
+pub struct OwnedInner {
     /// Declared shape of the computed or retained table.
-    pub shape: Shape,
+    pub(crate) shape: Shape,
     /// Number of stored rows.
-    pub rows: RowCount,
+    pub(crate) rows: RowCount,
     /// Owned columnar cell storage.
-    pub columns: Vec<Vec<CellWord>>,
+    pub(crate) columns: Vec<Vec<CellWord>>,
     /// Lazily-built column indexes.
-    pub indexes: KeptIndexes,
+    pub(crate) indexes: KeptIndexes,
+    /// Retained cell capacity charged to `ColumnPoolServicePort::take_retained` (`0` for pooled tables).
+    pub(crate) retained_cells: Count,
 }
 
 /// Storage backing one `WorkerTable`.
 #[derive(Debug)]
-pub(crate) enum TableStorage {
-    /// Computed or retained columnar table whose columns return to `ColumnPool::give` on final drop.
+#[non_exhaustive]
+pub enum TableStorage {
+    /// Computed or retained columnar table whose columns return to `ColumnPoolServicePort::give` on final drop.
     Owned(OwnedInner),
-    /// Validated language fill whose columns return to `PreparedShape`'s spare on final drop.
+    /// Validated language fill whose columns return to `ColumnPoolServicePort` on final drop.
     Filled(Rc<FilledInner>),
     /// Multi-piece packed population read in place.
     Population(Population),
 }
 
+/// Worker services shared by every live table created on one worker.
+#[derive(Debug)]
+pub(crate) struct TableContext<P, R, X, L, A> {
+    /// Worker column pool receiving released columns on final drop.
+    pub(crate) pool: P,
+    /// Worker room service for packed piece lookups and span metrics.
+    pub(crate) rooms: Rc<R>,
+    /// Worker index service for lazy column index builds and recycling.
+    pub(crate) indexes: Rc<X>,
+    /// Worker column service for lent-column reads and translation.
+    pub(crate) columns: L,
+    /// Worker population service for piece routing and materialization.
+    pub(crate) population: A,
+}
+
 /// Shared inner handle behind `WorkerTable`.
 #[derive(Debug)]
-pub(crate) struct WorkerTableInner<P: ColumnPool, I> {
+pub(crate) struct WorkerTableInner<P, R, X, L, A> {
     /// Stable domain identifier for fast same-table equality checks.
-    pub id: TableId,
+    pub(crate) id: TableId,
     /// Storage representation backing this table.
-    pub storage: TableStorage,
+    pub(crate) storage: TableStorage,
     /// Shared worker context holding pool, room, index, column, and population services.
-    pub context: Rc<WorkerContext<P, I>>,
+    pub(crate) context: Rc<TableContext<P, R, X, L, A>>,
 }
 
-/// A table on its worker (`!Send`). Cloning shares storage without copying cells; dropping
-/// the last handle gives columns back through `P::give` (or to its `PreparedShape` spare).
-///
-/// Internal table layout is private and cannot be reached by callers:
-///
-/// ```compile_fail,E0616
-/// use instrumentation::Off;
-/// use ryo_store::{ColumnPoolService, Stores, WorkerTable};
-///
-/// fn expose(table: &WorkerTable<ColumnPoolService<Off>, Off>) {
-///     let _ = &table.inner;
-/// }
-/// ```
+/// Borrowed storage view. Only final release can detach the backing storage.
+pub(crate) enum TableView<'a, P, R, X, L, A> {
+    /// Storage lent by a live table lease.
+    Attached(&'a WorkerTableInner<P, R, X, L, A>),
+    /// The last owner has taken the storage for release.
+    Released,
+}
+
+/// Shared reference to an active worker-local table payload.
+type SharedTableInner<P, R, X, L, A> = Rc<WorkerTableInner<P, R, X, L, A>>;
+
+/// Owning lease on a worker-local table. It shares storage on
+/// clone and returns it to its originating pool on final release.
 #[derive(Debug)]
-pub struct WorkerTable<P: ColumnPool, I> {
+pub struct WorkerTable<P, R, X, L, A> {
     /// Shared inner table state (`None` only during `Drop`).
-    pub(super) inner: Option<Rc<WorkerTableInner<P, I>>>,
+    pub(super) inner: Option<SharedTableInner<P, R, X, L, A>>,
 }
 
-impl<P: ColumnPool, I: Instruments> Clone for WorkerTable<P, I> {
-    fn clone(&self) -> WorkerTable<P, I> {
-        Self {
-            inner: self.inner.as_ref().map(Rc::clone),
-        }
-    }
-}
-
-impl<P: ColumnPool, I> Drop for WorkerTable<P, I> {
-    fn drop(&mut self) {
-        let Some(rc) = self.inner.take() else {
-            return;
-        };
-        if let Ok(inner) = Rc::try_unwrap(rc) {
-            let WorkerTableInner {
-                storage, context, ..
-            } = inner;
-            if let TableStorage::Owned(mut owned) = storage {
-                let columns = core::mem::take(&mut owned.columns);
-                if !columns.is_empty() || columns.capacity() > 0 {
-                    context.pool.give(PoolColumns::from_vec(columns));
-                }
-            }
-        }
-    }
-}
+/// Owning table lease that returns backing storage to its originating worker on final release.
+#[derive(Debug)]
+pub(crate) struct TableLease<P, R, X, L, A>(pub(super) WorkerTable<P, R, X, L, A>)
+where
+    P: ColumnPoolServicePort,
+    X: KeptIndexesServicePort,
+    L: WorkerColumnServicePort;

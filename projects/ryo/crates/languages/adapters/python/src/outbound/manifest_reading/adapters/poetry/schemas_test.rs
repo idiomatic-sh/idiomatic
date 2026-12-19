@@ -1,10 +1,13 @@
 //! The Poetry tables' cases: each table of dependencies gives its kind, the interpreter is no dependency, and a table form gives its
 //! optionality, its marker and its directory.
-
-use super::super::adapter::ManifestReadingPoetryAdapter;
-use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
+use super::super::factory;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Selection, Word};
+use crate::fixtures::contract;
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use crate::outbound::manifest_reading::fixtures::shown::{Files, declared_by};
+use crate::outbound::manifest_reading::fixtures;
+use crate::outbound::manifest_reading::fixtures::Files;
 
 /// The manifests of a case: the first is read.
 type Input = Files;
@@ -178,16 +181,19 @@ fn names_the_poetry_shape(failure: &Failure) -> Selection {
 }
 
 fn subject(files: Input) -> Result<Value, Failure> {
-    declared_by(|_| ManifestReadingPoetryAdapter, files)
-        .map(|line| &*Box::leak(line.into_boxed_str()))
+    fixtures::declared_by(
+        |_| factory::new(contract::requirement_ports(), QuietKit),
+        files,
+    )
+    .map(|line| &*Box::leak(line.into_boxed_str()))
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

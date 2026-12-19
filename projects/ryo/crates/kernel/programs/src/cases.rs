@@ -1,70 +1,79 @@
 //! Shared unit-test helpers and local collaborator doubles for `ryo_programs`.
-
-use crate::bind::interface::Bind as _;
-use crate::bind::service::{BindEnv, BindService};
-use crate::bind::types::{BindLanguage, BindRequest, BoundPrograms};
-use crate::load::interface::Load as _;
-use crate::load::service::{LoadEnv, LoadService};
-use crate::load::types::{
-    LinkedLanguage, LoadRequest, LoadedRules, PackSource, Programs, RelationSupply, RuleSource,
-    Supply,
-};
+use crate::bind::types::{BoundPrograms, BoundStateRef};
+use crate::load::errors::RuleRefusal;
+use crate::load::interface::LoadServicePort;
+use crate::load::types::LinkedLanguage;
+use crate::load::types::LoadRequest;
+use crate::load::types::LoadedRules;
+use crate::load::types::PackSource;
+use crate::load::types::RelationSupply;
+use crate::load::types::RuleSource;
+use crate::load::types::Supply;
 use instrumentation::Off;
-use ryo_operators::{
-    CompareService, KernelsService, LogicalNode, LogicalProgram, OperatorCall,
-    OperatorCatalogService, OperatorFault, PlanInput, PlanInputList, Prepare, PrepareService,
-    PreparedProgram, RelationInput, RuleOrdinal, StepNumber, StepScope,
-};
-use ryo_plan::{
-    BindingNumber, BindingSlice, DeclaredShape, EmitSubject, JudgedQuery, Lower, LowerParts,
-    LowerRequest, LowerService, PackPrograms, Plan, PlanEmit, PlanError, PlanRelation, PlannedRule,
-    RelationSource, RuleCut, RuleEmit, RuleId, RuleRole, RuleSlice, StepNodes, UnplannedRule,
-    WorkerRule, WrittenText,
-};
-use ryo_relations::{
-    Catalog as _, CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord,
-    LanguageName, Relation, RelationName, TermsService,
-};
-use ryo_ryoql::{
-    CheckedQuery, ParseService, QueryModuleCatalog, RuleText, SyntaxEnv, SyntaxService,
-};
-use ryo_symbols::{FrozenDictionary, Intern, TextBytes, intern::service::layer};
-use ryo_table::{CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::interface::PrepareServicePort as Prepare;
+use ryo_operators::prepare::types::LogicalProgram;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::expansion::types::EmitSubject;
+use ryo_plan::expansion::types::PlanEmit;
+use ryo_plan::expansion::types::PlanRelation;
+use ryo_plan::expansion::types::RelationSource;
+use ryo_plan::expansion::types::RuleEmit;
+use ryo_plan::expansion::types::RuleRole;
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::errors::WrittenText;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::schema::RuleId;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::lower::types::BindingSlice;
+use ryo_plan::lower::types::DeclaredShape;
+use ryo_plan::lower::types::JudgedQuery;
+use ryo_plan::lower::types::LowerRequest;
+use ryo_plan::lower::types::PackPrograms;
+use ryo_plan::lower::types::Plan;
+use ryo_plan::lower::types::PlannedRule;
+use ryo_plan::lower::types::UnplannedRule;
+use ryo_plan::lower::types::WorkerRule;
+use ryo_plan::lower::types::{LogicalInputs, PreparedLogical};
+use ryo_plan::partition::types::RuleCut;
+use ryo_plan::partition::types::RuleSlice;
 
-/// Valid single-rule RyoQL text accepted by [`ParseService`].
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::KindVocabularies;
+use ryo_relations::description::types::KindVocabulary;
+use ryo_relations::description::types::KindWord;
+use ryo_relations::description::types::LanguageName;
+use ryo_relations::description::types::RelationName;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::parse::types::RuleText;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::ShapeColumn;
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::MutexGuard;
+use std::sync::PoisonError;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
+
+/// Valid single-rule RyoQL text accepted by [`ryo_ryoql::factory::new`].
 pub(crate) const SAMPLE_QUERY: &str =
     "let rows = select * from \"function\";\nemit rows subject \"file\" key(\"span\");";
-
-/// Shared test environment implementing syntax, lower, load, and bind environments with `Off`.
-pub(crate) struct TestEnv;
-impl SyntaxEnv for TestEnv {
-    type Instruments = Off;
-}
-impl ryo_plan::lower::service::LowerEnv for TestEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Off>;
-    type Passes = ryo_plan::passes::service::PassesService<Off>;
-    type Partition = ryo_plan::partition::service::PartitionService<Off>;
-    type Instruments = Off;
-}
-impl LoadEnv for TestEnv {
-    type Parse = ParseService<SyntaxService<TestEnv>, Off>;
-    type Lower = MockLower;
-    type Prepare = MockPrepare;
-    type Terms = TermsService;
-    type Instruments = Off;
-}
-impl BindEnv for TestEnv {
-    type Lower = MockLower;
-    type Prepare = MockPrepare;
-    type Catalog = CatalogService;
-    type Instruments = Off;
-}
 
 /// Lock a mutex recovering cleanly from poison.
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -78,7 +87,7 @@ pub(crate) fn assert_refused_ordinals(actual: &[RuleOrdinal], expected: &[RuleOr
 
 /// Build an empty [`QueryModuleCatalog`].
 pub(crate) fn empty_catalog() -> QueryModuleCatalog {
-    let Ok(cat) = ryo_ryoql::syntax::service::query_module_catalog_try_new([]) else {
+    let Ok(cat) = QueryModuleCatalog::try_from(Vec::new()) else {
         panic!("empty catalog");
     };
     cat
@@ -131,7 +140,7 @@ pub(crate) fn plan_rel(name: &str, source: RelationSource) -> PlanRelation {
 /// Construct a [`PlanRelation`] backed by a built-in catalog relation.
 pub(crate) fn catalog_rel(rel: Relation) -> PlanRelation {
     plan_rel(
-        CatalogService.name(rel).into(),
+        crate::graph::relations(Off).name(rel).into(),
         RelationSource::Catalog(rel),
     )
 }
@@ -191,12 +200,6 @@ pub(crate) fn ordinary_worker(rule: RuleOrdinal, binding: BindingNumber) -> Work
     }
 }
 
-/// Build a [`Programs`] admitting every rule in `rules` via [`LoadService`].
-pub(crate) fn build_programs(relations: Vec<PlanRelation>, rules: Vec<PlannedRule>) -> Programs {
-    let ords: Vec<RuleOrdinal> = rules.iter().map(|rule| rule.rule).collect();
-    load_plan(make_plan(relations, rules, Vec::new()), &ords, &[]).programs
-}
-
 /// Construct a synthetic `alpha` linked language declaring `alpha-decl`, `beta-decl`, `custom-decl`.
 pub(crate) fn sample_language() -> LinkedLanguage {
     let sup = |relation, supply| RelationSupply { relation, supply };
@@ -221,75 +224,77 @@ pub(crate) fn sample_language() -> LinkedLanguage {
     }
 }
 
-/// Controllable [`Lower`] mock returning a scripted `Plan` and delegating `logical` to [`LowerService`].
-#[derive(Clone)]
-pub(crate) struct MockLower {
+/// Record lowering requests while using the selected planner for logical plans and checks.
+pub(crate) struct MockLower<L> {
+    /// Planner shared by this fixture and all its clones.
+    delegate: Arc<L>,
     /// Configured plan returned by `lower`.
-    pub plan: Plan,
-    /// Captured `packs` per `lower` call.
-    pub lower_calls: Arc<Mutex<Vec<Vec<PackPrograms>>>>,
-    /// Captured `rules` per `logical` call.
-    pub logical_calls: Arc<Mutex<Vec<Vec<WorkerRule>>>>,
-    /// Count of `judge` calls.
-    pub judge_calls: Arc<AtomicUsize>,
+    plan: Plan,
+    /// Request observations shared with the assertion side of the test.
+    trace: Arc<LowerTrace>,
 }
 
-impl MockLower {
-    /// Create a mock lowerer returning `plan`.
-    pub(crate) fn with_plan(plan: Plan) -> Self {
+/// Recorded input batches from a single planner.
+#[derive(Default)]
+pub(crate) struct LowerTrace {
+    /// Captured `packs` per `lower` call.
+    pub packs: Mutex<Vec<Vec<PackPrograms>>>,
+    /// Number of merged relation declarations forwarded in each request.
+    pub declaration_counts: Mutex<Vec<usize>>,
+    /// Captured `rules` per `logical` call.
+    pub workers: Mutex<Vec<Vec<WorkerRule>>>,
+    /// Count of `judge` calls.
+    pub judgments: AtomicUsize,
+}
+
+impl<L> Clone for MockLower<L> {
+    fn clone(&self) -> Self {
         Self {
+            delegate: Arc::clone(&self.delegate),
+            plan: self.plan.clone(),
+            trace: Arc::clone(&self.trace),
+        }
+    }
+}
+impl<L: LowerServicePort> MockLower<L> {
+    /// Inspect calls observed on any clone of this fixture.
+    pub(crate) fn trace(&self) -> &LowerTrace {
+        &self.trace
+    }
+    /// Create a mock lowerer returning `plan`.
+    pub(crate) fn with_plan(delegate: L, plan: Plan) -> Self {
+        Self {
+            delegate: Arc::new(delegate),
             plan,
-            lower_calls: Arc::default(),
-            logical_calls: Arc::default(),
-            judge_calls: Arc::default(),
+            trace: Arc::default(),
         }
     }
     /// Create a mock lowerer returning an empty plan.
-    pub(crate) fn empty() -> Self {
-        Self::with_plan(make_plan(Vec::new(), Vec::new(), Vec::new()))
+    pub(crate) fn empty(delegate: L) -> Self {
+        Self::with_plan(delegate, make_plan(Vec::new(), Vec::new(), Vec::new()))
     }
 }
 
-impl Lower for MockLower {
+impl<L: LowerServicePort> LowerServicePort for MockLower<L> {
     fn lower(&self, request: LowerRequest<'_>) -> Plan {
-        lock(&self.lower_calls).push(request.packs.to_vec());
+        lock(&self.trace.packs).push(request.packs.to_vec());
+        lock(&self.trace.declaration_counts).push(request.declared.len());
         self.plan.clone()
     }
-    fn logical<T>(
-        &self,
-        plan: &Plan,
-        rules: &[WorkerRule],
-        then: impl FnOnce(&LogicalProgram<'_>, StepNodes) -> T,
-    ) -> T {
-        lock(&self.logical_calls).push(rules.to_vec());
-        LowerService::<TestEnv>::new(LowerParts {
-            catalog: CatalogService,
-            operators: OperatorCatalogService::new(Off),
-            expand: ryo_plan::ExpansionService::new(
-                CatalogService,
-                OperatorCatalogService::new(Off),
-                Off,
-            ),
-            kind_check: ryo_plan::KindCheckService::new(
-                CatalogService,
-                CompareService::new(Off),
-                Off,
-            ),
-            typing: ryo_plan::TypingService::new(
-                CatalogService,
-                DescriptionService,
-                TermsService,
-                Off,
-            ),
-            passes: ryo_plan::passes::service::PassesService::new(Off),
-            partition: ryo_plan::partition::service::PartitionService::new(Off),
-            instruments: Off,
-        })
-        .logical(plan, rules, then)
+    fn logical<'p>(&self, plan: &'p Plan, rules: &[WorkerRule]) -> PreparedLogical<'p> {
+        lock(&self.trace.workers).push(rules.to_vec());
+        self.delegate.logical(plan, rules)
     }
-    fn judge(&self, _q: &CheckedQuery, _k: &KindVocabularies) -> Result<JudgedQuery, PlanError> {
-        let _prev = self.judge_calls.fetch_add(1, Ordering::Relaxed);
-        Err(PlanError::MissingEmit)
+    fn program<'a>(&self, inputs: &'a LogicalInputs<'a>) -> LogicalProgram<'a> {
+        self.delegate.program(inputs)
+    }
+    fn judge(
+        &self,
+        query: &CheckedQuery,
+        kinds: &KindVocabularies,
+    ) -> Result<JudgedQuery, PlanError> {
+        let _prev = self.trace.judgments.fetch_add(1, Ordering::Relaxed);
+        self.delegate.judge(query, kinds)
     }
 }
 
@@ -299,67 +304,59 @@ pub(crate) struct MockPrepare {
     /// Count of `prepare` calls.
     pub calls: Arc<AtomicUsize>,
     /// Queued scripted results.
-    pub answers: Arc<Mutex<std::collections::VecDeque<Result<PreparedProgram, OperatorFault>>>>,
+    pub answers: Arc<Mutex<VecDeque<Result<PreparedProgram, OperatorFault>>>>,
     /// Optional word to intern on every prepare call.
     pub intern_word: Option<WrittenText>,
 }
 
-impl Prepare for MockPrepare {
+/// Scripted preparation with the dictionary selected by the fixture.
+pub(crate) struct Scripted<D, P> {
+    /// Chosen preparation service for requests beyond the scripted answers.
+    delegate: P,
+    /// Explicit responses and invocation history.
+    script: MockPrepare,
+    /// Word operations selected with the test kit.
+    dictionaries: D,
+}
+impl MockPrepare {
+    /// Install the worker dictionary before the script runs.
+    pub(crate) fn bind<D, P>(self, dictionaries: D, delegate: P) -> Scripted<D, P>
+    where
+        D: InternServicePort,
+        P: Prepare,
+    {
+        Scripted {
+            delegate,
+            script: self,
+            dictionaries,
+        }
+    }
+}
+impl<D: InternServicePort, P: Prepare> Prepare for Scripted<D, P> {
     fn prepare(
         &self,
         program: &LogicalProgram<'_>,
         kind_words: &[CellWord],
-        symbols: &mut impl Intern,
+        symbols: &mut Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
-        let _prev = self.calls.fetch_add(1, Ordering::Relaxed);
-        if let Some(word) = &self.intern_word {
-            let _id = symbols.intern(TextBytes::from(word.to_string().as_bytes()));
+        let _prev = self.script.calls.fetch_add(1, Ordering::Relaxed);
+        if let Some(word) = &self.script.intern_word {
+            let _id = self
+                .dictionaries
+                .intern(symbols, TextBytes::from(word.to_string().as_bytes()));
         }
-        lock(&self.answers).pop_front().unwrap_or_else(|| {
-            PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off)
-                .prepare(program, kind_words, symbols)
-        })
+        let response = lock(&self.script.answers).pop_front();
+        response.unwrap_or_else(|| self.delegate.prepare(program, kind_words, symbols))
     }
-}
-
-/// Build a [`PreparedProgram`] containing refused faults for every dense ordinal in `rules`.
-pub(crate) fn prepared_with_refused_rules(rules: &[RuleOrdinal]) -> PreparedProgram {
-    let mut graph = ryo_operators::prepare::service::logical_program();
-    let (bad, bad_in) = (base(99), [PlanInput::Relation(RelationInput::from(99_u32))]);
-    let nid = ryo_operators::prepare::service::node(
-        &mut graph,
-        LogicalNode {
-            call: &bad,
-            inputs: PlanInputList(&bad_in),
-            scope: StepScope::PerFile,
-        },
-    );
-    for &rule in rules {
-        ryo_operators::prepare::service::emit(&mut graph, rule, nid, ColumnNumber::from(0_u32));
-    }
-    let Ok(prepared) = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off)
-        .prepare(&graph, &[], &mut layer(&FrozenDictionary::default()))
-    else {
-        panic!("prepared fault fixture");
-    };
-    prepared
-}
-
-/// Build a [`PreparedProgram`] containing one refused fault at dense ordinal `rule`.
-pub(crate) fn prepared_with_refused_rule(rule: RuleOrdinal) -> PreparedProgram {
-    prepared_with_refused_rules(&[rule])
 }
 
 /// Run a single-pack load over `names`, `ordinals`, and `languages`.
-pub(crate) fn load_pack<E>(
-    svc: &LoadService<E>,
+pub(crate) fn load_pack(
+    svc: &impl LoadServicePort,
     names: &[&str],
     ords: &[RuleOrdinal],
     langs: &[LinkedLanguage],
-) -> LoadedRules
-where
-    E: LoadEnv,
-{
+) -> LoadedRules {
     let cat = empty_catalog();
     let text = RuleText::Written(SAMPLE_QUERY.to_owned().into());
     let ids: Vec<RuleId> = names.iter().map(|name| rule_id(name)).collect();
@@ -387,32 +384,52 @@ where
     })
 }
 
-/// Run a single-pack load with a fresh `LoadService` returning `plan`.
-pub(crate) fn load_plan(plan: Plan, ords: &[RuleOrdinal], langs: &[LinkedLanguage]) -> LoadedRules {
-    let svc = LoadService::<TestEnv>::new(
-        ParseService::new(SyntaxService::<TestEnv>::new(Off), Off),
-        MockLower::with_plan(plan),
-        MockPrepare::default(),
-        TermsService,
-        Off,
-    );
-    load_pack(&svc, &vec!["r"; ords.len()], ords, langs)
+/// Expected outcomes of loads with no accepted plans, in original rule order.
+#[derive(Debug)]
+pub(crate) enum ExpectedLoad {
+    /// No rules to publish.
+    Empty,
+    /// The specified rule had no emit in its planned catalog.
+    MissingEmit(RuleOrdinal),
 }
 
-/// Run `BindService::bind` with default mocks and an explicit `prepare` mock.
-pub(crate) fn bind_with(
-    loaded: &Programs,
-    language: BindLanguage<'_>,
-    bindings: &[WorkerRule],
-    prepare: MockPrepare,
-) -> BoundPrograms {
-    BindService::<TestEnv>::new(MockLower::empty(), prepare, CatalogService, Off).bind(
-        loaded,
-        BindRequest {
-            language,
-            bindings,
-            kind_words: &[],
-        },
-        &mut layer(&FrozenDictionary::default()),
-    )
+impl PartialEq<ExpectedLoad> for LoadedRules {
+    fn eq(&self, other: &ExpectedLoad) -> bool {
+        let state = self.programs.0.0.as_ref();
+        if !state.admitted.is_empty() || !state.admitted_index.is_empty() {
+            return false;
+        }
+        match other {
+            ExpectedLoad::Empty => self.refused.is_empty() && state.refusals.is_empty(),
+            ExpectedLoad::MissingEmit(rule) => {
+                matches!(self.refused.as_slice(),[entry]
+                if entry.rule==*rule && matches!(entry.refusal, RuleRefusal::Plan(PlanError::MissingEmit)))
+                    && state.refusals.len() == 1
+                    && matches!(
+                        state.refusals.get(rule),
+                        Some(RuleRefusal::Plan(PlanError::MissingEmit))
+                    )
+            }
+        }
+    }
+}
+
+/// The only submitted binding was refused before the preparation stage.
+#[derive(Debug)]
+pub(crate) struct MissingBinding(pub BindingNumber);
+
+impl PartialEq<MissingBinding> for BoundPrograms {
+    fn eq(&self, other: &MissingBinding) -> bool {
+        let state = BoundStateRef::from(self).0;
+        state.refusals.len() == 1
+            && matches!(
+                state.refusals.get(&other.0),
+                Some(RuleRefusal::NoEngineSchema)
+            )
+            && state.bound_rules.is_empty()
+            && state.bound_index.is_empty()
+            && state.by_rule.is_empty()
+            && state.tail_splits.is_empty()
+            && state.nodes.as_ref().is_empty()
+    }
 }

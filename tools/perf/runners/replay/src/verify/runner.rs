@@ -1,0 +1,1254 @@
+//! Cargo/git discovery, binary execution, and CLI orchestration for `ryo-replay`.
+
+use crate::{
+    ReplayError,
+    verify::{
+        ComponentCapture, Contract, DispatchedKey, PackageInventory, contract_for, dispatched_key,
+        fill_clock, operator_identities, table_str, table_u64, tool_deps::run_tool_deps,
+        validate_workload_files, value_u64, verify_audit_report, verify_complete, verify_report,
+        verify_workflow,
+    },
+};
+use sha2::{Digest as _, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env,
+    ffi::OsString,
+    fmt::{self, Write as _},
+    fs,
+    io::{self, Read as _, Write as _},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+/// Discovered Cargo package metadata needed to locate fixtures and build replay targets.
+#[derive(Clone, Debug)]
+struct CargoPackage {
+    /// Cargo package id string.
+    id: String,
+    /// Cargo package name.
+    name: String,
+    /// Crate directory (parent of `Cargo.toml`).
+    directory: PathBuf,
+    /// Replay target kind (`"bench"` or `"test"`).
+    replay_kind: String,
+    /// Replay target name (defaults to `"performance"`).
+    replay_name: String,
+}
+
+/// Raw parsed `case.toml` manifest with its raw-bytes SHA-256 digest.
+struct RawManifest {
+    /// Path to `case.toml`.
+    path: PathBuf,
+    /// Lowercase hex SHA-256 of raw manifest bytes.
+    digest: String,
+    /// Parsed TOML table.
+    table: toml::Table,
+}
+
+/// Command-line selection for `check` and `audit`.
+#[derive(Clone, Debug, Default)]
+pub struct Selection {
+    /// Optional exact Cargo package name.
+    pub package: Option<String>,
+    /// Optional exact operation name (requires `package`).
+    pub case: Option<String>,
+}
+
+/// Read all `tests/fixtures/**/case.toml` manifests under `directory` in sorted order.
+fn read_manifests(directory: &Path) -> Result<Vec<RawManifest>, ReplayError> {
+    let fixture_dir = directory.join("tests/fixtures");
+    if !fixture_dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut paths = Vec::new();
+    collect_case_tomls(&fixture_dir, &mut paths)
+        .map_err(|error| ReplayError::new(format!("{}: {error}", fixture_dir.display())))?;
+    paths.sort();
+    let mut out = Vec::with_capacity(paths.len());
+    for path in paths {
+        let raw = fs::read(&path)
+            .map_err(|error| ReplayError::new(format!("{}: {error}", path.display())))?;
+        let digest = sha256_hex(&raw);
+        let text = String::from_utf8(raw).map_err(|error| {
+            ReplayError::new(format!("{}: invalid UTF-8: {error}", path.display()))
+        })?;
+        let table: toml::Table = toml::from_str(&text)
+            .map_err(|error| ReplayError::new(format!("{}: {error}", path.display())))?;
+        out.push(RawManifest {
+            path,
+            digest,
+            table,
+        });
+    }
+    Ok(out)
+}
+
+/// Recursively gather all `case.toml` files under `dir`.
+fn collect_case_tomls(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            collect_case_tomls(&path, out)?;
+        } else if path.file_name().is_some_and(|name| name == "case.toml") {
+            out.push(path);
+        } else {
+            // Non-manifest fixture artifact.
+        }
+    }
+    Ok(())
+}
+
+/// Extract an optional TOML table, failing loudly if the key is present with a non-table value.
+fn optional_table<'a>(
+    manifest_path: &Path,
+    table: &'a toml::Table,
+    key: &str,
+) -> Result<Option<&'a toml::Table>, ReplayError> {
+    match table.get(key) {
+        None => Ok(None),
+        Some(val) => val.as_table().map(Some).ok_or_else(|| {
+            ReplayError::new(format!(
+                "{}: `{key}` must be a TOML table",
+                manifest_path.display()
+            ))
+        }),
+    }
+}
+
+/// Separate component captures from workflow contracts for one package directory.
+///
+/// # Errors
+///
+/// Returns [`ReplayError`] on malformed tables, duplicate captures, inconsistent sources, or invalid contracts.
+pub fn inventory(
+    directory: &Path,
+    selected: Option<&str>,
+) -> Result<PackageInventory, ReplayError> {
+    let mut result = PackageInventory::default();
+    let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut sources: BTreeMap<String, String> = BTreeMap::new();
+    let fixture_dir = directory.join("tests/fixtures");
+
+    for manifest in read_manifests(directory)? {
+        let components = optional_table(&manifest.path, &manifest.table, "components")?;
+        record_workflow_ops(
+            &manifest,
+            components,
+            selected,
+            &mut seen,
+            &mut result.workflows,
+        )?;
+        if let Some(comp_table) = components {
+            record_component_ops(
+                &manifest,
+                comp_table,
+                &fixture_dir,
+                selected,
+                &mut sources,
+                &mut result.operations,
+            )?;
+        }
+    }
+    let mixed: Vec<&str> = sources
+        .keys()
+        .filter(|op| result.workflows.contains_key(*op))
+        .map(String::as_str)
+        .collect();
+    if !mixed.is_empty() {
+        return Err(ReplayError::new(format!(
+            "{}: inconsistent component declarations for {mixed:?}",
+            directory.display()
+        )));
+    }
+    Ok(result)
+}
+
+/// Collect non-component workflow contracts from one manifest.
+fn record_workflow_ops(
+    manifest: &RawManifest,
+    components: Option<&toml::Table>,
+    selected: Option<&str>,
+    seen: &mut BTreeSet<(String, String)>,
+    workflows: &mut BTreeMap<String, BTreeMap<String, Contract>>,
+) -> Result<(), ReplayError> {
+    let Some(ops) = optional_table(&manifest.path, &manifest.table, "operations")? else {
+        return Ok(());
+    };
+    for operation in ops.keys() {
+        if selected.is_some_and(|wanted| wanted != operation) {
+            continue;
+        }
+        if !seen.insert((operation.clone(), manifest.digest.clone())) {
+            return Err(ReplayError::new(format!(
+                "{}: duplicate capture for {operation}",
+                manifest.path.display()
+            )));
+        }
+        if !components.is_some_and(|table| table.contains_key(operation)) {
+            let contract = contract_for(&manifest.path, &manifest.table, operation)?;
+            drop(
+                workflows
+                    .entry(operation.clone())
+                    .or_default()
+                    .insert(manifest.digest.clone(), contract),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Collect component captures from one manifest's `[components]` table.
+fn record_component_ops(
+    manifest: &RawManifest,
+    comp_table: &toml::Table,
+    fixture_dir: &Path,
+    selected: Option<&str>,
+    sources: &mut BTreeMap<String, String>,
+    operations: &mut BTreeMap<String, BTreeMap<String, ComponentCapture>>,
+) -> Result<(), ReplayError> {
+    let ops_table =
+        optional_table(&manifest.path, &manifest.table, "operations")?.ok_or_else(|| {
+            ReplayError::new(format!(
+                "{}: missing [operations] table",
+                manifest.path.display()
+            ))
+        })?;
+    for (operation, source_val) in comp_table {
+        if selected.is_some_and(|wanted| wanted != operation) {
+            continue;
+        }
+        let source = source_val.as_str().ok_or_else(|| {
+            ReplayError::new(format!(
+                "{}: component source for {operation} must be a string",
+                manifest.path.display()
+            ))
+        })?;
+        if let Some(previous) = sources.get(operation) {
+            if previous != source {
+                return Err(ReplayError::new(format!(
+                    "{}: {operation} names both {previous} and {source}",
+                    manifest.path.display()
+                )));
+            }
+        } else {
+            drop(sources.insert(operation.clone(), source.to_owned()));
+        }
+        validate_workload_files(&manifest.path, &manifest.table)?;
+        let op_points = extract_op_points(&manifest.path, &manifest.table, operation)?;
+        let count = ops_table
+            .get(operation)
+            .ok_or_else(|| {
+                ReplayError::new(format!(
+                    "{}: missing operation count for {operation}",
+                    manifest.path.display()
+                ))
+            })
+            .and_then(|val| value_u64(val, operation, "operations"))?;
+        let entry_clock = optional_table(&manifest.path, &manifest.table, "entry_clocks")?
+            .and_then(|table| table.get(operation))
+            .and_then(toml::Value::as_str)
+            .map(ToOwned::to_owned);
+        let fill = fill_clock(operation, count, &op_points, entry_clock.as_deref())?;
+        let single = fill.or_else(|| entry_clock.clone()).or_else(|| {
+            op_points
+                .first()
+                .filter(|(_, calls)| op_points.len() == 1 && *calls == 1)
+                .map(|(point, _)| (*point).to_owned())
+        });
+        let keyed = op_points
+            .iter()
+            .any(|(name, _)| name.ends_with(".fill_key"));
+        let contract = contract_for(&manifest.path, &manifest.table, operation)?;
+        let (workload, stored_workload) = workload_digests(&manifest.path, &manifest.table, count)?;
+        let point_calls: Vec<(String, u64)> = op_points
+            .iter()
+            .filter(|(_, calls)| *calls > 0)
+            .map(|(point, calls)| ((*point).to_owned(), *calls))
+            .collect();
+        let rel = manifest
+            .path
+            .strip_prefix(fixture_dir)
+            .map_err(|error| ReplayError::new(format!("{}: {error}", manifest.path.display())))?
+            .to_string_lossy()
+            .replace('\\', "/");
+        drop(operations.entry(operation.clone()).or_default().insert(
+            rel,
+            ComponentCapture {
+                digest: manifest.digest.clone(),
+                workload,
+                stored_workload,
+                source: source.to_owned(),
+                single_point: single,
+                keyed,
+                point_calls,
+                contract,
+                entry_clock,
+            },
+        ));
+    }
+    Ok(())
+}
+
+/// Extract `(point, calls)` declarations matching `operation` from a manifest's `[[points]]`.
+fn extract_op_points<'a>(
+    manifest_path: &Path,
+    table: &'a toml::Table,
+    operation: &str,
+) -> Result<Vec<(&'a str, u64)>, ReplayError> {
+    let mut op_points = Vec::new();
+    if let Some(points_val) = table.get("points") {
+        let arr = points_val.as_array().ok_or_else(|| {
+            ReplayError::new(format!(
+                "{}: `points` must be an array",
+                manifest_path.display()
+            ))
+        })?;
+        for entry in arr {
+            let tbl = entry.as_table().ok_or_else(|| {
+                ReplayError::new(format!(
+                    "{}: point entry must be a table",
+                    manifest_path.display()
+                ))
+            })?;
+            if table_str(tbl, "operation", operation)? == operation {
+                let point = table_str(tbl, "point", operation)?;
+                let calls = table_u64(tbl, "calls", operation)?;
+                op_points.push((point, calls));
+            }
+        }
+    }
+    Ok(op_points)
+}
+
+/// Compute logical and optional physical-storage workload SHA-256 digests for a manifest operation.
+fn workload_digests(
+    manifest: &Path,
+    capture: &toml::Table,
+    operation_count: u64,
+) -> Result<(String, Option<String>), ReplayError> {
+    let files = capture
+        .get("files")
+        .and_then(toml::Value::as_array)
+        .ok_or_else(|| ReplayError::new(format!("{}: missing files array", manifest.display())))?;
+    let mut logical_artifacts: Vec<(String, String, Vec<String>)> = Vec::with_capacity(files.len());
+    let mut stored_artifacts: Vec<(String, String, Vec<String>)> = Vec::with_capacity(files.len());
+    let mut has_literal = false;
+    for entry in files {
+        let tbl = entry.as_table().ok_or_else(|| {
+            ReplayError::new(format!(
+                "{}: file entry must be a table",
+                manifest.display()
+            ))
+        })?;
+        let path = tbl
+            .get("path")
+            .and_then(toml::Value::as_str)
+            .ok_or_else(|| {
+                ReplayError::new(format!("{}: file entry missing path", manifest.display()))
+            })?;
+        let digest = tbl
+            .get("sha256")
+            .and_then(toml::Value::as_str)
+            .ok_or_else(|| {
+                ReplayError::new(format!("{}: file entry missing sha256", manifest.display()))
+            })?;
+        let roles_arr = tbl
+            .get("roles")
+            .and_then(toml::Value::as_array)
+            .ok_or_else(|| {
+                ReplayError::new(format!("{}: file entry missing roles", manifest.display()))
+            })?;
+        let mut roles = Vec::with_capacity(roles_arr.len());
+        for role_val in roles_arr {
+            let role = role_val.as_str().ok_or_else(|| {
+                ReplayError::new(format!("{}: role must be a string", manifest.display()))
+            })?;
+            roles.push(role.to_owned());
+        }
+        roles.sort();
+        let logical = if let Some(lit) = tbl.get("literal_path").and_then(toml::Value::as_str) {
+            has_literal = true;
+            lit
+        } else {
+            path
+        };
+        logical_artifacts.push((logical.to_owned(), digest.to_owned(), roles.clone()));
+        stored_artifacts.push((path.to_owned(), digest.to_owned(), roles));
+    }
+    logical_artifacts.sort();
+    stored_artifacts.sort();
+    let format_val = capture
+        .get("format")
+        .cloned()
+        .unwrap_or(toml::Value::Integer(1));
+    let format_json = toml_scalar_to_json(&format_val);
+    let logical_json = serde_json::json!({
+        "files": logical_artifacts,
+        "format": format_json,
+        "operations": operation_count,
+    });
+    let workload = sha256_hex(logical_json.to_string().as_bytes());
+    let stored_workload = has_literal.then(|| {
+        let stored_json = serde_json::json!({
+            "files": stored_artifacts,
+            "format": format_json,
+            "operations": operation_count,
+        });
+        sha256_hex(stored_json.to_string().as_bytes())
+    });
+    Ok((workload, stored_workload))
+}
+
+/// Convert a manifest `format` scalar value into a JSON value preserving integer vs boolean types.
+fn toml_scalar_to_json(value: &toml::Value) -> serde_json::Value {
+    match value {
+        toml::Value::Integer(num) => serde_json::Value::from(*num),
+        toml::Value::Boolean(flag) => serde_json::Value::from(*flag),
+        toml::Value::String(text) => serde_json::Value::from(text.as_str()),
+        toml::Value::Float(num) => serde_json::json!(num),
+        toml::Value::Datetime(dt) => serde_json::Value::from(dt.to_string()),
+        toml::Value::Array(_) | toml::Value::Table(_) => serde_json::Value::from(value.to_string()),
+    }
+}
+
+/// Build the JSON representation of component captures for `ryo-replay inventory --json`.
+///
+/// # Errors
+///
+/// Returns [`ReplayError`] if any manifest under `directory` is malformed or inconsistent.
+pub fn inventory_json(
+    directory: &Path,
+    selected: Option<&str>,
+) -> Result<serde_json::Value, ReplayError> {
+    let pkg_inv = inventory(directory, selected)?;
+    let mut ops_map = serde_json::Map::new();
+    for (operation, fixtures) in pkg_inv.operations {
+        let mut fixture_map = serde_json::Map::new();
+        for (rel, cap) in fixtures {
+            let points_json: Vec<serde_json::Value> = cap
+                .contract
+                .points
+                .iter()
+                .map(|(point, metrics)| {
+                    let counts: Vec<(&str, &str)> = metrics
+                        .iter()
+                        .filter(|(key, _)| key.as_str() != "calls")
+                        .map(|(key, val)| (key.as_str(), val.as_str()))
+                        .collect();
+                    serde_json::json!([point, counts])
+                })
+                .collect();
+            let outputs: Vec<&str> = cap.contract.outputs.iter().map(String::as_str).collect();
+            drop(fixture_map.insert(
+                rel,
+                serde_json::json!({
+                    "digest": cap.digest,
+                    "workload": cap.workload,
+                    "stored_workload": cap.stored_workload,
+                    "source": cap.source,
+                    "single_point": cap.single_point,
+                    "keyed": cap.keyed,
+                    "point_calls": cap.point_calls,
+                    "entry_clock": cap.entry_clock,
+                    "batch_clock": cap.contract.batch_clock,
+                    "outputs": outputs,
+                    "points": points_json,
+                }),
+            ));
+        }
+        drop(ops_map.insert(operation, serde_json::Value::Object(fixture_map)));
+    }
+    Ok(serde_json::Value::Object(ops_map))
+}
+
+/// Collect all `(operation, digest)` contracts for wrong-answer auditing.
+fn audit_inventory(
+    directory: &Path,
+    selected: Option<&str>,
+) -> Result<BTreeMap<(String, String), Contract>, ReplayError> {
+    let mut contracts = BTreeMap::new();
+    for manifest in read_manifests(directory)? {
+        let Some(ops) = optional_table(&manifest.path, &manifest.table, "operations")? else {
+            continue;
+        };
+        for operation in ops.keys() {
+            if selected.is_some_and(|wanted| wanted != operation) {
+                continue;
+            }
+            let identity = (operation.clone(), manifest.digest.clone());
+            if contracts.contains_key(&identity) {
+                return Err(ReplayError::new(format!(
+                    "{}: duplicate capture for {operation}",
+                    manifest.path.display()
+                )));
+            }
+            drop(contracts.insert(
+                identity,
+                contract_for(&manifest.path, &manifest.table, operation)?,
+            ));
+        }
+    }
+    Ok(contracts)
+}
+
+/// Discover Cargo packages under `<ryo_root>/crates/` via `cargo metadata`.
+fn discover_packages(
+    ryo_root: &Path,
+    selected: Option<&str>,
+) -> Result<Vec<CargoPackage>, ReplayError> {
+    let output = Command::new("cargo")
+        .args(["metadata", "--locked", "--no-deps", "--format-version", "1"])
+        .current_dir(ryo_root)
+        .output()
+        .map_err(|error| ReplayError::new(format!("failed to run cargo metadata: {error}")))?;
+    if !output.status.success() {
+        return Err(ReplayError::new(format!(
+            "cargo metadata failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    let root_value: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|error| ReplayError::new(format!("invalid cargo metadata JSON: {error}")))?;
+    let packages = root_value
+        .get("packages")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| ReplayError::new("cargo metadata missing packages array"))?;
+    let crates_root = ryo_root.join("crates");
+    let mut found = Vec::new();
+    for pkg in packages {
+        if let Some(entry) = parse_package_entry(pkg, &crates_root, selected)? {
+            found.push(entry);
+        }
+    }
+    Ok(found)
+}
+
+/// Parse one package entry from `cargo metadata` JSON.
+fn parse_package_entry(
+    pkg: &serde_json::Value,
+    crates_root: &Path,
+    selected: Option<&str>,
+) -> Result<Option<CargoPackage>, ReplayError> {
+    let Some(manifest_path) = pkg.get("manifest_path").and_then(serde_json::Value::as_str) else {
+        return Ok(None);
+    };
+    let Some(directory) = Path::new(manifest_path).parent() else {
+        return Ok(None);
+    };
+    if !directory.starts_with(crates_root) {
+        return Ok(None);
+    }
+    let Some(name) = pkg.get("name").and_then(serde_json::Value::as_str) else {
+        return Ok(None);
+    };
+    if selected.is_some_and(|wanted| wanted != name) {
+        return Ok(None);
+    }
+    let Some(id) = pkg.get("id").and_then(serde_json::Value::as_str) else {
+        return Ok(None);
+    };
+    let replay_cfg = pkg
+        .get("metadata")
+        .and_then(|meta| meta.get("ryo"))
+        .and_then(|meta| meta.get("performance"))
+        .and_then(|meta| meta.get("component-replay"));
+    let replay_kind = replay_cfg
+        .and_then(|cfg| cfg.get("kind"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("bench")
+        .to_owned();
+    let replay_name = replay_cfg
+        .and_then(|cfg| cfg.get("name"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("performance")
+        .to_owned();
+    let declared = pkg
+        .get("targets")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|targets| {
+            targets.iter().any(|target| {
+                target.get("name").and_then(serde_json::Value::as_str) == Some(replay_name.as_str())
+                    && target
+                        .get("kind")
+                        .and_then(serde_json::Value::as_array)
+                        .is_some_and(|kinds| {
+                            kinds
+                                .iter()
+                                .any(|kind| kind.as_str() == Some(replay_kind.as_str()))
+                        })
+            })
+        });
+    if matches!(replay_kind.as_str(), "bench" | "test") && declared {
+        Ok(Some(CargoPackage {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            directory: directory.to_path_buf(),
+            replay_kind,
+            replay_name,
+        }))
+    } else if directory.join("tests/fixtures").is_dir() && !read_manifests(directory)?.is_empty() {
+        Err(ReplayError::new(format!(
+            "{name}: undeclared {replay_kind} replay target '{replay_name}'"
+        )))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Build the replay target binary for `package` and return its executable path.
+fn build_binary(ryo_root: &Path, package: &CargoPackage) -> Result<PathBuf, ReplayError> {
+    let kind_flag = format!("--{}", package.replay_kind);
+    let output = Command::new("cargo")
+        .args([
+            "build",
+            "--locked",
+            &kind_flag,
+            &package.replay_name,
+            "--package",
+            &package.name,
+            "--message-format=json-render-diagnostics",
+        ])
+        .current_dir(ryo_root)
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|error| {
+            ReplayError::new(format!(
+                "{}: failed to invoke cargo build: {error}",
+                package.name
+            ))
+        })?;
+    if !output.status.success() {
+        return Err(ReplayError::new(format!(
+            "{}: cargo build exited with status {}",
+            package.name, output.status
+        )));
+    }
+    let stdout = String::from_utf8(output.stdout).map_err(|error| {
+        ReplayError::new(format!(
+            "{}: non-UTF-8 cargo JSON output: {error}",
+            package.name
+        ))
+    })?;
+    let mut executables = Vec::new();
+    for line in stdout.lines() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if value.get("reason").and_then(serde_json::Value::as_str) != Some("compiler-artifact") {
+            continue;
+        }
+        if value.get("package_id").and_then(serde_json::Value::as_str) != Some(package.id.as_str())
+        {
+            continue;
+        }
+        let target_ok = value.get("target").is_some_and(|target| {
+            target.get("name").and_then(serde_json::Value::as_str)
+                == Some(package.replay_name.as_str())
+                && target
+                    .get("kind")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|kinds| {
+                        kinds
+                            .iter()
+                            .any(|kind| kind.as_str() == Some(package.replay_kind.as_str()))
+                    })
+        });
+        if target_ok && let Some(exe) = value.get("executable").and_then(serde_json::Value::as_str)
+        {
+            executables.push(PathBuf::from(exe));
+        }
+    }
+    let [binary] = executables.as_slice() else {
+        return Err(ReplayError::new(format!(
+            "{}: expected 1 replay executable, found {}",
+            package.name,
+            executables.len()
+        )));
+    };
+    Ok(binary.clone())
+}
+
+/// Run every declared Ryo component and workflow replay and verify all receipts and keyed fills.
+///
+/// # Errors
+///
+/// Returns [`ReplayError`] if any replay fails, violates its manifest contract, or none are found.
+pub fn run_check(ryo_root: &Path, selection: &Selection) -> Result<(), ReplayError> {
+    let packages = discover_packages(ryo_root, selection.package.as_deref())?;
+    let mut failures = Vec::new();
+    let mut checked = 0_usize;
+    let mut checked_workflows = 0_usize;
+    let mut stdout_handle = io::stdout();
+
+    for package in &packages {
+        let pkg_inv = inventory(&package.directory, selection.case.as_deref())?;
+        if pkg_inv.operations.is_empty() && pkg_inv.workflows.is_empty() {
+            continue;
+        }
+        let binary = build_binary(ryo_root, package)?;
+        for (operation, contracts) in &pkg_inv.workflows {
+            match run_single_case(&binary, &package.directory, operation) {
+                Ok(stdout) => {
+                    drop(write!(stdout_handle, "{stdout}"));
+                    if let Err(error) = verify_workflow(operation, contracts, &stdout) {
+                        failures.push(format!("{}/{operation}: {error}", package.name));
+                    } else {
+                        checked_workflows += 1;
+                    }
+                }
+                Err(error) => failures.push(format!("{}/{operation}: {error}", package.name)),
+            }
+        }
+        let mut keys_by_source: BTreeMap<String, BTreeMap<String, DispatchedKey>> = BTreeMap::new();
+        for (operation, fixtures) in &pkg_inv.operations {
+            match run_single_case(&binary, &package.directory, operation) {
+                Ok(stdout) => {
+                    drop(write!(stdout_handle, "{stdout}"));
+                    match verify_operation_transcript(operation, fixtures, &stdout) {
+                        Ok(Some(key)) => {
+                            if let Some(first) = fixtures.values().next() {
+                                let _prev: Option<DispatchedKey> = keys_by_source
+                                    .entry(first.source.clone())
+                                    .or_default()
+                                    .insert(operation.clone(), key);
+                            }
+                            checked += 1;
+                        }
+                        Ok(None) => checked += 1,
+                        Err(error) => {
+                            failures.push(format!("{}/{operation}: {error}", package.name));
+                        }
+                    }
+                }
+                Err(error) => failures.push(format!("{}/{operation}: {error}", package.name)),
+            }
+        }
+        if selection.case.is_none() {
+            for (source, keyed) in &keys_by_source {
+                if let Err(error) = verify_complete(source, keyed) {
+                    failures.push(format!("{}/{error}", package.name));
+                }
+            }
+        }
+    }
+    if !failures.is_empty() {
+        return Err(ReplayError::new(failures.join("\n")));
+    }
+    if checked == 0 && checked_workflows == 0 {
+        return Err(ReplayError::new("no replays registered"));
+    }
+    drop(writeln!(
+        stdout_handle,
+        "Verified {checked_workflows} independently selected workflow operations."
+    ));
+    drop(writeln!(
+        stdout_handle,
+        "Verified {checked} individually selected component operations."
+    ));
+    Ok(())
+}
+
+/// Verify one component operation's stdout transcript against its fixtures and keyed dispatch contract.
+///
+/// # Errors
+///
+/// Returns [`ReplayError`] on any receipt, clock, output, or keyed-fill mismatch.
+pub fn verify_operation_transcript(
+    operation: &str,
+    fixtures: &BTreeMap<String, ComponentCapture>,
+    stdout: &str,
+) -> Result<Option<DispatchedKey>, ReplayError> {
+    let contracts: BTreeMap<String, Contract> = fixtures
+        .values()
+        .map(|cap| (cap.digest.clone(), cap.contract.clone()))
+        .collect();
+    let single_points: BTreeMap<String, String> = fixtures
+        .values()
+        .filter_map(|cap| {
+            cap.single_point
+                .as_ref()
+                .map(|pt| (cap.digest.clone(), pt.clone()))
+        })
+        .collect();
+    let enclosures: BTreeSet<String> = fixtures
+        .values()
+        .filter(|cap| cap.entry_clock.is_some())
+        .map(|cap| cap.digest.clone())
+        .collect();
+    verify_report(operation, &contracts, stdout, &single_points, &enclosures)?;
+    let required_key = fixtures.values().any(|cap| cap.keyed);
+    dispatched_key(stdout, required_key)
+}
+
+/// Run the wrong-answer audit across all matching Ryo packages and captures.
+///
+/// # Errors
+///
+/// Returns [`ReplayError`] if any capture fails its positive control or wrong-answer challenge.
+pub fn run_audit(ryo_root: &Path, selection: &Selection) -> Result<(), ReplayError> {
+    let packages = discover_packages(ryo_root, selection.package.as_deref())?;
+    let mut failed_packages = 0_usize;
+    let mut total_issues = 0_usize;
+    let mut total_captures = 0_usize;
+    let mut stdout_handle = io::stdout();
+
+    for package in &packages {
+        let contracts = audit_inventory(&package.directory, selection.case.as_deref())?;
+        if contracts.is_empty() {
+            continue;
+        }
+        total_captures += contracts.len();
+        let binary = build_binary(ryo_root, package)?;
+        let mut args = vec!["--audit", "--samples", "1"];
+        if let Some(case) = &selection.case {
+            args.push("--case");
+            args.push(case.as_str());
+        }
+        let output = Command::new(&binary)
+            .args(&args)
+            .current_dir(&package.directory)
+            .env("RYO_REPLAY_FORMAT", "text")
+            .output()
+            .map_err(|error| {
+                ReplayError::new(format!(
+                    "{}: failed to execute audit: {error}",
+                    package.name
+                ))
+            })?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let mut errors = verify_audit_report(&contracts, &stdout);
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let preview: String = stderr.trim().chars().take(180).collect();
+            errors.push(format!("exit {} {preview}", output.status));
+        }
+        if errors.is_empty() {
+            drop(writeln!(
+                stdout_handle,
+                "{}: verified {} captures",
+                package.name,
+                contracts.len()
+            ));
+        } else {
+            failed_packages += 1;
+            total_issues += errors.len();
+            let shown: Vec<&str> = errors.iter().take(3).map(String::as_str).collect();
+            drop(writeln!(
+                stdout_handle,
+                "{}: {} issues | {}",
+                package.name,
+                errors.len(),
+                shown.join(" | ")
+            ));
+        }
+    }
+    if failed_packages > 0 {
+        return Err(ReplayError::new(format!(
+            "Replay audit failed in {failed_packages} packages ({total_issues} issues)"
+        )));
+    }
+    if total_captures == 0 {
+        return Err(ReplayError::new("no matching replay captures"));
+    }
+    drop(writeln!(
+        stdout_handle,
+        "Verified {total_captures} replay captures and wrong-answer controls."
+    ));
+    Ok(())
+}
+
+/// Verify that no established standalone operator capture disappeared relative to `base`.
+///
+/// # Errors
+///
+/// Returns [`ReplayError`] if the git base cannot be resolved or any baseline operator is missing.
+pub fn run_baseline(repo_root: &Path, base: &str) -> Result<(), ReplayError> {
+    if base.is_empty() {
+        return Err(ReplayError::new("Missing Git comparison base"));
+    }
+    let revision_raw = git_stdout(
+        repo_root,
+        &[
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            &format!("{base}^{{commit}}"),
+        ],
+    )?;
+    let revision = revision_raw.trim();
+    let fixtures_rel = "projects/ryo/crates/kernel/operators/tests/fixtures";
+    let tree = git_stdout_bytes(
+        repo_root,
+        &[
+            "ls-tree",
+            "-r",
+            "--name-only",
+            "-z",
+            revision,
+            "--",
+            fixtures_rel,
+        ],
+    )?;
+    let mut required = BTreeSet::new();
+    for raw in tree.split(|&byte| byte == 0) {
+        if raw.is_empty() {
+            continue;
+        }
+        let name = String::from_utf8_lossy(raw);
+        let Some(rel) = name.strip_prefix(&format!("{fixtures_rel}/")) else {
+            continue;
+        };
+        if rel.ends_with("/case.toml") && rel.split('/').count() == 3 {
+            let content = git_stdout(repo_root, &["show", &format!("{revision}:{name}")])?;
+            let table: toml::Table = toml::from_str(&content)
+                .map_err(|error| ReplayError::new(format!("{name}: {error}")))?;
+            required.extend(operator_identities(&table)?);
+        }
+    }
+    if required.is_empty() {
+        return Err(ReplayError::new(format!(
+            "No standalone operator baseline at {base}"
+        )));
+    }
+    let operators_dir = repo_root.join("projects/ryo/crates/kernel/operators");
+    let fixtures_dir = repo_root.join(fixtures_rel);
+    let mut current = BTreeSet::new();
+    for manifest in read_manifests(&operators_dir)? {
+        if let Ok(rel) = manifest.path.strip_prefix(&fixtures_dir)
+            && rel.components().count() == 3
+        {
+            current.extend(operator_identities(&manifest.table)?);
+        }
+    }
+    let missing: Vec<&str> = required.difference(&current).map(String::as_str).collect();
+    if !missing.is_empty() {
+        return Err(ReplayError::new(format!(
+            "Missing operator replay captures from base: {}",
+            missing.join(", ")
+        )));
+    }
+    drop(writeln!(
+        io::stdout(),
+        "Verified {} standalone operator captures against {base}.",
+        required.len()
+    ));
+    Ok(())
+}
+
+/// Parse a GitHub Actions event JSON file to resolve the comparison base commit.
+///
+/// # Errors
+///
+/// Returns [`ReplayError`] if the event file cannot be read, is invalid JSON, or has a malformed PR base.
+pub fn base_revision_from_event(path: &Path) -> Result<String, ReplayError> {
+    let raw = fs::read_to_string(path).map_err(|error| {
+        ReplayError::new(format!(
+            "failed to read GITHUB_EVENT_PATH {}: {error}",
+            path.display()
+        ))
+    })?;
+    let event: serde_json::Value = serde_json::from_str(&raw).map_err(|error| {
+        ReplayError::new(format!(
+            "malformed GITHUB_EVENT_PATH JSON {}: {error}",
+            path.display()
+        ))
+    })?;
+    if !event.is_object() {
+        return Err(ReplayError::new(format!(
+            "GITHUB_EVENT_PATH {} must contain a JSON object",
+            path.display()
+        )));
+    }
+    if let Some(pull_request) = event.get("pull_request") {
+        let sha = pull_request
+            .as_object()
+            .and_then(|pr| pr.get("base"))
+            .and_then(|base_obj| base_obj.get("sha"))
+            .and_then(serde_json::Value::as_str)
+            .filter(|val| !val.is_empty())
+            .ok_or_else(|| {
+                ReplayError::new(format!(
+                    "GITHUB_EVENT_PATH {} pull_request must be an object with non-empty base.sha",
+                    path.display()
+                ))
+            })?;
+        return Ok(sha.to_owned());
+    }
+    if let Some(before_val) = event.get("before") {
+        let before = before_val.as_str().ok_or_else(|| {
+            ReplayError::new(format!(
+                "GITHUB_EVENT_PATH {} `before` must be a string",
+                path.display()
+            ))
+        })?;
+        if before.bytes().any(|byte| byte != b'0') {
+            return Ok(before.to_owned());
+        }
+    }
+    Ok("HEAD^".to_owned())
+}
+
+/// Resolve the default Git comparison base from `GITHUB_EVENT_PATH` or `HEAD^`.
+///
+/// # Errors
+///
+/// Returns [`ReplayError`] if `GITHUB_EVENT_PATH` is set to an unreadable or malformed event file.
+pub fn default_base_revision() -> Result<String, ReplayError> {
+    if let Some(path) = env::var_os("GITHUB_EVENT_PATH").filter(|val| !val.is_empty()) {
+        return base_revision_from_event(Path::new(&path));
+    }
+    Ok("HEAD^".to_owned())
+}
+
+/// Locate the repository root via `git rev-parse --show-toplevel`.
+///
+/// # Errors
+///
+/// Returns [`ReplayError`] if git fails.
+pub fn locate_repo_root(start: &Path) -> Result<PathBuf, ReplayError> {
+    let out = git_stdout(start, &["rev-parse", "--show-toplevel"])?;
+    Ok(PathBuf::from(out.trim()))
+}
+
+/// Execute one operation sample in a fresh replay process.
+fn run_single_case(
+    binary: &Path,
+    directory: &Path,
+    operation: &str,
+) -> Result<String, ReplayError> {
+    let output = Command::new(binary)
+        .args(["--case", operation, "--samples", "1"])
+        .current_dir(directory)
+        .env("RYO_REPLAY_FORMAT", "text")
+        .output()
+        .map_err(|error| {
+            ReplayError::new(format!("failed to run {}: {error}", binary.display()))
+        })?;
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    if !output.status.success() {
+        drop(write!(io::stdout(), "{stdout}"));
+        return Err(ReplayError::new(format!("exited {}", output.status)));
+    }
+    Ok(stdout)
+}
+
+/// Run a `git` command and return its raw stdout bytes.
+fn git_stdout_bytes(cwd: &Path, args: &[&str]) -> Result<Vec<u8>, ReplayError> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .map_err(|error| {
+            ReplayError::new(format!("failed to run git {}: {error}", args.join(" ")))
+        })?;
+    if !output.status.success() {
+        return Err(ReplayError::new(format!(
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    Ok(output.stdout)
+}
+
+/// Run a `git` command and return its UTF-8 stdout.
+fn git_stdout(cwd: &Path, args: &[&str]) -> Result<String, ReplayError> {
+    let bytes = git_stdout_bytes(cwd, args)?;
+    String::from_utf8(bytes)
+        .map_err(|error| ReplayError::new(format!("git output not UTF-8: {error}")))
+}
+
+/// Compute lowercase hex SHA-256 of `bytes`.
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        let _written: fmt::Result = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
+
+/// Entrypoint dispatcher for the `ryo-replay` CLI binary.
+///
+/// # Errors
+///
+/// Returns [`ReplayError`] on invalid arguments or failed verification.
+pub fn run_cli(args: impl IntoIterator<Item = OsString>) -> Result<(), ReplayError> {
+    let mut iter = args.into_iter().skip(1);
+    let Some(subcommand) = iter.next().and_then(|val| val.into_string().ok()) else {
+        return Err(ReplayError::new(
+            "usage: ryo-replay <check|audit|baseline|tool-deps|verify-report|inventory> [options]",
+        ));
+    };
+    let cwd = env::current_dir()
+        .map_err(|error| ReplayError::new(format!("failed to read cwd: {error}")))?;
+    let repo_root = locate_repo_root(&cwd)?;
+    let ryo_root = repo_root.join("projects/ryo");
+
+    match subcommand.as_str() {
+        "check" | "audit" => {
+            let mut selection = Selection::default();
+            while let Some(arg) = iter.next() {
+                let flag = arg
+                    .into_string()
+                    .map_err(|_bad| ReplayError::new("non-UTF-8 command-line argument"))?;
+                match flag.as_str() {
+                    "--package" => {
+                        let val = iter
+                            .next()
+                            .and_then(|raw| raw.into_string().ok())
+                            .ok_or_else(|| ReplayError::new("--package requires a value"))?;
+                        selection.package = Some(val);
+                    }
+                    "--case" => {
+                        let val = iter
+                            .next()
+                            .and_then(|raw| raw.into_string().ok())
+                            .ok_or_else(|| ReplayError::new("--case requires a value"))?;
+                        selection.case = Some(val);
+                    }
+                    other => return Err(ReplayError::new(format!("unknown argument: {other}"))),
+                }
+            }
+            if selection.case.is_some() && selection.package.is_none() {
+                return Err(ReplayError::new("--case requires --package"));
+            }
+            if subcommand == "check" {
+                run_check(&ryo_root, &selection)
+            } else {
+                run_audit(&ryo_root, &selection)
+            }
+        }
+        "baseline" => {
+            let mut base = None;
+            while let Some(arg) = iter.next() {
+                let flag = arg
+                    .into_string()
+                    .map_err(|_bad| ReplayError::new("non-UTF-8 command-line argument"))?;
+                match flag.as_str() {
+                    "--base" => {
+                        let val = iter
+                            .next()
+                            .and_then(|raw| raw.into_string().ok())
+                            .ok_or_else(|| ReplayError::new("--base requires a value"))?;
+                        base = Some(val);
+                    }
+                    other => return Err(ReplayError::new(format!("unknown argument: {other}"))),
+                }
+            }
+            let target_base = match base {
+                Some(explicit) => explicit,
+                None => default_base_revision()?,
+            };
+            run_baseline(&repo_root, &target_base)
+        }
+        "tool-deps" => {
+            let mut fetch = false;
+            for arg in iter {
+                let flag = arg
+                    .into_string()
+                    .map_err(|_bad| ReplayError::new("non-UTF-8 command-line argument"))?;
+                if flag == "--fetch" {
+                    fetch = true;
+                } else {
+                    return Err(ReplayError::new(format!("unknown argument: {flag}")));
+                }
+            }
+            run_tool_deps(&repo_root, fetch)
+        }
+        "verify-report" => run_verify_report_cli(iter),
+        "inventory" => run_inventory_cli(iter),
+        other => Err(ReplayError::new(format!(
+            "unknown subcommand '{other}'; expected check, audit, baseline, tool-deps, verify-report, or inventory"
+        ))),
+    }
+}
+
+/// Emit the JSON component capture inventory for `--directory <dir> [--case <op>] --json`.
+fn run_inventory_cli(mut iter: impl Iterator<Item = OsString>) -> Result<(), ReplayError> {
+    let mut directory = None;
+    let mut case = None;
+    let mut json_flag = false;
+    while let Some(arg) = iter.next() {
+        let flag = arg
+            .into_string()
+            .map_err(|_bad| ReplayError::new("non-UTF-8 command-line argument"))?;
+        match flag.as_str() {
+            "--directory" => {
+                let val = iter
+                    .next()
+                    .and_then(|raw| raw.into_string().ok())
+                    .ok_or_else(|| ReplayError::new("--directory requires a value"))?;
+                directory = Some(PathBuf::from(val));
+            }
+            "--case" => {
+                let val = iter
+                    .next()
+                    .and_then(|raw| raw.into_string().ok())
+                    .ok_or_else(|| ReplayError::new("--case requires a value"))?;
+                case = Some(val);
+            }
+            "--json" => json_flag = true,
+            other => return Err(ReplayError::new(format!("unknown argument: {other}"))),
+        }
+    }
+    if !json_flag {
+        return Err(ReplayError::new("inventory requires --json"));
+    }
+    let dir = directory.ok_or_else(|| ReplayError::new("--directory is required"))?;
+    let payload = inventory_json(&dir, case.as_deref())?;
+    drop(writeln!(io::stdout(), "{payload}"));
+    Ok(())
+}
+
+/// Verify a single component operation transcript piped to stdin against `<directory>/tests/fixtures`.
+fn run_verify_report_cli(mut iter: impl Iterator<Item = OsString>) -> Result<(), ReplayError> {
+    let mut directory = None;
+    let mut operation = None;
+    while let Some(arg) = iter.next() {
+        let flag = arg
+            .into_string()
+            .map_err(|_bad| ReplayError::new("non-UTF-8 command-line argument"))?;
+        match flag.as_str() {
+            "--directory" => {
+                let val = iter
+                    .next()
+                    .and_then(|raw| raw.into_string().ok())
+                    .ok_or_else(|| ReplayError::new("--directory requires a value"))?;
+                directory = Some(PathBuf::from(val));
+            }
+            "--operation" => {
+                let val = iter
+                    .next()
+                    .and_then(|raw| raw.into_string().ok())
+                    .ok_or_else(|| ReplayError::new("--operation requires a value"))?;
+                operation = Some(val);
+            }
+            other => return Err(ReplayError::new(format!("unknown argument: {other}"))),
+        }
+    }
+    let dir = directory.ok_or_else(|| ReplayError::new("--directory is required"))?;
+    let op = operation.ok_or_else(|| ReplayError::new("--operation is required"))?;
+    let pkg_inv = inventory(&dir, Some(&op))?;
+    let fixtures = pkg_inv.operations.get(&op).ok_or_else(|| {
+        ReplayError::new(format!(
+            "{}: no component captures registered for {op}",
+            dir.display()
+        ))
+    })?;
+    let mut transcript = String::new();
+    let _read = io::stdin().read_to_string(&mut transcript)?;
+    let key = verify_operation_transcript(&op, fixtures, &transcript)?;
+    if let Some(dispatched) = key {
+        drop(writeln!(
+            io::stdout(),
+            "{{\"count\":{},\"ordinal\":{}}}",
+            dispatched.count,
+            dispatched.ordinal
+        ));
+    } else {
+        drop(writeln!(io::stdout(), "null"));
+    }
+    Ok(())
+}

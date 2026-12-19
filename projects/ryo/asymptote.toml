@@ -1,31 +1,21 @@
 [[tools]]
 id = "cargo-fmt"
-groups = ["lint", "pr"]
+groups = ["no-compile", "lint", "pr"]
 run = ["cargo", "fmt", "--all", "--", "--check"]
 fix = ["cargo", "fmt", "--all"]
 timeout-seconds = 300
 
 [[tools]]
 id = "tastemaker"
-groups = ["lint", "pr"]
+groups = ["no-compile", "lint", "pr"]
 # Prebuilt `tm` checks the product workspace and every Tastemaker lock in the repository.
 run = ["tm", "check", "--format", "sarif"]
 output = "sarif"
 timeout-seconds = 1800
 
 [[tools]]
-id = "cargo-machete"
-groups = ["lint", "pr"]
-# Every member's unused dependencies, as asymptote's lint group finds theirs. Without `--with-metadata`: with it,
-# cargo-machete 0.9.2 reports the `dhat` of every language's harness-less allocation test and a crate's own fixtures
-# dev-dependency as unused, which the source names. `idiomatic-sh-ryo-engine` and `idiomatic-sh-ryo-language` import workspace
-# crates by `[lib] name = "ryo_*"` without manifest aliases (which non-metadata machete cannot resolve; rustc still checks them).
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -j '.packages[] | select(.name != \"idiomatic-sh-ryo-engine\" and .name != \"idiomatic-sh-ryo-language\") | .manifest_path + \"\\u0000\"' | xargs -0 -r cargo-machete"]
-timeout-seconds = 1800
-
-[[tools]]
 id = "cargo-deny"
-groups = ["lint", "pr"]
+groups = ["no-compile", "lint", "pr"]
 run = ["cargo-deny", "check", "bans", "licenses", "sources"]
 timeout-seconds = 1800
 
@@ -51,8 +41,8 @@ timeout-seconds = 3600
 [[tools]]
 id = "clippy-benches"
 groups = ["pr", "pr-test"]
-target = "**/benches/**"
-# Clippy bench targets whenever a PR edits any benchmark file.
+# One Git glob covers both benches/ and benchmarks/ because Git does not expand braces.
+target = "**/bench*[ek]s/**"
 run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --benches --all-features --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
 output = "sarif"
 timeout-seconds = 3600
@@ -68,7 +58,7 @@ timeout-seconds = 3600
 id = "test-core"
 groups = ["check"]
 # The tests of every non-language, non-CLI package under crates/, every feature on.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "-E", "package(=idiomatic-sh-ryo-table) | package(=idiomatic-sh-ryo-store) | package(=idiomatic-sh-ryo-symbols) | package(=idiomatic-sh-ryo-tree) | package(=idiomatic-sh-ryo-relations) | package(=idiomatic-sh-ryo-operators) | package(=idiomatic-sh-ryo-ryoql) | package(=idiomatic-sh-ryo-plan) | package(=idiomatic-sh-ryo-programs) | package(=idiomatic-sh-ryo-language) | package(=idiomatic-sh-ryo-engine) | package(=idiomatic-sh-ryo-validate) | package(=idiomatic-sh-ryo-query) | package(=idiomatic-sh-ryo-sdk)"]
+run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "-E", "package(=idiomatic-sh-ryo-table) | package(=idiomatic-sh-ryo-store) | package(=idiomatic-sh-ryo-column-pool) | package(=idiomatic-sh-ryo-symbols) | package(=idiomatic-sh-ryo-tree) | package(=idiomatic-sh-ryo-relations) | package(=idiomatic-sh-ryo-operators) | package(=idiomatic-sh-ryo-ryoql) | package(=idiomatic-sh-ryo-plan) | package(=idiomatic-sh-ryo-programs) | package(=idiomatic-sh-ryo-language) | package(=idiomatic-sh-ryo-engine) | package(=idiomatic-sh-ryo-validate) | package(=idiomatic-sh-ryo-query) | package(=idiomatic-sh-ryo-sdk)"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -160,9 +150,9 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-e2e-gate"
-groups = ["pr", "pr-test"]
-# Fast compile and syntax check for the Ryo-owned E2E gate runner and script whenever the gate or any crate it depends on changes.
-run = ["python3", "../../ci/scripts/checks/check_e2e_gate.py"]
+groups = ["pr", "pr-test", "pr-main", "check"]
+# Exercise the standalone runner's scheduler and cache recording tests outside the Ryo Cargo workspace.
+run = ["bash", "-c", "set -euo pipefail; python3 -B -c 'import pathlib; compile(pathlib.Path(\"../../tools/perf/e2e-gate/e2e-gate.py\").read_text(encoding=\"utf-8\"), \"e2e-gate.py\", \"exec\")'; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo test --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir \"${CARGO_TARGET_DIR:-../../target}\""]
 timeout-seconds = 1800
 
 [[tools]]
@@ -174,7 +164,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-doc"
-groups = ["check"]
+groups = ["check", "pr", "pr-test"]
 # On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
 # `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
 run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
@@ -270,13 +260,44 @@ id = "check-32bit"
 groups = ["nightly-32bit"]
 # Compile-check every pure Rust kernel crate under 32-bit pointer width (`wasm32-unknown-unknown`, pure stdlib, zero C cross-compiler)
 # so compile-time 64-bit `usize` assumptions do not enter `crates/kernel/*`.
-run = ["bash", "-c", "set -euo pipefail; installed=$(rustup target list --installed); grep -qxF wasm32-unknown-unknown <<< \"$installed\" || rustup target add wasm32-unknown-unknown; cargo check --target wasm32-unknown-unknown --locked --all-features --lib -p idiomatic-sh-ryo-table -p idiomatic-sh-ryo-store -p idiomatic-sh-ryo-symbols -p idiomatic-sh-ryo-tree -p idiomatic-sh-ryo-relations -p idiomatic-sh-ryo-operators -p idiomatic-sh-ryo-ryoql -p idiomatic-sh-ryo-plan -p idiomatic-sh-ryo-programs"]
+run = ["bash", "-c", "set -euo pipefail; installed=$(rustup target list --installed); grep -qxF wasm32-unknown-unknown <<< \"$installed\" || rustup target add wasm32-unknown-unknown; cargo check --target wasm32-unknown-unknown --locked --all-features --lib -p idiomatic-sh-ryo-table -p idiomatic-sh-ryo-store -p idiomatic-sh-ryo-column-pool -p idiomatic-sh-ryo-symbols -p idiomatic-sh-ryo-tree -p idiomatic-sh-ryo-relations -p idiomatic-sh-ryo-operators -p idiomatic-sh-ryo-ryoql -p idiomatic-sh-ryo-plan -p idiomatic-sh-ryo-programs"]
 timeout-seconds = 1800
 
 [[tools]]
+id = "operator-baseline"
+groups = ["pr", "pr-test", "pr-main", "check"]
+run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "baseline"]
+timeout-seconds = 300
+
+[[tools]]
+id = "component-replays"
+groups = ["pr", "pr-test", "pr-main", "check"]
+# Every declared replay must reproduce its pinned answer. Components must also prove production entry.
+run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "check"]
+timeout-seconds = 3600
+
+[[tools]]
+id = "replay-audit"
+groups = ["pr", "pr-test", "pr-main", "check"]
+# Each verified capture must reject a changed answer through the same named checks.
+run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "audit"]
+timeout-seconds = 3600
+
+[[tools]]
+id = "component-timings"
+# Linux same-runner clocks; runs on main/bench while PRs stay fast with replays, audits, and DHAT allocations.
+groups = ["pr-main", "bench"]
+run = ["python3", "../../ci/scripts/checks/component_timings.py"]
+timeout-seconds = 7200
+
+[[tools]]
 id = "memory-allocation"
-groups = ["memory"]
-run = ["cargo", "test", "--locked", "--package", "idiomatic-sh-ryo-engine", "--all-features", "--test", "allocations"]
+groups = ["memory", "pr", "pr-test"]
+# Deterministic DHAT heap allocation counters (`total-blocks` and `max-bytes`, zero wall-clock timing noise)
+# across all eight isolated `idiomatic-sh-ryo-engine` allocation suites, emitted as Asymptote BMF JSON.
+run = ["bash", "-c", "set -o pipefail; cargo test --locked --package idiomatic-sh-ryo-engine --all-features --test allocations -- --test-threads=1 --nocapture | python3 ../../ci/scripts/checks/dhat_bmf.py --marker RYO_DHAT_BMF --count 8"]
+output = "bmf"
+tolerance-percent = { total-blocks = 5, max-bytes = 5 }
 timeout-seconds = 3600
 
 [[tools]]

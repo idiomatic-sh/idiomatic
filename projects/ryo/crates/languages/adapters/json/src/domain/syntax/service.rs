@@ -1,55 +1,107 @@
-//! The `syntax` service: free functions named by verb over the domain's types, with no IO and no
-//! ports. It maps a kind to the number the node table holds and back, says its name, and says the role a node of a kind has under its
-//! parent.
+//! Assemble the JSON vocabulary and convert between grammar and tree codes.
 
-use super::types::{Field, Kind, Valueness};
-use crate::domain::extras::types::Extra;
-use crate::domain::nodes::types::Node;
-use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, NameText, field_code_from_le_bytes};
+use super::types::{self, Field};
+use ryo_language::CellsServicePort as Cells;
+use ryo_language::Element;
+use ryo_language::ElementForm;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Position;
+use ryo_language::TreeLookupServicePort as TreeLookup;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::FixedNames;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 use strum::IntoEnumIterator as _;
 
-ryo_language::kinds!(pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
+ryo_language::kinds!(@names pub(super), types);
 
-/// Whether the element is a value of the grammar: a string, a number, a literal, an object or an array.
-#[must_use = "returns whether a syntax kind represents a JSON value"]
-pub(crate) fn is_value(kind: Kind) -> Valueness {
-    match kind {
-        Kind::Token(Token::String | Token::Number | Token::True | Token::False | Token::Null)
-        | Kind::Node(Node::Object | Node::Array) => Valueness::Value,
-        Kind::Node(Node::JsonText | Node::Member)
-        | Kind::Token(
-            Token::BeginArray
-            | Token::BeginObject
-            | Token::EndArray
-            | Token::EndObject
-            | Token::NameSeparator
-            | Token::ValueSeparator
-            | Token::Ws,
-        )
-        | Kind::Extra(Extra::Error | Extra::LineComment | Extra::BlockComment) => Valueness::Other,
+/// Builds the ordered names under the registering worker's instruments.
+#[derive(Clone)]
+pub(super) struct SyntaxService<I, C, Q> {
+    /// Encoder selected for this provider.
+    cells: C,
+    /// Resolves the element form in the published file.
+    lookup: Q,
+    /// Measures collection of the kind names.
+    instruments: I,
+}
+
+impl<Q: TreeLookup, I: Instruments, C: Cells> SyntaxService<I, C, Q> {
+    /// Bind the registering worker.
+    pub(super) const fn new(instruments: I, cells: C, lookup: Q) -> Self {
+        Self {
+            cells,
+            lookup,
+            instruments,
+        }
     }
 }
 
-/// The number the element table holds for a role.
-#[must_use = "returns the numeric FieldCode for a JSON grammar field"]
-pub(crate) const fn field_bits(field: Field) -> FieldCode {
-    let raw: u16 = match field {
-        Field::None => 0,
-        Field::Name => 1,
-        Field::Value => 2,
-    };
-    field_code_from_le_bytes(raw.to_le_bytes())
-}
+impl<Q: TreeLookup, I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C, Q> {
+    fn node(&self, file: FileId, at: Position) -> NodeId {
+        self.instruments.measure_leaf(
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxService.node)
+            )
+            .into(),
+            || self.cells.node_id(file, at),
+        )
+    }
 
-/// A role's name, in kebab case: text that leaves the engine.
-#[must_use = "returns the static vocabulary name for a JSON grammar field"]
-pub(crate) fn field_name(field: Field) -> NameText<'static> {
-    let text: &'static str = field.into();
-    NameText::from(text)
-}
+    fn kind(&self, table: &FileColumns, at: Position) -> NameText<'static> {
+        self.instruments.measure_leaf(
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxService.kind)
+            )
+            .into(),
+            || types::kind_name(types::kind_of(Element::from((table, at)).kind)),
+        )
+    }
 
-/// Every role, in the order of their numbers.
-pub(crate) fn fields() -> impl Iterator<Item = Field> {
-    Field::iter()
+    fn token_text<'a>(
+        &self,
+        table: &FileColumns,
+        source: ByteSlice<'a>,
+        at: Position,
+    ) -> ByteSlice<'a> {
+        self.instruments.measure_leaf(
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxService.token_text)
+            )
+            .into(),
+            || {
+                if self.lookup.form_of(table, at) != ElementForm::Token {
+                    return ByteSlice::default();
+                }
+                let span = Element::from((table, at)).span;
+                let (Ok(from), Ok(to)) = (
+                    usize::try_from(u32::from(span.start)),
+                    usize::try_from(u32::from(span.end)),
+                ) else {
+                    return ByteSlice::default();
+                };
+                let bytes = <&[u8]>::from(source);
+                ByteSlice::from(bytes.get(from..to).unwrap_or_default())
+            },
+        )
+    }
+
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary {
+            kinds: kind_names(&self.instruments),
+            fields: FieldNames(Field::iter().map(NameText::from).collect()),
+            fixed: FixedNames(Vec::new()),
+        }
+    }
 }

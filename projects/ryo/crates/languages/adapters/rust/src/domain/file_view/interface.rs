@@ -1,58 +1,51 @@
 //! Contract for splitting a walked Rust file view, iterating its positions, and converting cells.
-
 use super::types::{FileParts, RustFile, VisitScope};
-use ryo_language::{
-    ByteSlice, CatalogMembership, Dictionary, Elements, Position, RelationsItem, Rows, Symbols,
-};
-
-/// Value convertible into a cell stored in the per-file dictionary.
-pub(crate) trait FileCell {
-    /// Converts `self` using `symbols`, `source`, and the per-file `words` dictionary.
-    fn cell(self, symbols: &Symbols, source: ByteSlice<'_>, words: &mut Dictionary) -> Self;
-}
-
-/// Per-relation filler implemented by every Rust relation item over `RustFile`.
-pub(crate) trait RustFill
-where
-    CatalogMembership: From<[Self::Relation; 0]>,
-{
-    /// Catalog relation filled by this item.
-    type Relation: RelationsItem;
-
-    /// Fills `rows` from `file`, interning any derived text in `words`.
-    fn fill(
-        file: &mut RustFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-    );
-}
+use ryo_language::Dictionary;
+use ryo_language::NameText;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::author::concepts::element_reads::types::Elements;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
 
 /// Operations over a walked Rust file view.
-pub(crate) trait FileView {
-    /// Splits `file` into independent borrows of its tree, symbols, model, and finished `FileTree`.
+pub(crate) trait FileViewServicePort {
+    /// Release the per-file entries through the selected symbol table.
+    fn clear_symbols(&self, symbols: &mut Symbols);
+
+    /// Splits `file` into independent borrows of its tree, symbols and model.
     fn split<'a>(&self, file: &'a mut RustFile<'_>) -> FileParts<'a>;
 
     /// Iterates element positions in preorder according to `scope`.
     fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position>;
 
-    /// Converts a typed row value into its per-file dictionary representation.
-    fn cell<T>(
+    /// Record derived text using the same symbol table that resolves the resulting cell.
+    fn intern_derived(
         &self,
-        value: T,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        text: NameText<'_>,
+    ) -> Symbol;
+
+    /// Read source or derived spelling from this worker's symbol table.
+    fn text_of<'a>(
+        &self,
+        symbols: &'a Symbols,
+        source: ByteSlice<'a>,
+        value: Symbol,
+    ) -> SymbolText<'a>;
+
+    /// Intern the source text of a symbol in the per-file dictionary.
+    fn cell(
+        &self,
+        value: Symbol,
         symbols: &Symbols,
         source: ByteSlice<'_>,
         words: &mut Dictionary,
-    ) -> T
-    where
-        T: FileCell;
+    ) -> Symbol;
 
-    /// Runs a relation filler `F` over `file`, writing its rows into `rows`.
-    fn fill_relation<F>(
-        &self,
-        file: &mut RustFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<<F::Relation as RelationsItem>::Row>,
-    ) where
-        F: RustFill,
-        CatalogMembership: From<[F::Relation; 0]>;
+    /// Lend a split view to one relation and measure its lifetime through the last row.
+    #[must_use = "hold the relation scope until the last row has been written"]
+    fn fill_relation<'a>(&'a self, file: &'a mut RustFile<'_>) -> impl AsMut<FileParts<'a>> + 'a;
 }

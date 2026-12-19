@@ -1,0 +1,24 @@
+description = "Named domain data and its conversions."
+why = "Conversion implementations live in a private child of types.rs. Reach them whenever the scaffold creates that child."
+content = '''
+//! Named domain data and its conversions.
+{% if scaffold | default(false) %}
+{%- if present.conversions | default(false) %}
+mod conversions;
+{% endif %}
+compile_error!("TM: define the domain types");
+{% endif %}
+'''
+
+[given]
+file = "types.rs"
+
+[[scenarios]]
+id = "data-only"
+scenario = "A data declaration can stand alone."
+given.files.'types.rs' = 'pub struct Amount(pub usize);'
+
+[[scenarios]]
+id = "missing"
+scenario = "A placed types module is required."
+then.findings = [{ rule = "#count", path = "." }]

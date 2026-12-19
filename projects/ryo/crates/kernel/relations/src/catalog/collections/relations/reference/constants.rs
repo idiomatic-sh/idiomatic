@@ -1,14 +1,23 @@
 //! Rule-language spellings of this relation and its columns.
-
-use super::item::ReferenceColumn;
+use super::item::Declaration;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::constants;
-use crate::catalog::types::NameRef;
+use crate::catalog::{
+    schema::ReferenceColumn,
+    types::{NameRef, Relation},
+};
+use crate::cells::interface::RelationsItem;
+
+/// Identity paired with this spelling in the catalog.
+pub(crate) const ID: Relation = Declaration::ID;
 
 /// The relation spelling accepted in queries and printed in listings.
 pub(crate) const NAME: NameRef<'static> = constants::REFERENCE;
 
 /// The spelling of one typed column.
-pub(crate) const fn column_name(column: ReferenceColumn) -> NameRef<'static> {
+pub(crate) const fn column_name(
+    column: <<Declaration as RelationDeclaration>::Item as RelationsItem>::Column,
+) -> NameRef<'static> {
     match column {
         ReferenceColumn::Occurrence => constants::OCCURRENCE,
         ReferenceColumn::Owner => constants::OWNER,

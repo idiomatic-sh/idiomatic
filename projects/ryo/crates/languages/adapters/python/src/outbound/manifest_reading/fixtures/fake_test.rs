@@ -1,11 +1,10 @@
 //! The `manifest_reading` port's fake runs the port's contract.
-
-use super::super::contract::{Sample, check};
+use super::super::contract::Sample;
 use super::ManifestReadingFake;
 
 #[test]
 fn succeeds() {
-    check(
+    crate::outbound::manifest_reading::fixtures::contract::check(
         |_| ManifestReadingFake,
         Sample {
             path: "pyproject.toml",

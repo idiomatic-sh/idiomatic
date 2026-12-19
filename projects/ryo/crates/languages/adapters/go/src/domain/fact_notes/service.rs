@@ -1,34 +1,70 @@
-//! Implementation of `FactNotes`.
+//! Extract per-file import notes from Go syntax.
 
 use super::constants::LINE_END;
-use super::interface::FactNotes;
+use super::interface::FactNotesServicePort;
 use super::types::{ImportNote, ImportPath, ImportSpelling, Note};
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::go_names::interface::GoNames as _;
-use crate::domain::go_names::service::GoNamesService;
+use crate::domain::literals::interface::LiteralTextServicePort;
+use crate::domain::literals::types::Written;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{decoded_at, end_at, kind_bits, nodes, start_at};
+use crate::domain::string_token::interface::StringTokenServicePort;
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::ChildNodes;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{Offset, Position, TreeRead as _};
+use crate::domain::syntax::types::Text;
+use ryo_language::Element;
+use ryo_language::Instruments;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::Position;
+/// Extracts file import facts with the provider's measuring kit.
+#[derive(Debug)]
+pub(super) struct FactNotesService<N, L, I> {
+    /// Name reader selected for this worker.
+    names: N,
+    /// Decoder selected for this worker.
+    literals: L,
+    /// Instruments chosen when linking the provider.
+    instruments: I,
+}
 
-/// Stateless service implementing `FactNotes`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FactNotesService;
-
-/// The package the import spec at `at` names: the decoded text of its path, the last node of the spec.
-fn import_of(tree: &WalkedTree<'_>, at: Position) -> Option<ImportNote> {
-    let path = nodes(tree, at).last()?;
-    let decoded = decoded_at(tree, GoNamesService.string_token(tree, path)?)?;
-    if decoded.0.contains(LINE_END) {
-        return None;
+impl<L: LiteralTextServicePort + Send + Sync + 'static, N: StringTokenServicePort, I: Instruments>
+    FactNotesService<N, L, I>
+{
+    /// Bind extraction to the provider's instruments.
+    pub(super) const fn new(names: N, literals: L, instruments: I) -> Self {
+        Self {
+            names,
+            literals,
+            instruments,
+        }
     }
-    let (start, end) = (start_at(tree, at), end_at(tree, at));
-    Some(ImportNote {
-        path: ImportPath(decoded.0.as_ref().into()),
-        start,
-        end,
-        text: spelled(tree, start, end),
-    })
+
+    /// The package the import spec at `at` names: the decoded text of its path, the last node of the spec.
+    fn import_of(&self, tree: &WalkedTree<'_>, at: Position) -> Option<ImportNote> {
+        let path = ChildNodes::from((tree.table, at)).last()?;
+        let decoded = self.literals.unquoted(Written(
+            Text::from((
+                tree.table,
+                tree.source,
+                self.names.string_token(tree, path)?,
+            ))
+            .0,
+        ))?;
+        if decoded.0.contains(LINE_END) {
+            return None;
+        }
+        let (start, end) = (
+            Element::from((tree.table, at)).span.start,
+            Element::from((tree.table, at)).span.end,
+        );
+        Some(ImportNote {
+            path: ImportPath(decoded.0.as_ref().into()),
+            start,
+            end,
+            text: spelled(tree, start, end),
+        })
+    }
 }
 
 /// The text from `start` to `end` as the file writes it, its whitespace left out.
@@ -44,14 +80,24 @@ fn spelled(tree: &WalkedTree<'_>, start: Offset, end: Offset) -> ImportSpelling 
     ImportSpelling(text.split_whitespace().collect::<String>().into())
 }
 
-impl FactNotes for FactNotesService {
+impl<
+    L: LiteralTextServicePort + Send + Sync + 'static,
+    N: StringTokenServicePort + Send + Sync + 'static,
+    I: Instruments,
+> FactNotesServicePort for FactNotesService<N, L, I>
+{
     fn noted(&self, tree: &WalkedTree<'_>) -> Note {
-        let imports = tree
-            .table
-            .ids_of_kind(kind_bits(Kind::Node(Node::ImportSpec)))
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FactNotesService.noted)
+        )));
+        let imports = tree.table[syntax_types::kind_bits(Kind::Node(Node::ImportSpec))]
             .iter()
-            .filter_map(|at| import_of(tree, *at))
+            .filter_map(|at| self.import_of(tree, *at))
             .collect();
-        Note { imports }
+        let note = Note { imports };
+        self.instruments.leave(start, &[]);
+        note
     }
 }

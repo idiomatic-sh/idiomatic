@@ -15,11 +15,11 @@ autobenches = false
 name = "ryo_symbols"
 
 [dependencies]
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
 hashbrown.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]
-instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
 dhat.workspace = true
 divan.workspace = true
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay", features = ["paired-inputs"] }

@@ -1,0 +1,54 @@
+description = "Open the clients needed for one operation."
+why = "Connections own I/O so composition can construct the handle from supplied clients."
+content = '''
+//! Clients for {{ resource }} {{ part }}.
+
+pub(crate) struct {{ resource | pascal }}{{ part | pascal }}Connections {
+    pub(crate) clients: compile_error!("TM: specify the clients this operation needs"),
+}
+
+pub(crate) fn connect() -> Result<
+    {{ resource | pascal }}{{ part | pascal }}Connections,
+    compile_error!("TM: specify the failure type for opening clients"),
+> {
+    compile_error!("TM: open the required clients and propagate failures")
+}
+
+#[cfg(test)]
+#[path = "connections_test.rs"]
+mod tests;
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource captured from the entry path." }
+part = { type = "identifier", from = "directory-name", description = "The operation name." }
+
+[given]
+file = "src/resources/maps/locate/connections.rs"
+params = { resource = "maps", part = "locate" }
+
+[[scenarios]]
+id = "completed"
+scenario = "The entry supplies the required declarations."
+given.files."src/resources/maps/locate/connections.rs" = '''
+pub(crate) struct MapsLocateConnections { pub(crate) client: Client }
+pub(crate) fn connect() -> Result<MapsLocateConnections, OpenError> { Ok(MapsLocateConnections { client: open()? }) }
+
+#[cfg(test)]
+#[path = "connections_test.rs"]
+mod tests;
+'''
+
+[[scenarios]]
+id = "missing-declaration"
+scenario = "The entry omits required declarations."
+given.files."src/resources/maps/locate/connections.rs" = '''
+pub(crate) struct MapsLocateConnections { pub(crate) client: Client }
+
+#[cfg(test)]
+#[path = "connections_test.rs"]
+mod tests;
+'''
+then.findings = [
+  { rule = "connections#template", path = "src/resources/maps/locate/connections.rs" },
+]

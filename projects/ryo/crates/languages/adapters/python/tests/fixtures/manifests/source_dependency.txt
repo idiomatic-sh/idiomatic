@@ -1,0 +1,4 @@
+[File("app.py"), File("packages/lib_one/src/lib_one/__init__.py"), Span(ByteSpan { start: Offset(7), end: Offset(14) }), Name("lib_one")]
+[File("app.py"), File("packages/lib_one/src/lib_one/workers.py"), Span(ByteSpan { start: Offset(35), end: Offset(42) }), Name("workers")]
+[File("packages/lib_one/src/lib_one/__init__.py"), File("packages/lib_one/src/lib_one/workers.py"), Span(ByteSpan { start: Offset(14), end: Offset(21) }), Name("workers")]
+partials []

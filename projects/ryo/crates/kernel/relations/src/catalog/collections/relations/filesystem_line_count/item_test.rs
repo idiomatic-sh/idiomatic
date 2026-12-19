@@ -1,9 +1,9 @@
 //! The `filesystem_line_count` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{FilesystemLineCount, FilesystemLineCountRow};
-use crate::{FileId, Integer};
-use ryo_table::CellWord;
+use super::item::Declaration;
+use crate::catalog::schema::FilesystemLineCountRow;
+use crate::cells::types::{FileId, Integer};
+use ryo_table::table::types::CellWord;
 
 fn row() -> FilesystemLineCountRow {
     FilesystemLineCountRow {
@@ -15,6 +15,6 @@ fn row() -> FilesystemLineCountRow {
 #[test]
 fn a_row_is_2_numbers_in_column_order() {
     let expected = [CellWord::from(3_u64), CellWord::from(5_u64)];
-    let actual = FilesystemLineCount::words(row());
+    let actual = crate::cells::service_test::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

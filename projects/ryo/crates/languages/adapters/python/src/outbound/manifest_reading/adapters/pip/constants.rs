@@ -1,6 +1,6 @@
 //! The names and syntax constants of the `pip` adapter.
 
-use ryo_language::ManifestName;
+use ryo_language::author::types::ManifestName;
 
 /// The names of the files the adapter asks the repository for.
 pub(super) const NAMES: &[ManifestName] = &[

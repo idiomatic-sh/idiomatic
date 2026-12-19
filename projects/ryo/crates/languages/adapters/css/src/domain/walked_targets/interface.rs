@@ -1,25 +1,17 @@
 //! Contract for locating `@import` and `url()` target tokens, owners, and import specifiers.
+use ryo_language::Dictionary;
+use ryo_language::Instruments;
+use ryo_language::ReferenceRow;
+use ryo_language::StaticImportRow;
+use ryo_language::StringLiteralRow;
 
 use crate::domain::file_view::types::{Syntax, TextBuffer, TextRange};
-use ryo_language::{Flag, NameText, Position, SourcePath};
+use ryo_language::NameText;
+use ryo_language::author::types::SourcePath;
 
 /// Operations identifying CSS target tokens and their owning rules or declarations.
-pub(crate) trait WalkedTargets {
-    /// Returns the token carrying what the `url()` or url-token at `at` points at, if decoded.
-    fn url_token(&self, syntax: &Syntax<'_>, at: Position) -> Option<Position>;
-
-    /// Returns the token carrying what the `@import` at `at` imports, if decoded.
-    fn import_token(&self, syntax: &Syntax<'_>, at: Position) -> Option<Position>;
-
-    /// Returns `Some(at)` if the `url()` at `at` is a reference outside `@import` and `@namespace`.
-    fn reference(&self, syntax: &Syntax<'_>, at: Position) -> Option<Position>;
-
-    /// Returns the nearest rule or declaration owning `at`, or the stylesheet root.
-    fn owner(&self, syntax: &Syntax<'_>, at: Position) -> Position;
-
-    /// Reports whether the string token at `at` is the import specifier of an `@import` rule.
-    fn specifier(&self, syntax: &Syntax<'_>, at: Position) -> Flag;
-
+/// Each row stream measures individual pulls through the first exhausted pull.
+pub(crate) trait WalkedTargetsServicePort<I: Instruments>: Send + Sync + 'static {
     /// Resolves `written` relative to `located` into `out`, reusing scratch buffers with zero allocations.
     fn resolve_target_into(
         &self,
@@ -29,4 +21,23 @@ pub(crate) trait WalkedTargets {
         joined: &mut TextBuffer,
         parts: &mut Vec<TextRange>,
     );
+
+    /// Stream reference rows from the walked stylesheet.
+    fn reference_rows<'a>(
+        &'a self,
+        syntax: Syntax<'a>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = ReferenceRow> + 'a;
+    /// Stream static import rows from the walked stylesheet.
+    fn static_import_rows<'a>(
+        &'a self,
+        syntax: Syntax<'a>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = StaticImportRow> + 'a;
+    /// Stream string literal rows from the walked stylesheet.
+    fn string_literal_rows<'a>(
+        &'a self,
+        syntax: Syntax<'a>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = StringLiteralRow> + 'a;
 }

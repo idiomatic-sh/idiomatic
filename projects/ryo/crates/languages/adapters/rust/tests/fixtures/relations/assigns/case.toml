@@ -1,0 +1,53 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.rs"
+roles = ["input"]
+sha256 = "a4d6c4ba47c745d3517c76127cbdbb37d5a3b04abf50396535345aacc0952206"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "977d5e9390db3ca9e7b3e67d18274dac6751be118a0e290e46732d04c2b6b350"
+
+[components]
+"rows.assigns" = "src/domain/bindings/service.rs"
+"fill.assigns" = "src/domain/relations/collections/relations/assigns/item.rs"
+
+[operations]
+"rows.assigns" = 1
+"fill.assigns" = 1
+
+[[points]]
+operation = "fill.assigns"
+point = "ryo_rust::domain::relations::collections::relations::assigns::item::AssignsItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"rows.assigns" = ["decoded-rows"]
+"fill.assigns" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.assigns" = "ryo_rust::domain::bindings::service::BindingWriter.assigns_rows"
+
+[[points]]
+operation = "rows.assigns"
+point = "ryo_rust::domain::bindings::service::BindingWriter.assigns_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.assigns"
+point = "ryo_rust::domain::bindings::service::BindingWriter.assigns_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.assigns"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
+calls = 1
+counts = {}

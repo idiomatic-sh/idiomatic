@@ -1,10 +1,14 @@
 //! Every dependency column, npm dependency kind, alias and project-reference edge.
-
 use super::item::PackageDependencyItem;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::projects::{WORKSPACE, read, shown};
-use crate::fixtures::workspaces::{PEERS, UNNAMED_NESTED, UNNAMED_REFERENCE, UNNAMED_ROOT};
-use ryo_language::{DependencyKind, DependencyOrigin, Optionality};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::manifest as projects;
+use crate::fixtures::manifest::WORKSPACE;
+use crate::fixtures::project::{PEERS, UNNAMED_NESTED, UNNAMED_REFERENCE, UNNAMED_ROOT};
+use ryo_language::DependencyKind;
+use ryo_language::DependencyOrigin;
+use ryo_language::Optionality;
+use ryo_language::Relation;
 
 type Files = &'static [(&'static str, &'static str)];
 /// The source and target files (`NO_FILE`'s number for a package outside the repository), the binding, the kind, the optionality and
@@ -171,7 +175,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((files, expected): Input) -> Value {
-    let (written, symbols) = read::<PackageDependencyItem>(files);
+    let (written, symbols) =
+        projects::read::<PackageDependencyItem, _>(&crate::fixtures::manifest::worker(), files);
     let rows = written
         .rows
         .iter()
@@ -179,12 +184,12 @@ fn subject((files, expected): Input) -> Value {
             (
                 u32::from(row.source),
                 u32::from(row.target),
-                shown(&symbols, row.binding),
-                shown(&symbols, row.package),
+                projects::shown(&symbols, row.binding),
+                projects::shown(&symbols, row.package),
                 row.kind,
                 row.optional,
                 row.origin,
-                shown(&symbols, row.condition),
+                projects::shown(&symbols, row.condition),
             )
         })
         .collect::<Vec<_>>();
@@ -208,5 +213,15 @@ fn subject((files, expected): Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(
+        &crate::fixtures::manifest::worker(),
+        &PackageDependencyItem,
+        Relation::PackageDependency,
+        &[
+            "3 > 2 Normal Required Workspace Lowered [\"lib\", \"lib\", \"\", \"workspace:*\", \"\", \"\", \"\", \"\", \"\", \"\"]",
+        ],
+        &[],
+        &[(None, "EOF while parsing an object at line 1 column 1")],
+    );
 }

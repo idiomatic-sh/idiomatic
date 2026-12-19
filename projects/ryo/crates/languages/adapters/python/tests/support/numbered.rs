@@ -1,13 +1,22 @@
 //! The numbered row of the language contract: the linked provider hands out a numbered visit, and
 //! a Python file read through it is lent as a numbered tree.
-
-use ryo_language::{
-    ByteSlice, FieldRequest, FileId, FilePath, FileProject, FileTree, Instruments, LanguageNaming,
-    MeasurementCount, NoteRequest, ObservedEntries, ObservedEntryState, OutcomeName, PointName,
-    ProjectSearchScope, RelationNeeds, SourcePath, Symbols, TreeRead as _, VisitRequest,
-    WalkRequest,
-};
-use std::path::Path;
+use crate::support::observe::Observe as _;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
 
 /// Silent `Instruments` kit for integration tests that do not inspect telemetry.
 #[derive(Clone, Copy, Debug, Default)]
@@ -23,30 +32,9 @@ impl Instruments for QuietKit {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-/// Empty project bridge for standalone file walks.
-#[derive(Clone, Debug, Default)]
-struct EmptyProject {
-    /// Empty search scope.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Unknown
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::new(Vec::new())
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
-}
-
 /// Verifies a Python file is lent through a numbered visit.
 pub(crate) fn run() {
-    let language = ryo_python::linked(QuietKit);
+    let language = super::contract::provider(QuietKit);
     assert!(
         language.is_ok(),
         "python language should link cleanly: {:?}",
@@ -55,10 +43,9 @@ pub(crate) fn run() {
     let Ok(language) = language else {
         return;
     };
-    let mut reader = language.walk().open();
-    let mut tree = FileTree::default();
+    let mut reader = language.as_ref().walk.as_ref().open();
+
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
     let mut lent = 0_usize;
     let mut observed_elements = 0_usize;
     let mut observed_syntax = None;
@@ -67,17 +54,15 @@ pub(crate) fn run() {
             path: SourcePath::from("a.py"),
             file: FileId::from(7_u32),
             source: ByteSlice::from(&b"x = 1\n"[..]),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Unwanted,
         },
-        needs: RelationNeeds(&[]),
-        named: &[],
-        project: &project,
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        words: WordRequest::Wanted,
     };
-    let outcome = reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
+    let outcome = reader.visit(request, &mut symbols, &mut |file, _symbols| {
         lent = lent.saturating_add(1_usize);
-        observed_elements = usize::from(file.tree.element_count());
+        observed_elements = usize::from(FileSummary::from(file.tree).elements);
         observed_syntax = Some(file.completeness.syntax);
     });
     assert!(
@@ -91,7 +76,7 @@ pub(crate) fn run() {
     );
     assert_eq!(
         observed_syntax,
-        Some(ryo_language::SyntaxCompleteness::Complete),
+        Some(ryo_language::author::types::SyntaxCompleteness::Complete),
         "clean Python file should have Complete syntax completeness"
     );
 }

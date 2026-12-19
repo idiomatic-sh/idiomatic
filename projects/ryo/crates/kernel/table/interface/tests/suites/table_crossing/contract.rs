@@ -1,9 +1,16 @@
 //! Exercises crossing behavior through the table ports.
-use crate::support::tables::builder::*;
+use crate::support::tables::factory::*;
 use crate::support::tables::fake::CountingStore;
 use ryo_table::{
-    AnswerLocation, AnswerWrite as _, CellKind, ColumnNumber, ColumnRead as _, RowNumber,
-    StoredRead as _, TableColumns as _, Tables as _,
+    answer_write::interface::AnswerWriteServicePort as _,
+    column_read::interface::ColumnReadServicePort as _,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::ColumnNumber,
+        types::{AnswerLocation, CellKind, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as _,
 };
 
 #[test]
@@ -111,7 +118,7 @@ fn file_columns_match_owned_cells_in_the_executor_namespace() {
         ],
     )
     .expect("valid fact");
-    store.bind_words(&fact, dictionary);
+    store.bind_words(&fact, dictionary());
     let owned = rows(&mut store, &schema, &[&[5, 77], &[u64::MAX, 999]]);
     let fact = store.bound(&fact);
     let first = store.read(&owned);

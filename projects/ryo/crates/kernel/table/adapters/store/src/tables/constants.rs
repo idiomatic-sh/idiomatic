@@ -1,31 +1,18 @@
 //! Store pool capacities, sentinel words and measurement identifiers.
 
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
-/// Maximum pooled cell words kept per thread (32 MiB of 8-byte words).
-pub(crate) const POOL_CELLS: usize = 1 << 22;
+/// Upper bound on cells retained when returning a filled column to the column pool (256 KiB of 8-byte words).
+pub(crate) const MAX_SPARE_COLUMN_CAP: usize = 32_768;
 
-/// Maximum capacity of a single pooled column (`POOL_CELLS / 16`).
-pub(crate) const POOL_COLUMN_CAP: usize = POOL_CELLS / 16;
-
-/// Number of power-of-two size classes (`2^0..2^19` cells).
-pub(crate) const CLASSES: usize = 20;
-
-/// Maximum cached outer column lists per thread.
-pub(crate) const KEEP: usize = 1 << 14;
-
-/// Maximum outer column-list capacity retained in `COLS`.
-pub(crate) const COLUMN_LIST_CAP: usize = 64;
-
-/// Highest size class consulted when opening a column with unknown (`0`) row count.
-pub(crate) const UNKNOWN_ROOM_MAX_CLASS: usize = 8;
+/// Maximum number of recycled read-ask counter buffers retained per `WorkerColumnService`.
+pub(crate) const MAX_SPARE_ASK_BUFFERS: usize = 16;
 
 /// Sentinel word representing an absent cell.
 pub(crate) const NULL: u64 = u64::MAX;
 
 /// Sentinel `CellWord` representing an absent cell.
-pub(crate) const NULL_WORD: CellWord =
-    ryo_table::table::service::cell_word_from_le_bytes(u64::MAX.to_le_bytes());
+pub(crate) const NULL_WORD: CellWord = CellWord(u64::MAX);
 
 /// Low-half mask extracting a node's file-local position from a 64-bit `Node` cell.
 pub(crate) const NODE_LOW_MASK: u64 = 0xffff_ffff;
@@ -129,20 +116,23 @@ pub(crate) const COUNT_ROWS_IN: &[u8] = b"rows_in";
 /// Wire name for `StoreCount::RowsOut`.
 pub(crate) const COUNT_ROWS_OUT: &[u8] = b"rows_out";
 
-/// Debug struct name for `Store`.
-pub(crate) const DEBUG_STORE: &str = "Store";
+/// Allocate the worker table handle, identity and lazy index slots for completed columns.
+pub(crate) const POINT_TABLE_OWNED: &[u8] = b"store.table.owned";
 
-/// Debug field name for `Store::context`.
-pub(crate) const DEBUG_FIELD_CONTEXT: &str = "context";
+/// Compact one borrowed column for a worker handover.
+pub(crate) const POINT_PACK_SLICE: &[u8] = b"store.pack.slice";
 
-/// Debug field name for `Store::distinct`.
-pub(crate) const DEBUG_FIELD_DISTINCT: &str = "distinct";
+/// Collect matching row ordinals for a keyed probe.
+pub(crate) const POINT_READER_MATCHING: &[u8] = b"store.reader.matching";
 
-/// Debug field name for `Store::writers`.
-pub(crate) const DEBUG_FIELD_WRITERS: &str = "writers";
+/// Lend a reader to a worker.
+pub(crate) const POINT_READER_OPEN: &[u8] = b"store.reader.open";
 
-/// Debug field name for `Store::tables`.
-pub(crate) const DEBUG_FIELD_TABLES: &str = "tables";
+/// Acquire a read-only view over shared packed cells.
+pub(crate) const POINT_PACKED_OPEN: &[u8] = b"store.packed.open";
 
-/// Debug field name for `Store::packs`.
-pub(crate) const DEBUG_FIELD_PACKS: &str = "packs";
+/// Open the answer reader.
+pub(crate) const POINT_ANSWER_READER_OPEN: &[u8] = b"store.answer_reader.open";
+
+/// Open the answer writer.
+pub(crate) const POINT_ANSWER_WRITER_OPEN: &[u8] = b"store.answer_writer.open";

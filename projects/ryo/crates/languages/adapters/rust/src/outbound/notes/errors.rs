@@ -1,4 +1,6 @@
 //! The `notes` port's failures.
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::errors::ProjectError;
 
 /// Why an operation of `notes` failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -8,11 +10,11 @@ pub(crate) enum NotesError {
     NotANote,
 }
 
-impl From<NotesError> for ryo_language::ProjectError {
+impl From<NotesError> for ProjectError {
     /// Bytes the project reads as a file's note that hold none: the links cannot be drawn without losing that file's facts.
     fn from(error: NotesError) -> Self {
         Self::Context {
-            reason: ryo_language::ToolMessage::from(error.to_string()),
+            reason: ToolMessage::from(error.to_string()),
         }
     }
 }

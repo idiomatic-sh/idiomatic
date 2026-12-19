@@ -1,19 +1,23 @@
 //! The `modules` service's cases: which manifest a path is, how a relative directory is resolved, which module a file is in, which
 //! modules require which, and which a workspace holds.
 
-use ryo_language::FilePath;
-
-use super::interface::Modules as _;
-use super::service::ModulesService;
+use super::interface::ModulesServicePort;
+use super::types::ResolvedDirectory;
 use super::types::{
-    Declared, Directory, GoModules, Indirectness, Manifest, ManifestPath, Member, ModulePath,
-    ModuleReplacementTarget, ModuleVersion, Relative, Replacement, Requirement,
+    Declared, Directory, GoModules, Indirectness, Manifest, ManifestPath, ManifestRefusal, Member,
+    ModulePath, ModuleReplacementTarget, ModuleVersion, Reason, Relative, Replacement, Requirement,
 };
-use crate::cases::{Case, CaseName, Expect, Word, run};
-
+use super::types::{FilePlacement, Replacing, Wired, Wiring, WorkspaceMembership};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::FileId;
+use ryo_language::author::types::FilePath;
 /// What a row asks of the service.
 #[derive(Clone, Copy, Debug)]
 enum Question {
+    /// Repository order for accepted and refused paths.
+    Assembly,
     /// Which manifest a path is.
     Manifest(&'static str),
     /// The directory a relative one is from the directory of a manifest.
@@ -33,6 +37,12 @@ type Failure = ();
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("accepted_and_refused_manifests_are_ordered_independently"),
+        word: Word::Succeeds,
+        input: || Question::Assembly,
+        expect: Expect::Value("a/go.mod z/go.mod b/go.mod y/go.mod"),
+    },
     Case {
         name: CaseName("a_go_mod_is_known_by_the_last_part_of_its_path"),
         word: Word::Succeeds,
@@ -116,17 +126,46 @@ fn files(paths: &[&str]) -> Vec<FilePath> {
         .collect()
 }
 
-fn answer(question: Input) -> String {
+fn assembly(assembler: &impl ModulesServicePort) -> String {
+    let refused = ["y/go.mod", "b/go.mod"]
+        .into_iter()
+        .map(|path| ManifestRefusal {
+            manifest: ManifestPath(path.into()),
+            reason: Reason("malformed".into()),
+        })
+        .collect();
+    let modules = assembler.assemble(
+        vec![manifest("z/go.mod", None), manifest("a/go.mod", None)],
+        refused,
+    );
+    modules
+        .manifests
+        .iter()
+        .map(|entry| entry.manifest.0.as_ref())
+        .chain(
+            modules
+                .refused
+                .iter()
+                .map(|entry| entry.manifest.0.as_ref()),
+        )
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn answer(service: &impl ModulesServicePort, question: Input) -> String {
     match question {
         Question::Manifest(path) => {
             format!(
                 "{:?}",
-                ModulesService.manifestness_of(&FilePath::from(path.to_owned()))
+                service.manifestness_of(&FilePath::from(path.to_owned()))
             )
         }
-        Question::Resolve(from, relative) => ModulesService
-            .resolve(Directory(from), Relative(relative))
-            .map_or_else(|| "none".to_owned(), |located| located.0),
+        Question::Resolve(from, relative) => {
+            ResolvedDirectory::from((Directory(from), Relative(relative)))
+                .0
+                .unwrap_or_else(|| "none".to_owned())
+        }
+        Question::Assembly => assembly(service),
         Question::Placement => {
             let modules = GoModules {
                 manifests: vec![
@@ -142,8 +181,7 @@ fn answer(question: Input) -> String {
                 "tools/gen/gen.go",
                 "docs/readme.md",
             ]);
-            ModulesService
-                .placed_in(&listed, &modules)
+            Wired::<FilePlacement>::from((listed.as_slice(), &modules))
                 .rows
                 .iter()
                 .map(|each| format!("{}:{}", u32::from(each.path), u32::from(each.module)))
@@ -172,12 +210,11 @@ fn answer(question: Input) -> String {
                 refused: Vec::new(),
             };
             let listed = files(&["app/go.mod", "core/go.mod", "tools/go.mod"]);
-            ModulesService
-                .wirings_in(&listed, &modules)
+            Wired::<Wiring>::from((listed.as_slice(), &modules))
                 .rows
                 .iter()
                 .map(|each| {
-                    let target = if each.target == ryo_language::NO_FILE {
+                    let target = if each.target == FileId::NO_FILE {
                         "-".to_owned()
                     } else {
                         u32::from(each.target).to_string()
@@ -187,7 +224,7 @@ fn answer(question: Input) -> String {
                         u32::from(each.source),
                         each.path.0,
                         each.origin,
-                        ModulesService.replacement_text(each.replacement.as_ref()).0
+                        Replacing::from(each.replacement.as_ref()).0
                     )
                 })
                 .collect::<Vec<_>>()
@@ -201,8 +238,7 @@ fn answer(question: Input) -> String {
                 refused: Vec::new(),
             };
             let listed = files(&["go.work", "app/go.mod"]);
-            ModulesService
-                .holdings_in(&listed, &modules)
+            Wired::<WorkspaceMembership>::from((listed.as_slice(), &modules))
                 .rows
                 .iter()
                 .map(|each| {
@@ -251,11 +287,20 @@ fn replacements() -> Vec<Replacement> {
     ]
 }
 
-fn subject(question: Input) -> Value {
-    Box::leak(answer(question).into_boxed_str())
+fn subject(service: &impl ModulesServicePort, question: Input) -> Value {
+    Box::leak(answer(service, question).into_boxed_str())
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let service = super::factory::new(QuietKit);
+    check(&service);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
+}
+
+fn check(service: &impl ModulesServicePort) {
+    assert_eq!(
+        service.directory_of(&ManifestPath("pkg/go.mod".into())).0,
+        "pkg"
+    );
 }

@@ -1,10 +1,10 @@
 //! The `function` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{Function, FunctionRow};
-use crate::Symbol;
-use crate::{FileId, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::FunctionRow;
+use crate::cells::types::{FileId, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 fn row() -> FunctionRow {
     FunctionRow {
@@ -26,6 +26,6 @@ fn a_row_is_4_numbers_in_column_order() {
         CellWord::from(7_u64),
         CellWord::from(47_244_640_271_u64),
     ];
-    let actual = Function::words(row());
+    let actual = crate::cells::service_test::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

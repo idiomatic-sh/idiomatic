@@ -1,4 +1,7 @@
 //! Track worklist frontiers and emit reached transitions.
-pub(crate) mod schema;
+pub mod factory;
+pub mod interface;
+pub mod schema;
+mod service;
 #[cfg(test)]
-mod schema_test;
+mod service_test;

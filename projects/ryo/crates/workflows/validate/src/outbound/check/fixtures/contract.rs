@@ -1,12 +1,15 @@
 //! What every check adapter must pass.
 
-use super::super::interface::CheckPort;
-use ryo_operators::OperatorName;
-use ryo_relations::RelationName;
-use ryo_ryoql::{Attribution, CheckError, QueryRequest, QueryView, RyoQlQuery};
+use super::super::interface::CheckOutboundPort;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_relations::description::types::RelationName;
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::types::QueryRequest;
+use ryo_ryoql::query_tokens::types::{Attribution, QueryView};
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 
-/// Runs the shared behavioral contract against any `CheckPort` implementation.
-pub(crate) fn check(adapter: &impl CheckPort) {
+/// Runs the shared behavioral contract against any `CheckOutboundPort` implementation.
+pub(crate) fn check(adapter: &impl CheckOutboundPort) {
     let valid_text = RyoQlQuery::try_from(QueryView::from(
         "let nodes = select id, kind from \"syntax-tree\" where kind = \"function_item\";\nemit nodes subject id key(id);",
     ))
@@ -79,4 +82,5 @@ pub(crate) fn check(adapter: &impl CheckPort) {
         ),
         "unknown-relation query must return CheckError::UnknownRelation, got {error:?}"
     );
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

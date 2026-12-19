@@ -1,16 +1,21 @@
 //! The `labels` service's cases, on values alone: what an element is, and the role its kind alone gives it.
-
-use super::types::Category;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::labels::interface::Labels as _;
-use crate::domain::labels::service::LabelsService;
+use super::interface::LabelsServicePort;
+use super::types::{Category, Field};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
+use ryo_language::NameText;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use strum::EnumCount as _;
 
 /// What a row of the cases asks of the service.
 #[derive(Clone, Copy)]
 enum Scenario {
+    /// Assert that the name in each slot belongs to that numeric field code.
+    Vocabulary,
     /// What an element of this kind is.
     Category(Kind),
     /// The role a node of this kind has by its kind alone.
@@ -27,6 +32,12 @@ type Failure = ();
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("every_slot_matches_the_numeric_field_code"),
+        word: Word::Succeeds,
+        input: || Scenario::Vocabulary,
+        expect: Expect::Value("ordered"),
+    },
     Case {
         name: CaseName("a_binary_expression_is_an_expression"),
         word: Word::Succeeds,
@@ -88,14 +99,52 @@ const fn shown(what: Category) -> &'static str {
 }
 
 fn subject(given: Input) -> Value {
+    let labels = super::factory::new(QuietKit);
     match given {
-        Scenario::Category(element) => shown(LabelsService.category(element)),
-        Scenario::Kind(element) => LabelsService.kind_role(element).into(),
-        Scenario::Token(parent, element) => LabelsService.token_role(parent, element).into(),
+        Scenario::Vocabulary => {
+            let names = labels.names();
+            if names.0.len() == Field::COUNT
+                && names.0.iter().enumerate().all(|(index, name)| {
+                    let Ok(code) = u16::try_from(index) else {
+                        return false;
+                    };
+                    Field::from_repr(code)
+                        .is_some_and(|field| <&str>::from(*name) == <&str>::from(field))
+                })
+            {
+                "ordered"
+            } else {
+                "wrong order"
+            }
+        }
+        Scenario::Category(element) => shown(labels.category(element)),
+        Scenario::Kind(element) => labels.kind_role(element).into(),
+        Scenario::Token(parent, element) => labels.token_role(parent, element).into(),
     }
+}
+
+fn check(service: &impl LabelsServicePort) {
+    let expected = FieldNames(
+        include_str!("../../../tests/fixtures/field_names/expected.txt")
+            .lines()
+            .map(NameText::from)
+            .collect(),
+    );
+    assert_eq!(service.names(), expected);
+    assert_eq!(
+        service.field_name(Field::NameRef),
+        NameText::from("name-ref")
+    );
+    assert_eq!(service.category(Kind::Node(Node::Fn)), Category::Item);
+    assert_eq!(
+        service.token_role(Kind::Node(Node::BinExpr), Kind::Token(Token::Plus)),
+        Field::Op
+    );
+    assert_eq!(service.kind_role(Kind::Node(Node::Name)), Field::Name);
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

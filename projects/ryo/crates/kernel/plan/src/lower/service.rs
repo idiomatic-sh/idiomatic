@@ -1,163 +1,146 @@
 //! Plan lowering, logical program merging, and query judgment service.
 
-use crate::expansion::interface::{Expand, ExpandRequest};
-use crate::expansion::service::calls;
-use crate::expansion::types::{ExpandedPack, StepsInner};
-use crate::kind_check::interface::KindCheck;
+use crate::expansion::interface::ExpandRequest;
+use crate::expansion::interface::ExpansionServicePort;
+use crate::expansion::types::ExpandedPack;
+use crate::expansion::types::RuleEmit;
+use crate::expansion::types::RuleRole;
+use crate::expansion::types::Steps;
+use crate::expansion::types::StepsInner;
+use crate::kind_check::interface::KindCheckServicePort;
 use crate::kind_check::types::KindVerdict;
-use crate::lower::concepts::bases::service::{
-    assemble_logical_program, borrow_input, catalog_owned_input, resolve_non_catalog_base,
-};
-use crate::lower::concepts::bases::types::{
-    CatalogBaseInfo, OwnedDeclaration, OwnedInput, ResolvedWorkerBase, WorkerBaseLookup,
-};
-use crate::lower::concepts::intern::service::{
-    failure_to_plan_error, intern_steps, record_observing_pack_refusal, remap_pack_relations,
-};
-use crate::lower::concepts::intern::types::{RelationKey, SharedPlanData};
-use crate::lower::concepts::judge::service::build_judge_pack;
+use crate::lower::concepts::judge::interface::JudgeServicePort;
 use crate::lower::concepts::judge::types::JudgePack;
-use crate::lower::concepts::merge::service::{
-    finish_logical_builder, finish_worker_rule, intern_merged_node, new_logical_builder,
-    worker_rule_scopes,
-};
-use crate::lower::concepts::merge::types::{LogicalBuilder, PreparedLogical};
-use crate::lower::concepts::split::service::{count_reachable_steps, split_rule_steps};
-use crate::lower::concepts::split::types::SplitRuleSteps;
-use crate::lower::constants::{PlanCount, PlanOutcome, PlanPoint};
+use crate::lower::concepts::merge::interface::MergeServicePort;
+use crate::lower::concepts::split::interface::SplitServicePort;
+use crate::lower::concepts::step_intern::interface::StepInternServicePort;
+use crate::lower::concepts::step_intern::types::RelationKey;
+use crate::lower::constants::PlanCount;
+use crate::lower::constants::PlanOutcome;
+use crate::lower::constants::PlanPoint;
 use crate::lower::errors::PlanError;
-use crate::lower::interface::Lower;
-use crate::lower::types::{
-    BindingNumber, JudgedQuery, LowerRequest, PackPrograms, Plan, PlannedRule, RuleEmit, RuleRole,
-    StepNodes, StepNodesData, UnplannedRule, WorkerRule,
-};
-use crate::partition::interface::Partition;
+use crate::lower::interface::LowerServicePort;
+use crate::lower::interface::LowerStages;
+use crate::lower::types::BindingNodes;
+use crate::lower::types::BindingNumber;
+use crate::lower::types::JudgedQuery;
+use crate::lower::types::LogicalInputs;
+use crate::lower::types::LowerParts;
+use crate::lower::types::LowerRequest;
+use crate::lower::types::MergeKeys;
+use crate::lower::types::PackPrograms;
+use crate::lower::types::Plan;
+use crate::lower::types::PlannedRule;
+use crate::lower::types::PreparedLogical;
+use crate::lower::types::SchemaResolution;
+use crate::lower::types::SharedPlanData;
+use crate::lower::types::SplitRuleSteps;
+use crate::lower::types::StepNodes;
+use crate::lower::types::UnplannedRule;
+use crate::lower::types::WorkerRule;
+use crate::partition::concepts::pushdown::interface::PushdownServicePort;
+use crate::partition::interface::PartitionServicePort;
 use crate::partition::types::PartitionedRuleData;
-use crate::passes::interface::Passes;
-use crate::typing::interface::Typing;
-use instrumentation::{Instruments, MeasurementCount};
+use crate::passes::interface::PassesServicePort;
+use crate::typing::interface::TypingServicePort;
+use instrumentation::Instruments;
+use instrumentation::MeasurementCount;
 use rustc_hash::FxHashMap;
-use ryo_operators::{
-    LogicalProgram, OperatorCall, OperatorCatalog, PlanInput, PlanNodeId, RelationInput,
-    RuleOrdinal, StepNumber, StepScope,
-};
-use ryo_relations::{Catalog, KindVocabularies, Relation, TreeReading};
-use ryo_ryoql::{CheckError, CheckedQuery};
-use ryo_table::Count;
-use std::collections::{BTreeMap, HashMap};
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
+use ryo_operators::prepare::types::LogicalCapacity;
+use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::LogicalProgram;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
+use ryo_relations::description::types::KindVocabularies;
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::Presence;
+use std::collections::HashMap;
+use std::ops::Index;
 
-/// Collaborator environment required to construct [`LowerService`].
-pub trait LowerEnv: Send + Sync {
-    /// Relations' catalog used by lowering and logical merging.
-    type Catalog: Catalog + Send + Sync;
-    /// Operators' catalog used to compute step inputs and output shapes.
-    type Operators: OperatorCatalog + Send + Sync;
-    /// Pack expansion seam.
-    type Expand: Expand;
-    /// Syntax kind check seam.
-    type KindCheck: KindCheck;
-    /// Typed query checking seam run by `judge`.
-    type Typing: Typing;
-    /// Marking passes run over expanded steps.
-    type Passes: Passes;
-    /// Cut analysis run over each planned rule.
-    type Partition: Partition;
-    /// Measuring adapter injected from the composition root.
-    type Instruments: Instruments;
+/// Borrowed context passed to [`LowerService::finish_pack_rules`].
+#[derive(Clone, Copy)]
+struct PackFinishInput<'a> {
+    /// Number of emitters in the original pack.
+    emitting_count: Count,
+    /// Original pack programs.
+    pack: &'a PackPrograms,
+    /// Expanded pack steps and rule records.
+    expanded: &'a ExpandedPack,
+    /// Syntax kind vocabularies for kind checking.
+    kinds: &'a KindVocabularies,
+    /// Optional native unique-key column name per admitted plan relation.
+    unique_keys: &'a MergeKeys,
+    /// Whether rules that declare observations should be skipped after a pack-level refusal.
+    skip_observing: Presence,
 }
 
-/// Collaborator bundle passed to [`LowerService::new`].
-#[derive(Debug)]
-pub struct LowerParts<E: LowerEnv> {
-    /// Relations' catalog.
-    pub catalog: E::Catalog,
-    /// Operators' catalog.
-    pub operators: E::Operators,
-    /// Pack expansion seam.
-    pub expand: E::Expand,
-    /// Syntax kind check seam.
-    pub kind_check: E::KindCheck,
-    /// Typed query checking seam.
-    pub typing: E::Typing,
-    /// Marking passes seam.
-    pub passes: E::Passes,
-    /// Partition seam.
-    pub partition: E::Partition,
-    /// Measuring adapter.
-    pub instruments: E::Instruments,
+/// Own the selected pack, merge and query policies for this planner.
+pub(super) struct LowerService<S, X, K, T, P, R, I, F, H, J, A, L> {
+    /// Collaborators shared throughout a load.
+    instruments: I,
+    /// Lowering policies selected by the caller.
+    parts: LowerParts<S, X, K, T, P, R>,
+    /// Graph rewrites and final assembly.
+    stages: LowerStages<F, H, J, A, L>,
 }
-
-/// Concrete [`Lower`] service holding its eight injected collaborators.
-#[derive(Debug)]
-pub struct LowerService<E: LowerEnv> {
-    /// Relations' catalog.
-    catalog: E::Catalog,
-    /// Operators' catalog.
-    operators: E::Operators,
-    /// Pack expansion seam.
-    expand: E::Expand,
-    /// Syntax kind check seam.
-    kind_check: E::KindCheck,
-    /// Typed query checking seam.
-    typing: E::Typing,
-    /// Marking passes seam.
-    passes: E::Passes,
-    /// Partition seam.
-    partition: E::Partition,
-    /// Measuring adapter.
-    instruments: E::Instruments,
-}
-
-impl<E: LowerEnv> LowerService<E> {
-    /// Construct the plan service from its eight injected collaborators.
-    #[must_use = "Constructing LowerService has no effect unless the service is used."]
-    pub fn new(
-        LowerParts {
-            catalog,
-            operators,
-            expand,
-            kind_check,
-            typing,
-            passes,
-            partition,
-            instruments,
-        }: LowerParts<E>,
+impl<S, X, K, T, P, R, I, F, H, J, A, L> LowerService<S, X, K, T, P, R, I, F, H, J, A, L>
+where
+    S: MergeServicePort + Send + Sync,
+    X: ExpansionServicePort,
+    K: KindCheckServicePort,
+    T: TypingServicePort,
+    P: PassesServicePort,
+    R: PartitionServicePort,
+    I: Instruments,
+    F: PushdownServicePort,
+    H: SplitServicePort + Send + Sync,
+    J: JudgeServicePort + Send + Sync,
+    A: StepInternServicePort + Send + Sync,
+    L: LogicalProgramServicePort + Send + Sync,
+{
+    /// Retain the graph assembled at the caller boundary.
+    pub(super) fn new(
+        instruments: I,
+        parts: LowerParts<S, X, K, T, P, R>,
+        stages: LowerStages<F, H, J, A, L>,
     ) -> Self {
         Self {
-            catalog,
-            operators,
-            expand,
-            kind_check,
-            typing,
-            passes,
-            partition,
             instruments,
+            parts,
+            stages,
         }
     }
-
-    /// Split, kind-check, and partition every emitting rule of a pack.
+    /// Split, kind-check, push cut filters, and partition every emitting rule of a pack.
     fn finish_pack_rules(
         &self,
-        pack: &PackPrograms,
-        expanded: &ExpandedPack,
-        kinds: &KindVocabularies,
+        input: PackFinishInput<'_>,
+        shared_data: &mut SharedPlanData,
         plan: &mut Plan,
-        skip_observing: ryo_tree::Presence,
     ) {
-        let is_observing = |ordinal| {
-            pack.rules.iter().any(|rule| {
-                rule.ordinal == ordinal
-                    && rule.role == RuleRole::Emits
-                    && !rule.context.observations.is_empty()
-            })
-        };
+        let parts = &self.parts;
+        let PackFinishInput {
+            emitting_count,
+            pack,
+            expanded,
+            kinds,
+            unique_keys,
+            skip_observing,
+        } = input;
         for failed in &expanded.unplanned {
             if failed.role != RuleRole::Emits
-                || (skip_observing == ryo_tree::Presence::Present && is_observing(failed.ordinal))
+                || (skip_observing == Presence::Present
+                    && observation_use(pack, failed.ordinal) == Presence::Present)
             {
                 continue;
             }
-            let error = failure_to_plan_error(&failed.failure);
+            let error = self.stages.interner.failure_to_plan_error(&failed.failure);
             self.instruments
                 .outcome(PlanPoint::Lower.into(), PlanOutcome::Refused.into());
             plan.unplanned.push(UnplannedRule {
@@ -165,33 +148,32 @@ impl<E: LowerEnv> LowerService<E> {
                 reason: error,
             });
         }
-        let emitting_count = pack
-            .rules
-            .iter()
-            .filter(|rule| rule.role == RuleRole::Emits)
-            .count();
-        let single_rule_pack = emitting_count == 1;
+        let single_rule_pack = usize::from(emitting_count) == 1;
 
         for rule in &expanded.rules {
             if rule.role != RuleRole::Emits
-                || (skip_observing == ryo_tree::Presence::Present && is_observing(rule.ordinal))
+                || (skip_observing == Presence::Present
+                    && observation_use(pack, rule.ordinal) == Presence::Present)
             {
                 continue;
             }
             let SplitRuleSteps {
-                steps: rule_steps,
-                emit: rule_emit,
+                steps: mut rule_steps,
+                emit: mut rule_emit,
             } = if single_rule_pack {
                 SplitRuleSteps {
                     steps: expanded.steps.clone(),
                     emit: rule.emit.clone(),
                 }
             } else {
-                split_rule_steps(&expanded.steps, rule.ordinal, &rule.emit)
+                self.stages
+                    .reachability
+                    .split_rule_steps(&expanded.steps, rule.ordinal, &rule.emit)
             };
             if let KindVerdict::Unknown(unknown) =
-                self.kind_check
-                    .check(calls(&rule_steps), &plan.relations, kinds)
+                parts
+                    .kind_check
+                    .check(&rule_steps[..], &plan.relations, kinds)
             {
                 self.instruments
                     .outcome(PlanPoint::Lower.into(), PlanOutcome::Refused.into());
@@ -201,8 +183,32 @@ impl<E: LowerEnv> LowerService<E> {
                 });
                 continue;
             }
+            if single_rule_pack {
+                self.stages.reachability.compact_disconnected(
+                    &mut rule_steps,
+                    rule.ordinal,
+                    &mut rule_emit,
+                );
+            }
+            if self.stages.cut_filters.pushdown_cut_filters(
+                &mut rule_steps,
+                rule.ordinal,
+                &mut rule_emit,
+            ) == Presence::Present
+            {
+                let compacted = parts.merge.normalize_rewritten_rule(
+                    &mut rule_steps,
+                    plan,
+                    unique_keys,
+                    shared_data,
+                    rule.ordinal,
+                    &rule_emit,
+                );
+                rule_steps = compacted.steps;
+                rule_emit = compacted.emit;
+            }
             let PartitionedRuleData { cut, slice, scopes } =
-                PartitionedRuleData::from(self.partition.cut(&rule_steps, rule.ordinal));
+                PartitionedRuleData::from(parts.partition.cut(&rule_steps, rule.ordinal));
             let index = Count::from(plan.rules.len());
             let _prev = plan.indices.insert(rule.ordinal, index);
             plan.rules.push(PlannedRule {
@@ -218,102 +224,6 @@ impl<E: LowerEnv> LowerService<E> {
         }
     }
 
-    /// Look up catalog base metadata for one built-in relation.
-    fn catalog_base_info(&self, relation: Relation) -> CatalogBaseInfo {
-        let reading = self.catalog.tree_reading(relation);
-        let node_columns = if reading == TreeReading::Nodes {
-            self.catalog
-                .columns(relation)
-                .iter()
-                .map(|&col| self.catalog.column_name(col))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        CatalogBaseInfo {
-            slot: self.catalog.number_of(relation),
-            reading,
-            node_columns,
-        }
-    }
-
-    /// Resolve one `Base(rel_input)` for `worker_rule` into its [`ResolvedWorkerBase`].
-    fn resolve_worker_base(
-        &self,
-        plan: &Plan,
-        worker_rule: &WorkerRule,
-        rel_input: RelationInput,
-    ) -> ResolvedWorkerBase {
-        match resolve_non_catalog_base(plan, worker_rule, rel_input) {
-            WorkerBaseLookup::Resolved(resolved) => resolved,
-            WorkerBaseLookup::Catalog { relation, shape } => {
-                let info = self.catalog_base_info(relation);
-                let owned = catalog_owned_input(rel_input, relation, &shape, &info);
-                ResolvedWorkerBase { owned, shape }
-            }
-        }
-    }
-
-    /// Build the merged logical graph for `rules` over `plan`.
-    fn build_logical_plan<'p>(&self, plan: &'p Plan, rules: &[WorkerRule]) -> PreparedLogical<'p> {
-        let mut builder = new_logical_builder();
-        for (dense_idx, worker_rule) in rules.iter().enumerate() {
-            let dense_ordinal = RuleOrdinal::from(u32::try_from(dense_idx).unwrap_or(u32::MAX));
-            self.merge_worker_rule(&mut builder, plan, dense_ordinal, worker_rule);
-        }
-        finish_logical_builder(builder)
-    }
-
-    /// Merge one [`WorkerRule`] into `builder`.
-    fn merge_worker_rule<'p>(
-        &self,
-        builder: &mut LogicalBuilder<'p>,
-        plan: &'p Plan,
-        dense_ordinal: RuleOrdinal,
-        worker_rule: &WorkerRule,
-    ) {
-        let Some(&plan_idx) = plan.indices.get(&worker_rule.rule) else {
-            return;
-        };
-        let Some(planned) = plan.rules.get(usize::from(plan_idx)) else {
-            return;
-        };
-        let step_scopes = worker_rule_scopes(worker_rule, planned);
-        let mut local_nodes: Vec<PlanNodeId> = Vec::with_capacity(planned.steps.len());
-
-        for (step_idx, call) in planned.steps.iter().enumerate() {
-            let scope = step_scopes
-                .get(step_idx)
-                .copied()
-                .unwrap_or(StepScope::CrossFile);
-            let inputs = if let OperatorCall::Base(rel_input) = call {
-                let resolved = self.resolve_worker_base(plan, worker_rule, *rel_input);
-                if builder.declared_set.insert(resolved.owned.clone()) {
-                    builder.declarations.push(OwnedDeclaration {
-                        input: resolved.owned.clone(),
-                        shape: resolved.shape,
-                    });
-                }
-                vec![resolved.owned]
-            } else {
-                self.operators
-                    .inputs(call)
-                    .0
-                    .into_iter()
-                    .filter_map(|src| {
-                        local_nodes
-                            .get(usize::from(src))
-                            .copied()
-                            .map(OwnedInput::Node)
-                    })
-                    .collect()
-            };
-            local_nodes.push(intern_merged_node(builder, call, inputs, scope));
-        }
-
-        finish_worker_rule(builder, dense_ordinal, worker_rule, planned, local_nodes);
-    }
-
     /// Execute `judge` priority: typed checks -> lowering/admission/emit -> kind check.
     fn judge_query(
         &self,
@@ -321,6 +231,7 @@ impl<E: LowerEnv> LowerService<E> {
         kinds: &KindVocabularies,
     ) -> Result<JudgedQuery, PlanError> {
         let typed = self
+            .parts
             .typing
             .check(query)
             .map_err(|fault| PlanError::Refused(CheckError::from(*fault)))?;
@@ -332,29 +243,33 @@ impl<E: LowerEnv> LowerService<E> {
             });
         }
 
-        let JudgePack { pack, declared } = build_judge_pack(query);
-        let mut expanded = self.expand.expand(ExpandRequest {
+        let JudgePack { pack, declared } = self.stages.query_packs.build_judge_pack(query);
+        let mut expanded = self.parts.expand.expand(ExpandRequest {
             pack: &pack,
             hosted: &query.hosted,
             declared: &declared,
             bound_observations: &query.observations,
         });
         if let Some(failed) = expanded.unplanned.first() {
-            return Err(failure_to_plan_error(&failed.failure));
+            return Err(self.stages.interner.failure_to_plan_error(&failed.failure));
         }
-        self.passes.mark(&mut expanded.steps);
+        self.parts.passes.mark(&mut expanded.steps);
         let Some(RuleEmit::Written(written_emit)) = expanded.rules.first().map(|rule| &rule.emit)
         else {
             return Err(PlanError::MissingEmit);
         };
         if !kinds.0.is_empty()
             && let KindVerdict::Unknown(unknown) =
-                self.kind_check
-                    .check(calls(&expanded.steps), &expanded.relations, kinds)
+                self.parts
+                    .kind_check
+                    .check(&expanded.steps[..], &expanded.relations, kinds)
         {
             return Err(PlanError::UnknownKind(unknown));
         }
-        let steps = count_reachable_steps(&expanded.steps, written_emit.step);
+        let steps = self
+            .stages
+            .reachability
+            .count_reachable_steps(&expanded.steps, written_emit.step);
         Ok(JudgedQuery {
             steps,
             headings: typed.headings,
@@ -362,7 +277,22 @@ impl<E: LowerEnv> LowerService<E> {
     }
 }
 
-impl<E: LowerEnv> Lower for LowerService<E> {
+impl<S, X, K, T, P, R, I, F, H, J, A, L> LowerServicePort
+    for LowerService<S, X, K, T, P, R, I, F, H, J, A, L>
+where
+    S: MergeServicePort + Send + Sync,
+    X: ExpansionServicePort,
+    K: KindCheckServicePort,
+    T: TypingServicePort,
+    P: PassesServicePort,
+    R: PartitionServicePort,
+    I: Instruments,
+    F: PushdownServicePort,
+    H: SplitServicePort + Send + Sync,
+    J: JudgeServicePort + Send + Sync,
+    A: StepInternServicePort + Send + Sync,
+    L: LogicalProgramServicePort + Send + Sync,
+{
     fn lower(&self, request: LowerRequest<'_>) -> Plan {
         let lower_start = self.instruments.enter(PlanPoint::Lower.into());
         let mut plan = Plan {
@@ -374,6 +304,7 @@ impl<E: LowerEnv> Lower for LowerService<E> {
         let mut relation_map: FxHashMap<RelationKey, RelationInput> = FxHashMap::default();
         let mut shared_data = SharedPlanData::default();
         let mut total_emitting = 0_usize;
+        let merge = &self.parts.merge;
 
         for pack in request.packs {
             let pack_start = self.instruments.enter(PlanPoint::LowerPack.into());
@@ -384,43 +315,56 @@ impl<E: LowerEnv> Lower for LowerService<E> {
                 .count();
             total_emitting += emitting_in_pack;
 
-            let mut expanded = self.expand.expand(ExpandRequest {
+            let mut expanded = self.parts.expand.expand(ExpandRequest {
                 pack,
                 hosted: request.hosted,
                 declared: request.declared,
                 bound_observations: &[],
             });
-            remap_pack_relations(&mut expanded, &mut plan.relations, &mut relation_map);
-            self.passes.mark(&mut expanded.steps);
-            intern_steps(&mut shared_data, &mut expanded.steps.as_mut().calls);
+            self.stages.interner.remap_pack_relations(
+                &mut expanded,
+                &mut plan.relations,
+                &mut relation_map,
+            );
+            self.parts.passes.mark(&mut expanded.steps);
+            let unique_keys = merge.normalize_pack(&mut expanded.steps, &plan, &mut shared_data);
+            compact_pack_storage(&mut expanded.steps, Count::from(emitting_in_pack));
+            if request.packs.len() == 1_usize {
+                shared_data = SharedPlanData::default();
+            }
 
-            let pack_steps = expanded.steps.as_ref().calls.len();
+            let pack_steps = expanded.steps.0.calls.len();
             let has_observers = pack
                 .rules
                 .iter()
                 .any(|rule| rule.role == RuleRole::Observed);
-            if has_observers && !expanded.unplanned.is_empty() {
-                let refused = record_observing_pack_refusal(pack, &expanded, &mut plan);
+            let skip_observing = if has_observers && !expanded.unplanned.is_empty() {
+                let refused = self
+                    .stages
+                    .interner
+                    .record_observing_pack_refusal(pack, &expanded, &mut plan);
                 for _ in 0..usize::from(refused) {
                     self.instruments
                         .outcome(PlanPoint::Lower.into(), PlanOutcome::Refused.into());
                 }
-                self.finish_pack_rules(
-                    pack,
-                    &expanded,
-                    request.kinds,
-                    &mut plan,
-                    ryo_tree::Presence::Present,
-                );
+                Presence::Present
             } else {
-                self.finish_pack_rules(
+                Presence::Absent
+            };
+            plan.rules.reserve(emitting_in_pack);
+            plan.indices.reserve(emitting_in_pack);
+            self.finish_pack_rules(
+                PackFinishInput {
+                    emitting_count: Count::from(emitting_in_pack),
                     pack,
-                    &expanded,
-                    request.kinds,
-                    &mut plan,
-                    ryo_tree::Presence::Absent,
-                );
-            }
+                    expanded: &expanded,
+                    kinds: request.kinds,
+                    unique_keys: &unique_keys,
+                    skip_observing,
+                },
+                &mut shared_data,
+                &mut plan,
+            );
 
             self.instruments.leave(
                 pack_start,
@@ -453,28 +397,10 @@ impl<E: LowerEnv> Lower for LowerService<E> {
         plan
     }
 
-    fn logical<T>(
-        &self,
-        plan: &Plan,
-        rules: &[WorkerRule],
-        then: impl FnOnce(&LogicalProgram<'_>, StepNodes) -> T,
-    ) -> T {
+    fn logical<'p>(&self, plan: &'p Plan, rules: &[WorkerRule]) -> PreparedLogical<'p> {
         let start = self.instruments.enter(PlanPoint::Logical.into());
-        let PreparedLogical {
-            declarations,
-            nodes,
-            bindings,
-            emits,
-            subjects,
-        } = self.build_logical_plan(plan, rules);
-        let node_count = nodes.len();
-        let borrowed_lists: Vec<Vec<PlanInput<'_>>> = nodes
-            .iter()
-            .map(|merged| merged.inputs.iter().map(borrow_input).collect())
-            .collect();
-        let program =
-            assemble_logical_program(&declarations, &nodes, &borrowed_lists, &subjects, &emits);
-        let step_map = step_nodes(bindings);
+        let prepared = self.parts.merge.build_logical_plan(plan, rules);
+        let node_count = prepared.nodes.len();
         self.instruments.leave(
             start,
             &[
@@ -488,7 +414,57 @@ impl<E: LowerEnv> Lower for LowerService<E> {
                 },
             ],
         );
-        then(&program, step_map)
+        prepared
+    }
+    fn program<'a>(&self, inputs: &'a LogicalInputs<'a>) -> LogicalProgram<'a> {
+        let PreparedLogical {
+            declarations,
+            nodes,
+            subjects,
+            emits,
+            ..
+        } = inputs.prepared;
+        let borrowed_lists = &inputs.lists;
+        let mut program = LogicalProgram::default();
+        self.stages.programs.reserve_logical(
+            &mut program,
+            LogicalCapacity {
+                sources: Count::from(declarations.len()),
+                nodes: Count::from(nodes.len()),
+                emits: Count::from(emits.len()),
+            },
+        );
+        for decl in declarations {
+            self.stages.programs.input(
+                &mut program,
+                PlanInput::from(&decl.input),
+                decl.shape.clone(),
+            );
+        }
+        for (merged, node_inputs) in nodes.iter().zip(borrowed_lists) {
+            let _id = self.stages.programs.node(
+                &mut program,
+                LogicalNode {
+                    call: merged.call.as_ref(),
+                    inputs: PlanInputList(node_inputs.as_slice()),
+                    scope: merged.scope,
+                },
+            );
+        }
+        for subject_rec in subjects {
+            self.stages
+                .programs
+                .subject(&mut program, subject_rec.node, subject_rec.subject);
+        }
+        for emit_rec in emits {
+            self.stages.programs.emit(
+                &mut program,
+                emit_rec.rule,
+                emit_rec.node,
+                emit_rec.subject_column,
+            );
+        }
+        program
     }
 
     fn judge(
@@ -528,19 +504,88 @@ impl<E: LowerEnv> Lower for LowerService<E> {
     }
 }
 
-/// Build [`StepNodes`] from each binding's node identifiers in local-step order.
-#[must_use = "StepNodes must be handed to the caller that resolves merged plan steps."]
-pub fn step_nodes(bindings: BTreeMap<BindingNumber, Vec<PlanNodeId>>) -> StepNodes {
-    StepNodes::from(StepNodesData { bindings })
+impl Index<(BindingNumber, StepNumber)> for StepNodes {
+    type Output = PlanNodeId;
+
+    fn index(&self, (binding, step): (BindingNumber, StepNumber)) -> &Self::Output {
+        let steps = Index::index(self.as_ref(), &binding);
+        Index::index(steps, usize::from(step))
+    }
 }
 
-/// Resolve the merged [`PlanNodeId`] for a binding and local step number.
-///
-/// # Panics
-///
-/// Panics if `binding` or `step` is not present in `nodes`.
-#[must_use = "The resolved PlanNodeId identifies the step in the merged logical program."]
-pub fn node(nodes: &StepNodes, binding: BindingNumber, step: StepNumber) -> PlanNodeId {
-    let steps = std::ops::Index::index(&nodes.as_ref().bindings, &binding);
-    *std::ops::Index::index(steps, usize::from(step))
+impl<'a> From<(&'a StepNodes, BindingNumber)> for BindingNodes<'a> {
+    fn from((nodes, binding): (&'a StepNodes, BindingNumber)) -> Self {
+        match nodes.as_ref().get(&binding) {
+            Some(list) => Self::Present(list.as_slice()),
+            None => Self::Absent,
+        }
+    }
+}
+
+impl<'a> From<&'a PreparedLogical<'_>> for LogicalInputs<'a> {
+    fn from(prepared: &'a PreparedLogical<'_>) -> Self {
+        Self {
+            prepared,
+            lists: prepared
+                .nodes
+                .iter()
+                .map(|node| node.inputs.iter().map(PlanInput::from).collect())
+                .collect(),
+        }
+    }
+}
+
+impl AsRef<StepNodes> for PreparedLogical<'_> {
+    fn as_ref(&self) -> &StepNodes {
+        &self.bindings
+    }
+}
+
+impl From<PreparedLogical<'_>> for StepNodes {
+    fn from(plan: PreparedLogical<'_>) -> Self {
+        plan.bindings
+    }
+}
+
+impl<T> From<Option<T>> for SchemaResolution<T> {
+    fn from(value: Option<T>) -> Self {
+        match value {
+            Some(item) => Self::Resolved(item),
+            None => Self::Unresolved,
+        }
+    }
+}
+impl<T> From<SchemaResolution<T>> for Option<T> {
+    fn from(value: SchemaResolution<T>) -> Self {
+        match value {
+            SchemaResolution::Resolved(item) => Some(item),
+            SchemaResolution::Unresolved => None,
+        }
+    }
+}
+
+/// Trim the expanded graph once all pack-wide passes have run.
+fn compact_pack_storage(steps: &mut Steps, emitting_in_pack: Count) {
+    let inner = &mut steps.0;
+    inner.calls.shrink_to_fit();
+    inner.inputs.shrink_to_fit();
+    inner.shapes.shrink_to_fit();
+    inner.bases.shrink_to_fit();
+    if usize::from(emitting_in_pack) > 1_usize {
+        inner.readers = Vec::new();
+        inner.emitted = Vec::new();
+    }
+}
+
+/// Only rules that emit an observation can depend on a refused producer.
+fn observation_use(pack: &PackPrograms, ordinal: RuleOrdinal) -> Presence {
+    if pack.rules.iter().any(|rule| {
+        rule.ordinal == ordinal
+            && rule.role == RuleRole::Emits
+            && !rule.context.observations.is_empty()
+    }) {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
 }

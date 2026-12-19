@@ -1,6 +1,5 @@
-//! Implementation of `FieldPlacing`: sibling positions, operator lookup, and marker matching.
-
-use super::interface::FieldPlacing;
+//! Implementation of `FieldPlacingServicePort`: sibling positions, operator lookup, and marker matching.
+use super::interface::FieldPlacingServicePort;
 use crate::domain::fields::constants::PARENTHESES;
 use crate::domain::fields::types::{
     ChildFamily, ChildIndex, Field, KindRole, Lastness, Marker, MarkerRole, Operands, Ordinal,
@@ -9,11 +8,16 @@ use crate::domain::fields::types::{
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use ryo_language::Instruments;
 use ryo_language::NameText;
+use ryo_language::PointName;
 
-/// Stateless service implementing `FieldPlacing`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FieldPlacingService;
+/// Classifies fields for a single worker.
+#[derive(Clone, Debug)]
+pub(super) struct FieldPlacingService<I> {
+    /// Recorder owned by the worker.
+    instruments: I,
+}
 
 /// The bytes of sibling `at` as the file spells them.
 fn spelled<'a>(family: &ChildFamily<'a>, at: ChildIndex) -> NameText<'a> {
@@ -32,18 +36,30 @@ fn spelled<'a>(family: &ChildFamily<'a>, at: ChildIndex) -> NameText<'a> {
     )
 }
 
-/// Iterates indices of placed node children in source order.
-fn placed_children<'a>(family: &'a ChildFamily<'_>) -> impl Iterator<Item = ChildIndex> + 'a {
-    family
-        .kinds
-        .iter()
-        .enumerate()
-        .filter(|&(_, &kind)| {
-            matches!(kind, Kind::Node(_)) && FieldPlacingService.setting(kind) == Setting::Placed
-        })
-        .map(|(index, _)| ChildIndex(index))
-}
+impl<I> FieldPlacingService<I>
+where
+    I: Instruments,
+{
+    /// Bind the worker recorder.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
 
+    /// Iterates indices of placed node children in source order.
+    fn placed_children<'a>(
+        &'a self,
+        family: &'a ChildFamily<'_>,
+    ) -> impl Iterator<Item = ChildIndex> + 'a {
+        family
+            .kinds
+            .iter()
+            .enumerate()
+            .filter(|&(_, &kind)| {
+                matches!(kind, Kind::Node(_)) && self.setting(kind) == Setting::Placed
+            })
+            .map(|(index, _)| ChildIndex(index))
+    }
+}
 /// Iterates indices of leaf children spelled `marker`.
 fn marker_tokens<'a>(
     family: &'a ChildFamily<'_>,
@@ -60,7 +76,12 @@ fn marker_tokens<'a>(
         .map(|(index, _)| ChildIndex(index))
 }
 
-impl FieldPlacing for FieldPlacingService {
+impl<I> FieldPlacingServicePort for FieldPlacingService<I>
+where
+    I: Instruments,
+{
+    type Instruments = I;
+
     fn setting(&self, child: Kind) -> Setting {
         if matches!(
             child,
@@ -80,7 +101,7 @@ impl FieldPlacing for FieldPlacingService {
     fn place(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Standing {
         let mut ordinal = 0;
         let mut last = None;
-        for (at_place, each) in placed_children(family).enumerate() {
+        for (at_place, each) in self.placed_children(family).enumerate() {
             if each == at {
                 ordinal = at_place;
             }
@@ -98,7 +119,8 @@ impl FieldPlacing for FieldPlacingService {
 
     fn placed_nth(&self, family: &ChildFamily<'_>, at: ChildIndex, roles: &[Field]) -> Field {
         let bound = roles.len().saturating_sub(1);
-        let ordinal = placed_children(family)
+        let ordinal = self
+            .placed_children(family)
             .take(bound)
             .position(|each| each == at)
             .unwrap_or(bound);
@@ -161,26 +183,15 @@ impl FieldPlacing for FieldPlacingService {
         } else {
             return None;
         };
-        let from = match operands {
-            Operands::Binary => family
-                .kinds
-                .iter()
-                .position(|each| matches!(each, Kind::Node(_)))?
-                .saturating_add(1),
-            Operands::Unary => 0,
-        };
-        (from..family.kinds.len())
-            .find(|&each| {
-                family.kinds.get(each).is_some_and(|kind| {
-                    matches!(kind, Kind::Token(_))
-                        && !matches!(kind, Kind::Token(Token::Block | Token::Line))
-                }) && !PARENTHESES
-                    .iter()
-                    .any(|marker| <&str>::from(spelled(family, ChildIndex(each))) == marker.0)
-            })
-            .map(ChildIndex)
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(OperatorFinder.operator_of)
+        )));
+        let operator = operator_token(family, operands);
+        self.instruments.leave(mark, &[]);
+        operator
     }
-
     fn returning(&self, holder: Node) -> Returning {
         if matches!(
             holder,
@@ -228,4 +239,26 @@ impl FieldPlacing for FieldPlacingService {
             .find(|each| self.after(family, at, each.marker) == Precedence::Preceded)
             .map_or(otherwise, |each| each.field)
     }
+}
+
+/// Search past the first operand for binary expressions, skipping parentheses and comments.
+fn operator_token(family: &ChildFamily<'_>, operands: Operands) -> Option<ChildIndex> {
+    let from = match operands {
+        Operands::Binary => family
+            .kinds
+            .iter()
+            .position(|each| matches!(each, Kind::Node(_)))?
+            .saturating_add(1),
+        Operands::Unary => 0,
+    };
+    (from..family.kinds.len())
+        .find(|&each| {
+            family.kinds.get(each).is_some_and(|kind| {
+                matches!(kind, Kind::Token(_))
+                    && !matches!(kind, Kind::Token(Token::Block | Token::Line))
+            }) && !PARENTHESES
+                .iter()
+                .any(|marker| <&str>::from(spelled(family, ChildIndex(each))) == marker.0)
+        })
+        .map(ChildIndex)
 }

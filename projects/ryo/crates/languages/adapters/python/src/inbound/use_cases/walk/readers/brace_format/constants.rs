@@ -1,4 +1,5 @@
 //! The names of this concept.
+use ryo_language::NameText;
 /// The representation of every row: the decoded string.
 pub(crate) const DECODED_STRING: &str = "decoded-string";
 /// The outcome of a string that parsed.
@@ -41,23 +42,23 @@ pub(crate) const NO_NAME: &str = "";
 /// The parent ordinal of a field that has no parent.
 pub(crate) const NO_PARENT: i64 = -1;
 /// The texts of this concept a filler writes that are the same in every file: fixed names of the run.
-pub(crate) const FIXED_NAMES: &[&str] = &[
-    DECODED_STRING,
-    BRACE_PARSED,
-    BRACE_MALFORMED,
-    UNKNOWN_INPUT,
-    BRACE_UNAVAILABLE,
-    NO_ERROR,
-    UNMATCHED_BRACKET,
-    MISSING_START_BRACKET,
-    PLACEHOLDER_RECURSION_EXCEEDED,
-    UNKNOWN_CONVERSION,
-    EMPTY_ATTRIBUTE,
-    MISSING_RIGHT_BRACKET,
-    INVALID_CHARACTER_AFTER_RIGHT_BRACKET,
-    LITERAL,
-    FORMAT_SPEC,
-    AUTOMATIC,
-    INDEX,
-    KEYWORD,
+pub(crate) const FIXED_NAMES: &[NameText<'static>] = &[
+    NameText(DECODED_STRING),
+    NameText(BRACE_PARSED),
+    NameText(BRACE_MALFORMED),
+    NameText(UNKNOWN_INPUT),
+    NameText(BRACE_UNAVAILABLE),
+    NameText(NO_ERROR),
+    NameText(UNMATCHED_BRACKET),
+    NameText(MISSING_START_BRACKET),
+    NameText(PLACEHOLDER_RECURSION_EXCEEDED),
+    NameText(UNKNOWN_CONVERSION),
+    NameText(EMPTY_ATTRIBUTE),
+    NameText(MISSING_RIGHT_BRACKET),
+    NameText(INVALID_CHARACTER_AFTER_RIGHT_BRACKET),
+    NameText(LITERAL),
+    NameText(FORMAT_SPEC),
+    NameText(AUTOMATIC),
+    NameText(INDEX),
+    NameText(KEYWORD),
 ];

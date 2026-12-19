@@ -1,13 +1,10 @@
-//! Contract for extracting module facts and import specifiers from a parsed Rust file.
+//! Read project notes from a Rust syntax tree.
 
 use crate::domain::fact_notes::types::Note;
-use ryo_language::{Flag, Position, Tree};
+use ryo_language::author::concepts::element_reads::types::Tree;
 
-/// Operations extracting module notes and `#[path = ...]` specifiers from a syntax tree.
-pub(crate) trait FactExtraction {
-    /// Extracts module declarations and written paths from `tree`.
+/// Extract module declarations and written paths for the project linker.
+pub(crate) trait FactExtractionServicePort {
+    /// Read one complete file note.
     fn note_of<'a>(&self, tree: &Tree<'a>) -> Note<'a>;
-
-    /// Reports whether the string literal at `at` is a `#[path = "..."]` module import specifier.
-    fn specifier(&self, tree: &Tree<'_>, at: Position) -> Flag;
 }

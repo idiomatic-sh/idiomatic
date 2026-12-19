@@ -1,14 +1,16 @@
 //! Shared behavioral contract every `load` adapter and fake must pass.
-
-use super::super::interface::LoadPort;
+use super::super::interface::LoadOutboundPort;
 use super::super::types::{LoadGroup, LoadGroups, LoadPack, LoadRule};
-use ryo_operators::RuleOrdinal;
-use ryo_plan::{RuleId, RuleRole, WrittenText};
-use ryo_ryoql::syntax::service::modules;
-use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_plan::expansion::types::RuleRole;
+use ryo_plan::lower::errors::WrittenText;
+use ryo_plan::lower::schema::RuleId;
+use ryo_ryoql::parse::types::RuleText;
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::schema::{QueryModuleCatalog, RyoQlQuery};
 
-/// Verifies group-count preservation and empty-envelope handling for any `LoadPort`.
-pub(crate) fn check(adapter: &impl LoadPort) {
+/// Verifies group-count preservation and empty-envelope handling for any `LoadOutboundPort`.
+pub(crate) fn check(adapter: &impl LoadOutboundPort) {
     let empty = adapter.load(LoadGroups { groups: &[] });
     assert!(
         empty.is_empty(),
@@ -19,7 +21,7 @@ pub(crate) fn check(adapter: &impl LoadPort) {
         "let rows = select id from \"syntax-tree\";\nemit rows subject id key(id);",
     ))
     .expect("valid query");
-    let catalog = modules(&dummy_query);
+    let catalog = <&QueryModuleCatalog>::from(&dummy_query);
     let rule_id =
         RuleId::try_from(WrittenText::from(String::from("contract-rule"))).expect("valid rule id");
     let text = RuleText::Missing;
@@ -52,6 +54,7 @@ pub(crate) fn check(adapter: &impl LoadPort) {
     assert_eq!(
         loaded.len(),
         groups.len(),
-        "LoadPort must return one LoadedRules per input LoadGroup in order"
+        "LoadOutboundPort must return one LoadedRules per input LoadGroup in order"
     );
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

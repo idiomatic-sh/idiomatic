@@ -1,6 +1,7 @@
 //! Rule cut construction and file-subject scope propagation.
 
-pub(crate) mod service;
+pub mod factory;
+pub mod interface;
+mod service;
 #[cfg(test)]
 mod service_test;
-pub(crate) mod types;

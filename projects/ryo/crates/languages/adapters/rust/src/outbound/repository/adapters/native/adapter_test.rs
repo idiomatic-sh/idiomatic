@@ -1,18 +1,17 @@
 //! The `native` adapter of the repository port: the port's contract rows run through it, over files written for the purpose, then the
 //! cases specific to it.
-
-use super::adapter::RepositoryNativeAdapter;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::paths::interface::Paths as _;
-use crate::domain::paths::service::PathsService;
-
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::paths::interface::PathsServicePort as _;
 use crate::domain::paths::types::{Height, Placement, RepoPath};
 use crate::domain::rust_targets::types::WrittenPath;
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::repository::errors::RepositoryError;
-use crate::outbound::repository::factory::native;
-use crate::outbound::repository::fixtures::contract::{FILES, check};
-use crate::outbound::repository::interface::RepositoryPort as _;
-use ryo_language::RootPath;
+use crate::outbound::repository::fixtures::contract::FILES;
+use crate::outbound::repository::interface::RepositoryOutboundPort as _;
+use ryo_language::author::types::RootPath;
+use ryo_replay::PointProbe;
+use tempfile::TempDir;
 
 /// What a row of the cases asks of the files.
 #[derive(Clone, Copy)]
@@ -45,7 +44,7 @@ type Value = Answer;
 type Failure = RepositoryError;
 
 /// A directory holding the contract's files and a file that is not text.
-fn written() -> tempfile::TempDir {
+fn written() -> TempDir {
     let root = tempfile::tempdir().expect("a directory");
     for (path, text) in FILES {
         let place = root.path().join(path);
@@ -58,16 +57,18 @@ fn written() -> tempfile::TempDir {
 
 fn subject(scenario: Input) -> Value {
     let root = written();
-    let adapter =
-        RepositoryNativeAdapter::new(RootPath::from(root.path().to_string_lossy().into_owned()));
+    let adapter = super::factory::new(
+        QuietKit,
+        RootPath::from(root.path().to_string_lossy().into_owned()),
+    );
     match scenario {
         Scenario::Binary => Answer::Text(
-            PathsService
+            crate::domain::paths::factory::new(QuietKit)
                 .present(adapter.text(&RepoPath("binary".into())))
                 .map(|text| &*Box::leak(text.0)),
         ),
         Scenario::Missing => Answer::Text(
-            PathsService
+            crate::domain::paths::factory::new(QuietKit)
                 .present(adapter.text(&RepoPath("missing".into())))
                 .map(|text| &*Box::leak(text.0)),
         ),
@@ -135,8 +136,37 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 #[test]
 fn succeeds() {
     let root = written();
-    check(&native(RootPath::from(
-        root.path().to_string_lossy().into_owned(),
-    )));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::outbound::repository::fixtures::contract::check(&super::factory::new(
+        QuietKit,
+        RootPath::from(root.path().to_string_lossy().into_owned()),
+    ));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let wiring = [Case {
+        name: CaseName("factory_uses_the_callers_recorder"),
+        word: Word::Succeeds,
+        input: || {
+            PointProbe::new(
+                "ryo_rust::outbound::repository::adapters::native::adapter::RepositoryNativeAdapter.text",
+            )
+        },
+        expect: Expect::Value("app".into()),
+    }];
+    cases::run(&wiring, Word::Succeeds, |input| {
+        Ok::<_, ()>(factory_uses_the_callers_recorder(&input))
+    });
+}
+
+fn factory_uses_the_callers_recorder(point: &PointProbe) -> Box<str> {
+    let root = written();
+    let adapter = super::factory::new(
+        point.worker(),
+        RootPath::from(root.path().join("app").to_string_lossy().into_owned()),
+    );
+    let answer = point
+        .verify_once(|| adapter.text(&RepoPath("marker".into())))
+        .expect("one measured text");
+    crate::domain::paths::factory::new(QuietKit)
+        .present(answer)
+        .expect("marker in selected root")
+        .0
 }

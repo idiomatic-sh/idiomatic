@@ -1,7 +1,7 @@
 //! Private helper types used while placing elements and formatting scalar properties.
 
-use ryo_table::Position;
-use ryo_tree::ChildOrdinal;
+use ryo_table::table::types::Position;
+use ryo_tree::tree_read::types::ChildOrdinal;
 
 /// Parent of an element about to be appended to the element table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

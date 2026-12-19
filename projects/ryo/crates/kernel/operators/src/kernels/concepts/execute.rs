@@ -1,5 +1,9 @@
 //! Execute standard relational and traversal steps over already-opened readers.
-pub(crate) mod schema;
-pub(crate) mod service;
+pub mod factory;
+pub mod interface;
+pub mod schema;
+#[cfg(test)]
+mod schema_test;
+mod service;
 #[cfg(test)]
 mod service_test;

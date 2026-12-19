@@ -1,12 +1,17 @@
 //! The public worker walks materialized edges in their stored order.
 #![cfg(test)]
+use crate::test_tables::TestTable;
 use crate::{
-    AxisArguments, Direction, ExistsMark, NodeTable, OperatorCall, PlanInput,
-    test_tables::TestTable, test_worker,
+    operands::types::Direction, operands::types::ExistsMark,
+    operator_catalog::types::AxisArguments, operator_catalog::types::OperatorCall,
+    prepare::types::PlanInput, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+
 const OTHER_FILE: u64 = 1_u64 << 32;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+
 const COMPUTED: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/axis/test.rs";
 const ORIGINAL: &str =
@@ -51,6 +56,8 @@ fn computed_axis(
         exists: ExistsMark::Unmarked,
     });
     let mut work = test_worker::restore(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
         &axis,
         [0, 1, 2].map(|slot| PlanInput::Relation(slot.into())),
         &[source, edge, domain],

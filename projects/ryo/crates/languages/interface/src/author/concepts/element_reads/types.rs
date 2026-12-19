@@ -4,9 +4,9 @@ use crate::author::concepts::diagnostics::types::Diagnostics;
 use crate::author::concepts::flow::types::FlowGraph;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{ByteSlice, Bytes};
-use ryo_relations::{FileId, Symbol};
-use ryo_table::{Count, Offset, Position};
-use ryo_tree::{
+use ryo_relations::{cells::types::FileId, terms::types::Symbol};
+use ryo_table::table::types::{Count, Offset, Position};
+use ryo_tree::tree_read::types::{
     ChildOrdinal, EmbeddedSource, Expanded, Extent, FieldCode, Flags, KindBits, PropertyId,
     SyntaxAcceptance,
 };
@@ -33,28 +33,6 @@ pub struct Children<'a> {
     pub(super) state: ChildCursorState,
 }
 
-impl Iterator for Children<'_> {
-    type Item = Position;
-
-    fn next(&mut self) -> Option<Position> {
-        if self.state == ChildCursorState::Exhausted || self.next > self.last {
-            self.state = ChildCursorState::Exhausted;
-            return None;
-        }
-        let child = self.next;
-        let Ok(slot) = usize::try_from(u32::from(child)) else {
-            return None;
-        };
-        let size = *self.elements.inner().size.values.get(slot)?;
-        let step = u32::from(size).checked_add(1_u32);
-        match step.and_then(|delta| u32::from(child).checked_add(delta)) {
-            Some(following) => self.next = Position::from(following),
-            None => self.state = ChildCursorState::Exhausted,
-        }
-        Some(child)
-    }
-}
-
 /// Result of reading the first direct token child's text under a node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FirstToken {
@@ -66,39 +44,11 @@ pub enum FirstToken {
 
 /// Columnar preorder element table for one file, cleared and reused across files.
 #[derive(Debug, Default)]
-pub struct Elements(ElementsInner);
-
-impl AsRef<ElementsInner> for Elements {
-    #[inline]
-    fn as_ref(&self) -> &ElementsInner {
-        &self.0
-    }
-}
-
-impl AsMut<ElementsInner> for Elements {
-    #[inline]
-    fn as_mut(&mut self) -> &mut ElementsInner {
-        &mut self.0
-    }
-}
+pub struct Elements(pub(crate) ElementsInner);
 
 /// Write-only handle through which a syntax walk populates one file's `Elements` and `Symbols`.
 #[derive(Debug)]
-pub struct TableBuilder<'a>(BuilderEngine<'a>);
-
-impl<'a> From<BuilderEngine<'a>> for TableBuilder<'a> {
-    #[inline]
-    fn from(engine: BuilderEngine<'a>) -> Self {
-        Self(engine)
-    }
-}
-
-impl<'a> AsMut<BuilderEngine<'a>> for TableBuilder<'a> {
-    #[inline]
-    fn as_mut(&mut self) -> &mut BuilderEngine<'a> {
-        &mut self.0
-    }
-}
+pub struct TableBuilder<'a>(pub(crate) BuilderEngine<'a>);
 
 /// Read-only view of one file's element table paired with its source bytes and file identifier.
 #[derive(Clone, Copy, Debug)]
@@ -120,21 +70,12 @@ pub(crate) struct Numbers<T> {
     pub added: Count,
 }
 
-impl<T> Default for Numbers<T> {
-    fn default() -> Self {
-        Self {
-            values: Vec::new(),
-            added: Count::from(0_usize),
-        }
-    }
-}
-
 /// Internal columns and auxiliary state of an `Elements` table.
 #[derive(Debug, Default)]
 pub(crate) struct ElementsInner {
     /// Language kind code per element.
     pub kind: Numbers<KindBits>,
-    /// Structural bit flags per element (`TOKEN`, `IMPLIED`).
+    /// Structural bit flags per element (`ryo_tree::tree_read::types::Flags::TOKEN`, `ryo_tree::tree_read::types::Flags::IMPLIED`).
     pub flags: Numbers<Flags>,
     /// Starting source byte offset per element.
     pub start: Numbers<Offset>,
@@ -146,7 +87,7 @@ pub(crate) struct ElementsInner {
     pub parent: Numbers<Position>,
     /// Zero-based sibling ordinal per element.
     pub ordinal: Numbers<ChildOrdinal>,
-    /// Field role code per element (`NO_FIELD` when unset).
+    /// Field role code per element (`ryo_tree::tree_read::types::FieldCode::NO_FIELD` when unset).
     pub field: Numbers<FieldCode>,
     /// Interned spelling symbol per element (`NO_SYMBOL` for plain nodes).
     pub text: Numbers<Symbol>,

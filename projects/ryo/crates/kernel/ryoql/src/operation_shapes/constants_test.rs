@@ -1,7 +1,8 @@
 //! The fragment parameter vocabulary and relation column vocabulary have distinct boundaries.
-use super::constants::{fragment_scalar_kind_named, relation_cell_kind_named};
-use crate::ParameterType;
-use ryo_table::CellKind;
+use super::constants::fragment_scalar_kind_named;
+use super::constants::relation_cell_kind_named;
+use crate::ryo_ql_syntax::types::ParameterType;
+use ryo_table::table::types::CellKind;
 
 #[test]
 fn fragment_parameter_and_relation_column_types_use_their_own_vocabulary() {

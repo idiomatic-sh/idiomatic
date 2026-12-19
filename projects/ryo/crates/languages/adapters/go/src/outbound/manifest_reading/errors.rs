@@ -1,7 +1,6 @@
 //! The errors of the `manifest_reading` port.
 
 use super::types::{DirectiveVerb, ManifestLine};
-
 /// Why a manifest could not be read.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum ManifestReadingError {

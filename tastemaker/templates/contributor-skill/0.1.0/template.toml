@@ -1,0 +1,36 @@
+description = "A contributor skill with a name derived from its directory."
+why = "Give agents a consistent entry point. Fill in the trigger and the smallest workflow that makes decisions specific to this repository."
+content = '''
+---
+name: {{ skill }}
+description: {% if scaffold | default(false) %}Describe when to use this skill.{% endif %}
+---
+{% if scaffold | default(false) %}
+# {{ skill }}
+{% endif %}
+'''
+
+[params]
+skill = { type = "string", description = "The skill directory name." }
+
+[given]
+file = '.agents/skills/{skill}/SKILL.md'
+
+[[scenarios]]
+id = 'documented-role'
+scenario = 'A contributor skill gives the trigger for the role named by the directory.'
+given.files.'.agents/skills/review/SKILL.md' = '''
+---
+name: review
+description: Check a proposed change.
+---
+
+# Review
+'''
+
+[[scenarios]]
+id = 'missing'
+scenario = 'A required skill file must be present.'
+given.file = '.agents/skills/review/SKILL.md'
+given.params = { skill = "review" }
+then.findings = [{ rule = "contributor-skill#count", path = "tastemaker.toml" }]

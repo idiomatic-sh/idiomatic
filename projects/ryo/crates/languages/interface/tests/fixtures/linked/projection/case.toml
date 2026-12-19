@@ -1,0 +1,34 @@
+format = 1
+corpus = "One registered tree grammar"
+corpus_revision = "ae48ec9c5eeb5b126cecf40c586c9ba2f91816ba"
+engine_revision = "ae48ec9c5eeb5b126cecf40c586c9ba2f91816ba"
+workload = "Project one walk vocabulary into the owned language description."
+producer = "One numbered registration and a handwritten list with all three kinds, the empty field slot and fixed spelling."
+
+[components]
+"language.vocabulary.project" = "src/connection/concepts/vocabulary/service.rs"
+
+[entry_clocks]
+"language.vocabulary.project" = "ryo_language::connection::concepts::vocabulary::service::VocabularyExport.project"
+
+[operations]
+"language.vocabulary.project" = 1
+
+[expected_outputs]
+"language.vocabulary.project" = ["ordered-grammars"]
+
+[[points]]
+operation = "language.vocabulary.project"
+point = "ryo_language::connection::concepts::vocabulary::service::VocabularyExport.project"
+calls = 1
+counts = {}
+
+[[files]]
+path = "registrations.txt"
+roles = ["input"]
+sha256 = "68620c51613b9b133dfa4155570bae715342f8a412c8c06d2800d36b5594de4c"
+
+[[files]]
+path = "grammar.txt"
+roles = ["expected"]
+sha256 = "9be359bcf529e431338426e39062447aa4d82301b86b8cd0b39c7510aba81733"

@@ -1,10 +1,10 @@
 //! The `call_argument` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{CallArgument, CallArgumentRow};
-use crate::Symbol;
-use crate::{FileId, Integer, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::CallArgumentRow;
+use crate::cells::types::{FileId, Integer, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 fn row() -> CallArgumentRow {
     CallArgumentRow {
@@ -30,6 +30,6 @@ fn a_row_is_6_numbers_in_column_order() {
         CellWord::from(13_u64),
         CellWord::from(73_014_444_051_u64),
     ];
-    let actual = CallArgument::words(row());
+    let actual = crate::cells::service_test::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

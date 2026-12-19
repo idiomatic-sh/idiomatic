@@ -1,0 +1,52 @@
+description = "An executable case for a domain subject."
+why = "The subject owns the workload, public operation and independent expectation."
+content = '''
+//! Public {{ target }} for this subject.
+{% if scaffold | default(false) %}
+#[test]
+{% if target == "contracts" -%}
+fn public_contract() {
+    let actual = compile_error!("TM: invoke {{ concept }} through its public contract with a production request");
+    assert_eq!(actual, compile_error!("TM: supply the independent expected result"));
+}
+{% else -%}
+fn allocation_budget() -> std::io::Result<()> {
+    if !crate::isolated(concat!(module_path!(), "::allocation_budget"))? {
+        return Ok(());
+    }
+    let workload = compile_error!("TM: prepare a closure that runs the {{ concept }} production request");
+    let budget = compile_error!("TM: supply the maximum number of allocated blocks");
+    let _profiler = dhat::Profiler::builder().testing().build();
+    let before = dhat::HeapStats::get();
+    {
+        let _output = std::hint::black_box(workload());
+    }
+    let after = dhat::HeapStats::get();
+    assert!(after.total_blocks - before.total_blocks <= budget);
+    assert!(after.curr_bytes <= before.curr_bytes);
+    Ok(())
+}
+{% endif -%}
+{% endif -%}
+'''
+
+[params]
+target = { type = "string", description = "The Cargo test target, contracts or allocations." }
+
+[given]
+file = "tests/example.rs"
+params = { target = "contracts" }
+
+[[scenarios]]
+id = "present"
+scenario = "A contract placement accepts product-owned details."
+given.files.'tests/example.rs' = '''
+//! Balance contract.
+#[test]
+fn balances() { assert_eq!(balance(), 3); }
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "A required file cannot disappear."
+then.findings = [{ rule = "#count", path = "." }]

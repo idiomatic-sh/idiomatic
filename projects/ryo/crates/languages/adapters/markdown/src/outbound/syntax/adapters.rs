@@ -1,3 +1,3 @@
 //! The adapters of the `syntax` port.
 
-pub(super) mod pulldown_cmark;
+pub(crate) mod pulldown_cmark;

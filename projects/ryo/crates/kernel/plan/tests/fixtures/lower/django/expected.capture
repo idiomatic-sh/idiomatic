@@ -1,5 +1,5 @@
 SUMMARY	planned=2	unplanned=0	relations=6
-RULE	0	LOG009	steps=235	emit=234	cut=file-local	slice=unsliced
+RULE	0	LOG009	steps=229	emit=228	cut=file-local	slice=unsliced
 RULE	1	E902	steps=2	emit=1	cut=file-local	slice=unsliced
 RELATION	0	qualified-name	catalog
 RELATION	1	source-location	catalog
@@ -7,12 +7,43 @@ RELATION	2	comment	catalog
 RELATION	3	syntax-tree	catalog
 RELATION	4	indent-region	declared
 RELATION	5	filesystem.read-failure	catalog
-LOGICAL	rules=2	nodes=237	mapped_steps=237
-JUDGE	LOG009	steps=235	headings=id,file,span
+LOGICAL	rules=2	nodes=231	mapped_steps=231
+JUDGE	LOG009	steps=229	headings=id,file,span
 JUDGE	E902	steps=2	headings=file,detail,span
-PASSES	steps=238	probed=16	filtered=0	counted=0	exists=0
-PARTITION	0	LOG009	cut=file-local	slice=unsliced	scopes=232:3
+PASSES	steps=238	probed=16	filtered=0	counted=0	exists=0	selects=130
+PARTITION	0	LOG009	cut=file-local	slice=unsliced	scopes=226:3
 PARTITION	1	E902	cut=file-local	slice=unsliced	scopes=2:0
-EXPANSION	rules=2	unplanned=0	relations=6	total_rule_steps=237
+EXPANSION	rules=2	unplanned=0	relations=6	total_rule_steps=231
 KIND_CHECK	known_planned=2	known_unplanned=0	empty_planned=1	empty_unknown_kind=1
 TYPING	accepted=2	refused=1
+UNKNOWN_KIND	0	word=module	languages=0
+CROSSING	step=228	shape=id,file,span	retained=1,2	subject=1
+KEYED	column=0	step=228	origin=0	keys=0
+FILTER	source=228	equal=file
+SLICE	relation=ModuleIdentity
+CLASS-LOCAL	scope=PerFile	cut=file-local
+CLASS-ESCAPED	scope=CrossFile	cut=split:3
+SCAN	source=0	alias=$0	columns=id,file,span	kind=module
+SHARED	columns=id,file,span	predicate=shared
+KEY-SCAN	source=0	alias=$0	columns=id	kind=module
+WIDENED	columns=id,file,span
+DIRECT-INPUT	source=0	alias=d	columns=id,file,span	kind=module
+DIRECT-OUTPUT	source=0	alias=$0	columns=id,file,span	kind=module
+AXIS	direction=Ancestor	exists=Marked
+AXIS	direction=Descendant	exists=Unmarked
+JOIN-FILTER	key=a.id=b.id	test=b.kind=module
+EMIT	step=1	subject=file	column=1	keys=span
+PROJECT	from=1	columns=span,file	emit=2
+CATALOG-INPUT	index=0	name=syntax-tree	shape=id:Node,kind:Symbol,text:Symbol,file:File,span:Span
+JOIN-CALL	sources=0,1	key=l.file=r.file	outputs=id=l.id,file=l.file,span=r.span
+BOUNDS	from=1	span=span	start=lo	end=hi
+CONSTANT-ROW	columns=word,key	cells=module,first
+CONSTANT-ROW	columns=word,key	cells=other,second
+TYPED-SELECT	steps=1	headings=id,file,span
+TYPED-PROJECT	steps=2	headings=span,file
+TYPED-CONDITION	refusal=KindMismatch
+TYPED-SOURCE	steps=1	headings=id,kind,text,file,span
+TYPED-EXTEND	steps=2	headings=id,file,span,tag
+TYPED-BOUNDS	steps=2	headings=id,file,span,lo,hi
+TYPED-AXIS	steps=3	headings=id,file,span,related
+TYPED-REPLACE	steps=2	headings=id,text,file,span,out

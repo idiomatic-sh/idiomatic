@@ -1,17 +1,20 @@
 //! Compact IDs, wide counts and zero-copy byte conversions.
 
-use super::service::count_from_le_bytes;
-use super::types::{FrozenDictionary, TextBytes, TextId, TextLookup};
-use crate::intern::{
-    interface::Intern as _,
-    service::{clear, layer},
-};
-use crate::lookup::interface::Lookup as _;
+use super::types::{BodyMatch, FrozenDictionary, OrdinaryIndex, TextBytes, TextId, TextLookup};
+use crate::intern::interface::InternServicePort as _;
+use crate::intern::types::Dictionary;
+use crate::lookup::interface::LookupServicePort as _;
+use crate::lookup::types::BoundaryCount;
+use instrumentation::Off;
+use std::panic::AssertUnwindSafe;
+use std::sync::{Arc, Barrier};
 
 #[test]
 fn text_count_round_trip() {
     assert_eq!(
-        u64::from(count_from_le_bytes((1_u64 << 32_u32).to_le_bytes())),
+        u64::from(crate::lookup::types::TextCount::from(
+            (1_u64 << 32_u32).to_le_bytes()
+        )),
         1_u64 << 32_u32
     );
 }
@@ -30,7 +33,6 @@ fn text_bytes_round_trip() {
 
 #[test]
 fn frozen_is_send_and_sync_dictionary_is_send() {
-    use crate::Dictionary;
     fn shared<T>()
     where
         T: Send + Sync,
@@ -47,134 +49,153 @@ fn frozen_is_send_and_sync_dictionary_is_send() {
 
 #[test]
 fn last_representable_id_is_visible_after_refused_writes() {
+    let symbols = crate::intern::service_test::symbols(Off);
     let max = u64::from(u32::MAX);
     // Model a prefix ending two IDs below capacity without allocating billions of spellings.
-    let mut words = layer(&FrozenDictionary::default());
+    let mut words = symbols.layer(&FrozenDictionary::default());
     words.next = (max - 1).into();
     let last = b"last".as_slice().into();
-    assert_eq!(words.reserve(b"".as_slice().into()), (u32::MAX - 1).into());
-    assert_eq!(words.intern(last), u32::MAX.into());
-    assert_eq!(words.intern(last), u32::MAX.into());
-    assert_eq!(words.count(), (max + 1).into());
-    let used = |dictionary: &crate::Dictionary| {
+    assert_eq!(
+        symbols.reserve(&mut words, b"".as_slice().into()),
+        (u32::MAX - 1).into()
+    );
+    assert_eq!(symbols.intern(&mut words, last), u32::MAX.into());
+    assert_eq!(symbols.intern(&mut words, last), u32::MAX.into());
+    assert_eq!(symbols.count(&words), (max + 1).into());
+    let used = |dictionary: &Dictionary| {
         let slots = dictionary.own.as_ref().expect("allocated suffix");
         (
-            crate::lookup::service::boundary_count(&slots.boundaries).0,
+            BoundaryCount::from(&slots.boundaries).0,
             slots.bytes.0.len(),
         )
     };
     let storage = used(&words);
     let new = b"new".as_slice().into();
-    let verify = |dictionary: &mut crate::Dictionary,
-                  operation: fn(&mut crate::Dictionary, TextBytes<'_>) -> TextId,
-                  message: &str| {
-        let failed =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| operation(dictionary, new)));
+    let verify = |dictionary: &mut Dictionary, reserve: bool, message: &str| {
+        let failed = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            if reserve {
+                symbols.reserve(dictionary, new)
+            } else {
+                symbols.intern(dictionary, new)
+            }
+        }));
         let panic = failed.unwrap_err();
         assert!(panic.downcast_ref::<String>().unwrap().starts_with(message));
         assert_eq!(used(dictionary), storage);
-        assert_eq!(dictionary.find(new), TextLookup::Missing);
+        assert_eq!(symbols.find(&*dictionary, new), TextLookup::Missing);
     };
-    verify(&mut words, crate::Dictionary::intern, "word ID");
-    verify(&mut words, crate::Dictionary::reserve, "word id");
-    assert_eq!(words.text(u32::MAX.into()), last);
-    assert_eq!(words.count(), (max + 1).into());
-    clear(&mut words);
-    assert_eq!(words.intern(last), 0.into());
-    assert_eq!(words.text(0.into()), last);
-    assert_eq!(words.find(last), TextLookup::Found(0.into()));
+    verify(&mut words, false, "word ID");
+    verify(&mut words, true, "word id");
+    assert_eq!(symbols.text(&words, u32::MAX.into()), last);
+    assert_eq!(symbols.count(&words), (max + 1).into());
+    symbols.clear(&mut words);
+    assert_eq!(symbols.intern(&mut words, last), 0.into());
+    assert_eq!(symbols.text(&words, 0.into()), last);
+    assert_eq!(symbols.find(&words, last), TextLookup::Found(0.into()));
 }
 
 #[test]
 fn compact_limits_include_the_last_id_byte_length_and_offset() {
-    use super::types::OrdinaryIndex;
-    let mut words = layer(&FrozenDictionary::default());
+    let symbols = crate::intern::service_test::symbols(Off);
+    let mut words = symbols.layer(&FrozenDictionary::default());
     for _ in 0_u16..254 {
-        let _reserved = words.reserve(b"".as_slice().into());
+        let _reserved = symbols.reserve(&mut words, b"".as_slice().into());
     }
-    let _padding = words.reserve(vec![0x80; 65_535].as_slice().into());
+    let _padding = symbols.reserve(&mut words, vec![0x80; 65_535].as_slice().into());
     let short = [0xff; 255];
-    let last = words.intern(short.as_slice().into());
+    let last = symbols.intern(&mut words, short.as_slice().into());
     assert_eq!(u32::from(last), 255);
     assert!(matches!(
         words.own.as_ref().expect("allocated suffix").ordinary,
         OrdinaryIndex::Compact(_)
     ));
-    assert_eq!(words.find(short.as_slice().into()), TextLookup::Found(last));
-    let _next = words.intern(b"next".as_slice().into());
+    assert_eq!(
+        symbols.find(&words, short.as_slice().into()),
+        TextLookup::Found(last)
+    );
+    let _next = symbols.intern(&mut words, b"next".as_slice().into());
     assert!(matches!(
         words.own.as_ref().expect("allocated suffix").ordinary,
         OrdinaryIndex::Wide(_)
     ));
-    assert_eq!(words.find(short.as_slice().into()), TextLookup::Found(last));
+    assert_eq!(
+        symbols.find(&words, short.as_slice().into()),
+        TextLookup::Found(last)
+    );
 
-    let mut single = layer(&FrozenDictionary::default());
+    let mut single = symbols.layer(&FrozenDictionary::default());
     let long = [0xff; 256];
-    let first = single.intern(long.as_slice().into());
+    let first = symbols.intern(&mut single, long.as_slice().into());
     assert!(matches!(
         single.own.as_ref().expect("allocated suffix").ordinary,
         OrdinaryIndex::Wide(_)
     ));
     assert_eq!(
-        single.find(long.as_slice().into()),
+        symbols.find(&single, long.as_slice().into()),
         TextLookup::Found(first)
     );
-    clear(&mut single);
+    symbols.clear(&mut single);
     assert!(matches!(
         single.own.as_ref().expect("allocated suffix").ordinary,
         OrdinaryIndex::Wide(_)
     ));
-    assert_eq!(single.find(long.as_slice().into()), TextLookup::Missing);
+    assert_eq!(
+        symbols.find(&single, long.as_slice().into()),
+        TextLookup::Missing
+    );
 }
 
 #[test]
 fn clearing_a_resumed_suffix_restarts_its_global_ids_at_the_base() {
-    use crate::intern::service::{freeze, share};
-    let mut seed = layer(&FrozenDictionary::default());
-    let initial = seed.intern(b"seed".as_slice().into());
-    let base = freeze(seed);
-    let mut words = layer(&base);
-    let previous = words.intern(b"previous".as_slice().into());
-    drop(share(&words));
-    let resumed = words.intern(b"resumed".as_slice().into());
+    let symbols = crate::intern::service_test::symbols(Off);
+
+    let mut seed = symbols.layer(&FrozenDictionary::default());
+    let initial = symbols.intern(&mut seed, b"seed".as_slice().into());
+    let base = symbols.freeze(seed);
+    let mut words = symbols.layer(&base);
+    let previous = symbols.intern(&mut words, b"previous".as_slice().into());
+    drop(symbols.share(&words));
+    let resumed = symbols.intern(&mut words, b"resumed".as_slice().into());
     assert_ne!(previous, resumed);
-    clear(&mut words);
+    symbols.clear(&mut words);
     let replacement = b"replacement".as_slice().into();
-    assert_eq!(words.intern(replacement), previous);
-    assert_eq!(words.text(previous), replacement);
-    assert_eq!(words.find(replacement), TextLookup::Found(previous));
-    assert_eq!(<&[u8]>::from(words.text(initial)), b"seed");
+    assert_eq!(symbols.intern(&mut words, replacement), previous);
+    assert_eq!(symbols.text(&words, previous), replacement);
     assert_eq!(
-        words.find(b"resumed".as_slice().into()),
+        symbols.find(&words, replacement),
+        TextLookup::Found(previous)
+    );
+    assert_eq!(<&[u8]>::from(symbols.text(&words, initial)), b"seed");
+    assert_eq!(
+        symbols.find(&words, b"resumed".as_slice().into()),
         TextLookup::Missing
     );
 }
 
 #[test]
 fn published_suffix_is_released_when_its_last_owner_leaves() {
-    use crate::intern::service::{freeze, share};
-    use std::sync::Arc;
+    let symbols = crate::intern::service_test::symbols(Off);
     for exit in ["drop", "clear", "resume", "freeze", "unwind"] {
-        let mut words = layer(&FrozenDictionary::default());
+        let mut words = symbols.layer(&FrozenDictionary::default());
         let name = b"one".as_slice().into();
-        let id = words.intern(name);
+        let id = symbols.intern(&mut words, name);
         let old = Arc::downgrade(words.own.as_ref().expect("owned suffix"));
-        let view = share(&words);
-        assert_eq!(view.text(id), name);
+        let view = symbols.share(&words);
+        assert_eq!(symbols.text(&view, id), name);
         assert!(format!("{words:?}").len() < 5000);
         match exit {
             "clear" => {
-                clear(&mut words);
+                symbols.clear(&mut words);
                 drop(words);
             }
             "resume" => {
-                let _next = words.intern(b"two".as_slice().into());
+                let _next = symbols.intern(&mut words, b"two".as_slice().into());
                 drop(words);
             }
             "freeze" => {
                 assert_eq!(
-                    crate::lookup::service::same(&view, &freeze(words)),
-                    super::types::BodyMatch::Shared
+                    BodyMatch::from((&view, &symbols.freeze(words))),
+                    BodyMatch::Shared
                 );
             }
             "unwind" => {
@@ -191,7 +212,7 @@ fn published_suffix_is_released_when_its_last_owner_leaves() {
             _ => drop(words),
         }
         assert!(old.upgrade().is_some());
-        assert_eq!(view.text(id), name);
+        assert_eq!(symbols.text(&view, id), name);
         drop(view);
         assert!(old.upgrade().is_none(), "{exit} kept the suffix alive");
     }
@@ -199,35 +220,77 @@ fn published_suffix_is_released_when_its_last_owner_leaves() {
 
 #[test]
 fn simultaneous_shares_publish_once_and_cleared_storage_accepts_a_new_view() {
-    use super::{service::same, types::BodyMatch};
-    use crate::intern::service::share;
-    use std::sync::{Arc, Barrier};
-    let mut words = layer(&FrozenDictionary::default());
+    let symbols = crate::intern::service_test::symbols(Off);
+    let mut words = symbols.layer(&FrozenDictionary::default());
     let old = b"old".as_slice().into();
-    let id = words.intern(old);
+    let id = symbols.intern(&mut words, old);
     let storage = Arc::as_ptr(words.own.as_ref().expect("owned storage"));
     let readers = Barrier::new(4);
     std::thread::scope(|scope| {
         let views = [(); 4].map(|()| {
             scope.spawn(|| {
                 let _arrival = readers.wait();
-                share(&words)
+                symbols.share(&words)
             })
         });
         let snapshots = views.map(|view| view.join().unwrap());
         for view in &snapshots {
-            assert_eq!(same(view, &snapshots[0]), BodyMatch::Shared);
-            assert_eq!(view.text(id), old);
+            assert_eq!(BodyMatch::from((view, &snapshots[0])), BodyMatch::Shared);
+            assert_eq!(symbols.text(view, id), old);
         }
     });
-    clear(&mut words);
+    symbols.clear(&mut words);
     assert_eq!(
         Arc::as_ptr(words.own.as_ref().expect("spelling buffers retained")),
         storage
     );
     let new = b"new".as_slice().into();
-    assert_eq!(words.intern(new), id);
-    let replacement = share(&words);
-    assert_eq!(replacement.find(old), TextLookup::Missing);
-    assert_eq!(replacement.text(id), new);
+    assert_eq!(symbols.intern(&mut words, new), id);
+    let replacement = symbols.share(&words);
+    assert_eq!(symbols.find(&replacement, old), TextLookup::Missing);
+    assert_eq!(symbols.text(&replacement, id), new);
+}
+
+#[test]
+fn borrowed_slot_projections_match_live_and_retained_storage() {
+    let symbols = crate::intern::service_test::symbols(Off);
+    let mut words = symbols.layer(&FrozenDictionary::default());
+    for slot in 0_u32..27 {
+        let _id = symbols.intern(&mut words, slot.to_le_bytes().as_slice().into());
+        drop(symbols.share(&words));
+    }
+    let frozen = symbols.share(&words);
+    assert_eq!(super::types::TextCount::from(&words), 27.into());
+    assert_eq!(super::types::TextCount::from(&frozen), 27.into());
+    for slot in 0_u32..27 {
+        let id = TextId::from(slot);
+        assert_eq!(&words[id], &slot.to_le_bytes());
+        assert!(core::ptr::eq(words[id].as_ptr(), frozen[id].as_ptr()));
+    }
+    assert_eq!(&words[TextId::from(27)], &[]);
+    assert_eq!(&frozen[TextId::from(u32::MAX)], &[]);
+}
+
+#[test]
+fn indexed_file_words_borrow_the_fixed_base_and_tolerate_missing_ids() {
+    let symbols = crate::intern::service_test::symbols(Off);
+    let mut base = symbols.layer(&FrozenDictionary::default());
+    let fixed = symbols.intern(&mut base, b"fixed".as_slice().into());
+    let frozen = symbols.freeze(base);
+    let mut file = symbols.layer(&frozen);
+    let local = symbols.intern(&mut file, b"local".as_slice().into());
+    assert_eq!(&file[fixed], b"fixed");
+    assert!(std::ptr::eq(
+        &raw const file[fixed],
+        &raw const frozen[fixed]
+    ));
+    assert_eq!(&file[local], b"local");
+    for missing in [TextId::from(2), TextId::from(u32::MAX)] {
+        assert_eq!(&file[missing], &[]);
+        assert_eq!(&frozen[missing], &[]);
+        assert_eq!(<&[u8]>::from(symbols.text(&file, missing)), &file[missing]);
+    }
+    symbols.clear(&mut file);
+    assert_eq!(&file[fixed], b"fixed");
+    assert_eq!(&file[local], &[]);
 }

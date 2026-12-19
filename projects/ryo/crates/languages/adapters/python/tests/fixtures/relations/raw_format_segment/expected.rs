@@ -1,6 +1,6 @@
 // Empty and escaped tokens retain separate identities; later mapping/star and malformed tokens retain their summaries.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, RawFormatSegmentExpectedRow, expected_rows, file, name, node, number, span,
 };
 

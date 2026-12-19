@@ -1,0 +1,2 @@
+[[File("app.ts"), File("lib/x.ts"), Span(Point { line: 1, column: 1 }, Point { line: 1, column: 28 }), Name("import{x}from\"@api/x\";")]]
+partials None

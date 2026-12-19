@@ -1,0 +1,74 @@
+description = "A member placed as a declaration defines data and has no executable item implementation."
+why = "The collection spec determines whether a member declares a schema or implements behavior. Keeping the declaration role checked prevents an executable macro or service from losing its measurement obligation."
+
+query = '''
+param callbacks: set<string>;
+let tree = project(from="syntax-tree", columns=["id","file","span","kind","text"]);
+let paths = project(from="filesystem.file", columns=["path"]);
+let items = capture(from=paths, path="path", pattern="{*folder}/{member}/item.rs", captures=["folder","member"]);
+let entries = select n.id as id, n.file as file, n.span as span, n.kind as kind, n.text as text, f.member as member from tree as n join items as f on n.file = f.path;
+let behavior = select file, span from entries where glob_any(kind, "{fn-kw,call-expr,method-call-expr,closure-expr}");
+let calls = select id, file, span, member from entries where kind = "macro-call";
+let direct = select c.id as id, c.file as file, c.member as member, e.child as child from calls as c join "syntax-child" as e on c.id = e.parent;
+let heads = select d.id as id, n.id as path, d.member as member from direct as d join tree as n on d.child = n.id where n.kind = "path";
+let path-pieces = select h.id as id, h.member as member, e.child as child from heads as h join "syntax-child" as e on h.path = e.parent;
+let references = select p.id as id, p.member as member, e.child as child from path-pieces as p join "syntax-child" as e on p.child = e.parent;
+let names = select r.id as id, r.member as member, e.child as child from references as r join "syntax-child" as e on r.child = e.parent;
+let own = select d.id as id from names as d join tree as n on d.child = n.id where d.member = n.text;
+let args = select d.id as id, n.id as node from direct as d join tree as n on d.child = n.id where n.kind = "token-tree";
+let tokens = select a.id as id, e.child as child, e.ordinal as ordinal from args as a join "syntax-child" as e on a.node = e.parent;
+let callbacks = select a.id as id from tokens as a join tree as n on a.child = n.id where a.ordinal = 1 and glob_any(n.text, $callbacks);
+let generators = select c.id as id from callbacks as c join own as o on c.id = o.id;
+let executable = antijoin(left=calls, right=generators, left-on=["id"], right-on=["id"]);
+let macro-problems = project(from=executable, columns=["file","span"]);
+let found = union(left=behavior, right=macro-problems);
+emit found subject "file" key("span");
+'''
+
+[params]
+callbacks = { type = "set<string>", description = "Trusted schema generators permitted as the first argument of the member's own descriptor macro. Leave empty for a constant-only collection." }
+
+[diagnostic]
+primary = "span"
+message = "a declaration item contains executable implementation"
+help = "Place runtime behavior in a measured executable component. A schema descriptor may dispatch its own declaration to the collection's specified row generator."
+
+[given]
+include = ["src/**"]
+params.callbacks = ["row_types"]
+files.'Cargo.toml' = """
+[package]
+name = "role_fixture"
+version = "0.1.0"
+edition = "2024"
+"""
+files.'src/lib.rs' = 'mod field;'
+files.'src/field.rs' = 'mod item;'
+
+[[scenarios]]
+id = "declared-row"
+scenario = "A relation can dispatch its own metadata to the specified generator."
+given.files.'src/field/item.rs' = 'pub struct Field; macro_rules! field { ($callback:path) => { $callback! { Field } } } field!(row_types);'
+
+[[scenarios]]
+id = "constant-refinement"
+scenario = "A refinement may define a name through an associated constant."
+given.files.'src/field/item.rs' = 'struct Field; impl Names for Field { const TEXT: &str = NAME; }'
+
+[[scenarios]]
+id = "executable-macro"
+scenario = "A provider fill cannot occupy a declaration role."
+given.files.'src/field/item.rs' = 'struct Field; ryo_language::fills! { Field => Field, walk(Walk) |file, words, rows| { work(file, words, rows); } }'
+then.findings = [{ path = "src/field/item.rs", line = 1 }]
+
+[[scenarios]]
+id = "function"
+scenario = "A callback implemented directly is executable."
+given.files.'src/field/item.rs' = 'fn run() {}'
+then.findings = [{ path = "src/field/item.rs", line = 1 }]
+
+[[scenarios]]
+id = "other-generator"
+scenario = "A matching member name alone cannot authorize an arbitrary generator."
+given.files.'src/field/item.rs' = 'field!(make_fill);'
+then.findings = [{ path = "src/field/item.rs", line = 1 }]

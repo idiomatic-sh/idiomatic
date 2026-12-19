@@ -1,43 +1,64 @@
 //! The `links` index's cases: which package holds a file.
-
-use crate::domain::package_index::interface::PackageIndex as _;
-use crate::domain::package_index::service::PackageIndexService;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::package_index::interface::PackageIndexServicePort;
+use crate::domain::paths::types::RepoPath;
+use crate::domain::rust_targets::interface::BatchServicePort as Batch;
+use crate::domain::rust_targets::types::Package;
+use crate::fixtures::contract::QuietKit;
+use ryo_language::author::types::FilePath;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::paths::types::RepoPath;
-
 /// The file whose package is asked for.
-type Input = &'static str;
+type Fixture = &'static str;
 /// The directory of the package that holds it, or `none`.
 type Value = &'static str;
 type Failure = ();
 
-/// The rows of this part's cases.
+/// The production worker and its substitution control.
+#[derive(Clone, Copy)]
+enum Scenario {
+    /// Original project fixtures.
+    Original(Fixture),
+    /// Swap one project collaborator and compare outcomes.
+    Injected,
+}
+
+/// Case input for the worker fixtures and substitution control.
+type Input = Scenario;
+
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("selected_targets_extend_ownership_to_their_directories"),
+        word: Word::Succeeds,
+        input: || Scenario::Injected,
+        expect: Expect::Value("selected"),
+    },
     Case {
         name: CaseName("the_innermost_package_holds_a_file"),
         word: Word::Succeeds,
-        input: || "inner/src/lib.rs",
+        input: || Scenario::Original("inner/src/lib.rs"),
         expect: Expect::Value("inner"),
     },
     Case {
         name: CaseName("a_file_outside_the_inner_package_is_held_by_the_outer"),
         word: Word::Succeeds,
-        input: || "src/lib.rs",
+        input: || Scenario::Original("src/lib.rs"),
         expect: Expect::Value(""),
     },
 ];
 
-fn subject(file: Input) -> Value {
-    let files: BTreeSet<RepoPath> = [
+fn subject(file: Fixture) -> Value {
+    let files: Vec<_> = [
+        "target/fake/Cargo.toml",
+        "target/fake/src/lib.rs",
         "Cargo.toml",
         "inner/Cargo.toml",
         "inner/src/lib.rs",
         "src/lib.rs",
     ]
     .iter()
-    .map(|each| RepoPath((*each).into()))
+    .map(|each| FilePath::from((*each).to_owned()))
     .collect();
     let roots = BTreeMap::from([
         (
@@ -49,13 +70,68 @@ fn subject(file: Input) -> Value {
             BTreeSet::from([RepoPath("inner/src/lib.rs".into())]),
         ),
     ]);
-    let index = PackageIndexService.index(&files, &roots);
-    PackageIndexService
-        .package_of(&index, &RepoPath(file.into()))
+    let builder = crate::factory::package_index(QuietKit);
+    let project = builder.build(&files, &[RepoPath("target".into())], &roots);
+    assert_eq!(project.owners.directories.len(), 2);
+    assert_eq!(project.kept.len(), 4);
+    assert!(
+        !project
+            .kept
+            .contains(&RepoPath("target/fake/src/lib.rs".into()))
+    );
+    builder
+        .package_of(&project.owners, &RepoPath(file.into()))
         .map_or("none", |package| Box::leak(package.0.clone()))
+}
+
+fn check(service: &impl PackageIndexServicePort) {
+    let project = service.build(&[], &[], &BTreeMap::new());
+    assert!(project.kept.is_empty());
+    assert_eq!(project.owners.extents.len(), 0);
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let service = crate::factory::package_index(QuietKit);
+    check(&service);
+    cases::run(CASES, Word::Succeeds, |input| {
+        Ok(match input {
+            Scenario::Original(fixture) => subject(fixture),
+            Scenario::Injected => selected_targets_extend_ownership_to_their_directories(),
+        })
+    });
+}
+
+/// A target enumerator whose manifest declares an external crate root.
+struct ExternalTarget;
+impl Batch for ExternalTarget {
+    fn visit_roots(
+        &self,
+        _: &BTreeSet<RepoPath>,
+        _: &BTreeMap<RepoPath, BTreeSet<RepoPath>>,
+    ) -> Vec<Package> {
+        vec![Package {
+            directory: RepoPath("app".into()),
+            roots: vec![RepoPath("external/lib.rs".into())],
+        }]
+    }
+}
+
+fn selected_targets_extend_ownership_to_their_directories() -> Value {
+    let files = ["app/Cargo.toml", "external/lib.rs"].map(|file| FilePath::from(file.to_owned()));
+    let file = RepoPath("external/lib.rs".into());
+    let baseline = crate::factory::package_index(QuietKit);
+    let original = baseline.build(&files, &[], &BTreeMap::new());
+    assert_eq!(baseline.package_of(&original.owners, &file), None);
+    let selected = crate::domain::package_index::factory::new(
+        crate::domain::paths::factory::new(QuietKit),
+        ExternalTarget,
+        QuietKit,
+    );
+    let changed = selected.build(&files, &[], &BTreeMap::new());
+    assert_eq!(
+        selected.package_of(&changed.owners, &file),
+        Some(&RepoPath("app".into()))
+    );
+    "selected"
 }

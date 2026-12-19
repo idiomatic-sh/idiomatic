@@ -1,12 +1,15 @@
 //! Expressions, sources, operands and conditions of a RyoQL step.
+use crate::query_tokens::types::ArgumentName;
+use crate::query_tokens::types::OperationName;
+use crate::query_tokens::types::QuerySpan;
 use crate::query_tokens::types::StepName;
-use crate::query_tokens::types::{
-    ArgumentName, OperationName, QuerySpan, WordText, WrittenLiteral, WrittenParameter,
-    WrittenRelation,
-};
-use ryo_operators::SourceAlias;
-use ryo_relations::Integer;
-use ryo_table::ColumnName;
+use crate::query_tokens::types::WordText;
+use crate::query_tokens::types::WrittenLiteral;
+use crate::query_tokens::types::WrittenParameter;
+use crate::query_tokens::types::WrittenRelation;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_relations::cells::types::Integer;
+use ryo_table::table::types::ColumnName;
 
 /// What a `let` computes.
 #[derive(Clone, Debug, PartialEq)]

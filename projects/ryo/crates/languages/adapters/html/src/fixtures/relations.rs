@@ -1,4 +1,5 @@
 //! Every supported HTML relation is held to full typed fixture rows.
+use crate::fixtures::contract::{Expected, Unfilled, Unshown, Why};
 
 mod comment;
 mod defines;
@@ -12,8 +13,6 @@ mod string_literal;
 mod syntax_child;
 mod syntax_error;
 mod syntax_tree;
-
-use crate::fixtures::contract::{Expected, Unfilled, Unshown, Why};
 
 /// The rows of every relation, one entry for each.
 pub(super) fn expected() -> Vec<Expected> {

@@ -1,10 +1,10 @@
 //! The schemas' cases: what is converted into the wire shapes comes back as it was.
-
 use super::{
     ImportSchema, ImportViewSchema, NoteSchema, NoteTextSchema, NoteTextViewSchema, NoteViewSchema,
     OffsetSchema,
 };
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::types::{ImportNote, ImportSpelling, Note, Specifier};
 use ryo_language::Offset;
 
@@ -73,5 +73,5 @@ fn subject(scenario: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

@@ -64,6 +64,47 @@ impl OracleChecks {
             Err(ReplayError::new(errors.join("; ")))
         }
     }
+    /// A challenge must run all original comparisons once. A missing or duplicate
+    /// decision, a panic or a new error label is not evidence of a wrong answer.
+    pub(crate) fn rejected_outputs(
+        &self,
+        expected: &crate::artifacts::ExpectedOutputs,
+    ) -> Result<Vec<&str>, ReplayError> {
+        let names = self
+            .rows
+            .iter()
+            .map(|row| &row.name)
+            .collect::<std::collections::BTreeSet<_>>();
+        if names.len() != self.rows.len() || !names.into_iter().eq(&expected.0) {
+            return Err(ReplayError::new(
+                "challenge changed the named output contract",
+            ));
+        }
+        Ok(self
+            .rows
+            .iter()
+            .filter(|row| row.result.is_err())
+            .map(|row| row.name.as_str())
+            .collect())
+    }
+
+    /// A passing subset cannot replace the complete output contract of this capture.
+    pub(crate) fn require_outputs(&mut self, expected: &crate::artifacts::ExpectedOutputs) {
+        for name in &expected.0 {
+            if !self.rows.iter().any(|row| row.name == *name) {
+                self.check(
+                    name,
+                    Err(ReplayError::new(format!("missing expected output {name}"))),
+                );
+            }
+        }
+        for row in &mut self.rows {
+            if row.result.is_ok() && !expected.0.contains(&row.name) {
+                row.result = Err(ReplayError::new(format!("undeclared output {}", row.name)));
+            }
+        }
+    }
+
     /// Preserve a recorder validation failure before addressing logical observations.
     pub(crate) fn recording_error(&mut self, error: ReplayError) {
         self.check("recording", Err(error));
@@ -126,6 +167,8 @@ pub(crate) struct SampleNumber(pub usize);
 pub(crate) struct Transcript<W> {
     /// Shared destination for checks, IDs and measurements.
     output: W,
+    /// Whether to write human-readable `CHECK` and `CHECK-SUMMARY` lines.
+    emit: bool,
     /// Count every unmet requirement while retaining just its first diagnostic for the exit error.
     failed: usize,
     /// Successful decisions across the invocation.
@@ -143,6 +186,17 @@ impl<W: Write> Transcript<W> {
     pub(crate) const fn new(output: W) -> Self {
         Self {
             output,
+            emit: true,
+            failed: 0,
+            passed: 0,
+            first: None,
+        }
+    }
+    /// Open a report that tracks every verdict silently so stdout remains machine-readable JSON.
+    pub(crate) const fn silent(output: W) -> Self {
+        Self {
+            output,
+            emit: false,
             failed: 0,
             passed: 0,
             first: None,
@@ -200,18 +254,25 @@ impl<W: Write> Transcript<W> {
         }
     }
     /// Emit each diagnostic before returning an aggregate exit verdict.
-    pub(crate) fn finish(mut self) -> Result<(), ReplayError> {
-        writeln!(
-            self.output,
-            "CHECK-SUMMARY\tpassed={}\tfailed={}",
-            self.passed, self.failed
-        )?;
+    pub(crate) fn finish(self) -> Result<(), ReplayError> {
+        let _writer = self.into_writer_if_passed()?;
+        Ok(())
+    }
+    /// Emit summary if enabled and return the underlying writer when every requirement passed.
+    pub(crate) fn into_writer_if_passed(mut self) -> Result<W, ReplayError> {
+        if self.emit {
+            writeln!(
+                self.output,
+                "CHECK-SUMMARY\tpassed={}\tfailed={}",
+                self.passed, self.failed
+            )?;
+        }
         match self.first {
             Some(first) => Err(ReplayError::new(format!(
                 "{} replay checks failed; first: {first}",
                 self.failed
             ))),
-            None => Ok(()),
+            None => Ok(self.output),
         }
     }
     /// Keep the total and write the structured row immediately, propagating output failures.
@@ -233,13 +294,16 @@ impl<W: Write> Transcript<W> {
                 self.first = Some(format!("{operation} {name} {context}: {detail}"));
             }
         }
-        write_check(
-            &mut self.output,
-            passed,
-            operation,
-            name,
-            &format!("{context} {detail}"),
-        )
+        if self.emit {
+            write_check(
+                &mut self.output,
+                passed,
+                operation,
+                name,
+                &format!("{context} {detail}"),
+            )?;
+        }
+        Ok(())
     }
 }
 

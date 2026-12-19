@@ -1,14 +1,22 @@
 //! Observed project entry kinds for the dotted prefixes of an absolute import.
-use crate::cells::types::FileId;
-use crate::terms::types::Symbol;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::ProjectNamespaceMembership;
 
-/// Project-produced namespace membership, independent of import resolution.
-#[derive(Clone, Copy, Debug)]
-pub struct ProjectNamespaceMembership;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = ProjectNamespaceMembership;
+}
 
 #[macro_export]
 #[doc(hidden)]
 macro_rules! project_namespace_membership {
+    (@marker) => {
+        /// Project-produced namespace membership, independent of import resolution.
+        #[derive(Clone, Copy, Debug)]
+        pub struct ProjectNamespaceMembership;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -40,4 +48,3 @@ macro_rules! project_namespace_membership {
         }
     };
 }
-project_namespace_membership!(row_types);

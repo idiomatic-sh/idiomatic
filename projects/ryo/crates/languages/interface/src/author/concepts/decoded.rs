@@ -1,8 +1,9 @@
 //! Reading decoded token values, scalar node properties, and binary64 formatting/exactness.
 
 pub mod constants;
+pub mod factory;
 pub mod interface;
-pub mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;

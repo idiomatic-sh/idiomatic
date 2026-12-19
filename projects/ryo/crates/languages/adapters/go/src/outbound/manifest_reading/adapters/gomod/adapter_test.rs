@@ -1,15 +1,17 @@
 //! The `gomod` adapter runs the port's contract, and its own cases: what a `go.mod` and a `go.work` declare, and the manifests it
 //! refuses.
 
-use super::adapter::ManifestReadingGomodAdapter;
-use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Selection, Word};
+use crate::domain::literals::interface::LiteralTextServicePort;
+use crate::domain::literals::types::{Unquoted, Written};
 use crate::domain::modules::types::{Declared, Indirectness, Manifestness};
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use crate::outbound::manifest_reading::fixtures::contract::check;
-use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::ManifestLine;
-use ryo_language::ManifestText;
-
+use ryo_language::connection::concepts::manifest::types::ManifestText;
+use std::sync::atomic::{AtomicUsize, Ordering};
 /// The kind of manifest and its text.
 type Input = (Manifestness, &'static str);
 /// What the manifest declares: its module, its requirements, its replacements and the directories it uses, each list joined.
@@ -167,18 +169,65 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((kind, text): Input) -> Result<Value, Failure> {
-    ManifestReadingGomodAdapter
+    super::factory::new(crate::domain::literals::factory::new(QuietKit), QuietKit)
         .declared(kind, &ManifestText::from(text.to_owned()))
         .map(|declared| &*Box::leak(summary(&declared).into_boxed_str()))
 }
 
 #[test]
 fn succeeds() {
-    check(&ManifestReadingGomodAdapter);
-    run(CASES, Word::Succeeds, subject);
+    crate::outbound::manifest_reading::fixtures::contract::check(&super::factory::new(
+        crate::domain::literals::factory::new(QuietKit),
+        QuietKit,
+    ));
+    cases::run(CASES, Word::Succeeds, subject);
+    let wiring = [Case {
+        name: CaseName("selected_decoder_receives_only_quoted_paths"),
+        word: Word::Succeeds,
+        input: || AtomicUsize::new(0),
+        expect: Expect::Value(1),
+    }];
+    cases::run(&wiring, Word::Succeeds, |input| {
+        Ok::<_, ()>(selected_decoder_receives_only_quoted_paths(&input))
+    });
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
+}
+
+/// Record every quoted token the reader dispatches to its decoder.
+struct RecordingLiterals<'a>(&'a AtomicUsize);
+
+impl LiteralTextServicePort for RecordingLiterals<'_> {
+    fn unquoted<'a>(&self, literal: Written<'a>) -> Option<Unquoted<'a>> {
+        assert_eq!(literal.0, r#""example.com/a\u0062""#);
+        let _previous = self.0.fetch_add(1, Ordering::Relaxed);
+        crate::domain::literals::factory::new(QuietKit).unquoted(literal)
+    }
+}
+
+fn selected_decoder_receives_only_quoted_paths(calls: &AtomicUsize) -> usize {
+    let text = ManifestText::from(
+        r#"module "example.com/a\u0062"
+require example.com/other v1.0.0
+"#
+        .to_owned(),
+    );
+    let read = |result: Result<Declared, Failure>| {
+        assert_eq!(
+            summary(&result.expect("valid module")),
+            "module example.com/ab; require example.com/other; replace ; use "
+        );
+    };
+    read(
+        super::factory::new(crate::domain::literals::factory::new(QuietKit), QuietKit)
+            .declared(Manifestness::Module, &text),
+    );
+    read(
+        super::factory::new(RecordingLiterals(calls), QuietKit)
+            .declared(Manifestness::Module, &text),
+    );
+    calls.load(Ordering::Relaxed)
 }

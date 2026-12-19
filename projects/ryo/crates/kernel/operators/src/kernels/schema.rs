@@ -1,12 +1,14 @@
-//! Data contracts for file-local graph storage reused by closure, follow, and cycles.
+//! Graph storage reused during file execution.
 use crate::kernels::concepts::partitions::schema::Partitions;
 use crate::kernels::concepts::storage::schema::{Components, NodeSlot, PartitionedVertex, Vertex};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_table::{ColumnName, ColumnNumber, RowCount, RowNumber};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, ColumnName, RowCount, RowNumber};
+use std::ops::Range;
 
 /// Source and destination spellings within the same input shape.
-#[derive(Clone, Copy)]
-pub(crate) struct Endpoints<'a> {
+#[derive(Clone, Copy, Debug)]
+pub struct Endpoints<'a> {
     /// Column holding the starting vertex.
     pub start: &'a ColumnName,
     /// Column holding its successor.
@@ -15,7 +17,7 @@ pub(crate) struct Endpoints<'a> {
 
 /// Output requested by the two public reachability operators.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Destinations {
+pub enum Destinations {
     /// Every endpoint reachable by one or more edges, in discovery order.
     Reachable,
     /// Only reachable nodes with a self-edge, sorted within each start.
@@ -24,19 +26,19 @@ pub(crate) enum Destinations {
 
 /// Worker-owned graph storage. A rebuild clears all prior memberships and reuses allocated capacity.
 #[derive(Debug, Default)]
-pub(crate) struct GraphScratch {
+pub struct GraphScratch {
     /// Edge rows grouped by their source and ordered partition.
-    pub edges: Adjacency,
+    pub(crate) edges: Adjacency,
     /// Physical partition kinds reused when writing a complete graph.
-    pub partition_kinds: Vec<ryo_table::CellKind>,
+    pub(crate) partition_kinds: Vec<CellKind>,
     /// Reusable membership and DFS stack for one origin.
-    pub walk: Search,
+    pub(crate) walk: Search,
     /// Reachable destination row positions for roots requested from the current index.
-    pub runs: FxHashMap<NodeSlot, std::ops::Range<RowCount>>,
+    pub(crate) runs: FxHashMap<NodeSlot, Range<RowCount>>,
     /// Consecutive discovery-ordered row positions for the cached runs.
-    pub reached_rows: Vec<RowNumber>,
+    pub(crate) reached_rows: Vec<RowNumber>,
     /// Scratch arrays for full-table component numbering.
-    pub components: Components,
+    pub(crate) components: Components,
 }
 
 /// Edge membership rebuilt once for a table and direction.
@@ -67,12 +69,4 @@ pub(crate) struct Search {
     pub touched: Vec<Vertex>,
     /// Reachable fixed points sorted before emission for the current source.
     pub found: Vec<Vertex>,
-}
-
-/// Borrowed worker scratch passed into `select` and sorted-band evaluation.
-pub(crate) struct SelectScratch<'a> {
-    /// Deduplication table for single-source distinct projections.
-    pub seen: &'a mut crate::run::concepts::row_groups::schema::DistinctRows,
-    /// Lock-free 2-bit answer pages owned by the worker.
-    pub answers: &'a mut crate::compare::types::AnswerBank,
 }

@@ -1,1144 +1,400 @@
-// ignore: idiomatic.arch/file-length - KernelsService owns all inherent &self methods using its injected compare and instruments collaborators in one module (clippy::multiple_inherent_impl forbids splitting inherent impls across files)
-//! Invoke the selected operator implementation over bound schemas and worker tables.
-use crate::compare::collections::functions::interface::FunctionOperation;
-use crate::compare::concepts::binding::interface::ScalarWords;
-use crate::compare::interface::Compare;
-use crate::compare::schema::ScalarCell;
-use crate::compare::service::{
-    compare, compare_cells, make_text, matched, read_row_cell, scalar_function, spelling,
-    spelling_id, test_scalar, verdict,
+//! Bind a worker to its catalog, selection and execution policies.
+use super::concepts::kernel_execution::interface::KernelExecutionServicePort as _;
+use super::interface::KernelsServicePort;
+use super::types::{DispatchFrame, KernelOutcome, KernelRun};
+use crate::active_kernel::interface::{ActiveKernelServicePort, ActiveKernelSessionServicePort};
+use crate::compare::concepts::evaluation_binding::interface::{
+    EvaluationBindingServicePort, EvaluatorConstructorServicePort,
 };
-use crate::compare::types::{Function, Membership, PredicateOutcome, Scalar};
-use crate::kernels::concepts::binding::interface::KernelPrepare;
-use crate::kernels::concepts::execute::schema::{
-    AntiPhase, KernelDispatch, KernelProgress, KernelState, PrimaryCount, PullKind,
-};
-use crate::kernels::concepts::execute::service::{self as execute, check_step_ready};
-use crate::kernels::concepts::keyed::schema::{Form, ProbeTarget, RestrictedTarget, SelectProbe};
-use crate::kernels::concepts::keyed::service as keyed;
-use crate::kernels::concepts::ordered_sets::service as sets;
-use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep, StepRecipe};
-use crate::kernels::concepts::select::service as select_kernel;
-use crate::kernels::concepts::unary::service as unary;
-use crate::kernels::interface::Kernels;
-use crate::kernels::types::{Evaluation, KernelRun, Replacements, Swapped};
-use crate::operator_catalog::collections::operators;
-use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
-use crate::operator_catalog::collections::operators::select::types::{SelectArguments, Selection};
-use crate::operator_catalog::concepts::arguments::types::ProbeMark;
-use crate::operator_catalog::concepts::name::types::OperatorName;
-use crate::operator_catalog::concepts::select_execution::service::{
-    next_candidate, open_candidates,
-};
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
+use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
+use crate::frame_owner::types::FrameLoan;
+use crate::kernel_prepare::interface::KernelPrepareServicePort;
+use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
+use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
+use crate::kernels::concepts::recipe_binding::interface::RecipeBindingServicePort;
+use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
+use crate::kernels::concepts::step_policies::interface::StepPoliciesServicePort;
+use crate::run::schema::ProgramNode;
+
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
+use crate::prepare::types::PreparedProgram;
+use crate::run::types::FileBuffers;
+use crate::run_driver::interface::RunDriverServicePort;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
+use crate::steps::schema::NodeAddress;
+
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernel_prepare::interface::OperatorShapeServicePort;
+use crate::kernel_prepare::types::{CompileScopeId, PreparedStep};
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
+use crate::kernels::types::Evaluation;
+use crate::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prepare::concepts::steps::types::PlanNodeId;
-use crate::prepare::types::BoundNode;
-use crate::run::concepts::evaluate::service::{bound_node, cached_recipe, store_recipe};
-use crate::run::concepts::inputs::service::{
-    ResolvedInput, count_input, fill_and_read_fact, open_node_input, read_filled_fact,
-    resolve_input,
-};
-use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::writers::service::{finish, writer};
-use crate::run::interface::{PlanInputs, Run as _};
-use crate::run::service::{RunService, publish};
-use crate::run::types::NodeTable;
-use crate::stops::interface::Stops;
+use crate::operator_catalog::types::OperatorCall;
+use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
-use ryo_table::{ColumnRead, RowHit, RowNumber, StoredRead, TableRead, TableWrite, Tables};
-use std::cell::OnceCell;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellWord;
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-/// Concrete kernel set shared by all nodes of one graph.
+/// A worker pairs one prepared-recipe policy with the selected execution policies.
 #[derive(Clone, Debug)]
-pub struct KernelsService<C, I> {
-    /// Scalar evaluation supplied by the composition root.
-    compare: C,
-    /// Observer supplied by the composition root.
+pub(super) struct KernelPolicies<I, Recipes, Policies> {
+    /// Recorder for each worker activation.
     instruments: I,
+    /// Recipe binder chosen by the edge.
+    recipes: Recipes,
+    /// Execution policies shared by every kernel in the worker.
+    policies: Policies,
 }
 
-/// Bundled recipe, arguments, and bucket/phase metadata for one select execution.
-#[derive(Clone, Copy)]
-struct SelectSpec<'a> {
-    /// Bound selection recipe.
-    select: &'a Selection,
-    /// Authored select arguments (probe mark, count mark).
-    args: &'a SelectArguments,
-    /// Logical column already bucket-filtered by `select_bucket` for each source, if any.
-    bucketed: [Option<ryo_table::ColumnNumber>; 2],
-    /// Single-file vs cross-file execution phase.
-    phase: crate::kernels::concepts::band::schema::PairPhase,
+/// Each active step borrows the worker that prepared it and owns its dispatch loan.
+#[derive(Clone, Debug)]
+pub(super) struct KernelsService<Worker, Frame = ()> {
+    /// Owned policies between steps, or the selected worker during a dispatch.
+    worker: Worker,
+    /// Only an active dispatch has an exclusive frame.
+    frame: Frame,
 }
 
-/// Prepared candidate scan choice and residual compiled checks for a non-band select.
-struct SelectScanPlan<'a, C> {
-    /// Effective candidate scan (falls back to `Candidates::All` when already bucketed).
-    candidates: &'a operators::select::types::Candidates,
-    /// Compiled residual predicate checks.
-    checks: Vec<crate::kernels::concepts::flat_eval::schema::FlatCheck<'a, C>>,
-}
-
-/// Choose effective candidates and compile residual checks, stripping constraints already
-/// guaranteed by `select_bucket` or `open_candidates`.
-fn plan_select_scan<'a, C>(
-    select: &'a Selection,
-    input_count: ryo_table::Count,
-    bucketed_first: Option<ryo_table::ColumnNumber>,
-    columns: &'a [Vec<C>],
-) -> SelectScanPlan<'a, C> {
-    use crate::kernels::concepts::flat_eval::service::compile_checks;
-    use crate::operator_catalog::collections::operators::select::types::Candidates;
-    use crate::operator_catalog::concepts::select_execution::service::{
-        ColumnWordsMatch, Fallibility, column_symbol_constraint, flatten_conjuncts, has_fallible,
-    };
-    let is_single = usize::from(input_count) == 1;
-    let skip_bucket_index = is_single
-        && bucketed_first.is_some_and(|b_col| match &select.candidates {
-            Candidates::Literal { column, .. } | Candidates::Member { column, .. } => {
-                *column == b_col
-            }
-            Candidates::All | Candidates::Pair { .. } => false,
-        });
-    let candidates = if skip_bucket_index {
-        &Candidates::All
-    } else {
-        &select.candidates
-    };
-    let mut conjuncts = Vec::new();
-    flatten_conjuncts(&select.condition, &mut conjuncts);
-    let pure = has_fallible(&select.condition) == Fallibility::Pure;
-    let filtered = if pure && is_single {
-        if let Some(b_col) = bucketed_first {
-            conjuncts
-                .into_iter()
-                .filter(|conj| {
-                    column_symbol_constraint(conj, 0.into(), b_col) != ColumnWordsMatch::Matched
-                })
-                .collect::<Vec<_>>()
-        } else {
-            conjuncts
-        }
-    } else {
-        conjuncts
-    };
-    SelectScanPlan {
-        candidates,
-        checks: compile_checks(&filtered, columns),
-    }
-}
-
-/// Borrow the comparison binder installed on `service` for sibling concept trait impls.
-pub(crate) fn compare_of<C, I>(service: &KernelsService<C, I>) -> &C {
-    &service.compare
-}
-
-/// Borrow the observer installed on `service` for sibling concept trait impls.
-pub(crate) fn instruments_of<C, I>(service: &KernelsService<C, I>) -> &I {
-    &service.instruments
-}
-
-impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
-    /// Install the comparison binder and instrumentation once.
-    pub const fn new(compare: C, instruments: I) -> Self {
+impl<I: Instruments, Recipes, Policies> KernelsService<KernelPolicies<I, Recipes, Policies>> {
+    /// Store the three choices once for the worker's lifetime.
+    pub(super) const fn new(instruments: I, recipes: Recipes, policies: Policies) -> Self {
         Self {
-            compare,
-            instruments,
-        }
-    }
-
-    /// Open an already-materialized or non-node input `(owner, ordinal)` into `slot`.
-    fn pull_ready<'t, D, Store, P, R>(
-        &self,
-        run: &mut Evaluation<'_, D, Store, P, R>,
-        owner: PlanNodeId,
-        ordinal: SourceOrdinal,
-        slot: &'t OnceCell<Store::Table>,
-    ) -> Result<Store::Reader<'t>, OperatorFault>
-    where
-        Store: Tables + 't,
-        P: PlanInputs<Store>,
-        R: Resources,
-    {
-        match resolve_input(run, owner, ordinal, slot)? {
-            ResolvedInput::Ready(reader) => Ok(reader),
-            ResolvedInput::Fact(fact) => {
-                let reader = if run.buffers.as_ref().fills.contains(&fact.relation) {
-                    read_filled_fact(run.buffers, run.inputs, fact, slot)?
-                } else {
-                    let start = self.instruments.enter(crate::run::constants::FILL.into());
-                    let filled =
-                        fill_and_read_fact(run.buffers, run.inputs, run.resources, fact, slot);
-                    self.instruments
-                        .leave(start, &execute::fill_rows_count(&filled));
-                    filled?
-                };
-                count_input(&mut run.rows_in, reader.rows());
-                Ok(reader)
-            }
-            ResolvedInput::Node(producer) => open_node_input(run, owner, ordinal, producer, slot),
-        }
-    }
-
-    /// Pull all `0..handles.len()` already-materialized inputs of `owner` into `handles`.
-    fn pull_all<'t, D, Store, P, R>(
-        &self,
-        run: &mut Evaluation<'_, D, Store, P, R>,
-        owner: PlanNodeId,
-        handles: &'t [OnceCell<Store::Table>],
-    ) -> Result<Vec<Store::Reader<'t>>, OperatorFault>
-    where
-        Store: Tables + 't,
-        P: PlanInputs<Store>,
-        R: Resources,
-    {
-        let mut readers = Vec::with_capacity(handles.len());
-        for (ord, slot) in handles.iter().enumerate() {
-            readers.push(self.pull_ready(run, owner, ord.into(), slot)?);
-        }
-        Ok(readers)
-    }
-
-    /// Ensure `run.primary_reader` is open and counted for `(owner, ordinal)`, or request its node.
-    fn ensure_primary<D, Store, P, R>(
-        &self,
-        run: &mut Evaluation<'_, D, Store, P, R>,
-        owner: PlanNodeId,
-        ordinal: SourceOrdinal,
-        state: &mut KernelState<'_, Store, I::Start>,
-    ) -> Result<Option<PlanNodeId>, OperatorFault>
-    where
-        Store: Tables,
-        P: PlanInputs<Store>,
-        R: Resources,
-    {
-        if let Some(reader) = run.primary_reader.as_ref() {
-            if state.primary_counted == PrimaryCount::Pending {
-                count_input(&mut run.rows_in, reader.rows());
-                state.primary_counted = PrimaryCount::Counted;
-            }
-            return Ok(None);
-        }
-        if let Some(id) = execute::missing_node(run, owner, ordinal)? {
-            return Ok(Some(id));
-        }
-        let slot = &run.frame_slots[0];
-        run.primary_reader = Some(self.pull_ready(run, owner, ordinal, slot)?);
-        state.primary_counted = PrimaryCount::Counted;
-        Ok(None)
-    }
-
-    /// Ensure a non-empty primary input, returning `Some(NeedNode | Done)` if suspended or empty.
-    fn ensure_nonempty_primary<D, Store, P, R>(
-        &self,
-        run: &mut Evaluation<'_, D, Store, P, R>,
-        owner: PlanNodeId,
-        ordinal: SourceOrdinal,
-        state: &mut KernelState<'_, Store, I::Start>,
-    ) -> Result<Option<KernelProgress>, OperatorFault>
-    where
-        Store: Tables,
-        P: PlanInputs<Store>,
-        R: Resources,
-    {
-        if let Some(id) = self.ensure_primary(run, owner, ordinal, state)? {
-            return Ok(Some(KernelProgress::NeedNode(id)));
-        }
-        if run
-            .primary_reader
-            .as_ref()
-            .is_some_and(|reader| usize::from(reader.rows()) == 0)
-        {
-            run.output = NodeTable::Empty;
-            return Ok(Some(KernelProgress::Done));
-        }
-        Ok(None)
-    }
-
-    /// Close any open antijoin probe span stored in `state`.
-    fn leave_probe<Store>(&self, state: &mut KernelState<'_, Store, I::Start>)
-    where
-        Store: Tables,
-    {
-        if let Some(span) = state.probe_span.take() {
-            self.instruments.leave(span, &[]);
-        }
-    }
-
-    /// Evaluate one bound expression against row cursors using `self.compare`.
-    fn evaluate_row<Col>(
-        &self,
-        term: &Scalar,
-        columns: &[Vec<Col>],
-        rows: &[RowNumber],
-        answers: &mut crate::compare::types::AnswerBank,
-        res: &mut impl ScalarWords,
-    ) -> Result<ScalarCell, OperatorFault>
-    where
-        Col: ColumnRead,
-    {
-        Ok(match term {
-            Scalar::Column(source, col, kind) => {
-                ScalarCell(*kind, read_row_cell(columns, rows, *source, *col)?)
-            }
-            Scalar::Value(kind, word) => ScalarCell(*kind, *word),
-            Scalar::And(left, right) => ScalarCell::from(
-                verdict(self.evaluate_row(left, columns, rows, answers, res)?)
-                    == PredicateOutcome::Holds
-                    && verdict(self.evaluate_row(right, columns, rows, answers, res)?)
-                        == PredicateOutcome::Holds,
-            ),
-            Scalar::Or(left, right) => ScalarCell::from(
-                verdict(self.evaluate_row(left, columns, rows, answers, res)?)
-                    == PredicateOutcome::Holds
-                    || verdict(self.evaluate_row(right, columns, rows, answers, res)?)
-                        == PredicateOutcome::Holds,
-            ),
-            Scalar::Not(value) => ScalarCell::from(
-                verdict(self.evaluate_row(value, columns, rows, answers, res)?)
-                    == PredicateOutcome::Fails,
-            ),
-            Scalar::Compare(op, left, right) => {
-                let lv = self.evaluate_row(left, columns, rows, answers, res)?;
-                let rv = self.evaluate_row(right, columns, rows, answers, res)?;
-                compare_cells(*op, left, right, lv, rv, res)
-            }
-            Scalar::Member(left, items, neg) => {
-                let subject = self.evaluate_row(left, columns, rows, answers, res)?;
-                let mut hit = false;
-                for entry in items {
-                    let alt = self.evaluate_row(entry, columns, rows, answers, res)?;
-                    if compare(subject, alt, res) == Some(std::cmp::Ordering::Equal) {
-                        hit = true;
-                        break;
-                    }
-                }
-                ScalarCell::from(hit == (*neg == Membership::Inside))
-            }
-            Scalar::MemberSet(left, kind, set, neg) => {
-                let subject = self.evaluate_row(left, columns, rows, answers, res)?;
-                crate::compare::service::evaluate_member_set(subject, *kind, set, *neg, res)
-            }
-            Scalar::Test(test, left, scope) => {
-                let value = self.evaluate_row(left, columns, rows, answers, res)?;
-                test_scalar(test, value, *scope, Some(answers), res)
-            }
-            Scalar::RejectedPattern(pattern, reason, arguments) => {
-                for argument in arguments {
-                    let _value = self.evaluate_row(argument, columns, rows, answers, res)?;
-                }
-                return Err(OperatorFault::InvalidPattern {
-                    pattern: pattern.clone(),
-                    reason: reason.as_ref().clone(),
-                });
-            }
-            Scalar::Call(function, arguments) => {
-                let mut values = Vec::with_capacity(arguments.len());
-                for argument in arguments {
-                    values.push(self.evaluate_row(argument, columns, rows, answers, res)?);
-                }
-                let item = scalar_function(*function);
-                match item.operation {
-                    FunctionOperation::MakeText(write) => make_text(write, &values, res)?,
-                    FunctionOperation::Predicate(_) => {
-                        let [left, right] = values[..] else {
-                            return Err(OperatorFault::WrongBinding);
-                        };
-                        if item.name == Function::FloatTextGreaterOrEqual
-                            && spelling_id(right).is_none()
-                        {
-                            return Ok(ScalarCell::from(false));
-                        }
-                        let test = self
-                            .compare
-                            .bind(item.name, spelling(right, res).0.as_ref().into())?;
-                        ScalarCell::from(matched(left, &test, res))
-                    }
-                }
-            }
-        })
-    }
-
-    /// Execute a two-source select using sorted-band or pushdown equijoin when eligible.
-    fn run_select_pair<S>(
-        &self,
-        spec: SelectSpec<'_>,
-        inputs: &[S],
-        resources: &mut impl Resources,
-        writer: &mut (impl TableWrite + ryo_table::TableFill),
-        answers: &mut crate::compare::types::AnswerBank,
-    ) -> Result<crate::kernels::concepts::band::schema::BandHandled, OperatorFault>
-    where
-        S: TableRead,
-    {
-        use crate::kernels::concepts::band::schema::{BandHandled, PairContext};
-        use crate::kernels::concepts::flat_eval::service::{compile_projections, eval_proj};
-        use crate::operator_catalog::concepts::select_execution::service::{
-            Fallibility, has_fallible,
-        };
-        let select = spec.select;
-        if inputs.len() != 2
-            || select.multiplicity != operators::select::types::Multiplicity::All
-            || has_fallible(&select.condition) == Fallibility::Fallible
-        {
-            return Ok(BandHandled::Fallback);
-        }
-        let columns = inputs
-            .iter()
-            .map(crate::operator_catalog::concepts::columns::service::all_columns)
-            .collect::<Result<Vec<_>, _>>()?;
-        let projections = compile_projections(&select.values, &columns);
-        let mut fields = select
-            .values
-            .iter()
-            .map(|_| writer.take())
-            .collect::<Vec<_>>();
-        let mut eval = |term: &Scalar, rows: &[RowNumber]| {
-            self.evaluate_row(term, &columns, rows, answers, resources)
-        };
-        let ctx = PairContext {
-            columns: &columns,
-            bucketed: spec.bucketed,
-            phase: spec.phase,
-        };
-        let outcome = crate::kernels::concepts::band::service::run_pair(
-            select,
-            &spec.args.probe,
-            inputs,
-            ctx,
-            &mut eval,
-            &mut |pair, eval_fn| {
-                if fields.is_empty() {
-                    writer.row(&[]);
-                    return Ok(());
-                }
-                for (field, proj) in fields.iter_mut().zip(&projections) {
-                    let word = eval_proj(proj, &pair, eval_fn)?;
-                    field.push(word);
-                }
-                Ok(())
+            worker: KernelPolicies {
+                instruments,
+                recipes,
+                policies,
             },
-        );
-        for mut field in fields {
-            if outcome.is_err() {
-                field.clear();
-            }
-            ryo_table::TableFill::column(writer, field);
+            frame: (),
         }
-        outcome
-    }
-
-    /// Visit rows in source order; a two-source semijoin stops consuming partners after the first match.
-    fn run_select<S>(
-        &self,
-        spec: SelectSpec<'_>,
-        inputs: &[S],
-        resources: &mut impl Resources,
-        writer: &mut (impl TableWrite + ryo_table::TableFill),
-        scratch: &mut crate::kernels::schema::SelectScratch<'_>,
-    ) -> Result<(), OperatorFault>
-    where
-        S: TableRead,
-    {
-        use crate::kernels::concepts::flat_eval::schema::FlatVerdict;
-        use crate::kernels::concepts::flat_eval::service::{
-            compile_projections, eval_checks, eval_proj,
-        };
-        if inputs.iter().any(|reader| usize::from(reader.rows()) == 0) {
-            return Ok(());
-        }
-        if self.run_select_pair(spec, inputs, resources, writer, scratch.answers)?
-            == crate::kernels::concepts::band::schema::BandHandled::Handled
-        {
-            return Ok(());
-        }
-        let select = spec.select;
-        let columns = inputs
-            .iter()
-            .map(crate::operator_catalog::concepts::columns::service::all_columns)
-            .collect::<Result<Vec<_>, _>>()?;
-        let unique = select_kernel::distinct_columns(select, inputs)?;
-        crate::run::concepts::resources::service::clear(scratch.seen);
-        let projections = compile_projections(&select.values, &columns);
-        let mut fields = select
-            .values
-            .iter()
-            .map(|_| writer.take())
-            .collect::<Vec<_>>();
-        let plan = plan_select_scan(
-            select,
-            ryo_table::Count::from(inputs.len()),
-            spec.bucketed[0],
-            &columns,
-        );
-        let mut scan = open_candidates(plan.candidates, &spec.args.probe, inputs)?;
-        let mut last_hit = RowHit::Miss;
-        let mut eval = |term: &Scalar, rows: &[RowNumber]| {
-            self.evaluate_row(term, &columns, rows, scratch.answers, resources)
-        };
-        let outcome = (|| -> Result<(), OperatorFault> {
-            while let Some(current) = next_candidate(&mut scan, last_hit)? {
-                if !plan.checks.is_empty()
-                    && eval_checks(&plan.checks, current, &mut eval)? == FlatVerdict::Fails
-                {
-                    last_hit = RowHit::Miss;
-                    continue;
-                }
-                if select_kernel::is_repeated(unique.as_deref(), current, scratch.seen)?
-                    == crate::run::concepts::row_groups::schema::Occurrence::Repeated
-                {
-                    last_hit = RowHit::Hit;
-                    continue;
-                }
-                if fields.is_empty() {
-                    writer.row(&[]);
-                } else {
-                    for (field, proj) in fields.iter_mut().zip(&projections) {
-                        field.push(eval_proj(proj, current, &mut eval)?);
-                    }
-                }
-                last_hit = RowHit::Hit;
-            }
-            Ok(())
-        })();
-        for mut field in fields {
-            if outcome.is_err() {
-                field.clear();
-            }
-            ryo_table::TableFill::column(writer, field);
-        }
-        outcome
-    }
-
-    /// Run a restricted select for keyed antijoin probing over already-opened source readers.
-    fn finish_restricted_select<D, S, P, R>(
-        &self,
-        run: &mut Evaluation<'_, D, S, P, R>,
-        probe: SelectProbe<'_, S>,
-        readers: &[S::Reader<'_>],
-        handles: &[OnceCell<S::Table>],
-    ) -> Result<Option<S::Table>, OperatorFault>
-    where
-        S: Tables,
-        P: PlanInputs<S>,
-        R: Resources,
-    {
-        let SelectProbe {
-            id,
-            node,
-            selection_key,
-            keys,
-        } = probe;
-        let term = selection_key.term;
-        let Some(filtered) =
-            keyed::gather_select_input(run.buffers, id, node, term, keys, readers)?
-        else {
-            return Ok(None);
-        };
-        let bound = bound_node(run.program, id)?;
-        let step = if let Some(found) = cached_recipe(run.buffers, id, bound)? {
-            found
-        } else {
-            let shapes = bound.source_shapes.iter().collect::<Vec<_>>();
-            let built = self.prepare(
-                run.program,
-                id,
-                &shapes,
-                run.inputs.kind_words(),
-                run.resources.symbols(),
-            )?;
-            store_recipe(run.buffers, id, bound, built)?
-        };
-        let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
-            run.buffers.as_mut().store.release(filtered);
-            return Err(OperatorFault::WrongOperation);
-        };
-        let room = run.buffers.as_ref().store.read(&filtered).rows();
-        let result = match writer(run.buffers, id, room) {
-            Ok(mut out) => {
-                let outcome = {
-                    let state = run.buffers.as_mut();
-                    let next_readers = keyed::open_restricted_readers(
-                        &state.store,
-                        handles,
-                        term.source,
-                        &filtered,
-                    );
-                    let mut scratch = crate::kernels::schema::SelectScratch {
-                        seen: &mut state.projected,
-                        answers: &mut state.answers,
-                    };
-                    self.run_select(
-                        SelectSpec {
-                            select: selection,
-                            args: selection_key.arguments,
-                            bucketed: [None, None],
-                            phase: crate::kernels::concepts::band::schema::PairPhase::SingleFile,
-                        },
-                        &next_readers,
-                        run.resources,
-                        &mut out,
-                        &mut scratch,
-                    )
-                };
-                finish(&mut run.buffers.as_mut().store, out, outcome)
-            }
-            Err(fault) => Err(fault),
-        };
-        run.buffers.as_mut().store.release(filtered);
-        result.map(Some)
-    }
-
-    /// Write and publish a select result over opened `sources`, timing any probed band.
-    fn finish_select_readers<D, Store, P, R>(
-        &self,
-        run: &mut Evaluation<'_, D, Store, P, R>,
-        select: &Selection,
-        args: &SelectArguments,
-        sources: &[Store::Reader<'_>],
-        bucketed: [Option<ryo_table::ColumnNumber>; 2],
-    ) -> Result<KernelProgress, OperatorFault>
-    where
-        Store: Tables,
-        P: PlanInputs<Store>,
-        R: Resources,
-    {
-        let phase = match run.inputs.phase() {
-            crate::run::types::RunPhase::File(_) => {
-                crate::kernels::concepts::band::schema::PairPhase::SingleFile
-            }
-            crate::run::types::RunPhase::AfterLastFile(_) => {
-                crate::kernels::concepts::band::schema::PairPhase::CrossFile
-            }
-        };
-        let mut out = writer(
-            run.buffers,
-            run.node,
-            sources.first().map_or(0.into(), StoredRead::rows),
-        )?;
-        let band = matches!(args.probe, ProbeMark::Probed(_)).then(|| {
-            self.instruments
-                .enter(crate::kernels::constants::SELECT_BAND.into())
-        });
-        let state = run.buffers.as_mut();
-        let mut scratch = crate::kernels::schema::SelectScratch {
-            seen: &mut state.projected,
-            answers: &mut state.answers,
-        };
-        let answer = self.run_select(
-            SelectSpec {
-                select,
-                args,
-                bucketed,
-                phase,
-            },
-            sources,
-            run.resources,
-            &mut out,
-            &mut scratch,
-        );
-        if let Some(start) = band {
-            self.instruments.leave(start, &[]);
-        }
-        let result = finish(&mut run.buffers.as_mut().store, out, answer)?;
-        publish(run, result);
-        Ok(KernelProgress::Done)
-    }
-
-    /// Advance a two-source `Call::Select` with native keyed and bucket-scan shortcuts.
-    fn step_select_pair<D, Store, P, R>(
-        &self,
-        run: &mut Evaluation<'_, D, Store, P, R>,
-        select: &Selection,
-        args: &SelectArguments,
-        state: &mut KernelState<'_, Store, I::Start>,
-    ) -> Result<KernelProgress, OperatorFault>
-    where
-        Store: Tables,
-        P: PlanInputs<Store>,
-        R: Resources,
-    {
-        let owner = run.node;
-        let condition = operators::select::item::condition(select);
-        let partner = select_kernel::partner_ordinal(&args.probe);
-        let kept_ord = select_kernel::kept_ordinal(partner);
-        if run.primary_reader.is_none()
-            && let Some(bucketed) = crate::run::concepts::native_keyed::service::select_bucket(
-                run,
-                kept_ord,
-                condition,
-                &run.frame_slots[0],
-            )?
-        {
-            run.primary_reader = Some(bucketed.reader);
-            state.primary_counted = PrimaryCount::Counted;
-            state.primary_bucket = Some(bucketed.column);
-        }
-        if let Some(done) = self.ensure_nonempty_primary(run, owner, kept_ord, state)? {
-            return Ok(done);
-        }
-        let kept = execute::take_primary(run)?;
-        let partner_slot = &run.frame_slots[1];
-        let (matched, partner_bucket) = if let Some(reader) =
-            crate::run::concepts::native_keyed::service::partner(
-                run,
-                condition,
-                partner,
-                &kept,
-                partner_slot,
-            )? {
-            (reader, None)
-        } else if let Some(bucketed) = crate::run::concepts::native_keyed::service::select_bucket(
-            run,
-            partner,
-            condition,
-            partner_slot,
-        )? {
-            (bucketed.reader, Some(bucketed.column))
-        } else if let Some(id) = execute::missing_node(run, owner, partner)? {
-            run.primary_reader = Some(kept);
-            return Ok(KernelProgress::NeedNode(id));
-        } else {
-            (self.pull_ready(run, owner, partner, partner_slot)?, None)
-        };
-        let sources = select_kernel::order_pair_readers(partner, kept, matched);
-        let bucketed =
-            select_kernel::order_pair_readers(partner, state.primary_bucket, partner_bucket);
-        self.finish_select_readers(run, select, args, &sources, bucketed)
-    }
-
-    /// Advance `Call::Select` (seeded closure, paired probe, or general multi-source).
-    fn step_select<D, Store, P, R>(
-        &self,
-        run: &mut Evaluation<'_, D, Store, P, R>,
-        node: &BoundNode,
-        step: &StepRecipe,
-        args: &SelectArguments,
-        state: &mut KernelState<'_, Store, I::Start>,
-    ) -> Result<KernelProgress, OperatorFault>
-    where
-        Store: Tables,
-        P: PlanInputs<Store>,
-        R: Resources,
-    {
-        let owner = run.node;
-        let BoundOperation::Select(select) = &step.data else {
-            return Err(OperatorFault::Unbound);
-        };
-        if let Some(target) =
-            select_kernel::seeded_target(run.program, run.buffers, node, select, args)
-        {
-            if let Some(done) = self.ensure_nonempty_primary(run, owner, 0.into(), state)? {
-                return Ok(done);
-            }
-            if let Some(id) = execute::missing_node(run, target.closure_id, 0.into())? {
-                return Ok(KernelProgress::NeedNode(id));
-            }
-            let driving = execute::take_primary(run)?;
-            let e_slot = OnceCell::new();
-            let edges = self.pull_ready(run, target.closure_id, 0.into(), &e_slot)?;
-            let start = self
-                .instruments
-                .enter(crate::kernels::constants::ADJACENCY.into());
-            let dest = select_kernel::index_seeded::<Store>(
-                &mut run.buffers.as_mut().graph,
-                &target,
-                &edges,
-            );
-            self.instruments.leave(start, &[]);
-            select_kernel::finish_seeded_table(run, &target, &driving, &dest?)?;
-            return Ok(KernelProgress::Done);
-        }
-        if node.source_shapes.len() == 2 {
-            return self.step_select_pair(run, select, args, state);
-        }
-        if node.source_shapes.len() == 1 {
-            let slot = OnceCell::new();
-            let (source, bucket_col) = if let Some(bucketed) =
-                crate::run::concepts::native_keyed::service::select_bucket(
-                    run,
-                    0.into(),
-                    operators::select::item::condition(select),
-                    &slot,
-                )? {
-                (bucketed.reader, Some(bucketed.column))
-            } else if let Some(id) = execute::missing_node(run, owner, 0.into())? {
-                return Ok(KernelProgress::NeedNode(id));
-            } else {
-                (self.pull_ready(run, owner, 0.into(), &slot)?, None)
-            };
-            return self.finish_select_readers(run, select, args, &[source], [bucket_col, None]);
-        }
-        let count = node.source_shapes.len();
-        if let Some(id) =
-            execute::first_missing_node(run, owner, (0..count).map(SourceOrdinal::from))?
-        {
-            return Ok(KernelProgress::NeedNode(id));
-        }
-        let handles = std::iter::repeat_with(OnceCell::new)
-            .take(count)
-            .collect::<Vec<_>>();
-        let sources = self.pull_all(run, owner, &handles)?;
-        self.finish_select_readers(run, select, args, &sources, [None, None])
-    }
-
-    /// Execute one probe step of `step_antijoin`, returning `Some(NeedNode)` if suspended.
-    fn probe_one_anti<'r, D, Store, P, R>(
-        &self,
-        run: &mut Evaluation<'r, D, Store, P, R>,
-        cur_owner: PlanNodeId,
-        cur_args: &'r AntijoinArguments,
-        left_table: &Store::Table,
-        state: &mut KernelState<'r, Store, I::Start>,
-    ) -> Result<Option<PlanNodeId>, OperatorFault>
-    where
-        Store: Tables,
-        P: PlanInputs<Store>,
-        R: Resources,
-    {
-        let active = state
-            .anti_stack
-            .last()
-            .map_or(left_table, |frame| &frame.left);
-        let Some(ProbeTarget {
-            id,
-            node,
-            form,
-            column,
-            keys,
-        }) = keyed::probe_target(
-            run.program,
-            run.buffers,
-            &run.inputs.phase(),
-            cur_owner,
-            cur_args,
-            active,
-        )?
-        else {
-            state.anti_phase = Some(AntiPhase::Unwind { current: None });
-            return Ok(None);
-        };
-        let next_phase = match form {
-            Form::Union(mapping) => {
-                if let Some(missing) = execute::first_missing_node(run, id, [0.into(), 1.into()])? {
-                    return Ok(Some(missing));
-                }
-                let (l_slot, r_slot) = (OnceCell::new(), OnceCell::new());
-                let lhs = self.pull_ready(run, id, 0.into(), &l_slot)?;
-                let rhs = self.pull_ready(run, id, 1.into(), &r_slot)?;
-                let rt = RestrictedTarget {
-                    id,
-                    node,
-                    column,
-                    keys,
-                };
-                keyed::apply_union_probe(run.buffers, rt, mapping, &lhs, &rhs)?
-            }
-            Form::Select(selection_key) => {
-                let count = node.producers.len();
-                if let Some(missing) =
-                    execute::first_missing_node(run, id, (0..count).map(SourceOrdinal::from))?
-                {
-                    return Ok(Some(missing));
-                }
-                let handles = std::iter::repeat_with(OnceCell::new)
-                    .take(count)
-                    .collect::<Vec<_>>();
-                let readers = self.pull_all(run, id, &handles)?;
-                let probe = SelectProbe {
-                    id,
-                    node,
-                    selection_key,
-                    keys,
-                };
-                let ans = self.finish_restricted_select(run, probe, &readers, &handles)?;
-                if ans.is_some() {
-                    crate::run::service::counted(run.buffers, id);
-                }
-                AntiPhase::Unwind { current: ans }
-            }
-            Form::Anti(inner_args) => {
-                if let Some(missing) = execute::missing_node(run, id, 0.into())? {
-                    return Ok(Some(missing));
-                }
-                let whole_slot = OnceCell::new();
-                let whole = self.pull_ready(run, id, 0.into(), &whole_slot)?;
-                let rt = RestrictedTarget {
-                    id,
-                    node,
-                    column,
-                    keys,
-                };
-                keyed::apply_anti_probe(run.buffers, rt, inner_args, &whole, &mut state.anti_stack)?
-            }
-        };
-        state.anti_phase = Some(next_phase);
-        Ok(None)
-    }
-
-    /// Advance `Call::Antijoin` including iterative keyed right-producer probing and unwind.
-    fn step_antijoin<'r, D, Store, P, R>(
-        &self,
-        run: &mut Evaluation<'r, D, Store, P, R>,
-        node: &BoundNode,
-        args: &'r AntijoinArguments,
-        state: &mut KernelState<'r, Store, I::Start>,
-    ) -> Result<KernelProgress, OperatorFault>
-    where
-        Store: Tables,
-        P: PlanInputs<Store>,
-        R: Resources,
-    {
-        let owner = run.node;
-        if let Some(done) = self.ensure_nonempty_primary(run, owner, 0.into(), state)? {
-            return Ok(done);
-        }
-        if state.probe_span.is_none() {
-            state.probe_span = Some(
-                self.instruments
-                    .enter(crate::kernels::constants::ANTI_PROBE.into()),
-            );
-            state.anti_phase = Some(AntiPhase::Probe { owner, args });
-        }
-        let left_table = run.frame_slots[0].get().ok_or(OperatorFault::NotRun)?;
-        loop {
-            match state.anti_phase.take() {
-                Some(AntiPhase::Probe {
-                    owner: cur_owner,
-                    args: cur_args,
-                }) => {
-                    if let Some(id) =
-                        self.probe_one_anti(run, cur_owner, cur_args, left_table, state)?
-                    {
-                        state.anti_phase = Some(AntiPhase::Probe {
-                            owner: cur_owner,
-                            args: cur_args,
-                        });
-                        return Ok(KernelProgress::NeedNode(id));
-                    }
-                }
-                Some(AntiPhase::Unwind { mut current }) => {
-                    if let Some(frame_id) = state.anti_stack.last().map(|frame| frame.id) {
-                        if current.is_none()
-                            && let Some(id) = execute::missing_node(run, frame_id, 1.into())?
-                        {
-                            state.anti_phase = Some(AntiPhase::Unwind { current });
-                            return Ok(KernelProgress::NeedNode(id));
-                        }
-                        let slot = OnceCell::new();
-                        let fallback = if current.is_none() {
-                            Some(self.pull_ready(run, frame_id, 1.into(), &slot)?)
-                        } else {
-                            None
-                        };
-                        let frame = state.anti_stack.pop().ok_or(OperatorFault::NotRun)?;
-                        current = Some(keyed::unwind_anti_frame(
-                            run.buffers,
-                            frame,
-                            current,
-                            fallback.as_ref(),
-                        )?);
-                        state.anti_phase = Some(AntiPhase::Unwind { current });
-                        continue;
-                    }
-                    if let Some(owned) = current {
-                        self.leave_probe(state);
-                        let left = execute::take_primary(run)?;
-                        keyed::finish_anti_owned(run, node, args, &left, owned)?;
-                        return Ok(KernelProgress::Done);
-                    }
-                    if let Some(id) = execute::missing_node(run, owner, 1.into())? {
-                        state.anti_phase = Some(AntiPhase::Unwind { current: None });
-                        return Ok(KernelProgress::NeedNode(id));
-                    }
-                    let slot = OnceCell::new();
-                    let right = self.pull_ready(run, owner, 1.into(), &slot)?;
-                    self.leave_probe(state);
-                    let left = execute::take_primary(run)?;
-                    sets::finish_antijoin(run, node, args, &left, &right)?;
-                    return Ok(KernelProgress::Done);
-                }
-                None => return Err(OperatorFault::NotRun),
-            }
-        }
-    }
-
-    /// Advance one non-recursive step of kernel execution, returning `NeedNode` when an upstream run is needed.
-    fn step_kernel<'r, D, Store, P, R>(
-        &self,
-        run: &mut Evaluation<'r, D, Store, P, R>,
-        node: &'r BoundNode,
-        step: &StepRecipe,
-        state: &mut KernelState<'r, Store, I::Start>,
-    ) -> Result<KernelProgress, OperatorFault>
-    where
-        Store: Tables,
-        P: PlanInputs<Store>,
-        R: Resources,
-    {
-        let owner = run.node;
-        match execute::classify(&node.call) {
-            KernelDispatch::Base => {
-                if let Some(id) = execute::missing_node(run, owner, 0.into())? {
-                    return Ok(KernelProgress::NeedNode(id));
-                }
-                let mark = run.buffers.as_ref().temporaries.len().into();
-                let slot = OnceCell::new();
-                let rows = self.pull_ready(run, owner, 0.into(), &slot)?.rows();
-                sets::finish_base(run, slot, rows, mark)?;
-                Ok(KernelProgress::Done)
-            }
-            KernelDispatch::Paired => {
-                if let Some(id) = self.ensure_primary(run, owner, 0.into(), state)? {
-                    return Ok(KernelProgress::NeedNode(id));
-                }
-                if let Some(id) = execute::missing_node(run, owner, 1.into())? {
-                    return Ok(KernelProgress::NeedNode(id));
-                }
-                let left = execute::take_primary(run)?;
-                let right = self.pull_ready(run, owner, 1.into(), &run.frame_slots[1])?;
-                execute::run_paired(run, node, &left, &right)?;
-                Ok(KernelProgress::Done)
-            }
-            KernelDispatch::Select(args) => self.step_select(run, node, step, args, state),
-            KernelDispatch::Antijoin(args) => self.step_antijoin(run, node, args, state),
-            KernelDispatch::RenderSyntax(args) => {
-                if let Some(id) = self.ensure_primary(run, owner, 0.into(), state)? {
-                    return Ok(KernelProgress::NeedNode(id));
-                }
-                let source = execute::take_primary(run)?;
-                let start = self
-                    .instruments
-                    .enter(crate::kernels::constants::RENDER.into());
-                let answer = unary::run_render(run, node, args, &source);
-                self.instruments.leave(start, &[]);
-                answer?;
-                Ok(KernelProgress::Done)
-            }
-            KernelDispatch::Standard => {
-                if let Some(prim) = execute::primary_ordinal(&node.call)?
-                    && let Some(id) = self.ensure_primary(run, owner, prim, state)?
-                {
-                    return Ok(KernelProgress::NeedNode(id));
-                }
-                if let Some(id) =
-                    execute::missing_standard_node(run, node, run.primary_reader.as_ref())?
-                {
-                    return Ok(KernelProgress::NeedNode(id));
-                }
-                let primary = std::mem::take(&mut run.primary_reader);
-                let slots = [const { OnceCell::new() }; 3];
-                let mut extras: [Option<Store::Reader<'_>>; 3] = [None, None, None];
-                while let Some(req) = execute::next_pull(run, node, primary.as_ref(), &extras)? {
-                    if req.kind == PullKind::Standard {
-                        if let Some(id) = execute::missing_node(run, owner, req.ordinal)? {
-                            run.primary_reader = primary;
-                            return Ok(KernelProgress::NeedNode(id));
-                        }
-                        let slot = execute::next_extra_slot(&slots, &extras)?;
-                        let reader = self.pull_ready(run, owner, req.ordinal, slot)?;
-                        execute::push_extra(&mut extras, reader)?;
-                    }
-                }
-                execute::run_standard(run, node, step, primary.as_ref(), extras)?;
-                Ok(KernelProgress::Done)
-            }
-        }
-    }
-
-    /// Release pending antijoin resources and close any open probe span on error.
-    fn abort_kernel<D, Store, P, R>(
-        &self,
-        run: &mut Evaluation<'_, D, Store, P, R>,
-        mut state: KernelState<'_, Store, I::Start>,
-    ) where
-        Store: Tables,
-    {
-        if let Some(AntiPhase::Unwind {
-            current: Some(owned),
-        }) = state.anti_phase.take()
-        {
-            run.buffers.as_mut().store.release(owned);
-        }
-        keyed::release_pending(run.buffers, std::mem::take(&mut state.anti_stack));
-        self.leave_probe(&mut state);
     }
 }
 
-impl<C, I> KernelsService<C, I> {
-    /// Replace precisely one operator's preparation and execution.
-    pub fn with<X>(self, name: OperatorName, replacement: X) -> Swapped<Self, X>
-    where
-        X: KernelPrepare,
-    {
-        ::core::convert::From::from(Replacements {
-            primary: self,
-            name,
-            replacement,
-        })
-    }
-}
-
-impl<Store: Tables, C: Compare + Clone + Send + Sync, I: Instruments> Kernels<Store>
-    for KernelsService<C, I>
+impl<I, Recipes: RecipeBindingServicePort, Policies> OperatorShapeServicePort<OperatorCall>
+    for KernelsService<KernelPolicies<I, Recipes, Policies>>
 {
-    fn kernel<N, T, M, P, R>(
-        &self,
-        step: &PreparedStep,
-        run: &mut KernelRun<'_, RunService<N, T, M>, Store, P, R>,
-    ) -> Result<(), OperatorFault>
-    where
-        N: Kernels<Store>,
-        T: Stops<Store>,
-        M: Instruments,
-        P: PlanInputs<Store>,
-        R: Resources,
-    {
-        let run = run.as_mut();
-        let node = check_step_ready(run.program, run.buffers, run.node, step)?;
-        let mut state = KernelState {
-            primary_counted: PrimaryCount::Pending,
-            primary_bucket: None,
-            probe_span: None,
-            anti_phase: None,
-            anti_stack: Vec::new(),
-        };
-        loop {
-            match self.step_kernel(run, node, step.as_ref(), &mut state) {
-                Ok(KernelProgress::Done) => return Ok(()),
-                Ok(KernelProgress::NeedNode(producer)) => {
-                    if let Err(fault) = run.driver.run(
-                        run.program,
-                        producer,
-                        run.buffers,
-                        run.inputs,
-                        run.resources,
-                    ) {
-                        self.abort_kernel(run, state);
-                        return Err(fault);
-                    }
-                }
-                Err(fault) => {
-                    self.abort_kernel(run, state);
-                    return Err(fault);
-                }
-            }
-        }
+    fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
+        self.worker.recipes.shape_of(call, inputs)
     }
 }
 
-/// Chain a second replacement without erasing the nested types.
-pub fn with<K, X, Y>(
-    primary: Swapped<K, X>,
-    name: OperatorName,
-    replacement: Y,
-) -> Swapped<Swapped<K, X>, Y>
+impl<I: Instruments, Recipes: RecipeBindingServicePort, Policies: ExecutionPoliciesServicePort>
+    KernelPrepareServicePort for KernelsService<KernelPolicies<I, Recipes, Policies>>
+{
+    fn begin_compile_scope(&self) -> CompileScopeId {
+        RecipeBindingServicePort::begin_compile_scope(&self.worker.recipes)
+    }
+
+    fn end_compile_scope(&self, scope: CompileScopeId) {
+        RecipeBindingServicePort::end_compile_scope(&self.worker.recipes, scope);
+    }
+
+    fn prepare(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        inputs: &[&Shape],
+        kind_words: &[CellWord],
+        symbols: &mut Dictionary,
+    ) -> Result<PreparedStep, OperatorFault> {
+        self.worker
+            .recipes
+            .bind(program, node, inputs, kind_words, symbols)
+    }
+}
+impl<I: Instruments, Recipes, Policies> ObservationServicePort
+    for KernelsService<KernelPolicies<I, Recipes, Policies>>
+{
+    type Kit = I;
+    fn operation_observer(&self) -> &I {
+        &self.worker.instruments
+    }
+}
+impl<I, Recipes: RecipeBindingServicePort, Policies> ScalarBindingsServicePort
+    for KernelsService<KernelPolicies<I, Recipes, Policies>>
+{
+    type Selection = Recipes::Selection;
+    fn selected_functions(&self) -> &Self::Selection {
+        self.worker.recipes.selected_functions()
+    }
+}
+impl<
+    I: Instruments,
+    Recipes: RecipeBindingServicePort,
+    Policies: ExecutionPoliciesServicePort,
+    Store: Tables,
+> KernelsServicePort<Store> for KernelsService<KernelPolicies<I, Recipes, Policies>>
 where
-    Y: KernelPrepare,
+    Recipes::Selection: ScalarSelectionServicePort + Clone + Send + Sync,
 {
-    ::core::convert::From::from(Replacements {
-        primary,
-        name,
-        replacement,
-    })
+    fn prepare_for_run(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        kind_words: &[CellWord],
+        symbols: &mut Dictionary,
+    ) -> Result<PreparedStep, OperatorFault> {
+        let bound = ProgramNode::try_from((program, NodeAddress::from(node)))
+            .map(|bound| bound.0)
+            .map_err(|_missing| OperatorFault::NotRun)?;
+        if let Some(fault) = &bound.fault {
+            return Err(fault.clone());
+        }
+        let shapes = bound.source_shapes.iter().collect::<Vec<_>>();
+        self.prepare(program, node, &shapes, kind_words, symbols)
+    }
+
+    type Active<'a, D, P, R>
+        = KernelsService<&'a Self, DispatchFrame<'a, D, Store, P, R>>
+    where
+        Self: 'a,
+        Store: 'a,
+        D: RunDriverServicePort<Store> + 'a,
+        P: PlanInputsServicePort<Store> + 'a,
+        R: FileResourcesServicePort + 'a;
+}
+
+impl<I, Recipes, Policies: ExecutionPoliciesServicePort> PairedBindingServicePort
+    for KernelsService<KernelPolicies<I, Recipes, Policies>>
+{
+    type PairKit =
+        <<Policies::Scans as ScanBindingsServicePort>::Paired as PairedBindingServicePort>::PairKit;
+    type Matcher =
+        <<Policies::Scans as ScanBindingsServicePort>::Paired as PairedBindingServicePort>::Matcher;
+    type Policy =
+        <<Policies::Scans as ScanBindingsServicePort>::Paired as PairedBindingServicePort>::Policy;
+    fn pair_policy(&self) -> &Self::Policy {
+        self.worker.policies.scans().paired_columns().pair_policy()
+    }
+    type Pair<'a, L, R, W, const N: usize>
+        = <<Policies::Scans as ScanBindingsServicePort>::Paired as PairedBindingServicePort>::Pair<
+        'a,
+        L,
+        R,
+        W,
+        N,
+    >
+    where
+        Self: 'a,
+        L: TableColumnsServicePort + 'a,
+        R: TableColumnsServicePort + 'a,
+        W: RowWriteServicePort + 'a;
+}
+impl<I, Recipes, Policies: ExecutionPoliciesServicePort> OrderedSetsBindingServicePort
+    for KernelsService<KernelPolicies<I, Recipes, Policies>>
+{
+    type Outputs = <<Policies::Scans as ScanBindingsServicePort>::Sets as OrderedSetsBindingServicePort>::Outputs;
+    fn outputs(&self) -> &Self::Outputs {
+        self.worker.policies.scans().sets().outputs()
+    }
+    type Policy=<<Policies::Scans as ScanBindingsServicePort>::Sets as OrderedSetsBindingServicePort>::Policy;
+    fn set_policy(&self) -> &Self::Policy {
+        self.worker.policies.scans().sets().set_policy()
+    }
+    type Session<'scan, 'frame, D, S, P, R>
+        = <<Policies::Scans as ScanBindingsServicePort>::Sets as OrderedSetsBindingServicePort>::Session<'scan, 'frame, D, S, P, R>
+    where
+        Self: 'scan,
+        'frame: 'scan,
+        D: 'frame,
+        S: Tables + 'frame,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+    type PairSession<'scan, 'frame, 'l, 'r, D, S, P, R>
+        = <<Policies::Scans as ScanBindingsServicePort>::Sets as OrderedSetsBindingServicePort>::PairSession<'scan, 'frame, 'l, 'r, D, S, P, R>
+    where
+        Self: 'scan,
+        'frame: 'scan,
+        'l: 'scan,
+        'r: 'scan,
+        D: 'frame,
+        S: Tables + 'frame + 'l + 'r,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+    type AlignedSession<'scan, 'frame, 'a, D, S, P, R>
+        = <<Policies::Scans as ScanBindingsServicePort>::Sets as OrderedSetsBindingServicePort>::AlignedSession<'scan, 'frame, 'a, D, S, P, R>
+    where
+        Self: 'scan,
+        'frame: 'scan,
+        'a: 'scan,
+        D: 'frame,
+        S: Tables + 'frame + 'a,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+    type AntiOwnedSession<'scan, 'frame, 'l, D, S, P, R>
+        = <<Policies::Scans as ScanBindingsServicePort>::Sets as OrderedSetsBindingServicePort>::AntiOwnedSession<'scan, 'frame, 'l, D, S, P, R>
+    where
+        Self: 'scan,
+        'frame: 'scan,
+        'l: 'scan,
+        D: 'frame,
+        S: Tables + 'frame + 'l,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+    type UnionSession<'scan, 'frame, 'table, D, S, P, R>=<<Policies::Scans as ScanBindingsServicePort>::Sets as OrderedSetsBindingServicePort>::UnionSession<'scan,'frame,'table,D,S,P,R>
+    where
+    Self:'scan,
+    'frame:'scan,
+    'table:'scan,
+    D:'frame,
+    S: Tables + 'frame + 'table,
+    P: PlanInputsServicePort<S>+'frame,
+    R: FileResourcesServicePort+'frame;
+}
+impl<I, Recipes, Policies: ExecutionPoliciesServicePort> SelectionWorkerServicePort
+    for KernelsService<KernelPolicies<I, Recipes, Policies>>
+where
+    Self: ObservationServicePort + EvaluationBindingServicePort,
+{
+    type Binding = <Policies::Scans as ScanBindingsServicePort>::Selection;
+    fn selection(&self) -> &Self::Binding {
+        self.worker.policies.scans().selection()
+    }
+}
+
+impl<I, Recipes, Policies: ExecutionPoliciesServicePort> OutputBindingServicePort
+    for KernelsService<KernelPolicies<I, Recipes, Policies>>
+where
+    Self: ObservationServicePort,
+{
+    type OutputPolicy = <<Self as OrderedSetsBindingServicePort>::Outputs as OutputBindingServicePort>::OutputPolicy;
+    fn output_policy(&self) -> &Self::OutputPolicy {
+        self.outputs().output_policy()
+    }
+    type Base =
+        <<Self as OrderedSetsBindingServicePort>::Outputs as OutputBindingServicePort>::Base;
+    type Rows =
+        <<Self as OrderedSetsBindingServicePort>::Outputs as OutputBindingServicePort>::Rows;
+    type Union =
+        <<Self as OrderedSetsBindingServicePort>::Outputs as OutputBindingServicePort>::Union;
+}
+impl<I, Recipes, Policies: ExecutionPoliciesServicePort> WorkerPoliciesServicePort
+    for KernelsService<KernelPolicies<I, Recipes, Policies>>
+where
+    Self: ObservationServicePort,
+{
+    type Scans = Policies::Scans;
+    type Writers = Policies::Writers;
+    type Policies = Policies;
+    fn policies(&self) -> &Policies {
+        &self.worker.policies
+    }
+}
+
+impl<Policies, Recipes: EvaluationBindingServicePort, I> EvaluationBindingServicePort
+    for KernelsService<KernelPolicies<I, Recipes, Policies>>
+{
+    fn evaluation<'a, W>(&'a self) -> impl EvaluatorConstructorServicePort<'a, W>
+    where
+        W: ScalarWordsServicePort + 'a,
+    {
+        self.worker.recipes.evaluation()
+    }
+}
+
+impl<I, Recipes, Policies: ExecutionPoliciesServicePort> GroupWorkerServicePort
+    for KernelsService<KernelPolicies<I, Recipes, Policies>>
+{
+    type Groups =
+        <<Policies::Scans as ScanBindingsServicePort>::Unary as GroupWorkerServicePort>::Groups;
+    fn row_groups(&self) -> &Self::Groups {
+        self.worker.policies.scans().single_source().row_groups()
+    }
+}
+
+impl<'a, K, D, S, P, R> ActiveKernelSessionServicePort<'a, S>
+    for KernelsService<&'a K, DispatchFrame<'a, D, S, P, R>>
+where
+    K: KernelPrepareServicePort
+        + WorkerPoliciesServicePort
+        + OrderedSetsBindingServicePort
+        + SelectionWorkerServicePort,
+    K::Policies: ExecutionPoliciesServicePort,
+    D: RunDriverServicePort<S>,
+    S: Tables + 'a,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+{
+    fn kernel(self, step: &PreparedStep) -> KernelOutcome<S::Table> {
+        type Activation<K> =
+            <<K as WorkerPoliciesServicePort>::Policies as StepPoliciesServicePort>::Activation;
+        let worker = self.worker;
+        let loan = self.frame;
+        let run = loan.run;
+        let mut frame = Evaluation {
+            driver: loan.driver,
+            program: run.program,
+            node: run.node,
+            buffers: loan.buffers.0,
+            inputs: loan.inputs,
+            resources: loan.resources,
+            excluded: run.excluded,
+            frame_slots: run.frame_slots,
+            primary_reader: loan.primary_reader,
+            rows_in: run.rows_in,
+            output: run.output,
+        };
+        let policy = worker.policies().activation();
+        let operation = move |request: &PreparedStep| {
+            let binding = worker.policies().execution();
+            let execution = binding.observer().measure_leaf(
+                concat!(module_path!(), stringify!(::execution)).into(),
+                || <<K::Policies as ExecutionPoliciesServicePort>::Execution as ExecutionBindingServicePort>::Session::from((binding,worker,&mut frame)),
+            );
+            let answer = execution.execute(request);
+            KernelOutcome {
+                answer,
+                rows_in: frame.rows_in,
+                output: frame.output,
+            }
+        };
+        <Activation<K> as ActiveKernelServicePort>::Session::<'_, S, _>::from((policy, operation))
+            .kernel(step)
+    }
+}
+
+impl<'a, K, D, S: Tables + 'a, P, R>
+    From<(
+        &'a K,
+        &'a D,
+        &'a mut P,
+        &'a mut R,
+        FrameLoan<&'a mut FileBuffers<S>>,
+        Option<S::Reader<'a>>,
+        KernelRun<'a, S>,
+    )> for KernelsService<&'a K, DispatchFrame<'a, D, S, P, R>>
+{
+    fn from(
+        (worker, driver, inputs, resources, buffers, primary_reader, run): (
+            &'a K,
+            &'a D,
+            &'a mut P,
+            &'a mut R,
+            FrameLoan<&'a mut FileBuffers<S>>,
+            Option<S::Reader<'a>>,
+            KernelRun<'a, S>,
+        ),
+    ) -> Self {
+        Self {
+            worker,
+            frame: DispatchFrame {
+                driver,
+                inputs,
+                resources,
+                buffers,
+                primary_reader,
+                run,
+            },
+        }
+    }
 }

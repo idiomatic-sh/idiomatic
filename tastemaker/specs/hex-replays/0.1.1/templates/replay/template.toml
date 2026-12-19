@@ -1,0 +1,66 @@
+description = "An independently selectable replay for a workflow component."
+why = "Exercise the public workflow with a recorder scoped to the selected component. Keep the implementation private and restore an independent answer before measurement."
+content = '''
+{%- set split = adapter is defined -%}
+{% if scaffold | default(false) and (layout == "service" or (layout == "single" and not split) or (layout == "nested" and split)) -%}
+//! Replay {{ subject }} through the workflow with its own measurement point.
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError};
+
+/// Register this case in the performance target.
+pub(crate) struct {{ subject | pascal }}Replay;
+
+impl ReplayCase<RecordingKit> for {{ subject | pascal }}Replay {
+    const OPERATION: OperationId = OperationId::new(compile_error!("TM: use the selector declared in case.toml"));
+    type Prepared = compile_error!("TM: name the restored production inputs and injected dependencies");
+    type Expected = compile_error!("TM: name the independent answer type with Counterexample support");
+    type Output<'a> = compile_error!("TM: name the observable production result");
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let point = compile_error!("TM: name the measured production point from case.toml");
+        let recorder = kit.at_point(point);
+        let prepared = compile_error!("TM: restore the captured input and bind the recorder through the public workflow factory");
+        let expected = compile_error!("TM: decode the independent expected artifact from capture");
+        Ok(Preparation { prepared, expected })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        compile_error!("TM: call the public use case with the restored inputs and return the measured result")
+    }
+
+    fn verify<'a>(
+        expected: &Self::Expected,
+        actual: Self::Output<'a>,
+        checks: &mut OracleChecks,
+    ) where Self::Prepared: 'a {
+        checks.check(
+            compile_error!("TM: use the comparison name from expected_outputs"),
+            (actual == *expected)
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("production result differs from the recorded answer")),
+        );
+    }
+}
+{% endif -%}
+'''
+
+[params]
+layout = { type = "string", description = "A service, single adapter or nested adapter replay." }
+subject = { type = "identifier", description = "The selected workflow operation, service, port or adapter." }
+
+[given]
+params = { subject = "read", layout = "service" }
+file = "benches/application/read.rs"
+count = { min = 1 }
+
+[[scenarios]]
+id = "module"
+scenario = "A replay module can implement more than one operation."
+given.files.'benches/application/read.rs' = "impl ReplayCase for ReadReplay {} impl ReplayCase for RefusalReplay {}"
+
+[[scenarios]]
+id = "missing"
+scenario = "A required module cannot be absent."
+then.findings = [{ rule = "replay#count", path = "." }]

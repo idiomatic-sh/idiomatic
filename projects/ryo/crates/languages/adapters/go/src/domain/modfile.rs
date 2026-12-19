@@ -2,8 +2,9 @@
 //! A `go.mod` is no go source and no parser library reads it: the language reads it itself.
 
 mod constants;
+pub(crate) mod factory;
 pub(crate) mod interface;
-pub(crate) mod service;
+mod service;
 pub(crate) mod types;
 
 #[cfg(test)]

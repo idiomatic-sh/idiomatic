@@ -1,18 +1,23 @@
 //! The `entry` relation: one row for each key of a data document.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::Entry;
 
-use crate::cells::types::{FileId, Flag, Integer, NodeId};
-use crate::terms::types::Symbol;
-use crate::terms::types::ValueKind;
-use ryo_table::ByteSpan;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `entry`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct Entry;
+impl RelationDeclaration for Declaration {
+    type Item = Entry;
+}
 
 /// The declaration of `entry`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! entry {
+    (@marker) => {
+        /// `entry`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Entry;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -41,7 +46,7 @@ macro_rules! entry {
                 /// The key, decoded.
                 key Key: Symbol => Symbol;
                 /// What the value is.
-                kind Kind: ValueKind => Symbol(term_symbol);
+                kind Kind: ValueKind => Symbol($crate::terms::types::Symbol::from);
                 /// The entry: its file and where it starts.
                 occurrence Occurrence: NodeId => Node;
                 /// Its place within its owner.
@@ -68,5 +73,3 @@ macro_rules! entry {
         }
     };
 }
-
-entry!(row_types);

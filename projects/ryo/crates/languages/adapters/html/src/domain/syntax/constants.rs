@@ -1,6 +1,7 @@
 //! The names of the `syntax` concept: the HTML vocabulary its readers match.
 
-use ryo_language::{NameText, PropertyId, name_literal, property_id_from_le_bytes};
+use ryo_language::NameText;
+use ryo_language::PropertyId;
 
 /// HTML vocabulary spelling `article`.
 pub(crate) const ARTICLE: &str = "article";
@@ -13,7 +14,7 @@ pub(crate) const SECTION: &str = "section";
 /// The HTML vocabulary spellings of the headings, `h1` to `h6`: the first one a section holds is its title.
 pub(crate) const HEADINGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
 /// What stands between two words of a title.
-pub(crate) const WORD_SPACE: NameText<'static> = name_literal(b" ");
+pub(crate) const WORD_SPACE: NameText<'static> = NameText(" ");
 /// HTML vocabulary spelling `script`.
 pub(crate) const SCRIPT: &str = "script";
 /// HTML vocabulary spelling `style`.
@@ -88,9 +89,9 @@ pub(crate) const EMPTY: &str = "";
 /// The number a URL-valued attribute keeps its target under, resolved to a path of the run as the language contract resolves a link:
 /// the adapter writes it where it builds the tree, which is given the file's path, and `reference` reads it back. It is no DOM
 /// property: it is published nowhere and has no node, so the tree and its numbering are the DOM's alone. Its number, 8, is the one
-/// after the DOM scalar properties, which `property_id` numbers 1 to 7 and a value under `PropertyId(0)` is the attribute's own; a
+/// after the DOM scalar properties, which `PropertyId` numbers 1 to 7 and a value under `PropertyId(0)` is the attribute's own; a
 /// test holds it apart from all of them.
-pub(crate) const TARGET_PROPERTY: PropertyId = property_id_from_le_bytes(8_u16.to_le_bytes());
+pub(crate) const TARGET_PROPERTY: PropertyId = PropertyId(8_u16);
 /// HTML vocabulary spelling `code`: its text is code, which a reader of prose does not read.
 pub(crate) const CODE: &str = "code";
 /// HTML vocabulary spelling `br`: a break between two words is a space.

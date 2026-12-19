@@ -1,20 +1,117 @@
 //! Encode and decode the typed table cells.
+use super::interface::CellsServicePort;
+use super::types::{EncodingPoint, PlaceNumber, WorkerNumber};
+use crate::catalog::types::CatalogMembership;
+use crate::cells::interface::RelationsItem;
+use crate::cells::types::{FileId, Flag, Integer, Locatedness, Name, NodeId, Value};
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use instrumentation::{Instruments, PointName};
+use ryo_table::table::types::{ByteSpan, CellKind, CellWord, Half, Offset, Position};
+use ryo_tree::tree_read::types::ChildOrdinal;
+use std::cmp::Ordering;
+use std::hash::{Hash, Hasher};
 
-use super::types::{FileBytes, IntegerBytes};
-use crate::cells::constants::DIAGNOSTIC_BASE;
-use crate::cells::interface::Cells;
-use crate::cells::types::{FileId, Flag, Integer, Locatedness, NodeId, Value};
+/// Encode the fixed table representation shared by public cells and typed rows.
+impl From<Value> for CellWord {
+    fn from(value: Value) -> Self {
+        CellWord::from(match value {
+            Value::Node(id) => u64::from(id),
+            Value::Symbol(id) => u64::from(u32::from(id)),
+            Value::Name(name) => u64::from(name.hash),
+            Value::File(id) => u64::from(u32::from(id)),
+            Value::Span(span) => {
+                return joined(u32::from(span.start).into(), u32::from(span.end).into());
+            }
+            Value::Number(integer) => i64::from(integer).cast_unsigned(),
+            Value::Flag(flag) => u64::from(flag == Flag::Raised),
+        })
+    }
+}
 
-use ryo_table::{ByteSpan, CellKind, CellWord, Half, Offset, Position};
-use ryo_tree::ChildOrdinal;
+/// Pack the high and low words in their stored order.
+fn joined(high: Half, low: Half) -> CellWord {
+    ((u64::from(u32::from(high)) << 32_u32) | u64::from(u32::from(low))).into()
+}
+/// Read the high 32 bits.
+fn high(word: CellWord) -> Half {
+    u32::try_from(u64::from(word) >> 32_u32)
+        .unwrap_or(u32::MAX)
+        .into()
+}
+/// Read the low 32 bits.
+fn low(word: CellWord) -> Half {
+    u32::try_from(u64::from(word) & u64::from(u32::MAX))
+        .unwrap_or(u32::MAX)
+        .into()
+}
+impl PartialEq for Name {
+    fn eq(&self, other: &Self) -> bool {
+        let (left, right) = (self.hash, other.hash);
+        left == right
+    }
+}
 
-/// The stateless codec for stored values and source locations.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct CellsService;
-impl Cells for CellsService {
+impl Eq for Name {}
+
+impl PartialOrd for Name {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Name {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let (left, right) = (self.hash, other.hash);
+        left.cmp(&right)
+    }
+}
+
+impl Hash for Name {
+    fn hash<H>(&self, state: &mut H)
+    where
+        H: Hasher,
+    {
+        let hash = self.hash;
+        hash.hash(state);
+    }
+}
+
+impl Display for Integer {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Display::fmt(&i64::from(*self), f)
+    }
+}
+
+impl Display for Flag {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Display::fmt(&matches!(self, Self::Raised), f)
+    }
+}
+
+impl From<EncodingPoint> for PointName {
+    fn from(point: EncodingPoint) -> Self {
+        Self::from(<&'static str>::from(point))
+    }
+}
+
+/// Encode all cells of each typed relation row on the selected worker.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CellsService<I> {
+    /// Worker measurement capability.
+    instruments: I,
+}
+
+impl<I: Instruments> CellsService<I> {
+    /// Bind the worker's instruments once for its rows.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> CellsServicePort for CellsService<I> {
     #[inline]
     fn to_bits(&self, value: Value) -> CellWord {
-        encode(value)
+        value.into()
     }
     #[inline]
     fn decode(&self, kind: CellKind, word: CellWord) -> Value {
@@ -52,100 +149,45 @@ impl Cells for CellsService {
     fn diagnostic_id(&self, file: FileId, ordinal: ChildOrdinal) -> NodeId {
         self.node_id(
             file,
-            Position::from(u32::from(DIAGNOSTIC_BASE) + u32::from(ordinal)),
+            Position::from(u32::from(NodeId::DIAGNOSTIC_BASE) + u32::from(ordinal)),
         )
     }
     fn location(&self, span: ByteSpan) -> Locatedness {
-        if span == ryo_table::NO_SPAN {
+        if span == ByteSpan::NO_SPAN {
             Locatedness::Absent
         } else {
             Locatedness::Located
         }
     }
-}
-/// Encode the fixed table representation shared by public cells and typed rows.
-#[inline]
-pub(crate) fn encode(value: Value) -> CellWord {
-    CellWord::from(match value {
-        Value::Node(id) => u64::from(id),
-        Value::Symbol(id) => u64::from(u32::from(id)),
-        Value::Name(name) => u64::from(name.hash),
-        Value::File(id) => u64::from(u32::from(id)),
-        Value::Span(span) => {
-            return joined(u32::from(span.start).into(), u32::from(span.end).into());
-        }
-        Value::Number(integer) => i64::from(integer).cast_unsigned(),
-        Value::Flag(flag) => u64::from(flag == Flag::Raised),
-    })
-}
 
-/// Pack the high and low words in their stored order.
-fn joined(high: Half, low: Half) -> CellWord {
-    ((u64::from(u32::from(high)) << 32_u32) | u64::from(u32::from(low))).into()
-}
-/// Read the high 32 bits.
-fn high(word: CellWord) -> Half {
-    u32::try_from(u64::from(word) >> 32_u32)
-        .unwrap_or(u32::MAX)
-        .into()
-}
-/// Read the low 32 bits.
-fn low(word: CellWord) -> Half {
-    u32::try_from(u64::from(word) & u64::from(u32::MAX))
-        .unwrap_or(u32::MAX)
-        .into()
-}
-/// Decodes the file id from its little-endian representation.
-#[must_use = "use the decoded file id"]
-pub const fn file_id_from_le_bytes(bytes: FileBytes) -> FileId {
-    super::types::wrap_file_id(u32::from_le_bytes(bytes))
-}
-/// Decodes the integer from its little-endian representation.
-#[must_use = "use the decoded integer"]
-pub const fn integer_from_le_bytes(bytes: IntegerBytes) -> Integer {
-    super::types::wrap_integer(i64::from_le_bytes(bytes))
-}
-
-impl PartialEq for crate::cells::types::Name {
-    fn eq(&self, other: &Self) -> bool {
-        let (left, right) = (self.hash, other.hash);
-        left == right
-    }
-}
-
-impl Eq for crate::cells::types::Name {}
-
-impl PartialOrd for crate::cells::types::Name {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for crate::cells::types::Name {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        let (left, right) = (self.hash, other.hash);
-        left.cmp(&right)
-    }
-}
-
-impl std::hash::Hash for crate::cells::types::Name {
-    fn hash<H>(&self, state: &mut H)
+    #[inline]
+    fn encode_row<R>(&self, row: R::Row) -> R::Words
     where
-        H: std::hash::Hasher,
+        R: RelationsItem,
+        CatalogMembership: From<[R; 0]>,
     {
-        let hash = self.hash;
-        hash.hash(state);
+        self.instruments.measure(EncodingPoint::Row.into(), || {
+            R::Words::from(CatalogMembership(row))
+        })
     }
 }
 
-impl core::fmt::Display for Integer {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        core::fmt::Display::fmt(&i64::from(*self), f)
-    }
+impl NodeId {
+    /// First position reserved for diagnostic nodes within a file.
+    pub const DIAGNOSTIC_BASE: Position = Position(0x8000_0000_u32);
 }
 
-impl core::fmt::Display for Flag {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        core::fmt::Display::fmt(&matches!(self, Self::Raised), f)
-    }
+impl PlaceNumber {
+    /// High bit of the place of a derived name.
+    pub const CROSS_PLACE: Self = super::types::wrap_place_number(1 << 31);
+}
+
+impl WorkerNumber {
+    /// Project worker that owns derived names.
+    pub const CROSS_FILE: Self = super::types::wrap_worker_number(u32::MAX);
+}
+
+impl FileId {
+    /// The missing file identifier.
+    pub const NO_FILE: Self = super::types::wrap_file_id(u32::MAX);
 }

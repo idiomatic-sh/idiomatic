@@ -3,6 +3,7 @@
 //! every variant: a wildcard is refused, so a new error variant is classed where it is
 //! added.
 #![deny(clippy::wildcard_enum_match_arm)]
+use std::process::ExitCode;
 
 pub(crate) mod remedy;
 
@@ -38,7 +39,7 @@ impl Outcome {
     }
 }
 
-impl From<Outcome> for std::process::ExitCode {
+impl From<Outcome> for ExitCode {
     fn from(outcome: Outcome) -> Self {
         Self::from(outcome.code().0)
     }

@@ -1,19 +1,11 @@
 //! Pure module decisions preserve marker boundaries and Given isolation.
-
-use super::fixtures::{
-    disk_requests_every_marker_then_retains_initializer_component,
-    disk_stops_at_repository_root_when_root_has_init_py,
-    dotted_nonpackage_directory_does_not_create_module_context,
-    given_knows_nested_packages_but_never_an_unnamed_root_package,
-    given_partial_inventory_returns_unknown_for_unlisted_marker,
-    paths_above_root_remain_real_relative_dependencies,
-    raw_basenames_and_directory_components_are_not_filename_stems,
-    root_basename_preserves_contiguous_boundary_and_namespace_prefix,
-    standalone_is_complete_empty_and_pyi_is_not_a_marker,
-    the_filesystem_root_is_joined_without_a_doubled_separator,
-    verbatim_markers_are_joined_with_the_native_separator,
-};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::fixtures;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::module_context::factory;
+use crate::domain::module_context::interface::ModuleContextServicePort;
+use crate::fixtures::contract::QuietKit;
+use std::path::Path;
 
 /// Which scenario a row runs.
 #[derive(Clone, Copy, Debug)]
@@ -69,7 +61,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Scenario::GivenKnowsNestedPackagesButNeverAnUnnamedRootPackage,
         expect: Expect::Value(
-            "Known(Some(PackageModule { path: ModuleDottedPath(\"pkg.mod\"), package_root_name: PackageRootName(\"pkg\") }))|Unknown",
+            "Known(None)|Known(Some(PackageModule { path: ModuleDottedPath(\"pkg.mod\"), package_root_name: PackageRootName(\"pkg\") }))|Unknown",
         ),
     },
     Case {
@@ -130,43 +122,53 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(given: Input) -> &'static str {
     let observed = match given {
         Scenario::DiskRequestsEveryMarkerThenRetainsInitializerComponent => {
-            disk_requests_every_marker_then_retains_initializer_component()
+            fixtures::disk_requests_every_marker_then_retains_initializer_component()
         }
         Scenario::StandaloneIsCompleteEmptyAndPyiIsNotAMarker => {
-            standalone_is_complete_empty_and_pyi_is_not_a_marker()
+            fixtures::standalone_is_complete_empty_and_pyi_is_not_a_marker()
         }
         Scenario::GivenKnowsNestedPackagesButNeverAnUnnamedRootPackage => {
-            given_knows_nested_packages_but_never_an_unnamed_root_package()
+            fixtures::given_knows_nested_packages_but_never_an_unnamed_root_package()
         }
         Scenario::PathsAboveRootRemainRealRelativeDependencies => {
-            paths_above_root_remain_real_relative_dependencies()
+            fixtures::paths_above_root_remain_real_relative_dependencies()
         }
         Scenario::RawBasenamesAndDirectoryComponentsAreNotFilenameStems => {
-            raw_basenames_and_directory_components_are_not_filename_stems()
+            fixtures::raw_basenames_and_directory_components_are_not_filename_stems()
         }
         Scenario::DottedNonpackageDirectoryDoesNotCreateModuleContext => {
-            dotted_nonpackage_directory_does_not_create_module_context()
+            fixtures::dotted_nonpackage_directory_does_not_create_module_context()
         }
         Scenario::RootBasenamePreservesContiguousBoundaryAndNamespacePrefix => {
-            root_basename_preserves_contiguous_boundary_and_namespace_prefix()
+            fixtures::root_basename_preserves_contiguous_boundary_and_namespace_prefix()
         }
         Scenario::TheFilesystemRootIsJoinedWithoutADoubledSeparator => {
-            the_filesystem_root_is_joined_without_a_doubled_separator()
+            fixtures::the_filesystem_root_is_joined_without_a_doubled_separator()
         }
         Scenario::VerbatimMarkersAreJoinedWithTheNativeSeparator => {
-            verbatim_markers_are_joined_with_the_native_separator()
+            fixtures::verbatim_markers_are_joined_with_the_native_separator()
         }
         Scenario::DiskStopsAtRepositoryRootWhenRootHasInitPy => {
-            disk_stops_at_repository_root_when_root_has_init_py()
+            fixtures::disk_stops_at_repository_root_when_root_has_init_py()
         }
         Scenario::GivenPartialInventoryReturnsUnknownForUnlistedMarker => {
-            given_partial_inventory_returns_unknown_for_unlisted_marker()
+            fixtures::given_partial_inventory_returns_unknown_for_unlisted_marker()
         }
     };
     Box::leak(observed.into_boxed_str())
 }
 
+fn check(service: &impl ModuleContextServicePort) {
+    let names = service
+        .basenames(Path::new("pkg/sample.py"))
+        .expect("a source below a package");
+    assert_eq!(<&str>::from(names.module), "sample");
+    assert_eq!(<&str>::from(names.package), "pkg");
+}
+
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let service = factory::new(QuietKit);
+    check(&service);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

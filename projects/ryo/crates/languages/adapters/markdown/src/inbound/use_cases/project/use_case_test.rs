@@ -1,22 +1,34 @@
 //! What the `project` use case promises: no manifest is the language's, so a repository gives no
 //! rows, nothing is refused, and per-file project rows report unsupported.
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::FileId;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::PrimaryFileRole;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::manifest::types::PerFileSupport;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort as _;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
 
-use super::use_case::ProjectContract;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::project::interface::ProjectUseCase as _;
-use ryo_language::{
-    Bytes, FileId, GivenProjectInventory, ObservedEntries, PrimaryFileRole, ProjectEntries,
-    ProjectError, ProjectRequest, ProjectSearchScope, Repository, RootPath, SourcePath, Symbols,
-};
-
-/// Scenarios exercising `ProjectContract`.
+/// Scenarios exercising `ProjectUseCase`.
 #[derive(Clone, Copy, Debug)]
 enum Scenario {
     /// Empty project resolution returns 0 manifests and 0 refusals.
     EmptyResolve,
     /// Markdown declares no manifests, so a README path is a source file rather than a manifest.
     PrimaryRole,
-    /// Calling `file_rows` returns `ProjectError::Unsupported`.
+    /// Calling `file_rows` through `LinkedProject` returns `ProjectError::Unsupported`.
     PerFileUnsupported,
 }
 
@@ -26,41 +38,6 @@ type Input = Scenario;
 type Value = &'static str;
 /// Project error type.
 type Failure = ProjectError;
-
-/// Minimal no-op `RowWriter` for testing `file_rows` refusal.
-struct EmptyRowWriter;
-
-/// Implements `Rows<Row>` as a no-op for every catalog relation on `EmptyRowWriter`.
-macro_rules! noop_rows {
-    (
-        $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )*
-    ) => {
-        $(
-            $(
-                impl ryo_language::Rows<ryo_language::$row> for EmptyRowWriter {
-                    fn write(&mut self, _row: ryo_language::$row) {}
-
-                    fn partial(
-                        &mut self,
-                        _cause: ryo_language::ReportText<'_>,
-                        _missing: ryo_language::Missing,
-                    ) {
-                    }
-
-                    fn partial_at(
-                        &mut self,
-                        _file: FileId,
-                        _cause: ryo_language::ReportText<'_>,
-                        _missing: ryo_language::Missing,
-                    ) {
-                    }
-                }
-            )*
-        )*
-    };
-}
-
-ryo_language::each_relation!(noop_rows);
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
@@ -84,32 +61,39 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-/// Runs one `ProjectContract` scenario.
+/// Runs one `ProjectUseCase` scenario.
 fn subject(scenario: Input) -> Result<Value, Failure> {
-    let contract = ProjectContract::new();
+    let contract = super::factory::new(
+        QuietKit,
+        ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+        },
+    );
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
+    let root = RootPath::from(String::new());
     let request = ProjectRequest {
-        search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
         repository: Repository::Disk,
-        root: RootPath::from(String::new()),
-        manifests: Vec::new(),
-        files: Vec::new(),
-        notes: Vec::new(),
-        wanted: Vec::new(),
+        root: &root,
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[],
     };
     match scenario {
         Scenario::EmptyResolve => {
-            let mut entries = ProjectEntries::default();
-            contract.project_entries(&request, &mut entries);
-            contract.file_entries(
-                &request,
-                FileId::from(0_u32),
-                &Bytes::default(),
-                &mut entries,
+            let no_entries = matches!(
+                contract.entry_source(),
+                ryo_language::project::concepts::project_entry::interface::ProjectEntrySource::Absent
             );
             let resolved = contract.resolve(&request)?;
-            if contract.manifests().is_empty() && resolved.refused.is_empty() {
+            let no_manifests = contract.manifests().is_empty();
+            if no_entries && no_manifests && resolved.refused.is_empty() {
                 Ok("0,0")
             } else {
                 Ok("unexpected")
@@ -123,9 +107,12 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             })
         }
         Scenario::PerFileUnsupported => {
+            let connection = crate::fixtures::contracts::linked().expect("valid registration");
+            let linked = connection.as_ref().project.as_ref();
+            assert_eq!(linked.per_file_support(), PerFileSupport::Unsupported);
             let mut symbols = Symbols::default();
-            let mut out = EmptyRowWriter;
-            drop(contract.file_rows(
+            let mut out = ProjectFileRows::default();
+            drop(linked.file_rows(
                 &request,
                 FileId::from(0_u32),
                 &Bytes::default(),
@@ -140,10 +127,10 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

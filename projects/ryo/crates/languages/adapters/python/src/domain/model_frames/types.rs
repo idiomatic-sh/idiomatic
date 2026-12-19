@@ -1,10 +1,15 @@
 //! The types of the model's `frames` part: plain data, public fields and derives, with no constructor and no inherent impl.
-
+use crate::domain::model::types::{BindingPhase, BindingPhaseKind, BindingStep};
 use crate::domain::model_lexical::types::NamespaceKey;
 use crate::domain::model_names::types::KeyHasher;
-use ryo_language::{Count, Position};
+use ryo_language::Count;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::Position;
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
+use std::iter::Enumerate;
+use std::slice::Iter;
 
 /// A place in the arena of reaching definitions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -92,4 +97,61 @@ pub(crate) struct FrameModel {
     pub union: Vec<Position>,
     /// The names being joined.
     pub keys: Vec<NamespaceKey>,
+}
+
+/// Alternatives that are open: the frame they join into, and where their arms start among the open arms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OpenBranch {
+    /// The frame the arms join into.
+    pub target: FrameCode,
+    /// Where its arms start.
+    pub arms: Count,
+}
+
+/// Reusable environments and control stack for a file's frame schedule.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FrameState {
+    /// The environments opened for phases and branches.
+    pub frames: FrameModel,
+    /// The last frame of each finished phase, by the phase's root.
+    pub phase_frames: HashMap<Position, FrameCode, BuildHasherDefault<KeyHasher>>,
+    /// The open alternatives, innermost last.
+    pub branches: Vec<OpenBranch>,
+    /// The finished arms of the open alternatives.
+    pub arms: Vec<FrameCode>,
+}
+
+/// Result of interpreting control steps up to a name action.
+pub(crate) enum FrameAction {
+    /// A name to observe in its current phase.
+    Name {
+        /// Active branch or module.
+        frame: FrameCode,
+        /// The action in source order.
+        step: BindingStep,
+        /// Position in the schedule.
+        ordinal: Integer,
+        /// Kind of deferred phase, absent in the module.
+        phase: Option<BindingPhaseKind>,
+    },
+    /// All control steps have been consumed.
+    Complete,
+}
+
+/// A measured traversal borrowing the linked frame operations for one schedule.
+pub(crate) struct FrameCursor<'s, F, I: Instruments> {
+    /// Linked control operations.
+    pub(crate) frames: &'s F,
+    /// Provider kit closing the traversal point.
+    pub(crate) instruments: &'s I,
+    /// Open traversal measurement.
+    pub(crate) mark: Option<I::Start>,
+    /// Remaining control and name steps with their original ordinals.
+    pub(crate) steps: Enumerate<Iter<'s, BindingStep>>,
+    /// Deferred phases consumed in the order they begin.
+    pub(crate) phases: Iter<'s, BindingPhase>,
+    /// Current frame.
+    pub(crate) frame: Option<FrameCode>,
+    /// Current deferred phase, if any.
+    pub(crate) phase: Option<BindingPhaseKind>,
 }

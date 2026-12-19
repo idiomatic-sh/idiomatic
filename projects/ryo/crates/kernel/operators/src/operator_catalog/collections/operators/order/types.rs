@@ -5,6 +5,9 @@ use crate::compare::types::WholeNumber;
 #[derive(PartialEq, Eq)]
 pub(super) struct SortText(pub Box<str>);
 
+/// Owned spelling before selecting byte or natural ordering.
+pub(super) struct ResolvedBytes(pub Vec<u8>);
+
 /// Raw spelling used by lexical byte order, including invalid UTF-8.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct SortBytes(pub Box<[u8]>);

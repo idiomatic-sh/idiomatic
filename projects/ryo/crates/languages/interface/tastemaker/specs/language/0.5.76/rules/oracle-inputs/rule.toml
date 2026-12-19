@@ -1,0 +1,100 @@
+description = "A library comparator must use both the observed rows and the independent reference."
+why = "A comparator that ignores an input can silently accept every output. Look for reads of two distinct parameters in the comparator itself. Ignore explicit drops, wildcard discards and nested functions. Require unshadowed parameters and reject a trailing empty vector with no alternative return. Only a run with incorrect rows can prove the comparison reports a difference."
+query = '''
+let nodes = select id, kind from "syntax-tree" where text = "";
+let live = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let roots = select id from nodes where kind = "source-file";
+let top = select r.id as id from roots as l join live as r on l.id = r.parent;
+let functions = select l.id as id, l.file as file, l.span as span from "function" as l join top as r on l.id = r.id where l.name = "oracle";
+let inputs = select owner, name, ordinal from "parameter";
+let paths = select l.id as id, r.id as path from live as l join live as r on l.id = r.parent where l.kind = "path-expr" and r.kind = "path";
+let reads = select l.id as id, r.target as name, r.owner as owner from paths as l join "reference" as r on l.path = r.occurrence;
+let discards = select l.parent as id from live as l join live as r on l.parent = r.id where l.kind = "wildcard-pat" and r.kind = "let-stmt";
+let called = select l.parent as id from live as l join reads as r on l.id = r.id where glob_any(r.name, "{drop,std::mem::drop,core::mem::drop}");
+let drops = select l.id as id from called as l join nodes as r on l.id = r.id where r.kind = "call-expr";
+let ignored = union(left=discards, right=drops);
+let removed = axis(from=ignored, relation="syntax-child", direction=descendant, domain=reads);
+let uses = antijoin(left=reads, right=removed, left-on=["id"], right-on=["related"]);
+let bodies = select l.id as owner, r.id as id from functions as l join live as r on l.id = r.parent where r.kind = "block-expr";
+let contained = axis(from=bodies, relation="syntax-child", direction=descendant, domain=uses);
+let expressions = select l.owner as owner, r.name as name from contained as l join uses as r on l.related = r.id and l.owner = r.owner;
+let patterns = select id from nodes where kind = "ident-pat";
+let bound = axis(from=bodies, relation="syntax-child", direction=descendant, domain=patterns);
+let labels = select l.owner as owner, r.id as id from bound as l join live as r on l.related = r.parent where r.kind = "name";
+let words = select l.owner as owner, r.child as id from labels as l join "syntax-child" as r on l.id = r.parent;
+let shadows = select l.owner as owner, r.text as name from words as l join "syntax-tree" as r on l.id = r.id where r.kind = "ident";
+let clear = antijoin(left=inputs, right=shadows, left-on=["owner", "name"], right-on=["owner", "name"]);
+let used = select p.owner as owner, p.ordinal as ordinal from clear as p join expressions as e on p.owner = e.owner and p.name = e.name;
+let pairs = select l.owner as owner, l.ordinal as first, r.ordinal as second from used as l join used as r on l.owner = r.owner;
+let compared = select owner from pairs where first < second;
+let statements = select b.owner as owner, e.id as id from bodies as b join live as e on b.id = e.parent where e.kind = "stmt-list";
+let tails = select s.owner as owner, e.id as id from statements as s join live as e on s.id = e.parent where e.kind = "call-expr";
+let callee = select t.owner as owner, e.id as id from tails as t join live as e on t.id = e.parent where e.kind = "path-expr";
+let empty = select c.owner as owner from callee as c join reads as r on c.id = r.id where glob_any(r.name, "{Vec::new,*::Vec::new,Vec::default,*::Vec::default}");
+let returns = select id from nodes where kind = "return-expr";
+let exits = axis(from=bodies, relation="syntax-child", direction=descendant, domain=returns);
+let always-empty = antijoin(left=empty, right=exits, left-on=["owner"], right-on=["owner"]);
+let checked = antijoin(left=compared, right=always-empty, left-on=["owner"], right-on=["owner"]);
+let missing = antijoin(left=functions, right=checked, left-on=["id"], right-on=["owner"]);
+emit missing subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "the syntax oracle must compare both inputs and return the differences"
+help = "Compare the emitted rows against an independent parse or expected fixture and check a known mismatch."
+
+[given]
+include = ["oracle.rs"]
+
+[[scenarios]]
+id = "library"
+scenario = "Parse the source independently and compare the emitted rows."
+given.files."oracle.rs" = 'fn oracle(text: &str, rows: &Rows) -> Diff { compare(rows, parse(text)) }'
+
+[[scenarios]]
+id = "pinned"
+scenario = "Compare with a pinned reference."
+given.files."oracle.rs" = 'fn oracle(actual: &Rows, wanted: &Reference) -> Diff { actual.compare(wanted) }'
+
+[[scenarios]]
+id = "ignored"
+scenario = "An unconditional success never compares the inputs."
+given.files."oracle.rs" = 'fn oracle(_source: &str, _actual: &Rows) -> Diff { Vec::new() }'
+then.findings = [{ path = "oracle.rs", line = 1 }]
+
+[[scenarios]]
+id = "discard"
+scenario = "Discarding inputs together is not a comparison."
+given.files."oracle.rs" = 'fn oracle(text: &str, rows: &Rows) -> Diff { let _ = (text, rows); Vec::new() }'
+then.findings = [{ path = "oracle.rs", line = 1 }]
+
+[[scenarios]]
+id = "single"
+scenario = "Reading one input twice cannot establish a match."
+given.files."oracle.rs" = 'fn oracle(text: &str) -> Diff { compare(text, text) }'
+then.findings = [{ path = "oracle.rs", line = 1 }]
+
+[[scenarios]]
+id = "dropped"
+scenario = "Dropping the observed rows leaves only the reference."
+given.files."oracle.rs" = 'fn oracle(text: &str, rows: &Rows) -> Diff { drop(rows); parse(text) }'
+then.findings = [{ path = "oracle.rs", line = 1 }]
+
+[[scenarios]]
+id = "shadowed"
+scenario = "Both uses of a shadowing local refer to the same input."
+given.files."oracle.rs" = 'fn oracle(text: &str, rows: &Rows) -> Diff { let rows = parse(text); compare(rows, rows) }'
+then.findings = [{ path = "oracle.rs", line = 1 }]
+
+[[scenarios]]
+id = "ignored-result"
+scenario = "The comparator throws away the differences."
+given.files."oracle.rs" = 'fn oracle(text: &str, rows: &Rows) -> Diff { compare(text, rows); Vec::new() }'
+then.findings = [{ path = "oracle.rs", line = 1 }]
+
+[[scenarios]]
+id = "helper"
+scenario = "A nested function reads its own parameters."
+given.files."oracle.rs" = 'fn oracle(text: &str, rows: &Rows) -> Diff { fn inspect(text: &str, rows: &Rows) -> Diff { check(text, rows) } Vec::new() }'
+then.findings = [{ path = "oracle.rs", line = 1 }]

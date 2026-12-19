@@ -1,34 +1,64 @@
 //! The basic blocks of the control flow graphs of a file's functions.
-use crate::cells::types::{FileId, Flag, Integer};
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::FlowBlock;
 
-/// `flow-block`, one item of the `relations` collection: an optional relation, which a language promises or says it does not read.
-///
-/// # Examples
-///
-/// ```
-/// use ryo_relations::{flow_block::FlowBlock, Description, DescriptionService, OptionalCapability, RelationPromise, RelationsItem};
-///
-/// assert_eq!(DescriptionService.promise_of(FlowBlock::relation()), RelationPromise::Optional(OptionalCapability::FlowBlock));
-/// ```
-///
-/// ```
-/// use ryo_relations::{Catalog, CatalogService, Relation, RelationLookup};
-///
-/// assert_eq!(CatalogService.relation_named("flow-block".into()), RelationLookup::Found(Relation::FlowBlock));
-/// ```
-///
-/// ```
-/// use ryo_relations::{flow_block::FlowBlockColumn, Catalog, CatalogService, Column};
-///
-/// assert_eq!(CatalogService.column_name(Column::FlowBlock(FlowBlockColumn::ImplicitReturn)), "implicit-return".into());
-/// ```
-#[derive(Clone, Copy, Debug)]
-pub struct FlowBlock;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = FlowBlock;
+}
 
 /// The declaration of `flow-block`.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! flow_block {
+    (@marker) => {
+        /// `flow-block`, one item of the `relations` collection: an optional relation, which a language promises or says it does not read.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     cells::interface::RelationsItem,
+        ///     catalog::schema::FlowBlock,
+        ///     catalog::interface::CatalogServicePort,
+        ///     catalog::types::{OptionalCapability, RelationPromise},
+        ///     description::interface::DescriptionServicePort,
+        /// };
+        ///
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
+        /// let catalog = composition::catalog(instrumentation::Off);
+        /// let description = catalog.description();
+        /// assert_eq!(description.promise_of(FlowBlock::RELATION), RelationPromise::Optional(OptionalCapability::FlowBlock));
+        /// ```
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     catalog::interface::CatalogServicePort,
+        ///     catalog::types::{Relation, RelationLookup},
+        /// };
+        ///
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
+        /// let catalog = composition::catalog(instrumentation::Off);
+        /// assert_eq!(catalog.relation_named("flow-block".into()), RelationLookup::Found(Relation::FlowBlock));
+        /// ```
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     cells::interface::RelationsItem,
+        ///     catalog::schema::FlowBlockColumn,
+        ///     catalog::interface::CatalogServicePort,
+        ///     catalog::types::Column,
+        /// };
+        ///
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
+        /// let catalog = composition::catalog(instrumentation::Off);
+        /// assert_eq!(catalog.column_name(Column::FlowBlock(FlowBlockColumn::ImplicitReturn)), "implicit-return".into());
+        /// ```
+        #[derive(Clone, Copy, Debug)]
+        pub struct FlowBlock;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -60,4 +90,3 @@ macro_rules! flow_block {
         }
     };
 }
-flow_block!(row_types);

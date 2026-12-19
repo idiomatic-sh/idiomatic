@@ -2,12 +2,27 @@
 
 use super::types::{PlaceLookup, SymbolText, Symbols};
 use crate::author::types::ByteSlice;
-use ryo_relations::{Name, NamePlace, Symbol};
-use ryo_table::NameText;
-use ryo_tree::KindBits;
+use ryo_relations::{
+    cells::types::{Name, NamePlace},
+    terms::types::{Symbol, UnknownReason},
+};
+use ryo_table::table::types::{Count, NameText, Offset};
+use ryo_tree::tree_read::types::KindBits;
 
 /// Per-file symbol interning, derived spellings, vocabulary caching, and place resolution.
-pub trait SymbolTable {
+pub trait SymbolTableServicePort {
+    /// Intern a checked span of the original source.
+    fn intern_source(
+        &self,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        start: Offset,
+        end: Offset,
+    ) -> Symbol;
+    /// Commit the staged suffix or discard it when a symbol already exists.
+    /// Returns `Symbol::NO_SYMBOL` if the offset overlaps a published name or exceeds storage.
+    fn commit_name(&self, symbols: &mut Symbols, source: ByteSlice<'_>, start: Count) -> Symbol;
+
     /// Empties the symbol table while retaining allocations for the next file.
     fn clear_symbols(&self, symbols: &mut Symbols);
 
@@ -29,6 +44,9 @@ pub trait SymbolTable {
         source: ByteSlice<'a>,
         symbol: Symbol,
     ) -> SymbolText<'a>;
+
+    /// Resolve an absent spelling with the worker's selected term vocabulary.
+    fn unknown_symbol(&self, reason: UnknownReason) -> Symbol;
 
     /// Interns and caches a language vocabulary spelling by its numeric `number`.
     fn vocabulary_symbol(

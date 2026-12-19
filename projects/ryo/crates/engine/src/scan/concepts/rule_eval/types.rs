@@ -1,32 +1,31 @@
 //! Per-rule evaluation context, lent numbered file bundle, and local emit request types.
 
-use crate::scan::concepts::answers::types::RowKeeping;
-use crate::scan::concepts::completeness::types::IncompleteRead;
-use crate::scan::concepts::fact_access::interface::FactAccess;
-use crate::scan::concepts::file_inputs::types::FileFactCache;
-use crate::scan::concepts::file_relations::types::{
-    CatalogSnapshot, ExtentBounds, LanguageWalkSnapshot, NamedEntry,
-};
-use crate::scan::concepts::file_visit::types::PreparedGroup;
-use crate::scan::concepts::outcomes::types::PartialRead;
+use crate::answers::types::RowKeeping;
+use crate::file_visit::types::PreparedGroup;
+use crate::scan::concepts::file_relations::types::{CatalogSnapshot, ExtentBounds, NamedEntry};
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::{FileBytes, HostSource};
-use ryo_language::{Bytes, FieldNames, FileCompleteness, SourcePath, Symbols};
-use ryo_operators::{PlanNodeId, PreparedProgram};
-use ryo_programs::BoundEmit;
-use ryo_relations::{FileId, LanguageName, Symbol};
-use ryo_symbols::Dictionary;
-use ryo_table::{Count, RowCount, Tables};
-use ryo_tree::{FileTree, Presence};
+use crate::scan::types::{FileBytes, FileLanguage, HostSource, LanguageWalkSnapshot};
+use rustc_hash::FxHashSet;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::{Bytes, SourcePath};
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use ryo_language::connection::types::FileCompleteness;
+use ryo_programs::bind::types::BoundEmit;
+use ryo_relations::{
+    catalog::types::Relation,
+    cells::types::FileId,
+    description::types::{LanguageName, RelationName},
+    terms::types::Symbol,
+};
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::types::RowCount;
+use ryo_tree::{tree_read::types::FileColumns, tree_read::types::Presence};
 use std::collections::BTreeMap;
 
 /// Lent numbered file and symbol arena passed into rule evaluation.
-pub(crate) struct LentFile<'a, F>
-where
-    F: FactAccess,
-{
+pub struct LentFile<'a, F> {
     /// Finished file tree written by the walk.
-    pub tree: &'a FileTree,
+    pub tree: &'a FileColumns,
     /// Per-element token words (`NO_SYMBOL` for non-leaves or omitted kinds).
     pub words: &'a [Symbol],
     /// Per-file dictionary for catalog fills and concrete renders.
@@ -45,38 +44,34 @@ where
     pub symbols: &'a mut Symbols,
 }
 
-/// Bundled plan/node/restriction inputs for `RuleEvalService` execution helpers.
-pub(crate) struct EvalNodeSpec<'a, S>
-where
-    S: Tables,
-{
-    /// Prepared merged operator graph.
-    pub plan: &'a PreparedProgram,
-    /// Target plan node ordinal.
-    pub node: PlanNodeId,
-    /// Initial incomplete reads computed before running.
-    pub incomplete: &'a [IncompleteRead],
-    /// Snapshot length of `cache.partials_snapshot()` before running.
-    pub partials_before: Count,
-    /// Borrowed per-rule evaluation context.
-    pub ctx: &'a NodeEvalContext<'a, S>,
-    /// Shared per-file catalog relation cache.
-    pub cache: &'a FileFactCache<S>,
+/// Language walk and fact-provider loan active during one file evaluation.
+pub enum LentFileLoan<'a, F> {
+    /// File walk and concrete fact source lent for lazy fills and rendering.
+    Lent(LentFile<'a, F>),
+    /// No language file was lent for this file (unclaimed or unreadable).
+    Absent,
 }
 
-/// Materialized cut crossing table and row count produced by `RuleEvalService::evaluate_cut_step`.
-pub(crate) struct MaterializedCut<T> {
+/// Materialized cut crossing table and row count produced by `NodeEvalServicePort::evaluate_cut_step`.
+#[derive(Debug)]
+pub struct MaterializedCut<T> {
     /// Materialized store table for the crossing step.
     pub table: T,
     /// Number of rows in `table`.
     pub rows: RowCount,
 }
 
+/// Outcome of evaluating one cut crossing step.
+#[derive(Debug)]
+pub enum CutStep<T> {
+    /// Crossing step materialized rows into a store table.
+    Materialized(MaterializedCut<T>),
+    /// Crossing step proved empty without materialization.
+    Empty,
+}
+
 /// Borrowed per-rule evaluation context shared between rule evaluation and emit publication.
-pub(crate) struct NodeEvalContext<'a, S>
-where
-    S: Tables,
-{
+pub struct NodeEvalContext<'a, S, Table> {
     /// Visited file identifier.
     pub file: FileId,
     /// Repository-relative path.
@@ -84,7 +79,7 @@ where
     /// Raw file source bytes.
     pub source_bytes: FileBytes<'a>,
     /// Lent or empty syntax tree.
-    pub tree: &'a FileTree,
+    pub tree: &'a FileColumns,
     /// File extent bounds.
     pub bounds: ExtentBounds,
     /// Producing language name.
@@ -98,47 +93,48 @@ where
     /// Lightweight store handle.
     pub reader_store: &'a S,
     /// Group host tables keyed by [`HostSource`].
-    pub hosted: &'a BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
+    pub hosted: &'a BTreeMap<HostSource, Result<Table, FileRefusal>>,
     /// Host sources declared for the active binding.
     pub binding_hosted: &'a [HostSource],
     /// Language-declared named tables.
-    pub named_tables: &'a [NamedEntry<S::Table>],
+    pub named_tables: &'a [NamedEntry<Table>],
     /// Language-declared named table refusals.
     pub named_errors: &'a [NamedEntry<FileRefusal>],
     /// Selected project layout tables.
-    pub project_tables: &'a [NamedEntry<S::Table>],
+    pub project_tables: &'a [NamedEntry<Table>],
     /// Whether syntax recovery left the file incomplete.
     pub syntax_rejected: Presence,
     /// Run-wide paths.
     pub paths: &'a [SourcePath<'a>],
+    /// Language classification of the visited file.
+    pub file_language: FileLanguage,
 }
 
-/// Bundled plan, node, and evaluation context for one operator node evaluation.
-pub(crate) struct NodeRunRequest<'a, S>
-where
-    S: Tables,
-{
-    /// Prepared merged operator graph.
-    pub plan: &'a PreparedProgram,
-    /// Target plan node ordinal.
-    pub node: PlanNodeId,
-    /// Borrowed per-rule evaluation context.
-    pub ctx: &'a NodeEvalContext<'a, S>,
-}
-
-/// Bundled immutable request for publishing one evaluated file-local emit node.
-pub(crate) struct LocalEmitRequest<'a, S>
-where
-    S: Tables,
-{
-    /// Prepared merged operator graph.
-    pub plan: &'a PreparedProgram,
+/// Target emit node and row retention policy for a file-local rule emit.
+#[derive(Clone, Copy, Debug)]
+pub struct LocalEmitTarget<'a> {
     /// Bound emit node, subject, and keys.
     pub emit_desc: &'a BoundEmit,
     /// Row retention policy.
     pub rows: RowKeeping,
-    /// Dependent partial reads observed while evaluating this rule.
-    pub partials: Vec<PartialRead>,
-    /// Borrowed per-rule evaluation context.
-    pub ctx: &'a NodeEvalContext<'a, S>,
+}
+
+/// Indexed catalog and named partial relations gathered for incomplete-read traversal.
+pub(super) struct PartialSets {
+    /// Catalog relations marked partial.
+    pub(super) catalog: FxHashSet<Relation>,
+    /// Named relations marked partial.
+    pub(super) named: FxHashSet<RelationName>,
+}
+
+/// Shared catalog, file, syntax, and partial-set inputs for [`crate::completeness::types::IncompleteRead`] scanning.
+pub(super) struct IncompleteContext<'a> {
+    /// Static catalog snapshot.
+    pub(super) catalog: &'a CatalogSnapshot,
+    /// Currently evaluated file id.
+    pub(super) file: FileId,
+    /// Whether syntax recovery left the file incomplete.
+    pub(super) syntax_rejected: Presence,
+    /// Indexed catalog and named partial relations.
+    pub(super) sets: &'a PartialSets,
 }

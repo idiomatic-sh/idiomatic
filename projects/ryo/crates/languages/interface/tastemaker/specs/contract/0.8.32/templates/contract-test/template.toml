@@ -1,0 +1,495 @@
+description = "One contract's test: the language's own cases in the one test shape."
+why = "Verify the linked reader's file visit, recognition and refusal behavior, and the project reader's manifest coverage."
+content = '''
+{% if scaffold | default(false) -%}
+//! Exercise the {{ part }} use case through its inbound contract.
+
+use crate::cases::{Case, CaseName, Expect, Word, run};
+
+{% if part == "walk" -%}
+#[derive(Clone, Copy)]
+enum Given {
+    Named,
+    Detected,
+}
+
+type Input = Given;
+{% else -%}
+use crate::fixtures::contract::QuietKit;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
+
+type Input = compile_error!("TM: specify the request fixture type");
+{% endif -%}
+type Value = compile_error!("TM: specify the observable result type");
+type Failure = compile_error!("TM: identify the failure type");
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName(compile_error!("TM: name the accepted case")),
+        word: Word::Succeeds,
+        input: {% if part == "walk" %}|| Given::Named{% else %}compile_error!("TM: construct a representative input"){% endif %},
+        expect: Expect::Value(compile_error!("TM: supply the exact expected answer")),
+    },
+    Case {
+{% if part == "walk" %}
+        name: CaseName(compile_error!("TM: name the refused file case")),
+        word: Word::Refuses,
+        input: || Given::Detected,
+        expect: Expect::Error(compile_error!("TM: supply the exact walk refusal")),
+{% else %}
+        name: CaseName(compile_error!("TM: name the boundary case")),
+        word: Word::Succeeds,
+        input: compile_error!("TM: construct a boundary input"),
+        expect: Expect::Value(compile_error!("TM: supply the exact boundary answer")),
+{% endif %}
+    },
+];
+
+fn subject(input: Input) -> Result<Value, Failure> {
+{% if part == "walk" %}    let subject = compile_error!("TM: construct the {{ part }} use case through production wiring with supplied test dependencies");
+{% else %}    let subject = super::factory::new(
+        QuietKit,
+        ryo_language::author::types::ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+        },
+    );
+{% endif %}    compile_error!("TM: exercise the {{ part }} contract on input and return the observed result")
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+{% if part == "walk" %}
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
+}
+{% endif -%}
+{% else -%}
+{% if part == "walk" -%}
+//! The provider ignores project context and the engine refuses an unrecognized file.
+
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
+use ryo_language::{
+    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, Recognition, SourcePath,
+    VisitRequest, WalkError, WalkRequest, WordRequest,
+};
+
+/// How the caller selects the language for a path without an extension.
+#[derive(Clone, Copy)]
+enum Given {
+    Named,
+    Detected,
+}
+
+type Input = Given;
+type Value = (ProjectUse, Recognition, usize, usize);
+type Failure = WalkError;
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("explicitly_named_language_visits_the_finished_tree_once"),
+        word: Word::Succeeds,
+        input: || Given::Named,
+        expect: Expect::Value((ProjectUse::Ignores, Recognition::Declines, 1, 2)),
+    },
+    Case {
+        name: CaseName("declines_an_unrecognized_file"),
+        word: Word::Refuses,
+        input: || Given::Detected,
+        expect: Expect::Error(WalkError::Unsupported),
+    },
+];
+
+fn subject(given: Input) -> Result<Value, Failure> {
+    let naming = match given {
+        Given::Named => LanguageNaming::Named,
+        Given::Detected => LanguageNaming::Detected,
+    };
+    let path = SourcePath::from("source");
+    let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
+    let mut symbols = ryo_language::Symbols::default();
+    let mut visits = 0_usize;
+    let mut elements = 0_usize;
+    {
+        let mut reader = linked.walk().open();
+        reader.visit(VisitRequest {
+            request: WalkRequest {
+                path,
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(b"source".as_slice()),
+                fields: FieldRequest::Unwanted,
+            },
+            naming,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        }, &mut symbols, &mut |file, _| {
+            visits += 1;
+            elements = usize::from(ryo_language::FileSummary::from(file.tree).elements);
+        })?;
+    }
+    let walk = linked.walk();
+    Ok((walk.uses_project(), walk.recognizes(path), visits, elements))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
+}
+{%- else -%}
+//! The provider has no manifests or per-file project reader.
+
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
+use ryo_language::{
+    AbsenceCause, Relation, author::types::{PrimaryFileRole, SourcePath, GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository, RootPath},
+    connection::{types::Coverage, errors::ProjectError, concepts::manifest::types::ProjectRequest},
+    project::concepts::{provider::interface::PerFileHandle, linked::interface::LinkedServicePort as _},
+};
+
+type Input = ();
+type Value = (usize, usize, bool, PrimaryFileRole, bool);
+type Failure = ProjectError;
+
+const CASES: &[Case<Input, Value, Failure>] = &[Case {
+    name: CaseName("names_no_manifest_and_refuses_none"),
+    word: Word::Succeeds,
+    input: || (),
+    expect: Expect::Value((0, 0, true, PrimaryFileRole::Source, true)),
+}];
+
+fn subject((): Input) -> Result<Value, Failure> {
+    let project = super::factory::new(
+        QuietKit,
+        ryo_language::author::types::ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+        },
+    );
+    let resolved = project.resolve(&ProjectRequest {
+        root: &RootPath::from(String::new()),
+        repository: Repository::Disk,
+        search_scope: &ProjectSearchScope::default(),
+        given_inventory: &GivenProjectInventory::default(),
+        observed_entries: &ObservedEntries::default(),
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[],
+    })?;
+    let count = project.manifests().len();
+    let unsupported = matches!(project.per_file(), PerFileHandle::Unsupported);
+    let role = project.primary_role(SourcePath::from("src/source"));
+    let engine = ryo_language::link!(@project project, QuietKit, crate::lib_test::wiring::table(QuietKit));
+    let pending = [
+        Relation::PackageDependency,
+        Relation::WorkspaceMember,
+        Relation::SourceDependency,
+        Relation::ManifestDiagnostic,
+        Relation::ModuleIdentity,
+        Relation::ProjectNamespaceMembership,
+        Relation::FilePackage,
+        Relation::AnalyzedSource,
+    ]
+    .into_iter()
+    .all(|relation| engine.coverage(relation) == Coverage::Absent(AbsenceCause::NotYetRead));
+    Ok((
+        count,
+        resolved.refused.len(),
+        unsupported,
+        role,
+        pending,
+    ))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+{%- endif %}
+{% endif -%}
+'''
+
+[params]
+part = { type = "identifier", from = "directory-name", description = "The contract's directory name." }
+
+[given]
+file = 'use_case_test.rs'
+params = { part = 'walk' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'use_case_test.rs' = '''
+//! The provider ignores project context and the engine refuses an unrecognized file.
+
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
+use ryo_language::{
+    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, Recognition, SourcePath,
+    VisitRequest, WalkError, WalkRequest, WordRequest,
+};
+
+/// How the caller selects the language for a path without an extension.
+#[derive(Clone, Copy)]
+enum Given {
+    Named,
+    Detected,
+}
+
+type Input = Given;
+type Value = (ProjectUse, Recognition, usize, usize);
+type Failure = WalkError;
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("explicitly_named_language_visits_the_finished_tree_once"),
+        word: Word::Succeeds,
+        input: || Given::Named,
+        expect: Expect::Value((ProjectUse::Ignores, Recognition::Declines, 1, 2)),
+    },
+    Case {
+        name: CaseName("declines_an_unrecognized_file"),
+        word: Word::Refuses,
+        input: || Given::Detected,
+        expect: Expect::Error(WalkError::Unsupported),
+    },
+];
+
+fn subject(given: Input) -> Result<Value, Failure> {
+    let naming = match given {
+        Given::Named => LanguageNaming::Named,
+        Given::Detected => LanguageNaming::Detected,
+    };
+    let path = SourcePath::from("source");
+    let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
+    let mut symbols = ryo_language::Symbols::default();
+    let mut visits = 0_usize;
+    let mut elements = 0_usize;
+    {
+        let mut reader = linked.walk().open();
+        reader.visit(VisitRequest {
+            request: WalkRequest {
+                path,
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(b"source".as_slice()),
+                fields: FieldRequest::Unwanted,
+            },
+            naming,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        }, &mut symbols, &mut |file, _| {
+            visits += 1;
+            elements = usize::from(ryo_language::FileSummary::from(file.tree).elements);
+        })?;
+    }
+    let walk = linked.walk();
+    Ok((walk.uses_project(), walk.recognizes(path), visits, elements))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
+}
+'''
+
+[[scenarios]]
+id = 'example-project'
+scenario = 'The rendered template passes for the project contract.'
+given.params = { part = 'project' }
+given.files.'use_case_test.rs' = '''
+//! The provider has no manifests or per-file project reader.
+
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
+use ryo_language::{
+    AbsenceCause, Relation, author::types::{PrimaryFileRole, SourcePath, GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository, RootPath},
+    connection::{types::Coverage, errors::ProjectError, concepts::manifest::types::ProjectRequest},
+    project::concepts::{provider::interface::PerFileHandle, linked::interface::LinkedServicePort as _},
+};
+
+type Input = ();
+type Value = (usize, usize, bool, PrimaryFileRole, bool);
+type Failure = ProjectError;
+
+const CASES: &[Case<Input, Value, Failure>] = &[Case {
+    name: CaseName("names_no_manifest_and_refuses_none"),
+    word: Word::Succeeds,
+    input: || (),
+    expect: Expect::Value((0, 0, true, PrimaryFileRole::Source, true)),
+}];
+
+fn subject((): Input) -> Result<Value, Failure> {
+    let project = super::factory::new(
+        QuietKit,
+        ryo_language::author::types::ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+        },
+    );
+    let resolved = project.resolve(&ProjectRequest {
+        root: &RootPath::from(String::new()),
+        repository: Repository::Disk,
+        search_scope: &ProjectSearchScope::default(),
+        given_inventory: &GivenProjectInventory::default(),
+        observed_entries: &ObservedEntries::default(),
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[],
+    })?;
+    let count = project.manifests().len();
+    let unsupported = matches!(project.per_file(), PerFileHandle::Unsupported);
+    let role = project.primary_role(SourcePath::from("src/source"));
+    let engine = ryo_language::link!(@project project, QuietKit, crate::lib_test::wiring::table(QuietKit));
+    let pending = [
+        Relation::PackageDependency,
+        Relation::WorkspaceMember,
+        Relation::SourceDependency,
+        Relation::ManifestDiagnostic,
+        Relation::ModuleIdentity,
+        Relation::ProjectNamespaceMembership,
+        Relation::FilePackage,
+        Relation::AnalyzedSource,
+    ]
+    .into_iter()
+    .all(|relation| engine.coverage(relation) == Coverage::Absent(AbsenceCause::NotYetRead));
+    Ok((
+        count,
+        resolved.refused.len(),
+        unsupported,
+        role,
+        pending,
+    ))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'use_case_test.rs' = '''
+//! The provider ignores project context and the engine refuses an unrecognized file.
+
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
+use ryo_language::{
+    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, Recognition, SourcePath,
+    VisitRequest, WalkError, WalkRequest, WordRequest,
+};
+
+/// How the caller selects the language for a path without an extension.
+#[derive(Clone, Copy)]
+enum Given {
+    Named,
+    Detected,
+}
+
+type Input = Given;
+type Value = (ProjectUse, Recognition, usize, usize);
+type Failure = WalkError;
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("explicitly_named_language_visits_the_finished_tree_once"),
+        word: Word::Succeeds,
+        input: || Given::Named,
+        expect: Expect::Value((ProjectUse::Ignores, Recognition::Declines, 1, 2)),
+    },
+    Case {
+        name: CaseName("declines_an_unrecognized_file"),
+        word: Word::Refuses,
+        input: || Given::Detected,
+        expect: Expect::Error(WalkError::Unsupported),
+    },
+];
+
+fn subject(given: Input) -> Result<Value, Failure> {
+    let naming = match given {
+        Given::Named => LanguageNaming::Named,
+        Given::Detected => LanguageNaming::Detected,
+    };
+    let path = SourcePath::from("source");
+    let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
+    let mut symbols = ryo_language::Symbols::default();
+    let mut visits = 0_usize;
+    let mut elements = 0_usize;
+    {
+        let mut reader = linked.walk().open();
+        reader.visit(VisitRequest {
+            request: WalkRequest {
+                path,
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(b"source".as_slice()),
+                fields: FieldRequest::Unwanted,
+            },
+            naming,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        }, &mut symbols, &mut |file, _| {
+            visits += 1;
+            elements = usize::from(ryo_language::FileSummary::from(file.tree).elements);
+        })?;
+    }
+    let walk = linked.walk();
+    Ok((walk.uses_project(), walk.recognizes(path), visits, elements))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
+}
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'contract-test#count', path = '.' },
+]
+
+[[scenarios]]
+id = 'without-subject'
+scenario = 'The file holds no subject and no runner.'
+given.files.'use_case_test.rs' = '''
+//! The cases of the contract.
+
+use crate::cases::{Case, Word, run};
+'''
+then.findings = [
+  { rule = 'contract-test#template', path = 'use_case_test.rs' },
+  { rule = 'contract-test#template', path = 'use_case_test.rs' },
+  { rule = 'contract-test#template', path = 'use_case_test.rs' },
+  { rule = 'contract-test#template', path = 'use_case_test.rs' },
+  { rule = 'contract-test#template', path = 'use_case_test.rs' },
+  { rule = 'contract-test#template', path = 'use_case_test.rs' },
+  { rule = 'contract-test#template', path = 'use_case_test.rs' },
+  { rule = 'contract-test#template', path = 'use_case_test.rs' },
+]

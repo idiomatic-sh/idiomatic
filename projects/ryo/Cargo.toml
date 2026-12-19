@@ -10,6 +10,7 @@ members = [
   "crates/kernel/ryoql",
   "crates/kernel/symbols",
   "crates/kernel/table/adapters/store",
+  "crates/kernel/table/adapters/column_pool",
   "crates/kernel/table/interface",
   "crates/kernel/tree",
   "crates/languages/interface",
@@ -24,6 +25,7 @@ members = [
   "crates/languages/adapters/rust",
   "crates/languages/adapters/toml",
   "crates/languages/adapters/typescript",
+  "tools/provider-fixtures",
   "../../tools/perf/runners/profiler",
   "../../tools/perf/runners/replay",
 ]

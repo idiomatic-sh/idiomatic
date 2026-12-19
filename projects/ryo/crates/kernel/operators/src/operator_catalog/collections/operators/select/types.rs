@@ -1,23 +1,23 @@
 //! Access paths and expressions retained by prepared selects.
-
-use crate::compare::types::Scalar;
-use crate::operator_catalog::concepts::arguments::types::{
-    CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
-};
-use ryo_table::{CellWord, ColumnNumber};
+use crate::compare::types::{LiteralWord, Scalar};
+use crate::operator_catalog::errors::OperatorFault;
+use crate::steps::types::SourceOrdinal;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::CellWord;
+use std::sync::Arc;
 
 /// An original column identified by its source in the recipe.
-#[derive(Clone, Copy)]
-pub(crate) struct ProjectedColumn {
+#[derive(Clone, Copy, Debug)]
+pub struct ProjectedColumn {
     /// Input in the authored source list.
-    pub source: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    pub source: SourceOrdinal,
     /// Column in that input.
     pub column: ColumnNumber,
 }
 
 /// The positive equality or membership whose postings can be read before evaluating the rest of the condition.
-#[derive(Clone, Debug)]
-pub(crate) enum Candidates {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Candidates {
     /// Scan the source candidates in encounter order.
     All,
     /// Probe one source column for a fixed word.
@@ -32,7 +32,7 @@ pub(crate) enum Candidates {
         /// Ordinal of the tested column.
         column: ColumnNumber,
         /// Distinct literal words requested by the membership predicate.
-        keys: std::sync::Arc<[crate::compare::types::LiteralWord]>,
+        keys: Arc<[LiteralWord]>,
     },
     /// Probe one side of a two-source equality join.
     Pair {
@@ -47,7 +47,7 @@ pub(crate) enum Candidates {
 /// An immutable selection recipe and its bound scalar expressions.
 pub(crate) struct Selection {
     /// A rejected literal reported at rule admission; row evaluation remains lazy.
-    pub admission: Option<Box<crate::operator_catalog::errors::OperatorFault>>,
+    pub admission: Option<Box<OperatorFault>>,
     /// Candidate rows admitted by indexable equality constraints.
     pub candidates: Candidates,
     /// Expressions in projection order.
@@ -65,19 +65,4 @@ pub(crate) enum Multiplicity {
     All,
     /// Emit the first instance of each projected row.
     Distinct,
-}
-
-/// Sources, projection and filters of one select.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SelectArguments {
-    /// Named inputs in authored order.
-    pub sources: Vec<SelectSource>,
-    /// Columns retained in the result.
-    pub columns: SelectedColumns,
-    /// Condition a row must satisfy.
-    pub condition: RowCondition,
-    /// Indicates which side supplies existence probes.
-    pub probe: ProbeMark,
-    /// Whether to retain counts for a counted select.
-    pub count: CountMark,
 }

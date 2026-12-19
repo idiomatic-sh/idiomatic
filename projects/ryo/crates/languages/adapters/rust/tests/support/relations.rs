@@ -24,6 +24,10 @@ fixture_module!(
 );
 fixture_module!(comment, "../fixtures/relations/comment/expected.rs");
 fixture_module!(decorates, "../fixtures/relations/decorates/expected.rs");
+fixture_module!(
+    extern_crate,
+    "../fixtures/relations/extern_crate/expected.rs"
+);
 fixture_module!(defines, "../fixtures/relations/defines/expected.rs");
 fixture_module!(
     expression_shape,
@@ -85,10 +89,9 @@ fn fixture(relation: Relation, expected: Expected) -> RelationFixture {
     RelationFixture { relation, expected }
 }
 
-/// Returns all 25 catalog relation fixtures for Rust.
-#[must_use = "returns all 25 catalog relation fixtures for conformance testing"]
-pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
-    vec![
+/// Typed reference fixtures for the collection's production items.
+pub(crate) fn item_fixtures() -> Vec<RelationFixture> {
+    Vec::from([
         fixture(Relation::Annotates, annotates::expected()),
         fixture(Relation::Assigns, assigns::expected()),
         fixture(Relation::AttributePath, attribute_path::expected()),
@@ -104,21 +107,34 @@ pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
         fixture(Relation::Reference, reference::expected()),
         fixture(Relation::Resolves, resolves::expected()),
         fixture(Relation::Scope, scope::expected()),
-        fixture(Relation::SemanticChild, semantic_child::expected()),
-        fixture(Relation::SemanticSyntax, semantic_syntax::expected()),
-        fixture(Relation::SourceLocation, source_location::expected()),
         fixture(Relation::StaticCall, static_call::expected()),
+        fixture(Relation::SourceLocation, source_location::expected()),
         fixture(Relation::StaticImport, static_import::expected()),
         fixture(Relation::StringLiteral, string_literal::expected()),
-        fixture(Relation::SyntaxChild, syntax_child::expected()),
         fixture(Relation::SyntaxError, syntax_error::expected()),
-        fixture(Relation::SyntaxTree, syntax_tree::expected()),
         fixture(Relation::Visibility, visibility::expected()),
-    ]
+    ])
+}
+
+/// Returns all catalog fixtures, including native tree projections and the source-location reader.
+pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
+    let mut fixtures = item_fixtures();
+    fixtures.extend([
+        fixture(Relation::SemanticChild, semantic_child::expected()),
+        fixture(Relation::SemanticSyntax, semantic_syntax::expected()),
+        fixture(Relation::SyntaxChild, syntax_child::expected()),
+        fixture(Relation::SyntaxTree, syntax_tree::expected()),
+    ]);
+    fixtures
 }
 
 /// Returns expected decoded rows for Rust's named `mention` relation fixture.
 #[must_use = "returns expected rows for the mention named relation fixture"]
 pub(crate) fn mention_expected() -> Expected {
     mention::expected()
+}
+
+/// One declaration with different shared and Rust names.
+pub(crate) fn extern_crate_expected() -> Expected {
+    extern_crate::expected()
 }

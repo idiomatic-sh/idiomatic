@@ -1,0 +1,512 @@
+corpus_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
+engine_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
+producer = "Linked project conformance at 4931382fb and parser answers at ad635e6a3, each recorded before its reader was instrumented. The supplied inventory has one package initializer at pkg/__init__.py."
+
+[[files]]
+path = "analyzed_source.txt"
+roles = ["expected"]
+sha256 = "a710bb7034ea6f9a97998d87a9e9ced5dc309c2a958b87fe419796d2950fdcde"
+
+[[files]]
+path = "file_package.txt"
+roles = ["expected"]
+sha256 = "2485603221009f0ba5dedafbb51f08a95eaa161ee09ca9162fe7aa1f8fcbc87e"
+
+[[files]]
+path = "invalid-project/pyproject.toml"
+roles = ["input"]
+sha256 = "35aabe8756c093a901f0c8b9af0b7780e55b7f8bce1c2714140f623eb94de84f"
+
+[[files]]
+path = "manifest_diagnostic.txt"
+roles = ["expected"]
+sha256 = "96cabb1a87b3790d48552772cb13e22cc66f64342b4bca87c880550d26fa6ac5"
+
+[[files]]
+path = "module_identity.txt"
+roles = ["expected"]
+sha256 = "ee064218537a7cc5e77e721324f409ef75672e9079a5c24a18cf83bf874d5220"
+
+[[files]]
+path = "package_dependency.txt"
+roles = ["expected"]
+sha256 = "cb3dc6b0a989ef2f99a27a762a1f2ab9f516598eea2b5661efec1201897a55ec"
+
+[[files]]
+path = "project_namespace_membership.txt"
+roles = ["expected"]
+sha256 = "30bf77fd1636c18a9a05a192977f8645e93fb35f297f460f1c84528430f7e64f"
+
+[[files]]
+path = "source_dependency.txt"
+roles = ["expected"]
+sha256 = "6c6ede720899dc34fc4930d8427a407b81490c12775e2fe089ecfc63bcae945d"
+
+[[files]]
+path = "workspace/README.md"
+roles = ["input"]
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+[[files]]
+path = "workspace/app.py"
+roles = ["input"]
+sha256 = "a2f3dc4652a3d7f60a19345981328cf0179bf9db60905af01fe7d1bb81d79a23"
+
+[[files]]
+path = "workspace/packages/lib.two/pyproject.toml"
+roles = ["input"]
+sha256 = "3976ef456e549d22bc0f1a4bf0a25f7c97d69cb46cda94dbd230d5b110c1ae88"
+
+[[files]]
+path = "workspace/packages/lib_one/pyproject.toml"
+roles = ["input"]
+sha256 = "d905d102a59a106cc2c1ac881921c76971cce1e64c8f97a9468b04737a0d319c"
+
+[[files]]
+path = "workspace/packages/lib_one/src/lib_one/__init__.py"
+roles = ["input"]
+sha256 = "1bf7ba1c6474882e67a311526620f954743b32ae41cb23636f842624676a11d9"
+
+[[files]]
+path = "workspace/packages/lib_one/src/lib_one/workers.py"
+roles = ["input"]
+sha256 = "a40c04aa22c369fa354406d31613f110878d800e33ddd428e124b513762b3635"
+
+[[files]]
+path = "workspace/packages/skip/pyproject.toml"
+roles = ["input"]
+sha256 = "f8f4a6747e04f7930048925b3e79be0ece2f023ddfcf0f3fb0e67cb55041b766"
+
+[[files]]
+path = "workspace/pyproject.toml"
+roles = ["input"]
+sha256 = "5f25fb75d73450a5cad0a807b608f6515d595d2134c8116f0537004ecaf5f694"
+
+[[files]]
+path = "workspace/requirements.txt"
+roles = ["input"]
+sha256 = "2f492efe6e4e9ca4b144e8a38fb5f24c7195570f2fcced1ef82240e7a37180f8"
+
+[[files]]
+path = "workspace_member.txt"
+roles = ["expected"]
+sha256 = "cd7bf492ca56aa70354bf2a9ddd1e9f47555be5077c3226ffda6cac6ec701be0"
+
+[[files]]
+path = "pep621-valid/pyproject.toml.fixture"
+roles = ["input"]
+sha256 = "61641c3d47a77349a99e2bcd61a6460db6231420d25c1f857624850007f665af"
+
+[[files]]
+path = "poetry-valid/pyproject.toml.fixture"
+roles = ["input"]
+sha256 = "cf5dfb56ee95313f35a1705d46a380b23f99ac81401a400ed23e387b1d691784"
+
+[[files]]
+path = "poetry-invalid/pyproject.toml.fixture"
+roles = ["input"]
+sha256 = "63e0cdac22fc9141cb5d8e081061b33f0a0b606cf909b7bbd9478ecc5d610ad7"
+
+[[files]]
+path = "uv-valid/pyproject.toml.fixture"
+roles = ["input"]
+sha256 = "9711a69dfceb7379a01b705d978e396b5aa5b31facf8cd329d7ae05a81f68e80"
+
+[[files]]
+path = "uv-invalid/pyproject.toml.fixture"
+roles = ["input"]
+sha256 = "38680357d901ed305aed65b3ffe7790c952a1f161cf7ce91984f288256df2d38"
+
+[[files]]
+path = "pip-valid/requirements.txt.fixture"
+roles = ["input"]
+sha256 = "da383f152caa6f4e01ce843a19746994fc5475122fdb846374d868ce91236dab"
+
+[[files]]
+path = "pip-invalid/requirements.txt.fixture"
+roles = ["input"]
+sha256 = "f8cb3baf12c313579bcd24d3a2863c658927bf696068f16129d53775d6d2c9c4"
+
+[[files]]
+path = "pipenv-valid/Pipfile.fixture"
+roles = ["input"]
+sha256 = "27348c51f0abe51c6211cecbd421bd8b259e19d76373d80654fb9e8ee4b3157e"
+
+[[files]]
+path = "pipenv-invalid/Pipfile.fixture"
+roles = ["input"]
+sha256 = "b305875e6d7eb1eb954c0cd5a5e4161bac9e83a856865a8f6c7bef1112f95af8"
+
+# Parser cases recorded at ad635e6a3a1b285981c1425ad146f10053a3fc63 before adapter instrumentation.
+[[files]]
+path = "pep621-valid.txt"
+roles = ["expected"]
+sha256 = "c2e87432322e5bf93f133283e91dbddce07761f984be9bd5fd4e95afd8b24161"
+
+[[files]]
+path = "poetry-valid.txt"
+roles = ["expected"]
+sha256 = "2057b6f3988b43ebbc10061b3cfcaa6c6a82964d07e313a87b9fe2e19cd7836c"
+
+[[files]]
+path = "poetry-invalid.txt"
+roles = ["expected"]
+sha256 = "8bbdf0f0ed01e7a4eeea0e56f1810ff70fa4c97044da8d5c95cebf244a5d58c6"
+
+[[files]]
+path = "uv-valid.txt"
+roles = ["expected"]
+sha256 = "7f204bdef54296f500e10814b56c60826be71569695f01922fcdf2f383065c8f"
+
+[[files]]
+path = "uv-invalid.txt"
+roles = ["expected"]
+sha256 = "70ef2f12ed5310ae3f9e8b61b9468c95a0a1fa10b495ed2b138c8b774cc792ec"
+
+[[files]]
+path = "pip-valid.txt"
+roles = ["expected"]
+sha256 = "c666389a308b5d8d45d46ebf3e64fe11481e2cf9cb0b61c3304fa38b8a9a05d0"
+
+[[files]]
+path = "pip-invalid.txt"
+roles = ["expected"]
+sha256 = "821f36d4d55875849b99364917e69216818a40cebdbf1cb8a96d89822fddffeb"
+
+[[files]]
+path = "pipenv-valid.txt"
+roles = ["expected"]
+sha256 = "344855d472ca6220e89acccbf1a5db248d9a58137eacc5b2a07e7d52f419d3a0"
+
+[[files]]
+path = "pipenv-invalid.txt"
+roles = ["expected"]
+sha256 = "b8a349492affdd9b31a16c4274ef4e77cf7558dd513d16b82cd0880fe568e727"
+
+[[files]]
+path = "given-package/pkg/__init__.py.fixture"
+roles = ["input"]
+sha256 = "338fe56acd579f530028c185a67c09822ea0d815e0cd3adeecc84f498bbc86e4"
+
+[[files]]
+path = "given-package.txt"
+roles = ["expected"]
+sha256 = "e0761690b8bd4706fb1ec009489f89c51b14d82d5bd2bbde358dd492483a6b4b"
+
+[components]
+"project.members_of" = "src/domain/patterns/service.rs"
+"project.placed_in" = "src/domain/packages/service.rs"
+"project.holdings_in" = "src/domain/packages/service.rs"
+"project.wirings_in" = "src/domain/dependencies/service.rs"
+"project.links_skipped" = "src/domain/manifests/service.rs"
+"project.links_needed" = "src/domain/manifests/service.rs"
+"module_context.given" = "src/domain/module_context/service.rs"
+"project.manifest.valid" = "src/inbound/use_cases/project/use_case.rs"
+"project.manifest.invalid" = "src/inbound/use_cases/project/use_case.rs"
+"links.resolve" = "src/domain/links/service.rs"
+"packages.merge" = "src/domain/merging/service.rs"
+"project.module_context" = "src/outbound/module_context/adapters/filesystem/adapter.rs"
+"parser.pep621.valid" = "src/outbound/manifest_reading/adapters/pep621/adapter.rs"
+"parser.pep621.invalid" = "src/outbound/manifest_reading/adapters/pep621/adapter.rs"
+"parser.poetry.valid" = "src/outbound/manifest_reading/adapters/poetry/adapter.rs"
+"parser.poetry.invalid" = "src/outbound/manifest_reading/adapters/poetry/adapter.rs"
+"parser.uv.valid" = "src/outbound/manifest_reading/adapters/uv/adapter.rs"
+"parser.uv.invalid" = "src/outbound/manifest_reading/adapters/uv/adapter.rs"
+"parser.pip.valid" = "src/outbound/manifest_reading/adapters/pip/adapter.rs"
+"parser.pip.invalid" = "src/outbound/manifest_reading/adapters/pip/adapter.rs"
+"parser.pipenv.valid" = "src/outbound/manifest_reading/adapters/pipenv/adapter.rs"
+"parser.pipenv.invalid" = "src/outbound/manifest_reading/adapters/pipenv/adapter.rs"
+"manifest.analyzed_source" = "src/domain/manifests/collections/manifests/analyzed_source/item.rs"
+"manifest.file_package" = "src/domain/manifests/collections/manifests/file_package/item.rs"
+"manifest.manifest_diagnostic" = "src/domain/manifests/collections/manifests/manifest_diagnostic/item.rs"
+"manifest.module_identity" = "src/domain/manifests/collections/manifests/module_identity/item.rs"
+"manifest.package_dependency" = "src/domain/manifests/collections/manifests/package_dependency/item.rs"
+"manifest.project_namespace_membership" = "src/domain/manifests/collections/manifests/project_namespace_membership/item.rs"
+"project_namespace.memberships" = "src/domain/project_namespace/service.rs"
+"manifest.source_dependency" = "src/domain/manifests/collections/manifests/source_dependency/item.rs"
+"manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
+
+[operations]
+"project.members_of" = 1
+"project.placed_in" = 1
+"project.holdings_in" = 1
+"project.wirings_in" = 1
+"project.links_skipped" = 1
+"project.links_needed" = 1
+"module_context.given" = 1
+"project.manifest.valid" = 1
+"project.manifest.invalid" = 1
+"links.resolve" = 1
+"packages.merge" = 1
+"project.module_context" = 1
+"parser.pep621.valid" = 1
+"parser.pep621.invalid" = 1
+"parser.poetry.valid" = 1
+"parser.poetry.invalid" = 1
+"parser.uv.valid" = 1
+"parser.uv.invalid" = 1
+"parser.pip.valid" = 1
+"parser.pip.invalid" = 1
+"parser.pipenv.valid" = 1
+"parser.pipenv.invalid" = 1
+"manifest.analyzed_source" = 1
+"manifest.file_package" = 1
+"manifest.manifest_diagnostic" = 1
+"manifest.module_identity" = 1
+"manifest.package_dependency" = 1
+"manifest.project_namespace_membership" = 1
+"project_namespace.memberships" = 1
+"manifest.source_dependency" = 1
+"manifest.workspace_member" = 1
+
+[entry_clocks]
+"project.members_of" = "ryo_python::domain::patterns::service::WorkspaceMatcher.members_of"
+"project.placed_in" = "ryo_python::domain::packages::service::PackageReader.placed_in"
+"project.holdings_in" = "ryo_python::domain::packages::service::PackageReader.holdings_in"
+"project.wirings_in" = "ryo_python::domain::dependencies::service::DependencyReader.wirings_in"
+"project.links_skipped" = "ryo_python::domain::manifests::service::ManifestsService.links_demand"
+"project.links_needed" = "ryo_python::domain::manifests::service::ManifestsService.links_demand"
+"module_context.given" = "ryo_python::domain::module_context::service::InventoryResolver.given"
+"project.manifest.valid" = "python.project.manifest"
+"project.manifest.invalid" = "python.project.manifest"
+"links.resolve" = "ryo_python::domain::links::service::LinkResolver.linked"
+"packages.merge" = "ryo_python::domain::merging::service::MergingService.merged"
+"project.module_context" = "ryo_python::outbound::module_context::adapters::filesystem::adapter::ModuleContextFilesystemAdapter.resolve"
+"parser.pep621.valid" = "ryo_python::outbound::manifest_reading::adapters::pep621::adapter::ManifestReadingPep621Adapter.read"
+"parser.pep621.invalid" = "ryo_python::outbound::manifest_reading::adapters::pep621::adapter::ManifestReadingPep621Adapter.read"
+"parser.poetry.valid" = "ryo_python::outbound::manifest_reading::adapters::poetry::adapter::ManifestReadingPoetryAdapter.read"
+"parser.poetry.invalid" = "ryo_python::outbound::manifest_reading::adapters::poetry::adapter::ManifestReadingPoetryAdapter.read"
+"parser.uv.valid" = "ryo_python::outbound::manifest_reading::adapters::uv::adapter::ManifestReadingUvAdapter.read"
+"parser.uv.invalid" = "ryo_python::outbound::manifest_reading::adapters::uv::adapter::ManifestReadingUvAdapter.read"
+"parser.pip.valid" = "ryo_python::outbound::manifest_reading::adapters::pip::adapter::ManifestReadingPipAdapter.read"
+"parser.pip.invalid" = "ryo_python::outbound::manifest_reading::adapters::pip::adapter::ManifestReadingPipAdapter.read"
+"parser.pipenv.valid" = "ryo_python::outbound::manifest_reading::adapters::pipenv::adapter::ManifestReadingPipenvAdapter.read"
+"parser.pipenv.invalid" = "ryo_python::outbound::manifest_reading::adapters::pipenv::adapter::ManifestReadingPipenvAdapter.read"
+"manifest.analyzed_source" = "ryo_python::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem.read"
+"manifest.file_package" = "ryo_python::domain::manifests::collections::manifests::file_package::item::FilePackageItem.read"
+"manifest.manifest_diagnostic" = "ryo_python::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem.read"
+"manifest.module_identity" = "ryo_python::domain::manifests::collections::manifests::module_identity::item::ModuleIdentityItem.read"
+"manifest.package_dependency" = "ryo_python::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem.read"
+"manifest.project_namespace_membership" = "ryo_python::domain::manifests::collections::manifests::project_namespace_membership::item::ProjectNamespaceMembershipItem.read"
+"project_namespace.memberships" = "ryo_python::domain::project_namespace::service::ProjectNamespaceService.memberships"
+"manifest.source_dependency" = "ryo_python::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem.read"
+"manifest.workspace_member" = "ryo_python::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read"
+
+[[points]]
+operation = "manifest.analyzed_source"
+point = "ryo_python::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.file_package"
+point = "ryo_python::domain::manifests::collections::manifests::file_package::item::FilePackageItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.manifest_diagnostic"
+point = "ryo_python::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.module_identity"
+point = "ryo_python::domain::manifests::collections::manifests::module_identity::item::ModuleIdentityItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.package_dependency"
+point = "ryo_python::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.project_namespace_membership"
+point = "ryo_python::domain::manifests::collections::manifests::project_namespace_membership::item::ProjectNamespaceMembershipItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "project_namespace.memberships"
+point = "ryo_python::domain::project_namespace::service::ProjectNamespaceService.memberships"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.source_dependency"
+point = "ryo_python::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.workspace_member"
+point = "ryo_python::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.pep621.valid"
+point = "ryo_python::outbound::manifest_reading::adapters::pep621::adapter::ManifestReadingPep621Adapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.pep621.invalid"
+point = "ryo_python::outbound::manifest_reading::adapters::pep621::adapter::ManifestReadingPep621Adapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.poetry.valid"
+point = "ryo_python::outbound::manifest_reading::adapters::poetry::adapter::ManifestReadingPoetryAdapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.poetry.invalid"
+point = "ryo_python::outbound::manifest_reading::adapters::poetry::adapter::ManifestReadingPoetryAdapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.uv.valid"
+point = "ryo_python::outbound::manifest_reading::adapters::uv::adapter::ManifestReadingUvAdapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.uv.invalid"
+point = "ryo_python::outbound::manifest_reading::adapters::uv::adapter::ManifestReadingUvAdapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.pip.valid"
+point = "ryo_python::outbound::manifest_reading::adapters::pip::adapter::ManifestReadingPipAdapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.pip.invalid"
+point = "ryo_python::outbound::manifest_reading::adapters::pip::adapter::ManifestReadingPipAdapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.pipenv.valid"
+point = "ryo_python::outbound::manifest_reading::adapters::pipenv::adapter::ManifestReadingPipenvAdapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.pipenv.invalid"
+point = "ryo_python::outbound::manifest_reading::adapters::pipenv::adapter::ManifestReadingPipenvAdapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "project.module_context"
+point = "ryo_python::outbound::module_context::adapters::filesystem::adapter::ModuleContextFilesystemAdapter.resolve"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"project.members_of" = ["project-answer"]
+"project.placed_in" = ["project-answer"]
+"project.holdings_in" = ["project-answer"]
+"project.wirings_in" = ["project-answer"]
+"project.links_skipped" = ["project-answer"]
+"project.links_needed" = ["project-answer"]
+"module_context.given" = ["project-answer"]
+"project.manifest.valid" = ["project-answer"]
+"project.manifest.invalid" = ["project-answer"]
+"links.resolve" = ["project-answer"]
+"packages.merge" = ["project-answer"]
+"parser.pep621.valid" = ["project-answer"]
+"parser.pep621.invalid" = ["project-answer"]
+"parser.poetry.valid" = ["project-answer"]
+"parser.poetry.invalid" = ["project-answer"]
+"parser.uv.valid" = ["project-answer"]
+"parser.uv.invalid" = ["project-answer"]
+"parser.pip.valid" = ["project-answer"]
+"parser.pip.invalid" = ["project-answer"]
+"parser.pipenv.valid" = ["project-answer"]
+"parser.pipenv.invalid" = ["project-answer"]
+"manifest.analyzed_source" = ["project-answer"]
+"manifest.file_package" = ["project-answer"]
+"manifest.manifest_diagnostic" = ["project-answer"]
+"manifest.module_identity" = ["project-answer"]
+"manifest.package_dependency" = ["project-answer"]
+"manifest.project_namespace_membership" = ["project-answer"]
+"project_namespace.memberships" = ["project-answer"]
+"manifest.source_dependency" = ["project-answer"]
+"manifest.workspace_member" = ["project-answer"]
+"project.module_context" = ["project-answer"]
+
+[[points]]
+operation = "links.resolve"
+point = "ryo_python::domain::links::service::LinkResolver.linked"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "packages.merge"
+point = "ryo_python::domain::merging::service::MergingService.merged"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "project.manifest.valid"
+point = "python.project.manifest"
+calls = 1
+counts = { manifests = 3 }
+
+[[points]]
+operation = "project.manifest.invalid"
+point = "python.project.manifest"
+calls = 1
+counts = { manifests = 3 }
+
+[[points]]
+operation = "module_context.given"
+point = "ryo_python::domain::module_context::service::InventoryResolver.given"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "project.links_needed"
+point = "ryo_python::domain::manifests::service::ManifestsService.links_demand"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "project.links_skipped"
+point = "ryo_python::domain::manifests::service::ManifestsService.links_demand"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "project.wirings_in"
+point = "ryo_python::domain::dependencies::service::DependencyReader.wirings_in"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "project.holdings_in"
+point = "ryo_python::domain::packages::service::PackageReader.holdings_in"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "project.placed_in"
+point = "ryo_python::domain::packages::service::PackageReader.placed_in"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "project.members_of"
+point = "ryo_python::domain::patterns::service::WorkspaceMatcher.members_of"
+calls = 1
+counts = {}

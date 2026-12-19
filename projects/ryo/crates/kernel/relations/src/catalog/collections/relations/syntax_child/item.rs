@@ -1,16 +1,23 @@
 //! The `syntax_child` relation: an edge of the syntax tree, ordered under its parent.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::SyntaxChild;
 
-use crate::cells::types::{FileId, Integer, NodeId};
-use crate::terms::types::Symbol;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `syntax_child`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct SyntaxChild;
+impl RelationDeclaration for Declaration {
+    type Item = SyntaxChild;
+}
 
 /// The declaration of `syntax_child`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! syntax_child {
+    (@marker) => {
+        /// `syntax_child`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct SyntaxChild;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -46,5 +53,3 @@ macro_rules! syntax_child {
         }
     };
 }
-
-syntax_child!(row_types);

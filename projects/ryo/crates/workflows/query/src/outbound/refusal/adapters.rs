@@ -1,3 +1,3 @@
 //! Implementations of the `refusal` port.
 
-pub(super) mod unspanned;
+pub(crate) mod unspanned;

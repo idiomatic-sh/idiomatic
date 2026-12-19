@@ -1,54 +1,102 @@
 //! The contract and number blocks shared by the closed term vocabularies.
+use ryo_table::table::types::NameText;
+use ryo_tree::tree_read::types::ChildOrdinal;
 
-/// Where each closed set's words begin among the numbers a name can have: a word is a name that
-/// no file has to write down, so it is found by its number.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum WordBlock {
-    /// The words of `DeclarationKind`.
+/// Projection of a closed vocabulary requested by a query.
+#[derive(Clone, Copy, Debug, strum::IntoStaticStr)]
+pub enum VocabularyPoint {
+    /// Dispatch and collect a complete, ordered set of words.
+    #[strum(serialize = "relations.terms.words")]
+    Words,
+    /// Enumerate `DeclarationKind` spellings.
+    #[strum(serialize = "relations.words.declaration")]
     Declaration,
-    /// A name a callable binds to an argument or to a result.
+    /// Enumerate `ParameterKind` spellings.
+    #[strum(serialize = "relations.words.parameter")]
     Parameter,
-    /// The words of `ValueKind`.
+    /// Enumerate `ValueKind` spellings.
+    #[strum(serialize = "relations.words.value")]
     Value,
-    /// The words of `MappingKind`.
+    /// Enumerate `MappingKind` spellings.
+    #[strum(serialize = "relations.words.mapping")]
     Mapping,
-    /// The words of `DependencyKind`.
+    /// Enumerate `DependencyKind` spellings.
+    #[strum(serialize = "relations.words.dependency")]
     Dependency,
-    /// The reasons a language declares for a value it cannot resolve statically, by their place in its list.
-    Unknown,
-    /// The words of `DependencyOrigin`.
+    /// Enumerate `DependencyOrigin` spellings.
+    #[strum(serialize = "relations.words.origin")]
     Origin,
 }
 
-/// The handle of `Terms`: each closed word set implements it, so `term_symbol` takes any of them. Implemented by
-/// `DeclarationKind`, `ParameterKind`, `ValueKind`, `MappingKind`, `DependencyKind` and `DependencyOrigin`.
-pub trait Term: Copy {
-    /// The block of numbers the set's words are in.
-    const BLOCK: WordBlock;
-    /// The word's number within its set.
-    fn number(self) -> ryo_tree::ChildOrdinal;
-    /// The word as text, for where it leaves the engine.
-    fn text(self) -> ryo_table::NameText<'static>;
+/// Static spellings and wire order of a closed vocabulary.
+pub trait VocabulariesItem: Clone + Send + Sync {
+    /// The vocabulary's public wire value.
+    type Word;
+    /// Measurement identified by this vocabulary’s own wire declaration.
+    const POINT: VocabularyPoint;
+    /// Look up a single ordinal without collecting the block.
+    ///
+    /// # Errors
+    /// Return the original ordinal when it has no spelling in this vocabulary.
+    fn spelling_at(&self, number: ChildOrdinal) -> Result<NameText<'static>, ChildOrdinal>;
+    /// Collect every declared spelling in wire order.
+    fn ordered_words(&self) -> Vec<NameText<'static>>;
 }
 
-/// Keep the numeric encoder and static spelling decoder on the same wire ordinals.
-macro_rules! vocabulary_ordinals {
-    ($kind:ident, $block:ident; $( $variant:ident = $ordinal:literal ),+ $(,)?) => {
-        impl Term for $kind {
+/// Use the declared wire ordinal for both directions of the vocabulary codec.
+macro_rules! vocabulary_conversions {
+    ($(#[$doc:meta])* $kind:ident, $block:ident; $( $(#[$variant_doc:meta])* $variant:ident = $ordinal:literal ),+ $(,)?) => {
+        impl Term for crate::terms::types::$kind {
             const BLOCK: WordBlock = WordBlock::$block;
-            fn number(self) -> ChildOrdinal {
-                let ordinal: u32 = match self { $( Self::$variant => $ordinal, )+ };
-                ordinal.into()
-            }
-            fn text(self) -> NameText<'static> {
-                let text: &'static str = self.into();
-                text.into()
+        }
+
+        impl From<crate::terms::types::$kind> for ChildOrdinal {
+            fn from(word: crate::terms::types::$kind) -> Self {
+                let ordinal: u32 = match word { $( crate::terms::types::$kind::$variant => $ordinal, )+ };
+                Self::from(ordinal)
             }
         }
-        /// Static spelling of an ordinal in this densely numbered vocabulary.
-        #[inline]
-        pub(in crate::terms) fn spelling_at(number: ChildOrdinal) -> Option<NameText<'static>> {
-            match u32::from(number) { $( $ordinal => Some($kind::$variant.text()), )+ _ => None }
+
+        impl From<crate::terms::types::$kind> for NameText<'static> {
+            fn from(word: crate::terms::types::$kind) -> Self {
+                let text: &'static str = word.into();
+                Self::from(text)
+            }
+        }
+
+        impl TryFrom<ChildOrdinal> for crate::terms::types::$kind {
+            type Error = ChildOrdinal;
+
+            fn try_from(number: ChildOrdinal) -> Result<Self,Self::Error> {
+                match u32::from(number) {
+                    $( $ordinal => Ok(Self::$variant), )+
+                    _ => Err(number),
+                }
+            }
+        }
+    };
+}
+
+/// Bind the member's projection to the selected worker kit.
+macro_rules! vocabulary_ordinals {
+    ($kind:ident, $block:ident) => {
+        impl<I: Instruments> VocabulariesItem for $kind<I> {
+            type Word = crate::terms::types::$kind;
+            const POINT: super::super::interface::VocabularyPoint =
+                super::super::interface::VocabularyPoint::$block;
+
+            #[inline]
+            fn spelling_at(&self, number: ChildOrdinal) -> Result<NameText<'static>, ChildOrdinal> {
+                crate::terms::types::$kind::try_from(number).map(NameText::from)
+            }
+
+            fn ordered_words(&self) -> Vec<NameText<'static>> {
+                self.0.measure(Self::POINT.into(), || {
+                    crate::terms::types::$kind::iter()
+                        .map(NameText::from)
+                        .collect()
+                })
+            }
         }
     };
 }

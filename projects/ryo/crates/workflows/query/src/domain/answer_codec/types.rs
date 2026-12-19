@@ -1,13 +1,13 @@
 //! Plain data types for framed answer payloads and deterministic scope/file keys.
-
 use super::constants::{CONTENT_DIGEST_BYTES, DIGEST_KEY_BYTES};
 use crate::domain::decode::types::{EmittedRow, Skipped, Unknown};
-use core::fmt;
-use ryo_language::{EntryObservation, FilePath};
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use instrumentation::PointName;
+use ryo_language::author::types::{EntryObservation, FilePath, ProjectDependency};
 
 /// One-byte discriminant tag read or written in a framed answer payload.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DiscriminantTag(pub u8);
+pub(crate) struct DiscriminantTag(pub u8);
 
 impl From<u8> for DiscriminantTag {
     #[inline]
@@ -16,15 +16,15 @@ impl From<u8> for DiscriminantTag {
     }
 }
 
-impl fmt::Display for DiscriminantTag {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for DiscriminantTag {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         write!(f, "{}", self.0)
     }
 }
 
 /// Owned UTF-8 text framed into a cache key or unread record.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SeedText(pub Box<str>);
+pub(crate) struct SeedText(pub Box<str>);
 
 impl From<String> for SeedText {
     #[inline]
@@ -56,7 +56,7 @@ impl AsRef<str> for SeedText {
 
 /// Native file mode bits hashed into a file cache key.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct FileModeBits(pub u32);
+pub(crate) struct FileModeBits(pub u32);
 
 impl From<u32> for FileModeBits {
     #[inline]
@@ -67,7 +67,7 @@ impl From<u32> for FileModeBits {
 
 /// Compact discriminant tag encoding a file's executable permission state in a file cache key.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ExecutableFlagTag(pub u8);
+pub(crate) struct ExecutableFlagTag(pub u8);
 
 impl From<u8> for ExecutableFlagTag {
     #[inline]
@@ -80,7 +80,7 @@ impl From<u8> for ExecutableFlagTag {
 ///
 /// `0` = available, `1` = missing, `2` = unreadable, `3` = unstable, `4` = too large.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ReadStateTag(pub u8);
+pub(crate) struct ReadStateTag(pub u8);
 
 impl From<u8> for ReadStateTag {
     #[inline]
@@ -89,25 +89,25 @@ impl From<u8> for ReadStateTag {
     }
 }
 
-/// Owned framed payload bytes produced by [`super::service::encode_payload`].
+/// Owned framed payload bytes produced by [`super::interface::AnswerCodecServicePort::encode_payload`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct EncodedPayload(pub Vec<u8>);
+pub(crate) struct EncodedPayload(pub Vec<u8>);
 
 /// Borrowed byte slice decoded or hashed by `answer_codec`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct EncodedSlice<'a>(pub &'a [u8]);
+pub(crate) struct EncodedSlice<'a>(pub &'a [u8]);
 
 /// Raw 16-byte key digest derived for a request scope or file version.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DigestKey(pub [u8; DIGEST_KEY_BYTES]);
+pub(crate) struct DigestKey(pub [u8; DIGEST_KEY_BYTES]);
 
 /// Full 32-byte content digest of a file's bytes or a module catalog's contents.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ContentDigest(pub [u8; CONTENT_DIGEST_BYTES]);
+pub(crate) struct ContentDigest(pub [u8; CONTENT_DIGEST_BYTES]);
 
 /// Unread file pair stored in a framed scope payload without importing outbound types.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UnreadRecord {
+pub(crate) struct UnreadRecord {
     /// Repository-relative file path.
     pub path: FilePath,
     /// Original failure wording.
@@ -116,7 +116,7 @@ pub struct UnreadRecord {
 
 /// Complete replayable payload stored for one request scope or single file record.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ScopePayload {
+pub(crate) struct ScopePayload {
     /// Decoded emitted rows.
     pub emitted_rows: Vec<EmittedRow>,
     /// Skipped rule/file pairs.
@@ -127,11 +127,13 @@ pub struct ScopePayload {
     pub unread_files: Vec<UnreadRecord>,
     /// Disk entry observations made outside the file inventory that must still hold on cache hit.
     pub observed_entries: Vec<EntryObservation>,
+    /// Consulted project dependencies (including unlisted files and fingerprints) validated on hit.
+    pub consulted_dependencies: Vec<ProjectDependency>,
 }
 
 /// One framed file entry included in a request scope key.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FileKeySeed {
+pub(crate) struct FileKeySeed {
     /// Repository-relative file path.
     pub path: FilePath,
     /// Full native permission mode bits.
@@ -146,7 +148,7 @@ pub struct FileKeySeed {
 
 /// One linked language identity hashed into [`ScopeKeySeed`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ScopeLanguageSeed {
+pub(crate) struct ScopeLanguageSeed {
     /// Registered language name.
     pub name: SeedText,
     /// Language provider build identity.
@@ -157,7 +159,7 @@ pub struct ScopeLanguageSeed {
 
 /// One rule identity hashed into [`ScopeKeySeed`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ScopeRuleSeed {
+pub(crate) struct ScopeRuleSeed {
     /// Rule identifier.
     pub id: SeedText,
     /// Root query source identifier.
@@ -172,7 +174,7 @@ pub struct ScopeRuleSeed {
 
 /// Complete pure inputs framed to derive a deterministic scope key.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ScopeKeySeed {
+pub(crate) struct ScopeKeySeed {
     /// Ordered linked language identities.
     pub languages: Vec<ScopeLanguageSeed>,
     /// Active source language spelling.
@@ -187,6 +189,31 @@ pub struct ScopeKeySeed {
     pub hosted: Vec<ContentDigest>,
     /// Digest of project authority, given project inventory, search scope, and corpus mode.
     pub project_digest: ContentDigest,
+    /// Per-rule duplicate-key retention policy tag (`0` = `OnePerKey`, `1` = `EveryRow`).
+    pub row_keeping: DiscriminantTag,
+    /// Unclaimed non-code file reporting policy tag (`0` = `Ignore`, `1` = `Report`).
+    pub unclaimed: DiscriminantTag,
     /// Ordered effective file versions participating in this scope.
     pub files: Vec<FileKeySeed>,
+}
+
+/// Closed vocabulary for query key derivation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum KeyPoint {
+    /// Project inputs hashed into the scope seed.
+    ProjectDigest,
+    /// Final hash over the assembled scope seed.
+    ScopeKey,
+}
+impl From<KeyPoint> for PointName {
+    fn from(value: KeyPoint) -> Self {
+        match value {
+            KeyPoint::ProjectDigest => {
+                const { instrumentation::point_literal(super::constants::POINT_PROJECT_DIGEST) }
+            }
+            KeyPoint::ScopeKey => {
+                const { instrumentation::point_literal(super::constants::POINT_SCOPE_KEY) }
+            }
+        }
+    }
 }

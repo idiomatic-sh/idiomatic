@@ -2,22 +2,26 @@
 //! port's own types: `[tool.poetry]` for the package, `dependencies`, `group.<name>.dependencies` and the legacy `dev-dependencies` for
 //! its requirements. A requirement is a version, a table (`version`, `optional`, `path`, `git` with `branch`, `tag` or `rev`, `url`,
 //! `markers`, `platform`, `python`, `extras`), or a list of tables.
-
+use super::adapter::ManifestReadingPoetryAdapter;
 use super::constants::{INTERPRETER, MAIN};
-use crate::domain::dependencies::interface::Dependencies as _;
-use crate::domain::dependencies::service::DependenciesService;
+use crate::domain::dependencies::interface::DependenciesServicePort;
 use crate::domain::packages::constants::TOOL_TABLE;
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
+use crate::domain::packages::interface::PackagesServicePort;
 use crate::domain::packages::types::{
     Checkout, Declared, Interpreter, ManifestPath, Naming, PackageName, Reference, Requirement,
     Revision, Specifier, Written,
 };
 use crate::domain::patterns::types::{Directory, PatternPart};
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use ryo_language::{DependencyKind, DependencyOrigin, NameText, Optionality, ToolMessage};
+use ryo_language::DependencyKind;
+use ryo_language::DependencyOrigin;
+use ryo_language::NameText;
+use ryo_language::Optionality;
+use ryo_language::author::types::ToolMessage;
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use toml::de::Error as DeError;
+use toml::{Table, Value};
 
 /// A string value read from a Poetry table.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -51,7 +55,7 @@ struct ManifestSchema {
 #[derive(Debug, Default, Deserialize)]
 struct ToolSchema {
     /// The `[tool.poetry]` table.
-    poetry: Option<toml::Value>,
+    poetry: Option<Value>,
 }
 
 /// A `[tool.poetry]`.
@@ -61,10 +65,10 @@ struct PoetrySchema {
     name: Option<PoetryTextSchema>,
     /// The packages it runs with, by name.
     #[serde(default)]
-    dependencies: BTreeMap<PoetryKeySchema, toml::Value>,
+    dependencies: BTreeMap<PoetryKeySchema, Value>,
     /// The packages it is developed with, in Poetry's older form.
     #[serde(default, rename = "dev-dependencies")]
-    dev_dependencies: BTreeMap<PoetryKeySchema, toml::Value>,
+    dev_dependencies: BTreeMap<PoetryKeySchema, Value>,
     /// The groups of dependencies, by name.
     #[serde(default)]
     group: BTreeMap<PoetryKeySchema, GroupSchema>,
@@ -75,7 +79,7 @@ struct PoetrySchema {
 struct GroupSchema {
     /// The packages the group holds, by name.
     #[serde(default)]
-    dependencies: BTreeMap<PoetryKeySchema, toml::Value>,
+    dependencies: BTreeMap<PoetryKeySchema, Value>,
 }
 
 /// A dependency written as a table.
@@ -106,111 +110,118 @@ struct DependencyTableSchema {
     version: Option<PoetryTextSchema>,
 }
 
-/// The requirements a dependency is: one for each table it is written as.
-fn requirements(
-    name: NameText<'_>,
-    dependency: toml::Value,
-    kind: DependencyKind,
-    directory: Directory<'_>,
-) -> Result<Vec<Requirement>, ManifestReadingError> {
-    let raw_name = <&str>::from(name);
-    let unreadable = |error: toml::de::Error| ManifestReadingError::Unreadable {
-        reason: ToolMessage::from(format!(
-            "invalid Poetry dependency {raw_name:?}: {}",
-            error.message()
-        )),
-    };
-    let tables: Vec<DependencyTableSchema> = match dependency {
-        toml::Value::Table(table) => vec![table.try_into().map_err(unreadable)?],
-        toml::Value::Array(each) => each
-            .into_iter()
-            .map(|table| table.try_into().map_err(unreadable))
-            .collect::<Result<Vec<_>, _>>()?,
-        toml::Value::String(version) => vec![DependencyTableSchema {
-            version: Some(PoetryTextSchema(version)),
-            ..DependencyTableSchema::default()
-        }],
-        toml::Value::Integer(_)
-        | toml::Value::Float(_)
-        | toml::Value::Boolean(_)
-        | toml::Value::Datetime(_) => {
-            return Err(ManifestReadingError::Unreadable {
-                reason: ToolMessage::from(format!(
-                    "Poetry dependency {raw_name:?} must be a version string, table, or array of tables"
-                )),
-            });
-        }
-    };
-    Ok(tables
-        .into_iter()
-        .map(|table| {
-            let platform = table
-                .platform
-                .as_ref()
-                .map(|platform| format!("sys_platform == '{}'", platform.0));
-            let written = match (&table.markers, platform) {
-                (Some(markers), Some(platform)) => {
-                    format!("{raw_name} ; ({}) and {platform}", markers.0)
-                }
-                (Some(markers), None) => format!("{raw_name} ; {}", markers.0),
-                (None, Some(platform)) => format!("{raw_name} ; {platform}"),
-                (None, None) => raw_name.to_owned(),
-            };
-            let optional = if table.optional.0 {
-                Optionality::Optional
-            } else {
-                Optionality::Required
-            };
-            let origin = if table.path.is_some() {
-                DependencyOrigin::Path
-            } else if table.git.is_some() {
-                DependencyOrigin::Git
-            } else if table.url.is_some() {
-                DependencyOrigin::Url
-            } else {
-                DependencyOrigin::Registry
-            };
-            let specifier = Specifier(table.version.map_or_else(String::new, |ver| ver.0).into());
-            let checkout = Checkout {
-                branch: Revision(
-                    table
-                        .branch
-                        .map_or_else(String::new, |branch| branch.0)
-                        .into(),
-                ),
-                tag: Revision(table.tag.map_or_else(String::new, |tag| tag.0).into()),
-                revision: Revision(table.rev.map_or_else(String::new, |rev| rev.0).into()),
-            };
-            Requirement {
-                checkout,
-                interpreter: Interpreter(table.python.map_or_else(String::new, |py| py.0).into()),
-                exact: DependenciesService.poetry_exactness(&specifier),
-                specifier,
-                written: Written(written.into()),
-                kind,
-                optional,
-                origin,
-                reference: table.path.map_or(Reference::Named, |path| {
-                    PackagesService.locating(directory, PatternPart(path.0.as_str()))
-                }),
-            }
-        })
-        .collect())
+impl From<PoetryTextSchema> for Specifier {
+    fn from(text: PoetryTextSchema) -> Self {
+        Self(text.0.into())
+    }
 }
 
-impl TryFrom<ManifestSchema> for Declared {
-    type Error = ManifestReadingError;
+impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPoetryAdapter<I, P, D> {
+    /// The requirements a dependency is: one for each table it is written as.
+    fn requirements(
+        &self,
+        name: NameText<'_>,
+        dependency: Value,
+        kind: DependencyKind,
+        directory: Directory<'_>,
+    ) -> Result<Vec<Requirement>, ManifestReadingError> {
+        let raw_name = <&str>::from(name);
+        let unreadable = |error: DeError| ManifestReadingError::Unreadable {
+            reason: ToolMessage::from(format!(
+                "invalid Poetry dependency {raw_name:?}: {}",
+                error.message()
+            )),
+        };
+        let tables: Vec<DependencyTableSchema> = match dependency {
+            Value::Table(table) => vec![table.try_into().map_err(unreadable)?],
+            Value::Array(each) => each
+                .into_iter()
+                .map(|table| table.try_into().map_err(unreadable))
+                .collect::<Result<Vec<_>, _>>()?,
+            Value::String(version) => vec![DependencyTableSchema {
+                version: Some(PoetryTextSchema(version)),
+                ..DependencyTableSchema::default()
+            }],
+            Value::Integer(_) | Value::Float(_) | Value::Boolean(_) | Value::Datetime(_) => {
+                return Err(ManifestReadingError::Unreadable {
+                    reason: ToolMessage::from(format!(
+                        "Poetry dependency {raw_name:?} must be a version string, table, or array of tables"
+                    )),
+                });
+            }
+        };
+        Ok(tables
+            .into_iter()
+            .map(|table| {
+                let platform = table
+                    .platform
+                    .as_ref()
+                    .map(|platform| format!("sys_platform == '{}'", platform.0));
+                let written = match (&table.markers, platform) {
+                    (Some(markers), Some(platform)) => {
+                        format!("{raw_name} ; ({}) and {platform}", markers.0)
+                    }
+                    (Some(markers), None) => format!("{raw_name} ; {}", markers.0),
+                    (None, Some(platform)) => format!("{raw_name} ; {platform}"),
+                    (None, None) => raw_name.to_owned(),
+                };
+                let optional = if table.optional.0 {
+                    Optionality::Optional
+                } else {
+                    Optionality::Required
+                };
+                let origin = if table.path.is_some() {
+                    DependencyOrigin::Path
+                } else if table.git.is_some() {
+                    DependencyOrigin::Git
+                } else if table.url.is_some() {
+                    DependencyOrigin::Url
+                } else {
+                    DependencyOrigin::Registry
+                };
+                let specifier = Specifier::from(table.version.unwrap_or_default());
+                let checkout = Checkout {
+                    branch: Revision(
+                        table
+                            .branch
+                            .map_or_else(String::new, |branch| branch.0)
+                            .into(),
+                    ),
+                    tag: Revision(table.tag.map_or_else(String::new, |tag| tag.0).into()),
+                    revision: Revision(table.rev.map_or_else(String::new, |rev| rev.0).into()),
+                };
+                Requirement {
+                    checkout,
+                    interpreter: Interpreter(
+                        table.python.map_or_else(String::new, |py| py.0).into(),
+                    ),
+                    exact: self.requirements.dependencies.poetry_exactness(&specifier),
+                    specifier,
+                    written: Written(written.into()),
+                    kind,
+                    optional,
+                    origin,
+                    reference: table.path.map_or(Reference::Named, |path| {
+                        self.requirements
+                            .packages
+                            .locating(directory, PatternPart(path.0.as_str()))
+                    }),
+                }
+            })
+            .collect())
+    }
 
-    fn try_from(schema: ManifestSchema) -> Result<Self, Self::Error> {
+    /// Translate Poetry dependency groups and local paths into a package declaration.
+    fn project(&self, schema: ManifestSchema) -> Result<Declared, ManifestReadingError> {
         let poetry = schema.poetry;
         let directory = Directory(&schema.directory.0);
         let mut all = Vec::new();
-        let mut table = |dependencies: BTreeMap<PoetryKeySchema, toml::Value>,
+        let mut table = |dependencies: BTreeMap<PoetryKeySchema, Value>,
                          kind: DependencyKind|
          -> Result<(), ManifestReadingError> {
             for (name, dependency) in dependencies {
                 if name.0 != INTERPRETER {
-                    all.extend(requirements(
+                    all.extend(self.requirements(
                         NameText::from(name.0.as_str()),
                         dependency,
                         kind,
@@ -230,7 +241,7 @@ impl TryFrom<ManifestSchema> for Declared {
             table(group.dependencies, kind)?;
         }
         table(poetry.dev_dependencies, DependencyKind::Dev)?;
-        Ok(Self {
+        Ok(Declared {
             name: poetry.name.map_or(Naming::Unnamed, |name| {
                 Naming::Named(PackageName(name.0.into()))
             }),
@@ -241,33 +252,34 @@ impl TryFrom<ManifestSchema> for Declared {
             overrides: Vec::new(),
         })
     }
-}
 
-/// What the Poetry tables of the text of the `pyproject.toml` at `manifest` declare.
-///
-/// # Errors
-///
-/// `Unreadable` when the text is not TOML.
-pub(super) fn declared(
-    manifest: &ManifestPath,
-    text: NameText<'_>,
-) -> Result<Declared, ManifestReadingError> {
-    let unreadable = |error: toml::de::Error| ManifestReadingError::Unreadable {
-        reason: ToolMessage::from(error.message().to_owned()),
-    };
-    let pyproject: toml::Table = toml::from_str(<&str>::from(text)).map_err(unreadable)?;
-    let tool = match pyproject.get(TOOL_TABLE) {
-        Some(table) => table.clone().try_into::<ToolSchema>().map_err(unreadable)?,
-        None => ToolSchema::default(),
-    };
-    let poetry = match tool.poetry {
-        Some(table) => table.try_into::<PoetrySchema>().map_err(unreadable)?,
-        None => PoetrySchema::default(),
-    };
-    Declared::try_from(ManifestSchema {
-        directory: PoetryDirectorySchema(PackagesService.directory_of(manifest).0.into()),
-        poetry,
-    })
+    /// What the Poetry tables of the text of the `pyproject.toml` at `manifest` declare.
+    ///
+    /// # Errors
+    ///
+    /// `Unreadable` when the text is not TOML.
+    pub(super) fn declared(
+        &self,
+        manifest: &ManifestPath,
+        text: NameText<'_>,
+    ) -> Result<Declared, ManifestReadingError> {
+        let unreadable = |error: DeError| ManifestReadingError::Unreadable {
+            reason: ToolMessage::from(error.message().to_owned()),
+        };
+        let pyproject: Table = toml::from_str(<&str>::from(text)).map_err(unreadable)?;
+        let tool = match pyproject.get(TOOL_TABLE) {
+            Some(table) => table.clone().try_into::<ToolSchema>().map_err(unreadable)?,
+            None => ToolSchema::default(),
+        };
+        let poetry = match tool.poetry {
+            Some(table) => table.try_into::<PoetrySchema>().map_err(unreadable)?,
+            None => PoetrySchema::default(),
+        };
+        self.project(ManifestSchema {
+            directory: PoetryDirectorySchema(Directory::from(manifest).0.into()),
+            poetry,
+        })
+    }
 }
 
 #[cfg(test)]

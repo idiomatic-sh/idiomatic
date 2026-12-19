@@ -41,8 +41,7 @@ def test_style_failure_has_its_own_mandatory_quality_group(product):
     assert "pr" in pr_quality["groups"]
     assert "cargo clippy" in " ".join(pr_quality["run"])
     workflow = (ROOT / ".github/workflows/check.yml").read_text()
-    # Single asymptote check in check-linux: PR runs `pr --diff "origin/${BASE_REF:-main}"` (working-tree ratchet via Asymptote 0.2.3),
-    # while main / workflow_dispatch runs `lint,clippy,pr-main`.
+    # Pull requests select checks against their base branch. Main and manual runs use the full quality groups.
     assert "BASE_REF: ${{ github.base_ref }}" in workflow
     assert "'pr --diff \"origin/${BASE_REF:-main}\"' || 'lint,clippy,pr-main'" in workflow
     for line in workflow.splitlines():

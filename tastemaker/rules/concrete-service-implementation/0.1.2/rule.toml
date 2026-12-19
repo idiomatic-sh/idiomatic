@@ -1,0 +1,378 @@
+description = "Each service.rs defines a concrete service. Every concrete service implements a ServicePort with production methods."
+why = "A service exposes behavior through a contract across module boundaries. Check the outer implementation target against its declaration, following type aliases, direct imports and explicit crate or sibling paths within a source tree. Require a method body on the port implementation. A top-level domain adapter must implement an external contract. Use its enclosing module placement to distinguish nested services. Inherent methods, unrelated traits, blanket implementations and test-only code cannot establish the contract. A wildcard import in the implementation scope can shadow the apparent consumer crate, so it cannot establish external ownership. This syntax check assumes conventional Rust paths and does not expand macros. Compile a separate caller against the consumer crate’s exact trait to verify identity, including re-exports and renamed dependencies. Test guards are structural. A test atom is mandatory unless negated or inside a multi-branch choice. Feature combinations are not evaluated."
+
+query = '''
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let children = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let files = select id, file, span from nodes where kind = "source-file";
+let tree = project(from="syntax-tree", columns=["id","kind","text"]);
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=cfg-tests);
+let mandatory-tests = antijoin(left=cfg-tests, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let gated = axis(from=test-only, relation="syntax-child", direction=descendant, domain=nodes);
+let descendants = select related as id from gated;
+let tests = union(left=test-only, right=descendants);
+let items = antijoin(left=children, right=tests, left-on=["id"], right-on=["id"]);
+let types = select l.parent as scope, l.id as id, l.kind as kind, r.file as file, r.span as span, r.name as name from items as l join "defines" as r on l.id = r.id where glob_any(l.kind,"{struct,enum,union,type-alias}");
+let services = select * from types where kind != "type-alias" and glob_any(name, "?*Service");
+let service-files = select * from files where glob_any(file, "**/service.rs");
+let local-structs = select l.file as file from services as l join files as r on l.scope = r.id where l.kind = "struct";
+
+let lists = select l.id as impl, r.id as list from items as l join children as r on l.id = r.parent where l.kind = "impl" and r.kind = "assoc-item-list";
+let functions = select l.impl as impl, r.id as id from lists as l join children as r on l.list = r.parent where r.kind = "fn";
+let methods = select l.impl as impl from functions as l join items as r on l.id = r.parent where r.kind = "block-expr";
+let for-words = select id from "syntax-tree" where kind = "for-kw";
+let separators = select l.parent as impl, l.ordinal as pos from "syntax-child" as l join for-words as r on l.child = r.id;
+let candidates = select l.impl as impl, r.pos as pos from methods as l join separators as r on l.impl = r.impl;
+let parts = select l.impl as impl, l.pos as sep, r.ordinal as pos, r.child as id from candidates as l join "syntax-child" as r on l.impl = r.parent;
+let paths = select l.id as id, r.id as path from children as l join children as r on l.id = r.parent where l.kind = "path-type" and r.kind = "path";
+let references = select l.id as id, r.file as file, r.target as target from paths as l join "reference" as r on l.path = r.occurrence;
+let heads = select l.impl as impl, r.file as file, r.target as target from parts as l join references as r on l.id = r.id where l.pos < l.sep;
+let uses = select id, parent as scope from items where kind = "use";
+let occurrences = select occurrence as id, binding, target from "static-import";
+let import-paths = axis(from=uses, relation="syntax-child", direction=descendant, domain=occurrences);
+let imports = select l.scope as scope, r.binding as binding, r.target as target from import-paths as l join occurrences as r on l.related = r.id;
+let scoped-heads = select l.impl as impl, l.target as target, r.parent as scope from heads as l join items as r on l.impl = r.id;
+let imported = select l.impl as impl, r.target as target from scoped-heads as l join imports as r on l.scope = r.scope and l.target = r.binding;
+let written = antijoin(left=heads, right=imported, left-on=["impl"], right-on=["impl"]);
+let plain = select impl, target from written;
+let traits = union(left=plain, right=imported);
+let names = replace(from=traits, text="target", pattern="^.*::", replacement="", output="name");
+let behavior = select impl from names where glob_any(name, "?*ServicePort");
+
+let targets = select l.impl as owner, l.id as ty from parts as l join behavior as r on l.impl = r.impl where l.pos > l.sep;
+let aliases = select l.id as owner, r.id as ty from types as l join children as r on l.id = r.parent where l.kind = "type-alias" and glob_any(r.kind, "{path-type,paren-type}");
+let outer = union(left=targets, right=aliases);
+let parens = select l.id as src, r.id as dst from children as l join children as r on l.id = r.parent where l.kind = "paren-type" and glob_any(r.kind, "{path-type,paren-type}");
+let unwrap = closure(edges=parens, source="src", destination="dst");
+let inner = select l.owner as owner, r.dst as ty from outer as l join unwrap as r on l.ty = r.src;
+let types-used = union(left=outer, right=inner);
+let paths-used = select l.owner as owner, r.file as file, r.target as target from types-used as l join references as r on l.ty = r.id;
+let params = select l.parent as impl, r.id as param from children as l join children as r on l.id = r.parent where l.kind = "generic-param-list" and r.kind = "type-param";
+let identifiers = select l.impl as impl, r.id as ident from params as l join children as r on l.param = r.parent where r.kind = "name";
+let words = select l.impl as impl, r.child as token from identifiers as l join "syntax-child" as r on l.ident = r.parent;
+let generic = select l.impl as impl, r.text as name from words as l join "syntax-tree" as r on l.token = r.id;
+let concrete = antijoin(left=paths-used, right=generic, left-on=["owner","target"], right-on=["impl","name"]);
+let uses-by-scope = select l.owner as owner, l.target as target, r.parent as scope from concrete as l join items as r on l.owner = r.id;
+let renamed = select l.owner as owner, r.target as target, l.scope as scope from uses-by-scope as l join imports as r on l.scope = r.scope and l.target = r.binding;
+let direct = antijoin(left=uses-by-scope, right=renamed, left-on=["owner"], right-on=["owner"]);
+let scoped = union(left=direct, right=renamed);
+let local = select l.owner as src, r.id as dst from scoped as l join types as r on l.scope = r.scope where l.target = r.name or l.target = concat("self::",r.name);
+
+let packages = replace(from=files, text="file", pattern="(^|/)src/.*$", replacement="", output="package");
+let relative = replace(from=packages, text="file", pattern="^(.*/)?src/|[.]rs$", replacement="", output="relative");
+let modules = replace(from=relative, text="relative", pattern="^(lib|main)$|/mod$", replacement="", output="module");
+let prefixes = replace(from=modules, text="module", pattern="/", replacement="::", output="prefix");
+let directories = replace(from=prefixes, text="prefix", pattern="(^|::)[^:]+$", replacement="", output="parent");
+let catalog = select l.id as id, l.name as name, r.package as package, r.prefix as prefix from types as l join directories as r on l.scope = r.id;
+let located = select l.owner as owner, l.target as target, r.package as package, r.parent as parent from scoped as l join directories as r on l.scope = r.id;
+let paths-by-name = replace(from=located, text="target", pattern="^.*::", replacement="", output="name");
+let absolute = select l.owner as src, r.id as dst from paths-by-name as l join catalog as r on l.package = r.package and l.name = r.name where l.target = concat("crate::",r.prefix,"::",r.name) or (r.prefix = "" and l.target = concat("crate::",r.name));
+let relative-paths = select * from paths-by-name where starts_with(target,"super::");
+let siblings = replace(from=relative-paths, text="target", pattern="^super::|::[^:]+$", replacement="", output="sibling");
+let nearby = select l.owner as src, r.id as dst from siblings as l join catalog as r on l.package = r.package and l.name = r.name where (l.target = concat("super::",r.name) and l.parent = r.prefix) or (l.parent = "" and l.sibling = r.prefix) or r.prefix = concat(l.parent,"::",l.sibling);
+let qualified = union(left=absolute, right=nearby);
+let edges = union(left=local, right=qualified);
+let reached = closure(edges=edges, source="src", destination="dst");
+let placed-shells = select path from "tastemaker.placed" where package = "idiomatic.arch" and spec = "domain-adapter" and template = "concept-module";
+let adapter-shells = replace(from=placed-shells, text="path", pattern="^", replacement="", output="shell");
+let shells = replace(from=service-files, text="file", pattern="/service[.]rs$", replacement=".rs", output="shell");
+let adapter-files = select l.file as file from shells as l join adapter-shells as r on l.shell = r.shell;
+let adapters = select l.id as id from services as l join adapter-files as r on l.file = r.file;
+let matching = select r.dst as id from behavior as l join reached as r on l.impl = r.src;
+let ordinary = antijoin(left=matching, right=adapters, left-on=["id"], right-on=["id"]);
+let qualified-ports = select impl, target from names where glob_any(name, "?*ServicePort") and glob_any(target, "*::*") and not glob_any(target, "{self,super,crate}::*");
+let crates = replace(from=qualified-ports, text="target", pattern="::.*$", replacement="", output="binding");
+let candidates-by-scope = select l.impl as impl, l.binding as binding, r.parent as scope from crates as l join items as r on l.impl = r.id;
+let local-modules = select l.parent as scope, r.name as binding from items as l join "defines" as r on l.id = r.id where l.kind = "module";
+let local-imports = select scope, binding from imports where glob_any(target, "{self,super,crate,self::*,super::*,crate::*}");
+let shadowing = union(left=local-modules, right=local-imports);
+let unshadowed = antijoin(left=candidates-by-scope, right=shadowing, left-on=["scope","binding"], right-on=["scope","binding"]);
+let globs = select scope from imports where binding = "*" or ends_with(target,"::*");
+let external = antijoin(left=unshadowed, right=globs, left-on=["scope"], right-on=["scope"]);
+let imported-ports = select r.dst as id from external as l join reached as r on l.impl = r.src;
+let bound = union(left=ordinary, right=imported-ports);
+
+let absent = antijoin(left=service-files, right=local-structs, left-on=["file"], right-on=["file"]);
+let detached = antijoin(left=services, right=bound, left-on=["id"], right-on=["id"]);
+let missing = select file, span from absent;
+let absent-rows = extend(from=missing, values={"name":"*Service", "problem":"missing concrete service struct"});
+let detached-names = select file, span, name from detached;
+let detached-rows = extend(from=detached-names, values={"problem":"no production ServicePort implementation with a method"});
+let findings = union(left=absent-rows, right=detached-rows);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "{problem} for `{name}`"
+help = "Define the concrete service in this module and implement a <Role>ServicePort on that type. A top-level domain adapter must use the consumer crate’s trait via an explicit import or qualified path. Replace wildcard imports in that scope with explicit names."
+
+[given]
+include = ["**/src/**/*.rs"]
+
+[[scenarios]]
+id = "external-contract"
+scenario = "A generic worker implements an inherited external contract without a local interface."
+given.files.'src/read/service.rs' = '''
+pub struct ReadService<I>(I);
+impl<I> other::ReadServicePort<I> for ReadService<I> { fn read(&self) {} }
+'''
+
+[[scenarios]]
+id = "same-module"
+scenario = "Another implementer, a service used as a type argument and a matching name in another file cannot prove this service."
+given.files.'src/read/service.rs' = '''
+struct ReadService;
+impl ReadService { pub fn new() -> Self { Self } }
+impl ReadServicePort for Other<ReadService> { fn read(&self) {} }
+impl ReadServicePort for AnotherService { fn read(&self) {} }
+'''
+given.files.'src/search/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self) {} }'
+given.files.'src/write/service.rs' = 'pub fn write() {}'
+then.findings = [
+  { path = "src/read/service.rs", line = 1 },
+  { path = "src/search/service.rs", line = 1 },
+  { path = "src/write/service.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "no-service"
+scenario = "Interface-only, data-only, item and adapter files do not have a service obligation."
+given.files.'src/read/interface.rs' = 'pub trait Read {}'
+given.files.'src/read/types.rs' = 'pub struct Position;'
+given.files.'src/read/collections/kinds/word/item.rs' = 'pub struct Word;'
+given.files.'src/outbound/disk/adapter.rs' = 'pub struct Disk;'
+given.files.'src/search/service.rs' = 'struct SearchService; impl SearchServicePort for SearchService { fn search(&self) {} }'
+
+[[scenarios]]
+id = "second-service"
+scenario = "A working peer cannot satisfy the obligation for a second service or a foreign namesake."
+given.files.'src/read/service.rs' = '''
+struct ReadService;
+impl crate::api::ReadServicePort for ReadService { fn read(&self) {} }
+struct WriteService;
+struct CountService;
+impl external::CountServicePort for other::CountService { fn count(&self) {} }
+'''
+then.findings = [
+  { path = "src/read/service.rs", line = 3 },
+  { path = "src/read/service.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "formatting-and-markers"
+scenario = "Qualified and aliased formatting implementations and an empty marker do not expose domain behavior."
+given.files.'src/read/service.rs' = '''
+use core::fmt::Debug as Format;
+struct ReadService;
+impl std::fmt::Debug for ReadService { fn fmt(&self, f: &mut Formatter) -> Result { todo!() } }
+struct WriteService;
+impl Format for WriteService { fn fmt(&self, f: &mut Formatter) -> Result { todo!() } }
+impl MarkerServicePort for WriteService {}
+'''
+then.findings = [
+  { path = "src/read/service.rs", line = 2 },
+  { path = "src/read/service.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "test-only"
+scenario = "Production evidence must survive removing test-only impl blocks and methods."
+given.files.'src/read/service.rs' = '''
+struct ReadService;
+#[cfg(test)] impl ReadServicePort for ReadService { fn read(&self) {} }
+struct WriteService;
+impl WriteServicePort for WriteService { #[cfg(test)] fn write(&self) {} }
+struct CountService;
+#[cfg(all(unix, test))] impl CountServicePort for CountService { fn count(&self) {} }
+#[cfg(test)] struct FakeService;
+struct LiveService;
+#[cfg(not(test))] impl LiveServicePort for LiveService { fn live(&self) {} }
+'''
+then.findings = [
+  { path = "src/read/service.rs", line = 1 },
+  { path = "src/read/service.rs", line = 3 },
+  { path = "src/read/service.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "blanket"
+scenario = "A blanket target can shadow the nominal service name or mention it as a type argument."
+given.files.'src/read/service.rs' = '''
+struct ReadService;
+impl<ReadService> LookupServicePort for ReadService { fn lookup(&self) {} }
+impl<T> OtherServicePort<ReadService> for T { fn other(&self) {} }
+impl<T> HandleServicePort for Box<ReadService> { fn handle(&self) {} }
+'''
+then.findings = [{ path = "src/read/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "test-only-service"
+scenario = "A test-only service cannot be the production service of this file."
+given.files.'src/read/service.rs' = '''
+#[cfg(any(test))] struct ReadService;
+#[cfg(test)] impl ReadServicePort for ReadService { fn read(&self) {} }
+'''
+then.findings = [{ path = "src/read/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "imported-contract"
+scenario = "An imported operation on the explicitly local target still counts alongside a formatting trait."
+given.files.'src/read/service.rs' = '''
+use library::QueryServicePort as Read;
+struct ReadService<I>(I);
+impl<I> Read for self::ReadService<I> { fn read(&self) {} }
+impl<I> core::fmt::Debug for ReadService<I> { fn fmt(&self, f: &mut Formatter) -> Result { todo!() } }
+'''
+
+[[scenarios]]
+id = "production-paths"
+scenario = "A concrete service needs a ServicePort operation even outside service.rs. Other behavior roles and misleading imports cannot stand in for it."
+given.files.'src/lib.rs' = '''
+use crate::api::Render as DrawServicePort;
+struct DrawService;
+impl DrawServicePort for DrawService { fn draw(&self) {} }
+struct RouteService;
+impl RouteUseCase for RouteService { fn route(&self) {} }
+struct PublishService;
+impl PublishOutboundPort for PublishService { fn publish(&self) {} }
+struct QueueService;
+impl EnqueueItem for QueueService { fn push(&self) {} }
+struct HelloService;
+impl HelloServicePort for HelloService { fn say(&self); }
+struct UnboundService;
+impl ServicePort for UnboundService { fn call(&self) {} }
+'''
+given.files.'src/domain/stats/data.rs' = 'enum TallyService { First, Next }'
+given.files.'src/composition.rs' = 'struct AttachService;'
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 4 },
+  { path = "src/lib.rs", line = 6 },
+  { path = "src/lib.rs", line = 8 },
+  { path = "src/lib.rs", line = 10 },
+  { path = "src/lib.rs", line = 12 },
+  { path = "src/domain/stats/data.rs", line = 1 },
+  { path = "src/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "split-implementation"
+scenario = "An explicit crate or sibling path, a direct import or a chain of aliases can reach the declared service across modules."
+given.files.'core/src/lib.rs' = 'struct RootService;'
+given.files.'core/src/catalog/service.rs' = '''
+pub struct IndexService<T>(T);
+pub type Entries<T> = IndexService<T>;
+pub struct TagService;
+pub struct ListService;
+'''
+given.files.'core/src/catalog/mod.rs' = 'pub struct BookService;'
+given.files.'core/src/catalog/behavior.rs' = '''
+use crate::catalog::service::Entries as Table;
+use super::service::TagService;
+use library::IndexServicePort as Catalog;
+type Local<T> = Table<T>;
+impl<T> Catalog for Local<T> { fn put(&self) {} }
+impl LabelServicePort for TagService { fn mark(&self) {} }
+impl ListServicePort for super::service::ListService { fn list(&self) {} }
+impl RootServicePort for crate::RootService { fn run(&self) {} }
+impl LinkServicePort for super::BookService { fn link(&self) {} }
+'''
+given.files.'core/src/shelf.rs' = 'impl ReadServicePort for crate::catalog::BookService { fn find(&self) {} }'
+
+[[scenarios]]
+id = "split-namesakes"
+scenario = "A foreign namesake or shadowing alias in another package, module or generic cannot prove a local implementation."
+given.files.'north/src/area/service.rs' = '''
+struct FerryService;
+struct BusService;
+struct TrainService;
+struct TramService;
+'''
+given.files.'south/src/area/dispatch.rs' = 'impl SendServicePort for crate::area::service::FerryService { fn send(&self) {} }'
+given.files.'north/src/area/dispatch.rs' = '''
+use elsewhere::BusService as Vehicle;
+impl SendServicePort for Vehicle { fn send(&self) {} }
+impl SendServicePort for crate::other::service::TrainService { fn send(&self) {} }
+type Tram = foreign::TramService;
+impl SendServicePort for Tram { fn send(&self) {} }
+'''
+given.files.'north/src/other/service.rs' = 'struct TrainService;'
+then.findings = [
+  { path = "north/src/area/service.rs", line = 1 },
+  { path = "north/src/area/service.rs", line = 2 },
+  { path = "north/src/area/service.rs", line = 3 },
+  { path = "north/src/area/service.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "inline"
+scenario = "Inline production declarations are checked by scope, including an implementation beside an unrelated namesake. Test modules provide no evidence."
+given.files.'src/drivers.rs' = '''
+mod north { struct TideService; }
+mod south {
+    struct TideService;
+    impl ReadServicePort for TideService { fn read(&self) {} }
+}
+struct ClockService;
+#[cfg(test)]
+mod proof {
+    struct FakeService;
+    impl TickServicePort for super::ClockService { fn tick(&self) {} }
+}
+'''
+then.findings = [
+  { path = "src/drivers.rs", line = 1 },
+  { path = "src/drivers.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "scoped-imports"
+scenario = "A port alias in another module cannot turn a local formatting or utility trait into a contract."
+given.files.'src/output.rs' = '''
+mod text {
+    use crate::contracts::TextServicePort as Render;
+    struct PageService;
+    impl Render for PageService { fn render(&self) {} }
+}
+mod images {
+    use crate::utilities::Format as Render;
+    struct PageService;
+    impl Render for PageService { fn render(&self) {} }
+}
+'''
+then.findings = [{ path = "src/output.rs", line = 8 }]
+
+[[scenarios]]
+id = "nested-test-guards"
+scenario = "A nested mandatory test guard cannot witness a production implementation. A mixed alternative and negated test stay eligible."
+given.files.'src/read/service.rs' = '''
+struct LeafService;
+#[cfg(all(not(any(unix, windows)), test))] impl LeafServicePort for LeafService { fn leaf(&self) {} }
+struct CutService;
+impl CutServicePort for CutService { #[cfg(all(any(test), unix))] fn cut(&self) {} }
+struct ShowService;
+#[cfg(all(any(test, unix), not(miri)))] impl ShowServicePort for ShowService { fn show(&self) {} }
+struct ViewService;
+#[cfg(not(test))] impl ViewServicePort for ViewService { fn view(&self) {} }
+'''
+then.findings = [
+  { path = "src/read/service.rs", line = 1 },
+  { path = "src/read/service.rs", line = 3 },
+]

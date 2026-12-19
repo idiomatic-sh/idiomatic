@@ -1,0 +1,42 @@
+description = "A hex's adapters module: one module per captured implementation."
+why = "The crate factory reaches each private implementation through its crate-visible module."
+content = '''
+//! The {{ port }} port's implementations, one module each.
+{% for implementation in captures.implementation | default([]) %}
+pub(crate) mod {{ implementation }};
+{%- endfor %}
+{% if (scaffold | default(false)) and implementation is defined and implementation not in (captures.implementation | default([])) %}
+pub(crate) mod {{ implementation }};
+{% endif %}
+'''
+
+[params]
+port = { type = "identifier", from = "directory-name", description = "The outbound port, the directory the file sits in." }
+
+[given]
+file = 'adapters.rs'
+params = { port = 'names' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'adapters.rs' = '''
+//! The names port's implementations, one module each.
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'adapters.rs' = '''
+//! The names port's implementations, one module each.
+
+
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'adapters#count', path = '.' },
+]

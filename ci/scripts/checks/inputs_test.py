@@ -1,4 +1,4 @@
-"""What every `asymptote.toml` promises under Asymptote 0.2.3: literal tools, `groups` arrays, no retired `inputs` or `group` keys."""
+"""Check the CLI release and the tool schema shared by repository and project manifests."""
 
 from __future__ import annotations
 
@@ -8,9 +8,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 
 
-def test_every_manifest_uses_asymptote_0_2_3_schema() -> None:
+def test_repository_pins_the_ci_release() -> None:
     root_manifest = tomllib.loads((ROOT / "asymptote.toml").read_text(encoding="utf-8"))
-    assert root_manifest["asymptote"] == "0.2.3"
+    assert root_manifest["asymptote"] == "0.2.4"
+
+
+def test_every_manifest_uses_the_current_tool_schema() -> None:
     for manifest in [ROOT / "asymptote.toml", *sorted(ROOT.glob("projects/*/asymptote.toml"))]:
         data = tomllib.loads(manifest.read_text(encoding="utf-8"))
         for tool in data.get("tools", []):

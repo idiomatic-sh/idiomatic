@@ -1,15 +1,19 @@
 //! The package manifest's shape as npm and Yarn write it, with the overrides pnpm writes in it, and its conversion to a package
 //! declaration.
-
-use crate::domain::catalogs::interface::Catalogs as _;
-use crate::domain::catalogs::service::CatalogsService;
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
+use super::adapter::ManifestReadingNpmAdapter;
+use crate::domain::catalogs::interface::CatalogEntriesServicePort;
+use crate::domain::packages::interface::ManifestPathsServicePort;
 use crate::domain::packages::types::{
-    Binding, Declared, ManifestKind, ManifestPath, PackageName, RepositoryPath, Spec, Version,
+    Binding, Declared, Directory, ManifestKind, ManifestPath, PackageName, RepositoryPath, Spec,
+    Version,
 };
+use crate::domain::requirements::interface::RequirementsServicePort;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use ryo_language::{DependencyKind, FilePath, ManifestFile, Optionality};
+use globset::GlobBuilder;
+use ryo_language::DependencyKind;
+use ryo_language::Optionality;
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,14 +31,6 @@ struct NpmKeySchema(String);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(transparent)]
 struct NpmFlagSchema(bool);
-
-/// The manifest to read and the files its workspace globs may match.
-pub(super) struct NpmManifestSchema<'a> {
-    /// The manifest's path and text.
-    pub manifest: &'a ManifestFile,
-    /// The repository's files, which the workspace globs select members from.
-    pub candidates: &'a [FilePath],
-}
 
 /// `workspaces`: the member globs, as a list or under `packages`.
 #[derive(Deserialize)]
@@ -114,96 +110,107 @@ struct PeerMetaSchema {
     optional: NpmFlagSchema,
 }
 
-/// The specs the manifest puts in the place of every dependency on a package, by its name: npm's `overrides`, then Yarn's
-/// `resolutions`, then pnpm's `overrides`, the first that names a package kept. A key that selects only some of a package's
-/// dependents is no override of a dependency's own.
-fn overrides_of(
-    overrides: BTreeMap<NpmKeySchema, OverrideSchema>,
-    resolutions: BTreeMap<NpmKeySchema, NpmTextSchema>,
-    pnpm: Option<PnpmSchema>,
-) -> BTreeMap<PackageName, Version> {
-    let mut found = BTreeMap::new();
-    let written = overrides
-        .into_iter()
-        .filter_map(|(key, each)| match each {
-            OverrideSchema::Spec(spec) => Some((key, spec)),
-            OverrideSchema::Nested { own } => own.map(|spec| (key, spec)),
-        })
-        .chain(resolutions)
-        .chain(pnpm.unwrap_or_default().overrides);
-    for (key, spec) in written {
-        if let Some(name) = CatalogsService.overridden(Binding(&key.0)) {
-            let _: &mut Version = found.entry(name).or_insert(Version(spec.0.into()));
-        }
+impl From<NpmTextSchema> for PackageName {
+    fn from(name: NpmTextSchema) -> Self {
+        Self(name.0.into())
     }
-    found
 }
 
-/// Selects workspace member manifests matching `workspaces` globs from `candidates`.
-fn workspace_members(
-    base: crate::domain::packages::types::Directory<'_>,
-    manifest_path: &FilePath,
-    candidates: &[FilePath],
-    workspaces: Option<NpmWorkspacesSchema>,
-) -> Result<Vec<ManifestPath>, ManifestReadingError> {
-    let mut members = BTreeSet::new();
-    let patterns = match workspaces {
-        Some(
-            NpmWorkspacesSchema::List(patterns)
-            | NpmWorkspacesSchema::Object { packages: patterns },
-        ) => patterns,
-        None => Vec::new(),
-    };
-    let mut includes = Vec::new();
-    let mut excludes = Vec::new();
-    for pattern in patterns {
-        let (negated, pattern) = pattern
-            .0
-            .strip_prefix('!')
-            .map_or((false, pattern.0.as_str()), |pattern| (true, pattern));
-        let pattern = PackagesService.relative(base, RepositoryPath(pattern));
-        let matcher = globset::GlobBuilder::new(&pattern.0)
-            .literal_separator(true)
-            .build()
-            .map_err(|error| ManifestReadingError::Unreadable(error.to_string().into()))?
-            .compile_matcher();
-        if negated {
-            excludes.push(matcher);
-        } else {
-            includes.push(matcher);
-        }
-    }
-    for candidate in candidates {
-        let candidate_path = candidate.as_ref();
-        if candidate != manifest_path
-            && PackagesService.is_package(RepositoryPath(candidate_path)) == ManifestKind::Package
-            && includes.iter().any(|pattern| {
-                pattern.is_match(PackagesService.directory(RepositoryPath(candidate_path)).0)
+impl<I, P: ManifestPathsServicePort, C: CatalogEntriesServicePort, R: RequirementsServicePort>
+    ManifestReadingNpmAdapter<I, P, C, R>
+{
+    /// The specs the manifest puts in the place of every dependency on a package, by its name: npm's `overrides`, then Yarn's
+    /// `resolutions`, then pnpm's `overrides`, the first that names a package kept. A key that selects only some of a package's
+    /// dependents is no override of a dependency's own.
+    fn overrides_of(
+        &self,
+        overrides: BTreeMap<NpmKeySchema, OverrideSchema>,
+        resolutions: BTreeMap<NpmKeySchema, NpmTextSchema>,
+        pnpm: Option<PnpmSchema>,
+    ) -> BTreeMap<PackageName, Version> {
+        let mut found = BTreeMap::new();
+        let written = overrides
+            .into_iter()
+            .filter_map(|(key, each)| match each {
+                OverrideSchema::Spec(spec) => Some((key, spec)),
+                OverrideSchema::Nested { own } => own.map(|spec| (key, spec)),
             })
-            && !excludes.iter().any(|pattern| {
-                pattern.is_match(PackagesService.directory(RepositoryPath(candidate_path)).0)
-            })
-        {
-            let _: bool = members.insert(ManifestPath(candidate_path.into()));
+            .chain(resolutions)
+            .chain(pnpm.into_iter().flat_map(|settings| settings.overrides));
+        for (key, spec) in written {
+            if let Some(name) = self.catalogs.overridden(Binding(&key.0)) {
+                let _: &mut Version = found.entry(name).or_insert(Version(spec.0.into()));
+            }
         }
+        found
     }
-    Ok(members.into_iter().collect())
-}
 
-impl TryFrom<NpmManifestSchema<'_>> for Declared {
-    type Error = ManifestReadingError;
+    /// Selects workspace member manifests matching `workspaces` globs from `candidates`.
+    fn workspace_members(
+        &self,
+        base: Directory<'_>,
+        manifest_path: &FilePath,
+        candidates: &[FilePath],
+        workspaces: Option<NpmWorkspacesSchema>,
+    ) -> Result<Vec<ManifestPath>, ManifestReadingError> {
+        let mut members = BTreeSet::new();
+        let patterns = match workspaces {
+            Some(
+                NpmWorkspacesSchema::List(patterns)
+                | NpmWorkspacesSchema::Object { packages: patterns },
+            ) => patterns,
+            None => Vec::new(),
+        };
+        let mut includes = Vec::new();
+        let mut excludes = Vec::new();
+        for pattern in patterns {
+            let (negated, pattern) = pattern
+                .0
+                .strip_prefix('!')
+                .map_or((false, pattern.0.as_str()), |pattern| (true, pattern));
+            let pattern = self.packages.relative(base, RepositoryPath(pattern));
+            let matcher = GlobBuilder::new(&pattern.0)
+                .literal_separator(true)
+                .build()
+                .map_err(|error| ManifestReadingError::Unreadable(error.to_string().into()))?
+                .compile_matcher();
+            if negated {
+                excludes.push(matcher);
+            } else {
+                includes.push(matcher);
+            }
+        }
+        for candidate in candidates {
+            let candidate_path = candidate.as_ref();
+            if candidate != manifest_path
+                && self.packages.is_package(RepositoryPath(candidate_path)) == ManifestKind::Package
+                && includes.iter().any(|pattern| {
+                    pattern.is_match(self.packages.directory(RepositoryPath(candidate_path)).0)
+                })
+                && !excludes.iter().any(|pattern| {
+                    pattern.is_match(self.packages.directory(RepositoryPath(candidate_path)).0)
+                })
+            {
+                let _: bool = members.insert(ManifestPath(candidate_path.into()));
+            }
+        }
+        Ok(members.into_iter().collect())
+    }
 
-    fn try_from(input: NpmManifestSchema<'_>) -> Result<Self, Self::Error> {
-        let base = PackagesService.directory(RepositoryPath(input.manifest.path.as_ref()));
-        let text = input.manifest.text.as_ref();
+    /// Decode a manifest and apply the provider's package rules.
+    pub(super) fn read(
+        &self,
+        manifest: &ManifestFile,
+        candidates: &[FilePath],
+    ) -> Result<Declared, ManifestReadingError> {
+        let text = manifest.text.as_ref();
         let package: NpmPackageSchema = serde_json::from_str(text)
             .map_err(|error| ManifestReadingError::Unreadable(error.to_string().into()))?;
-        let members = workspace_members(
-            base,
-            &input.manifest.path,
-            input.candidates,
-            package.workspaces,
-        )?;
+        let base = self
+            .packages
+            .directory(RepositoryPath(manifest.path.as_ref()));
+        let members =
+            self.workspace_members(base, &manifest.path, candidates, package.workspaces)?;
         let mut requirements = Vec::new();
         for (table, kind, optional) in [
             (
@@ -244,7 +251,7 @@ impl TryFrom<NpmManifestSchema<'_>> for Declared {
                 } else {
                     optional
                 };
-                requirements.push(CatalogsService.requirement(
+                requirements.push(self.requirements.requirement(
                     base,
                     Binding(&binding.0),
                     Spec(&version.0),
@@ -253,9 +260,9 @@ impl TryFrom<NpmManifestSchema<'_>> for Declared {
                 ));
             }
         }
-        let overrides = overrides_of(package.overrides, package.resolutions, package.pnpm);
+        let overrides = self.overrides_of(package.overrides, package.resolutions, package.pnpm);
         Ok(Declared {
-            name: package.name.map(|name| PackageName(name.0.into())),
+            name: package.name.map(PackageName::from),
             members,
             requirements,
             overrides,
@@ -264,13 +271,6 @@ impl TryFrom<NpmManifestSchema<'_>> for Declared {
     }
 }
 
-/// Read the external manifest into the domain's declaration.
-pub(super) fn read(
-    manifest: &ManifestFile,
-    candidates: &[FilePath],
-) -> Result<Declared, ManifestReadingError> {
-    Declared::try_from(NpmManifestSchema {
-        manifest,
-        candidates,
-    })
-}
+#[cfg(test)]
+#[path = "schemas_test.rs"]
+mod tests;

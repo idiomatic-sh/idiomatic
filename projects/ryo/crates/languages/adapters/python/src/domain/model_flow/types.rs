@@ -1,10 +1,13 @@
 //! The types of the model's `flow` part: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use crate::domain::model_frames::types::{FrameCode, FrameModel};
+use crate::domain::model_frames::types::FrameState;
 use crate::domain::model_lexical::types::NamespaceKey;
 use crate::domain::model_names::types::{KeyHasher, NameCode};
 use crate::domain::model_reaching::types::{FlowReadState, ReachModel};
-use ryo_language::{BindingResolutionRow, Count, Integer, Position};
+use ryo_language::BindingResolutionRow;
+use ryo_language::Count;
+use ryo_language::Integer;
+use ryo_language::Position;
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 
@@ -147,15 +150,6 @@ pub(crate) enum FlowState {
     Incomplete,
 }
 
-/// Alternatives that are open: the frame they join into, and where their arms start among the open arms.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct OpenBranch {
-    /// The frame the arms join into.
-    pub target: FrameCode,
-    /// Where its arms start.
-    pub arms: Count,
-}
-
 /// The flow part of the model, cleared between files.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FlowModel {
@@ -177,15 +171,9 @@ pub(crate) struct FlowModel {
     /// Whether the interpretation reached its end.
     pub state: FlowState,
     /// The frames of the interpretation.
-    pub frames: FrameModel,
+    pub control: FrameState,
     /// What the reach of a name is worked out with.
     pub reach: ReachModel,
-    /// The last frame of each finished phase, by the phase's root.
-    pub phase_frames: HashMap<Position, FrameCode, BuildHasherDefault<KeyHasher>>,
-    /// The open alternatives, innermost last.
-    pub branches: Vec<OpenBranch>,
-    /// The finished arms of the open alternatives.
-    pub arms: Vec<FrameCode>,
 }
 
 /// One deferred type-parameter read paired with its event index.

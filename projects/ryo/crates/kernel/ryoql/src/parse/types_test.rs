@@ -1,4 +1,11 @@
 //! Retained parsed values can cross workers without cloning the fragment map.
+use crate::cases_test as cases;
+use crate::cases_test::FRAGMENT;
+use crate::parse::interface::ParseServicePort as _;
+use crate::parse::types::ParsedModules;
+use crate::parse::types::SharedProgram;
+use instrumentation::Off;
+
 #[test]
 fn retained_parses_can_be_shared_across_workers() {
     fn requires_shared<T>()
@@ -6,18 +13,15 @@ fn retained_parses_can_be_shared_across_workers() {
         T: Send + Sync,
     {
     }
-    requires_shared::<crate::SharedProgram>();
-    requires_shared::<crate::ParsedModules>();
+    requires_shared::<SharedProgram>();
+    requires_shared::<ParsedModules>();
 }
 
 #[test]
 fn cloned_catalog_lends_the_same_immutable_fragments() {
-    use crate::Parse as _;
-    use crate::cases::{FRAGMENT, catalog, parser};
-    use crate::parse::service::{ParseService, fragments};
-    let parsed = ParseService::new(parser(), instrumentation::Off)
-        .modules(&catalog(&[("fragment", FRAGMENT)]))
+    let parsed = crate::factory::new(cases::parser(), Off)
+        .modules(&cases::catalog(&[("fragment", FRAGMENT)]))
         .expect("fragment");
-    assert!(std::ptr::eq(fragments(&parsed), fragments(&parsed.clone())));
-    assert_eq!(fragments(&parsed).len(), 1);
+    assert!(std::ptr::eq(parsed.as_ref(), parsed.clone().as_ref()));
+    assert_eq!(parsed.as_ref().len(), 1);
 }

@@ -1,13 +1,20 @@
 //! Borrowed reads, cursor dispatch and ordered piece selection.
-use super::super::stored_read::fake::{CountingPacked, NULL, ordinal, slot};
-use super::super::tables::recorder::{Crossings, add};
-use crate::subject::row_lookup::service as row_lookup;
-use crate::subject::table::service as table;
-use crate::subject::{
-    CellKind, CellWord, ColumnNumber, ColumnRead, Count, IndexSpare, KeyReach, MatchedRows,
-    RowCount, RowHit, RowNumber, StoredRead, TableColumns, TableRead,
+use super::super::stored_read::fake;
+use super::super::stored_read::fake::{CountingPacked, NULL};
+use super::super::tables::recorder;
+use super::super::tables::recorder::Crossings;
+use crate::subject::column_read::interface::ColumnReadServicePort;
+use crate::subject::row_lookup::types::{ColumnIndex, IndexSpare};
+use crate::subject::stored_read::interface::StoredReadServicePort;
+use crate::subject::table::schema::{ColumnNumber, Shape};
+use crate::subject::table::types::{
+    CellKind, CellWord, Count, KeyReach, MatchedRows, RowCount, RowNumber, WordMap,
 };
-use crate::subject::{ColumnIndex, IndexBuilder, Shape, WordMap};
+use crate::subject::table_columns::interface::TableColumnsServicePort;
+use crate::subject::table_read::interface::TableReadServicePort;
+use instrumentation::Off;
+use ryo_table::row_lookup::interface::RowLookupServicePort as _;
+use ryo_table::table::types::DirectSlice;
 use std::cell::{Cell, OnceCell};
 use std::cmp::Ordering;
 use std::rc::Rc;
@@ -25,32 +32,25 @@ enum Source<'a> {
 #[derive(Clone, Copy)]
 pub(crate) struct CountingReader<'a> {
     source: Source<'a>,
-    indexes: IndexBuilder<instrumentation::Off>,
     counters: &'a Crossings,
 }
 impl<'a> CountingReader<'a> {
     /// Read the raw language namespace or translated table.
-    pub(crate) fn local(
-        table: &'a LocalTable,
-        raw: bool,
-        indexes: IndexBuilder<instrumentation::Off>,
-    ) -> Self {
+    pub(crate) fn local(table: &'a LocalTable, raw: bool) -> Self {
         Self {
             source: Source::Local(table, raw),
-            indexes,
             counters: &table.counters,
         }
     }
     /// Translate a language cell without allocating.
     fn translate(table: &LocalTable, column: usize, value: CellWord) -> CellWord {
-        match table::columns(&table.shape)[column].kind {
+        match table.shape.as_ref()[column].kind {
             CellKind::Node if u64::from(value) != NULL => {
                 (u64::from(value) & u64::from(u32::MAX)).into()
             }
-            CellKind::Symbol => table
-                .words
-                .get()
-                .map_or(value, |mapping| table::run_word(mapping, value)),
+            CellKind::Symbol => table.words.get().map_or(value, |mapping| {
+                CellWord::from(u64::from(u32::from(mapping[value])))
+            }),
             CellKind::Node
             | CellKind::File
             | CellKind::Span
@@ -61,7 +61,9 @@ impl<'a> CountingReader<'a> {
     /// Read the underlying logical word without incrementing interface counters.
     pub(crate) fn word(self, row: usize, column: usize) -> CellWord {
         match self.source {
-            Source::Piece(piece) => piece.cell(ordinal(row).into(), ordinal(column).into()),
+            Source::Piece(piece) => {
+                piece.cell(fake::ordinal(row).into(), fake::ordinal(column).into())
+            }
             Source::Local(table, raw) => match &table.data {
                 Contents::Written(cols) => cols[column][row],
                 Contents::Filled(cols) if raw => cols[column][row],
@@ -73,7 +75,8 @@ impl<'a> CountingReader<'a> {
                     let mut row = row;
                     for piece in pieces {
                         if row < piece.0.rows {
-                            return piece.cell(ordinal(row).into(), ordinal(column).into());
+                            return piece
+                                .cell(fake::ordinal(row).into(), fake::ordinal(column).into());
                         }
                         row -= piece.0.rows;
                     }
@@ -91,7 +94,7 @@ impl<'a> CountingReader<'a> {
             return;
         };
         if !matches!(
-            table::columns(&table.shape)[column].kind,
+            table.shape.as_ref()[column].kind,
             CellKind::Node | CellKind::Symbol
         ) {
             return;
@@ -129,7 +132,7 @@ impl<'a> CountingReader<'a> {
             (false, true) => &self.counters.owned_at,
             (false, false) => &self.counters.owned_cell,
         };
-        add(counter, 1);
+        recorder::add(counter, 1);
     }
     /// Lexicographic ordering for distinct.
     pub(crate) fn compare_rows(self, first: usize, second: usize) -> Ordering {
@@ -139,16 +142,16 @@ impl<'a> CountingReader<'a> {
             .unwrap_or(Ordering::Equal)
     }
 }
-impl StoredRead for CountingReader<'_> {
+impl StoredReadServicePort for CountingReader<'_> {
     fn width(&self) -> Count {
         match self.source {
-            Source::Local(table, _) => table::columns(&table.shape).len().into(),
+            Source::Local(table, _) => table.shape.as_ref().len().into(),
             Source::Piece(schema) => schema.width(),
         }
     }
     fn kind(&self, column: ColumnNumber) -> CellKind {
         match self.source {
-            Source::Local(table, _) => table::columns(&table.shape)[slot(u32::from(column))].kind,
+            Source::Local(table, _) => table.shape.as_ref()[fake::slot(u32::from(column))].kind,
             Source::Piece(schema) => schema.kind(column),
         }
     }
@@ -160,9 +163,9 @@ impl StoredRead for CountingReader<'_> {
     }
     fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord {
         self.count(false);
-        let column = slot(u32::from(column));
+        let column = fake::slot(u32::from(column));
         self.ask(column, 8);
-        self.word(slot(u32::from(row)), column)
+        self.word(fake::slot(u32::from(row)), column)
     }
 }
 /// Cursor to one borrowed column.
@@ -171,21 +174,24 @@ pub(crate) struct CountingColumn<'a> {
     reader: CountingReader<'a>,
     column: usize,
 }
-impl ColumnRead for CountingColumn<'_> {
+impl ColumnReadServicePort for CountingColumn<'_> {
     fn at(&self, row: RowNumber) -> CellWord {
         self.reader.count(true);
-        self.reader.word(slot(u32::from(row)), self.column)
+        self.reader.word(fake::slot(u32::from(row)), self.column)
+    }
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
     }
 }
-impl TableColumns for CountingReader<'_> {
+impl TableColumnsServicePort for CountingReader<'_> {
     type Cursor<'c>
         = CountingColumn<'c>
     where
         Self: 'c;
     fn column(&self, column: ColumnNumber) -> Self::Cursor<'_> {
-        let column = slot(u32::from(column));
+        let column = fake::slot(u32::from(column));
         if matches!(self.source, Source::Local(_, true)) {
-            add(&self.counters.raw_columns, 1);
+            recorder::add(&self.counters.raw_columns, 1);
         }
         self.ask(column, 4);
         CountingColumn {
@@ -194,59 +200,44 @@ impl TableColumns for CountingReader<'_> {
         }
     }
 }
-impl TableRead for CountingReader<'_> {
+impl TableReadServicePort for CountingReader<'_> {
     fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
         into.clear();
         into.extend_from_slice(self.rows_of(column, key).0);
     }
     fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {
-        let column = slot(u32::from(column));
+        let column = fake::slot(u32::from(column));
+        let mut indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
         let build = || {
-            self.indexes.build(
+            indexes.build(
                 (0..usize::from(self.rows())).map(|row| u64::from(self.word(row, column)).into()),
-                &mut IndexSpare::default(),
             )
         };
         let index = match self.source {
             Source::Local(table, _) => table.columns[column].index.get_or_init(build),
             Source::Piece(schema) => schema.0.indexes[column].get_or_init(build),
         };
-        row_lookup::get(index, u64::from(key).into())
+        indexes.get(index, u64::from(key).into())
     }
-    fn find(
-        &self,
-        column: ColumnNumber,
-        key: CellWord,
-        mut hit: impl FnMut(RowNumber) -> RowHit,
-    ) -> RowHit {
-        let column = slot(u32::from(column));
-        for row in 0..usize::from(self.rows()) {
-            if self.word(row, column) == key && hit(ordinal(row).into()) == RowHit::Hit {
-                return RowHit::Hit;
-            }
-        }
-        RowHit::Miss
+    fn find(&self, column: ColumnNumber, key: CellWord) -> impl Iterator<Item = RowNumber> + '_ {
+        let column = fake::slot(u32::from(column));
+        (0..usize::from(self.rows()))
+            .filter(move |&row| self.word(row, column) == key)
+            .map(|row| fake::ordinal(row).into())
     }
 }
 /// Ordered in-place view over selected blocks, or a standalone table.
 pub(crate) struct CountingPieces<'a> {
     table: &'a LocalTable,
-    indexes: IndexBuilder<instrumentation::Off>,
     next: usize,
     home: Option<u64>,
 }
 impl<'a> CountingPieces<'a> {
     /// Select by the high half of a Node key.
-    pub(crate) fn new(
-        table: &'a LocalTable,
-        reach: KeyReach,
-        key: CellWord,
-        indexes: IndexBuilder<instrumentation::Off>,
-    ) -> Self {
+    pub(crate) fn new(table: &'a LocalTable, reach: KeyReach, key: CellWord) -> Self {
         let bits = u64::from(key);
         Self {
             table,
-            indexes,
             next: 0,
             home: (reach == KeyReach::FilePieces && bits != NULL).then_some(bits >> 32),
         }
@@ -261,7 +252,6 @@ impl<'a> Iterator for CountingPieces<'a> {
                 if self.home.is_none_or(|home| home == u64::from(piece.0.home)) {
                     return Some(CountingReader {
                         source: Source::Piece(piece),
-                        indexes: self.indexes,
                         counters: &self.table.counters,
                     });
                 }
@@ -270,7 +260,7 @@ impl<'a> Iterator for CountingPieces<'a> {
         }
         if self.next == 0 {
             self.next = 1;
-            return Some(CountingReader::local(self.table, false, self.indexes));
+            return Some(CountingReader::local(self.table, false));
         }
         None
     }
@@ -325,7 +315,8 @@ impl LocalTable {
         data: Contents,
         counters: Arc<Crossings>,
     ) -> Rc<Self> {
-        let columns = table::columns(&shape)
+        let columns = shape
+            .as_ref()
             .iter()
             .map(|_| ColumnCache::default())
             .collect();

@@ -1,6 +1,6 @@
 // The rows `relations/reference/input.ts` must give.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, ReferenceExpectedRow, expected_rows, file, name, node, span,
 };
 

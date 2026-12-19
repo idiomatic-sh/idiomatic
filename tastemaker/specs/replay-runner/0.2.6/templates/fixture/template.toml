@@ -1,0 +1,13 @@
+description = "One declared regression fixture artifact."
+why = "Runtime capture loading verifies the manifest and content before checking recorded calls and rows."
+content = "{% if scaffold | default(false) %}# TM: supply the independently recorded artifact or guide before running the suite.{% endif %}"
+[given]
+file = "point.txt"
+[[scenarios]]
+id = "present"
+scenario = "The fixture artifact is present."
+given.files.'point.txt' = "content"
+[[scenarios]]
+id = "absent"
+scenario = "A missing required artifact invalidates the proof."
+then.findings = [{ rule = "#count", path = "." }]

@@ -1,0 +1,103 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.go"
+roles = ["input"]
+sha256 = "8cb5adbfe25fb33e8bce281c7b0abc1ee85f9ec8907584629324edf684933e32"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "4669133feb33f1ea725feaf38a231af45b428ce1d4e18cb834c2f34b6f9fb907"
+
+[components]
+"parser.reset" = "src/domain/buffers/service.rs"
+"worker.reset" = "src/domain/buffers/service.rs"
+"walk.comment" = "src/inbound/use_cases/walk/readers/fills/service.rs"
+"syntax.read" = "src/outbound/syntax/adapters/tree_sitter_go/adapter.rs"
+"walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
+"walk.finished" = "src/inbound/use_cases/walk/use_case.rs"
+"fill.comment" = "src/domain/relations/collections/relations/comment/item.rs"
+
+[operations]
+"parser.reset" = 1
+"worker.reset" = 1
+"walk.comment" = 1
+"syntax.read" = 1
+"walk.syntax" = 1
+"walk.finished" = 1
+"fill.comment" = 1
+
+[[points]]
+operation = "fill.comment"
+point = "ryo_go::domain::relations::collections::relations::comment::item::CommentItem.fill"
+calls = 1
+counts = {}
+
+[entry_clocks]
+"parser.reset" = "go.parser.reset"
+"worker.reset" = "go.worker.reset"
+"walk.comment" = "ryo_go::inbound::use_cases::walk::readers::fills::service::comment"
+"syntax.read" = "ryo_go::outbound::syntax::adapters::tree_sitter_go::adapter::SyntaxTreeSitterGoAdapter.read"
+"walk.syntax" = "go.walk.syntax"
+"walk.finished" = "go.walk.finished"
+
+[[points]]
+operation = "walk.syntax"
+point = "go.walk.syntax"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "syntax.read"
+point = "ryo_go::outbound::syntax::adapters::tree_sitter_go::adapter::SyntaxTreeSitterGoAdapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "walk.comment"
+point = "ryo_go::inbound::use_cases::walk::readers::fills::service::comment"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "walk.finished"
+point = "go.walk.finished"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"parser.reset" = ["decoded-rows"]
+"worker.reset" = ["decoded-rows"]
+"walk.comment" = ["decoded-rows"]
+"syntax.read" = ["decoded-rows"]
+"walk.syntax" = ["decoded-rows"]
+"walk.finished" = ["decoded-rows"]
+"fill.comment" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.comment"
+point = "symbols.intern"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "fill.comment"
+point = "relations.cells.encode-row"
+calls = 3
+counts = {}
+
+[[points]]
+# Worker reset includes parser reset. Each entry verifies a distinct point once per visit.
+operation = "worker.reset"
+point = "go.worker.reset"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.reset"
+point = "go.parser.reset"
+calls = 1
+counts = {}

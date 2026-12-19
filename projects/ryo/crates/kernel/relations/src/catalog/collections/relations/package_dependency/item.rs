@@ -1,19 +1,23 @@
 //! The `package_dependency` relation: one row for each dependency a package declares.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::PackageDependency;
 
-use crate::cells::types::{FileId, Flag};
-use crate::terms::types::DependencyKind;
-use crate::terms::types::DependencyOrigin;
-use crate::terms::types::Optionality;
-use crate::terms::types::Symbol;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `package_dependency`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct PackageDependency;
+impl RelationDeclaration for Declaration {
+    type Item = PackageDependency;
+}
 
 /// The declaration of `package_dependency`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! package_dependency {
+    (@marker) => {
+        /// `package_dependency`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct PackageDependency;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -47,13 +51,13 @@ macro_rules! package_dependency {
                 /// The name of the package depended on.
                 package Package: Symbol => Symbol;
                 /// How it is depended on.
-                kind Kind: DependencyKind => Symbol(term_symbol);
+                kind Kind: DependencyKind => Symbol($crate::terms::types::Symbol::from);
                 /// What must hold for the dependency to apply, empty when nothing. Source text: a platform expression as the manifest writes it.
                 condition Condition: Symbol => Symbol;
                 /// Whether it is needed only when asked for.
                 optional Optional: Optionality => Flag(optionality_flag);
                 /// Where the manifest says the package comes from: `registry`, `path`, `git`, `url` or `workspace`.
-                origin Origin: DependencyOrigin => Symbol(term_symbol);
+                origin Origin: DependencyOrigin => Symbol($crate::terms::types::Symbol::from);
                 /// The version requirement as the manifest writes it, empty when it writes none (a dependency on a path or a git revision alone,
                 /// or a name with no version).
                 /// written, operators included.
@@ -80,5 +84,3 @@ macro_rules! package_dependency {
         }
     };
 }
-
-package_dependency!(row_types);

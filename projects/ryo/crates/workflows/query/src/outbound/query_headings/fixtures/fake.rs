@@ -1,12 +1,12 @@
 //! In-memory fake of the `query_headings` port for core unit tests.
 
 use super::super::errors::QueryHeadingsError;
-use super::super::interface::QueryHeadingsPort;
+use super::super::interface::QueryHeadingsOutboundPort;
 use super::super::types::Heading;
-use ryo_ryoql::RyoQlQuery;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// Genuine in-memory fake implementing [`QueryHeadingsPort`] with configurable answers.
+/// Genuine in-memory fake implementing [`QueryHeadingsOutboundPort`] with configurable answers.
 #[derive(Clone, Debug)]
 pub(crate) struct QueryHeadingsFake {
     /// Configured answer returned for every `headings` call.
@@ -38,7 +38,7 @@ impl QueryHeadingsFake {
     }
 }
 
-impl QueryHeadingsPort for QueryHeadingsFake {
+impl QueryHeadingsOutboundPort for QueryHeadingsFake {
     fn headings(&self, _query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
         let mut count = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
         *count += 1_usize;

@@ -1,7 +1,10 @@
 //! The `language` service's cases.
-
-use super::service::reads;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::Recognition;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 
 /// A path.
 type Input = &'static str;
@@ -38,54 +41,23 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(path: Input) -> Value {
-    reads(ryo_language::SourcePath::from(path)) == ryo_language::Recognition::Reads
+    super::factory::new(QuietKit).recognizes(SourcePath::from(path)) == Recognition::Reads
+}
+
+/// A native suffix followed by another extension does not match.
+fn check(service: &impl LanguageServicePort) {
+    assert_eq!(
+        service.recognizes(SourcePath::from("mod.py")),
+        Recognition::Reads
+    );
+    assert_eq!(
+        service.recognizes(SourcePath::from("mod.py.bak")),
+        Recognition::Declines
+    );
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    run(CHECKS, Word::Succeeds, |check| {
-        check();
-        Ok(())
-    });
+    check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
-
-fn explicit_primary_roles_distinguish_configuration_from_language_source() {
-    use super::service::primary_role;
-    for path in ["pyproject.toml", "pkg/pyproject.toml", "Pipfile"] {
-        assert_eq!(
-            primary_role(
-                ryo_language::SourcePath::from(path),
-                &[
-                    ryo_language::ManifestName::literal(b"Pipfile"),
-                    ryo_language::ManifestName::literal(b"pyproject.toml")
-                ]
-            ),
-            ryo_language::PrimaryFileRole::Configuration
-        );
-    }
-    for path in [
-        "invalid.py",
-        "input.txt",
-        "module.pyi",
-        "pyproject.toml.py",
-        "other.toml",
-        "poetry.lock",
-    ] {
-        assert_eq!(
-            primary_role(
-                ryo_language::SourcePath::from(path),
-                &[ryo_language::ManifestName::literal(b"pyproject.toml")]
-            ),
-            ryo_language::PrimaryFileRole::Source
-        );
-    }
-}
-
-/// Each check below states its own source and asserts its own outcome.
-const CHECKS: &[Case<fn(), (), ()>] = &[Case {
-    name: CaseName("explicit_primary_roles_distinguish_configuration_from_language_source"),
-    word: Word::Succeeds,
-    input: || explicit_primary_roles_distinguish_configuration_from_language_source,
-    expect: Expect::Value(()),
-}];

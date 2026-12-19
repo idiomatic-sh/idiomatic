@@ -1,6 +1,6 @@
 //! Phase-wide error type returned by cross-file evaluation.
 
-use ryo_language::ToolMessage;
+use ryo_language::author::types::ToolMessage;
 use thiserror::Error;
 
 /// Why the whole cross-file run failed (a rule's own refusal is reported in `RuleAnswer::Refused`).

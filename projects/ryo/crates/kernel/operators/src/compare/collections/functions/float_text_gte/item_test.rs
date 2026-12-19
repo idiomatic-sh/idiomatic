@@ -1,13 +1,17 @@
 //! Historical scalar inputs retained against the selected build-139 executor.
-use super::item::FloatTextGreaterOrEqualItem;
-use crate::compare::collections::functions::interface::FunctionsItem as _;
-use crate::compare::service::{CompareService, holds};
-use crate::{Compare as _, PredicateOutcome};
+use super::super::interface::{FunctionInput, FunctionsItem as _};
+use crate::compare::service_test::registration::test::ScalarCase;
+use crate::compare::types::MadeText;
+use crate::{
+    compare::interface::CompareServicePort as _, compare::types::Function,
+    compare::types::PredicateOutcome,
+};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 
 #[test]
 fn domain_comparing_collections_comparisons_float_text_item_test_rows() {
-    let compare = CompareService::new(Off);
+    let compare = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     for (label, left, right, expected) in [
         (
             "numbers_written_as_text_compare_as_numbers",
@@ -23,9 +27,9 @@ fn domain_comparing_collections_comparisons_float_text_item_test_rows() {
         ),
     ] {
         let bound = compare
-            .bind(FloatTextGreaterOrEqualItem::NAME, right.as_bytes().into())
+            .bind(Function::FloatTextGreaterOrEqual, right.as_bytes().into())
             .expect("captured literal binds");
-        let actual = holds(&bound, left.as_bytes().into());
+        let actual = PredicateOutcome::from((&bound, left.as_bytes().into()));
         crate::cases::check(
             "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/float_text/item_test.rs",
             label,
@@ -33,4 +37,27 @@ fn domain_comparing_collections_comparisons_float_text_item_test_rows() {
             &actual,
         );
     }
+}
+
+#[test]
+fn function_contract() {
+    let kit = Recorder::default();
+    let item = super::factory::new(kit.clone());
+    let mut output = MadeText(b"unchanged".to_vec());
+    assert!(matches!(
+        item.apply(FunctionInput::Write(&[], &mut output)),
+        Err(crate::operator_catalog::errors::OperatorFault::WrongBinding)
+    ));
+    assert_eq!(output.0, b"unchanged");
+    crate::cases::check_function(
+        &item,
+        &crate::compare::factory::new(crate::run_factory::native_evaluation(&kit), kit.clone()),
+        &kit,
+        Function::FloatTextGreaterOrEqual,
+        &ScalarCase::Predicate {
+            right: b" 2.5 ",
+            accepted: &[b" 2.5 ", b"3"],
+            rejected: &[b"2", b"inf"],
+        },
+    );
 }

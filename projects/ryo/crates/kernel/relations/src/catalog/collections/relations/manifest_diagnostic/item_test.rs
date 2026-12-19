@@ -1,8 +1,8 @@
 //! Actual primary file identity, reported span and diagnostic categories occupy independent columns.
-use super::super::interface::RelationsItem as _;
-use super::item::{ManifestDiagnostic, ManifestDiagnosticRow};
-use crate::{FileId, Symbol};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::ManifestDiagnosticRow;
+use crate::{cells::types::FileId, terms::types::Symbol};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn real_file_packed_span_and_diagnostic_categories_keep_column_order() {
@@ -15,7 +15,7 @@ fn real_file_packed_span_and_diagnostic_categories_keep_column_order() {
         CellWord::from(17_u64),
         CellWord::from(19_u64),
     ];
-    let actual = ManifestDiagnostic::words(ManifestDiagnosticRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(ManifestDiagnosticRow {
         file: FileId::from(3_u32),
         span: ByteSpan {
             start: Offset::from(5_u32),

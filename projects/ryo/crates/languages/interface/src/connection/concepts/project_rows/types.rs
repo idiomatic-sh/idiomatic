@@ -1,29 +1,16 @@
-//! Buffered rows and partial reports for `ProjectEngine::file_rows`.
+//! Buffered rows and partial reports for per-file and whole-project reads.
 
+use super::schema::{ProjectRow, ProjectRun};
 use crate::connection::types::FillerSentence;
-use ryo_relations::{FileId, Missing, Relation};
+use ryo_relations::{catalog::types::Relation, cells::types::FileId, row_writer::types::Missing};
 
-/// Defines the tagged row enum across all admitted catalog relations.
-macro_rules! project_row_enum {
-    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
-        /// One typed row emitted by a per-file project reader.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub(super) enum ProjectRow {
-            $( $(
-                #[doc = stringify!($module)]
-                $variant(::ryo_relations::$module::$row),
-            )* )*
-        }
-    };
-}
-
-ryo_relations::each_relation!(project_row_enum);
-
-/// One buffered emission event in original call order.
+/// One buffered row, uninterrupted relation run, or partial report.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ProjectEntry {
     /// A typed relation row.
     Row(ProjectRow),
+    /// Two or more consecutive rows belonging to the same relation.
+    Run(ProjectRun),
     /// A file-unqualified partial report.
     Partial {
         /// Relation reported partial.
@@ -46,9 +33,13 @@ pub(super) enum ProjectEntry {
     },
 }
 
-/// Concrete sink passed through `ProjectEngine::file_rows` and drained on success.
+/// Batch of project rows and partial reports in original emission order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProjectFileRows {
     /// Buffered rows and partial reports in emission order.
     pub(super) entries: Vec<ProjectEntry>,
 }
+
+/// A completed transfer from a drained batch to its typed destination.
+#[derive(Clone, Copy, Debug)]
+pub struct Delivery;

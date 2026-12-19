@@ -1,0 +1,207 @@
+description = "A crate does not depend on any concrete adapter package across `[dependencies]`, `[dev-dependencies]`, or `[build-dependencies]`."
+why = "Library and domain crates depend only on contracts and interfaces (using local fakes in tests), never on concrete adapter crates; only composition and edge roots wire concrete adapters. Discover concrete package identities from manifests under adapters and resolve local paths independently of the package name. Explicit package identities cover nonstandard layouts. Check `package-dependency.package` across every dependency kind and origin (including renamed bindings, workspace inheritance, and target-conditional tables), permitting only self-dependency."
+
+query = '''
+param adapter-packages: set<string>;
+let documents = select id, file, span from "syntax-tree" where kind = "toml" and text = "";
+let adapters = select id from documents where glob_any(file, "{adapters/**/Cargo.toml,**/adapters/**/Cargo.toml}");
+let roots = select e.occurrence as key from adapters as a join "entry" as e on a.id = e.owner where e.key = "package";
+let tables = select m.id as id from roots as r join "mapping" as m on r.key = m.owner;
+let names = select e.decoded as package from tables as t join "entry" as e on t.id = e.owner where e.key = "name" and e.decoded != "";
+let deps = select source, target, package from "package-dependency" where source != target;
+let by-identity = select d.source as source, d.target as target, d.package as package from deps as d join names as n on d.package = n.package;
+let by-path-or-policy = select * from deps where glob_any(target, "{adapters/**/Cargo.toml,**/adapters/**/Cargo.toml}") or package in $adapter-packages;
+let denied = union(left=by-identity, right=by-path-or-policy);
+let located = select l.source as file, r.span as span, l.package as package from denied as l join documents as r on l.source = r.file;
+emit located subject "file" key("file", "package");
+'''
+
+[params.adapter-packages]
+type = "set<string>"
+description = "Exact internal package identities whose own role is a concrete adapter implementation."
+
+[diagnostic]
+primary = "span"
+message = "crate depends on concrete adapter package `{package}`"
+help = "Library and domain crates must depend only on contracts/interfaces (and use local fakes in tests), never on concrete adapter crates; wire concrete adapters only at composition/edge roots."
+
+[given]
+include = ['crates/domain/Cargo.toml']
+params = { adapter-packages = ['demo-store-adapter', 'demo-fs-adapter'] }
+files.'Cargo.toml' = '''
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+'''
+files.'crates/contracts/Cargo.toml' = '''
+[package]
+name = "demo-contracts"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'crates/contracts/src/lib.rs' = ''
+files.'crates/store/Cargo.toml' = '''
+[package]
+name = "demo-store-adapter"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'crates/store/src/lib.rs' = ''
+files.'crates/domain/Cargo.toml' = '''
+[package]
+name = "demo-domain"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-contracts = { path = "../contracts" }
+'''
+files.'crates/domain/src/lib.rs' = ''
+
+[[scenarios]]
+id = 'contract-dependency-passes'
+scenario = 'Depending only on contract packages passes.'
+
+[[scenarios]]
+id = 'self-dependency-on-adapter-passes'
+scenario = 'An adapter package referencing itself in dev-dependencies passes.'
+given.include = ['crates/store/Cargo.toml']
+given.files.'crates/store/Cargo.toml' = '''
+[package]
+name = "demo-store-adapter"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+fixtures = []
+
+[dev-dependencies]
+demo-store-adapter = { path = ".", features = ["fixtures"] }
+'''
+
+[[scenarios]]
+id = 'normal-adapter-dependency-flagged'
+scenario = 'A normal dependency on an adapter package is reported.'
+given.files.'crates/domain/Cargo.toml' = '''
+[package]
+name = "demo-domain"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-store-adapter = { path = "../store" }
+'''
+then.findings = [
+  { path = 'crates/domain/Cargo.toml', line = 1 },
+]
+
+[[scenarios]]
+id = 'dev-and-build-and-renamed-adapter-dependencies-flagged'
+scenario = 'Dev, build, and renamed dependencies on adapter packages are all reported.'
+given.files.'crates/domain/Cargo.toml' = '''
+[package]
+name = "demo-domain"
+version = "0.1.0"
+edition = "2024"
+
+[dev-dependencies]
+backend = { package = "demo-store-adapter", path = "../store" }
+
+[build-dependencies]
+demo-fs-adapter = "0.1"
+'''
+then.findings = [
+  { path = 'crates/domain/Cargo.toml', line = 1 },
+  { path = 'crates/domain/Cargo.toml', line = 1 },
+]
+
+[[scenarios]]
+id = 'empty-adapter-packages-passes'
+scenario = 'A conventional package name outside adapters is independent of concrete adapter placement.'
+given.params = { adapter-packages = [] }
+given.files.'crates/domain/Cargo.toml' = '''
+[package]
+name = "demo-domain"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-store-adapter = { path = "../store" }
+'''
+
+[[scenarios]]
+id = "discovered-implementations"
+given.include = ["crates/**/Cargo.toml"]
+scenario = "A new adapter is unavailable through a local alias, a renamed registry dependency or a target-specific Git dependency."
+given.params = { adapter-packages = [] }
+given.files.'crates/backends/adapters/local/Cargo.toml' = '''
+[package]
+name = "demo-index"
+version = "0.1.0"
+'''
+given.files.'crates/backends/adapters/cache/Cargo.toml' = '''
+[package]
+name = "demo-cache"
+version = "0.1.0"
+'''
+given.files.'crates/backends/adapters/disk/Cargo.toml' = '''
+[package]
+name = "demo-persist"
+version = "0.1.0"
+'''
+given.files.'crates/domain/Cargo.toml' = '''
+[package]
+name = "demo-domain"
+version = "0.1.0"
+[dependencies]
+index = { package = "demo-index", path = "../backends/adapters/local" }
+[dev-dependencies]
+cache = { package = "demo-cache", version = "1" }
+[target.'cfg(unix)'.build-dependencies]
+disk = { package = "demo-persist", git = "https://example.org/disk.git" }
+'''
+then.findings = [
+  { path = "crates/domain/Cargo.toml", line = 1 },
+  { path = "crates/domain/Cargo.toml", line = 1 },
+  { path = "crates/domain/Cargo.toml", line = 1 },
+]
+
+[[scenarios]]
+id = "workspace-adapter-alias"
+scenario = "Inherited registry aliases resolve to their original package names."
+given.params = { adapter-packages = [] }
+given.include = ["crates/**/Cargo.toml", "adapters/**/Cargo.toml"]
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/*", "adapters/*"]
+[workspace.dependencies]
+backend = { package = "demo-persist", version = "0.1" }
+'''
+given.files.'adapters/file/Cargo.toml' = '''
+[package]
+name = "demo-persist"
+version = "0.1.0"
+'''
+given.files.'crates/domain/Cargo.toml' = '''
+[package]
+name = "demo-domain"
+version = "0.1.0"
+[dependencies]
+backend.workspace = true
+'''
+then.findings = [{ path = "crates/domain/Cargo.toml", line = 1 }]
+
+[[scenarios]]
+id = "discovered-self"
+scenario = "An adapter can opt into its own fixture feature for tests."
+given.params = { adapter-packages = [] }
+given.include = ["adapters/**/Cargo.toml"]
+given.files.'adapters/file/Cargo.toml' = '''
+[package]
+name = "demo-persist"
+version = "0.1.0"
+[features]
+fixtures = []
+[dev-dependencies]
+demo-persist = { path = ".", features = ["fixtures"] }
+'''

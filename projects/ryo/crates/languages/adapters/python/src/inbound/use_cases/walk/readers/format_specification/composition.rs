@@ -1,186 +1,57 @@
 //! Inject the brace grammar into a language fact reader, independently of lint call policy.
-use super::constants::{DYNAMIC, INVALID_TYPE, OTHER_ERROR, PARTIAL_CAUSE, RECOGNIZED};
-use crate::domain::literal_facts::interface::LiteralFacts as _;
-use crate::domain::literal_facts::service::LiteralFactsService;
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
-use crate::domain::spec_facts::interface::SpecFacts as _;
-use crate::domain::spec_facts::service::SpecFactsService;
-use crate::domain::standard_format_spec::interface::StandardFormatSpec as _;
-use crate::domain::standard_format_spec::service::StandardFormatSpecService;
-use crate::domain::unresolved_names::interface::UnresolvedNames as _;
-use crate::domain::unresolved_names::service::UnresolvedNamesService;
-
+use super::constants::PARTIAL_CAUSE;
+use crate::domain::literal_facts::interface::LiteralFactsServicePort;
+use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_view::types::PythonFile;
-use crate::domain::raw_format::types::BraceFieldContext;
-use crate::domain::spec_facts::constants::{BRACE_STRING, FSTRING, NO_TEXT};
-
-use crate::domain::format_syntax::types::FormatCharacter;
-
-use crate::domain::literal_facts::types::StringValue;
-
-use crate::domain::unresolved_names::types::Unresolved;
-
-use crate::domain::standard_format_spec::types::{FormatSpecText, StandardFormatTarget};
-use crate::domain::syntax::service::kind_of;
-use crate::domain::{
-    nodes::types::Node, raw_format::types::BraceFormatResult,
-    standard_format_spec::types::StandardSpecOutcome, syntax::types::Kind,
+use crate::domain::node::interface::NodeServicePort;
+use crate::domain::nodes::types::Node;
+use crate::domain::raw_format::types::{BraceFieldContext, BraceFormatResult};
+use crate::domain::spec_facts::constants::BRACE_STRING;
+use crate::domain::standard_format_spec::interface::{
+    StandardFormatSpecProjectionServicePort as _, StandardFormatSpecServicePort,
 };
-use crate::inbound::use_cases::walk::readers::brace_format::composition::{
-    BraceFormatReader, parent_ordinal,
+use crate::domain::standard_format_spec::types::{
+    FStringInput, FormatSpecText, StandardFormatTarget,
 };
-use crate::outbound::brace_format::interface::BraceFormatSyntaxPort;
+use crate::inbound::use_cases::walk::readers::ProjectionReader;
+use crate::inbound::use_cases::walk::readers::brace_format::composition;
+use crate::inbound::use_cases::walk::readers::brace_format::types::BraceOutcome;
+use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
+use ryo_language::Dictionary;
+use ryo_language::FormatSpecificationRow;
+use ryo_language::Integer;
+use ryo_language::Missing;
+use ryo_language::NameText;
+use ryo_language::ReportText;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::author::types::SyntaxCompleteness;
 
-use ruff_python_ast::AnyNodeRef;
-use ryo_language::TreeRead as _;
-
-/// Reads the standard format specifications of whole string carriers through an injected brace port.
-pub(crate) struct FormatSpecificationReader<'p, B> {
-    /// Injected brace-format parser port.
-    pub(crate) port: &'p B,
-}
-
-/// The label of an outcome, as the relation names it.
-fn label(outcome: StandardSpecOutcome) -> ryo_language::NameText<'static> {
-    ryo_language::NameText::from(match outcome {
-        StandardSpecOutcome::Recognized => RECOGNIZED,
-        StandardSpecOutcome::Dynamic => DYNAMIC,
-        StandardSpecOutcome::InvalidType(_) => INVALID_TYPE,
-        StandardSpecOutcome::OtherError => OTHER_ERROR,
-    })
-}
-
-/// A conversion as a word of the file; the word of no text for none.
-fn conversion_word(
-    words: &mut ryo_language::Dictionary,
-    conversion: Option<FormatCharacter>,
-) -> ryo_language::Symbol {
-    let mut buffer = [0_u8; 4];
-    NodeService.word(
-        words,
-        conversion.map_or(ryo_language::NameText::from(NO_TEXT), |each| {
-            ryo_language::NameText::from(&*each.0.encode_utf8(&mut buffer))
-        }),
-    )
-}
-
-/// The presentation type an invalid specification names, as a word of the file; the word of no text for any other outcome.
-fn invalid_type_word(
-    words: &mut ryo_language::Dictionary,
-    outcome: StandardSpecOutcome,
-) -> ryo_language::Symbol {
-    let mut buffer = [0_u8; 4];
-    NodeService.word(
-        words,
-        match outcome {
-            StandardSpecOutcome::InvalidType(character) => {
-                ryo_language::NameText::from(&*character.0.encode_utf8(&mut buffer))
-            }
-            StandardSpecOutcome::Recognized
-            | StandardSpecOutcome::Dynamic
-            | StandardSpecOutcome::OtherError => ryo_language::NameText::from(NO_TEXT),
-        },
-    )
-}
-
-/// Writes f-string format specification rows for `file` into `rows`.
-fn fill_fstring_specs(
-    file: &mut PythonFile<'_>,
-    target: StandardFormatTarget,
-    words: &mut ryo_language::Dictionary,
-    rows: &mut impl ryo_language::Rows<ryo_language::FormatSpecificationRow>,
-) {
-    let memo = &mut file.model.words.get_mut().fixed;
-    let syntax = file.syntax;
-    let owned = &mut file.buffers.owned;
-    SpecFactsService.owned_fields(&syntax, owned);
-    for group in owned.chunk_by(|left, right| left.owner == right.owner) {
-        for (ordinal, each) in group.iter().enumerate() {
-            let Some(AnyNodeRef::InterpolatedElement(interpolation)) =
-                NodeService.node_at(&syntax, each.field)
-            else {
-                continue;
-            };
-            let Some(spec) = &interpolation.format_spec else {
-                continue;
-            };
-            let Some(origin) = NodeService.id_of(&**spec) else {
-                continue;
-            };
-            let (value, outcome) = match LiteralFactsService
-                .format_spec_value(AnyNodeRef::from(&**spec), &mut file.buffers.text)
-            {
-                Some(StringValue::Known(text)) => (
-                    NodeService.word(words, text),
-                    StandardFormatSpecService.recognize(
-                        FormatSpecText(<&str>::from(text)),
-                        false.into(),
-                        target,
-                    ),
-                ),
-                Some(StringValue::Interpolated) => (
-                    UnresolvedNamesService.unknown(Unresolved::InterpolatedString),
-                    StandardSpecOutcome::Dynamic,
-                ),
-                None => continue,
-            };
-            let parent = SpecFactsService.parent_place(&syntax, group, *each);
-            rows.write(ryo_language::FormatSpecificationRow {
-                id: NodeService.node_cell(&syntax, each.owner),
-                ordinal: ryo_language::Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX)),
-                parent_ordinal: ryo_language::Integer::from(
-                    parent.map_or(-1, |place| i64::try_from(place.0).unwrap_or(i64::MAX)),
-                ),
-                origin: NodeService.node_cell(&syntax, origin),
-                source_kind: ModelNamesService.fixed_word(
-                    words,
-                    memo,
-                    ryo_language::NameText::from(FSTRING),
-                ),
-                value,
-                outcome: ModelNamesService.fixed_word(words, memo, label(outcome)),
-                invalid_type: invalid_type_word(words, outcome),
-                selector: ModelNamesService.fixed_word(
-                    words,
-                    memo,
-                    ryo_language::NameText::from(NO_TEXT),
-                ),
-                conversion: conversion_word(
-                    words,
-                    interpolation.conversion.to_char().map(FormatCharacter),
-                ),
-                file: syntax.file,
-                span: NodeService.span_at(&syntax, origin),
-            });
-        }
-    }
-}
-
-impl<B> FormatSpecificationReader<'_, B>
+impl<
+    Voc: NameBatchServicePort,
+    B,
+    I: StandardFormatSpecServicePort,
+    G: NodeServicePort,
+    Lit: LiteralFactsServicePort,
+    Out,
+> ProjectionReader<'_, (&B, &G, &Voc, &Lit, &I), Out>
 where
-    B: BraceFormatSyntaxPort,
+    B: BraceFormatOutboundPort,
 {
     /// Writes `format-specification` rows for `file` into `rows`.
-    pub(crate) fn fill_spec(
-        &self,
-        file: &mut PythonFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ryo_language::FormatSpecificationRow>,
-    ) {
+    pub(crate) fn fill_spec(&mut self, file: &mut PythonFile<'_>, words: &mut Dictionary)
+    where
+        Out: Rows<FormatSpecificationRow>,
+    {
+        let (_, nodes, spelling, _, writer) = self.ports;
         let memo = &mut file.model.words.get_mut().fixed;
         let syntax = file.syntax;
         let target = StandardFormatTarget::from(file.target);
-        let whole = ryo_language::SyntaxCompleteness::Complete;
-        let brace = BraceFormatReader { port: self.port };
-        brace.parsed_strings(&syntax, &mut file.buffers.text, &mut |id, parsed, _unknown| {
-            if kind_of((syntax.table).kind_of(id)) != Kind::Node(Node::Constant) {
-                return;
-            }
+        let whole = SyntaxCompleteness::Complete;
+        let outcomes = self.parsed_strings(syntax, &mut file.buffers.text, &[Node::Constant]);
+        let rows = &mut *self.rows;
+        for BraceOutcome { id, parsed, .. } in outcomes {
             let Some(BraceFormatResult::Parsed(parsed)) = parsed else {
-                return;
+                continue;
             };
             for field in &parsed.fields {
                 let Some(spec) = &field.format_spec else {
@@ -189,29 +60,35 @@ where
                 let nested = parsed.fields.iter().any(|each| {
                     matches!(each.context, BraceFieldContext::FormatSpec { parent_ordinal } if parent_ordinal == field.ordinal)
                 });
-                let outcome = StandardFormatSpecService.recognize(FormatSpecText(&spec.0), nested.into(), target);
-                rows.write(ryo_language::FormatSpecificationRow {
-                    id: NodeService.node_cell(&syntax, id),
-                    ordinal: ryo_language::Integer::from(i64::try_from(field.ordinal.0).unwrap_or(i64::MAX)),
-                    parent_ordinal: parent_ordinal(&field.context),
-                    origin: NodeService.node_cell(&syntax, id),
-                    source_kind: ModelNamesService.fixed_word(words, memo, ryo_language::NameText::from(BRACE_STRING)),
-                    value: NodeService.word(words, ryo_language::NameText::from(spec.0.as_ref())),
-                    outcome: ModelNamesService.fixed_word(words, memo, label(outcome)),
-                    invalid_type: invalid_type_word(words, outcome),
-                    selector: NodeService.word(words, ryo_language::NameText::from(field.selector_text.0.as_ref())),
-                    conversion: conversion_word(words, field.conversion),
+                let outcome = writer.recognize(FormatSpecText(&spec.0), nested.into(), target);
+                rows.write(FormatSpecificationRow {
+                    id: nodes.node_cell(&syntax, id),
+                    ordinal: Integer::from(i64::try_from(field.ordinal.0).unwrap_or(i64::MAX)),
+                    parent_ordinal: composition::parent_ordinal(&field.context),
+                    origin: nodes.node_cell(&syntax, id),
+                    source_kind: spelling.fixed_word(words, memo, NameText::from(BRACE_STRING)),
+                    value: spelling.word(words, NameText::from(spec.0.as_ref())),
+                    outcome: spelling.fixed_word(words, memo, writer.label(outcome)),
+                    invalid_type: writer.invalid_type_word(words, outcome),
+                    selector: spelling.word(words, NameText::from(field.selector_text.0.as_ref())),
+                    conversion: writer.conversion_word(words, field.conversion),
                     file: syntax.file,
-                    span: NodeService.span_at(&syntax, id),
+                    span: nodes.span_at(&syntax, id),
                 });
             }
-        });
-        fill_fstring_specs(file, target, words, rows);
-        if whole == ryo_language::SyntaxCompleteness::Incomplete {
-            rows.partial(
-                ryo_language::ReportText::from(PARTIAL_CAUSE),
-                ryo_language::Missing::Any,
-            );
+        }
+        I::Projection::from((writer, &mut *rows)).fstring_rows(
+            FStringInput {
+                syntax: &syntax,
+                target,
+                memo,
+                owned: &mut file.buffers.owned,
+                text: &mut file.buffers.text,
+            },
+            words,
+        );
+        if whole == SyntaxCompleteness::Incomplete {
+            rows.partial(ReportText::from(PARTIAL_CAUSE), Missing::Any);
         }
     }
 }

@@ -1,14 +1,13 @@
 //! A key points to an original occurrence in the same source file.
-
-use super::super::interface::RelationsItem as _;
-use super::item::{ConstantKey, ConstantKeyRow};
-use crate::{FileId, NodeId};
-use ryo_table::{ByteSpan, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::ConstantKeyRow;
+use crate::cells::types::{FileId, NodeId};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn constant_keys_retain_occurrence_and_representative_identities() {
-    let expected = [2, 5, 3, (11_u64 << 32_u32) | 0x0011].map(ryo_table::CellWord::from);
-    let actual = ConstantKey::words(ConstantKeyRow {
+    let expected = [2, 5, 3, (11_u64 << 32_u32) | 0x0011].map(CellWord::from);
+    let actual = crate::cells::service_test::encode::<Declaration>(ConstantKeyRow {
         id: NodeId::from(2_u64),
         key: NodeId::from(5_u64),
         file: FileId::from(3_u32),

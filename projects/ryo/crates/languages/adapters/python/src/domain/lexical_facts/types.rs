@@ -1,7 +1,13 @@
 //! The types of the `lexical_facts` concept: plain data, public fields and derives, with no constructor and no inherent impl.
-
+use crate::domain::model_names::types::FixedWords;
 use crate::domain::qualification::types::Version;
+use crate::domain::qualification::types::{PythonMajor, PythonMinor};
+use ryo_language::Dictionary;
+use ryo_language::FileId;
+use ryo_language::NameText;
+use ryo_language::NodeId;
 use ryo_language::Symbol;
+use std::sync::Arc;
 
 /// Where a name or attribute expression that is read comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,9 +43,58 @@ pub(crate) struct ProvenanceWords {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CatalogName {
     /// The spelling made available by Python.
-    pub name: ryo_language::NameText<'static>,
+    pub name: NameText<'static>,
     /// First Python major version providing the name.
-    pub major: ryo_language::Integer,
+    pub major: PythonMajor,
     /// First Python minor version providing the name.
-    pub minor: ryo_language::Integer,
+    pub minor: PythonMinor,
+}
+
+/// Project the versioned catalog into implicit symbols for one module.
+pub(crate) struct ImplicitBuiltins<'a, R, N> {
+    /// Vocabulary for interned catalog names.
+    pub(crate) names: &'a N,
+    /// The file's top-level scope.
+    pub(crate) scope: NodeId,
+    /// File requesting the inventory.
+    pub(crate) file: FileId,
+    /// Interned builtin label.
+    pub(crate) kind: Symbol,
+    /// Dictionary shared with the remaining implicit entries.
+    pub(crate) words: &'a mut Dictionary,
+    /// Symbols retained by this worker.
+    pub(crate) held: &'a mut FixedWords,
+    /// The actual implicit symbol output.
+    pub(crate) rows: &'a mut R,
+}
+
+/// Resolution work required by the current demand.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ResolutionSource {
+    /// Use the whole-file model.
+    Built,
+    /// Resolve just the requested name.
+    Single,
+}
+
+/// Services shared by every request for the current worker.
+pub(super) struct LexicalFactsInputs<M, L, N, G, C, R, W, U, Q> {
+    /// Lazy semantic builder shared by all the worker’s projections.
+    pub view: Arc<M>,
+    /// Read syntax positions and lexical scopes.
+    pub lexical: L,
+    /// Look up file names and their vocabulary.
+    pub names: N,
+    /// Translate parser positions to file positions.
+    pub nodes: G,
+    /// Encodes a file and syntax position as a node id.
+    pub cells: C,
+    /// Resolve a single name or read an existing resolution.
+    pub resolution: R,
+    /// Intern provenance labels in catalog order.
+    pub batch: W,
+    /// Encode unresolved qualified names.
+    pub origins: U,
+    /// Emit the versioned builtin catalog.
+    pub builtins: Q,
 }

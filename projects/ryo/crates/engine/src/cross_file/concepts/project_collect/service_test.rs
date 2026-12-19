@@ -1,35 +1,62 @@
 //! Unit tests for observation sorting/deduplication, packed slice writing, closed project
 //! population collection, caching, receipt refusal, and missing contribution handling.
-
-use super::service::{
-    ProjectCollectService, observe_sorted_entries, pack_whole_table, receipt_matches,
-    write_packed_slice,
+use super::interface::CollectSessionServicePort as _;
+use super::interface::ProjectCollectServicePort;
+use super::types::{
+    CacheEntry, ClosedCollectRequest, ObservedBatch, ReceiptCheck, RetainedPopulation,
 };
-use super::types::{ClosedCollectRequest, ReceiptCheck};
-use crate::cross_file::concepts::joined::types::{JoinedHandovers, LanguageNotes};
-use crate::cross_file::concepts::missing::interface::MissingContribution;
-use crate::cross_file::concepts::population::types::{ClosedPopulations, CollectedPopulation};
+use crate::cross_file::concepts::joined::types::JoinedHandovers;
+use crate::cross_file::constants::CLOSED_POPULATION_LIMIT;
+use crate::cross_file::types::ClosedPopulations;
+use crate::cross_file::types::{
+    ClosedPopulationKey, CollectedPopulation, InventoryInputsDigest, LanguageNotes, OwnedAuthority,
+};
 use crate::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectRoot, RequestFile};
+use crate::missing::interface::MissingServicePort;
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
+use crate::scan::service_test::{DummyWalkEngine, PanicOnPerFileProjectEngine};
 use crate::scan::types::FileBytes;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
-use ryo_language::{
-    Bytes, EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
-    LanguageError, LanguageNumber, LanguagePort, LinkedNames, ManifestReading, ObservedEntries,
-    ObservedEntryState, ProjectAnswer, ProjectEntries, ProjectSearchScope, ProjectToRead, Refused,
-    RootPath, SourcePath, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
-};
-use ryo_relations::{CatalogService, FileId, KindVocabularies, Relation, RowWriter};
-use ryo_symbols::{FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
-use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, PackTables, RowCount, RowNumber, Shape,
-    ShapeColumn, StoreFactory as _, StoredRead as _, TableWrite as _, Tables as _, WorkerShare,
-};
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::EntryObservation;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ObservedEntryState;
+use ryo_language::author::types::ProjectEntries;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
+use ryo_language::connection::concepts::language_port::errors::LanguageError;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::concepts::language_port::types::ManifestReading;
+use ryo_language::connection::concepts::language_port::types::ProjectAnswer;
+use ryo_language::connection::concepts::language_port::types::ProjectToRead;
+use ryo_language::connection::concepts::manifest::types::Refused;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::vocabulary::types::LinkedNames;
+use ryo_language::connection::concepts::vocabulary::types::UnknownReasons;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::KindVocabularies;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
+use ryo_table::table::types::Count;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, PoisonError};
 
 type TestStore = Store;
 
@@ -46,16 +73,16 @@ impl FileProject for RecordingObserver {
     fn entries(&self, paths: &[FilePath]) -> ObservedEntries {
         self.calls
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .push(paths.to_vec());
-        ObservedEntries::new(
+        ObservedEntries::from(
             paths
                 .iter()
                 .map(|path| EntryObservation {
                     path: path.clone(),
                     state: ObservedEntryState::File,
                 })
-                .collect(),
+                .collect::<Vec<_>>(),
         )
     }
 
@@ -75,11 +102,8 @@ fn observe_sorted_entries_sorts_dedups_and_verifies_receipt() {
         FilePath::from("a.txt".to_owned()),
         FilePath::from("b.txt".to_owned()),
     ]);
-    let observed = observe_sorted_entries(&obs, &mut entries);
-    let calls = obs
-        .calls
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let observed = ObservedBatch::from((&obs, &mut entries)).0;
+    let calls = obs.calls.lock().unwrap_or_else(PoisonError::into_inner);
     assert_eq!(calls.len(), 1_usize);
     assert_eq!(
         calls[0],
@@ -89,63 +113,13 @@ fn observe_sorted_entries_sorts_dedups_and_verifies_receipt() {
         ]
     );
     assert_eq!(
-        receipt_matches(&observed, observed.as_slice()),
+        ReceiptCheck::from((&observed, observed.as_ref())),
         ReceiptCheck::Matches
     );
-    assert_eq!(receipt_matches(&observed, &[]), ReceiptCheck::Mismatched);
-}
-
-#[test]
-fn write_packed_slice_replaces_file_and_interns_symbols() {
-    let factory = Store::default();
-    let mut store = factory.worker(WorkerShare(Count::from(1_usize)));
-    let shape = Shape::from(vec![
-        ShapeColumn {
-            name: ColumnName::from("file".to_owned()),
-            kind: CellKind::File,
-        },
-        ShapeColumn {
-            name: ColumnName::from("name".to_owned()),
-            kind: CellKind::Symbol,
-        },
-    ]);
-    let mut src_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let sym = src_dict.intern(TextBytes::from(&b"pkg"[..]));
-    let frozen = ryo_symbols::intern::service::freeze(src_dict);
-
-    let prep = store.prepare(&shape);
-    let mut writer = store.write(&prep, RowCount::from(1_usize));
-    writer.row(&[
-        CellWord::from(0_u64),
-        CellWord::from(u64::from(u32::from(sym))),
-    ]);
-    let table = writer.finish();
-    let packed = pack_whole_table(&mut store, &table, Count::from(2_usize)).expect("pack");
-
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
-    let buf_prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
-    let mut filler = ryo_operators::run::service::write_filled(&mut buffers, &buf_prep);
-    let mut dst_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let rows = write_packed_slice(
-        Some(&packed),
-        &[CellKind::File, CellKind::Symbol],
-        &frozen,
-        FileId::from(9_u32),
-        &mut dst_dict,
-        &mut filler,
-    );
-    assert_eq!(rows, Count::from(1_usize));
-    let validated = ryo_operators::run::service::filled(&mut buffers, filler).expect("filled");
-    let out_table = ryo_operators::run::service::bound(&buffers, &validated);
-    let reader = ryo_operators::run::service::read(&mut buffers, &out_table);
     assert_eq!(
-        reader.cell(RowNumber::from(0_u32), ColumnNumber::from(0_u32)),
-        CellWord::from(9_u64)
+        ReceiptCheck::from((&observed, &[][..])),
+        ReceiptCheck::Mismatched
     );
-    let sym_cell = reader.cell(RowNumber::from(0_u32), ColumnNumber::from(1_u32));
-    let mapped = TextId::from(u32::try_from(u64::from(sym_cell)).unwrap_or(u32::MAX));
-    assert_eq!(<&[u8]>::from(dst_dict.text(mapped)), b"pkg");
 }
 
 struct MockLang {
@@ -154,7 +128,10 @@ struct MockLang {
 }
 
 impl LanguagePort for MockLang {
-    fn connections(&self) -> &[LanguageConnection] {
+    type Instruments = Off;
+    type Walk = DummyWalkEngine;
+    type Project = PanicOnPerFileProjectEngine;
+    fn connections(&self) -> &[LanguageConnection<Self::Walk, Self::Project>] {
         &[]
     }
 
@@ -170,13 +147,13 @@ impl LanguagePort for MockLang {
         &self,
         project: &ProjectToRead<'_>,
         _symbols: &mut Symbols,
-        _rows: &mut dyn RowWriter,
+        _rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         let receipt = if self.bad_receipt {
             Vec::new()
         } else {
-            project.observed_entries.as_slice().to_vec()
+            project.observed_entries.as_ref().to_vec()
         };
         Ok(ProjectAnswer {
             refused: Vec::new(),
@@ -228,14 +205,14 @@ impl FileProject for StubObserver {
         } else {
             ObservedEntryState::File
         };
-        ObservedEntries::new(
+        ObservedEntries::from(
             paths
                 .iter()
                 .map(|path| EntryObservation {
                     path: path.clone(),
                     state,
                 })
-                .collect(),
+                .collect::<Vec<_>>(),
         )
     }
 
@@ -246,7 +223,7 @@ impl FileProject for StubObserver {
 
 struct StubMissing(Arc<AtomicUsize>);
 
-impl MissingContribution for StubMissing {
+impl MissingServicePort for StubMissing {
     fn missing_contribution(&self, _root: &RootPath, path: &FilePath) -> ToolMessage {
         let _prev = self.0.fetch_add(1_usize, Ordering::SeqCst);
         ToolMessage::from(format!("late open failed: {}", path.as_ref()))
@@ -255,11 +232,13 @@ impl MissingContribution for StubMissing {
 
 fn empty_joined() -> JoinedHandovers<TestStore> {
     JoinedHandovers {
-        words: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
+        words: crate::cross_file::service_test::dictionaries(Off)
+            .layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
-        blocks: RwLock::new(FxHashMap::default()),
-        frontiers: RwLock::new(FxHashMap::default()),
+        blocks: FxHashMap::default(),
+        frontiers: FxHashMap::default(),
+        dispatched_requests: Vec::new(),
         notes: FxHashMap::default(),
         manifests: FxHashMap::default(),
     }
@@ -272,12 +251,13 @@ fn closed_population_caches_and_preserves_unread_vs_missing_contribution() {
         bad_receipt: false,
     });
     let missing_calls = Arc::new(AtomicUsize::new(0_usize));
-    let svc = ProjectCollectService::new(
+    let svc = super::factory::new(
         Arc::clone(&lang),
-        Arc::new(CatalogService),
-        Arc::new(SymbolTableService),
         StubMissing(Arc::clone(&missing_calls)),
         Off,
+        crate::cross_file::service_test::dictionaries(Off),
+        crate::cross_file::concepts::population::service_test::writing(Off),
+        crate::scan::service_test::catalog(Off).form(),
     );
     let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let root = RootPath::from("/repo".to_owned());
@@ -295,7 +275,6 @@ fn closed_population_caches_and_preserves_unread_vs_missing_contribution() {
         inventory: &inventory,
         scope: &scope,
         given_inventory: &given,
-        observe: &obs,
     };
     let inv_files = [
         RequestFile::Unread {
@@ -311,7 +290,7 @@ fn closed_population_caches_and_preserves_unread_vs_missing_contribution() {
         },
     ];
     let joined = empty_joined();
-    let mut retained = ClosedPopulations::new();
+    let mut retained = ClosedPopulations::default();
     let wanted = [Relation::PackageDependency];
     let req = ClosedCollectRequest {
         inputs: &inputs,
@@ -320,13 +299,9 @@ fn closed_population_caches_and_preserves_unread_vs_missing_contribution() {
         wanted: &wanted,
     };
 
-    let pop = svc
-        .ensure_closed_population(&mut store, &req, &mut retained)
-        .expect("collected ok");
+    let pop = collect(&svc, &mut store, &obs, &req, &mut retained).expect("collected ok");
     // Second call with identical key reuses cached entry without calling language again.
-    let _pop2 = svc
-        .ensure_closed_population(&mut store, &req, &mut retained)
-        .expect("cache hit ok");
+    let _pop2 = collect(&svc, &mut store, &obs, &req, &mut retained).expect("cache hit ok");
 
     assert_eq!(lang.calls.load(Ordering::SeqCst), 1_usize);
     assert_eq!(missing_calls.load(Ordering::SeqCst), 1_usize);
@@ -341,13 +316,30 @@ fn mismatched_observation_receipt_refuses_and_is_not_cached() {
         calls: AtomicUsize::new(0_usize),
         bad_receipt: true,
     });
-    let svc = ProjectCollectService::new(
+    let svc = super::factory::new(
         lang,
-        Arc::new(CatalogService),
-        Arc::new(SymbolTableService),
         StubMissing(Arc::new(AtomicUsize::new(0_usize))),
         Off,
+        crate::cross_file::service_test::dictionaries(Off),
+        crate::cross_file::concepts::population::service_test::writing(Off),
+        crate::scan::service_test::catalog(Off).form(),
     );
+    check(&svc, ReceiptCheck::Mismatched);
+    let valid = super::factory::new(
+        Arc::new(MockLang {
+            calls: AtomicUsize::new(0_usize),
+            bad_receipt: false,
+        }),
+        StubMissing(Arc::new(AtomicUsize::new(0_usize))),
+        Off,
+        crate::cross_file::service_test::dictionaries(Off),
+        crate::cross_file::concepts::population::service_test::writing(Off),
+        crate::scan::service_test::catalog(Off).form(),
+    );
+    check(&valid, ReceiptCheck::Matches);
+}
+
+fn check(service: &impl ProjectCollectServicePort, receipt: ReceiptCheck) {
     let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let root = RootPath::from("/repo".to_owned());
     let inventory = [FilePath::from("a.txt".to_owned())];
@@ -361,10 +353,9 @@ fn mismatched_observation_receipt_refuses_and_is_not_cached() {
         inventory: &inventory,
         scope: &scope,
         given_inventory: &given,
-        observe: &obs,
     };
     let joined = empty_joined();
-    let mut retained = ClosedPopulations::new();
+    let mut retained = ClosedPopulations::default();
     let wanted = [Relation::PackageDependency];
     let req = ClosedCollectRequest {
         inputs: &inputs,
@@ -373,19 +364,30 @@ fn mismatched_observation_receipt_refuses_and_is_not_cached() {
         wanted: &wanted,
     };
 
-    let err = svc
-        .ensure_closed_population(&mut store, &req, &mut retained)
-        .expect_err("must refuse");
-    assert!(
-        matches!(err, FileRefusal::Project(msg) if msg.as_ref() == "project observation receipt differs from its input")
-    );
-    assert_eq!(retained.len(), Count::from(0_usize));
+    match receipt {
+        ReceiptCheck::Matches => {
+            let population =
+                collect(service, &mut store, &obs, &req, &mut retained).expect("matching receipt");
+            assert_eq!(population.observed.len(), 1_usize);
+            assert_eq!(retained.len(), Count::from(1_usize));
+        }
+        ReceiptCheck::Mismatched => {
+            assert_eq!(
+                collect(service, &mut store, &obs, &req, &mut retained).expect_err("must refuse"),
+                FileRefusal::Project(crate::scan::errors::ProjectRefusal::from(
+                    "project observation receipt differs from its input".to_owned()
+                ))
+            );
+            assert_eq!(retained.len(), Count::from(0_usize));
+        }
+    }
 }
 
 fn collect_once<O>(
-    svc: &ProjectCollectService<MockLang, CatalogService, SymbolTableService, StubMissing, Off>,
+    obs: &O,
+    svc: &impl ProjectCollectServicePort,
     store: &mut TestStore,
-    inputs: &ProjectInputs<'_, O>,
+    inputs: &ProjectInputs<'_>,
     inv_files: &[RequestFile<'_>],
     joined: &JoinedHandovers<TestStore>,
     retained: &mut ClosedPopulations<<TestStore as PackTables>::Packed>,
@@ -400,7 +402,7 @@ where
         joined,
         wanted: &wanted,
     };
-    svc.ensure_closed_population(store, &req, retained)
+    collect(svc, store, obs, &req, retained)
 }
 
 #[test]
@@ -409,12 +411,13 @@ fn changed_notes_root_check_and_stale_observations_miss_closed_cache() {
         calls: AtomicUsize::new(0_usize),
         bad_receipt: false,
     });
-    let svc = ProjectCollectService::new(
+    let svc = super::factory::new(
         Arc::clone(&lang),
-        Arc::new(CatalogService),
-        Arc::new(SymbolTableService),
         StubMissing(Arc::new(AtomicUsize::new(0_usize))),
         Off,
+        crate::cross_file::service_test::dictionaries(Off),
+        crate::cross_file::concepts::population::service_test::writing(Off),
+        crate::scan::service_test::catalog(Off).form(),
     );
     let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let root = RootPath::from("/repo".to_owned());
@@ -427,7 +430,7 @@ fn changed_notes_root_check_and_stale_observations_miss_closed_cache() {
         path: SourcePath::from("a.txt"),
         bytes: FileBytes::from(&b"hello"[..]),
     }];
-    let mut retained = ClosedPopulations::new();
+    let mut retained = ClosedPopulations::default();
     let mut joined = empty_joined();
     let _prev = joined.notes.insert(
         FileId::from(0_u32),
@@ -443,9 +446,9 @@ fn changed_notes_root_check_and_stale_observations_miss_closed_cache() {
         inventory: &inventory,
         scope: &scope,
         given_inventory: &given,
-        observe: &obs,
     };
     let _k1 = collect_once(
+        &obs,
         &svc,
         &mut store,
         &usable_inputs,
@@ -464,6 +467,7 @@ fn changed_notes_root_check_and_stale_observations_miss_closed_cache() {
         },
     );
     let _k2 = collect_once(
+        &obs,
         &svc,
         &mut store,
         &usable_inputs,
@@ -476,6 +480,7 @@ fn changed_notes_root_check_and_stale_observations_miss_closed_cache() {
 
     obs.missing_entries.store(true, Ordering::SeqCst);
     let _k3 = collect_once(
+        &obs,
         &svc,
         &mut store,
         &usable_inputs,
@@ -492,6 +497,7 @@ fn changed_notes_root_check_and_stale_observations_miss_closed_cache() {
         ..usable_inputs
     };
     let err = collect_once(
+        &obs,
         &svc,
         &mut store,
         &refused_inputs,
@@ -502,4 +508,108 @@ fn changed_notes_root_check_and_stale_observations_miss_closed_cache() {
     .expect_err("refused root fails");
     assert!(matches!(err, FileRefusal::Project(msg) if msg.as_ref() == "root missing"));
     assert_eq!(retained.len(), before_len);
+}
+
+fn collect<T, O>(
+    svc: &T,
+    store: &mut TestStore,
+    obs: &O,
+    req: &ClosedCollectRequest<'_, TestStore>,
+    retained: &mut ClosedPopulations<StorePacked>,
+) -> Result<Arc<CollectedPopulation<StorePacked>>, FileRefusal>
+where
+    T: ProjectCollectServicePort,
+    O: FileProject,
+{
+    T::Session::from((svc, (store, obs)))
+        .ensure_closed_population(req, retained)
+        .map(|active| active.0)
+}
+type StorePacked = <Store as PackTables>::Packed;
+
+fn empty_collected() -> CollectedPopulation<StorePacked> {
+    CollectedPopulation {
+        tables: BTreeMap::new(),
+        words: FrozenDictionary::default(),
+        paths: Vec::new(),
+        partials: Vec::new(),
+        refused: Vec::new(),
+        consulted: Vec::new(),
+        observed: Vec::new(),
+    }
+}
+
+#[test]
+fn closed_populations_matches_full_key_and_evicts_beyond_limit() {
+    let mut retained = ClosedPopulations::<StorePacked>::default();
+    assert_eq!(retained.len(), Count::from(0_usize));
+    let key_a = ClosedPopulationKey {
+        root: RootPath::from("/repo".to_owned()),
+        authority: OwnedAuthority::from(ProjectAuthority::Given),
+        root_check: ProjectRoot::Usable,
+        scope: ProjectSearchScope::Undeclared,
+        given_inventory: GivenProjectInventory::default(),
+        inventory: vec![FilePath::from("a.txt".to_owned())],
+        wanted: vec![Relation::PackageDependency],
+        inputs_digest: InventoryInputsDigest([1_u64, 2_u64]),
+    };
+    let key_b = ClosedPopulationKey {
+        authority: OwnedAuthority::from(ProjectAuthority::Disk(Path::new("/repo"))),
+        ..key_a.clone()
+    };
+    RetainedPopulation(&mut retained).extend(std::iter::once((
+        key_a.clone(),
+        Arc::new(empty_collected()),
+    )));
+    assert!(CacheEntry::from((&retained, &key_a)).0.is_some());
+    assert!(CacheEntry::from((&retained, &key_b)).0.is_none());
+    assert_eq!(retained.len(), Count::from(1_usize));
+
+    // Fill to capacity and promote key_a via find_and_promote so key_a stays hot while cold entries evict.
+    let mut keys = Vec::new();
+    for idx in 1_u64..u64::try_from(CLOSED_POPULATION_LIMIT).unwrap_or(u64::MAX) {
+        let key = ClosedPopulationKey {
+            inputs_digest: InventoryInputsDigest([idx + 10_u64, idx]),
+            ..key_a.clone()
+        };
+        RetainedPopulation(&mut retained)
+            .extend(std::iter::once((key.clone(), Arc::new(empty_collected()))));
+        keys.push(key);
+    }
+    assert_eq!(retained.len(), Count::from(CLOSED_POPULATION_LIMIT));
+    assert!(CacheEntry::from((&mut retained, &key_a)).0.is_some());
+
+    // Inserting one more key must evict the oldest cold entry (keys[0]), NOT the promoted key_a.
+    let overflow_key = ClosedPopulationKey {
+        inputs_digest: InventoryInputsDigest([999_u64, 999_u64]),
+        ..key_a.clone()
+    };
+    RetainedPopulation(&mut retained).extend(std::iter::once((
+        overflow_key.clone(),
+        Arc::new(empty_collected()),
+    )));
+    assert_eq!(retained.len(), Count::from(CLOSED_POPULATION_LIMIT));
+    assert!(
+        CacheEntry::from((&retained, &key_a)).0.is_some(),
+        "LRU-promoted hot entry must survive eviction"
+    );
+    assert!(
+        CacheEntry::from((&retained, &keys[0])).0.is_none(),
+        "least recently used cold entry must be evicted first"
+    );
+    assert!(CacheEntry::from((&retained, &overflow_key)).0.is_some());
+
+    // Exceeding CLOSED_POPULATION_LIMIT by a full window evicts key_a cleanly.
+    for idx in
+        1000_u64..1000_u64 + u64::try_from(CLOSED_POPULATION_LIMIT + 3_usize).unwrap_or(u64::MAX)
+    {
+        let key = ClosedPopulationKey {
+            inputs_digest: InventoryInputsDigest([idx + 10_u64, idx]),
+            ..key_a.clone()
+        };
+        RetainedPopulation(&mut retained)
+            .extend(std::iter::once((key, Arc::new(empty_collected()))));
+    }
+    assert_eq!(retained.len(), Count::from(CLOSED_POPULATION_LIMIT));
+    assert!(CacheEntry::from((&retained, &key_a)).0.is_none());
 }

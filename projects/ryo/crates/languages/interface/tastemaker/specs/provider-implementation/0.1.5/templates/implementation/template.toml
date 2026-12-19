@@ -1,0 +1,318 @@
+description = "A private adapter of one provider port."
+why = "Bind collaborators and measuring instruments when constructing the implementation. Callers use the port returned by the local factory."
+content = '''
+//! Implement the {{ port }} port using {{ implementation }}.
+{% if scaffold | default(false) %}
+use crate::outbound::{{ port }}::interface::{{ port | pascal }}OutboundPort;
+use ryo_language::Instruments;
+
+compile_error!("TM: bind the input, report and error types from the owning port");
+{% endif %}
+pub(super) struct {{ port | pascal }}{{ implementation | pascal }}Adapter<I> {
+    kit: I,
+}
+impl<I: Instruments> {{ port | pascal }}{{ implementation | pascal }}Adapter<I> {
+    pub(super) fn new(kit: I) -> Self {
+        Self { kit }
+    }
+}
+impl<I: Instruments> {{ port | pascal }}OutboundPort for {{ port | pascal }}{{ implementation | pascal }}Adapter<I> {
+{% if scaffold | default(false) %}
+    fn {{ port }}(&self, request: {{ port | pascal }}Request) -> Result<{{ port | pascal }}Report, {{ port | pascal }}Error> {
+        self.kit.measure(concat!(module_path!(), "::{{ port }}").into(), || {
+            compile_error!("TM: match the operations in the owning interface and measure the adapter's work")
+        })
+    }
+{% endif %}
+}
+'''
+
+[params]
+port = { type = "identifier", from = "directory-name", description = "The port selected by this placement." }
+implementation = { type = "identifier", from = "directory-name", description = "The implementation selected by this placement." }
+
+[given]
+file = "adapter.rs"
+params = { port = "cache", implementation = "disk" }
+
+[[scenarios]]
+id = "filled"
+scenario = "The provider supplies the role at its canonical location."
+given.files.'adapter.rs' = '''
+pub(super) struct CacheDiskAdapter<I> { kit: I } impl<I: Instruments> CacheDiskAdapter<I> { pub(super) fn new(kit: I) -> Self { Self { kit } } } impl<I: Instruments> CacheOutboundPort for CacheDiskAdapter<I> { fn read(&self, key: Key) -> Option<Value> { self.kit.measure(point(), || load(key)) } }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "deleted"
+scenario = "Removing this file leaves its role unsatisfied."
+then.findings = [{ rule = "#count", path = "." }]
+
+[[scenarios]]
+id = 'manifest-completed-adapter'
+given.params = { port = 'manifest_reading', implementation = 'demo_tool' }
+scenario = 'A completed adapter can add derives and use its own field and operation names.'
+given.files.'adapter.rs' = '''
+//! The manifest reading port, implemented for `demo_tool`.
+
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
+use ryo_language::Instruments;
+use crate::domain::packages::types::Declared;
+use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use crate::outbound::manifest_reading::types::ManifestRequest;
+
+#[derive(Debug)]
+pub(super) struct ManifestReadingDemoToolAdapter<I: Instruments> {
+    instruments: I,
+}
+
+impl<I: Instruments> ManifestReadingDemoToolAdapter<I> {
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> ManifestReadingOutboundPort for ManifestReadingDemoToolAdapter<I> {
+    // Match this provider's interface and implement the format-specific helpers here.
+    fn declared(&self, request: ManifestRequest<'_>) -> Result<Declared, ManifestReadingError> {
+        self.instruments.measure(concat!(module_path!(), "::declared").into(), || {
+            read_manifest(request)
+        })
+    }
+}
+'''
+
+[[scenarios]]
+id = 'manifest-extra-content'
+given.params = { port = 'manifest_reading', implementation = 'demo_tool' }
+scenario = 'A file may carry more than its template.'
+given.files.'adapter.rs' = '''
+//! The manifest reading port, implemented for `demo_tool`.
+
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
+use ryo_language::Instruments;
+use crate::domain::packages::types::Declared;
+use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use crate::outbound::manifest_reading::types::ManifestRequest;
+
+#[derive(Debug)]
+pub(super) struct ManifestReadingDemoToolAdapter<I: Instruments> {
+    instruments: I,
+}
+
+impl<I: Instruments> ManifestReadingDemoToolAdapter<I> {
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> ManifestReadingOutboundPort for ManifestReadingDemoToolAdapter<I> {
+    // Match this provider's interface and implement the format-specific helpers here.
+    fn declared(&self, request: ManifestRequest<'_>) -> Result<Declared, ManifestReadingError> {
+        self.instruments.measure(concat!(module_path!(), "::declared").into(), || {
+            read_manifest(request)
+        })
+    }
+}
+// More.
+'''
+
+[[scenarios]]
+id = 'manifest-file-missing'
+given.params = { port = 'manifest_reading', implementation = 'demo_tool' }
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'implementation#count', path = '.' },
+]
+
+[[scenarios]]
+id = 'manifest-missing-constructor'
+given.params = { port = 'manifest_reading', implementation = 'demo_tool' }
+scenario = 'The adapter must provide a constructor for the provider’s kit.'
+given.files.'adapter.rs' = '''
+//! The manifest reading port, implemented for `demo_tool`.
+
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
+use ryo_language::Instruments;
+use crate::domain::packages::types::Declared;
+use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use crate::outbound::manifest_reading::types::ManifestRequest;
+
+#[derive(Debug)]
+pub(super) struct ManifestReadingDemoToolAdapter<I: Instruments> {
+    instruments: I,
+}
+
+impl<I: Instruments> ManifestReadingDemoToolAdapter<I> {
+    pub(crate) const fn alternate(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> ManifestReadingOutboundPort for ManifestReadingDemoToolAdapter<I> {
+    // Match this provider's interface and implement the format-specific helpers here.
+    fn declared(&self, request: ManifestRequest<'_>) -> Result<Declared, ManifestReadingError> {
+        self.instruments.measure(concat!(module_path!(), "::declared").into(), || {
+            read_manifest(request)
+        })
+    }
+}
+'''
+then.findings = [{ rule = 'implementation#template', path = 'adapter.rs' }]
+
+[[scenarios]]
+id = 'embedded-completed-adapter'
+given.params = { port = 'embedded', implementation = 'demo_framework' }
+scenario = 'A completed adapter can add derives and use its own field and operation names.'
+given.files.'adapter.rs' = '''
+//! The embedded port, implemented for `demo_framework` files.
+
+use crate::outbound::embedded::interface::EmbeddedOutboundPort;
+use ryo_language::Instruments;
+use crate::outbound::embedded::types::{Blocks, Markup};
+use ryo_language::{Recognition, SourcePath};
+
+#[derive(Debug)]
+pub(super) struct EmbeddedDemoFrameworkAdapter<I: Instruments> {
+    instruments: I,
+}
+
+impl<I: Instruments> EmbeddedDemoFrameworkAdapter<I> {
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> EmbeddedOutboundPort for EmbeddedDemoFrameworkAdapter<I> {
+    // Match this provider's interface and implement the format-specific helpers here.
+    fn claims(&self, path: SourcePath<'_>) -> Recognition {
+        self.instruments.measure(concat!(module_path!(), "::claims").into(), || {
+            recognize_path(path)
+        })
+    }
+
+    fn blocks<'a>(&self, text: Markup<'a>) -> Blocks<'a> {
+        self.instruments.measure(concat!(module_path!(), "::blocks").into(), || {
+            extract_blocks(text)
+        })
+    }
+}
+'''
+
+[[scenarios]]
+id = 'embedded-extra-content'
+given.params = { port = 'embedded', implementation = 'demo_framework' }
+scenario = 'A file may carry more than its template.'
+given.files.'adapter.rs' = '''
+//! The embedded port, implemented for `demo_framework` files.
+
+use crate::outbound::embedded::interface::EmbeddedOutboundPort;
+use ryo_language::Instruments;
+use crate::outbound::embedded::types::{Blocks, Markup};
+use ryo_language::{Recognition, SourcePath};
+
+#[derive(Debug)]
+pub(super) struct EmbeddedDemoFrameworkAdapter<I: Instruments> {
+    instruments: I,
+}
+
+impl<I: Instruments> EmbeddedDemoFrameworkAdapter<I> {
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> EmbeddedOutboundPort for EmbeddedDemoFrameworkAdapter<I> {
+    // Match this provider's interface and implement the format-specific helpers here.
+    fn claims(&self, path: SourcePath<'_>) -> Recognition {
+        self.instruments.measure(concat!(module_path!(), "::claims").into(), || {
+            recognize_path(path)
+        })
+    }
+
+    fn blocks<'a>(&self, text: Markup<'a>) -> Blocks<'a> {
+        self.instruments.measure(concat!(module_path!(), "::blocks").into(), || {
+            extract_blocks(text)
+        })
+    }
+}
+// More.
+'''
+
+[[scenarios]]
+id = 'embedded-file-missing'
+given.params = { port = 'embedded', implementation = 'demo_framework' }
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'implementation#count', path = '.' },
+]
+
+[[scenarios]]
+id = 'embedded-missing-constructor'
+given.params = { port = 'embedded', implementation = 'demo_framework' }
+scenario = 'The adapter must provide a constructor for the provider’s kit.'
+given.files.'adapter.rs' = '''
+//! The embedded port, implemented for `demo_framework` files.
+
+use crate::outbound::embedded::interface::EmbeddedOutboundPort;
+use ryo_language::Instruments;
+use crate::outbound::embedded::types::{Blocks, Markup};
+use ryo_language::{Recognition, SourcePath};
+
+#[derive(Debug)]
+pub(super) struct EmbeddedDemoFrameworkAdapter<I: Instruments> {
+    instruments: I,
+}
+
+impl<I: Instruments> EmbeddedDemoFrameworkAdapter<I> {
+    pub(crate) const fn alternate(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> EmbeddedOutboundPort for EmbeddedDemoFrameworkAdapter<I> {
+    // Match this provider's interface and implement the format-specific helpers here.
+    fn claims(&self, path: SourcePath<'_>) -> Recognition {
+        self.instruments.measure(concat!(module_path!(), "::claims").into(), || {
+            recognize_path(path)
+        })
+    }
+
+    fn blocks<'a>(&self, text: Markup<'a>) -> Blocks<'a> {
+        self.instruments.measure(concat!(module_path!(), "::blocks").into(), || {
+            extract_blocks(text)
+        })
+    }
+}
+'''
+then.findings = [{ rule = 'implementation#template', path = 'adapter.rs' }]
+
+[[scenarios]]
+id = "own-embedded-contract"
+scenario = "The provider selects its own operation names for an embedded format."
+given.params = { port = 'embedded', implementation = 'markup' }
+given.files.'adapter.rs' = '''
+pub(super) struct EmbeddedMarkupAdapter<I> { kit: I }
+impl<I> EmbeddedMarkupAdapter<I> { pub(super) fn new(kit: I) -> Self { Self { kit } } }
+impl<I: Instruments> EmbeddedOutboundPort for EmbeddedMarkupAdapter<I> {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition { self.kit.measure(point(), || recognize_path(path)) }
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "manifest-reader-with-own-contract"
+scenario = "A provider may call its manifest operation read and supply its own request type."
+given.params = { port = 'manifest_reading', implementation = 'local' }
+given.files.'adapter.rs' = '''
+pub(super) struct ManifestReadingLocalAdapter<I, P> { kit: I, packages: P }
+impl<I, P> ManifestReadingLocalAdapter<I, P> {
+    pub(super) fn new(kit: I, packages: P) -> Self { Self { kit, packages } }
+}
+impl<I: Instruments, P: Packages> ManifestReadingOutboundPort for ManifestReadingLocalAdapter<I, P> {
+    fn read(&self, request: Request) -> Result<Declared, Error> {
+        self.kit.measure(concat!(module_path!(), "::read").into(), || self.packages.read(request))
+    }
+}
+'''
+then.findings = []

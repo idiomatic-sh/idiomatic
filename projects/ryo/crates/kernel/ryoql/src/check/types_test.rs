@@ -1,13 +1,19 @@
 //! Structured refusals preserve the local span, deep origin and display bytes.
-use crate::{Attribution, CheckError, cases::span};
+use crate::check::errors::CheckError;
+use crate::check::types::RefusedKind;
+use crate::check::types::RefusedQuery;
+use crate::query_tokens::types::Attribution;
+use crate::query_tokens::types::QueryOrigin;
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QueryView;
+
 #[test]
 fn refused_query_bytes_preserve_inner_span_and_attribution() {
-    use crate::{RefusedKind, RefusedQuery};
     for (error, kind, expected) in [
         (
             CheckError::Type {
                 message: String::from("incompatible columns").into(),
-                span: span(7, 9),
+                span: crate::cases::span(7, 9),
             },
             RefusedKind::Type,
             "incompatible columns",
@@ -15,7 +21,7 @@ fn refused_query_bytes_preserve_inner_span_and_attribution() {
         (
             CheckError::Invalid {
                 message: String::from("bad declaration").into(),
-                span: span(7, 9),
+                span: crate::cases::span(7, 9),
             },
             RefusedKind::Invalid,
             "bad declaration",
@@ -23,7 +29,7 @@ fn refused_query_bytes_preserve_inner_span_and_attribution() {
         (
             CheckError::Syntax {
                 message: String::from("expected a step").into(),
-                span: span(7, 9),
+                span: crate::cases::span(7, 9),
             },
             RefusedKind::Syntax,
             "expected a step at byte 7",
@@ -31,7 +37,7 @@ fn refused_query_bytes_preserve_inner_span_and_attribution() {
         (
             CheckError::UnknownRelation {
                 name: String::from("missing").into(),
-                span: span(7, 9),
+                span: crate::cases::span(7, 9),
             },
             RefusedKind::UnknownRelation,
             "no relation named `missing`",
@@ -42,9 +48,9 @@ fn refused_query_bytes_preserve_inner_span_and_attribution() {
                 matches!(&error, CheckError::Type { message, .. } if message.to_string() == "incompatible columns")
             );
         }
-        let placed = crate::QueryOrigin {
-            source_id: crate::QuerySourceId::from(crate::QueryView::from("module")),
-            span: span(0, 15),
+        let placed = QueryOrigin {
+            source_id: QuerySourceId::from(QueryView::from("module")),
+            span: crate::cases::span(0, 15),
             trace: vec![].into(),
         };
         let refused = RefusedQuery::from(CheckError::Located {
@@ -52,7 +58,7 @@ fn refused_query_bytes_preserve_inner_span_and_attribution() {
             origin: placed.clone(),
         });
         assert_eq!(refused.kind, kind);
-        assert_eq!(refused.span, span(7, 9));
+        assert_eq!(refused.span, crate::cases::span(7, 9));
         assert_eq!(refused.origin, Attribution::Located(placed));
         assert_eq!(refused.to_string(), expected);
     }
@@ -67,9 +73,9 @@ fn observation_refusal_preserves_the_distinct_diagnostic_and_transport_message()
         matches!(&error, CheckError::ObservationInputs { message } if message.to_string() == "shadow")
     );
     assert_eq!(error.to_string(), "invalid observation inputs: shadow");
-    let refusal = crate::RefusedQuery::from(error);
-    assert_eq!(refusal.kind, crate::RefusedKind::Invalid);
+    let refusal = RefusedQuery::from(error);
+    assert_eq!(refusal.kind, RefusedKind::Invalid);
     assert_eq!(refusal.to_string(), "shadow");
-    assert_eq!(refusal.span, span(0, 0));
+    assert_eq!(refusal.span, crate::cases::span(0, 0));
     assert_eq!(refusal.origin, Attribution::Unlocated);
 }

@@ -1,0 +1,46 @@
+corpus_revision = "edf5bf82489c98d1614ddce5a4fd70364ce67f3e"
+engine_revision = "edf5bf82489c98d1614ddce5a4fd70364ce67f3e"
+producer = "One Python percent-format parse per selection with typed conversion ordinals and diagnostic coordinates."
+
+[[files]]
+path = "fields.txt"
+roles = ["input"]
+sha256 = "9284f29274f9a593ebaf8430794f81ad5fddab338649e1baf5749728e6d66e42"
+
+[[files]]
+path = "malformed.txt"
+roles = ["input"]
+sha256 = "a1d5c468a14e8a619c60d01d257b7450fa4c799d42897568602c078dfbd392dd"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "53c524605bff894a5f49a9cf6a078c2a24add5c784bce911f3c321fc692a6322"
+
+[components]
+"percent.adapter" = "src/outbound/format_syntax/adapters/ruff_literal_cformat/adapter.rs"
+"percent.grammar" = "src/domain/percent_grammar/service.rs"
+
+[operations]
+"percent.adapter" = 1
+"percent.grammar" = 1
+
+[entry_clocks]
+"percent.adapter" = "ryo_python::outbound::format_syntax::adapters::ruff_literal_cformat::adapter::FormatSyntaxRuffLiteralCformatAdapter.parse"
+"percent.grammar" = "ryo_python::outbound::format_syntax::adapters::ruff_literal_cformat::service::PercentGrammar.parse_percent_string"
+
+[expected_outputs]
+"percent.adapter" = ["decoded-rows"]
+"percent.grammar" = ["decoded-rows"]
+
+[[points]]
+operation = "percent.adapter"
+point = "ryo_python::outbound::format_syntax::adapters::ruff_literal_cformat::adapter::FormatSyntaxRuffLiteralCformatAdapter.parse"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "percent.grammar"
+point = "ryo_python::outbound::format_syntax::adapters::ruff_literal_cformat::service::PercentGrammar.parse_percent_string"
+calls = 1
+counts = {}

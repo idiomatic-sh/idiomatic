@@ -5,6 +5,8 @@ description: Profile, run crate-local replay loops with Asymptote BMF ratchets, 
 
 # Perf iteration
 
+Make measurement part of the executable role’s Tastemaker spec. Require an independently selectable replay, a checked answer and identifiable production measurements. Inject the recorder at the composition root. Exercise the real path and prove a disconnected recorder fails. Use the same timing and allocation checks locally and in CI. Document gaps in coverage before relying on a profile.
+
 Bounce between an **outer loop** (whole program) and an **inner loop** (captured cut of a hot crate), ratcheting wins with Asymptote BMF.
 
 ## Outer loop (whole program)

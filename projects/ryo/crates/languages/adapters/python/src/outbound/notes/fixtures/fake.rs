@@ -1,20 +1,21 @@
 //! The fake of the `notes` port: what the language's tests stand in for it with.
 
 use super::super::errors::NotesError;
-use super::super::interface::NotesPort;
+use super::super::interface::NotesOutboundPort;
 use crate::domain::fact_notes::types::Note;
-use ryo_language::Bytes;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 
 /// What the language's tests stand in for `notes` with: it writes one byte for anything and reads nothing back.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct NotesFake;
 
-impl NotesPort for NotesFake {
+impl NotesOutboundPort for NotesFake {
     fn write(&self, _note: &Note, out: &mut Bytes) {
         *out = Bytes::from(vec![1_u8]);
     }
 
-    fn note_in(&self, _bytes: &Bytes) -> Result<Note, NotesError> {
+    fn note_in(&self, _bytes: ByteSlice<'_>) -> Result<Note, NotesError> {
         Err(NotesError::NotANote)
     }
 }

@@ -1,6 +1,8 @@
 //! `LinkedProject` adapter wrapping a `ProjectUseCase` and measuring kit as `ProjectEngine`.
 
-pub mod service;
+pub mod factory;
+pub mod interface;
+mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;

@@ -1,0 +1,99 @@
+description = "Declare a relation reader with the SDK macro for the local item."
+why = "Each reader obtains its typed binding, scoped output and measurement from the SDK. A hand-written trait implementation or an invocation naming another reader cannot supply the same guarantees."
+query = '''
+let files = select path as file from "filesystem.file" where glob_any(path, "{item.rs,**/item.rs}");
+let tree = select id, kind, text, file from "syntax-tree";
+let ids = select id, text from tree where kind = "ident";
+let edges = select parent, child from "syntax-child";
+let roots = select id from tree where kind = "source-file";
+let children = select e.child as id from roots as r join edges as e on r.id = e.parent;
+let guarded = select declaration as id from "decorates" where glob_any(target, "{cfg,cfg_attr}");
+let active = antijoin(left=children, right=guarded, left-on=["id"], right-on=["id"]);
+let macros = select t.id as id from tree as t join active as a on t.id = a.id where t.kind = "macro-call";
+let macro-children = select m.id as site, e.child as node from macros as m join edges as e on m.id = e.parent;
+let paths = select m.site as site, m.node as id from macro-children as m join tree as t on m.node = t.id where t.kind = "path";
+let import-shadows = select file from "static-import" where binding="ryo_language" and target!="ryo_language";
+let module-shadows = select file from "defines" where name="ryo_language" and kind!="import";
+let redirects = union(left=import-shadows, right=module-shadows);
+let sdk-uses = select p.site as site,r.file as file from paths as p join "reference" as r on p.id=r.occurrence where r.target="ryo_language::fills";
+let sdk-fill = antijoin(left=sdk-uses, right=redirects, left-on=["file"], right-on=["file"]);
+let fills = select site from sdk-fill;
+let groups = select m.site as site, m.node as node from macro-children as m join tree as t on m.node = t.id where t.kind = "token-tree";
+let arguments = select g.site as site, g.node as node from groups as g join fills as l on g.site = l.site;
+let tokens = select a.site as site, e.ordinal as pos, e.child as child from arguments as a join "syntax-child" as e on a.node = e.parent;
+let words = select t.site as site, t.pos as pos, w.text as text from tokens as t join tree as w on t.child = w.id where w.kind != "whitespace" and w.kind != "comment";
+let earlier = select a.site as site, a.pos as first, a.text as lhs, b.pos as last, b.text as rhs from words as a join words as b on a.site = b.site where a.pos < b.pos;
+let separated = select a.site as site, a.first as first, a.last as last from earlier as a join words as b on a.site = b.site where a.first < b.pos and b.pos < a.last;
+let adjacent = antijoin(left=earlier, right=separated, left-on=["site","first","last"], right-on=["site","first","last"]);
+let subsequent = select site, last as pos from earlier where lhs != "{";
+let leading = antijoin(left=words, right=subsequent, left-on=["site","pos"], right-on=["site","pos"]);
+let generic = select site, first as pos, lhs as name from adjacent where rhs = "<";
+let names = select a.id as id, d.name as name from active as a join "defines" as d on a.id = d.id;
+let declared = select t.file as file, a.name as name from names as a join tree as t on a.id = t.id where t.kind = "struct";
+let owners = select g.site as site, g.name as name from generic as g join leading as l on g.site = l.site and g.pos = l.pos;
+let header = select t.file as file, g.name as name from owners as g join tree as t on g.site = t.id;
+let bound = select h.file as file from header as h join declared as d on h.file = d.file and h.name = d.name;
+let missing = antijoin(left=files, right=bound, left-on=["file"], right-on=["file"]);
+emit missing subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "Declare this item with ryo_language::fills! at module scope."
+help = "Supply the local item name, typed dependencies and relation in the macro header."
+
+[given]
+include = ["**/item.rs"]
+
+[[scenarios]]
+id = "selected"
+scenario = "The local reader declares the bound factory."
+given.files."names/item.rs" = "pub(super) struct NamesItem<I>(I); ryo_language::fills! { NamesItem<I> => Name, file<'f>(View<'f>) |file, words, rows, kit, owner| { owner.stream(file, words, rows); } }"
+
+[[scenarios]]
+id = "other-item"
+scenario = "A reference to the item in a dependency cannot replace its declaration."
+given.files."names/item.rs" = "pub(super) struct NamesItem<I>(I); ryo_language::fills! { Other<I, D: NamesItem<I>> => Name, file<'f>(View<'f>) |file, words, rows, kit, owner| { owner.stream(file, words, rows); } }"
+then.findings = [{ path = "names/item.rs" }]
+
+[[scenarios]]
+id = "other-sdk"
+scenario = "Only the language SDK owns the measurement hook."
+given.files."names/item.rs" = "pub(super) struct NamesItem<I>(I); other::fills! { NamesItem<I> => Name, file<'f>(View<'f>) |file, words, rows, kit, owner| { owner.stream(file, words, rows); } }"
+then.findings = [{ path = "names/item.rs" }]
+
+[[scenarios]]
+id = "inactive"
+scenario = "A disabled binding does not supply the reader."
+given.files."names/item.rs" = "pub(super) struct NamesItem<I>(I); #[cfg(any())] ryo_language::fills! { NamesItem<I> => Name, file<'f>(View<'f>) |file, words, rows, kit, owner| { owner.stream(file, words, rows); } }"
+then.findings = [{ path = "names/item.rs" }]
+
+[[scenarios]]
+id = "handwritten"
+scenario = "An explicit trait implementation omits the SDK hook."
+given.files."names/item.rs" = "pub(super) struct NamesItem<I>(I); impl<I> FillBindingServicePort for NamesItem<I> {}"
+then.findings = [{ path = "names/item.rs" }]
+
+[[scenarios]]
+id = "nested"
+scenario = "A binding nested in a function cannot supply the module declaration."
+given.files."names/item.rs" = "pub(super) struct NamesItem<I>(I); fn helper() { ryo_language::fills! { NamesItem<I> => Name, file<'f>(View<'f>) |file, words, rows, kit, owner| { owner.stream(file, words, rows); } } }"
+then.findings = [{ path = "names/item.rs" }]
+
+[[scenarios]]
+id = "prefixed"
+scenario = "A lookalike macro cannot supply a bound reader."
+given.files."names/item.rs" = "pub(super) struct NamesItem<I>(I); crate::ryo_language::fills! { NamesItem<I> => Name, file<'f>(View<'f>) |file, words, rows, kit, owner| { owner.stream(file, words, rows); } }"
+then.findings = [{ path = "names/item.rs" }]
+
+[[scenarios]]
+id = "redirected"
+scenario = "A lookalike macro cannot supply a bound reader."
+given.files."names/item.rs" = "pub(super) struct NamesItem<I>(I); use fake as ryo_language; ryo_language::fills! { NamesItem<I> => Name, file<'f>(View<'f>) |file, words, rows, kit, owner| { owner.stream(file, words, rows); } }"
+then.findings = [{ path = "names/item.rs" }]
+
+[[scenarios]]
+id = "local-module"
+scenario = "A lookalike macro cannot supply a bound reader."
+given.files."names/item.rs" = "pub(super) struct NamesItem<I>(I); mod ryo_language {} ryo_language::fills! { NamesItem<I> => Name, file<'f>(View<'f>) |file, words, rows, kit, owner| { owner.stream(file, words, rows); } }"
+then.findings = [{ path = "names/item.rs" }]

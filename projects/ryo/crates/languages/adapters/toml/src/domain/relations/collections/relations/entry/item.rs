@@ -3,45 +3,45 @@
 //! entry, and the restated key stays in `syntax_tree` as written. A key-value whose value TOML cannot read keeps its entry, and the
 //! relation says the value is read in part.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{ModelledFile, TomlWalk};
+use crate::domain::file_view::types::TomlFile;
 use crate::domain::model::types::Readability;
-use crate::domain::relations::constants::UNREADABLE_VALUE;
-use crate::domain::walked_documents::interface::WalkedDocuments as _;
-use crate::domain::walked_documents::service::WalkedDocumentsService;
-use crate::domain::walked_values::interface::WalkedValues as _;
-use crate::domain::walked_values::service::WalkedValuesService;
-use ryo_language::{Entry, EntryRow, Missing, NO_SYMBOL, ReportText, ValueKind};
+use crate::domain::walked_documents::interface::WalkedDocumentsServicePort;
+use crate::domain::walked_values::constants::UNREADABLE_VALUE;
+use crate::domain::walked_values::interface::WalkedValuesServicePort;
+use ryo_language::Entry;
+use ryo_language::Missing;
+use ryo_language::ReportText;
 
 /// The filler of the `entry` relation, which reads its rows from a file's tree.
-pub(crate) struct EntryItem;
+pub(super) struct EntryItem<I, D, W> {
+    /// Measuring kit bound once for this worker.
+    instruments: I,
+    /// Selected by the provider.
+    values: W,
+    /// Selected by the provider.
+    walked: D,
+}
+
+impl<I, D, W> EntryItem<I, D, W> {
+    /// Bind the collaborators selected by the provider.
+    pub(super) const fn new(instruments: I, values: W, walked: D) -> Self {
+        Self {
+            instruments,
+            values,
+            walked,
+        }
+    }
+}
 
 ryo_language::fills! {
-    EntryItem => Entry, walk(TomlWalk) |file, words, rows| {
-        let ModelledFile { model, syntax } = WalkedDocumentsService.modelled(file);
-        for fact in &model.entries {
-            let value = fact.value;
-            if fact.readability == Readability::Unreadable {
+    EntryItem<I, D: WalkedDocumentsServicePort<I>, W: WalkedValuesServicePort<I>> => Entry,
+    file<'f>(TomlFile<'f>) |file, words, rows, _kit, owner| {
+        let document = owner.walked.modelled(file);
+        for entry in owner.values.entry_rows(document, words) {
+            if entry.readability == Readability::Unreadable {
                 rows.partial(ReportText::from(UNREADABLE_VALUE), Missing::Any);
             }
-            let text = value.map_or(NO_SYMBOL, |at| WalkedValuesService.spanned(&syntax, words, at));
-            rows.write(EntryRow {
-                decoded: WalkedValuesService.said(&syntax, words, value),
-                key: WalkedValuesService.key_name(&syntax, words, fact.occurrence),
-                kind: fact.kind,
-                occurrence: FileViewService.node_cell(&syntax, fact.occurrence),
-                ordinal: fact.ordinal,
-                owner: FileViewService.node_cell(&syntax, fact.owner),
-                file: syntax.file,
-                span: FileViewService.span_at(&syntax, fact.occurrence),
-                text,
-                boolean: WalkedValuesService.boolean(&syntax, value),
-                integer: WalkedValuesService.integer(&syntax, value),
-                float: WalkedValuesService.decoded_as(&syntax, words, value, ValueKind::Float),
-                datetime: WalkedValuesService.decoded_as(&syntax, words, value, ValueKind::Datetime),
-                radix: WalkedValuesService.radix(&syntax, value),
-            });
+            rows.write(entry.row);
         }
     }
 }

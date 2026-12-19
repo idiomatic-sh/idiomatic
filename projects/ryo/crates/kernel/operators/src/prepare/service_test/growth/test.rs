@@ -1,12 +1,24 @@
 //! The source planning control uses three nodes per rule and compares 100 with 400 rules.
 #![cfg(test)]
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use crate::prepare::types::LogicalProgram;
+use crate::prepare::types::PreparedOverview;
+use crate::prepare::types::RuleDemands;
 use crate::{
-    Comparator, CountMark, ExpressionColumn, LogicalNode, OperatorCall, PlanExpression, PlanInput,
-    PlanInputList, Prepare as _, ProbeMark, RowComparison, RowCondition, SelectArguments,
-    SelectSource, SelectedColumns, SourceAlias, StepScope, prepare::service, test_worker,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanExpression,
+    compare::types::RowComparison, compare::types::SourceAlias, operands::types::CountMark,
+    operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectSource,
+    operands::types::SelectedColumns, operator_catalog::types::OperatorCall,
+    operator_catalog::types::SelectArguments, prepare::interface::PrepareServicePort as _,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::StepScope, test_worker,
 };
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_replay::Elapsed;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 use std::io::Write as _;
 use std::time::Duration;
 
@@ -31,7 +43,7 @@ fn select(aliases: &[&str], condition: RowCondition, probe: ProbeMark) -> Operat
     })
 }
 
-fn fastest(rules: u32) -> Duration {
+fn trial(rules: u32, repetitions: usize) -> Elapsed {
     let simple = select(&[""], RowCondition::Every, ProbeMark::Unmarked);
     let key = |alias: &str| {
         Box::new(PlanExpression::Column(ExpressionColumn {
@@ -69,14 +81,15 @@ fn fastest(rules: u32) -> Duration {
             ]
         })
         .collect::<Vec<_>>();
-    let mut logical = service::logical_program();
-    service::input(&mut logical, source, shape);
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(&mut logical, source, shape);
     for (index, chunk) in inputs.as_chunks::<3>().0.iter().enumerate() {
         let nodes = [&simple, &simple, &join]
             .into_iter()
             .zip(chunk)
             .map(|(call, sources)| {
-                service::node(
+                builder.node(
                     &mut logical,
                     LogicalNode {
                         call,
@@ -86,17 +99,26 @@ fn fastest(rules: u32) -> Duration {
                 )
             });
         let output = nodes.last().unwrap();
-        service::emit(
+        builder.emit(
             &mut logical,
             u32::try_from(index).unwrap().into(),
             output,
             0.into(),
         );
     }
-    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
-    let prepare = service::PrepareService::new(test_worker::kernels(Off), Off);
-    let mut best = Duration::MAX;
-    for _sample in 0_i32..3_i32 {
+    let mut words = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
+    let prepare = crate::run_factory::planner(
+        test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
+        crate::kernel_fixture::symbols(Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        Off,
+    );
+    let mut sum = Elapsed {
+        wall: Duration::ZERO,
+        cpu: Duration::ZERO,
+    };
+    for _ in 0..repetitions {
         let measurement =
             ryo_replay::sample(|| prepare.prepare(&logical, &[], &mut words).unwrap());
         let plan = measurement.output;
@@ -104,28 +126,65 @@ fn fastest(rules: u32) -> Duration {
             plan.as_ref().nodes.len(),
             usize::try_from(rules * 3).unwrap()
         );
-        assert!(service::refused(&plan).is_empty());
-        assert_eq!(service::rule_demands(&plan, (rules - 1).into()).len(), 1);
-        best = best.min(measurement.elapsed.wall);
+        assert!(PreparedOverview::from(&plan).refused.is_empty());
+        assert_eq!(RuleDemands::from((&plan, (rules - 1).into())).0.len(), 1);
+        sum.wall += measurement.elapsed.wall;
+        sum.cpu += measurement.elapsed.cpu;
     }
-    best
+    sum
+}
+
+fn within_limit(four_small: Duration, large: Duration) -> bool {
+    // Keep the original strict 8x limit per preparation without rounding.
+    large.as_nanos() * 4 < four_small.as_nanos() * 8
+}
+
+#[test]
+fn rejects_growth_at_or_above_eight_times_the_per_plan_cost() {
+    let four = Duration::from_nanos(40);
+    assert!(within_limit(four, Duration::from_nanos(79)));
+    assert!(!within_limit(four, Duration::from_nanos(80)));
+    assert!(!within_limit(four, Duration::from_nanos(81)));
+    assert!(within_limit(
+        Duration::from_nanos(41),
+        Duration::from_nanos(81)
+    ));
 }
 
 #[test]
 fn succeeds() {
-    let small = fastest(100);
-    let large = fastest(400);
+    // Compare equal amounts of work under similar scheduling pressure.
+    // Accumulate preparation only, excluding plan destruction and checks.
+    let mut best = [Elapsed {
+        wall: Duration::MAX,
+        cpu: Duration::MAX,
+    }; 2];
+    for round in 0_u8..3 {
+        let pair = if round == 1 {
+            let big = trial(400, 1);
+            [trial(100, 4), big]
+        } else {
+            [trial(100, 4), trial(400, 1)]
+        };
+        for (minimum, measured) in best.iter_mut().zip(pair) {
+            minimum.wall = minimum.wall.min(measured.wall);
+            minimum.cpu = minimum.cpu.min(measured.cpu);
+        }
+    }
+    let [four, one] = best;
     writeln!(
         std::io::stderr().lock(),
-        "original 100-/400-rule minimum of three (ns): {} / {}",
-        small.as_nanos(),
-        large.as_nanos()
+        "planning 100-/400-rule minimum of three (ns): {} / {} (thread CPU {} / {})",
+        four.wall.as_nanos() / 4,
+        one.wall.as_nanos(),
+        four.cpu.as_nanos() / 4,
+        one.cpu.as_nanos()
     )
     .expect("write planning prices");
     crate::cases::check(
         "crates/ryo/crates/operators/src/domain/physical_plan/service_test/growth_test.rs",
         "planning_four_hundred_rules_grows_linearly",
         &true,
-        &(large < small.saturating_mul(8)),
+        &(within_limit(four.wall, one.wall) && within_limit(four.cpu, one.cpu)),
     );
 }

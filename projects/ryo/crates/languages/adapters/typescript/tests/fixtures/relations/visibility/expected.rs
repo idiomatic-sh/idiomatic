@@ -1,6 +1,6 @@
 // The rows `relations/visibility/input.ts` must give.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, VisibilityExpectedRow, expected_rows, file, name, node, span,
 };
 

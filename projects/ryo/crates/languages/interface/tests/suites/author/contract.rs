@@ -1,19 +1,24 @@
 //! External author-library contract tests (`tests.tsv:106`).
-
 use crate::recorder::PointLog;
-use crate::subject::{
-    Bytes, DependencyFingerprint, FieldCode, FileTree, Instruments as _, KeyWordPush, Keys as _,
-    KeysService, KindBits, NO_FIELD, Offset, ParseConfigurationIdentity, PointName, Position,
-    RetainedKeyIndex, ShapeWord, Symbol, TreeRead as _, TreeWrite as _,
-};
-use instrumentation::point_literal;
+use crate::subject::author::concepts::keys::interface::KeysServicePort as _;
+use crate::subject::author::concepts::keys::types::{KeyWordPush, RetainedKeyIndex, ShapeWord};
+use crate::subject::author::types::{Bytes, DependencyFingerprint};
+use crate::subject::connection::concepts::vocabulary::types::ParseConfigurationIdentity;
+use instrumentation::Off;
+use instrumentation::{Instruments as _, PointName};
+use ryo_relations::terms::types::Symbol;
+use ryo_table::table::types::{Offset, Position};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_read::types::{FieldCode, KindBits};
+use ryo_tree::trees::interface::TreesServicePort as _;
 
 /// Static configuration identity constructed via `ParseConfigurationIdentity::literal`.
 const STATIC_CONFIG: ParseConfigurationIdentity<'static> =
     ParseConfigurationIdentity::literal(b"author-contract-v1");
 
 /// External instrumentation point verified through public `PointName` and `Instruments`.
-const AUTHOR_POINT: PointName = point_literal(b"language.walk.syntax");
+const AUTHOR_POINT: PointName = instrumentation::point_literal(b"language.walk.syntax");
 
 /// Pushes every `ShapeWord` in `words` onto `index` and verifies each push succeeds.
 fn push_shape_words(
@@ -23,7 +28,7 @@ fn push_shape_words(
 ) {
     for &word in words {
         assert_eq!(
-            KeysService.push_key_word(index, word),
+            ryo_language::author::concepts::keys::factory::new(Off).push_key_word(index, word),
             KeyWordPush::Pushed,
             "{label}",
         );
@@ -45,25 +50,35 @@ fn verify_retained_keys() {
     let distinct_words = [ShapeWord::Literal(Symbol::from(9_u32))];
 
     push_shape_words(&mut first_index, &shared_words, "first key word push");
-    let first_class = KeysService.intern_key(&mut first_index, Position::from(10_u32));
+    let first_class = ryo_language::author::concepts::keys::factory::new(Off)
+        .intern_key(&mut first_index, Position::from(10_u32));
 
     push_shape_words(
         &mut first_index,
         &shared_words,
         "repeat first key word push",
     );
-    let first_repeat = KeysService.intern_key(&mut first_index, Position::from(25_u32));
+    let first_repeat = ryo_language::author::concepts::keys::factory::new(Off)
+        .intern_key(&mut first_index, Position::from(25_u32));
 
     push_shape_words(&mut second_index, &shared_words, "second key word push");
-    let second_class = KeysService.intern_key(&mut second_index, Position::from(10_u32));
+    let second_class = ryo_language::author::concepts::keys::factory::new(Off)
+        .intern_key(&mut second_index, Position::from(10_u32));
 
     push_shape_words(
         &mut second_index,
         &shared_words,
         "repeat second key word push",
     );
-    let second_repeat = KeysService.intern_key(&mut second_index, Position::from(25_u32));
+    let second_repeat = ryo_language::author::concepts::keys::factory::new(Off)
+        .intern_key(&mut second_index, Position::from(25_u32));
 
+    assert_eq!(
+        first_class,
+        ryo_language::author::concepts::keys::types::InternedKey::Representative(Position::from(
+            10_u32
+        ))
+    );
     assert_eq!(
         first_class, first_repeat,
         "re-interning equal pushed words resolves to the first representative",
@@ -78,19 +93,27 @@ fn verify_retained_keys() {
     );
 
     push_shape_words(&mut first_index, &distinct_words, "distinct word in first");
-    let distinct_first = KeysService.intern_key(&mut first_index, Position::from(30_u32));
+    let distinct_first = ryo_language::author::concepts::keys::factory::new(Off)
+        .intern_key(&mut first_index, Position::from(30_u32));
+    assert_eq!(
+        distinct_first,
+        ryo_language::author::concepts::keys::types::InternedKey::Representative(Position::from(
+            30_u32
+        ))
+    );
     assert_ne!(
         distinct_first, first_class,
         "distinct ShapeWords intern to a distinct class after scratch reset",
     );
 
-    KeysService.clear_keys(&mut second_index);
+    ryo_language::author::concepts::keys::factory::new(Off).clear_keys(&mut second_index);
     push_shape_words(
         &mut second_index,
         &distinct_words,
         "distinct word after clear_keys",
     );
-    let distinct_second = KeysService.intern_key(&mut second_index, Position::from(30_u32));
+    let distinct_second = ryo_language::author::concepts::keys::factory::new(Off)
+        .intern_key(&mut second_index, Position::from(30_u32));
     assert_ne!(
         distinct_second, first_class,
         "cleared index interns a new representative",
@@ -99,7 +122,7 @@ fn verify_retained_keys() {
         distinct_first, distinct_second,
         "distinct ShapeWords intern consistently across both indices",
     );
-    KeysService.clear_keys(&mut first_index);
+    ryo_language::author::concepts::keys::factory::new(Off).clear_keys(&mut first_index);
 }
 
 #[test]
@@ -113,17 +136,21 @@ fn external_author_contract() {
     // Exercise public tree and instrumentation paths as an external author.
     let kit = PointLog::default();
     let start = kit.enter(AUTHOR_POINT);
-    let mut tree: FileTree = FileTree::default();
-    let mut writer = ryo_tree::writer(&mut tree, 4_usize.into());
-    writer.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
+    let mut tree = crate::fixture_trees::new(Off).empty();
+    let writer = tree.writer(4_usize.into());
+    writer.enter_node(
+        KindBits::from(1_u16),
+        FieldCode::NO_FIELD,
+        Offset::from(0_u32),
+    );
     writer.token(
         KindBits::from(2_u16),
-        NO_FIELD,
+        FieldCode::NO_FIELD,
         Offset::from(0_u32),
         Offset::from(3_u32),
     );
     writer.leave_node(Offset::from(3_u32));
-    let finished = ryo_tree::finished(&mut writer);
+    let finished = writer.finished();
     assert_eq!(
         usize::from(finished.element_count()),
         2_usize,
@@ -156,7 +183,7 @@ fn external_author_contract() {
     let original_cap = original.capacity();
     let notes = Bytes::from(original);
     assert_eq!(
-        <&[u8]>::from(notes.as_slice()),
+        notes.as_ref(),
         b"author-notes-payload",
         "Bytes::as_slice borrows exact nonempty note bytes",
     );

@@ -1,4 +1,6 @@
 //! Description data and conversions.
+use crate::terms::types::Vocabulary;
+use ryo_table::table::types::{CellKind, ColumnName};
 
 /// Host kind in the description contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -184,4 +186,23 @@ impl AsRef<str> for RelationName {
     fn as_ref(&self) -> &str {
         &self.0
     }
+}
+
+/// An owned column declaration with its vocabulary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ColumnDescription {
+    /// Column name.
+    pub name: ColumnName,
+    /// Storage cell kind.
+    pub kind: CellKind,
+    /// Whether the declared column admits only a closed block of words.
+    pub words: Vocabulary,
+}
+
+/// Ordered projection of a schema's complete field descriptions.
+#[derive(strum::IntoStaticStr)]
+pub(super) enum DescriptionPoint {
+    /// Resolve spelling, kind and vocabulary for every column.
+    #[strum(serialize = "relations.description.columns")]
+    Columns,
 }

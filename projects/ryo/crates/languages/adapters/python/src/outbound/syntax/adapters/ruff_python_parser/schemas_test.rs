@@ -1,11 +1,35 @@
 //! The schemas' cases: each of the library's node and token kinds is the language's kind of the same meaning, the standards' names:
 //! a keyword is a `NAME`, an interpolation is the kind of the string it is in, and the library's nodes the standard lacks are extras.
+use super::schemas;
+use crate::domain::language::types::PythonSourceKind;
+use crate::domain::syntax::constants::{
+    MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_DISABLED,
+    MODULE_FUTURE_ANNOTATIONS_ENABLED,
+};
+use std::io::Result as IoResult;
+use std::path::{Path, PathBuf};
 
-use super::schemas::{node_kind, token_kind};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::outbound::syntax::adapters::ruff_python_parser::passes::future;
+use crate::outbound::syntax::adapters::ruff_python_parser::passes::options as options_service;
+
+use crate::settings::Settings;
+use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal};
+use ruff_python_ast::{AnyNodeRef, HasNodeIndex as _, Mod, NodeIndex};
+use ruff_python_parser::Parsed;
+use ruff_text_size::Ranged as _;
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::Flag;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::SyntaxAcceptance;
+use ryo_language::TreeReadServicePort as TreeRead;
+
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{kind_bits, kind_of};
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::adapters::ruff_python_parser::types::Strings;
@@ -173,8 +197,8 @@ const fn dropped(piece: Piece) -> Option<&'static str> {
 /// The language's kind of a kind of the library.
 fn kind_of_piece(piece: Piece) -> Kind {
     match piece {
-        Piece::Node(kind, strings) => node_kind(kind, strings),
-        Piece::Token(kind) => token_kind(kind),
+        Piece::Node(kind, strings) => schemas::node_kind(kind, strings),
+        Piece::Token(kind) => schemas::token_kind(kind),
     }
 }
 
@@ -184,7 +208,7 @@ fn accounted(piece: Piece) -> bool {
         return !reason.is_empty();
     }
     let kind = kind_of_piece(piece);
-    kind_of(kind_bits(kind)) == kind
+    syntax_types::kind_of(syntax_types::kind_bits(kind)) == kind
 }
 
 /// Every kind the library names, from the library's own enumeration: one entry for each kind, so that a kind the library adds is
@@ -214,5 +238,127 @@ fn subject(given: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+/// The walk: every node the library's source-order visit enters, numbered as it opens.
+struct Walker<'b, 'a, T> {
+    /// The table's builder.
+    builder: &'b mut T,
+    /// The library's node of each id so far.
+    nodes: Vec<AnyNodeRef<'a>>,
+    /// What the module's future-annotations property says.
+    future: NameText<'static>,
+}
+
+impl<'a, T: TreeRead> SourceOrderVisitor<'a> for Walker<'_, 'a, T> {
+    fn enter_node(&mut self, node: AnyNodeRef<'a>) -> TraversalSignal {
+        let id = u32::try_from(self.nodes.len()).unwrap_or(u32::MAX);
+        node.node_index().set(NodeIndex::from(id));
+        self.builder.enter_node(
+            syntax_types::kind_bits(schemas::concrete_node_kind(node, Strings::Formatted)),
+            FieldCode::from(0_u16),
+            Offset::from(node.start().to_u32()),
+        );
+        if matches!(node, AnyNodeRef::ModModule(_)) {
+            self.builder
+                .node_property(MODULE_FUTURE_ANNOTATIONS, self.future);
+            self.builder.node_property(
+                crate::domain::syntax::constants::MODULE_ANNOTATION_TIMING,
+                future::annotation_timing(
+                    if <&str>::from(self.future) == MODULE_FUTURE_ANNOTATIONS_ENABLED {
+                        Flag::Raised
+                    } else {
+                        Flag::Lowered
+                    },
+                ),
+            );
+        }
+        self.nodes.push(node);
+        TraversalSignal::Traverse
+    }
+
+    fn leave_node(&mut self, node: AnyNodeRef<'a>) {
+        self.builder.leave_node(Offset::from(node.end().to_u32()));
+    }
+}
+
+/// Keep the parsed module alive while a contract borrows its semantic view.
+pub(crate) fn parsed(source: &str, settings: Settings) -> Parsed<Mod> {
+    ruff_python_parser::parse_unchecked(
+        source,
+        options_service::options(PythonSourceKind::Python, settings.target_version()),
+    )
+}
+
+/// Number each syntax node in the same order as the model builder.
+pub(crate) fn walked<'a>(
+    table: &mut impl TreeRead,
+    parsed: &'a Parsed<Mod>,
+) -> Vec<AnyNodeRef<'a>> {
+    let module = parsed.syntax();
+    let enabled = match module {
+        Mod::Module(body) => future::module_future_annotations(body, &mut Vec::new()).0,
+        Mod::Expression(_) => false,
+    };
+    let future = NameText::from(if enabled {
+        MODULE_FUTURE_ANNOTATIONS_ENABLED
+    } else {
+        MODULE_FUTURE_ANNOTATIONS_DISABLED
+    });
+    let table_builder = TreeRead::writer(table, Count::from(syntax_types::kinds().count()));
+    table_builder.set_syntax_acceptance(if parsed.errors().is_empty() {
+        SyntaxAcceptance::Accepted
+    } else {
+        SyntaxAcceptance::Rejected
+    });
+    let mut walker = Walker {
+        builder: &mut *table_builder,
+        nodes: Vec::new(),
+        future,
+    };
+    let root = AnyNodeRef::from(module);
+    if walker.enter_node(root).is_traverse() {
+        match module {
+            Mod::Module(body) => walker.visit_body(&body.body),
+            Mod::Expression(body) => walker.visit_expr(&body.body),
+        }
+    }
+    walker.leave_node(root);
+    let nodes = walker.nodes;
+    let _published = TreeRead::finished(table_builder).as_ref();
+    nodes
+}
+
+/// Every Python source under the language's fixtures, with its path under them: the relations' inputs, the corpus and the
+/// parser's suite, the files it refuses among them. In the order of their paths.
+///
+/// # Errors
+///
+/// When a fixture folder or file cannot be read.
+pub(crate) fn fixture_sources() -> IoResult<Vec<(String, Vec<u8>)>> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let mut folders: Vec<PathBuf> = vec![root.clone()];
+    let mut found = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "py" || extension == "pyi")
+            {
+                let shown = path
+                    .strip_prefix(&root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .into_owned();
+                found.push((shown, std::fs::read(&path)?));
+            } else {
+                // Any other file is no Python source: an expected-rows file, a notice, a manifest.
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
 }

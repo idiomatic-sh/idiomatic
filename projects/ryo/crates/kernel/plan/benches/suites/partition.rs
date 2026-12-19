@@ -1,78 +1,80 @@
 //! Replay file/cross-file cut analysis directly over real captured rule steps.
 
-use crate::suites::expansion::{format_cut, format_slice};
-use crate::suites::kind_check::{
-    CorpusInputs, default_inputs, expected_lines, load_inputs, matches_rows,
-};
-use crate::suites::passes::capture_steps;
-use instrumentation::{Instruments, Off};
-use ryo_operators::{CompareService, OperatorCatalogService, RuleOrdinal, StepScope};
+use crate::factory;
+use crate::graph as setup;
+use crate::suites::kind_check;
+use crate::suites::kind_check::CorpusInputs;
+use crate::suites::lower;
+use crate::suites::lower::LowerInput;
+use crate::suites::lower::LowerReplay;
+use crate::suites::lower::PrimaryExpected;
+use crate::suites::passes;
+use divan::Bencher;
+use instrumentation::Instruments;
+use instrumentation::Off;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::prepare::types::SubjectScope;
 use ryo_plan::expansion::types::Steps;
-use ryo_plan::lower::service::LowerEnv;
-use ryo_plan::partition::interface::Partition;
-use ryo_plan::partition::service::PartitionService;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::LowerRequest;
+use ryo_plan::lower::types::Plan;
+use ryo_plan::partition::interface::PartitionServicePort;
+use ryo_plan::partition::types::CrossingBound;
+use ryo_plan::partition::types::NodeDemand;
 use ryo_plan::partition::types::PartitionedRule;
-use ryo_plan::passes::service::PassesService;
-use ryo_plan::{Lower as _, LowerParts, LowerRequest, LowerService, Plan};
-use ryo_relations::{CatalogService, DescriptionService, TermsService};
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_plan::partition::types::RuleCut;
+use ryo_plan::partition::types::RuleSlice;
+use ryo_replay::Capture;
+use ryo_replay::ComponentKit;
+use ryo_replay::Counterexample;
+use ryo_replay::OperationId;
+use ryo_replay::OracleChecks;
+use ryo_replay::Preparation;
+use ryo_replay::RecordingKit;
+use ryo_replay::ReplayCase;
+use ryo_replay::ReplayError;
+use ryo_table::table::schema::Shape;
 use std::collections::VecDeque;
-use std::hint::black_box;
+use std::hint;
 use std::marker::PhantomData;
 use std::sync::Mutex;
+use std::sync::PoisonError;
 
-/// Stub [`Partition`] returning precomputed [`PartitionedRule`] results during verification.
-struct ReplayPartition {
+/// Stub [`PartitionServicePort`] returning precomputed [`PartitionedRule`] results during verification.
+struct ReplayPartition<P> {
     /// Precomputed partition results drained in rule order.
     queue: Mutex<VecDeque<PartitionedRule>>,
     /// Fallback service if the queue is exhausted.
-    fallback: PartitionService<Off>,
+    fallback: P,
 }
 
-impl Partition for ReplayPartition {
+impl<P: PartitionServicePort> PartitionServicePort for ReplayPartition<P> {
     fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
         let next = self
             .queue
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .pop_front();
         next.unwrap_or_else(|| self.fallback.cut(steps, rule))
     }
 }
 
-/// Environment replaying precomputed [`PartitionedRule`] values to unpack typed fields.
-struct UnpackEnv;
-
-impl LowerEnv for UnpackEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Off>;
-    type Passes = PassesService<Off>;
-    type Partition = ReplayPartition;
-    type Instruments = Off;
-}
-
 /// Unpack typed [`RuleCut`], [`RuleSlice`], and scopes from precomputed [`PartitionedRule`] values.
 fn unpack_partitions(inputs: &CorpusInputs, results: Vec<PartitionedRule>) -> Plan {
-    let runner = LowerService::<UnpackEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
-        expand: ryo_plan::ExpansionService::new(
-            CatalogService,
-            OperatorCatalogService::new(Off),
-            Off,
-        ),
-        kind_check: ryo_plan::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
-        typing: ryo_plan::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
-        passes: PassesService::new(Off),
-        partition: ReplayPartition {
+    let runner = setup::lower_with(
+        Off,
+        ryo_plan::lower::concepts::canonical::factory::new(Off),
+        setup::passes(Off),
+        ReplayPartition {
             queue: Mutex::new(results.into()),
-            fallback: PartitionService::new(Off),
+            fallback: setup::partition(Off),
         },
-        instruments: Off,
-    });
+    );
     runner.lower(LowerRequest {
         packs: std::slice::from_ref(&inputs.pack),
         hosted: &[],
@@ -81,40 +83,65 @@ fn unpack_partitions(inputs: &CorpusInputs, results: Vec<PartitionedRule>) -> Pl
     })
 }
 
-/// Replay case measuring [`PartitionService::cut`] over each split corpus rule.
+/// Replay case measuring [`PartitionServicePort::cut`] over each split corpus rule.
 pub(crate) struct PartitionReplay<I>(PhantomData<I>);
 
 /// Prepared state for [`PartitionReplay`] and cut sub-concept replays.
-pub(crate) struct PartitionInput<I>
+pub(crate) struct PartitionInput<P>
 where
-    I: Instruments,
+    P: PartitionServicePort,
 {
-    /// Partition service bound to the active recording kit.
-    partition: PartitionService<I>,
+    /// Partitioner bound to the active recording kit.
+    partition: P,
+    /// Restored corpus inputs used outside timing to unpack typed cut fields.
+    inputs: CorpusInputs,
     /// Marked per-rule steps captured during preparation.
     rule_steps: Vec<(RuleOrdinal, Steps)>,
 }
 
-/// Expected oracle lines and unpacking inputs for [`PartitionReplay`].
+/// Expected oracle lines for [`PartitionReplay`].
+#[derive(Eq, PartialEq)]
 pub(crate) struct PartitionExpected {
     /// Expected `PARTITION` lines.
     rows: Vec<String>,
-    /// Restored corpus inputs used outside timing to unpack typed cut fields.
-    inputs: CorpusInputs,
+}
+
+impl<Owner: ?Sized> Counterexample<Owner> for PartitionExpected {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        crate::fixtures::change_cut(
+            self.rows
+                .first_mut()
+                .ok_or_else(|| ReplayError::new("no captured rule cut"))?,
+        )
+    }
 }
 
 /// Prepare captured per-rule steps for a partition replay operation.
-fn prepare_partition<I>(
+fn prepare_partition<P>(
     capture: &Capture,
-    kit: I,
+    partition: P,
     operation: OperationId,
-) -> Result<Preparation<PartitionInput<I>, PartitionExpected>, ReplayError>
+) -> Result<Preparation<PartitionInput<P>, PartitionExpected>, ReplayError>
 where
-    I: Instruments,
+    P: PartitionServicePort,
 {
-    let inputs = load_inputs(capture)?;
-    let captured = capture_steps(&inputs)?;
-    if u64::try_from(captured.rules.len()).ok() != Some(capture.operation_count(operation)?) {
+    let inputs = kind_check::load_inputs(capture)?;
+    let rows = kind_check::expected_lines(capture, "PARTITION\t")?;
+    prepare_cuts(inputs, rows, partition, capture.operation_count(operation)?)
+}
+
+/// Capture each admitted rule ahead of timing.
+fn prepare_cuts<P>(
+    inputs: CorpusInputs,
+    rows: Vec<String>,
+    partition: P,
+    count: u64,
+) -> Result<Preparation<PartitionInput<P>, PartitionExpected>, ReplayError>
+where
+    P: PartitionServicePort,
+{
+    let captured = passes::capture_steps(&inputs)?;
+    if u64::try_from(captured.rules.len()).ok() != Some(count) {
         return Err(ReplayError::new(
             "partition rule count differs from capture",
         ));
@@ -124,79 +151,67 @@ where
         .into_iter()
         .map(|(ordinal, _, steps)| (ordinal, steps))
         .collect();
-    let rows = expected_lines(capture, "PARTITION\t")?;
     Ok(Preparation {
         prepared: PartitionInput {
-            partition: PartitionService::new(kit),
+            partition,
+            inputs,
             rule_steps,
         },
-        expected: PartitionExpected { rows, inputs },
+        expected: PartitionExpected { rows },
     })
 }
 
-/// Execute [`PartitionService::cut`] across all captured rules.
-fn run_partition<I>(state: &mut PartitionInput<I>) -> Vec<PartitionedRule>
+/// Execute [`PartitionServicePort::cut`] across all captured rules.
+fn run_partition<P>(state: &mut PartitionInput<P>) -> (&CorpusInputs, Vec<PartitionedRule>)
 where
-    I: Instruments,
+    P: PartitionServicePort,
 {
-    state
+    let results = state
         .rule_steps
         .iter()
         .map(|(ordinal, steps)| state.partition.cut(steps, *ordinal))
-        .collect()
+        .collect();
+    (&state.inputs, results)
 }
 
 /// Verify unpacked partition cuts, slices, and scopes against captured `PARTITION` oracle rows.
 fn verify_partition(
     check_name: &str,
     expected: &PartitionExpected,
-    actual: Vec<PartitionedRule>,
+    (inputs, actual): (&CorpusInputs, Vec<PartitionedRule>),
     checks: &mut OracleChecks,
 ) {
-    let unpacked = unpack_partitions(&expected.inputs, actual);
-    let mut found = Vec::with_capacity(unpacked.rules.len());
-    for rule in &unpacked.rules {
-        let ordinal = u32::from(rule.rule);
-        let index = usize::try_from(ordinal).unwrap_or(usize::MAX);
-        let name = expected
-            .inputs
-            .rule_ids
-            .get(index)
-            .map_or("unknown", String::as_str);
-        let mut per_file = 0_usize;
-        let mut cross_file = 0_usize;
-        for scope in &rule.scopes {
-            match scope {
-                StepScope::PerFile => per_file += 1_usize,
-                StepScope::CrossFile => cross_file += 1_usize,
-            }
-        }
-        found.push(format!(
-            "PARTITION\t{ordinal}\t{name}\tcut={}\tslice={}\tscopes={per_file}:{cross_file}",
-            format_cut(&rule.cut),
-            format_slice(&rule.slice),
-        ));
+    if actual.len() != expected.rows.len() {
+        checks.check(
+            check_name,
+            Err(ReplayError::new(
+                "measured partition count differs from the archive",
+            )),
+        );
+        return;
     }
-    matches_rows(checks, check_name, &expected.rows, &found);
+    let unpacked = unpack_partitions(inputs, actual);
+    let found = factory::partition_rows(&unpacked, &inputs.rule_ids);
+    factory::matches_rows(checks, check_name, &expected.rows, &found);
 }
 
-impl<I> ReplayCase<I> for PartitionReplay<I>
+impl<I, P: PartitionServicePort + 'static> ReplayCase<I, P> for PartitionReplay<I>
 where
     I: Instruments,
 {
     const OPERATION: OperationId = OperationId::new("plan.partition");
-    type Prepared = PartitionInput<I>;
+    type Prepared = PartitionInput<P>;
     type Expected = PartitionExpected;
     type Output<'a>
-        = Vec<PartitionedRule>
+        = (&'a CorpusInputs, Vec<PartitionedRule>)
     where
         Self::Prepared: 'a;
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: P,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        prepare_partition(capture, kit, Self::OPERATION)
+        prepare_partition(capture, kit, <Self as ReplayCase<I, P>>::OPERATION)
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -211,19 +226,544 @@ where
     }
 }
 
-/// Measure [`PartitionService::cut`] across `size` rule cuts.
-pub(crate) fn partition_cut(
-    bencher: divan::Bencher<'_, '_>,
-    size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let inputs = default_inputs()?;
-    let captured = capture_steps(&inputs)?;
-    let partition = PartitionService::new(Off);
+/// Measure [`PartitionServicePort::cut`] across `size` rule cuts.
+pub(crate) fn partition_cut(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
+    let inputs = kind_check::default_inputs()?;
+    let captured = passes::capture_steps(&inputs)?;
+    let partition = setup::partition(Off);
     bencher.bench_local(|| {
         for (ordinal, _, steps) in captured.rules.iter().cycle().take(usize::from(size)) {
-            let partitioned = partition.cut(black_box(steps), black_box(*ordinal));
-            drop(black_box(partitioned));
+            let partitioned = partition.cut(hint::black_box(steps), hint::black_box(*ordinal));
+            drop(hint::black_box(partitioned));
         }
     });
     Ok(())
+}
+
+/// Restore inputs and independent archive rows for the crossing workload.
+fn prepare_crossing<L>(
+    capture: &Capture,
+    kit: L,
+) -> Result<Preparation<LowerInput<L>, Vec<String>>, ReplayError>
+where
+    L: LowerServicePort,
+{
+    let inputs = kind_check::control_inputs(capture, "controls/dependency.ryoql")?;
+    Ok(Preparation {
+        prepared: LowerInput {
+            service: kit,
+            inputs,
+        },
+        expected: kind_check::expected_lines(capture, "CROSSING\t")?,
+    })
+}
+
+/// Check the crossing workload outside the measured call.
+fn verify_crossing(expected: &[String], actual: &Plan, checks: &mut OracleChecks) {
+    let mut found = Vec::new();
+    if let [rule] = actual.rules.as_slice()
+        && let RuleCut::Split(cut) = &rule.cut
+        && cut.emit == StepScope::CrossFile
+        && cut.steps == rule.scopes
+        && let [crossing] = cut.crossing.as_slice()
+        && crossing.keys.is_empty()
+        && crossing.bound == CrossingBound::All
+        && let SubjectScope::AdmittedBy(subject) = crossing.subject
+    {
+        let names = Shape::as_ref(&crossing.shape)
+            .iter()
+            .map(|column| column.name.as_ref())
+            .collect::<Vec<_>>()
+            .join(",");
+        let retained = crossing
+            .columns
+            .0
+            .iter()
+            .map(|number| u32::from(*number).to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        found.push(format!(
+            "CROSSING\tstep={}\tshape={names}\tretained={retained}\tsubject={}",
+            usize::from(crossing.step),
+            u32::from(subject)
+        ));
+    }
+    factory::matches_rows(checks, "dependency-crossing", expected, &found);
+}
+
+/// Cut a corpus query whose emitted rows feed a project dependency join.
+pub(crate) struct DependencyCutReplay;
+
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for DependencyCutReplay {
+    const OPERATION: OperationId = OperationId::new("plan.dependency-cut");
+    type Prepared = LowerInput<L>;
+    type Expected = Vec<String>;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: L,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_crossing(capture, kit)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        <LowerReplay<ComponentKit> as ReplayCase<ComponentKit, L>>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_crossing(expected, &actual, checks);
+    }
+}
+
+/// Collect just the columns and key predicates that cross the cut.
+pub(crate) struct ProjectCrossingReplay;
+
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for ProjectCrossingReplay {
+    const OPERATION: OperationId = OperationId::new("plan.project-crossing");
+    type Prepared = LowerInput<L>;
+    type Expected = Vec<String>;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: L,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_crossing(capture, kit)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        <LowerReplay<ComponentKit> as ReplayCase<ComponentKit, L>>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_crossing(expected, &actual, checks);
+    }
+}
+
+/// Track the file subject back to the local input.
+pub(crate) struct SubjectColumnsReplay;
+
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for SubjectColumnsReplay {
+    const OPERATION: OperationId = OperationId::new("plan.subject-columns");
+    type Prepared = LowerInput<L>;
+    type Expected = Vec<String>;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: L,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_crossing(capture, kit)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        <LowerReplay<ComponentKit> as ReplayCase<ComponentKit, L>>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_crossing(expected, &actual, checks);
+    }
+}
+
+/// Restore inputs and independent archive rows for the demand workload.
+fn prepare_demand<L>(
+    capture: &Capture,
+    kit: L,
+) -> Result<Preparation<LowerInput<L>, Vec<String>>, ReplayError>
+where
+    L: LowerServicePort,
+{
+    Ok(Preparation {
+        prepared: LowerInput {
+            service: kit,
+            inputs: kind_check::control_inputs(capture, "controls/children.ryoql")?,
+        },
+        expected: kind_check::expected_lines(capture, "KEYED\t")?,
+    })
+}
+
+/// Check the demand workload outside the measured call.
+fn verify_demand(expected: &[String], actual: &Plan, checks: &mut OracleChecks) {
+    let mut found = Vec::new();
+    if let [rule] = actual.rules.as_slice()
+        && let RuleCut::Split(cut) = &rule.cut
+    {
+        for crossing in &cut.crossing {
+            if let [parent, child, ..] = Shape::as_ref(&crossing.shape)
+                && parent.name.as_ref() == "parent"
+                && child.name.as_ref() == "child"
+                && let CrossingBound::KeyedBy {
+                    column,
+                    nodes:
+                        NodeDemand::Column {
+                            step,
+                            column: origin,
+                            keys,
+                        },
+                } = &crossing.bound
+            {
+                found.push(format!(
+                    "KEYED\tcolumn={}\tstep={}\torigin={}\tkeys={}",
+                    u32::from(*column),
+                    usize::from(*step),
+                    u32::from(*origin),
+                    keys.len()
+                ));
+            }
+        }
+    }
+    factory::matches_rows(checks, "parent-column-demand", expected, &found);
+}
+
+/// Prove which parent rows a cross-file join can consume.
+pub(crate) struct KeyedDemandReplay;
+
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for KeyedDemandReplay {
+    const OPERATION: OperationId = OperationId::new("plan.keyed-demand");
+    type Prepared = LowerInput<L>;
+    type Expected = Vec<String>;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: L,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_demand(capture, kit)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        <LowerReplay<ComponentKit> as ReplayCase<ComponentKit, L>>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_demand(expected, &actual, checks);
+    }
+}
+
+/// Trace the file-local source of a projected node identifier.
+pub(crate) struct NodeOriginReplay;
+
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for NodeOriginReplay {
+    const OPERATION: OperationId = OperationId::new("plan.node-origin");
+    type Prepared = LowerInput<L>;
+    type Expected = Vec<String>;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: L,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_demand(capture, kit)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        <LowerReplay<ComponentKit> as ReplayCase<ComponentKit, L>>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_demand(expected, &actual, checks);
+    }
+}
+
+/// Price one rewrite of a local predicate in a cross-file join.
+pub(crate) struct FilterReplay;
+
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for FilterReplay {
+    const OPERATION: OperationId = OperationId::new("plan.pushdown");
+    type Prepared = LowerInput<L>;
+    type Expected = Vec<String>;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: L,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let inputs = kind_check::control_inputs(capture, "controls/filtered.ryoql")?;
+        Ok(Preparation {
+            prepared: LowerInput {
+                service: kit,
+                inputs,
+            },
+            expected: kind_check::expected_lines(capture, "FILTER\t")?,
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        <LowerReplay<ComponentKit> as ReplayCase<ComponentKit, L>>::run(state)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let mut found = Vec::new();
+        if let [rule] = actual.rules.as_slice()
+            && let RuleCut::Split(cut) = &rule.cut
+            && let [crossing] = cut.crossing.as_slice()
+            && rule.scopes.get(usize::from(crossing.step)) == Some(&StepScope::PerFile)
+            && let Some(OperatorCall::Select(filter)) = rule.steps.get(usize::from(crossing.step))
+            && let [input] = filter.sources.as_slice()
+            && let RowCondition::Tested(term) = &filter.condition
+            && let PlanExpression::Compare(test) = term.as_ref()
+            && test.comparator == Comparator::Equal
+            && test.left == test.right
+            && let PlanExpression::Column(column) = test.left.as_ref()
+        {
+            found.push(format!(
+                "FILTER\tsource={}\tequal={}",
+                usize::from(input.step),
+                column.column.as_ref()
+            ));
+        }
+        factory::matches_rows(checks, "pushed-predicate", expected, &found);
+    }
+}
+
+/// Resolve the held catalog relation for a file-keyed project join.
+pub(crate) struct SliceReplay;
+
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for SliceReplay {
+    const OPERATION: OperationId = OperationId::new("plan.project-relations");
+    type Prepared = LowerInput<L>;
+    type Expected = Vec<String>;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: L,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let inputs = kind_check::control_inputs(capture, "controls/sliced.ryoql")?;
+        Ok(Preparation {
+            prepared: LowerInput {
+                service: kit,
+                inputs,
+            },
+            expected: kind_check::expected_lines(capture, "SLICE\t")?,
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        <LowerReplay<ComponentKit> as ReplayCase<ComponentKit, L>>::run(state)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let mut found = Vec::new();
+        if let [rule] = actual.rules.as_slice()
+            && let RuleSlice::Sliced(slice) = &rule.slice
+            && slice.steps.len() == rule.steps.len()
+            && slice.steps.iter().all(|scope| *scope == StepScope::PerFile)
+        {
+            for relation in &slice.relations {
+                found.push(format!("SLICE\trelation={relation:?}"));
+            }
+        }
+        factory::matches_rows(checks, "held-relations", expected, &found);
+    }
+}
+
+/// Measure one topological pass over the marked primary rule.
+pub(crate) struct TopologicalReplay;
+impl<P: PartitionServicePort + 'static> ReplayCase<RecordingKit, P> for TopologicalReplay {
+    const OPERATION: OperationId = OperationId::new("plan.classify-steps");
+    type Prepared = PartitionInput<P>;
+    type Expected = PartitionExpected;
+    type Output<'a> = (&'a CorpusInputs, Vec<PartitionedRule>);
+
+    fn prepare(
+        capture: &Capture,
+        kit: P,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let mut inputs = kind_check::load_inputs(capture)?;
+        inputs.pack.rules.truncate(1);
+        inputs.rule_ids.truncate(1);
+        let rows = kind_check::expected_lines(capture, "PARTITION\t0\t")?;
+        prepare_cuts(
+            inputs,
+            rows,
+            kit,
+            capture.operation_count(<Self as ReplayCase<RecordingKit, P>>::OPERATION)?,
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        run_partition(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_partition("topological-scopes", expected, actual, checks);
+    }
+}
+
+/// Class keys may be compared locally but cannot escape a per-file result.
+fn verify_class(
+    prefix: &str,
+    expected: &PartitionExpected,
+    (inputs, actual): (&CorpusInputs, Vec<PartitionedRule>),
+    checks: &mut OracleChecks,
+) {
+    let mut found = Vec::new();
+    if actual.len() == 1 {
+        let plan = unpack_partitions(inputs, actual);
+        if let [rule] = plan.rules.as_slice() {
+            for (call, scope) in rule.steps.iter().zip(&rule.scopes) {
+                if matches!(call, OperatorCall::SubtreeClass(_)) {
+                    found.push(format!(
+                        "{prefix}\tscope={scope:?}\tcut={}",
+                        factory::format_cut(&rule.cut)
+                    ));
+                }
+            }
+        }
+    }
+    factory::matches_rows(checks, "class-confinement", &expected.rows, &found);
+}
+
+/// Discard the class column after a same-class join.
+pub(crate) struct ConfinedClassReplay;
+impl<P: PartitionServicePort + 'static> ReplayCase<RecordingKit, P> for ConfinedClassReplay {
+    const OPERATION: OperationId = OperationId::new("plan.class-local");
+    type Prepared = PartitionInput<P>;
+    type Expected = PartitionExpected;
+    type Output<'a> = (&'a CorpusInputs, Vec<PartitionedRule>);
+    fn prepare(
+        capture: &Capture,
+        kit: P,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let inputs = kind_check::control_inputs(capture, "controls/class-local.ryoql")?;
+        let rows = kind_check::expected_lines(capture, "CLASS-LOCAL\t")?;
+        prepare_cuts(
+            inputs,
+            rows,
+            kit,
+            capture.operation_count(<Self as ReplayCase<RecordingKit, P>>::OPERATION)?,
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        run_partition(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_class("CLASS-LOCAL", expected, actual, checks);
+    }
+}
+
+/// Keep the class column in the emitted result.
+pub(crate) struct EscapedClassReplay;
+impl<P: PartitionServicePort + 'static> ReplayCase<RecordingKit, P> for EscapedClassReplay {
+    const OPERATION: OperationId = OperationId::new("plan.class-escaped");
+    type Prepared = PartitionInput<P>;
+    type Expected = PartitionExpected;
+    type Output<'a> = (&'a CorpusInputs, Vec<PartitionedRule>);
+    fn prepare(
+        capture: &Capture,
+        kit: P,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let inputs = kind_check::control_inputs(capture, "controls/class-escaped.ryoql")?;
+        let rows = kind_check::expected_lines(capture, "CLASS-ESCAPED\t")?;
+        prepare_cuts(
+            inputs,
+            rows,
+            kit,
+            capture.operation_count(<Self as ReplayCase<RecordingKit, P>>::OPERATION)?,
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        run_partition(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_class("CLASS-ESCAPED", expected, actual, checks);
+    }
+}
+
+/// Cut the primary rule into per-file and cross-file work.
+pub(crate) struct PartitionRuleReplay;
+
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for PartitionRuleReplay {
+    const OPERATION: OperationId = OperationId::new("plan.partition-rule");
+    type Prepared = LowerInput<L>;
+    type Expected = PrimaryExpected;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: L,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        lower::prepare_primary(capture, kit)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        <LowerReplay<ComponentKit> as ReplayCase<ComponentKit, L>>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        lower::verify_primary(expected, &actual, checks);
+    }
+}
+
+/// Classify ordinary step locality and convert it to worker scopes.
+pub(crate) struct ClassifyScopesReplay;
+
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for ClassifyScopesReplay {
+    const OPERATION: OperationId = OperationId::new("plan.classify-scopes");
+    type Prepared = LowerInput<L>;
+    type Expected = PrimaryExpected;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: L,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        lower::prepare_primary(capture, kit)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        <LowerReplay<ComponentKit> as ReplayCase<ComponentKit, L>>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        lower::verify_primary(expected, &actual, checks);
+    }
+}
+
+/// Determine the cut and the dependencies that cross the file boundary.
+pub(crate) struct RuleCutReplay;
+
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for RuleCutReplay {
+    const OPERATION: OperationId = OperationId::new("plan.rule-cut");
+    type Prepared = LowerInput<L>;
+    type Expected = PrimaryExpected;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: L,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        lower::prepare_primary(capture, kit)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        <LowerReplay<ComponentKit> as ReplayCase<ComponentKit, L>>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        lower::verify_primary(expected, &actual, checks);
+    }
 }

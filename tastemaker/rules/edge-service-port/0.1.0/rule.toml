@@ -1,0 +1,119 @@
+description = "A command or SDK entry implements the contract from its own interface."
+why = "An operation may call an imported workflow through a use case. Its own service port belongs to the adjacent interface. A different port imported under the same name would sever the link between the component and its caller. The templates check the declarations and operation names. Resolve the implemented trait to a direct, unconditional import from the owning module."
+query = '''
+let implementations = select id, file, span, name from "defines" where kind = "implementation" and glob_any(name, "{*CommandServicePort for *CommandService,*EntryServicePort for *EntryService}");
+let roles = capture(from=implementations, path="name", pattern="{port} for {service}", captures=["port","service"]);
+let owners = select id, file, span, port from roles where port = concat(service, "Port");
+let roots = select id from "syntax-tree" where kind = "source-file";
+let top = select r.child as id from roots as l join "syntax-child" as r on l.id = r.parent;
+let gated = select declaration as id from "decorates" where target = "cfg" or (target = "cfg_attr" and matches(arguments,"\bcfg\s*\("));
+let active = antijoin(left=top, right=gated, left-on=["id"], right-on=["id"]);
+let uses = select l.id as id from active as l join "syntax-tree" as r on l.id = r.id where r.kind = "use";
+let imports = select occurrence as id, binding from "static-import" where target = concat("super::interface::",binding);
+let direct = axis(from=uses, relation="syntax-child", direction=descendant, domain=imports);
+let active-owners = select l.id as id, l.port as port from owners as l join active as r on l.id = r.id;
+let paths = select l.id as id, l.port as port, r.child as ty from active-owners as l join "syntax-child" as r on l.id = r.parent;
+let bindings = select l.id as id, r.definition as binding from paths as l join "resolves" as r on l.ty = r.occurrence and l.port = r.name;
+let bound = select l.id as id from bindings as l join direct as r on l.binding = r.related;
+let findings = antijoin(left=owners, right=bound, left-on=["id"], right-on=["id"]);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "The implemented {port} does not resolve to the component's interface."
+help = "Import super::interface::{port} at module scope and implement it unconditionally on the private service at module scope."
+
+[given]
+include = ["src/**/command.rs", "src/**/entry.rs"]
+
+[[scenarios]]
+id = "owned"
+scenario = "The port comes from the local interface, while the injected workflow can come from another crate."
+given.files.'src/resources/maps/locate/entry.rs' = '''
+use coordinates::interface::LocateUseCase;
+use super::interface::{LocateEntryServicePort, LocateRequest};
+struct LocateEntryService<U> { workflow: U }
+impl<U: LocateUseCase> LocateEntryServicePort for LocateEntryService<U> {
+    fn locate(&self, request: LocateRequest) { self.workflow.locate(request); }
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "misdirected"
+scenario = "A same-named import from elsewhere, an alias and a local trait cannot stand in for the owning contract."
+given.files.'src/resources/maps/show/command.rs' = '''
+use another::interface::ShowCommandServicePort;
+impl ShowCommandServicePort for ShowCommandService {}
+'''
+given.files.'src/resources/maps/locate/entry.rs' = '''
+use super::interface::OtherEntryServicePort as LocateEntryServicePort;
+impl LocateEntryServicePort for LocateEntryService {}
+'''
+given.files.'src/resources/maps/route/entry.rs' = '''
+trait RouteEntryServicePort {}
+impl RouteEntryServicePort for RouteEntryService {}
+'''
+then.findings = [
+  { path = "src/resources/maps/show/command.rs", line = 2 },
+  { path = "src/resources/maps/locate/entry.rs", line = 2 },
+  { path = "src/resources/maps/route/entry.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "unavailable"
+scenario = "A nested or gated import cannot prove an unconditional implementation."
+given.files.'src/resources/maps/show/command.rs' = '''
+mod helper { use super::interface::ShowCommandServicePort; }
+impl ShowCommandServicePort for ShowCommandService {}
+'''
+given.files.'src/resources/maps/locate/entry.rs' = '''
+#[cfg(test)] use super::interface::LocateEntryServicePort;
+impl LocateEntryServicePort for LocateEntryService {}
+'''
+then.findings = [
+  { path = "src/resources/maps/show/command.rs", line = 2 },
+  { path = "src/resources/maps/locate/entry.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "generic-misdirection"
+scenario = "A generic service must implement its own port even when the injected workflow comes from another crate."
+given.files.'src/resources/maps/show/command.rs' = '''
+use other::interface::ShowCommandServicePort;
+impl<U: ShowUseCase> ShowCommandServicePort for ShowCommandService<U> {}
+'''
+given.files.'src/resources/maps/locate/entry.rs' = '''
+use super::interface::OtherEntryServicePort as LocateEntryServicePort;
+impl<U> LocateEntryServicePort for LocateEntryService<U> {}
+'''
+then.findings = [
+  { path = "src/resources/maps/show/command.rs", line = 2 },
+  { path = "src/resources/maps/locate/entry.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "gated-implementation"
+scenario = "An unconditional import does not make a gated implementation available."
+given.files.'src/resources/maps/show/command.rs' = '''
+use super::interface::ShowCommandServicePort;
+#[cfg(test)]
+impl<U> ShowCommandServicePort for ShowCommandService<U> {}
+'''
+given.files.'src/resources/maps/locate/entry.rs' = '''
+use super::interface::LocateEntryServicePort;
+#[cfg_attr(feature="limited",cfg(test))]
+impl<U> LocateEntryServicePort for LocateEntryService<U> {}
+'''
+given.files.'src/resources/maps/route/entry.rs' = '''
+use super::interface::RouteEntryServicePort;
+#[cfg(test)] mod internal {
+    impl<U> RouteEntryServicePort for RouteEntryService<U> {}
+}
+'''
+then.findings = [
+  { path = "src/resources/maps/show/command.rs", line = 3 },
+  { path = "src/resources/maps/locate/entry.rs", line = 3 },
+  { path = "src/resources/maps/route/entry.rs", line = 3 },
+]

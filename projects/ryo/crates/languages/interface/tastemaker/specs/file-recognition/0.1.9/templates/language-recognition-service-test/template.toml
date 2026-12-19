@@ -1,0 +1,109 @@
+description = "Exercise the recognition service with the shared provider test kit."
+why = "The walk uses LanguageServicePort::recognizes with one path and the same measuring kit on every call."
+content = '''
+{% if scaffold | default(false) -%}
+//! Exercise recognized and declined paths.
+
+use ryo_language::walk::interface::LanguageServicePort;
+use super::factory;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+
+type Input = compile_error!("TM: specify the request fixture type");
+type Value = compile_error!("TM: specify the observable result type");
+type Failure = compile_error!("TM: identify the failure type");
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName(compile_error!("TM: name the accepted case")),
+        word: Word::Succeeds,
+        input: compile_error!("TM: construct a representative input"),
+        expect: Expect::Value(compile_error!("TM: supply the exact expected answer")),
+    },
+    Case {
+        name: CaseName(compile_error!("TM: name the boundary case")),
+        word: Word::Succeeds,
+        input: compile_error!("TM: construct a boundary input"),
+        expect: Expect::Value(compile_error!("TM: supply the exact boundary answer")),
+    },
+];
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    let instruments = compile_error!("TM: provide instruments for the recognition test");
+    let service = factory::new(instruments);
+    let path = compile_error!("TM: build the source path from input");
+    Ok(service.recognizes(path))
+}
+
+fn check(service: &impl LanguageServicePort) {
+    assert_eq!(
+        service.recognizes(compile_error!("TM: supply a recognized path")),
+        ryo_language::Recognition::Reads,
+    );
+    assert_eq!(
+        service.recognizes(compile_error!("TM: supply a declined path")),
+        ryo_language::Recognition::Declines,
+    );
+}
+
+#[test]
+fn succeeds() {
+    check(&super::factory::new(compile_error!("TM: inject test instruments")));
+    run(CASES, Word::Succeeds, subject);
+}
+{% endif -%}
+'''
+
+[params]
+lang = { type = "identifier", from = "directory-name", description = "The provider name." }
+
+[given]
+file = 'src/domain/language/service_test.rs'
+params = { lang = 'demo' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The generated provider declaration satisfies the contract.'
+given.files.'src/domain/language/service_test.rs' = '''
+//! The `language` service's cases.
+
+use ryo_language::walk::interface::LanguageServicePort as _;
+use super::factory;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use ryo_language;
+
+/// A path.
+type Input = &'static str;
+/// Whether the language reads the file.
+type Value = bool;
+type Failure = ();
+
+/// The rows of this part's cases.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("a_demo_file_is_read"),
+        word: Word::Succeeds,
+        input: || "src/main.demo",
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("a_file_of_another_language_is_declined"),
+        word: Word::Succeeds,
+        input: || "README.unrecognized",
+        expect: Expect::Value(false),
+    },
+];
+
+fn subject(path: Input) -> Value {
+    factory::new(crate::fixtures::contract::QuietKit).recognizes(ryo_language::SourcePath::from(path)) == ryo_language::Recognition::Reads
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The provider is missing its recognition component.'
+then.findings = [{ rule = 'language-recognition-service-test#count', path = '.' }]

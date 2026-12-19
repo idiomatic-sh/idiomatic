@@ -1,0 +1,46 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.ts"
+roles = ["input"]
+sha256 = "390ac8dee5054bc32cc8bea25c262a30121cc320882673b7515a12a16dfa783e"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "526d320f47b26ae5bd0df8441d21445928780c96463fda85e2f8ec6b54776258"
+
+[components]
+"fill.static_call" = "src/domain/relations/collections/relations/static_call/item.rs"
+
+[operations]
+"fill.static_call" = 1
+
+[[points]]
+operation = "fill.static_call"
+point = "ryo_typescript::domain::relations::collections::relations::static_call::item::StaticCallItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"fill.static_call" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.static_call"
+point = "symbols.intern"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "fill.static_call"
+point = "ryo_typescript::domain::word_assembly::service::WordAssemblyService.selection"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.static_call"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

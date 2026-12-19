@@ -1,12 +1,16 @@
 //! Typed cases for observed dotted project path membership.
 
-use super::super::interface::RelationsItem as _;
-use super::{
-    constants,
-    item::{ProjectNamespaceMembership, ProjectNamespaceMembershipRow},
+use super::constants;
+use super::item::Declaration;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::ProjectNamespaceMembershipRow;
+use crate::cells::interface::RelationsItem as _;
+use crate::{
+    catalog::types::{Class, Relation},
+    cells::types::FileId,
+    terms::types::Symbol,
 };
-use crate::{Class, FileId, Relation, Symbol};
-use ryo_table::{CellKind, CellWord};
+use ryo_table::table::types::{CellKind, CellWord};
 
 /// What the row words and the relation schema answer.
 #[derive(Debug, PartialEq, Eq)]
@@ -49,17 +53,20 @@ fn file_root_path_membership_kind_keep_five_distinct_cells() {
         ],
     };
     let actual = Observed {
-        class: ProjectNamespaceMembership::CLASS,
-        relation: ProjectNamespaceMembership::relation(),
-        columns: ProjectNamespaceMembership::columns()
+        class: <Declaration as RelationDeclaration>::Item::CLASS,
+        relation: <Declaration as RelationDeclaration>::Item::RELATION,
+        columns: <Declaration as RelationDeclaration>::Item::TYPED_COLUMNS
             .iter()
             .copied()
             .map(|column| constants::column_name(column).into())
             .collect::<Vec<_>>()
             .try_into()
             .unwrap_or_default(),
-        kinds: ProjectNamespaceMembership::kinds(),
+        kinds: <Declaration as RelationDeclaration>::Item::KINDS,
     };
-    crate::cases::words(&ProjectNamespaceMembership::words(row()), &expected_words);
+    crate::cases::words(
+        &crate::cells::service_test::encode::<Declaration>(row()),
+        &expected_words,
+    );
     assert_eq!(actual, expected);
 }

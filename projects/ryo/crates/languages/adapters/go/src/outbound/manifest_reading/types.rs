@@ -1,11 +1,12 @@
 //! Types shared across the `manifest_reading` port and its errors.
 
+use std::fmt::{Display, Formatter, Result as FmtResult};
 /// A 1-based line number in a Go manifest file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ManifestLine(pub(crate) usize);
 
-impl std::fmt::Display for ManifestLine {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for ManifestLine {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         write!(f, "{}", self.0)
     }
 }
@@ -14,8 +15,8 @@ impl std::fmt::Display for ManifestLine {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DirectiveVerb(pub(crate) Box<str>);
 
-impl std::fmt::Display for DirectiveVerb {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for DirectiveVerb {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(&self.0)
     }
 }

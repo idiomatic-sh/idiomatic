@@ -1,169 +1,330 @@
-//! The `checking` service: free functions named by verb over the checks of a module before its calls are expanded.
-
-use super::types::{FragmentChecks, ImportAlias, ImportIndex};
+//! Validate module declarations, imports, identities and cycles before expanding calls.
+use super::interface::CheckingServicePort;
+use crate::checking::types::FragmentChecks;
+use crate::checking::types::ImportAlias;
+use crate::checking::types::ImportIndex;
+use crate::checking::types::RefusedImport;
+use crate::checking::types::{ImportGraph, ImportIndexes};
+use crate::linking::errors::LinkFault;
 use crate::linking::errors::LinkingError;
-use crate::linking::service::located;
-use crate::linking::service::source_id;
-use crate::linking::service::trace_site;
-use crate::operation_shapes::constants::fragment_scalar_kind_named;
-use crate::operation_shapes::constants::relation_cell_kind_named;
-use crate::program::service::{identity_of, indexed};
+use crate::linking::types::ImportTarget;
+use crate::linking::types::{LinkFailure, LinkRefusal};
+use crate::operation_shapes::constants as operation_shapes_constants;
 use crate::program::types::FragmentProgram;
 use crate::program::types::ImportDeclaration;
 use crate::program::types::LetStep;
+use crate::program::types::RelationSignature;
+use crate::program::types::WrittenProgram;
 use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QuerySpan;
 use crate::query_tokens::types::QueryTraceSite;
-use crate::syntax::types::RyoQlQuery;
+use crate::ryo_ql_syntax::schema::RyoQlQuery;
+use instrumentation::Instruments;
+use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
-/// Rejects repeated step names within one source module.
-pub(crate) fn validate_step_names(
+/// Validate fragment declarations, target modules and import cycles.
+#[derive(Debug)]
+pub(super) struct CheckingService<I> {
+    /// Instruments supplied by the checker.
+    instruments: I,
+}
+impl<I: Instruments> CheckingService<I> {
+    /// Bind the checker instrumentation before any query is admitted.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// The checks of a catalog's fragments, in the order a link makes them: each fragment's step names, signature and
+    /// aliases, stopping at the first refused; then each fragment's import targets against the bundle's modules; then the
+    /// import cycles among the fragments.
+    fn check_fragments(
+        &self,
+        bundle: &RyoQlQuery,
+        fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
+        mut resolved: BTreeMap<QuerySourceId, Vec<ImportTarget>>,
+    ) -> FragmentChecks {
+        if fragments.is_empty() && resolved.is_empty() {
+            return FragmentChecks::default();
+        }
+        let point = concat!(module_path!(), stringify!(::fragments_checked)).into();
+        self.instruments.measure(point, || {
+            let mut checks = FragmentChecks::default();
+            for (id, fragment) in fragments {
+                let indexed = validate_step_names(id, &fragment.steps)
+                    .and_then(|()| validate_fragment_signature(id, fragment))
+                    .and_then(|()| {
+                        imports_for(
+                            id,
+                            &fragment.imports,
+                            resolved.remove(id).unwrap_or_default(),
+                        )
+                    });
+                match indexed {
+                    Ok(indexed) => {
+                        let _first = checks.imports.insert(id.clone(), indexed);
+                    }
+                    Err(refused) => {
+                        checks.refused = Some(refused);
+                        return checks;
+                    }
+                }
+            }
+            if !resolved.is_empty() {
+                // A graph entry without a declaring fragment has no trustworthy source or span.
+                checks.refused = Some(
+                    LinkFailure::from(LinkRefusal {
+                        source_id: &bundle.root.id,
+                        span: QuerySpan {
+                            start: 0_usize.into(),
+                            end: 0_usize.into(),
+                        },
+                        trace: &[],
+                        message: LinkFault::ExtraResolution,
+                    })
+                    .0,
+                );
+                return checks;
+            }
+            for (id, aliases) in &checks.imports {
+                let one = BTreeMap::from([(id.clone(), aliases.clone())]);
+                if let Err(refused) = validate_import_targets(bundle, &one) {
+                    checks.target = Some(RefusedImport {
+                        source: id.clone(),
+                        error: refused,
+                    });
+                    break;
+                }
+            }
+            let (mut colors, mut path) = (BTreeSet::new(), Vec::new());
+            for source in fragments.keys() {
+                if let Err(cycle) = visit(source, &checks.imports, &mut colors, &mut path) {
+                    checks.cycle = Some(cycle);
+                    break;
+                }
+            }
+            checks
+        })
+    }
+    /// Validate the root against previously checked fragments.
+    fn validate_root(
+        resolved: Vec<ImportTarget>,
+        bundle: &RyoQlQuery,
+        root: &WrittenProgram,
+        checks: &FragmentChecks,
+    ) -> Result<ImportIndex, LinkingError> {
+        let root_id = bundle.root.id.clone();
+        validate_step_names(&root_id, &root.steps)?;
+        let root_imports = imports_for(&root_id, &root.imports, resolved)?;
+        if let Some(refused) = &checks.refused {
+            return Err(refused.clone());
+        }
+        let own = BTreeMap::from([(root_id.clone(), root_imports.clone())]);
+        let own_target = validate_import_targets(bundle, &own);
+        match (&checks.target, own_target) {
+            (Some(target), Err(_)) if target.source < root_id => {
+                return Err(target.error.clone());
+            }
+            (_, Err(target_error)) => return Err(target_error),
+            (Some(target), Ok(())) => return Err(target.error.clone()),
+            (None, Ok(())) => {}
+        }
+        reject_root_cycles(&root_id, &root_imports, &checks.imports)?;
+        if let Some(cycle) = &checks.cycle {
+            return Err(cycle.clone());
+        }
+        Ok(root_imports)
+    }
+}
+
+impl<I: Instruments> CheckingServicePort for CheckingService<I> {
+    fn fragments_checked(
+        &self,
+        bundle: &RyoQlQuery,
+        root: &WrittenProgram,
+        fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
+        imports: ImportGraph,
+    ) -> Result<ImportIndexes, LinkingError> {
+        let checks = self.check_fragments(bundle, fragments, imports.fragments);
+        let root = Self::validate_root(imports.root, bundle, root, &checks)?;
+        Ok(ImportIndexes {
+            root,
+            fragments: checks.imports,
+        })
+    }
+}
+
+/// Index exactly the declarations in this document and reject duplicate aliases.
+fn imports_for(
     source: &QuerySourceId,
-    steps: &[LetStep],
-) -> Result<(), LinkingError> {
+    imports: &[ImportDeclaration],
+    targets: Vec<ImportTarget>,
+) -> Result<ImportIndex, LinkingError> {
+    let mut indexed = ImportIndex::default();
+    let mut targets = targets.into_iter();
+    for import in imports {
+        let Some(target) = targets.next().filter(|target| target.span == import.span) else {
+            return Err(LinkFailure::from(LinkRefusal {
+                source_id: source,
+                span: import.span,
+                trace: &[],
+                message: LinkFault::MissingResolution,
+            })
+            .0);
+        };
+        if indexed
+            .0
+            .insert(ImportAlias(import.alias.as_ref().into()), target)
+            .is_some()
+        {
+            return Err(LinkFailure::from(LinkRefusal {
+                source_id: source,
+                span: import.span,
+                trace: &[],
+                message: LinkFault::DuplicateImportAlias,
+            })
+            .0);
+        }
+    }
+    if let Some(extra) = targets.next() {
+        return Err(LinkFailure::from(LinkRefusal {
+            source_id: source,
+            span: extra.span,
+            trace: &[],
+            message: LinkFault::ExtraResolution,
+        })
+        .0);
+    }
+    Ok(indexed)
+}
+
+/// Rejects repeated step names within one source module.
+fn validate_step_names(source: &QuerySourceId, steps: &[LetStep]) -> Result<(), LinkingError> {
     let mut names = BTreeSet::new();
     for step in steps {
-        if !names.insert(crate::program::service::spelling(&step.name.0)) {
-            return Err(located(
-                source,
-                step.span,
-                &[],
-                format!(
+        if !names.insert(step.name.0.as_ref()) {
+            return Err(LinkFailure::from(LinkRefusal {
+                source_id: source,
+                span: step.span,
+                trace: &[],
+                message: format!(
                     "step `{}` is declared more than once in this source",
                     step.name.0
                 ),
-            ));
+            })
+            .0);
         }
     }
     Ok(())
 }
 
 /// Checks a fragment's input, parameter, and output signature for valid unique names.
-pub(crate) fn validate_fragment_signature(
+fn validate_fragment_signature(
     source: &QuerySourceId,
     fragment: &FragmentProgram,
 ) -> Result<(), LinkingError> {
     let mut names = BTreeSet::new();
     for input in &fragment.inputs {
-        if !names.insert(crate::program::service::spelling(&input.name)) {
-            return Err(located(
-                source,
-                input.span,
-                &[],
-                format!(
+        if !names.insert(input.name.as_ref()) {
+            return Err(LinkFailure::from(LinkRefusal {
+                source_id: source,
+                span: input.span,
+                trace: &[],
+                message: format!(
                     "fragment input `{}` is declared more than once",
-                    crate::program::service::spelling(&input.name)
+                    input.name.as_ref()
                 ),
-            ));
+            })
+            .0);
         }
         validate_relation_signature(source, &input.relation)?;
     }
     for parameter in &fragment.parameters {
-        if !names.insert(crate::program::service::spelling(&parameter.parameter)) {
-            return Err(located(
-                source,
-                parameter.span,
-                &[],
-                format!(
+        if !names.insert(parameter.parameter.as_ref()) {
+            return Err(LinkFailure::from(LinkRefusal {
+                source_id: source,
+                span: parameter.span,
+                trace: &[],
+                message: format!(
                     "fragment parameter `{}` is declared more than once",
-                    crate::program::service::spelling(&parameter.parameter)
+                    parameter.parameter.as_ref()
                 ),
-            ));
+            })
+            .0);
         }
-        if fragment_scalar_kind_named(crate::program::service::spelling(&parameter.kind)).is_none()
+        if operation_shapes_constants::fragment_scalar_kind_named(parameter.kind.as_ref()).is_none()
         {
-            return Err(located(
-                source,
-                parameter.span,
-                &[],
-                format!(
+            return Err(LinkFailure::from(LinkRefusal {
+                source_id: source,
+                span: parameter.span,
+                trace: &[],
+                message: format!(
                     "unsupported fragment parameter type `{}`",
-                    crate::program::service::spelling(&parameter.kind)
+                    parameter.kind.as_ref()
                 ),
-            ));
+            })
+            .0);
         }
     }
     validate_relation_signature(source, &fragment.output)
 }
 
 /// Checks that relation signature columns use supported kinds and unique names.
-pub(crate) fn validate_relation_signature(
+fn validate_relation_signature(
     source: &QuerySourceId,
-    signature: &crate::program::types::RelationSignature,
+    signature: &RelationSignature,
 ) -> Result<(), LinkingError> {
     let mut names = BTreeSet::new();
     for column in &signature.columns {
-        if relation_cell_kind_named(crate::program::service::spelling(&column.kind)).is_none() {
-            return Err(located(
-                source,
-                column.span,
-                &[],
-                format!(
-                    "unknown relation cell type `{}`",
-                    crate::program::service::spelling(&column.kind)
-                ),
-            ));
+        if operation_shapes_constants::relation_cell_kind_named(column.kind.as_ref()).is_none() {
+            return Err(LinkFailure::from(LinkRefusal {
+                source_id: source,
+                span: column.span,
+                trace: &[],
+                message: format!("unknown relation cell type `{}`", column.kind.as_ref()),
+            })
+            .0);
         }
         if !names.insert(column.name.as_ref()) {
-            return Err(located(
-                source,
-                column.span,
-                &[],
-                format!(
+            return Err(LinkFailure::from(LinkRefusal {
+                source_id: source,
+                span: column.span,
+                trace: &[],
+                message: format!(
                     "relation column `{}` is declared more than once",
                     column.name.as_ref()
                 ),
-            ));
+            })
+            .0);
         }
     }
     Ok(())
 }
 
-/// Indexes module imports by local alias and rejects duplicate aliases.
-pub(crate) fn imports_for(
-    source: &QuerySourceId,
-    imports: &[ImportDeclaration],
-) -> Result<ImportIndex, LinkingError> {
-    let mut indexed = ImportIndex::default();
-    for import in imports {
-        if indexed
-            .0
-            .insert(
-                ImportAlias(crate::program::service::spelling(&import.alias).into()),
-                import.clone(),
-            )
-            .is_some()
-        {
-            return Err(located(
-                source,
-                import.span,
-                &[],
-                crate::linking::errors::LinkFault::DuplicateImportAlias,
-            ));
-        }
-    }
-    Ok(indexed)
-}
-
 /// Rejects imports whose target module is absent from the immutable bundle.
-pub(crate) fn validate_import_targets(
+fn validate_import_targets(
     bundle: &RyoQlQuery,
     imports: &BTreeMap<QuerySourceId, ImportIndex>,
 ) -> Result<(), LinkingError> {
     for (source, aliases) in imports {
         for import in aliases.0.values() {
-            let target = source_id(source, import)?;
-            if !indexed(crate::syntax::service::modules(bundle)).contains_key(&target) {
-                return Err(located(
-                    source,
-                    import.span,
-                    &[trace_site(source, &target, import.span)],
-                    format!(
+            let target = import.target.clone()?;
+            if !bundle.modules.index.modules.contains_key(&target) {
+                return Err(LinkFailure::from(LinkRefusal {
+                    source_id: source,
+                    span: import.span,
+                    trace: &[QueryTraceSite {
+                        source_id: source.clone(),
+                        target_id: target.clone(),
+                        span: import.span,
+                    }],
+                    message: format!(
                         "query module `{}` was not supplied in the bundle",
-                        <&str>::from(crate::syntax::service::query_source_id_text(&target))
+                        target.as_ref()
                     ),
-                ));
+                })
+                .0);
             }
         }
     }
@@ -183,20 +344,22 @@ fn visit(
         .into_iter()
         .flat_map(|index| index.0.values())
     {
-        let target = source_id(source, import)?;
-        let edge = trace_site(source, &target, import.span);
+        let target = import.target.clone()?;
+        let edge = QueryTraceSite {
+            source_id: source.clone(),
+            target_id: target.clone(),
+            span: import.span,
+        };
         if colors.contains(&target) {
             let mut trace = path.clone();
             trace.push(edge);
-            return Err(located(
-                source,
-                import.span,
-                &trace,
-                format!(
-                    "query module import cycle reaches `{}`",
-                    <&str>::from(crate::syntax::service::query_source_id_text(&target))
-                ),
-            ));
+            return Err(LinkFailure::from(LinkRefusal {
+                source_id: source,
+                span: import.span,
+                trace: &trace,
+                message: format!("query module import cycle reaches `{}`", target.as_ref()),
+            })
+            .0);
         }
         path.push(edge);
         visit(&target, imports, colors, path)?;
@@ -208,7 +371,7 @@ fn visit(
 
 /// Rejects an import cycle a root reaches, before expansion begins: the walk from the root, over its own imports and then
 /// the fragments'.
-pub(crate) fn reject_root_cycles(
+fn reject_root_cycles(
     root: &QuerySourceId,
     own: &ImportIndex,
     fragments: &BTreeMap<QuerySourceId, ImportIndex>,
@@ -216,18 +379,20 @@ pub(crate) fn reject_root_cycles(
     let mut colors = BTreeSet::from([root.clone()]);
     let mut path = Vec::new();
     for import in own.0.values() {
-        let target = source_id(root, import)?;
-        let edge = trace_site(root, &target, import.span);
+        let target = import.target.clone()?;
+        let edge = QueryTraceSite {
+            source_id: root.clone(),
+            target_id: target.clone(),
+            span: import.span,
+        };
         if colors.contains(&target) {
-            return Err(located(
-                root,
-                import.span,
-                &[edge],
-                format!(
-                    "query module import cycle reaches `{}`",
-                    <&str>::from(crate::syntax::service::query_source_id_text(&target))
-                ),
-            ));
+            return Err(LinkFailure::from(LinkRefusal {
+                source_id: root,
+                span: import.span,
+                trace: &[edge],
+                message: format!("query module import cycle reaches `{}`", target.as_ref()),
+            })
+            .0);
         }
         path.push(edge);
         visit(&target, fragments, &mut colors, &mut path)?;
@@ -236,74 +401,8 @@ pub(crate) fn reject_root_cycles(
     Ok(())
 }
 
-/// The checks of a catalog's fragments, in the order a link makes them: each fragment's step names, signature and
-/// aliases, stopping at the first refused; then each fragment's import targets against the bundle's modules; then the
-/// import cycles among the fragments.
-pub(crate) fn fragments_checked(
-    bundle: &RyoQlQuery,
-    fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
-) -> FragmentChecks {
-    let mut checks = FragmentChecks::default();
-    for (id, fragment) in fragments {
-        let indexed = validate_step_names(id, &fragment.steps)
-            .and_then(|()| validate_fragment_signature(id, fragment))
-            .and_then(|()| imports_for(id, &fragment.imports));
-        match indexed {
-            Ok(indexed) => {
-                let _first = checks.imports.insert(id.clone(), indexed);
-            }
-            Err(refused) => {
-                checks.refused = Some(refused);
-                return checks;
-            }
-        }
-    }
-    for (id, aliases) in &checks.imports {
-        let one = BTreeMap::from([(id.clone(), aliases.clone())]);
-        if let Err(refused) = validate_import_targets(bundle, &one) {
-            checks.target = Some(super::types::RefusedImport {
-                source: id.clone(),
-                error: refused,
-            });
-            break;
-        }
-    }
-    let (mut colors, mut path) = (BTreeSet::new(), Vec::new());
-    for source in fragments.keys() {
-        if let Err(cycle) = visit(source, &checks.imports, &mut colors, &mut path) {
-            checks.cycle = Some(cycle);
-            break;
-        }
-    }
-    checks
-}
-
-impl std::borrow::Borrow<str> for ImportAlias {
+impl Borrow<str> for ImportAlias {
     fn borrow(&self) -> &str {
         &self.0
     }
-}
-
-/// Reject missing or duplicate step identities in a linked program.
-pub(crate) fn validate_identities(
-    program: &crate::program::types::WrittenProgram,
-) -> Result<(), crate::validation::errors::ValidationError> {
-    if program.linked == crate::query_tokens::types::Linking::Linked {
-        let mut identities = BTreeSet::new();
-        for step in &program.steps {
-            let Some(identity) = identity_of(step.name.1) else {
-                return Err(crate::validation::errors::ValidationError::UnknownStep {
-                    name: step.name.0.clone(),
-                    span: step.span,
-                });
-            };
-            if !identities.insert(identity) {
-                return Err(crate::validation::errors::ValidationError::DuplicateStep {
-                    name: step.name.0.clone(),
-                    span: step.span,
-                });
-            }
-        }
-    }
-    Ok(())
 }

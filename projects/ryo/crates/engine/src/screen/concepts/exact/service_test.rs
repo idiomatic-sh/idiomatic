@@ -1,42 +1,96 @@
 //! Tests for exact-certificate derivation.
-
-use super::service::{ExactAnalyzer, build_certificate, field_from_kind};
-use super::types::{ExactColumn, ExactField, LocationColumn, RowDerivation, TreeDepth};
+use super::interface::{
+    ExactRowsServicePort as _, ExactServicePort, RelationFactsServicePort as _,
+    SourceMetadataServicePort as _,
+};
+use super::types::{
+    ExactColumn, ExactField, FactKeyColumn, LocationColumn, Proof, RowDerivation, TreeDepth,
+};
+use crate::scan::service_test as wiring;
+use crate::screen::concepts::clauses::types::RawClause;
+use crate::screen::concepts::column_mapping::interface::{
+    ClassifyFieldServicePort as _, ColumnMappingServicePort,
+};
+use crate::screen::concepts::compile::constants::{DOMAIN_ANY, NEED_EMPTY};
 use crate::screen::concepts::compile::types::{
-    DOMAIN_ANY, DomainId, ExactRowState, NEED_EMPTY, RootIndex, ScreenDomain, WitnessProgram,
+    ClauseCollectionInput, DomainId, ExactRowState, RootCertificate, RootIndex, ScreenDomain,
+    WitnessProgram,
+};
+use crate::screen::concepts::rule_clauses::interface::{
+    RuleClausesServicePort, WordClausesServicePort as _,
 };
 use instrumentation::Off;
-use ryo_operators::{
-    AntijoinArguments, CompareService, CountMark, ExpressionColumn, Function, FunctionCall,
-    KernelsService, LiteralText, LogicalNode, OperatorCall, OperatorCatalogService, PlanConstant,
-    PlanExpression, PlanInput, PlanInputList, Prepare as _, PrepareService, ProbeMark,
-    ProjectArguments, RelationInput, RowCondition, SelectArguments, SelectSource, SelectedColumns,
-    SetArguments, SourceAlias, StepInputs, StepNumber, StepScope, TreeForm, TreeInput,
-};
-use ryo_relations::{CatalogService, Relation};
-use ryo_symbols::FrozenDictionary;
-use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
-use ryo_tree::KindBits;
+use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_language::connection::concepts::vocabulary::types::SegmentSeparator;
+use ryo_language::connection::concepts::vocabulary::types::Spelling;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::ExpressionPair;
+use ryo_operators::compare::types::Function;
+use ryo_operators::compare::types::FunctionCall;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operands::types::StepInputs;
+use ryo_operators::operator_catalog::types::AntijoinArguments;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::ProjectArguments;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::operator_catalog::types::SetArguments;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use ryo_operators::prepare::interface::PrepareServicePort as _;
+use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::LogicalProgram;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::prepare::types::TreeForm;
+use ryo_operators::prepare::types::TreeInput;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
+use ryo_relations::catalog::types::Relation;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
+use ryo_tree::tree_read::types::KindBits;
+
+/// Bind the test catalogs for exact-analysis cases.
+fn exact_service() -> impl ExactServicePort + ColumnMappingServicePort + RuleClausesServicePort {
+    super::factory::new(
+        wiring::relations(Off),
+        crate::scan::service_test::test_catalog(),
+        Off,
+    )
+}
 
 #[test]
 fn field_from_kind_maps_location_columns_and_rejects_scalars() {
+    let analyzer = exact_service();
     assert_eq!(
-        field_from_kind(CellKind::File),
+        analyzer.field_from_kind(CellKind::File),
         ExactField::Location(LocationColumn::File),
         "File kind maps to LocationColumn::File"
     );
     assert_eq!(
-        field_from_kind(CellKind::Node),
+        analyzer.field_from_kind(CellKind::Node),
         ExactField::Location(LocationColumn::Node),
         "Node kind maps to LocationColumn::Node"
     );
     assert_eq!(
-        field_from_kind(CellKind::Span),
+        analyzer.field_from_kind(CellKind::Span),
         ExactField::Location(LocationColumn::Span),
         "Span kind maps to LocationColumn::Span"
     );
     assert_eq!(
-        field_from_kind(CellKind::Symbol),
+        analyzer.field_from_kind(CellKind::Symbol),
         ExactField::Other,
         "Symbol kind is not a location column"
     );
@@ -44,6 +98,14 @@ fn field_from_kind_maps_location_columns_and_rejects_scalars() {
 
 #[test]
 fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
+    check(&super::factory::new(
+        wiring::relations(Off),
+        crate::scan::service_test::test_catalog(),
+        Off,
+    ));
+}
+
+fn check(analyzer: &impl ExactServicePort) {
     let mut program = WitnessProgram::empty();
     let kind_dom = DomainId(program.domains.len());
     program
@@ -52,6 +114,7 @@ fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
     let uncertified_any = ExactRowState {
         nodes: DOMAIN_ANY,
         guard: NEED_EMPTY,
+        extra_facts: Box::new([]),
         columns: vec![
             ExactColumn {
                 depth: TreeDepth(0_u8),
@@ -62,17 +125,21 @@ fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
                 field: ExactField::Location(LocationColumn::Span),
             },
         ]
-        .into_boxed_slice(),
+        .into(),
         derivation: RowDerivation::Pure,
     };
     assert!(
-        build_certificate(&program, RootIndex(0_usize), &uncertified_any).is_none(),
+        matches!(
+            analyzer.build_certificate(&program, RootIndex(0_usize), &uncertified_any),
+            Proof::Unproven
+        ),
         "DOMAIN_ANY must not certify an exact output"
     );
 
     let certified = ExactRowState {
         nodes: kind_dom,
         guard: NEED_EMPTY,
+        extra_facts: Box::new([]),
         columns: vec![
             ExactColumn {
                 depth: TreeDepth(0_u8),
@@ -87,25 +154,26 @@ fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
                 field: ExactField::Location(LocationColumn::Span),
             },
         ]
-        .into_boxed_slice(),
+        .into(),
         derivation: RowDerivation::Pure,
     };
-    let cert = build_certificate(&program, RootIndex(0_usize), &certified);
-    assert!(
-        cert.is_some(),
-        "pure depth-zero File/Node/Span row over a constrained domain must certify"
+    let expected = Proof::Proven(RootCertificate {
+        root: RootIndex(0_usize),
+        nodes: kind_dom,
+        guard: NEED_EMPTY,
+        facts: Box::new([]),
+        columns: vec![
+            LocationColumn::File,
+            LocationColumn::Node,
+            LocationColumn::Span,
+        ]
+        .into_boxed_slice(),
+    });
+    assert_eq!(
+        analyzer.build_certificate(&program, RootIndex(0_usize), &certified),
+        expected,
+        "pure depth-zero File/Node/Span row over a constrained domain must preserve root, guard and projection order"
     );
-    if let Some(proof) = cert {
-        assert_eq!(
-            proof.columns.as_ref(),
-            &[
-                LocationColumn::File,
-                LocationColumn::Node,
-                LocationColumn::Span
-            ],
-            "certificate must preserve exact LocationColumn order"
-        );
-    }
 }
 
 fn col(name: &str) -> ColumnName {
@@ -138,11 +206,11 @@ fn b4_tree_shape() -> Shape {
 }
 
 fn build_b4_propagation_plan() -> (
-    ryo_operators::PreparedProgram,
-    ryo_operators::PlanNodeId,
-    ryo_operators::PlanNodeId,
-    ryo_operators::PlanNodeId,
-    ryo_operators::PlanNodeId,
+    PreparedProgram,
+    PlanNodeId,
+    PlanNodeId,
+    PlanNodeId,
+    PlanNodeId,
 ) {
     let cols: Vec<ColumnNumber> = (0_u32..5_u32).map(ColumnNumber::from).collect();
     let tree_in = PlanInput::Tree(TreeInput {
@@ -192,10 +260,11 @@ fn build_b4_propagation_plan() -> (
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     });
-    let mut logical = ryo_operators::prepare::service::logical_program();
-    ryo_operators::prepare::service::input(&mut logical, tree_in, b4_tree_shape());
+    let graph = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    graph.input(&mut logical, tree_in, b4_tree_shape());
     let base_in = [tree_in];
-    let n0 = ryo_operators::prepare::service::node(
+    let n0 = graph.node(
         &mut logical,
         LogicalNode {
             call: &base_call,
@@ -205,7 +274,7 @@ fn build_b4_propagation_plan() -> (
     );
     let one_n0 = [PlanInput::Node(n0)];
     let two_n0 = [PlanInput::Node(n0), PlanInput::Node(n0)];
-    let n_proj = ryo_operators::prepare::service::node(
+    let n_proj = graph.node(
         &mut logical,
         LogicalNode {
             call: &project_call,
@@ -213,7 +282,7 @@ fn build_b4_propagation_plan() -> (
             scope: StepScope::PerFile,
         },
     );
-    let n_anti = ryo_operators::prepare::service::node(
+    let n_anti = graph.node(
         &mut logical,
         LogicalNode {
             call: &antijoin_call,
@@ -221,7 +290,7 @@ fn build_b4_propagation_plan() -> (
             scope: StepScope::PerFile,
         },
     );
-    let n_diff = ryo_operators::prepare::service::node(
+    let n_diff = graph.node(
         &mut logical,
         LogicalNode {
             call: &diff_call,
@@ -229,7 +298,7 @@ fn build_b4_propagation_plan() -> (
             scope: StepScope::PerFile,
         },
     );
-    let n_sel = ryo_operators::prepare::service::node(
+    let n_sel = graph.node(
         &mut logical,
         LogicalNode {
             call: &select_call,
@@ -237,8 +306,8 @@ fn build_b4_propagation_plan() -> (
             scope: StepScope::PerFile,
         },
     );
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let prepare = crate::scan::service_test::test_prepare();
+    let mut dict = wiring::dictionaries(Off).layer(&FrozenDictionary::default());
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     (plan, n_proj, n_anti, n_diff, n_sel)
 }
@@ -249,6 +318,7 @@ fn b4_propagate_exact_allows_project_and_rejects_antijoin_difference_and_select(
     let parent_row = ExactRowState {
         nodes: DomainId(2_usize),
         guard: NEED_EMPTY,
+        extra_facts: Box::new([]),
         columns: vec![
             ExactColumn {
                 depth: TreeDepth(0_u8),
@@ -271,52 +341,50 @@ fn b4_propagate_exact_allows_project_and_rejects_antijoin_difference_and_select(
                 field: ExactField::Location(LocationColumn::Span),
             },
         ]
-        .into_boxed_slice(),
+        .into(),
         derivation: RowDerivation::HasDerived,
     };
 
-    let analyzer = ExactAnalyzer::new(CatalogService, OperatorCatalogService::new(Off));
-    let propagated = analyzer.propagate_exact_row(
-        &plan,
-        n_proj,
-        DomainId(2_usize),
-        &[Some(parent_row.clone())],
-    );
+    let analyzer = exact_service();
+    let propagated = analyzer.propagate_exact_row(&plan, n_proj, DomainId(2_usize), &[&parent_row]);
     assert!(
-        propagated.is_some(),
+        matches!(propagated, Proof::Proven(_)),
         "B4: Project must propagate exact row provenance"
     );
     assert_eq!(
-        propagated.map(|row| row.derivation),
+        Option::<ExactRowState>::from(propagated).map(|row| row.derivation),
         Some(RowDerivation::Pure)
     );
 
     assert!(
-        analyzer
-            .propagate_exact_row(
+        matches!(
+            analyzer.propagate_exact_row(
                 &plan,
                 n_anti,
                 DomainId(2_usize),
-                &[Some(parent_row.clone()), Some(parent_row.clone())]
-            )
-            .is_none(),
+                &[&parent_row, &parent_row]
+            ),
+            Proof::Unproven
+        ),
         "B4: Antijoin must NEVER propagate exact certificates"
     );
     assert!(
-        analyzer
-            .propagate_exact_row(
+        matches!(
+            analyzer.propagate_exact_row(
                 &plan,
                 n_diff,
                 DomainId(2_usize),
-                &[Some(parent_row.clone()), Some(parent_row.clone())]
-            )
-            .is_none(),
+                &[&parent_row, &parent_row]
+            ),
+            Proof::Unproven
+        ),
         "B4: Difference must NEVER propagate exact certificates"
     );
     assert!(
-        analyzer
-            .propagate_exact_row(&plan, n_sel, DomainId(2_usize), &[Some(parent_row)])
-            .is_none(),
+        matches!(
+            analyzer.propagate_exact_row(&plan, n_sel, DomainId(2_usize), &[&parent_row]),
+            Proof::Unproven
+        ),
         "B4: filtering Select must NEVER propagate exact certificates"
     );
 }
@@ -359,14 +427,7 @@ fn glob_single_expr(column: &str, lit: &str) -> PlanExpression {
     })
 }
 
-fn build_clause_extraction_plan() -> (
-    ryo_operators::PreparedProgram,
-    FrozenDictionary,
-    ryo_operators::PlanNodeId,
-    ryo_operators::PlanNodeId,
-) {
-    use ryo_symbols::Intern as _;
-
+fn build_clause_extraction_plan() -> (PreparedProgram, FrozenDictionary, PlanNodeId, PlanNodeId) {
     let cols: Vec<ColumnNumber> = (0_u32..5_u32).map(ColumnNumber::from).collect();
     let tree_in = PlanInput::Tree(TreeInput {
         relation: RelationInput::from(0_u32),
@@ -389,7 +450,7 @@ fn build_clause_extraction_plan() -> (
         }],
         columns: SelectedColumns::All,
         condition: RowCondition::Tested(
-            PlanExpression::And(ryo_operators::ExpressionPair {
+            PlanExpression::And(ExpressionPair {
                 left: Box::new(glob_single_expr("kind", "function_definition")),
                 right: Box::new(glob_single_expr("text", "eval")),
             })
@@ -412,11 +473,19 @@ fn build_clause_extraction_plan() -> (
         OperatorCall::Base(RelationInput::from(0_u32)),
         OperatorCall::Base(RelationInput::from(1_u32)),
     );
-    let mut logical = ryo_operators::prepare::service::logical_program();
-    ryo_operators::prepare::service::input(&mut logical, tree_in, b4_tree_shape());
-    ryo_operators::prepare::service::input(&mut logical, edge_in, syntax_edge_shape());
+    let mut logical = LogicalProgram::default();
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
+        &mut logical,
+        tree_in,
+        b4_tree_shape(),
+    );
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
+        &mut logical,
+        edge_in,
+        syntax_edge_shape(),
+    );
     let (tree_list, edge_list) = ([tree_in], [edge_in]);
-    let n_tree = ryo_operators::prepare::service::node(
+    let n_tree = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &base_tree,
@@ -424,7 +493,7 @@ fn build_clause_extraction_plan() -> (
             scope: StepScope::PerFile,
         },
     );
-    let n_edge = ryo_operators::prepare::service::node(
+    let n_edge = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &base_edge,
@@ -433,7 +502,7 @@ fn build_clause_extraction_plan() -> (
         },
     );
     let (from_tree, from_edge) = ([PlanInput::Node(n_tree)], [PlanInput::Node(n_edge)]);
-    let n_kt = ryo_operators::prepare::service::node(
+    let n_kt = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &sel_kt,
@@ -441,7 +510,7 @@ fn build_clause_extraction_plan() -> (
             scope: StepScope::PerFile,
         },
     );
-    let n_field = ryo_operators::prepare::service::node(
+    let n_field = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &sel_field,
@@ -449,31 +518,24 @@ fn build_clause_extraction_plan() -> (
             scope: StepScope::PerFile,
         },
     );
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let _absent = dict.reserve(ryo_symbols::TextBytes::from(b"".as_slice()));
+    let prepare = crate::scan::service_test::test_prepare();
+    let dict_service = wiring::dictionaries(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let _absent = dict_service.reserve(&mut dict, TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
-    (
-        plan,
-        ryo_symbols::intern::service::freeze(dict),
-        n_kt,
-        n_field,
-    )
+    (plan, dict_service.freeze(dict), n_kt, n_field)
 }
 
 #[test]
 fn collect_rule_clauses_extracts_kind_field_and_text_clauses() {
-    use rustc_hash::{FxHashMap, FxHashSet};
-    use ryo_language::SourceWords;
-
     let (plan, frozen, n_kt, n_field) = build_clause_extraction_plan();
-    let analyzer = ExactAnalyzer::new(CatalogService, OperatorCatalogService::new(Off));
+    let analyzer = exact_service();
     let offers = FxHashMap::default();
-    let ctx = super::service::ClauseCollectionInput {
+    let ctx = ClauseCollectionInput {
         plan: &plan,
         symbols: &frozen,
         offers: &offers,
-        source_words: SourceWords::Undeclared,
+        word_columns: &[],
     };
     let kt_clauses = analyzer.collect_rule_clauses(
         ctx,
@@ -510,3 +572,155 @@ fn collect_rule_clauses_extracts_kind_field_and_text_clauses() {
         .collect();
     assert_eq!(f_shapes, vec![vec!["f:name".to_owned()]]);
 }
+
+#[test]
+fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
+    let analyzer = exact_service();
+    let dict_service = wiring::dictionaries(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let _absent = dict_service.reserve(&mut dict, TextBytes::from(b"".as_slice()));
+    let pat_star_dot = dict_service.reserve(&mut dict, TextBytes::from(b"*.system".as_slice()));
+    let pat_star_colon = dict_service.reserve(&mut dict, TextBytes::from(b"*::unwrap".as_slice()));
+    let pat_ends_dot = dict_service.reserve(&mut dict, TextBytes::from(b".popen".as_slice()));
+    let pat_ends_colon = dict_service.reserve(&mut dict, TextBytes::from(b"::expect".as_slice()));
+    let pat_wildcard_last = dict_service.reserve(&mut dict, TextBytes::from(b"os.*".as_slice()));
+    let pat_braces = dict_service.reserve(&mut dict, TextBytes::from(b"{a.b,c}".as_slice()));
+    let frozen = dict_service.freeze(dict);
+
+    let dot = SegmentSeparator::DOT;
+    let colon = SegmentSeparator::COLON;
+
+    assert_eq!(
+        Option::<RawClause>::from(analyzer.plain_spelled_clause(
+            &frozen,
+            &[pat_star_dot],
+            Spelling::LastSegment(dot)
+        ))
+        .map(|clause| {
+            clause
+                .0
+                .iter()
+                .map(|word| word.0.to_string())
+                .collect::<Vec<_>>()
+        }),
+        Some(vec!["system".to_owned()])
+    );
+    assert_eq!(
+        Option::<RawClause>::from(analyzer.plain_spelled_clause(
+            &frozen,
+            &[pat_star_colon],
+            Spelling::LastSegment(colon)
+        ))
+        .map(|clause| {
+            clause
+                .0
+                .iter()
+                .map(|word| word.0.to_string())
+                .collect::<Vec<_>>()
+        }),
+        Some(vec!["unwrap".to_owned()])
+    );
+    assert!(
+        Option::<RawClause>::from(analyzer.plain_spelled_clause(
+            &frozen,
+            &[pat_wildcard_last],
+            Spelling::LastSegment(dot)
+        ))
+        .is_none(),
+        "wildcard in final segment must not produce a word clause"
+    );
+    assert!(
+        Option::<RawClause>::from(analyzer.plain_spelled_clause(
+            &frozen,
+            &[pat_braces],
+            Spelling::LastSegment(dot)
+        ))
+        .is_none(),
+        "brace alternation in prefix must not produce a word clause"
+    );
+    assert_eq!(
+        Option::<RawClause>::from(analyzer.ends_with_last_segment_clause(
+            &frozen,
+            &[pat_ends_dot],
+            dot
+        ))
+        .map(|clause| {
+            clause
+                .0
+                .iter()
+                .map(|word| word.0.to_string())
+                .collect::<Vec<_>>()
+        }),
+        Some(vec!["popen".to_owned()])
+    );
+    assert_eq!(
+        Option::<RawClause>::from(analyzer.ends_with_last_segment_clause(
+            &frozen,
+            &[pat_ends_colon],
+            colon
+        ))
+        .map(|clause| {
+            clause
+                .0
+                .iter()
+                .map(|word| word.0.to_string())
+                .collect::<Vec<_>>()
+        }),
+        Some(vec!["expect".to_owned()])
+    );
+}
+
+#[test]
+fn fact_key_resolves_physical_column_only_for_indexed_relations() {
+    let analyzer = exact_service();
+    let key = |relation| analyzer.key_column_for(relation, analyzer.fact_form(relation));
+    assert_eq!(
+        key(Relation::CallArgument),
+        FactKeyColumn::Indexed(ColumnNumber::from(2_u32))
+    );
+    assert_eq!(
+        key(Relation::FilesystemExecutable),
+        FactKeyColumn::Unindexed
+    );
+    assert_eq!(key(Relation::SyntaxTree), FactKeyColumn::Unindexed);
+}
+
+mod relations;
+
+mod metadata;
+
+mod fields;
+
+mod ordinals;
+
+mod columns;
+
+mod words;
+
+mod requirements;
+
+fn projection_row(fields: &[ExactField]) -> ExactRowState {
+    ExactRowState {
+        nodes: super::super::compile::constants::DOMAIN_EMPTY,
+        guard: NEED_EMPTY,
+        extra_facts: Box::new([]),
+        columns: fields
+            .iter()
+            .map(|&field| ExactColumn {
+                depth: TreeDepth(0_u8),
+                field,
+            })
+            .collect(),
+        derivation: if fields.contains(&ExactField::Other) {
+            RowDerivation::HasDerived
+        } else {
+            RowDerivation::Pure
+        },
+    }
+}
+
+mod projections;
+
+mod rows;
+
+mod bindings;

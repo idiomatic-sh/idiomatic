@@ -1,42 +1,31 @@
 //! The `function` relation of the language: every `fn` item with a name, free or associated, nested or not, is a row.
+use crate::domain::file_view::types::FileParts;
+use crate::domain::scopes::interface::ScopesServicePort;
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::interface::RustFill;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
-use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{end, kind_bits, named, start};
-use crate::domain::syntax::types::Kind;
-use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Dictionary, ElementReads as _, ElementReadsService,
-    Function, FunctionRow, Rows,
-};
+use ryo_language::Function;
 
 /// The reader implementing the `function` relation's rows.
-pub(crate) struct FunctionItem;
+pub(super) struct FunctionItem<I, W> {
+    /// Recorder selected by the worker.
+    instruments: I,
+    /// Writer for this relation.
+    writer: W,
+}
 
-impl RustFill for FunctionItem {
-    type Relation = Function;
-
-    fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<FunctionRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
-        let fn_kind = kind_bits(Kind::Node(Node::Fn));
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
-            if ElementReadsService.kind_at(tree.elements, at) != fn_kind {
-                continue;
-            }
-            let Some(name) = named(&tree, at) else {
-                continue;
-            };
-            rows.write(FunctionRow {
-                id: CellsService.node_id(tree.file, at),
-                name: FileViewService.cell(name, symbols, tree.source, words),
-                file: tree.file,
-                span: ByteSpan {
-                    start: start(&tree, at),
-                    end: end(&tree, at),
-                },
-            });
+impl<I, W> FunctionItem<I, W> {
+    /// Bind the direct inputs for this reader at worker construction.
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
+        Self {
+            instruments,
+            writer,
         }
+    }
+}
+
+ryo_language::fills! {
+    FunctionItem<I, W: ScopesServicePort> => Function,
+    file<'f>(FileParts<'f>) |file, words, rows, _kit, owner| {
+        for row in owner.writer.function_rows(file,words) { rows.write(row); }
+
     }
 }

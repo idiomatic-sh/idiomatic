@@ -22,11 +22,11 @@ pub(super) enum MatchOutcome {
 
 /// Exact literal path retained by a literal-only compiled glob set.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct LiteralPath(pub(crate) Box<str>);
+pub(super) struct LiteralPath(pub(super) Box<str>);
 
 /// Fixed non-wildcard path prefix bounding candidate binary-search ranges.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct PathPrefix(pub(crate) Box<str>);
+pub(super) struct PathPrefix(pub(super) Box<str>);
 
 /// Half-open index span inside a sorted path slice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,7 +52,7 @@ pub(super) struct SearchCost(pub(super) usize);
 /// Compiled path glob filter supporting literal binary search, prefix range narrowing, and full
 /// `globset::GlobSet` matching.
 #[derive(Clone, Debug)]
-pub(crate) enum CompiledPathGlobs {
+pub(super) enum CompiledPathGlobs {
     /// Sorted deduplicated exact literal paths (empty list means an empty glob slice).
     Literals(Vec<LiteralPath>),
     /// General `GlobSet` with optional deduplicated non-overlapping literal prefixes.

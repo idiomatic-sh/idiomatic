@@ -1,3 +1,3 @@
 //! Sub-concepts supporting batched engine-answer decoding for `decode`.
 
-pub mod batch_decode;
+pub(crate) mod batch_decode;

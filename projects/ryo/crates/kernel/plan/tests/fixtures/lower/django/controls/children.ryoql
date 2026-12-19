@@ -1,0 +1,11 @@
+import observation_matches from "python/ruff/suppress-matches";
+let undocumented_warns = select id, file, span from "qualified-name" where path = "logging.WARN";
+let candidate_locations = select l.id as id, l.file as file, l.span as span, r."start-line" as line from undocumented_warns as l join "source-location" as r on l.id = r.id and l.file = r.file;
+let violations_matches = observation_matches(candidates=candidate_locations, code="LOG009");
+let violations = antijoin(left=undocumented_warns, right=violations_matches, left-on=[id, span], right-on=[id, span]);
+let ruf100_used = select directive,file,concat("","LOG009") as code from violations_matches where scope<2;
+observe ruf100_used as noqa_matches;
+let dependencies = select source, target from "source-dependency";
+let wide = select l.id as id, l.file as file, l.span as span, r.target as target from violations as l join dependencies as r on l.file = r.source;
+let children = select w.file as file, w.span as span, e.child as child from wide as w join "syntax-child" as e on w.id = e.parent;
+emit children subject file key(child);

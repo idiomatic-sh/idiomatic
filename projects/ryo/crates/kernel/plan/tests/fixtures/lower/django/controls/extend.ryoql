@@ -1,0 +1,3 @@
+let hits = select d.id, d.file, d.span from "syntax-tree" as d where d.kind = "module";
+let tagged = extend(from=hits, values={"tag": "ok"});
+emit tagged subject file key(span);

@@ -1,203 +1,110 @@
-//! The `syntax` service: free functions named by verb over the domain's types, with no IO and no ports. It maps a kind to the number the
-//! element table holds and back, says its name, and moves about a file's syntax tree: a position is an element of the table; its kind
-//! is the language's own.
+//! Map syntax elements to Go grammar values and ordered child projections.
 
-use super::types::{Kind, Leaf, Rootness, SiblingOrder, Spelled, Text};
-use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use crate::domain::literals::interface::Literals as _;
-use crate::domain::literals::service::LiteralsService;
-use crate::domain::literals::types::{Unquoted, Written};
-use crate::domain::nodes::types::Node;
-use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ByteSpan, Cells as _, CellsService, FileTree, Intern as _, NameText, NodeId, Offset, Position,
-    Symbol, TextBytes, TreeRead as _,
-};
+use super::types;
+use ryo_language::CellsServicePort as Cells;
+use ryo_language::Element;
+use ryo_language::ElementForm;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Position;
+use ryo_language::TreeLookupServicePort as TreeLookup;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::FixedNames;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
+ryo_language::kinds!(@names pub(crate), types);
 
-ryo_language::kinds!(pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Token(Token::Illegal));
-
-/// The kind of the element at `at`.
-#[must_use = "returns the Go syntax kind of the tree element"]
-pub(crate) fn kind(tree: &WalkedTree<'_>, at: Position) -> Kind {
-    kind_of(tree.table.kind_of(at))
+/// Builds the ordered names under the registering worker's instruments.
+#[derive(Clone)]
+pub(super) struct SyntaxService<I, C, Q, K> {
+    /// Encoder selected for this provider.
+    cells: C,
+    /// Field vocabulary from the selected classifier.
+    fields: K,
+    /// Resolves the element form in the published file.
+    lookup: Q,
+    /// Measures collection of the kind names.
+    instruments: I,
 }
 
-/// Whether the element at `at` is a token, a leaf, and not a node: the tokens are numbered after the nodes.
-#[must_use = "returns whether the tree element is a token or a node"]
-pub(crate) fn is_token(tree: &WalkedTree<'_>, at: Position) -> Leaf {
-    let pos = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
-    if pos >= usize::from(tree.table.node_count()) {
-        Leaf::Token
-    } else {
-        Leaf::Node
+impl<K: Fn() -> FieldNames, Q: TreeLookup, I: Instruments, C: Cells> SyntaxService<I, C, Q, K> {
+    /// Bind the registering worker.
+    pub(super) const fn new(instruments: I, cells: C, lookup: Q, fields: K) -> Self {
+        Self {
+            cells,
+            fields,
+            lookup,
+            instruments,
+        }
     }
 }
 
-/// The parent of the element at `at`; the root is its own.
-#[must_use = "returns the parent position of the tree element"]
-pub(crate) fn parent(tree: &WalkedTree<'_>, at: Position) -> Position {
-    tree.table.parent_of(at)
-}
-
-/// Whether `at` is the root of the tree.
-#[must_use = "returns whether the tree element is the root"]
-pub(crate) fn is_root(tree: &WalkedTree<'_>, at: Position) -> Rootness {
-    if parent(tree, at) == at {
-        Rootness::Root
-    } else {
-        Rootness::Inner
+impl<K: Fn() -> FieldNames, Q: TreeLookup, I: Instruments, C: Cells> SyntaxServicePort
+    for SyntaxService<I, C, Q, K>
+{
+    fn node(&self, file: FileId, at: Position) -> NodeId {
+        self.instruments.measure_leaf(
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxService.node)
+            )
+            .into(),
+            || self.cells.node_id(file, at),
+        )
     }
-}
 
-/// The elements directly under `at`, in order.
-pub(crate) fn children<'f>(
-    tree: &WalkedTree<'f>,
-    at: Position,
-) -> impl Iterator<Item = Position> + use<'f> {
-    let table: &'f FileTree = tree.table;
-    table.children_of(at).iter().copied()
-}
-
-/// The nodes under the element at `at`, in order: its children that are no token.
-pub(crate) fn nodes<'f>(
-    tree: &WalkedTree<'f>,
-    at: Position,
-) -> impl Iterator<Item = Position> + use<'f> {
-    let tree = *tree;
-    children(&tree, at).filter(move |each| is_token(&tree, *each) == Leaf::Node)
-}
-
-/// The elements above the element at `at`, nearest first, up to and including the root.
-pub(crate) fn ancestors<'f>(
-    tree: &WalkedTree<'f>,
-    at: Position,
-) -> impl Iterator<Item = Position> + use<'f> {
-    let tree = *tree;
-    let mut next = (is_root(&tree, at) == Rootness::Inner).then(|| parent(&tree, at));
-    std::iter::from_fn(move || {
-        let current = next?;
-        next = (is_root(&tree, current) == Rootness::Inner).then(|| parent(&tree, current));
-        Some(current)
-    })
-}
-
-/// The tokens under the element at `at`, in order: its children that are tokens, comments among them.
-pub(crate) fn tokens<'f>(
-    tree: &WalkedTree<'f>,
-    at: Position,
-) -> impl Iterator<Item = Spelled> + use<'f> {
-    let tree = *tree;
-    children(&tree, at).filter_map(move |each| match kind(&tree, each) {
-        Kind::Token(token) => Some(Spelled { at: each, token }),
-        Kind::Node(_) | Kind::Extra(_) => None,
-    })
-}
-
-/// The first token under the element at `at` that is `wanted`.
-#[must_use = "returns the first matching token child if present"]
-pub(crate) fn token(tree: &WalkedTree<'_>, at: Position, wanted: Token) -> Option<Position> {
-    tokens(tree, at)
-        .find(|each| each.token == wanted)
-        .map(|each| each.at)
-}
-
-/// The first child of the element at `at` whose kind is `wanted`.
-#[must_use = "returns the first matching child element if present"]
-pub(crate) fn child(tree: &WalkedTree<'_>, at: Position, wanted: Kind) -> Option<Position> {
-    let wanted = kind_bits(wanted);
-    children(tree, at).find(|each| tree.table.kind_of(*each) == wanted)
-}
-
-/// The text the element at `at` spans, as it is written in the file.
-#[must_use = "returns the source slice written for the tree element"]
-pub(crate) fn written<'f>(tree: &WalkedTree<'f>, at: Position) -> Text<'f> {
-    let span = tree.table.span_of(at);
-    let (start, end) = (
-        usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX),
-        usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX),
-    );
-    let source = <&[u8]>::from(tree.source);
-    Text(
-        source
-            .get(start..end)
-            // the bytes of a node that are not text have no text, which the reader takes as an empty name: the row keeps its place either way
-            .map(|bytes| std::str::from_utf8(bytes).unwrap_or_default())
-            .unwrap_or_default(),
-    )
-}
-
-/// The start of the element at `at`.
-#[must_use = "returns the starting byte offset of the tree element"]
-pub(crate) fn start_at(tree: &WalkedTree<'_>, at: Position) -> Offset {
-    tree.table.span_of(at).start
-}
-
-/// The end of the element at `at`.
-#[must_use = "returns the ending byte offset of the tree element"]
-pub(crate) fn end_at(tree: &WalkedTree<'_>, at: Position) -> Offset {
-    tree.table.span_of(at).end
-}
-
-/// The text the string token at `at` stands for, read from its written text; nothing for a token that is no string or a string that is
-/// no text.
-#[must_use = "returns the decoded Go string literal if valid UTF-8"]
-pub(crate) fn decoded_at<'f>(tree: &WalkedTree<'f>, at: Position) -> Option<Unquoted<'f>> {
-    if kind(tree, at) != Kind::Token(Token::String) {
-        return None;
+    fn kind(&self, table: &FileColumns, at: Position) -> NameText<'static> {
+        self.instruments.measure_leaf(
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxService.kind)
+            )
+            .into(),
+            || types::kind_name(types::kind_of(Element::from((table, at)).kind)),
+        )
     }
-    LiteralsService.unquoted(Written(written(tree, at).0))
-}
 
-/// A text as a name of the file.
-pub(crate) fn word(words: &WalkWords<'_>, text: NameText<'_>) -> Symbol {
-    let raw: &str = text.into();
-    let text_id = words
-        .dictionary
-        .borrow_mut()
-        .intern(TextBytes::from(raw.as_bytes()));
-    Symbol::from(u32::from(text_id))
-}
-
-/// The text the element at `at` spans, as a name.
-pub(crate) fn spanned(tree: &WalkedTree<'_>, words: &WalkWords<'_>, at: Position) -> Symbol {
-    word(words, NameText::from(written(tree, at).0))
-}
-
-/// The text of the first token among the children of the element at `of`: the name a node that holds one holds.
-pub(crate) fn first_token_text(
-    tree: &WalkedTree<'_>,
-    words: &WalkWords<'_>,
-    of: Position,
-) -> Option<Symbol> {
-    children(tree, of)
-        .find(|each| is_token(tree, *each) == Leaf::Token)
-        .map(|each| word(words, NameText::from(written(tree, each).0)))
-}
-
-/// The element `at` as a row's node cell.
-#[must_use = "returns the encoded node cell for the tree element"]
-pub(crate) fn node_cell(tree: &WalkedTree<'_>, at: Position) -> NodeId {
-    CellsService.node_id(tree.file, at)
-}
-
-/// Where an element is, as a row's span.
-#[must_use = "returns the byte span of the tree element"]
-pub(crate) fn span_of(tree: &WalkedTree<'_>, at: Position) -> ByteSpan {
-    let span = tree.table.span_of(at);
-    ByteSpan {
-        start: span.start,
-        end: span.end,
+    fn token_text<'a>(
+        &self,
+        table: &FileColumns,
+        source: ByteSlice<'a>,
+        at: Position,
+    ) -> ByteSlice<'a> {
+        self.instruments.measure_leaf(
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxService.token_text)
+            )
+            .into(),
+            || {
+                if self.lookup.form_of(table, at) != ElementForm::Token {
+                    return ByteSlice::default();
+                }
+                let span = Element::from((table, at)).span;
+                let (Ok(from), Ok(to)) = (
+                    usize::try_from(u32::from(span.start)),
+                    usize::try_from(u32::from(span.end)),
+                ) else {
+                    return ByteSlice::default();
+                };
+                let bytes = <&[u8]>::from(source);
+                ByteSlice::from(bytes.get(from..to).unwrap_or_default())
+            },
+        )
     }
-}
 
-/// Whether the element `first` comes before its sibling `second`: the tokens are numbered after the nodes, so two siblings are told
-/// by their places among the children of their parent.
-#[must_use = "returns whether first precedes second among siblings"]
-pub(crate) fn before(tree: &WalkedTree<'_>, first: Position, second: Position) -> SiblingOrder {
-    if u32::from(tree.table.ordinal_of(first)) < u32::from(tree.table.ordinal_of(second)) {
-        SiblingOrder::Before
-    } else {
-        SiblingOrder::NotBefore
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary {
+            kinds: kind_names(&self.instruments),
+            fields: (self.fields)(),
+            fixed: FixedNames(Vec::new()),
+        }
     }
 }

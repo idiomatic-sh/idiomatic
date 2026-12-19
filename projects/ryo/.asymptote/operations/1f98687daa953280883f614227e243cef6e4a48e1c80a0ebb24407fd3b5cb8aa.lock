@@ -1,0 +1,6 @@
+version = 1
+parents = ["7ae964c98228b0096e11d0e2d8e1fee61769e47102b985d332439527f526bb3f"]
+
+perf-removed = [
+  { tool = "memory-allocation", benchmark = "fake", measure = "blocks-per-file-beyond-parser" },
+]

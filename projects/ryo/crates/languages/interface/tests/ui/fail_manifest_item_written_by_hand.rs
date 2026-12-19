@@ -1,25 +1,15 @@
-//! manifest_item_written_by_hand: the compiler rejects this.
-
+//! A reader requires a manifest declaration for its relation and derived model.
 use core::marker::PhantomData;
-use ryo_language::{
-    ManifestInput, ManifestItem, ManifestReader, Rows, Symbols, WorkspaceMember, WorkspaceMemberRow,
-};
+use instrumentation::Instruments;
+use ryo_language::connection::concepts::manifest::interface::ManifestReader;
+use ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort as ManifestItem;
+use ryo_relations::catalog::schema::WorkspaceMember;
 
 struct ByHand;
 
-fn read(
-    _input: &ManifestInput<'_, ()>,
-    _symbols: &mut Symbols,
-    _out: &mut dyn Rows<WorkspaceMemberRow>,
-) {
-}
-
-impl ManifestItem for ByHand {
-    type Relation = WorkspaceMember;
-    type Derived = ();
-
-    const READER: ManifestReader<WorkspaceMember, ()> = ManifestReader {
-        read,
+impl<Kit: Instruments> ManifestItem<Kit> for ByHand {
+    const READER: ManifestReader<WorkspaceMember, (), Kit> = ManifestReader::Declared {
+        read: |_, _, _, _| {},
         relation: PhantomData,
     };
 }

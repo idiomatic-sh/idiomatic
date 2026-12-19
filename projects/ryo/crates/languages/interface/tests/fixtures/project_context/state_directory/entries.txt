@@ -1,0 +1,4 @@
+pkg/index.ts file
+pkg directory
+pkg/config.json missing
+pkg/index.ts directory

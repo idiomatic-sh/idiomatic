@@ -2,8 +2,11 @@
 
 use crate::cross_file::concepts::last_reader::types::WorkScope;
 use rustc_hash::FxHashMap;
-use ryo_operators::{HostedNumber, InputNumber, PlanNodeId, RelationInput};
-use ryo_table::{Count, Tables};
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
+use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
 
 /// Reuse scope classification derived from a [`ReuseDeps`] bitmask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,42 +23,42 @@ pub(crate) enum ReuseDisposition {
 
 /// Bitmask describing which varying inputs a plan node depends on for [`NodeReuseMemo`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) struct ReuseDeps(pub u8);
+pub struct ReuseDeps(pub(crate) u8);
 
 /// Carried frontier table paired with its [`InputNumber`] for repeat memo comparison.
-#[derive(Clone)]
-pub(crate) struct CarriedMemoTable<T> {
+#[derive(Clone, Debug)]
+pub struct CarriedMemoTable<T> {
     /// Crossing input ordinal.
-    pub input: InputNumber,
+    pub(crate) input: InputNumber,
     /// Stored frontier table handle.
-    pub table: T,
+    pub(crate) table: T,
 }
 
 /// Project base table paired with its [`RelationInput`] for repeat memo comparison.
-#[derive(Clone)]
-pub(crate) struct ProjectMemoTable<T> {
+#[derive(Clone, Debug)]
+pub struct ProjectMemoTable<T> {
     /// Relation input ordinal.
-    pub input: RelationInput,
+    pub(crate) input: RelationInput,
     /// Stored project table handle.
-    pub table: T,
+    pub(crate) table: T,
 }
 
 /// Host table paired with its [`HostedNumber`] for repeat and node-reuse memo comparison.
-#[derive(Clone)]
-pub(crate) struct HostedMemoTable<T> {
+#[derive(Clone, Debug)]
+pub struct HostedMemoTable<T> {
     /// Hosted table ordinal.
-    pub number: HostedNumber,
+    pub(crate) number: HostedNumber,
     /// Stored host table handle.
-    pub table: T,
+    pub(crate) table: T,
 }
 
 /// Candidate plan node eligible for [`NodeReuseMemo`] caching.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct NodeReuseCandidate {
+pub struct NodeReuseCandidate {
     /// Plan node ordinal.
-    pub node: PlanNodeId,
+    pub(crate) node: PlanNodeId,
     /// Dependency mask of `node`.
-    pub deps: ReuseDeps,
+    pub(crate) deps: ReuseDeps,
 }
 
 /// Whether [`NodeReuseMemo`] is active for the current program group.
@@ -69,30 +72,31 @@ pub(crate) enum ReuseToggle {
 
 /// Outcome of attempting to admit a repeat entry under the cell and row budgets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MemoAdmission {
+pub enum MemoAdmission {
     /// Entry fit within per-entry, session, and answer-row caps and was retained.
     Admitted,
     /// Entry exceeded a cap; no session budget was consumed.
     Rejected,
 }
 
-/// Borrowed candidate evaluation offered to [`super::service::try_remember`].
-pub(crate) struct MemoCandidate<'a, S>
+/// Borrowed candidate evaluation offered to `try_remember`.
+#[derive(Debug)]
+pub struct MemoCandidate<'a, S>
 where
     S: Tables,
 {
     /// Repeat scope key.
-    pub scope: WorkScope,
+    pub(crate) scope: WorkScope,
     /// Carried frontier input tables in crossing order.
-    pub inputs: &'a [CarriedMemoTable<S::Table>],
+    pub(crate) inputs: &'a [CarriedMemoTable<S::Table>],
     /// Project base tables in `RelationInput` order.
-    pub project: &'a [ProjectMemoTable<S::Table>],
+    pub(crate) project: &'a [ProjectMemoTable<S::Table>],
     /// Bound host tables in `HostedNumber` order.
-    pub hosted: &'a [HostedMemoTable<S::Table>],
+    pub(crate) hosted: &'a [HostedMemoTable<S::Table>],
     /// Emitted node output table retained without copying cells.
-    pub output: &'a S::Table,
+    pub(crate) output: &'a S::Table,
     /// Number of candidate answer rows produced.
-    pub answer_rows: Count,
+    pub(crate) answer_rows: Count,
 }
 
 /// One remembered cross-file evaluation keyed by `(WorkScope, inputs, project, hosted)`.
@@ -112,29 +116,16 @@ where
 
 /// Cross-request memo of complete cross-file rule evaluations bounded by per-entry and session
 /// cell budgets (`4,096` / `16,384` cells, `32` answer rows).
-pub(crate) struct EvaluatedMemo<S>
+pub struct EvaluatedMemo<S>
 where
     S: Tables,
 {
     /// Remembered evaluations grouped by [`WorkScope`].
-    pub entries: FxHashMap<WorkScope, Vec<RememberedEvaluation<S>>>,
+    pub(crate) entries: FxHashMap<WorkScope, Vec<RememberedEvaluation<S>>>,
     /// Cumulative cell budget spent across all admitted entries in this session.
-    pub cells: Count,
+    pub(crate) cells: Count,
     /// Count of repeat hits observed.
-    pub hits: Count,
-}
-
-impl<S> Default for EvaluatedMemo<S>
-where
-    S: Tables,
-{
-    fn default() -> Self {
-        Self {
-            entries: FxHashMap::default(),
-            cells: Count::from(0_usize),
-            hits: Count::from(0_usize),
-        }
-    }
+    pub(crate) hits: Count,
 }
 
 /// Key for one reusable intermediate node result within a prepared program group.
@@ -160,14 +151,25 @@ where
 }
 
 /// Per-group memo seeding small intermediate node tables across requests via `FileBuffers::seed`.
-pub(crate) struct NodeReuseMemo<S>
+pub struct NodeReuseMemo<S>
 where
     S: Tables,
 {
     /// Enabled only when a group serves more than one request.
-    pub toggle: ReuseToggle,
+    pub(crate) toggle: ReuseToggle,
     /// Cached intermediate node tables bounded by `REUSE_ENTRY_LIMIT` (512).
-    pub rows: FxHashMap<ReuseKey, Vec<RememberedNode<S>>>,
+    pub(crate) rows: FxHashMap<ReuseKey, Vec<RememberedNode<S>>>,
     /// Total entries stored across all buckets in `rows`.
-    pub entry_count: Count,
+    pub(crate) entry_count: Count,
+}
+
+/// No matching materialization is retained for the requested scope.
+#[derive(Clone, Copy, Debug)]
+pub enum MemoMiss {
+    /// Reuse is disabled for these dependencies.
+    Ineligible,
+    /// No entries were admitted for this key.
+    UnknownScope,
+    /// Retained tables differ from the requested inputs.
+    DifferentInputs,
 }

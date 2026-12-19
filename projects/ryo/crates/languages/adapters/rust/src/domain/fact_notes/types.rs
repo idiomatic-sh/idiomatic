@@ -1,16 +1,7 @@
 //! The types of the `fact_notes` concept: plain data, public fields and derives, with no constructor and no inherent impl. The notes of a
 //! file are these types; the port `notes` writes them as bytes and reads them back.
-
+use ryo_language::ByteSpan;
 use std::borrow::Cow;
-
-/// Whether the first segment of a path names a module of the repository.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Naming {
-    /// It does.
-    Known,
-    /// It names none.
-    Unknown,
-}
 
 /// A name or a path in the notes: borrowed from the file when the parse writes it, and the reader's own when it is read back.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -85,5 +76,5 @@ pub(crate) struct WrittenNote<'a> {
     pub bound: Option<NoteName<'a>>,
     /// Where a `use` leaf binds its name: the innermost block of statements or inline module around it, by its span. None for a path
     /// that is not a `use` leaf and for a `use` written at the top of its file, which binds in the whole file.
-    pub scope: Option<ryo_language::ByteSpan>,
+    pub scope: Option<ByteSpan>,
 }

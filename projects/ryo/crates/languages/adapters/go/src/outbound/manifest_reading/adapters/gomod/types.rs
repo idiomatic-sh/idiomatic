@@ -1,7 +1,6 @@
 //! The types of the `gomod` adapter: plain data, public fields and derives, with no constructor and no inherent impl.
 
 use crate::domain::modules::types::Indirectness;
-
 /// A word of a directive: a verb, an argument, a parenthesis.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Word(pub String);

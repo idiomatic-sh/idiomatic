@@ -1,8 +1,7 @@
 //! The types of the `syntax` concept: plain data, public fields and derives, with no constructor
 //! and no inherent impl. The operations of the language and the arguments they take are enums;
 //! their outside text is in `constants.rs`.
-
-use ryo_operators::OperatorName;
+use ryo_operators::operator_catalog::types::OperatorName;
 
 /// What an argument of a call is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,8 +14,8 @@ pub(crate) enum ArgumentRole {
 
 /// The arguments a call can name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum ArgumentSlot {
-    /// Syntax node whose text is requested.
+pub enum ArgumentSlot {
+    /// `Syntax` node whose text is requested.
     Node,
     /// Embedding role for rendered syntax.
     Context,

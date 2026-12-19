@@ -133,10 +133,9 @@ class Profile:
 ROOT_CRATES = [
     Crate("idiomatic-sh-tastemaker", pinned("tastemaker"), bins=("tm",)),
     Crate("idiomatic-sh-asymptote", pinned("asymptote"), bins=("asymptote",)),
-    Crate("idiomatic-sh-ryo", "0.1.1", bins=("ryo",)),
+    Crate("idiomatic-sh-ryo", "0.2.4", bins=("ryo",)),
     Crate("cargo-deny", "0.20.2"),
     Crate("cargo-nextest", "0.9.146"),
-    Crate("cargo-machete", "0.9.2"),
     Crate("cargo-hack", "0.6.45"),
     Crate("cargo-mutants", "27.1.0"),
     # Its release ships Linux x64 and macOS arm64 alone, the machines the `clippy` and `release-clippy` groups run on.
@@ -203,7 +202,6 @@ PROFILES: dict[str, Profile] = {
                 "idiomatic-sh-tastemaker",
                 "cargo-nextest",
                 "cargo-deny",
-                "cargo-machete",
                 "clippy-sarif",
             }
         ),
@@ -263,7 +261,7 @@ def dylint_version(root: Path = ROOT) -> str:
 
 
 def nightly(root: Path = ROOT) -> str:
-    """The nightly toolchain that writes rustdoc's JSON for the `sdk-api` tool and runs the doctests of `test-doc`."""
+    """The pinned toolchain for compiled signature checks, SDK rustdoc JSON and nightly doctests."""
     return tomllib.loads((root / "projects/ryo/Cargo.toml").read_text(encoding="utf-8"))["workspace"]["metadata"]["api"]["nightly"]
 
 
@@ -740,7 +738,7 @@ def main(argv: list[str]) -> int:
             sys.exit(f"gh installs {', '.join(GH_EXTENSIONS)}: install the GitHub CLI first")
         install_gh_extensions(installed_gh_extensions())
 
-    if profile.nightly:
+    if profile.nightly or (args.profile == "pr-rust" and os.environ.get("PRODUCT") == "ryo"):
         toolchains = run(["rustup", "toolchain", "list"], capture=True).stdout
         wanted = nightly()
         if not toolchains.count(wanted):

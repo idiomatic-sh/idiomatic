@@ -1,7 +1,8 @@
 //! The types of the `model` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
 use crate::domain::syntax::types::Level;
-use ryo_language::{Offset, Position};
+use ryo_language::Offset;
+use ryo_language::Position;
 
 /// One section: the heading that opens it, how deep it is, what holds it and where it ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,4 +54,13 @@ pub(crate) enum Up {
     Section(SectionPlace),
     /// The document.
     Document,
+}
+
+/// Scope resolution for one document root or heading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HeadingScope {
+    /// Position whose surrounding scope was resolved.
+    pub id: Position,
+    /// The document, settled section, or missing section.
+    pub scope: Scoped,
 }

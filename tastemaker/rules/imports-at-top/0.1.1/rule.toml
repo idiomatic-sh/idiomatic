@@ -1,0 +1,189 @@
+description = "Keep Rust use declarations together at the top of each Rust module."
+why = "Readers can see the imports for a module before reading its implementation. File documentation, crate attributes, extern crate declarations and attributes on imports may precede the imports. A single-name re-export of a local macro_rules definition must immediately follow that definition because macro scope is lexical."
+
+query = '''
+let nodes = select file, id, span, kind from "syntax-tree" where text = "";
+let sources = select id from nodes where kind = "source-file";
+let modules = select id from nodes where kind = "module";
+let module-parts = select e.child as id from "syntax-child" as e join modules as m on m.id=e.parent;
+let bodies = select n.id as id from module-parts as p join nodes as n on p.id=n.id where n.kind="item-list";
+let roots = union(left=sources,right=bodies);
+let imports = select file, id, span from nodes where kind = "use";
+let headers = select e.child as id, e.parent as root, e.ordinal as pos from "syntax-child" as e join roots as r on e.parent = r.id;
+let top = select i.file as file, i.id as id, i.span as span, h.root as root, h.pos as pos from imports as i join headers as h on i.id = h.id;
+let nested = antijoin(left=imports, right=top, left-on=["id"], right-on=["id"]);
+let items = select h.root as root, h.pos as pos from headers as h join nodes as n on h.id=n.id where not glob_any(n.kind, "{use,attr,extern-crate}");
+let delayed = select t.id as id,t.root as root,t.pos as pos,t.file as file,t.span as span from top as t join items as i on t.root=i.root where t.pos>i.pos;
+let macros = select h.id as id,h.root as root,h.pos as pos from headers as h join nodes as n on h.id=n.id where n.kind="macro-rules";
+let bindings = select m.root as root,m.pos as pos,d.name as name from macros as m join "defines" as d on m.id=d.id;
+let parts = select e.parent as parent,e.child as child,n.kind as kind from "syntax-child" as e join nodes as n on e.child=n.id;
+let visible = select id,span from nodes where kind="visibility";
+let private = source-matches(from=visible,span="span",pattern="\A\s*pub\s*\(\s*(?:in\s+)?self\s*\)",output="matched");
+let outward = antijoin(left=parts,right=private,left-on=["child"],right-on=["id"]);
+let exported = select t.id as id,t.root as root,t.pos as pos from delayed as t join outward as p on t.id=p.parent where p.kind="visibility";
+let trees = select t.id as id,t.root as root,t.pos as pos,p.child as tree from exported as t join parts as p on t.id=p.parent where p.kind="use-tree";
+let groups = select parent as tree from parts where glob_any(kind,"{use-tree-list,rename}");
+let single = antijoin(left=trees,right=groups,left-on=["tree"],right-on=["tree"]);
+let plain = select occurrence as id,target as name from "static-import" where target=binding;
+let locations = axis(from=plain,relation="syntax-child",direction=nearest-ancestor,domain=imports);
+let named = select s.id as id,s.pos as pos,s.root as root,l.name as name from locations as l join single as s on l.related=s.id;
+let candidates = select n.id as id,n.root as root,b.pos as start,n.pos as finish from named as n join bindings as b on n.root=b.root and n.name=b.name where b.pos<n.pos;
+let intervening = select c.id as id from candidates as c join items as h on c.root=h.root where c.start<h.pos and h.pos<c.finish;
+let required = antijoin(left=candidates,right=intervening,left-on=["id"],right-on=["id"]);
+let misplaced = antijoin(left=delayed,right=required,left-on=["id"],right-on=["id"]);
+let late = select file,span from misplaced;
+let local = select file,span from nested;
+let found = union(left=local, right=late);
+emit found subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "this import follows a declaration or lives inside a block"
+help = "Move the use declaration above the first item of its module. Keep its cfg attribute and give colliding imports distinct aliases."
+
+[given]
+include = ['src/**']
+files.'Cargo.toml' = '''
+[package]
+name = "example"
+version = "0.1.0"
+edition = "2024"
+'''
+
+[[scenarios]]
+id = 'header'
+scenario = "Docs, attributes, re-exports, grouped and gated imports can form the header."
+given.files.'src/lib.rs' = '''
+//! Module docs.
+#![no_std]
+extern crate alloc;
+use alloc::vec::Vec;
+#[cfg(test)]
+use core::fmt::{self, Write as _};
+pub use core::option::Option;
+
+struct Record(Vec<u8>);
+'''
+
+[[scenarios]]
+id = 'nested'
+scenario = "Block-scoped imports in methods, tests and closures are not header imports."
+given.files.'src/lib.rs' = '''
+struct Record;
+impl Record {
+    fn visit() {
+        use std::fmt::Write as _;
+        let f = || { use std::path::Path; };
+    }
+}
+#[test]
+fn reads() { use super::Record; }
+'''
+then.findings = [
+  { path = 'src/lib.rs', line = 4 },
+  { path = 'src/lib.rs', line = 5 },
+  { path = 'src/lib.rs', line = 9 },
+]
+
+[[scenarios]]
+id = 'late'
+scenario = "An import after multiple items produces a single finding at that declaration."
+given.files.'src/lib.rs' = '''
+mod api;
+const LIMIT: usize = 8;
+#[cfg(test)]
+use api::Limit;
+fn read() {}
+pub use api::Record;
+'''
+then.findings = [
+  { path = 'src/lib.rs', line = 3 },
+  { path = 'src/lib.rs', line = 6 },
+]
+
+[[scenarios]]
+id = 'strings'
+scenario = "Comments, quoted code and macro tokens do not declare imports."
+given.files.'src/lib.rs' = '''
+// use model::Type;
+const EXAMPLE: &str = "use std::fmt;";
+macro_rules! example { () => { use a::B; }; }
+'''
+
+
+[[scenarios]]
+id = "lexical-macro"
+scenario = "The named re-export follows its own macro definition."
+given.files.'src/lib.rs' = '''
+macro_rules! record { () => { 1 } }
+pub(crate) use record;
+'''
+
+[[scenarios]]
+id = "not-a-lexical-export"
+scenario = "Ordinary aliases, module paths, groups, other names, private imports and declarations later in the file do not qualify."
+given.files.'src/lib.rs' = '''
+macro_rules! record { () => { 1 } }
+pub(crate) use api::record;
+pub(crate) use record as copy;
+pub(crate) use {record, api::Type};
+pub(crate) use other;
+use record;
+pub(crate) use later;
+macro_rules! later { () => { 2 } }
+'''
+then.findings = [
+  { path = 'src/lib.rs', line = 2 },
+  { path = 'src/lib.rs', line = 3 },
+  { path = 'src/lib.rs', line = 4 },
+  { path = 'src/lib.rs', line = 5 },
+  { path = 'src/lib.rs', line = 6 },
+  { path = 'src/lib.rs', line = 7 },
+]
+
+[[scenarios]]
+id = "lexical-local"
+scenario = "Only a non-private re-export directly after its macro belongs outside the header."
+given.files.'src/lib.rs' = '''
+macro_rules! record { () => { 1 } }
+pub(self) use record;
+'''
+then.findings = [{ path = 'src/lib.rs', line = 2 }]
+
+[[scenarios]]
+id = "lexical-local-path"
+scenario = "Only a non-private re-export directly after its macro belongs outside the header."
+given.files.'src/lib.rs' = '''
+macro_rules! record { () => { 1 } }
+pub(in self) use record;
+'''
+then.findings = [{ path = 'src/lib.rs', line = 2 }]
+
+[[scenarios]]
+id = "lexical-separated"
+scenario = "Only a non-private re-export directly after its macro belongs outside the header."
+given.files.'src/lib.rs' = '''
+macro_rules! record { () => { 1 } }
+fn example() {}
+pub(crate) use record;
+'''
+then.findings = [{ path = 'src/lib.rs', line = 3 }]
+
+[[scenarios]]
+id = "inline-module"
+scenario = "An inline module has its own import scope. Imports after an item or inside a function still fail."
+given.files.'src/lib.rs' = '''
+struct Model;
+mod tests {
+    use super::Model;
+    fn check(_: Model) {
+        use std::ffi::OsStr;
+    }
+    use std::fmt;
+}
+'''
+then.findings = [
+  { path = 'src/lib.rs', line = 5 },
+  { path = 'src/lib.rs', line = 7 },
+]

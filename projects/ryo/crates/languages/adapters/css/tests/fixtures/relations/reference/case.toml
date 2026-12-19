@@ -1,0 +1,76 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.css"
+roles = ["input"]
+sha256 = "9228a9693b6b04c561e4b407f8469b0acaa24781f9e6f0ac18846fcd8307966c"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "ff485e67eace19fbe2eeaed20821e6a8b6530fa7ba4807f749597b48d2a7115b"
+
+[components]
+"tokens.url_rows" = "src/domain/tokens/service.rs"
+"rows.reference" = "src/domain/walked_targets/service.rs"
+"fill.reference" = "src/domain/relations/collections/relations/reference/item.rs"
+
+[operations]
+"tokens.url_rows" = 3
+"rows.reference" = 3
+"fill.reference" = 1
+
+[[points]]
+operation = "fill.reference"
+point = "ryo_css::domain::relations::collections::relations::reference::item::ReferenceItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"tokens.url_rows" = ["decoded-rows"]
+"rows.reference" = ["decoded-rows"]
+"fill.reference" = ["decoded-rows"]
+
+# 2 decoded rows and one terminal pull per stream.
+[batch_clocks]
+"tokens.url_rows" = "ryo_css::domain::tokens::service::emit_url_rows"
+"rows.reference" = "ryo_css::domain::walked_targets::service::TargetWriter.reference_rows"
+
+[[points]]
+operation = "rows.reference"
+point = "ryo_css::domain::walked_targets::service::TargetWriter.reference_rows"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "ryo_css::domain::walked_targets::service::TargetWriter.reference_rows"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "tokens.url_rows"
+point = "ryo_css::domain::tokens::service::emit_url_rows"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "ryo_css::domain::tokens::service::emit_url_rows"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "symbols.intern"
+calls = 2
+counts = {}
+
+[[points]]
+# One encoded row for every independent row in expected.rs.
+operation = "fill.reference"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}

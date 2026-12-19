@@ -1,29 +1,33 @@
 //! Original program line phase observations reached through the public checker.
-use super::check::{Input, restore};
+use super::check;
+use super::check::Input;
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use std::marker::PhantomData;
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::CheckedQuery;
+
 /// Replay the authenticated written emit subject key range expectation.
-pub(crate) struct ProgramLineReplay<I>(PhantomData<I>);
-impl<I: Instruments> ReplayCase<I> for ProgramLineReplay<I> {
+pub(crate) struct ProgramLineReplay;
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for ProgramLineReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.program_line");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
-    type Output<'a> = Vec<Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>>;
+    type Output<'a> = Vec<Result<CheckedQuery, CheckError>>;
     fn prepare(
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        restore(capture, kit, "program_line")
+        check::restore(capture, kit, "program_line")
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        super::check::checked(state)
+        check::checked(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        super::check::compare(
+        check::compare(
             expected,
             actual,
             checks,
@@ -47,5 +51,29 @@ impl<I: Instruments> ReplayCase<I> for ProgramLineReplay<I> {
                 ));
             },
         );
+    }
+}
+
+/// Read the measured root's emit and verify its written step, subject, ordered keys and span.
+pub(crate) struct EmitReplay;
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for EmitReplay {
+    const OPERATION: OperationId = OperationId::new("ryoql.emit-line");
+    type Prepared = Input<I>;
+    type Expected = Vec<String>;
+    type Output<'a> = Vec<Result<CheckedQuery, CheckError>>;
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check::primary(capture, kit, "program_line")
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        check::checked(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        <ProgramLineReplay as ReplayCase<K, I>>::verify(expected, actual, checks);
     }
 }

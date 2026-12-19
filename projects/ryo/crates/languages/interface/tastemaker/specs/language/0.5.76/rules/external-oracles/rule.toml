@@ -1,0 +1,70 @@
+description = "The unit fixture registry declares external relation modules."
+why = "Inline modules bypass the fixture files that own the imports of the pinned rows. The registry collects those modules and each module imports its own typed expectations."
+query = '''
+let modules = select id, file, span from "syntax-tree" where kind = "module";
+let bodies = select id from "syntax-tree" where kind = "item-list";
+let inline = select e.parent as id from "syntax-child" as e join bodies as b on e.child = b.id;
+let direct = select declaration as id from "decorates" where target = "path";
+let conditional = select declaration as id from "decorates" where target = "cfg_attr";
+let attributes = select id from "syntax-tree" where kind = "attr";
+let names = select id from "syntax-tree" where kind = "ident" and text = "path";
+let matches-path = axis(from=attributes, relation="syntax-child", direction=descendant, domain=names);
+let owners = select e.parent as id from "syntax-child" as e join matches-path as a on e.child = a.id;
+let redirects = select o.id as id from owners as o join conditional as c on o.id = c.id;
+let redirected = union(left=direct, right=redirects);
+let bypassed = union(left=inline, right=redirected);
+let failures = select m.file as file, m.span as span from modules as m join bypassed as i on m.id = i.id;
+emit failures subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Declare this fixture module in the registry and put its include in the matching file."
+help = "Use mod <relation>; and include the typed rows from src/fixtures/relations/<relation>.rs."
+
+[given]
+include = ["src/fixtures/relations.rs"]
+
+[[scenarios]]
+id = "external"
+scenario = "Each fixture has its own module file."
+given.files.'src/fixtures/relations.rs' = '''
+mod paths;
+mod comment;
+pub(super) fn expected() -> Vec<Expected> { vec![paths::expected(), comment::expected()] }
+'''
+
+[[scenarios]]
+id = "inline"
+scenario = "An inline include bypasses the external unit fixture module."
+given.files.'src/fixtures/relations.rs' = '''
+mod paths;
+mod comment { include!("../../tests/fixtures/relations/comment/expected.rs"); }
+'''
+then.findings = [{ path = "src/fixtures/relations.rs", line = 2 }]
+
+[[scenarios]]
+id = "redirected"
+scenario = "A path attribute cannot redirect a module around its checked include."
+given.files.'src/fixtures/relations.rs' = '''
+#[path = "../../tests/fixtures/relations/other/expected.rs"]
+mod comment;
+'''
+then.findings = [{ path = "src/fixtures/relations.rs", line = 1 }]
+
+[[scenarios]]
+id = "conditional"
+scenario = "A conditional path cannot substitute another answer in one build."
+given.files.'src/fixtures/relations.rs' = '''
+#[cfg_attr(test, path = "other.rs")]
+mod comment;
+'''
+then.findings = [{ path = "src/fixtures/relations.rs", line = 1 }]
+
+[[scenarios]]
+id = "documented"
+scenario = "A documentation string is not a path redirection."
+given.files.'src/fixtures/relations.rs' = '''
+#[cfg_attr(doc, doc = "a, path = source file")]
+mod comment;
+'''

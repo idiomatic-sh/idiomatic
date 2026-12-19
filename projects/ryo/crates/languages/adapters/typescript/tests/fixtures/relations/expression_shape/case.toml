@@ -1,0 +1,71 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.ts"
+roles = ["input"]
+sha256 = "e0ebcd02e5a5b8b9ede0859edae6b34e5b1db6414ab2a3f21660faae247c1a13"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "d2a0b1802eb6c6a2f3fb51b0bec3f6308c90617f717f23ebfe6f73bbba325626"
+
+[components]
+"rows.expression_shape" = "src/domain/expression_shapes/service.rs"
+"fill.expression_shape" = "src/domain/relations/collections/relations/expression_shape/item.rs"
+
+[operations]
+"rows.expression_shape" = 1
+"fill.expression_shape" = 1
+
+[[points]]
+operation = "fill.expression_shape"
+point = "ryo_typescript::domain::relations::collections::relations::expression_shape::item::ExpressionShapeItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"rows.expression_shape" = ["decoded-rows"]
+"fill.expression_shape" = ["decoded-rows"]
+
+# The twelve expected non-root nodes plus the file root.
+[[points]]
+operation = "fill.expression_shape"
+point = "language.keys.classify"
+calls = 1
+counts = { elements = 13 }
+
+[entry_clocks]
+"rows.expression_shape" = "ryo_typescript::domain::expression_shapes::service::ExpressionShapesService.expression_shape_rows"
+
+[[points]]
+operation = "rows.expression_shape"
+point = "ryo_typescript::domain::expression_shapes::service::ExpressionShapesService.expression_shape_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.expression_shape"
+point = "ryo_typescript::domain::expression_shapes::service::ExpressionShapesService.expression_shape_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.expression_shape"
+point = "symbols.intern"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "fill.expression_shape"
+point = "tree.text.property"
+calls = 39
+counts = {}
+
+[[points]]
+operation = "fill.expression_shape"
+point = "relations.cells.encode-row"
+calls = 12
+counts = {}

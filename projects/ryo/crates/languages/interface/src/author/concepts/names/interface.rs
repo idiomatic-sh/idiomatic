@@ -3,11 +3,11 @@
 use super::types::NameStart;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{ByteSlice, Bytes};
-use ryo_relations::{NamePlace, Symbol};
-use ryo_table::{Count, NameText, Offset};
+use ryo_relations::{cells::types::NamePlace, terms::types::Symbol};
+use ryo_table::table::types::{Count, NameText, Offset};
 
 /// Builds composite names inside a file's `Symbols` buffer without temporary string allocations.
-pub trait Names {
+pub trait NamesServicePort {
     /// Marks the current end of derived bytes as the start of a composite name.
     fn begin_name(&self, symbols: &Symbols) -> NameStart;
 

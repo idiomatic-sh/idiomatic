@@ -1,0 +1,53 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.rs"
+roles = ["input"]
+sha256 = "47bfd9fecbc60f6f86e6764998ca702399cc6a248f42b49e667cf2fe6858c97f"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "085be8e2ccf2be2ecbfbf143a005961c45f132b68acafa1deb28cbb1d920eb58"
+
+[components]
+"rows.scope" = "src/domain/scopes/service.rs"
+"fill.scope" = "src/domain/relations/collections/relations/scope/item.rs"
+
+[operations]
+"rows.scope" = 1
+"fill.scope" = 1
+
+[[points]]
+operation = "fill.scope"
+point = "ryo_rust::domain::relations::collections::relations::scope::item::ScopeItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"rows.scope" = ["decoded-rows"]
+"fill.scope" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.scope" = "ryo_rust::domain::scopes::service::ScopeWriter.scope_rows"
+
+[[points]]
+operation = "rows.scope"
+point = "ryo_rust::domain::scopes::service::ScopeWriter.scope_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.scope"
+point = "ryo_rust::domain::scopes::service::ScopeWriter.scope_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.scope"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
+calls = 12
+counts = {}

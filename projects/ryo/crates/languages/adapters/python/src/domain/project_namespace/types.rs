@@ -1,5 +1,6 @@
 //! Import-root identities and their explicitly three-state membership.
 use ryo_language::FileId;
+use std::ops::Deref;
 
 /// The first component of an absolute import path.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -35,7 +36,7 @@ pub(crate) struct PrefixProbeOutcome {
     pub directories: Vec<Option<EntryPresence>>,
 }
 
-impl std::ops::Deref for ImportRootName {
+impl Deref for ImportRootName {
     type Target = str;
     fn deref(&self) -> &str {
         &self.0
@@ -60,7 +61,7 @@ impl From<String> for ImportRootName {
     }
 }
 
-impl std::ops::Deref for ImportPath {
+impl Deref for ImportPath {
     type Target = str;
     fn deref(&self) -> &str {
         &self.0

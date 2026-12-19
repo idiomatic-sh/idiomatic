@@ -1,7 +1,9 @@
 //! Disk I/O, advisory file locking, atomic persistence, and build identification for the file cache.
-
+#[cfg(unix)]
+use super::constants::SHARED_CACHE_FILE_MODE;
 use super::constants::{
-    FINDINGS_FILE, LOCK_FILE, NOT_A_DIRECTORY_MESSAGE, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX,
+    BUILD_HASH_BUFFER_BYTES, FINDINGS_FILE, LOCK_FILE, NOT_A_DIRECTORY_MESSAGE, TEMP_FILE_PREFIX,
+    TEMP_FILE_SUFFIX,
 };
 use super::types::RawReadOutcome;
 use crate::outbound::cache::constants::MAX_KEPT_SCOPES;
@@ -9,19 +11,21 @@ use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::types::{
     BuildIdentity, CacheBuild, CacheDirectory, CacheFailure, Kept, KeptRecord, RecordBytes,
 };
-use object::Object as _;
-use std::fs::{File, OpenOptions, create_dir_all, metadata, read};
-use std::io::{ErrorKind, Write as _};
+use blake3::Hasher;
+use object::{File as ObjectFile, Object as _, ReadCache};
+use std::fs;
+#[cfg(unix)]
+use std::fs::Permissions;
+use std::fs::{File, OpenOptions};
+use std::io::{ErrorKind, Read as _, Seek as _, Write as _};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use tempfile::Builder;
 
 /// Applies shared-readable POSIX file mode (`0o644`) to `builder` on Unix hosts.
 #[cfg(unix)]
 fn apply_shared_permissions(builder: &mut Builder<'_, '_>) {
-    use super::constants::SHARED_CACHE_FILE_MODE;
-    use std::fs::Permissions;
-    use std::os::unix::fs::PermissionsExt as _;
-
     let _: &mut Builder<'_, '_> =
         builder.permissions(Permissions::from_mode(SHARED_CACHE_FILE_MODE));
 }
@@ -65,7 +69,8 @@ pub(super) fn resolve_build(build: &CacheBuild) -> Result<BuildIdentity, CacheEr
     }
 }
 
-/// Identifies the running executable via its ELF/Mach-O build id, falling back to its full digest.
+/// Identifies the running executable via its ELF/Mach-O build id without buffering the whole binary
+/// in memory, falling back to a streaming BLAKE3 digest when no embedded build id is present.
 ///
 /// # Errors
 ///
@@ -74,15 +79,45 @@ pub(super) fn running_build() -> Result<BuildIdentity, CacheError> {
     let exe_path = std::env::current_exe().map_err(|err| CacheError::Unidentified {
         reason: CacheFailure::from(err.to_string()),
     })?;
-    let exe_bytes = read(&exe_path).map_err(|err| CacheError::Unidentified {
+    let file = File::open(&exe_path).map_err(|err| CacheError::Unidentified {
         reason: CacheFailure::from(err.to_string()),
     })?;
-    let digest = match object::File::parse(exe_bytes.as_slice()) {
+    let cache = ReadCache::new(file);
+    let build_id_digest = match ObjectFile::parse(&cache) {
         Ok(parsed) => match parsed.build_id() {
-            Ok(Some(build_id)) => blake3::hash(build_id),
-            Ok(None) | Err(_) => blake3::hash(&exe_bytes),
+            Ok(Some(build_id)) => Some(blake3::hash(build_id)),
+            Ok(None) | Err(_) => None,
         },
-        Err(_) => blake3::hash(&exe_bytes),
+        Err(_) => None,
+    };
+    let digest = if let Some(digest) = build_id_digest {
+        digest
+    } else {
+        let mut reader = cache.into_inner();
+        reader.rewind().map_err(|err| CacheError::Unidentified {
+            reason: CacheFailure::from(err.to_string()),
+        })?;
+        let mut hasher = Hasher::new();
+        let mut buf = [0_u8; BUILD_HASH_BUFFER_BYTES];
+        loop {
+            let n = match reader.read(&mut buf) {
+                Ok(n) => n,
+                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                Err(err) => {
+                    return Err(CacheError::Unidentified {
+                        reason: CacheFailure::from(err.to_string()),
+                    });
+                }
+            };
+            let Some(chunk) = buf.get(..n) else {
+                break;
+            };
+            if chunk.is_empty() {
+                break;
+            }
+            let _hasher = hasher.update(chunk);
+        }
+        hasher.finalize()
     };
     Ok(BuildIdentity::from(digest.to_hex().to_string()))
 }
@@ -91,18 +126,29 @@ pub(super) fn running_build() -> Result<BuildIdentity, CacheError> {
 /// callers can degrade unreadable files to an empty cache snapshot with distinct telemetry.
 pub(super) fn read_raw_file(directory: &CacheDirectory) -> RawReadOutcome {
     let findings_path = findings_file_path(directory);
-    match read(&findings_path) {
+    match fs::read(&findings_path) {
         Ok(bytes) => RawReadOutcome::Found(KeptRecord::from(bytes)),
         Err(err) if err.kind() == ErrorKind::NotFound => RawReadOutcome::Missing,
         Err(_) => RawReadOutcome::Unreadable,
     }
 }
 
-/// Reads existing raw bytes if readable and present; missing or unreadable returns `None` so writes rebuild.
-pub(super) fn read_existing_bytes(directory: &CacheDirectory) -> Option<KeptRecord> {
-    match read(findings_file_path(directory)) {
-        Ok(bytes) => Some(KeptRecord::from(bytes)),
-        Err(_) => None,
+/// Reads existing raw bytes if present, returning `Ok(None)` only when absent and propagating
+/// filesystem read errors as [`CacheError::Unwritable`].
+///
+/// # Errors
+///
+/// Returns [`CacheError::Unwritable`] when an existing `findings.bin` cannot be read.
+pub(super) fn read_existing_bytes(
+    directory: &CacheDirectory,
+) -> Result<Option<KeptRecord>, CacheError> {
+    match fs::read(findings_file_path(directory)) {
+        Ok(bytes) => Ok(Some(KeptRecord::from(bytes))),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(CacheError::Unwritable {
+            directory: directory.clone(),
+            reason: CacheFailure::from(err.to_string()),
+        }),
     }
 }
 
@@ -112,7 +158,7 @@ pub(super) fn read_existing_bytes(directory: &CacheDirectory) -> Option<KeptReco
 ///
 /// Returns [`CacheError::Unwritable`] when creating the directory fails.
 pub(super) fn ensure_cache_dir(directory: &CacheDirectory) -> Result<(), CacheError> {
-    create_dir_all(&directory.0).map_err(|err| CacheError::Unwritable {
+    fs::create_dir_all(&directory.0).map_err(|err| CacheError::Unwritable {
         directory: directory.clone(),
         reason: CacheFailure::from(err.to_string()),
     })
@@ -161,7 +207,7 @@ pub(super) fn merge_kept(target: &mut Kept, updates: &Kept) {
 ///
 /// Returns [`CacheError::Unreadable`] when `directory` exists as a non-directory or metadata fails.
 pub(super) fn validate_directory_readable(directory: &CacheDirectory) -> Result<(), CacheError> {
-    match metadata(&directory.0) {
+    match fs::metadata(&directory.0) {
         Ok(meta) if !meta.is_dir() => Err(CacheError::Unreadable {
             directory: directory.clone(),
             reason: CacheFailure::from(NOT_A_DIRECTORY_MESSAGE),

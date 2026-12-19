@@ -1,11 +1,11 @@
 //! Pure domain projection types for hashing project-authority and corpus-mode scope inputs.
 
 use crate::domain::answer_codec::types::EncodedPayload;
-use ryo_language::{FilePath, GivenProjectInventory, ProjectSearchScope};
+use ryo_language::author::types::{FilePath, GivenProjectInventory, ProjectSearchScope};
 
 /// Pure domain mirror of repository authority inputs hashed into a scope key.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ProjectRepositoryKey {
+pub(crate) enum ProjectRepositoryKey {
     /// Follow corpus authority.
     FromCorpus,
     /// Consult only supplied project evidence.
@@ -16,7 +16,7 @@ pub enum ProjectRepositoryKey {
 
 /// Pure domain mirror of closed contribution inventory hashed into a scope key.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ClosedInventoryKey<'a> {
+pub(crate) enum ClosedInventoryKey<'a> {
     /// Follow corpus inventory.
     FromCorpus,
     /// Explicit caller-supplied path list.
@@ -25,7 +25,7 @@ pub enum ClosedInventoryKey<'a> {
 
 /// Pure domain tag distinguishing corpus backing modes in the scope key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CorpusModeKey {
+pub(crate) enum CorpusModeKey {
     /// In-memory given sources only.
     Given,
     /// Disk walk over root.
@@ -36,7 +36,7 @@ pub enum CorpusModeKey {
 
 /// Borrowed project-context and corpus-mode inputs framed into `ScopeKeySeed::project_digest`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProjectKeyInputs<'a> {
+pub(crate) struct ProjectKeyInputs<'a> {
     /// Repository authority source.
     pub repository: ProjectRepositoryKey,
     /// Closed inventory source.

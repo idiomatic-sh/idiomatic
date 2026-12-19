@@ -1,0 +1,81 @@
+description = "An SDK operation's constants.rs defines named constants and imports used to spell them."
+why = "Operations can own stable labels or limits. A second implementation hidden inside constants.rs would escape the entry contract."
+
+query = '''
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let roots = select id, file, span from nodes where kind = "source-file";
+let children = select l.file as file, r.child as child from roots as l join "syntax-child" as r on l.id = r.parent;
+let items = select l.file as file, r.kind as kind from children as l join nodes as r on l.child = r.id;
+let named = select id from "defines" where kind = "constant" and name != "_";
+let constants = select l.file as file from children as l join named as r on l.child = r.id;
+let misplaced = select file from items where not glob_any(kind, "{const,use,attr}");
+let behavior = select file from nodes where glob_any(kind, "{fn,impl,module,closure-expr,fn-ptr-type,macro-call,macro-def,macro-rules}");
+let invalid = union(left=misplaced, right=behavior);
+let valid = antijoin(left=constants, right=invalid, left-on=["file"], right-on=["file"]);
+let failures = antijoin(left=roots, right=valid, left-on=["file"], right-on=["file"]);
+emit failures subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Keep only constants and their imports in constants.rs."
+help = "Move executable behavior to its entry or injected workflow. Remove constants.rs if the operation owns no constants."
+
+[given]
+include = ["constants.rs"]
+
+[[scenarios]]
+id = "named-values"
+scenario = "The operation owns a typed bound and a measurement name."
+given.files."constants.rs" = '''
+//! Stable bounds and observation names.
+use core::time::Duration;
+/// Maximum wait for a remote response.
+pub(super) const LIMIT: Duration = Duration::from_secs(30);
+pub(super) const POINT: &[u8] = b"read";
+'''
+
+[[scenarios]]
+id = "no-values"
+scenario = "Imports alone do not define any constants."
+given.files."constants.rs" = "use core::time::Duration;"
+then.findings = [{ path = "constants.rs", line = 1 }]
+
+[[scenarios]]
+id = "extra-operation"
+scenario = "A valid constant cannot conceal a function beside it."
+given.files."constants.rs" = '''
+pub(super) const LIMIT: usize = 8;
+pub(super) fn cap(n: usize) -> usize { n.min(LIMIT) }
+'''
+then.findings = [{ path = "constants.rs", line = 1 }]
+
+[[scenarios]]
+id = "nested-function"
+scenario = "A constant initializer cannot hide executable declarations."
+given.files."constants.rs" = "pub const LIMIT: usize = { const fn read() -> usize { 8 } read() };"
+then.findings = [{ path = "constants.rs", line = 1 }]
+
+[[scenarios]]
+id = "closure"
+scenario = "A callback stored as a constant still implements an operation."
+given.files."constants.rs" = "pub const DOUBLE: fn(u32) -> u32 = |n| n * 2;"
+then.findings = [{ path = "constants.rs", line = 1 }]
+
+[[scenarios]]
+id = "generated-code"
+scenario = "Including another module cannot provide the constants role."
+given.files."constants.rs" = 'const POINT: &str = "show"; include!("external");'
+then.findings = [{ path = "constants.rs", line = 1 }]
+
+[[scenarios]]
+id = "anonymous"
+scenario = "An anonymous assertion cannot stand in for a named value."
+given.files."constants.rs" = "const _: () = ();"
+then.findings = [{ path = "constants.rs", line = 1 }]
+
+[[scenarios]]
+id = "dispatch"
+scenario = "Storing a function pointer does not define an operation label or bound."
+given.files."constants.rs" = "pub const MAGNITUDE: fn(i32) -> i32 = i32::abs;"
+then.findings = [{ path = "constants.rs", line = 1 }]

@@ -1,26 +1,39 @@
 //! The `manifests` service: the implementation of the concept's interface, with no IO and no ports.
-
-use super::interface::Manifests;
+use super::interface::{LinksDemand, ManifestsServicePort};
+use ryo_language::Instruments;
+use ryo_language::PointName;
 use ryo_language::Relation;
 
-/// All manifest-backed catalog relations implemented by Python.
-const RELATIONS: &[Relation] = &[
-    Relation::AnalyzedSource,
-    Relation::FilePackage,
-    Relation::ManifestDiagnostic,
-    Relation::ModuleIdentity,
-    Relation::PackageDependency,
-    Relation::ProjectNamespaceMembership,
-    Relation::SourceDependency,
-    Relation::WorkspaceMember,
-];
-
 /// The `manifests` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ManifestsService;
+#[derive(Clone, Debug)]
+pub(super) struct ManifestsService<I> {
+    /// Kit chosen at project construction.
+    instruments: I,
+}
 
-impl Manifests for ManifestsService {
-    fn relations(&self) -> &'static [Relation] {
-        RELATIONS
+impl<I: Instruments> ManifestsService<I> {
+    /// Bind the kit selected by the project composition root.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> ManifestsServicePort for ManifestsService<I> {
+    fn links_demand(&self, wanted: &[Relation]) -> LinksDemand {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ManifestsService.links_demand)
+        )));
+        let demand = if wanted
+            .iter()
+            .any(|each| matches!(each, Relation::SourceDependency | Relation::AnalyzedSource))
+        {
+            LinksDemand::Needed
+        } else {
+            LinksDemand::Unneeded
+        };
+        self.instruments.leave(mark, &[]);
+        demand
     }
 }

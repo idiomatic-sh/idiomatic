@@ -1,21 +1,30 @@
 //! Unit tests for `scan` data transfer types and newtype conversions.
-
-use super::concepts::answers::types::RowKeeping;
-use super::concepts::outcomes::types::{
-    BindingPlace, FileAnswers, OpenCounters, PartialRead, PartialRelation, RuleAnswer, RuleCount,
-    RuleOutcome, ScanCounters,
-};
 use super::errors::PartialCause;
+use super::types::FileAnswers;
+use super::types::OpenCounters;
+use super::types::RuleCount;
+use super::types::RuleOutcome;
+use super::types::ScanCounters;
 use super::types::{
     BindingLayout, ExecutablePermission, FileBytes, FileLanguage, FileRead, HostSource,
-    InputReadFailure, ManifestRole, ProjectNotes, RequestPlace, ScanCount, ScanOutcome, ScanPoint,
-    SelectionNumber, SyntaxGate,
+    InputReadFailure, ManifestRole, ProjectNotes, RequestPlace, ScanCount, ScanLanguage,
+    ScanOutcome, ScanPoint, SelectionNumber, SyntaxGate,
 };
+use crate::answers::types::RowKeeping;
 use crate::scan::service_test::fake_store::Store;
+use crate::scan::types::BindingPlace;
+use crate::scan::types::CarrySource;
+use crate::scan::types::PartialRead;
+use crate::scan::types::PartialRelation;
+use crate::scan::types::RuleAnswer;
+use core::fmt::Debug;
 use instrumentation::{CountName, OutcomeName, PointName};
-use ryo_operators::HostedNumber;
-use ryo_relations::{Missing, RelationName};
-use ryo_table::Count;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::RelationName;
+use ryo_relations::row_writer::types::Missing;
+use ryo_table::table::types::Count;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 #[test]
 fn newtype_conversions_roundtrip() {
@@ -43,7 +52,7 @@ fn newtype_conversions_roundtrip() {
 #[test]
 fn file_answers_clear_and_defaults_work() {
     type TestStore = Store;
-    let mut answers = FileAnswers::<TestStore>::default();
+    let mut answers = FileAnswers::<<TestStore as Tables>::Answers>::default();
     answers.rules.push(RuleOutcome {
         binding: BindingPlace(Count::from(0_usize)),
         answer: RuleAnswer::Empty {
@@ -55,7 +64,7 @@ fn file_answers_clear_and_defaults_work() {
         },
     });
     assert_eq!(answers.rules.len(), 1_usize);
-    answers.clear();
+    answers.rules.clear();
     assert!(answers.rules.is_empty());
 
     let counters = ScanCounters::default();
@@ -93,12 +102,21 @@ fn file_answers_clear_and_defaults_work() {
 
 #[test]
 fn closed_vocabulary_mappings_cover_all_scan_points_counts_and_outcomes() {
+    assert_eq!(
+        <&str>::from(OutcomeName::from(ScanOutcome::NoTable)),
+        "no_table"
+    );
     let points = [
         (ScanPoint::Open, &b"execute.open"[..]),
         (ScanPoint::OpenHostTables, b"execute.open.host_tables"),
         (ScanPoint::OpenSeeded, b"execute.open.seeded"),
         (ScanPoint::OpenTree, b"execute.open.tree"),
         (ScanPoint::Share, b"execute.share"),
+        (ScanPoint::ShareCatalog, b"execute.share.catalog"),
+        (ScanPoint::ShareCrossings, b"execute.share.crossings"),
+        (ScanPoint::ShareUpfront, b"execute.share.upfront"),
+        (ScanPoint::ScanGroupEntries, b"execute.scan.group_entries"),
+        (ScanPoint::ScanResetFacts, b"execute.scan.reset_facts"),
         (ScanPoint::Scan, b"execute.scan"),
         (ScanPoint::ScanBind, b"execute.scan.bind"),
         (ScanPoint::ScanDemand, b"execute.scan.demand"),
@@ -115,13 +133,10 @@ fn closed_vocabulary_mappings_cover_all_scan_points_counts_and_outcomes() {
         (ScanPoint::RuleFrame, b"execute.rule.frame"),
         (ScanPoint::RuleCoverage, b"execute.rule.coverage"),
         (ScanPoint::RuleEvaluate, b"execute.rule.evaluate"),
+        (ScanPoint::RuleFrontier, b"execute.rule.frontier"),
+        (ScanPoint::FactFill, b"execute.facts.fill"),
         (ScanPoint::RuleCarry, b"execute.rule.carry"),
         (ScanPoint::CarryGather, b"execute.carry.gather"),
-        (
-            ScanPoint::RuleReachablePartials,
-            b"execute.rule.reachable_partials",
-        ),
-        (ScanPoint::RuleCoveredEmpty, b"execute.rule.covered_empty"),
         (ScanPoint::RuleLocate, b"execute.rule.locate"),
         (ScanPoint::Close, b"execute.close"),
     ];
@@ -139,6 +154,14 @@ fn closed_vocabulary_mappings_cover_all_scan_points_counts_and_outcomes() {
         b"rows_out"
     );
 
+    assert_eq!(
+        <&'static str>::from(OutcomeName::from(ScanOutcome::Complete)),
+        "complete"
+    );
+    assert_eq!(
+        <&'static str>::from(OutcomeName::from(ScanOutcome::Partial)),
+        "partial"
+    );
     assert_eq!(
         <&'static str>::from(OutcomeName::from(ScanOutcome::Skipped)).as_bytes(),
         b"skipped"
@@ -159,4 +182,57 @@ fn closed_vocabulary_mappings_cover_all_scan_points_counts_and_outcomes() {
         <&'static str>::from(OutcomeName::from(ScanOutcome::Refused)).as_bytes(),
         b"refused"
     );
+}
+
+#[test]
+fn borrowed_scan_handles_are_copyable_and_debuggable_without_a_recorder() {
+    fn require_traits<T>()
+    where
+        T: Copy + Debug,
+    {
+    }
+    require_traits::<ScanLanguage<'_>>();
+    require_traits::<CarrySource<'_>>();
+}
+
+#[test]
+fn partial_read_variants_match_expected_relation_forms() {
+    let rel = Relation::FilesystemLine;
+    let cat = PartialRead {
+        relation: PartialRelation::Catalog(rel),
+        cause: PartialCause::from("part".to_owned()),
+        lacking: Missing::Any,
+    };
+    assert_eq!(cat.relation, PartialRelation::Catalog(rel));
+
+    let named = PartialRead {
+        relation: PartialRelation::Named(RelationName::from("ext".to_owned())),
+        cause: PartialCause::from("missing".to_owned()),
+        lacking: Missing::Any,
+    };
+    assert!(!matches!(named.relation, PartialRelation::Catalog(_)));
+}
+
+#[test]
+fn file_answers_and_counters_behave_as_expected() {
+    type TestStore = Store;
+    let mut answers = FileAnswers::<<TestStore as Tables>::Answers>::default();
+    answers.rules.push(RuleOutcome {
+        binding: BindingPlace(Count::from(0_usize)),
+        answer: RuleAnswer::Empty {
+            partial: Vec::new(),
+        },
+    });
+    assert_ne!(format!("{answers:?}"), "");
+    assert_eq!(answers.rules.len(), 1_usize);
+    answers.rules.clear();
+    assert!(answers.rules.is_empty());
+
+    let rc = RuleCount::from(5_u64);
+    assert_eq!(u64::from(rc), 5_u64);
+
+    let sc = ScanCounters::default();
+    assert_eq!(usize::from(sc.files_lent), 0_usize);
+    let oc = OpenCounters::default();
+    assert_eq!(usize::from(oc.requirement_bindings), 0_usize);
 }

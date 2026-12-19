@@ -1,7 +1,7 @@
 //! Bounded history buffer and cumulative totals for the `check_session_line` adapter.
 
 use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 

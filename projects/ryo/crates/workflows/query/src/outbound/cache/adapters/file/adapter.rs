@@ -1,24 +1,19 @@
 //! On-disk `cache` port adapter persisting findings atomically in `findings.bin`.
-
-use super::schemas::{decode_file_bytes, encode_file_bytes};
-use super::types::{RawReadOutcome, ReadStoreResult, WriteOutcome};
-use super::writer::{
-    acquire_write_lock, ensure_cache_dir, merge_kept, persist_atomic, read_existing_bytes,
-    read_raw_file, resolve_build, validate_directory_readable,
-};
+use super::types::{ExistingStoreDecode, RawReadOutcome, ReadStoreResult, WriteOutcome};
+use super::{schemas, writer};
 use crate::outbound::cache::errors::CacheError;
-use crate::outbound::cache::interface::CachePort;
+use crate::outbound::cache::interface::CacheOutboundPort;
 use crate::outbound::cache::types::{
-    BuildIdentity, CacheCount, CacheDirectory, CacheLocation, CacheOutcome, CachePoint, Kept,
-    RecordBytes,
+    BuildIdentity, CacheCount, CacheDirectory, CacheLocation, CacheOutcome, CachePersistence,
+    CachePoint, Kept, RecordBytes,
 };
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
 
-/// File-backed [`CachePort`] adapter storing findings under `findings.bin`.
+/// File-backed [`CacheOutboundPort`] adapter storing findings under `findings.bin`.
 #[derive(Debug)]
-pub(crate) struct CacheFileAdapter<I> {
+pub(super) struct CacheFileAdapter<I> {
     /// Directory containing `findings.bin`.
     directory: CacheDirectory,
     /// Build identity resolved once at construction time.
@@ -29,9 +24,9 @@ pub(crate) struct CacheFileAdapter<I> {
 
 impl<I> CacheFileAdapter<I> {
     /// Builds a file-backed cache adapter, resolving its build identity once.
-    #[must_use = "use the constructed file cache adapter as a CachePort"]
-    pub(crate) fn new(location: CacheLocation, instruments: I) -> Self {
-        let build = resolve_build(&location.build);
+    #[must_use = "use the constructed file cache adapter as a CacheOutboundPort"]
+    pub(super) fn new(location: CacheLocation, instruments: I) -> Self {
+        let build = writer::resolve_build(&location.build);
         Self {
             directory: location.directory,
             build,
@@ -43,9 +38,9 @@ impl<I> CacheFileAdapter<I> {
 impl<I: Instruments> CacheFileAdapter<I> {
     /// Reads and decodes `findings.bin` inside `self.directory` under `build`.
     fn read_store(&self, build: &BuildIdentity) -> Result<ReadStoreResult, CacheError> {
-        validate_directory_readable(&self.directory)?;
+        writer::validate_directory_readable(&self.directory)?;
         let io_start = self.instruments.enter(PointName::from(CachePoint::ReadIo));
-        let raw_result = read_raw_file(&self.directory);
+        let raw_result = writer::read_raw_file(&self.directory);
         self.instruments.leave(io_start, &[]);
         let raw_bytes = match raw_result {
             RawReadOutcome::Found(bytes) => bytes,
@@ -65,7 +60,7 @@ impl<I: Instruments> CacheFileAdapter<I> {
         let decode_start = self
             .instruments
             .enter(PointName::from(CachePoint::ReadDecode));
-        let decoded = decode_file_bytes(RecordBytes(raw_bytes.as_ref()), build);
+        let decoded = schemas::decode_file_bytes(RecordBytes(raw_bytes.as_ref()), build);
         self.instruments.leave(decode_start, &[]);
         match decoded {
             Ok(kept) => {
@@ -90,21 +85,29 @@ impl<I: Instruments> CacheFileAdapter<I> {
         build: &BuildIdentity,
         updates: &Kept,
     ) -> Result<WriteOutcome, CacheError> {
-        ensure_cache_dir(&self.directory)?;
-        let _lock = acquire_write_lock(&self.directory)?;
-        let existing_raw = read_existing_bytes(&self.directory);
+        writer::ensure_cache_dir(&self.directory)?;
+        let _lock = writer::acquire_write_lock(&self.directory)?;
+        let existing_raw = writer::read_existing_bytes(&self.directory)?;
         let mut merged = match existing_raw.as_ref() {
-            Some(bytes) => {
-                decode_file_bytes(RecordBytes(bytes.as_ref()), build).unwrap_or_default()
-            }
+            Some(bytes) => match schemas::decode_existing_store(RecordBytes(bytes.as_ref()), build)
+            {
+                ExistingStoreDecode::Valid(kept) => kept,
+                ExistingStoreDecode::OtherBuild => Kept::default(),
+                ExistingStoreDecode::Corrupt(reason) => {
+                    return Err(CacheError::Unwritable {
+                        directory: self.directory.clone(),
+                        reason,
+                    });
+                }
+            },
             None => Kept::default(),
         };
-        merge_kept(&mut merged, updates);
+        writer::merge_kept(&mut merged, updates);
 
         let encode_start = self
             .instruments
             .enter(PointName::from(CachePoint::KeepEncode));
-        let encoded = encode_file_bytes(build, &merged);
+        let encoded = schemas::encode_file_bytes(build, &merged);
         self.instruments.leave(encode_start, &[]);
 
         if existing_raw.as_ref().map(AsRef::as_ref) == Some(encoded.as_ref()) {
@@ -112,14 +115,18 @@ impl<I: Instruments> CacheFileAdapter<I> {
         }
 
         let io_start = self.instruments.enter(PointName::from(CachePoint::KeepIo));
-        let write_result = persist_atomic(&self.directory, RecordBytes(encoded.as_ref()));
+        let write_result = writer::persist_atomic(&self.directory, RecordBytes(encoded.as_ref()));
         self.instruments.leave(io_start, &[]);
         write_result?;
         Ok(WriteOutcome::Written)
     }
 }
 
-impl<I: Instruments> CachePort for CacheFileAdapter<I> {
+impl<I: Instruments> CacheOutboundPort for CacheFileAdapter<I> {
+    fn persistence(&self) -> CachePersistence {
+        CachePersistence::Active
+    }
+
     fn read(&self) -> Result<Kept, CacheError> {
         let point = PointName::from(CachePoint::Read);
         let start = self.instruments.enter(point);
@@ -196,5 +203,9 @@ impl<I: Instruments> CachePort for CacheFileAdapter<I> {
                 Err(err.clone())
             }
         }
+    }
+
+    fn build_identity(&self) -> Result<Option<BuildIdentity>, CacheError> {
+        self.build.clone().map(Some)
     }
 }
