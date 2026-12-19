@@ -18,7 +18,8 @@ use super::interface::{CheckedPipelineServicePort, PipelineServicePort, SlotProj
 use super::types::{
     AdmittedSlot, BatchCounters, CachedAdmission, CachedCatalogDigest, CachedProgramGroup,
     CaseSource, CheckedBatchResult, CompiledSlotGlobs, Corpus, CorpusQueryRequest, DigestRecording,
-    DiskAccess, ExecutedSlotReport, ExtractedInventory, GiantGateState, HeldBytes, HeldFile,
+    DiskAccess, ExecutedSlotReport, ExtractedInventory, FileScanNeed, GiantGateState, HeldBytes,
+    HeldFile,
     HeldReadFailure, HeldSource, ListedSlot, LoadedGroupState, MaxConcurrentGiantFiles,
     MaxScanShards, ObservationCompleteness, PendingAdmission, PipelineDomain, PipelineParts,
     PipelineReport, Port, PublishEligibility, QueryCount, QueryOutcome, QueryPoint,
@@ -535,6 +536,8 @@ struct ScanShardContext<'a, G> {
     file_languages: &'a [FileLanguage],
     /// Languages requiring project notes or manifests.
     closed_project_needs: &'a ClosedProjectNeeds,
+    /// Whether worker reads should compute content digests for active cross-file lazy verification.
+    digest_recording: DigestRecording,
 }
 
 /// Borrowed slot inputs bundled for [`SlotProjectReader::run_cross_file`].
@@ -556,11 +559,11 @@ struct CrossFileContext<'a, G> {
 }
 
 /// Pure helper choosing whether deferred disk reads must compute content digests.
-const fn digest_recording_for(plan: &SlotExecutionPlan) -> DigestRecording {
-    if plan.closed_rules.is_empty() {
-        DigestRecording::Skip
-    } else {
+const fn digest_recording_for(has_active_closed: bool) -> DigestRecording {
+    if has_active_closed {
         DigestRecording::Record
+    } else {
+        DigestRecording::Skip
     }
 }
 
@@ -1056,14 +1059,71 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E,
         vocabs
     }
 
+    /// Decides whether a routed shard entry requires disk reading and worker scanning under `inputs`.
+    fn file_scan_need(
+        &self,
+        inputs: &ScanShardContext<'_, <E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
+        routed: &RoutedShards,
+        file_index: FileIndex,
+    ) -> FileScanNeed {
+        let file_idx = usize::from(file_index);
+        let Some(held) = inputs.slot.files.get(file_idx) else {
+            return FileScanNeed::Skip;
+        };
+        let selection = routed
+            .selection_per_file
+            .get(file_idx)
+            .copied()
+            .unwrap_or_else(|| SelectionNumber::from(0_u32));
+        let enabled = routed
+            .selections
+            .get(usize::try_from(u32::from(selection)).unwrap_or(usize::MAX))
+            .map_or(&[][..], Vec::as_slice);
+        if !enabled.is_empty() {
+            return FileScanNeed::Scan;
+        }
+        let file_lang = inputs
+            .file_languages
+            .get(file_idx)
+            .copied()
+            .unwrap_or(FileLanguage::Unclaimed);
+        if self.service.project_notes_for_file(
+            file_lang,
+            &held.path,
+            inputs.closed_project_needs,
+        ) == ProjectNotes::Unwanted
+        {
+            FileScanNeed::Skip
+        } else {
+            FileScanNeed::Scan
+        }
+    }
+
+    /// Drops unselected files requiring neither enabled rules nor project notes, and removes empty shards.
+    fn prune_unneeded_shard_files(
+        &self,
+        inputs: &ScanShardContext<'_, <E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
+        routed: &mut RoutedShards,
+    ) {
+        let mut shards = std::mem::take(&mut routed.shards);
+        for shard in &mut shards {
+            shard
+                .files
+                .retain(|&file_index| self.file_scan_need(inputs, routed, file_index) == FileScanNeed::Scan);
+        }
+        shards.retain(|shard| !shard.files.is_empty());
+        routed.shards = shards;
+    }
+
     /// Fans routed scan shards across workers with bounded giant-file concurrency.
     fn run_scan_shards(
         &self,
         inputs: &ScanShardContext<'_, <E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
-        routed: RoutedShards,
+        mut routed: RoutedShards,
         counters: &mut BatchCounters,
     ) -> Result<ScanShardOutputs<<E::CrossFile as CrossFileServicePort>::Store>, PipelineError>
     {
+        self.prune_unneeded_shard_files(inputs, &mut routed);
         let lang_plan = <E::EnginePlan as EnginePlanServicePort>::Languages::from((
             &self.service.domain.engine_plan,
             &self.service.parts.language,
@@ -1260,6 +1320,9 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E,
         let notes =
             self.service
                 .project_notes_for_file(file_lang, &held.path, inputs.closed_project_needs);
+        if enabled.is_empty() && notes == ProjectNotes::Unwanted {
+            return None;
+        }
         let read = self.service.read_shard_file_on_disk(
             &inputs.slot.listed.root,
             held,
@@ -1370,7 +1433,7 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E,
             None => &[][..],
         };
         let giant_limit = Count::from(MAX_CONCURRENT_GIANT_FILES);
-        let record_digest = digest_recording_for(inputs.plan);
+        let record_digest = inputs.digest_recording;
         let mut scratch = self.service.parts.scan.open(
             shared,
             worker_share_for(active_workers),
@@ -1897,9 +1960,14 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort>
             plan.scan_bindings.as_slice(),
             &rule_requests,
         );
+        let active_closed: Vec<_> = cf_groups
+            .iter()
+            .flat_map(|group| group.rules.iter().copied())
+            .collect();
         let closed_project_needs = self
             .service
-            .compute_closed_project_needs(&plan.closed_rules, &loaded.programs);
+            .compute_closed_project_needs(&active_closed, &loaded.programs);
+        let digest_recording = digest_recording_for(!active_closed.is_empty());
         self.observer.set_phase(SlotProjectPhase::Overlay);
         let mut shard_outputs = self.run_scan_shards(
             &ScanShardContext {
@@ -1909,6 +1977,7 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort>
                 prepared_languages,
                 file_languages: &file_languages,
                 closed_project_needs: &closed_project_needs,
+                digest_recording,
             },
             routed,
             counters,
