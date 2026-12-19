@@ -1,7 +1,7 @@
 //! Contract for clearing, accumulating, and interning structural keys.
 
-use super::types::{InternedKey, KeyWordPush, RetainedKeyIndex, ShapeWord};
-use ryo_table::table::types::Position;
+use super::types::{InternedKey, KeyTextSymbol, KeyWordPush, RetainedKeyIndex, ShapeWord};
+use ryo_table::table::types::{NameText, Position};
 use std::hash::Hash;
 
 /// Manages a reusable per-file index of complete structural keys.
@@ -19,6 +19,13 @@ pub trait KeysServicePort {
     ) -> InternedKey
     where
         Word: Hash + Eq + Clone;
+
+    /// Interns `text` locally inside `index`, returning a pass-scoped `Symbol` without touching the shared dictionary.
+    fn intern_key_text<Class, Word>(
+        &self,
+        index: &mut RetainedKeyIndex<Class, Word>,
+        text: NameText<'_>,
+    ) -> KeyTextSymbol;
 
     /// Appends one `word` to the key currently being built, reporting allocation failure as partial.
     fn push_key_word<Class, Word>(

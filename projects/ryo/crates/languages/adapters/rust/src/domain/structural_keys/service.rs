@@ -106,13 +106,14 @@ impl<
         symbols: &mut Symbols,
         numeric: Option<NameText<'_>>,
     ) -> Option<ShapeWord> {
-        match syntax_types::kind_of(self.elements.kind_at(tree.elements, at)) {
+        let bits = self.elements.kind_at(tree.elements, at);
+        match syntax_types::kind_of(bits) {
             Kind::Token(Token::Whitespace | Token::Newline | Token::Comment)
             | Kind::Extra(_)
             | Kind::Node(_) => None,
             Kind::Token(Token::IntNumber | Token::FloatNumber) if numeric.is_some() => None,
             Kind::Token(_) => Some(ShapeWord::Token {
-                kind: self.elements.kind_at(tree.elements, at),
+                kind: bits,
                 text: match self.decoded.decoded_at(tree.elements, at) {
                     DecodedText::Text(decoded) => (self.intern)(symbols, tree.source, decoded),
                     DecodedText::Unrecorded | DecodedText::NotUtf8 => {
@@ -148,27 +149,28 @@ impl<
         symbols: &mut Symbols,
         key: &mut ShapeKey<'_>,
     ) -> Option<()> {
-        self.shapes.push_shape_word(
-            key,
-            ShapeWord::Kind(self.elements.kind_at(tree.elements, at)),
-        );
-        for property in [NUMERIC_KIND, NUMERIC_VALUE, NUMERIC_SUFFIX] {
-            if let DecodedText::Text(value) = self.decoded.property_at(tree.elements, at, property)
-            {
-                let interned = (self.intern)(symbols, tree.source, value);
-                self.shapes.push_shape_word(
-                    key,
-                    ShapeWord::Property {
-                        property,
-                        text: interned,
-                    },
-                );
+        let bits = self.elements.kind_at(tree.elements, at);
+        self.shapes.push_shape_word(key, ShapeWord::Kind(bits));
+        let mut numeric = None;
+        if syntax_types::kind_of(bits) == Kind::Node(Node::Literal) {
+            for property in [NUMERIC_KIND, NUMERIC_VALUE, NUMERIC_SUFFIX] {
+                if let DecodedText::Text(value) =
+                    self.decoded.property_at(tree.elements, at, property)
+                {
+                    if property == NUMERIC_VALUE {
+                        numeric = Some(value);
+                    }
+                    let interned = (self.intern)(symbols, tree.source, value);
+                    self.shapes.push_shape_word(
+                        key,
+                        ShapeWord::Property {
+                            property,
+                            text: interned,
+                        },
+                    );
+                }
             }
         }
-        let numeric = match self.decoded.property_at(tree.elements, at, NUMERIC_VALUE) {
-            DecodedText::Text(text) => Some(text),
-            DecodedText::Unrecorded | DecodedText::NotUtf8 => None,
-        };
         for child in self.elements.children(tree.elements, at) {
             let word = match Leaf::from(self.elements.flags_at(tree.elements, child)) {
                 Leaf::Node => match self.shapes.child_class(key, child) {

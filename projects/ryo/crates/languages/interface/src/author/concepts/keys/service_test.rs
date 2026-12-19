@@ -1,10 +1,12 @@
 //! Unit tests for `KeysService`: deduplication, hash collisions, and capacity retention.
 use super::interface::KeysServicePort;
 
-use super::types::{InternedKey, KeyDigest, KeyState, KeyWordPush, RetainedKeyIndex, ShapeWord};
+use super::types::{
+    InternedKey, KeyDigest, KeyState, KeyTextSymbol, KeyWordPush, RetainedKeyIndex, ShapeWord,
+};
 use instrumentation::Off;
 use ryo_relations::terms::types::Symbol;
-use ryo_table::table::types::{Count, Position};
+use ryo_table::table::types::{Count, NameText, Position};
 use std::hash::{Hash, Hasher};
 
 /// Test word whose values all share a hash digest to force collision chains.
@@ -78,8 +80,8 @@ fn colliding_digests_stay_distinct_classes() {
     );
     assert_eq!(
         index.buckets.len(),
-        1_usize,
-        "all colliding keys share one bucket"
+        2_usize,
+        "each distinct key occupies its own slot even on hash collision"
     );
 }
 
@@ -287,4 +289,40 @@ fn recycle_shape_keys_retains_multiple_worker_spares_up_to_cap() {
         0_usize,
         "17th pop falls back to a fresh empty index"
     );
+}
+
+#[test]
+fn intern_key_text_packs_short_strings_inline_and_deduplicates_longer_strings() {
+    let keys = super::factory::new(Off);
+    let mut index = RetainedKeyIndex::<Position, ShapeWord>::default();
+
+    let empty = keys.intern_key_text(&mut index, NameText::from(""));
+    let one_a = keys.intern_key_text(&mut index, NameText::from("a"));
+    let one_b = keys.intern_key_text(&mut index, NameText::from("b"));
+    let two_eq = keys.intern_key_text(&mut index, NameText::from("=="));
+    let three_eq = keys.intern_key_text(&mut index, NameText::from("==="));
+    assert!(matches!(empty, KeyTextSymbol::Interned(_)));
+    assert_eq!(one_a, keys.intern_key_text(&mut index, NameText::from("a")));
+    assert_ne!(empty, one_a);
+    assert_ne!(one_a, one_b);
+    assert_ne!(two_eq, three_eq);
+    assert!(
+        index.texts.entries.is_empty(),
+        "0..=3 byte strings pack inline without pooling"
+    );
+
+    let alpha_first = keys.intern_key_text(&mut index, NameText::from("alpha"));
+    let beta = keys.intern_key_text(&mut index, NameText::from("beta"));
+    let alpha_second = keys.intern_key_text(&mut index, NameText::from("alpha"));
+    assert_eq!(alpha_first, alpha_second);
+    assert_ne!(alpha_first, beta);
+    assert_ne!(alpha_first, one_a);
+    assert_eq!(index.texts.entries.len(), 2_usize);
+
+    let retained_bytes_cap = index.texts.bytes.capacity();
+    keys.clear_keys(&mut index);
+    assert_eq!(index.texts.entries.len(), 0_usize);
+    assert_eq!(index.texts.bytes.len(), 0_usize);
+    assert_eq!(index.texts.table.len(), 0_usize);
+    assert_eq!(index.texts.bytes.capacity(), retained_bytes_cap);
 }

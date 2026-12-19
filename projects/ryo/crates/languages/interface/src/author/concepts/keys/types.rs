@@ -1,9 +1,10 @@
 //! Data types for retained structural key interning and expression-shape words.
 
-use rustc_hash::FxHashMap;
+use hashbrown::HashTable;
 use ryo_relations::terms::types::Symbol;
 use ryo_table::table::types::Position;
 use ryo_tree::tree_read::types::{FieldCode, KindBits, PropertyId};
+use std::hash::{Hash, Hasher};
 
 /// Result of attempting to intern a complete structural key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +13,37 @@ pub enum InternedKey {
     Representative(Position),
     /// Storage failed and no classes from this file may be published.
     Refused,
+}
+
+/// Outcome of interning one local key-text spelling into a `RetainedKeyIndex`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum KeyTextSymbol {
+    /// Local symbol uniquely identifying the text within the current pass.
+    Interned(Symbol),
+    /// Allocation or capacity limit failed and the index has been marked partial.
+    IndexPartial,
+}
+
+/// Metadata for one pooled non-inline key-text spelling in `KeyTextPool::bytes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct KeyTextEntry {
+    /// Cached hash for fast H2-collision rejection and zero-rehash table growth.
+    pub digest: KeyDigest,
+    /// First byte offset in `KeyTextPool::bytes`.
+    pub start: KeyWordIndex,
+    /// Exclusive ending byte offset in `KeyTextPool::bytes`.
+    pub end: KeyWordIndex,
+}
+
+/// Reusable per-file local string interner for structural key words that do not escape the pass.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct KeyTextPool {
+    /// Concatenated UTF-8 bytes of all distinct pooled strings (length >= 4).
+    pub bytes: Vec<u8>,
+    /// Metadata for each distinct pooled string; its slot index is its local `Symbol` value.
+    pub entries: Vec<KeyTextEntry>,
+    /// Open-addressed lookup table mapping string digests to entry indices.
+    pub table: HashTable<KeyRecordIndex>,
 }
 
 /// Outcome of pushing one word into a `RetainedKeyIndex`'s scratch key.
@@ -24,7 +56,7 @@ pub enum KeyWordPush {
 }
 
 /// Tagged word inside an expression's structural key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Eq)]
 pub enum ShapeWord {
     /// Parsed grammar node kind.
     Kind(KindBits),
@@ -55,30 +87,111 @@ pub enum ShapeWord {
     },
 }
 
+impl From<ShapeWord> for u64 {
+    #[inline]
+    fn from(word: ShapeWord) -> Self {
+        match word {
+            ShapeWord::Kind(kind) => Self::from(u16::from(kind)),
+            ShapeWord::Child { field, child } => {
+                (1_u64 << 48_u32)
+                    | (Self::from(u16::from(field)) << 32_u32)
+                    | Self::from(u32::from(child))
+            }
+            ShapeWord::Token { kind, text } => {
+                (2_u64 << 48_u32)
+                    | (Self::from(u16::from(kind)) << 32_u32)
+                    | Self::from(u32::from(text))
+            }
+            ShapeWord::Identifier(symbol) => (3_u64 << 48_u32) | Self::from(u32::from(symbol)),
+            ShapeWord::Literal(symbol) => (4_u64 << 48_u32) | Self::from(u32::from(symbol)),
+            ShapeWord::Property { property, text } => {
+                (5_u64 << 48_u32)
+                    | (Self::from(u16::from(property)) << 32_u32)
+                    | Self::from(u32::from(text))
+            }
+        }
+    }
+}
+
+impl PartialEq for ShapeWord {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        u64::from(*self) == u64::from(*other)
+    }
+}
+
+impl Hash for ShapeWord {
+    #[inline]
+    fn hash<H>(&self, state: &mut H)
+    where
+        H: Hasher,
+    {
+        state.write_u64(u64::from(*self));
+    }
+
+    #[inline]
+    fn hash_slice<H>(data: &[Self], state: &mut H)
+    where
+        H: Hasher,
+    {
+        state.write_usize(data.len());
+        for word in data {
+            state.write_u64(u64::from(*word));
+        }
+    }
+}
+
 /// Reusable per-file index of complete structural keys, keeping capacity between files.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct RetainedKeyIndex<Class, Word> {
     /// Equivalence class per element position, when assigned.
     pub(crate) classes: Vec<Option<Class>>,
     /// Arena storing each distinct key's words once.
     pub(crate) words: Vec<Word>,
-    /// Records with representatives and bucket links.
+    /// Records with representatives and word-arena ranges.
     pub(crate) records: Vec<KeyRecord>,
-    /// Bucket heads keyed by digest.
-    pub(crate) buckets: FxHashMap<KeyDigest, KeyRecordIndex>,
+    /// Flat open-addressed hash table mapping key digests to record indices.
+    pub(crate) buckets: HashTable<KeyRecordIndex>,
+    /// Reusable local text interner for structural key spellings scoped to one pass.
+    pub(crate) texts: KeyTextPool,
     /// Scratch buffer for the key currently being assembled.
     pub(crate) scratch: Vec<Word>,
     /// Completion state for the current file.
     pub(crate) state: KeyState,
 }
 
+impl<Class, Word> PartialEq for RetainedKeyIndex<Class, Word>
+where
+    Class: PartialEq,
+    Word: PartialEq,
+{
+    fn eq(&self, other: &Self) -> bool {
+        self.state == other.state
+            && self.classes == other.classes
+            && self.words == other.words
+            && self.records == other.records
+            && self.scratch == other.scratch
+            && self.buckets.len() == other.buckets.len()
+            && self.texts.bytes == other.texts.bytes
+            && self.texts.entries == other.texts.entries
+            && self.texts.table.len() == other.texts.table.len()
+    }
+}
+
+impl<Class, Word> Eq for RetainedKeyIndex<Class, Word>
+where
+    Class: Eq,
+    Word: Eq,
+{
+}
+
 /// Index into `RetainedKeyIndex::records`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct KeyRecordIndex(pub usize);
+pub(crate) struct KeyRecordIndex(pub u32);
 
 /// Index into `RetainedKeyIndex::words`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct KeyWordIndex(pub usize);
+pub(crate) struct KeyWordIndex(pub u32);
 
 /// Half-open range of words in `RetainedKeyIndex::words` for one interned key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,24 +202,15 @@ pub(crate) struct WordRange {
     pub end: KeyWordIndex,
 }
 
-/// Intrusive collision chain link inside a digest bucket.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum KeyBucketLink {
-    /// Earlier record sharing the same digest.
-    Previous(KeyRecordIndex),
-    /// First record placed into this bucket.
-    First,
-}
-
-/// Stored full key, representative occurrence, and bucket collision link.
+/// Stored full key digest, word range, and representative occurrence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct KeyRecord {
+    /// Cached digest for fast H2-collision rejection and zero-rehash table growth.
+    pub digest: KeyDigest,
     /// Complete word slice in the arena.
     pub words: WordRange,
     /// First occurrence with this structural key.
     pub representative: Position,
-    /// Previous record in the same hash bucket.
-    pub previous: KeyBucketLink,
 }
 
 /// Non-cryptographic hash choosing a candidate bucket (never decides equality alone).

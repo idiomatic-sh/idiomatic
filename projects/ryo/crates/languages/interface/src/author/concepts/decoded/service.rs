@@ -87,6 +87,12 @@ impl<I: Instruments> DecodedServicePort for DecodedService<I> {
     ) -> DecodedText<'e> {
         let table = &elements.0.engine;
         let properties = &table.decoded;
+        let (Some(first), Some(last)) = (properties.first(), properties.last()) else {
+            return DecodedText::Unrecorded;
+        };
+        if at < first.element || at > last.element {
+            return DecodedText::Unrecorded;
+        }
         let text = table.decoded_text.as_ref();
         let target = ElementPropertyKey {
             element: at,
