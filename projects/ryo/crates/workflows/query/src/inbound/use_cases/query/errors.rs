@@ -12,7 +12,6 @@ use ryo_table::table::types::Count;
 use std::path::PathBuf;
 
 /// Why a query or tabular rows request was refused or failed during execution.
-#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum QueryError {
     /// Two host relations share a name.
@@ -160,12 +159,15 @@ impl From<(PipelineError, QueryPlurality)> for QueryError {
                 reason: String::from(reason),
             },
             PipelineError::PathNotText { path } => Self::PathNotText { path },
+            PipelineError::Unrunnable { id, reason } => Self::Unrunnable {
+                id,
+                reason: reason.as_ref().to_owned(),
+            },
             other @ (PipelineError::DuplicateHostRelation { .. }
             | PipelineError::HostCellKind { .. }
             | PipelineError::HostRowWidth { .. }
             | PipelineError::ObservationBindings { .. }
-            | PipelineError::SourceLanguage { .. }
-            | PipelineError::Unrunnable { .. }) => Self::Language {
+            | PipelineError::SourceLanguage { .. }) => Self::Language {
                 reason: other.to_string(),
             },
         }
