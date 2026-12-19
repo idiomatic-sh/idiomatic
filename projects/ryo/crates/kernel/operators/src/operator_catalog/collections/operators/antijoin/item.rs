@@ -208,10 +208,94 @@ const MIN_REMAINING_FOR_FALLBACK: usize = 16;
 /// Bound excess candidate checks across otherwise moderate buckets.
 const EXTRA_PROBES_LIMIT: usize = 1_024;
 /// Maximum right-side row count scanned linearly before building a postings index via `right.find`.
-const SMALL_SCAN_RIGHT_LIMIT: usize = 4;
+const SMALL_SCAN_RIGHT_LIMIT: usize = 16;
 
 /// Maximum `left_rows * right_rows` product scanned linearly before building a postings index.
-const SMALL_SCAN_PRODUCT_LIMIT: usize = 64;
+const SMALL_SCAN_PRODUCT_LIMIT: usize = 512;
+
+/// Maximum dense node ID eligible for the L1-resident single-column antijoin bitset (`8 KiB` cap).
+const DENSE_NODE_BITSET_MAX_ID: u64 = 65_536;
+
+/// Stack-allocated word count for small-file dense node bitsets (`16_384` nodes = `2 KiB`).
+const DENSE_NODE_BITSET_STACK_WORDS: usize = 256;
+
+/// Maximum right-side row count unconditionally scanned into a dense node bitset regardless of ratio.
+const DENSE_NODE_BITSET_MAX_RIGHT: usize = 4_096;
+
+/// Populate a dense node-ID bitset from a contiguous slice of right-hand `CellKind::Node` words
+/// and invoke `probe` with the resulting bitset slice (stack-allocated up to `16_384` nodes).
+fn with_dense_node_bitset(
+    right_slice: &[CellWord],
+    max_id: u64,
+    probe: impl FnOnce(&[u64]) -> Result<(), OperatorFault>,
+) -> Result<(), OperatorFault> {
+    let words_needed = usize::try_from(max_id >> 6_u32)
+        .map_err(|_overflow| OperatorFault::ShapeMismatch)?
+        .saturating_add(1);
+    let mut stack_bits = [0_u64; DENSE_NODE_BITSET_STACK_WORDS];
+    let mut heap_bits = Vec::new();
+    let bits: &mut [u64] = if words_needed <= DENSE_NODE_BITSET_STACK_WORDS {
+        stack_bits
+            .get_mut(..words_needed)
+            .ok_or(OperatorFault::ShapeMismatch)?
+    } else {
+        heap_bits.resize(words_needed, 0_u64);
+        heap_bits.as_mut_slice()
+    };
+    for &word in right_slice {
+        let raw = usize::try_from(u64::from(word)).unwrap_or(usize::MAX);
+        if let Some(slot) = bits.get_mut(raw >> 6_u32) {
+            *slot |= 1_u64 << (raw & 63_usize);
+        }
+    }
+    probe(bits)
+}
+
+/// Test whether `key` is set in a dense node-ID bitset.
+#[inline]
+fn dense_node_bitset_contains(bits: &[u64], key: CellWord) -> bool {
+    let raw = usize::try_from(u64::from(key)).unwrap_or(usize::MAX);
+    bits.get(raw >> 6_u32)
+        .is_some_and(|&word| (word & (1_u64 << (raw & 63_usize))) != 0)
+}
+
+/// Build the left-hand key table and mark every key matched by a right-hand scan.
+/// Returns `None` when every distinct left key matched.
+fn build_left_unmatched_keys<P, L, R>(
+    probes: &P,
+    left_rows: RowCount,
+    right_rows: RowCount,
+    left_col: &L,
+    right_col: &R,
+) -> Result<Option<FxHashMap<CellWord, KeyMatch>>, OperatorFault>
+where
+    P: CompositeProbeBindingServicePort,
+    L: ColumnRead,
+    R: ColumnRead,
+{
+    let mut keys: FxHashMap<CellWord, KeyMatch> =
+        FxHashMap::with_capacity_and_hasher(usize::from(left_rows), FxBuildHasher);
+    for number in RowNumbers::try_from(left_rows)? {
+        let _entry = keys
+            .entry(left_col.at(number))
+            .or_insert(KeyMatch::Unmatched);
+    }
+    let mut remaining = keys.len();
+    for right_row in RowNumbers::try_from(right_rows)? {
+        let key = right_col.at(right_row);
+        if let Some(slot) = keys.get_mut(&key)
+            && *slot == KeyMatch::Unmatched
+            && probes.word_match(key, key) == RowHit::Hit
+        {
+            *slot = KeyMatch::Matched;
+            remaining = remaining.saturating_sub(1);
+            if remaining == 0 {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(keys))
+}
 
 /// Minimum `EveryPiece` cross-file right-side row count required to flip to build-left / scan-right.
 const ASYMMETRIC_SCAN_MIN_RIGHT: usize = 4_096;
@@ -331,8 +415,23 @@ where
                     return Ok(());
                 }
                 if let ([left_ord], [right_ord]) = (left_ords.as_slice(), right_ords.as_slice()) {
+                    let lk = shapes
+                        .left
+                        .as_ref()
+                        .get(usize::try_from(u32::from(*left_ord)).unwrap_or(usize::MAX))
+                        .map(|col| col.kind);
+                    let rk = shapes
+                        .right
+                        .as_ref()
+                        .get(usize::try_from(u32::from(*right_ord)).unwrap_or(usize::MAX))
+                        .map(|col| col.kind);
+                    let kind = match (lk, rk) {
+                        (Some(CellKind::File), Some(CellKind::File)) => PairKind::FilePair,
+                        (Some(l_kind), Some(r_kind)) if l_kind == r_kind => PairKind::Same(l_kind),
+                        _ => PairKind::Mismatched,
+                    };
                     let policy = ProbePolicy {
-                        kind: PairKind::Mismatched,
+                        kind,
                         reach: ctx
                             .right_reaches
                             .first()
@@ -431,35 +530,39 @@ where
                 return Ok(());
             }
         }
-        if scan_decision(policy, left.rows(), right.rows()) == ScanDecision::BuildLeftScanRight {
+        if policy.kind == PairKind::Same(CellKind::Node)
+            && (right_len <= DENSE_NODE_BITSET_MAX_RIGHT || left_len.saturating_mul(8) >= right_len)
+        {
             let right_col = right.column(right_ord);
-            let mut keys: FxHashMap<CellWord, KeyMatch> =
-                FxHashMap::with_capacity_and_hasher(left_len, FxBuildHasher);
-            for number in RowNumbers::try_from(left.rows())? {
-                let _entry = keys
-                    .entry(left_col.at(number))
-                    .or_insert(KeyMatch::Unmatched);
-            }
-            let mut remaining = keys.len();
-            for right_row in RowNumbers::try_from(right.rows())? {
-                let key = right_col.at(right_row);
-                if let Some(slot) = keys.get_mut(&key)
-                    && *slot == KeyMatch::Unmatched
-                    && probes.word_match(key, key) == RowHit::Hit
+            if let DirectSlice::Contiguous(raw_right) = right_col.direct_slice() {
+                let right_slice = raw_right.get(..right_len).unwrap_or(raw_right);
+                if let Some(max_id) = right_slice.iter().map(|&word| u64::from(word)).max()
+                    && max_id < DENSE_NODE_BITSET_MAX_ID
                 {
-                    *slot = KeyMatch::Matched;
-                    remaining = remaining.saturating_sub(1);
-                    if remaining == 0 {
-                        break;
-                    }
+                    return with_dense_node_bitset(right_slice, max_id, |bits| {
+                        for number in RowNumbers::try_from(left.rows())? {
+                            let key = left_col.at(number);
+                            if !dense_node_bitset_contains(bits, key)
+                                || probes.word_match(key, key) == RowHit::Miss
+                            {
+                                writer.project_row(InternalRow::from((&output_columns, number)).0);
+                            }
+                        }
+                        Ok(())
+                    });
                 }
             }
-            let pending = if remaining == 0 { 0 } else { left_len };
-            for number in RowNumbers::try_from(left.rows())?
-                .take(pending)
-                .filter(|&number| keys.get(&left_col.at(number)) == Some(&KeyMatch::Unmatched))
+        }
+        if scan_decision(policy, left.rows(), right.rows()) == ScanDecision::BuildLeftScanRight {
+            let right_col = right.column(right_ord);
+            if let Some(keys) =
+                build_left_unmatched_keys(probes, left.rows(), right.rows(), &left_col, &right_col)?
             {
-                writer.project_row(InternalRow::from((&output_columns, number)).0);
+                for number in RowNumbers::try_from(left.rows())?
+                    .filter(|&number| keys.get(&left_col.at(number)) == Some(&KeyMatch::Unmatched))
+                {
+                    writer.project_row(InternalRow::from((&output_columns, number)).0);
+                }
             }
             return Ok(());
         }

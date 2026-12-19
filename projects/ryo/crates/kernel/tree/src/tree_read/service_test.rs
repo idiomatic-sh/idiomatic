@@ -761,3 +761,26 @@ fn a_reused_writer_cannot_see_any_cached_positions_from_the_previous_file() {
     assert!(second.child_rows(0.into()).next().is_none());
     assert_eq!(second.attached_roots(), &[]);
 }
+
+#[test]
+fn element_slices_match_element_rows_across_all_columns() {
+    let mut tree = service_test::trees(Off).empty();
+    let writer = tree.writer(4.into());
+    writer.enter_node(1.into(), 0.into(), 0.into());
+    writer.token(2.into(), 3.into(), 0.into(), 2.into());
+    writer.leave_node(2.into());
+    let read = writer.finished();
+    let columns = read.as_ref();
+    let slices = ElementSlices::from(columns);
+    assert_eq!(slices.kinds.len(), 2);
+    for raw in 0_u32..2 {
+        let pos = Position::from(raw);
+        let idx = usize::try_from(raw).unwrap();
+        let row = Element::from((columns, pos));
+        assert_eq!(slices.kinds[idx], row.kind);
+        assert_eq!(slices.parents[idx], row.parent);
+        assert_eq!(slices.spans[idx], row.span);
+        assert_eq!(slices.fields[idx], row.field);
+        assert_eq!(slices.ordinals[idx], row.ordinal);
+    }
+}

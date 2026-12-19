@@ -5,10 +5,10 @@ use super::interface::TreeReadServicePort;
 use super::schema::{ImpliedPositions, Spelling, TextRecord};
 use super::types::{
     AttachedRoot, ChildOrdinal, Completion, Diagnostic, DiagnosticMetadata, DiagnosticPhase,
-    DiagnosticRows, Element, ElementForm, EmbeddedRoot, EmbeddedSpan, EmbeddedSpans, EmbeddedText,
-    FieldCode, FileColumns, FileSummary, FileTreePoint, Flags, Implied, KindBits, KindSet,
-    KindsPresent, Presence, PropertyId, PropertyKey, PropertyText, ReportRecord, SyntaxAcceptance,
-    TokenText, TreeImpact,
+    DiagnosticRows, Element, ElementForm, ElementSlices, EmbeddedRoot, EmbeddedSpan, EmbeddedSpans,
+    EmbeddedText, FieldCode, FileColumns, FileSummary, FileTreePoint, Flags, Implied, KindBits,
+    KindSet, KindsPresent, Presence, PropertyId, PropertyKey, PropertyText, ReportRecord,
+    SyntaxAcceptance, TokenText, TreeImpact,
 };
 use crate::numbering::interface::NumberingServicePort;
 use crate::numbering::types::{ActiveNode, StagedToken};
@@ -642,6 +642,19 @@ impl<'a> From<&'a FileColumns> for FileSummary<'a> {
                 .map_or_else(|| position(columns.kind.len()), |segment| segment.root),
             acceptance: columns.acceptance,
             errors: Count::from(columns.diagnostics.len()),
+        }
+    }
+}
+
+impl<'a> From<&'a FileColumns> for ElementSlices<'a> {
+    #[inline]
+    fn from(columns: &'a FileColumns) -> Self {
+        Self {
+            kinds: &columns.kind,
+            parents: &columns.topology.parent,
+            spans: &columns.topology.span,
+            fields: &columns.field,
+            ordinals: &columns.ordinal,
         }
     }
 }

@@ -5,7 +5,7 @@ use crate::prepare::types::TreeForm;
 use crate::run::types::{ColumnMask, NativeExtent, WriterSlot};
 use crate::steps::types::SourceOrdinal;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellWord, Count};
+use ryo_table::table::types::{CellWord, Count, Position};
 
 /// The prepared physical columns of one native relation.
 #[derive(Clone, Copy, Debug)]
@@ -68,6 +68,25 @@ pub enum BucketMaterialize<T> {
     Empty,
     /// Predicate or budget was ineligible for bucket scanning; fall back to standard input.
     Declined,
+}
+
+/// Validated tree positions selected for column-major native materialization.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum RowSelection<'p> {
+    /// Contiguous tree positions `0..len`.
+    Contiguous(usize),
+    /// Explicit slice of validated tree positions.
+    Positions(&'p [Position]),
+}
+
+impl RowSelection<'_> {
+    /// Number of rows represented by this selection.
+    pub(super) const fn len(self) -> usize {
+        match self {
+            Self::Contiguous(len) => len,
+            Self::Positions(positions) => positions.len(),
+        }
+    }
 }
 
 /// Number of writable columns after checking physical ordinals and output width.

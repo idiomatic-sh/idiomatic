@@ -361,6 +361,21 @@ pub struct FileSummary<'a> {
     pub errors: Count,
 }
 
+/// Borrowed parallel element columns in tree position order.
+#[derive(Clone, Copy, Debug)]
+pub struct ElementSlices<'a> {
+    /// Grammar kind by element position.
+    pub kinds: &'a [KindBits],
+    /// Parent position by element position.
+    pub parents: &'a [Position],
+    /// Source byte span by element position.
+    pub spans: &'a [ByteSpan],
+    /// Grammar field by element position.
+    pub fields: &'a [FieldCode],
+    /// Written sibling ordinal by element position.
+    pub ordinals: &'a [ChildOrdinal],
+}
+
 /// The structural values in one borrowed syntax row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Element<'a> {

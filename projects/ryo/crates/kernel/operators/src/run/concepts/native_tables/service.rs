@@ -1,7 +1,9 @@
 //! Read a projected relation directly from the current file's native syntax data.
 use super::interface::NativeTablesServicePort;
 use super::schema::NativeWidth;
-use super::schema::{BucketBudget, BucketMaterialize, BucketScan, BucketedTable, NativeProjection};
+use super::schema::{
+    BucketBudget, BucketMaterialize, BucketScan, BucketedTable, NativeProjection, RowSelection,
+};
 use crate::compare::types::LiteralWord;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::OpenFileBytes;
@@ -26,21 +28,98 @@ use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
-use ryo_tree::tree_read::types::{Element, FieldCode, FileSummary, KindBits, TokenText};
+use ryo_tree::tree_read::types::{
+    Element, ElementSlices, FieldCode, FileSummary, KindBits, TokenText,
+};
 
-/// Tree values that still need the open file or its dictionary are resolved during the write.
-#[derive(Clone, Copy)]
-enum NativeValue<'a> {
-    /// A column already encoded for the table.
-    Word(CellWord),
-    /// A spelling borrowed from the tree or the empty fallback.
-    Text(TextBytes<'a>),
-    /// An undecoded token borrowed by byte range.
-    Spelling(ByteSpan),
-    /// One-based physical line.
-    Line(Offset),
-    /// Zero-based byte displacement within a line.
-    Column(Offset),
+/// Borrow the span of `at` from contiguous tree span slices.
+#[inline]
+fn span_at(spans: &[ByteSpan], at: Position) -> ByteSpan {
+    let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+    spans.get(idx).copied().unwrap_or(ByteSpan {
+        start: Offset::from(0),
+        end: Offset::from(0),
+    })
+}
+
+/// Encode a byte span into its packed 64-bit table cell representation.
+#[inline]
+fn pack_span(span: ByteSpan) -> CellWord {
+    ((u64::from(u32::from(span.start)) << u32::BITS) | u64::from(u32::from(span.end))).into()
+}
+
+/// Filter contiguous positions `0..limit` for forms that exclude roots or implied nodes.
+fn filter_contiguous_positions(
+    form: TreeForm,
+    limit: usize,
+    slices: ElementSlices<'_>,
+) -> Result<Option<Vec<Position>>, OperatorFault> {
+    if limit > 0 {
+        let _last = u32::try_from(limit - 1).map_err(|_overflow| OperatorFault::ShapeMismatch)?;
+    }
+    match form {
+        TreeForm::Elements => Ok(None),
+        TreeForm::Edges => {
+            let mut kept = Vec::with_capacity(limit.saturating_sub(1));
+            for idx in 1..limit {
+                let pos = Position::from(
+                    u32::try_from(idx).map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+                );
+                if slices.parents.get(idx).copied().unwrap_or(pos) != pos {
+                    kept.push(pos);
+                }
+            }
+            Ok(Some(kept))
+        }
+        TreeForm::Places => {
+            let mut kept = Vec::with_capacity(limit);
+            let zero = ByteSpan {
+                start: Offset::from(0),
+                end: Offset::from(0),
+            };
+            for idx in 0..limit {
+                if slices.spans.get(idx).copied().unwrap_or(zero) != ByteSpan::NO_SPAN {
+                    kept.push(Position::from(
+                        u32::try_from(idx).map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+                    ));
+                }
+            }
+            Ok(Some(kept))
+        }
+        TreeForm::TokenLinks => Err(OperatorFault::WrongOperation),
+    }
+}
+
+/// Filter explicit validated positions for forms that exclude roots or implied nodes.
+fn filter_slice_positions(
+    form: TreeForm,
+    positions: &[Position],
+    slices: ElementSlices<'_>,
+) -> Result<Option<Vec<Position>>, OperatorFault> {
+    match form {
+        TreeForm::Elements => Ok(None),
+        TreeForm::Edges => {
+            let mut kept = Vec::with_capacity(positions.len());
+            for &at in positions {
+                let raw = u32::from(at);
+                let idx = usize::try_from(raw).unwrap_or(usize::MAX);
+                if raw != 0 && slices.parents.get(idx).copied().unwrap_or(at) != at {
+                    kept.push(at);
+                }
+            }
+            Ok(Some(kept))
+        }
+        TreeForm::Places => {
+            let mut kept = Vec::with_capacity(positions.len());
+            for &at in positions {
+                if span_at(slices.spans, at) != ByteSpan::NO_SPAN {
+                    kept.push(at);
+                }
+            }
+            Ok(Some(kept))
+        }
+        TreeForm::TokenLinks => Err(OperatorFault::WrongOperation),
+    }
 }
 
 /// CR, LF and CRLF each introduce one physical line.
@@ -275,15 +354,13 @@ where
             concat!(module_path!(), stringify!(::materialize)).into(),
             || {
                 let limit = usize::from(self.visible_limit(extent)?);
-                self.write(
-                    projection,
-                    file,
-                    (0..limit).map(|id| {
-                        u32::try_from(id)
-                            .map(Position::from)
-                            .map_err(|_overflow| OperatorFault::ShapeMismatch)
-                    }),
-                )
+                let slices = ElementSlices::from(self.inputs.tree());
+                let filtered = filter_contiguous_positions(projection.form, limit, slices)?;
+                let rows = match filtered.as_deref() {
+                    Some(positions) => RowSelection::Positions(positions),
+                    None => RowSelection::Contiguous(limit),
+                };
+                self.write_selected(projection, Some(extent), file, rows)
             },
         )
     }
@@ -330,11 +407,9 @@ where
         let required: &[LiteralWord] = if let Some(pre) = precomputed_required {
             pre
         } else {
-            let Some(found) = Option::<Vec<_>>::from(ColumnPredicate(
-                condition,
-                source_ordinal,
-                logical_column,
-            )) else {
+            let Some(found) =
+                Option::<Vec<_>>::from(ColumnPredicate(condition, source_ordinal, logical_column))
+            else {
                 return Ok(BucketMaterialize::Declined);
             };
             owned_required = found;
@@ -359,9 +434,14 @@ where
         {
             self.validate_tree_kinds()?;
         }
+        let slices_view = ElementSlices::from(self.inputs.tree());
         let table = match slices.as_slice() {
             [] => return Ok(BucketMaterialize::Empty),
-            [only] => self.write(projection, file, only.iter().copied().map(Ok))?,
+            [only] => {
+                let filtered = filter_slice_positions(projection.form, only, slices_view)?;
+                let rows = RowSelection::Positions(filtered.as_deref().unwrap_or(only));
+                self.write_selected(projection, None, file, rows)?
+            }
             many => {
                 let total: usize = many.iter().map(|slice| slice.len()).sum();
                 let mut merged = Vec::with_capacity(total);
@@ -370,7 +450,9 @@ where
                 }
                 merged.sort_unstable();
                 merged.dedup();
-                self.write(projection, file, merged.into_iter().map(Ok))?
+                let filtered = filter_slice_positions(projection.form, &merged, slices_view)?;
+                let rows = RowSelection::Positions(filtered.as_deref().unwrap_or(&merged));
+                self.write_selected(projection, None, file, rows)?
             }
         };
         Ok(BucketMaterialize::Matched(BucketedTable {
@@ -395,17 +477,15 @@ where
                 self.validate_tree_spans(extent)?;
             }
         }
-        self.write(
-            projection,
-            file,
-            positions.iter().copied().map(|at| {
-                if usize::try_from(u32::from(at)).is_ok_and(|idx| idx < limit) {
-                    Ok(at)
-                } else {
-                    Err(OperatorFault::ShapeMismatch)
-                }
-            }),
-        )
+        for &at in positions {
+            if !usize::try_from(u32::from(at)).is_ok_and(|idx| idx < limit) {
+                return Err(OperatorFault::ShapeMismatch);
+            }
+        }
+        let slices = ElementSlices::from(self.inputs.tree());
+        let filtered = filter_slice_positions(projection.form, positions, slices)?;
+        let rows = RowSelection::Positions(filtered.as_deref().unwrap_or(positions));
+        self.write_selected(projection, None, file, rows)
     }
 
     fn validate_empty(
@@ -505,8 +585,7 @@ where
                 }
             }
             TreeForm::Edges => {
-                if let TextLookup::Found(empty_id) =
-                    self.resources.find_word([].as_slice().into())
+                if let TextLookup::Found(empty_id) = self.resources.find_word([].as_slice().into())
                 {
                     let empty_word = LiteralWord(u64::from(u32::from(empty_id)));
                     if required.binary_search(&empty_word).is_ok() {
@@ -563,69 +642,402 @@ where
         word
     }
 
-    /// Resolve a decoded `NativeValue` into its table `CellWord`, caching the empty-string symbol.
-    fn encode_native_value(
+    /// Validate `AsWritten` token spans for an unused `Elements` text column.
+    fn validate_unused_text_spans(
         &mut self,
-        value: NativeValue<'a>,
-        cached_empty: &mut Option<CellWord>,
-    ) -> Result<CellWord, OperatorFault> {
-        Ok(match value {
-            NativeValue::Word(word) => word,
-            NativeValue::Text(text) => {
-                if <&[u8]>::from(text).is_empty() {
-                    self.cached_empty_word(cached_empty)
-                } else {
-                    u64::from(u32::from(self.resources.intern_word(text))).into()
+        rows: RowSelection<'_>,
+        extent: Option<NativeExtent>,
+        slices: ElementSlices<'_>,
+    ) -> Result<(), OperatorFault> {
+        if let (RowSelection::Contiguous(_), Some(extent)) = (rows, extent) {
+            return self.validate_tree_spans(extent);
+        }
+        let tree = self.inputs.tree();
+        let text_kinds = self.inputs.text_kinds();
+        let reader = self.inputs.tree_reader();
+        let source = self.resources.source();
+        match rows {
+            RowSelection::Contiguous(len) => {
+                for idx in 0..len {
+                    let kind = usize::from(u16::from(
+                        slices.kinds.get(idx).copied().unwrap_or_default(),
+                    ));
+                    if text_kinds.get(kind) == Some(&TextCarriage::Carries) {
+                        let at = Position::from(
+                            u32::try_from(idx).map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+                        );
+                        if matches!(reader.decoded_of(tree, at), TokenText::AsWritten) {
+                            let _checked = spelling(source, span_at(slices.spans, at))?;
+                        }
+                    }
                 }
             }
-            NativeValue::Spelling(range) => {
-                let bytes = spelling(self.resources.source(), range)?;
-                if <&[u8]>::from(bytes).is_empty() {
-                    self.cached_empty_word(cached_empty)
-                } else {
-                    let spelling = &mut self.buffers.0.scratch.spelling.0;
-                    spelling.clear();
-                    spelling.extend_from_slice(<&[u8]>::from(bytes));
-                    u64::from(u32::from(
-                        self.resources.intern_word(spelling.as_slice().into()),
-                    ))
-                    .into()
+            RowSelection::Positions(positions) => {
+                for &at in positions {
+                    let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+                    let kind = usize::from(u16::from(
+                        slices.kinds.get(idx).copied().unwrap_or_default(),
+                    ));
+                    if text_kinds.get(kind) == Some(&TextCarriage::Carries)
+                        && matches!(reader.decoded_of(tree, at), TokenText::AsWritten)
+                    {
+                        let _checked = spelling(source, span_at(slices.spans, at))?;
+                    }
                 }
             }
-            NativeValue::Line(offset) | NativeValue::Column(offset) => {
-                let source = self.resources.source();
-                let offset = usize::try_from(u32::from(offset))
-                    .map_err(|_overflow| OperatorFault::InvalidSpan)?;
-                if offset > <&[u8]>::from(source).len() {
-                    return Err(OperatorFault::InvalidSpan);
-                }
-                let starts = &mut self.buffers.0.scratch.lines;
-                if starts.is_empty() {
-                    starts.extend(line_starts(source));
-                }
-                let line = starts.partition_point(|start| usize::from(*start) <= offset);
-                let coordinate = if matches!(value, NativeValue::Line(_)) {
-                    line
-                } else {
-                    let start = line
-                        .checked_sub(1)
-                        .and_then(|idx| starts.get(idx))
-                        .ok_or(OperatorFault::InvalidSpan)?;
-                    offset - usize::from(*start)
-                };
-                u64::try_from(coordinate)
-                    .map_err(|_cause| OperatorFault::InvalidSpan)?
-                    .into()
-            }
-        })
+        }
+        Ok(())
     }
 
-    /// Write projected rows in the order selected by the full reader or index.
-    fn write(
+    /// Encode one `Elements` token spelling column directly from tree slices.
+    fn fill_elements_text(
+        &mut self,
+        rows: RowSelection<'_>,
+        slices: ElementSlices<'_>,
+        cached_empty: &mut Option<CellWord>,
+        field: &mut Vec<CellWord>,
+    ) -> Result<(), OperatorFault> {
+        let tree = self.inputs.tree();
+        let text_kinds = self.inputs.text_kinds();
+        let reader = self.inputs.tree_reader();
+        let mut encode_at = |at: Position, kind: KindBits| -> Result<CellWord, OperatorFault> {
+            if text_kinds.get(usize::from(u16::from(kind))) != Some(&TextCarriage::Carries) {
+                return Ok(self.cached_empty_word(cached_empty));
+            }
+            match reader.decoded_of(tree, at) {
+                TokenText::Decoded(text) => {
+                    let bytes = <&str>::from(text).as_bytes();
+                    if bytes.is_empty() {
+                        Ok(self.cached_empty_word(cached_empty))
+                    } else {
+                        Ok(u64::from(u32::from(self.resources.intern_word(bytes.into()))).into())
+                    }
+                }
+                TokenText::AsWritten => {
+                    let bytes = spelling(self.resources.source(), span_at(slices.spans, at))?;
+                    let raw = <&[u8]>::from(bytes);
+                    if raw.is_empty() {
+                        Ok(self.cached_empty_word(cached_empty))
+                    } else {
+                        let scratch = &mut self.buffers.0.scratch.spelling.0;
+                        scratch.clear();
+                        scratch.extend_from_slice(raw);
+                        Ok(u64::from(u32::from(
+                            self.resources.intern_word(scratch.as_slice().into()),
+                        ))
+                        .into())
+                    }
+                }
+            }
+        };
+        match rows {
+            RowSelection::Contiguous(len) => {
+                for idx in 0..len {
+                    let at = Position::from(
+                        u32::try_from(idx).map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+                    );
+                    let kind = slices.kinds.get(idx).copied().unwrap_or_default();
+                    field.push(encode_at(at, kind)?);
+                }
+            }
+            RowSelection::Positions(positions) => {
+                for &at in positions {
+                    let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+                    let kind = slices.kinds.get(idx).copied().unwrap_or_default();
+                    field.push(encode_at(at, kind)?);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Encode one `Places` line or byte-column coordinate column with a single line-table build.
+    fn fill_places_coord(
+        &mut self,
+        rows: RowSelection<'_>,
+        slices: ElementSlices<'_>,
+        physical: u32,
+        field: &mut Vec<CellWord>,
+    ) -> Result<(), OperatorFault> {
+        let source = self.resources.source();
+        let source_len = <&[u8]>::from(source).len();
+        let starts = &mut self.buffers.0.scratch.lines;
+        if starts.is_empty() {
+            starts.extend(line_starts(source));
+        }
+        let is_line = matches!(physical, 3 | 4);
+        let is_start = matches!(physical, 3 | 7);
+        let coord_of = |span: ByteSpan| -> Result<CellWord, OperatorFault> {
+            let offset = usize::try_from(u32::from(if is_start { span.start } else { span.end }))
+                .map_err(|_overflow| OperatorFault::InvalidSpan)?;
+            if offset > source_len {
+                return Err(OperatorFault::InvalidSpan);
+            }
+            let line = starts.partition_point(|start| usize::from(*start) <= offset);
+            let coordinate = if is_line {
+                line
+            } else {
+                let start = line
+                    .checked_sub(1)
+                    .and_then(|idx| starts.get(idx))
+                    .ok_or(OperatorFault::InvalidSpan)?;
+                offset - usize::from(*start)
+            };
+            u64::try_from(coordinate)
+                .map_err(|_cause| OperatorFault::InvalidSpan)
+                .map(CellWord::from)
+        };
+        match rows {
+            RowSelection::Contiguous(len) => {
+                for idx in 0..len {
+                    let span = slices.spans.get(idx).copied().unwrap_or(ByteSpan {
+                        start: Offset::from(0),
+                        end: Offset::from(0),
+                    });
+                    field.push(coord_of(span)?);
+                }
+            }
+            RowSelection::Positions(positions) => {
+                for &at in positions {
+                    field.push(coord_of(span_at(slices.spans, at))?);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Fill one `Elements` grammar-kind column directly from tree kind slices.
+    fn fill_elements_kind(
+        &self,
+        rows: RowSelection<'_>,
+        slices: ElementSlices<'_>,
+        field: &mut Vec<CellWord>,
+    ) -> Result<(), OperatorFault> {
+        let kind_words = self.inputs.kind_words();
+        match rows {
+            RowSelection::Contiguous(len) if slices.kinds.len() >= len => {
+                for &kind in slices.kinds.get(..len).unwrap_or_default() {
+                    let &word = kind_words
+                        .get(usize::from(u16::from(kind)))
+                        .ok_or(OperatorFault::Unbound)?;
+                    field.push(word);
+                }
+            }
+            RowSelection::Contiguous(len) => {
+                for idx in 0..len {
+                    let kind = slices.kinds.get(idx).copied().unwrap_or_default();
+                    let &word = kind_words
+                        .get(usize::from(u16::from(kind)))
+                        .ok_or(OperatorFault::Unbound)?;
+                    field.push(word);
+                }
+            }
+            RowSelection::Positions(positions) => {
+                for &at in positions {
+                    let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+                    let kind = slices.kinds.get(idx).copied().unwrap_or_default();
+                    let &word = kind_words
+                        .get(usize::from(u16::from(kind)))
+                        .ok_or(OperatorFault::Unbound)?;
+                    field.push(word);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Fill one `Edges` parent, ordinal, or field-name column directly from tree slices.
+    fn fill_edges_column(
+        &mut self,
+        physical: u32,
+        rows: RowSelection<'_>,
+        slices: ElementSlices<'_>,
+        cached_empty: &mut Option<CellWord>,
+        field: &mut Vec<CellWord>,
+    ) -> Result<(), OperatorFault> {
+        match physical {
+            0 => match rows {
+                RowSelection::Contiguous(len) => {
+                    for idx in 0..len {
+                        let fallback = Position::from(
+                            u32::try_from(idx).map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+                        );
+                        let parent = slices.parents.get(idx).copied().unwrap_or(fallback);
+                        field.push(u64::from(u32::from(parent)).into());
+                    }
+                }
+                RowSelection::Positions(positions) => {
+                    field.extend(positions.iter().map(|&at| {
+                        let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+                        let parent = slices.parents.get(idx).copied().unwrap_or(at);
+                        CellWord::from(u64::from(u32::from(parent)))
+                    }));
+                }
+            },
+            2 => match rows {
+                RowSelection::Contiguous(len) => {
+                    for idx in 0..len {
+                        let ord = slices
+                            .ordinals
+                            .get(idx)
+                            .map_or(0_u32, |&ordinal| u32::from(ordinal));
+                        field.push(u64::from(ord).into());
+                    }
+                }
+                RowSelection::Positions(positions) => {
+                    field.extend(positions.iter().map(|&at| {
+                        let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+                        let ord = slices
+                            .ordinals
+                            .get(idx)
+                            .map_or(0_u32, |&ordinal| u32::from(ordinal));
+                        CellWord::from(u64::from(ord))
+                    }));
+                }
+            },
+            3 => {
+                let field_words = match self.inputs.field_words() {
+                    TraversalFieldWords::Fixed(words) | TraversalFieldWords::File(words) => words,
+                };
+                match rows {
+                    RowSelection::Contiguous(len) => {
+                        for idx in 0..len {
+                            let code = slices
+                                .fields
+                                .get(idx)
+                                .copied()
+                                .unwrap_or(FieldCode::NO_FIELD);
+                            let word = match field_words.get(usize::from(u16::from(code))) {
+                                Some(&word) => word,
+                                None => self.cached_empty_word(cached_empty),
+                            };
+                            field.push(word);
+                        }
+                    }
+                    RowSelection::Positions(positions) => {
+                        for &at in positions {
+                            let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+                            let code = slices
+                                .fields
+                                .get(idx)
+                                .copied()
+                                .unwrap_or(FieldCode::NO_FIELD);
+                            let word = match field_words.get(usize::from(u16::from(code))) {
+                                Some(&word) => word,
+                                None => self.cached_empty_word(cached_empty),
+                            };
+                            field.push(word);
+                        }
+                    }
+                }
+            }
+            _ => return Err(OperatorFault::ShapeMismatch),
+        }
+        Ok(())
+    }
+
+    /// Fill one projected physical column in column-major order.
+    fn fill_column(
+        &mut self,
+        form: TreeForm,
+        physical: u32,
+        file: CellWord,
+        rows: RowSelection<'_>,
+        cached_empty: &mut Option<CellWord>,
+        field: &mut Vec<CellWord>,
+    ) -> Result<(), OperatorFault> {
+        let slices = ElementSlices::from(self.inputs.tree());
+        match (form, physical) {
+            (TreeForm::Elements | TreeForm::Places, 0) | (TreeForm::Edges, 1) => match rows {
+                RowSelection::Contiguous(len) => {
+                    let end =
+                        u32::try_from(len).map_err(|_overflow| OperatorFault::ShapeMismatch)?;
+                    field.extend((0..end).map(|id| CellWord::from(u64::from(id))));
+                }
+                RowSelection::Positions(positions) => {
+                    field.extend(
+                        positions
+                            .iter()
+                            .map(|&at| CellWord::from(u64::from(u32::from(at)))),
+                    );
+                }
+            },
+            (TreeForm::Elements, 3) | (TreeForm::Edges, 4) | (TreeForm::Places, 1) => {
+                field.resize(rows.len(), file);
+            }
+            (TreeForm::Elements, 1) => self.fill_elements_kind(rows, slices, field)?,
+            (TreeForm::Elements, 2) => {
+                self.fill_elements_text(rows, slices, cached_empty, field)?;
+            }
+            (TreeForm::Elements, 4) | (TreeForm::Places, 2) => match rows {
+                RowSelection::Contiguous(len) if slices.spans.len() >= len => {
+                    field.extend(
+                        slices
+                            .spans
+                            .get(..len)
+                            .unwrap_or_default()
+                            .iter()
+                            .copied()
+                            .map(pack_span),
+                    );
+                }
+                RowSelection::Contiguous(len) => {
+                    for idx in 0..len {
+                        let span = slices.spans.get(idx).copied().unwrap_or(ByteSpan {
+                            start: Offset::from(0),
+                            end: Offset::from(0),
+                        });
+                        field.push(pack_span(span));
+                    }
+                }
+                RowSelection::Positions(positions) => {
+                    field.extend(
+                        positions
+                            .iter()
+                            .map(|&at| pack_span(span_at(slices.spans, at))),
+                    );
+                }
+            },
+            (TreeForm::Edges, 0 | 2 | 3) => {
+                self.fill_edges_column(physical, rows, slices, cached_empty, field)?;
+            }
+            (TreeForm::Places, 3 | 4 | 7 | 8) => {
+                self.fill_places_coord(rows, slices, physical, field)?;
+            }
+            (TreeForm::Places, 5 | 6) => {
+                let is_start = physical == 5;
+                match rows {
+                    RowSelection::Contiguous(len) => {
+                        for idx in 0..len {
+                            let span = slices.spans.get(idx).copied().unwrap_or(ByteSpan {
+                                start: Offset::from(0),
+                                end: Offset::from(0),
+                            });
+                            let bound = if is_start { span.start } else { span.end };
+                            field.push(u64::from(u32::from(bound)).into());
+                        }
+                    }
+                    RowSelection::Positions(positions) => {
+                        field.extend(positions.iter().map(|&at| {
+                            let span = span_at(slices.spans, at);
+                            let bound = if is_start { span.start } else { span.end };
+                            CellWord::from(u64::from(u32::from(bound)))
+                        }));
+                    }
+                }
+            }
+            _ => return Err(OperatorFault::ShapeMismatch),
+        }
+        Ok(())
+    }
+
+    /// Write projected columns in column-major order for validated tree positions.
+    fn write_selected(
         mut self,
         projection: NativeProjection<'_>,
+        extent: Option<NativeExtent>,
         file: CellWord,
-        positions: impl ExactSizeIterator<Item = Result<Position, OperatorFault>>,
+        rows: RowSelection<'_>,
     ) -> Result<S::Table, OperatorFault> {
         let NativeProjection {
             writer,
@@ -635,7 +1047,7 @@ where
             used_columns,
         } = projection;
         let NativeWidth(width) = NativeWidth::try_from(projection)?;
-        let tree = self.inputs.tree();
+        let slices = ElementSlices::from(self.inputs.tree());
         let mut physicals = [ColumnNumber::from(0_u32); 9];
         for (ordinal, slot) in physicals.iter_mut().take(width).enumerate() {
             *slot = match columns.get(ordinal) {
@@ -645,142 +1057,71 @@ where
                     .into(),
             };
         }
+        let row_count = rows.len();
         let mut cached_empty = self.buffers.0.scratch.empty_word;
         let mut out = Y::Session::from((self.writers, FrameLoan(&mut *self.buffers.0)))
-            .temporary_writer(writer, shape, positions.len().into())?;
-        let mut fields = std::iter::repeat_with(|| TableFillServicePort::take(&mut out))
-            .take(width)
-            .collect::<Vec<_>>();
-        let written = positions.into_iter().try_for_each(|number| {
-            let at = number?;
-            if form == TreeForm::Edges
-                && (u32::from(at) == 0 || Element::from((tree, at)).parent == at)
-            {
-                return Ok(());
-            }
-            // Implied nodes and decoded properties belong to the tree but have no location.
-            // Exclude them even when the projection never reads a coordinate.
-            if form == TreeForm::Places && Element::from((tree, at)).span == ByteSpan::NO_SPAN {
-                return Ok(());
-            }
-            if fields.is_empty() {
+            .temporary_writer(writer, shape, row_count.into())?;
+        if width == 0 {
+            for _ in 0..row_count {
                 out.row(&[]);
             }
-            for (ordinal, field) in fields.iter_mut().enumerate() {
-                let physical = physicals
+            let table = out.finish();
+            self.buffers.0.scratch.temporaries.push(table.clone());
+            return Ok(table);
+        }
+        let mut fields = Vec::with_capacity(width);
+        let mut fault: Option<OperatorFault> = None;
+        for ordinal in 0..width {
+            let physical = u32::from(
+                physicals
                     .get(ordinal)
                     .copied()
-                    .ok_or(OperatorFault::ShapeMismatch)?;
-                if used_columns != ColumnMask::ALL
-                    && ordinal < 64
-                    && (used_columns.0 & (1_u64 << ordinal)) == 0
-                {
-                    if form == TreeForm::Elements && u32::from(physical) == 2 {
-                        let kind = usize::from(u16::from(Element::from((tree, at)).kind));
-                        if self.inputs.text_kinds().get(kind) == Some(&TextCarriage::Carries)
-                            && matches!(
-                                self.inputs.tree_reader().decoded_of(tree, at),
-                                TokenText::AsWritten
-                            )
-                        {
-                            let _checked =
-                                spelling(self.resources.source(), Element::from((tree, at)).span)?;
-                        }
-                    }
-                    field.push(CellWord::from(0_u64));
-                    continue;
+                    .ok_or(OperatorFault::ShapeMismatch)?,
+            );
+            let mut field = TableFillServicePort::take(&mut out);
+            let result = if used_columns != ColumnMask::ALL
+                && ordinal < 64
+                && (used_columns.0 & (1_u64 << ordinal)) == 0
+            {
+                let check = if form == TreeForm::Elements && physical == 2 {
+                    self.validate_unused_text_spans(rows, extent, slices)
+                } else {
+                    Ok(())
+                };
+                if check.is_ok() {
+                    field.resize(row_count, CellWord::from(0_u64));
                 }
-                let value = self.native_value(form, at, physical, file)?;
-                let word = self.encode_native_value(value, &mut cached_empty)?;
-                field.push(word);
+                check
+            } else {
+                field.reserve(row_count);
+                self.fill_column(form, physical, file, rows, &mut cached_empty, &mut field)
+            };
+            fields.push(field);
+            if let Err(err) = result {
+                fault = Some(err);
+                break;
             }
-            Ok(())
-        });
-        for mut field in fields {
-            if written.is_err() {
+        }
+        if let Some(err) = fault {
+            let filled = fields.len();
+            for mut field in fields {
                 field.clear();
+                TableFillServicePort::column(&mut out, field);
             }
+            for _ in filled..width {
+                let mut empty = TableFillServicePort::take(&mut out);
+                empty.clear();
+                TableFillServicePort::column(&mut out, empty);
+            }
+            let table = out.finish();
+            self.buffers.0.store.release(table);
+            return Err(err);
+        }
+        for field in fields {
             TableFillServicePort::column(&mut out, field);
         }
         let table = out.finish();
-        if let Err(fault) = written {
-            self.buffers.0.store.release(table);
-            return Err(fault);
-        }
         self.buffers.0.scratch.temporaries.push(table.clone());
         Ok(table)
-    }
-
-    /// Decode one requested physical column at a validated tree position.
-    fn native_value(
-        &self,
-        form: TreeForm,
-        at: Position,
-        physical: ColumnNumber,
-        file: CellWord,
-    ) -> Result<NativeValue<'a>, OperatorFault> {
-        let inputs = self.inputs;
-        let tree = inputs.tree();
-        let span = || Element::from((tree, at)).span;
-        let physical = u32::from(physical);
-        Ok(NativeValue::Word(match (form, physical) {
-            (TreeForm::Elements | TreeForm::Places, 0) | (TreeForm::Edges, 1) => {
-                u64::from(u32::from(at)).into()
-            }
-            (TreeForm::Elements, 1) => {
-                let Some(&word) = inputs
-                    .kind_words()
-                    .get(usize::from(u16::from(Element::from((tree, at)).kind)))
-                else {
-                    return Err(OperatorFault::Unbound);
-                };
-                word
-            }
-            (TreeForm::Elements, 2) => {
-                let kind = usize::from(u16::from(Element::from((tree, at)).kind));
-                if inputs.text_kinds().get(kind) != Some(&TextCarriage::Carries) {
-                    return Ok(NativeValue::Text([].as_slice().into()));
-                }
-                return Ok(match inputs.tree_reader().decoded_of(tree, at) {
-                    TokenText::Decoded(text) => {
-                        NativeValue::Text(<&str>::from(text).as_bytes().into())
-                    }
-                    TokenText::AsWritten => NativeValue::Spelling(span()),
-                });
-            }
-            (TreeForm::Elements, 3) | (TreeForm::Edges, 4) | (TreeForm::Places, 1) => file,
-            (TreeForm::Elements, 4) | (TreeForm::Places, 2) => {
-                let range = span();
-                ((u64::from(u32::from(range.start)) << u32::BITS) | u64::from(u32::from(range.end)))
-                    .into()
-            }
-            (TreeForm::Edges, 0) => u64::from(u32::from(Element::from((tree, at)).parent)).into(),
-            (TreeForm::Edges, 2) => u64::from(u32::from(Element::from((tree, at)).ordinal)).into(),
-            (TreeForm::Edges, 3) => {
-                let fields = match inputs.field_words() {
-                    TraversalFieldWords::Fixed(words) | TraversalFieldWords::File(words) => words,
-                };
-                let Some(&word) =
-                    fields.get(usize::from(u16::from(Element::from((tree, at)).field)))
-                else {
-                    return Ok(NativeValue::Text([].as_slice().into()));
-                };
-                word
-            }
-            (TreeForm::Places, 3) => return Ok(NativeValue::Line(span().start)),
-            (TreeForm::Places, 4) => return Ok(NativeValue::Line(span().end)),
-            (TreeForm::Places, 7) => return Ok(NativeValue::Column(span().start)),
-            (TreeForm::Places, 8) => return Ok(NativeValue::Column(span().end)),
-            (TreeForm::Places, 5 | 6) => {
-                let range = span();
-                u64::from(u32::from(if physical == 5 {
-                    range.start
-                } else {
-                    range.end
-                }))
-                .into()
-            }
-            _ => return Err(OperatorFault::ShapeMismatch),
-        }))
     }
 }
