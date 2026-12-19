@@ -22,19 +22,19 @@ use crate::kernels::concepts::selection_paths_binding::interface::SelectionPaths
 use crate::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec};
 use crate::kernels::types::SelectScratch;
 use crate::operands::types::FileDomain;
-use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
+use crate::operator_catalog::collections::operators::select::types::{
+    Candidates, CompiledProjSpec, Fallibility, Multiplicity, Selection,
+};
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort;
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateRowsServicePort as _;
 use crate::operator_catalog::concepts::candidate_cursor::schema::{CandidatePlan, CandidateStep};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort;
-use crate::operator_catalog::collections::operators::select::types::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::Occurrence;
 use instrumentation::Instruments;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellKind, Count, RowHit, RowNumber};
+use ryo_table::table::types::{CellKind, CellWord, Count, DirectSlice, RowHit, RowNumber};
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use std::cell::OnceCell;
@@ -499,8 +499,9 @@ where
                                 &select.values,
                                 spec.phase,
                             );
-                            let next =
-                                row_number_at(Count::from(fields.first().map_or(0_usize, Vec::len)))?;
+                            let next = row_number_at(Count::from(
+                                fields.first().map_or(0_usize, Vec::len),
+                            ))?;
                             append(rows, eval_fn, &mut fields)?;
                             if groups.first_output_fields(seen, &fields, active, next)
                                 == Occurrence::Repeated
@@ -538,14 +539,20 @@ where
         let unique = self.unique_columns_for_select(select, spec.phase)?;
         let (resources, writer, scratch) =
             (&mut *self.resources, &mut *self.writer, &mut self.scratch);
-        let multi_distinct = inputs.len() > 1_usize && select.multiplicity == Multiplicity::Distinct;
+        let multi_mode = if inputs.len() > 1_usize {
+            select.multiplicity
+        } else {
+            Multiplicity::All
+        };
         let width = select.values.len();
         let (mut projections, mut fields, mut active_dedup_cols) = (None, Vec::new(), None);
-        let (reset, mut empty_emit, mut last_hit) = (OnceCell::new(), EmptyEmit::NoneYet, RowHit::Miss);
+        let (reset, mut empty_emit, mut last_hit) =
+            (OnceCell::new(), EmptyEmit::NoneYet, RowHit::Miss);
         let compiler = Compiler::<B, _>::from((self.policies.flat(), columns));
         let plan = compiler.plan_select_scan(
             SelectionFilter::from((select, inputs.len().into(), spec.bucketed[0])).0,
         );
+        let is_all_candidates = matches!(plan.candidates, Candidates::All);
         let bound = <B::Candidates as CandidateCursorServicePort>::Scan::try_from((
             inputs,
             CandidatePlan {
@@ -556,13 +563,33 @@ where
             },
         ))?;
         let mut scan = SelectedCursor::<B, _>::from((self.policies.candidates(), bound));
+        let proj_src = projection_source(select);
+        let single_direct = resolve_single_direct(inputs, columns, select, width);
+        if let Some((specs, src_cols, row_count)) = single_direct
+            && is_all_candidates
+            && plan.checks.is_empty()
+            && unique.is_none()
+        {
+            let _compiled = (row_count > 0_usize).then(|| compiler.compile_projections(proj_src));
+            return write_single_all_columns(specs, src_cols, row_count, writer);
+        }
         let mut evaluator = self.owner.evaluation()(resources);
         let groups = self.owner.row_groups();
         let projected = unique
             .as_ref()
             .map(|keys| <O::Groups as RowGroupsServicePort>::Keys::from((groups, keys.as_ref())));
         let mut eval = evaluator.row_evaluator()(columns, scratch.answers);
-        let (cached_dedup, proj_src) = (cached_dedup_cols(select, spec.phase), projection_source(select));
+        if let Some((specs, src_cols, _)) = single_direct {
+            let kept =
+                collect_single_direct_rows(&mut scan, &compiler, &plan.checks, &mut eval, |row| {
+                    projected.as_ref().map_or(Occurrence::First, |keys| {
+                        check_unique_single(keys, groups, &reset, scratch.seen, row)
+                    })
+                })?;
+            let _compiled = (!kept.is_empty()).then(|| compiler.compile_projections(proj_src));
+            return write_single_kept_columns(specs, src_cols, &kept, writer);
+        }
+        let cached_dedup = cached_dedup_cols(select, spec.phase);
         let outcome = (|| -> Result<(), OperatorFault> {
             while let CandidateStep::Tuple(current) = scan.next_candidate(last_hit) {
                 if !plan.checks.is_empty()
@@ -573,34 +600,24 @@ where
                     continue;
                 }
                 last_hit = RowHit::Hit;
-                if let Some(keys) = projected.as_ref() {
-                    let &() = reset.get_or_init(|| groups.reset_distinct(scratch.seen));
-                    let [row] = current else {
-                        return Err(OperatorFault::ShapeMismatch);
-                    };
-                    if keys.first(scratch.seen, *row) == Occurrence::Repeated {
-                        continue;
-                    }
-                }
-                if width == 0_usize {
-                    if !multi_distinct || empty_emit == EmptyEmit::NoneYet {
-                        empty_emit = EmptyEmit::Emitted;
-                        writer.row(&[]);
-                    }
+                if let Some(keys) = projected.as_ref()
+                    && check_unique_row(keys, groups, &reset, scratch.seen, current)?
+                        == Occurrence::Repeated
+                {
                     continue;
                 }
-                let projs = projections.get_or_insert_with(|| compiler.compile_projections(proj_src));
-                if fields.is_empty() {
-                    let out = writer.projection();
-                    fields.extend(
-                        std::iter::repeat_with(|| TableFillServicePort::take(out)).take(width),
-                    );
+                if width == 0_usize {
+                    emit_empty_width(writer, multi_mode, &mut empty_emit);
+                    continue;
                 }
+                let projs =
+                    projections.get_or_insert_with(|| compiler.compile_projections(proj_src));
+                ensure_projected_fields(&mut fields, writer, width);
                 let row_index = fields.first().map_or(0_usize, Vec::len);
                 for (field, proj) in fields.iter_mut().zip(projs.iter()) {
                     field.push(compiler.projection()(proj, &mut eval).evaluate(current)?);
                 }
-                if multi_distinct {
+                if multi_mode == Multiplicity::Distinct {
                     let &() = reset.get_or_init(|| groups.reset_distinct(scratch.seen));
                     let active = resolve_dedup_cols(
                         cached_dedup,
@@ -608,28 +625,284 @@ where
                         &select.values,
                         spec.phase,
                     );
-                    if groups.first_output_fields(
-                        scratch.seen,
-                        &fields,
-                        active,
-                        row_number_at(Count::from(row_index))?,
-                    ) == Occurrence::Repeated
-                    {
-                        pop_last_row(&mut fields);
-                    }
+                    dedup_last_output_row(groups, scratch.seen, &mut fields, active, row_index)?;
                 }
             }
             Ok(())
         })();
-        if !fields.is_empty() {
-            let out = writer.projection();
-            for mut field in fields {
-                if outcome.is_err() {
-                    field.clear();
-                }
-                TableFillServicePort::column(out, field);
-            }
-        }
+        flush_projected_fields(writer, fields, &outcome);
         outcome
     }
+}
+
+/// Emit a zero-width row, honoring multi-source distinctness.
+fn emit_empty_width<W>(writer: &mut W, mode: Multiplicity, empty_emit: &mut EmptyEmit)
+where
+    W: ProjectionWriterServicePort,
+{
+    if mode == Multiplicity::All || *empty_emit == EmptyEmit::NoneYet {
+        *empty_emit = EmptyEmit::Emitted;
+        writer.row(&[]);
+    }
+}
+
+/// Check single-source uniqueness on `row`, resetting `seen` lazily once.
+fn check_unique_single<G, K>(
+    keys: &K,
+    groups: &G,
+    reset: &OnceCell<()>,
+    seen: &mut crate::run::concepts::row_groups::schema::DistinctRows,
+    row: RowNumber,
+) -> Occurrence
+where
+    G: RowGroupsServicePort,
+    K: crate::run::concepts::group_keys::interface::GroupKeysServicePort,
+{
+    let &() = reset.get_or_init(|| groups.reset_distinct(seen));
+    keys.first(seen, row)
+}
+
+/// Drop the just-appended row from `fields` if its active deduplication key was already seen.
+fn dedup_last_output_row<G>(
+    groups: &G,
+    seen: &mut crate::run::concepts::row_groups::schema::DistinctRows,
+    fields: &mut [Vec<CellWord>],
+    active: &[ColumnNumber],
+    row_index: usize,
+) -> Result<(), OperatorFault>
+where
+    G: RowGroupsServicePort,
+{
+    if groups.first_output_fields(seen, fields, active, row_number_at(Count::from(row_index))?)
+        == Occurrence::Repeated
+    {
+        pop_last_row(fields);
+    }
+    Ok(())
+}
+
+/// Check single-source uniqueness on the current candidate tuple, resetting `seen` lazily once.
+fn check_unique_row<G, K>(
+    keys: &K,
+    groups: &G,
+    reset: &OnceCell<()>,
+    seen: &mut crate::run::concepts::row_groups::schema::DistinctRows,
+    current: &[RowNumber],
+) -> Result<Occurrence, OperatorFault>
+where
+    G: RowGroupsServicePort,
+    K: crate::run::concepts::group_keys::interface::GroupKeysServicePort,
+{
+    let &() = reset.get_or_init(|| groups.reset_distinct(seen));
+    let [row] = current else {
+        return Err(OperatorFault::ShapeMismatch);
+    };
+    Ok(keys.first(seen, *row))
+}
+
+/// Resolve direct single-source projection specs and row count when eligible for column-major writes.
+fn resolve_single_direct<'a, S, C>(
+    inputs: &[S],
+    columns: &[&'a [C]],
+    select: &'a Selection,
+    width: usize,
+) -> Option<(&'a [CompiledProjSpec], &'a [C], usize)>
+where
+    S: TableRead,
+{
+    if select.plan.fallibility != Fallibility::Pure {
+        return None;
+    }
+    match (inputs, columns, select.plan.proj_specs.as_ref()) {
+        ([only_input], [src_cols], Some(specs))
+            if width > 0_usize && all_direct_single_specs(specs.as_ref(), src_cols.len()) =>
+        {
+            Some((specs.as_ref(), *src_cols, usize::from(only_input.rows())))
+        }
+        _ => None,
+    }
+}
+
+/// Collect surviving single-source rows, hoisting predicate evaluation outside the scan loop.
+fn collect_single_direct_rows<'a, 'b, Scan, Comp, C, Eval>(
+    scan: &mut Scan,
+    compiler: &'b Comp,
+    checks: &'b crate::kernels::concepts::flat_eval::schema::FlatChecks<'a, C>,
+    eval: &mut Eval,
+    mut dedup: impl FnMut(RowNumber) -> Occurrence,
+) -> Result<Vec<RowNumber>, OperatorFault>
+where
+    Scan: crate::operator_catalog::concepts::candidate_cursor::interface::CandidateRowsServicePort,
+    Comp: crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort<'a, C>,
+    C: ryo_table::column_read::interface::ColumnReadServicePort + 'a,
+    Eval: FnMut(&Scalar, &[RowNumber]) -> Result<crate::compare::schema::ScalarCell, OperatorFault>,
+{
+    if checks.is_empty() {
+        collect_single_kept_rows(scan, |_| Ok(FlatVerdict::Holds), &mut dedup)
+    } else {
+        let mut pred = compiler.predicate()(checks, eval);
+        collect_single_kept_rows(scan, |rows| pred.evaluate(rows), &mut dedup)
+    }
+}
+
+/// Lazily borrow `width` output column buffers from `writer` on the first surviving row.
+fn ensure_projected_fields<W>(fields: &mut Vec<Vec<CellWord>>, writer: &mut W, width: usize)
+where
+    W: ProjectionWriterServicePort,
+{
+    if fields.is_empty() {
+        let out = writer.projection();
+        fields.extend(std::iter::repeat_with(|| TableFillServicePort::take(out)).take(width));
+    }
+}
+
+/// Submit accumulated projected columns to `writer`, clearing them on error.
+fn flush_projected_fields<W>(
+    writer: &mut W,
+    fields: Vec<Vec<CellWord>>,
+    outcome: &Result<(), OperatorFault>,
+) where
+    W: ProjectionWriterServicePort,
+{
+    if !fields.is_empty() {
+        let out = writer.projection();
+        for mut field in fields {
+            if outcome.is_err() {
+                field.clear();
+            }
+            TableFillServicePort::column(out, field);
+        }
+    }
+}
+
+/// Collect surviving single-source row ordinals with a hoisted predicate and optional deduplication.
+fn collect_single_kept_rows<Scan>(
+    scan: &mut Scan,
+    mut keep: impl FnMut(&[RowNumber]) -> Result<FlatVerdict, OperatorFault>,
+    mut dedup: impl FnMut(RowNumber) -> Occurrence,
+) -> Result<Vec<RowNumber>, OperatorFault>
+where
+    Scan: crate::operator_catalog::concepts::candidate_cursor::interface::CandidateRowsServicePort,
+{
+    let mut kept = Vec::new();
+    let mut last_hit = RowHit::Miss;
+    while let CandidateStep::Tuple(current) = scan.next_candidate(last_hit) {
+        if keep(current)? == FlatVerdict::Fails {
+            last_hit = RowHit::Miss;
+            continue;
+        }
+        last_hit = RowHit::Hit;
+        let [row] = current else {
+            return Err(OperatorFault::ShapeMismatch);
+        };
+        if dedup(*row) == Occurrence::First {
+            kept.push(*row);
+        }
+    }
+    Ok(kept)
+}
+
+/// Check whether every compiled projection spec reads directly from source 0 or a constant word.
+fn all_direct_single_specs(specs: &[CompiledProjSpec], col_count: usize) -> bool {
+    !specs.is_empty()
+        && specs.iter().all(|spec| match *spec {
+            CompiledProjSpec::Column { src, col } => {
+                usize::from(src) == 0_usize
+                    && usize::try_from(u32::from(col)).is_ok_and(|idx| idx < col_count)
+            }
+            CompiledProjSpec::Value(_) => true,
+            CompiledProjSpec::Fallback(_) => false,
+        })
+}
+
+/// Fill all output columns column-major for a contiguous `0..row_count` single-source projection.
+fn write_single_all_columns<C, W>(
+    specs: &[CompiledProjSpec],
+    src_cols: &[C],
+    row_count: usize,
+    writer: &mut W,
+) -> Result<(), OperatorFault>
+where
+    C: ryo_table::column_read::interface::ColumnReadServicePort,
+    W: ProjectionWriterServicePort,
+{
+    if row_count == 0_usize {
+        return Ok(());
+    }
+    let out = writer.projection();
+    for &spec in specs {
+        let mut dst = TableFillServicePort::take(out);
+        match spec {
+            CompiledProjSpec::Value(word) => dst.resize(row_count, word),
+            CompiledProjSpec::Column { col, .. } => {
+                let idx = usize::try_from(u32::from(col)).unwrap_or(usize::MAX);
+                let Some(cursor) = src_cols.get(idx) else {
+                    return Err(OperatorFault::ShapeMismatch);
+                };
+                match cursor.direct_slice() {
+                    DirectSlice::Contiguous(slice) => {
+                        dst.extend_from_slice(slice.get(..row_count).unwrap_or(slice));
+                    }
+                    DirectSlice::Translated => {
+                        dst.reserve(row_count);
+                        for row in 0..row_count {
+                            let row_num = RowNumber::from(
+                                u32::try_from(row).map_err(|_ovf| OperatorFault::ShapeMismatch)?,
+                            );
+                            dst.push(cursor.at(row_num));
+                        }
+                    }
+                }
+            }
+            CompiledProjSpec::Fallback(_) => return Err(OperatorFault::ShapeMismatch),
+        }
+        TableFillServicePort::column(out, dst);
+    }
+    Ok(())
+}
+
+/// Gather surviving single-source row ordinals column-major into the projection writer.
+fn write_single_kept_columns<C, W>(
+    specs: &[CompiledProjSpec],
+    src_cols: &[C],
+    kept: &[RowNumber],
+    writer: &mut W,
+) -> Result<(), OperatorFault>
+where
+    C: ryo_table::column_read::interface::ColumnReadServicePort,
+    W: ProjectionWriterServicePort,
+{
+    if kept.is_empty() {
+        return Ok(());
+    }
+    let out = writer.projection();
+    for &spec in specs {
+        let mut dst = TableFillServicePort::take(out);
+        match spec {
+            CompiledProjSpec::Value(word) => dst.resize(kept.len(), word),
+            CompiledProjSpec::Column { col, .. } => {
+                let idx = usize::try_from(u32::from(col)).unwrap_or(usize::MAX);
+                let Some(cursor) = src_cols.get(idx) else {
+                    return Err(OperatorFault::ShapeMismatch);
+                };
+                dst.reserve(kept.len());
+                match cursor.direct_slice() {
+                    DirectSlice::Contiguous(slice) => {
+                        for &row in kept {
+                            let pos = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
+                            dst.push(slice.get(pos).copied().unwrap_or(CellWord::from(u64::MAX)));
+                        }
+                    }
+                    DirectSlice::Translated => {
+                        for &row in kept {
+                            dst.push(cursor.at(row));
+                        }
+                    }
+                }
+            }
+            CompiledProjSpec::Fallback(_) => return Err(OperatorFault::ShapeMismatch),
+        }
+        TableFillServicePort::column(out, dst);
+    }
+    Ok(())
 }

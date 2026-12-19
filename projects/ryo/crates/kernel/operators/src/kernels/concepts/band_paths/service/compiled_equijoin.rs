@@ -91,42 +91,40 @@ where
             compiled.right_alt_candidate.as_ref(),
             right_bucket,
         );
-        let left_indexed = if left_candidate.is_some()
-            && usize::from(lhs.rows()) > SMALL_FILTER_SCAN_LIMIT
-        {
-            let rows = BandAttempt::from((self.read, &mut *self.write))
-                .collect_filtered_rows_compiled(
-                    BandSide::Left,
-                    &compiled.left_checks,
-                    left_bucket,
-                    left_candidate,
-                    root,
-                )?;
-            if rows.is_empty() {
-                return Ok(None);
-            }
-            Some(rows)
-        } else {
-            None
-        };
-        let right_indexed = if right_candidate.is_some()
-            && usize::from(rhs.rows()) > SMALL_FILTER_SCAN_LIMIT
-        {
-            let rows = BandAttempt::from((self.read, &mut *self.write))
-                .collect_filtered_rows_compiled(
-                    BandSide::Right,
-                    &compiled.right_checks,
-                    right_bucket,
-                    right_candidate,
-                    root,
-                )?;
-            if rows.is_empty() {
-                return Ok(None);
-            }
-            Some(rows)
-        } else {
-            None
-        };
+        let left_indexed =
+            if left_candidate.is_some() && usize::from(lhs.rows()) > SMALL_FILTER_SCAN_LIMIT {
+                let rows = BandAttempt::from((self.read, &mut *self.write))
+                    .collect_filtered_rows_compiled(
+                        BandSide::Left,
+                        &compiled.left_checks,
+                        left_bucket,
+                        left_candidate,
+                        root,
+                    )?;
+                if rows.is_empty() {
+                    return Ok(None);
+                }
+                Some(rows)
+            } else {
+                None
+            };
+        let right_indexed =
+            if right_candidate.is_some() && usize::from(rhs.rows()) > SMALL_FILTER_SCAN_LIMIT {
+                let rows = BandAttempt::from((self.read, &mut *self.write))
+                    .collect_filtered_rows_compiled(
+                        BandSide::Right,
+                        &compiled.right_checks,
+                        right_bucket,
+                        right_candidate,
+                        root,
+                    )?;
+                if rows.is_empty() {
+                    return Ok(None);
+                }
+                Some(rows)
+            } else {
+                None
+            };
         let lhs_est = left_indexed
             .as_ref()
             .map_or_else(|| usize::from(lhs.rows()), Vec::len);
@@ -176,12 +174,14 @@ where
         let driver_checks = if oriented.driver_prefiltered.is_some() {
             FlatChecks::default()
         } else {
-            self.read.compiler.bind_checks(CompiledChecksRequest::Tagged {
-                specs: oriented.driver_specs,
-                skip_bucket: SkipColumn::from(oriented.driver_bucket),
-                skip_pred: SkipPredicate::None,
-                root,
-            })
+            self.read
+                .compiler
+                .bind_checks(CompiledChecksRequest::Tagged {
+                    specs: oriented.driver_specs,
+                    skip_bucket: SkipColumn::from(oriented.driver_bucket),
+                    skip_pred: SkipPredicate::None,
+                    root,
+                })
         };
         let phase = self.read.ctx.phase;
         let partner_reach = match oriented.partner_side {
@@ -227,12 +227,15 @@ where
             driving_col: oriented.driving_col,
             driver_checks,
             partner_checks: chosen.checks,
-            cross_checks: self.read.compiler.bind_checks(CompiledChecksRequest::Cross {
-                specs: compiled.cross_checks.as_ref(),
-                elide_primary,
-                elide_file,
-                root,
-            }),
+            cross_checks: self
+                .read
+                .compiler
+                .bind_checks(CompiledChecksRequest::Cross {
+                    specs: compiled.cross_checks.as_ref(),
+                    elide_primary,
+                    elide_file,
+                    root,
+                }),
             driver_prefiltered: oriented.driver_prefiltered,
             probe: chosen.probe,
             stop,

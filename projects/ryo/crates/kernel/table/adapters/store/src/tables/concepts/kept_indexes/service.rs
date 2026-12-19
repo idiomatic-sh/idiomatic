@@ -20,8 +20,10 @@ where
     I: Instruments,
     L: RowLookupServicePort,
 {
-    /// Injected lookup.
+    /// Injected lookup holding mutable spare posting buffers for `build`/`recycle`.
     lookup: RefCell<L>,
+    /// Read-only clone of `lookup` for zero-borrow `rows_for` probes on hot join loops.
+    reader: L,
     /// Share-scaled maximum row count eligible to reuse the worker's persistent `IndexSpare`.
     max_spare_rows: RowCount,
     /// Share-scaled ceiling on cumulative cells retained inside `lookup`'s `IndexSpare`.
@@ -39,10 +41,12 @@ where
     /// Retain this worker's configured inputs and scale `IndexSpare` retention caps by `share`.
     pub(super) fn new(lookup: L, share: WorkerShare, instruments: I) -> Self {
         let workers = usize::from(share.0).max(1);
-        let max_spare_rows = RowCount::from((MAX_INDEX_SPARE_ROWS / workers).max(MIN_INDEX_SPARE_ROWS));
+        let max_spare_rows =
+            RowCount::from((MAX_INDEX_SPARE_ROWS / workers).max(MIN_INDEX_SPARE_ROWS));
         let max_retained_cells =
             Count::from((MAX_INDEX_RETAINED_CELLS / workers).max(MIN_INDEX_RETAINED_CELLS));
         Self {
+            reader: lookup.clone(),
             lookup: RefCell::new(lookup),
             max_spare_rows,
             max_retained_cells,
@@ -108,10 +112,9 @@ where
         });
         Ok(&entry.index)
     }
+    #[inline]
     fn rows_for<'a>(&self, index: &'a ColumnIndex, key: CellWord) -> MatchedRows<'a> {
-        self.lookup
-            .borrow()
-            .get(index, IndexKey::from(u64::from(key)))
+        self.reader.get(index, IndexKey::from(u64::from(key)))
     }
     fn recycle(&self, kept: &mut KeptIndexes) {
         let max_rows = usize::from(self.max_spare_rows);

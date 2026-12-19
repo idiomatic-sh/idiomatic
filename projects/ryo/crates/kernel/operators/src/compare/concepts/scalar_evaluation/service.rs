@@ -618,8 +618,16 @@ impl<I, F, B, S, C: ColumnRead, T: AsRef<[C]>>
     ) -> Result<ScalarCell, OperatorFault> {
         let table = usize::from(source);
         let index = usize::try_from(u32::from(col)).map_err(|_ovf| OperatorFault::MissingInput)?;
-        let cursor = self.state.columns.get(table).and_then(|cols| cols.as_ref().get(index)).ok_or(OperatorFault::MissingInput)?;
-        Ok(ScalarCell(kind, cursor.at(*rows.get(table).ok_or(OperatorFault::MissingInput)?)))
+        let cursor = self
+            .state
+            .columns
+            .get(table)
+            .and_then(|cols| cols.as_ref().get(index))
+            .ok_or(OperatorFault::MissingInput)?;
+        Ok(ScalarCell(
+            kind,
+            cursor.at(*rows.get(table).ok_or(OperatorFault::MissingInput)?),
+        ))
     }
 }
 

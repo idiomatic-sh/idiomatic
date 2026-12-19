@@ -34,7 +34,8 @@ use crate::run::concepts::row_groups::schema::AggregateCount;
 use crate::run::concepts::writers::interface::{WriterSessionServicePort as _, WritersServicePort};
 use crate::run::types::FileBuffers;
 use crate::run::types::{
-    NativeExtent, NodeTable, PrefixPassInput, SourceSpelling, TextCarriage, WriterSlot,
+    ElementWordSlot, FileTextEpoch, NativeExtent, NodeTable, PrefixPassInput, SourceSpelling,
+    TextCarriage, WriterSlot,
 };
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
@@ -523,7 +524,7 @@ impl<
         word
     }
 
-    /// Fill one `PrefixPhysicalCol::Text` output column over packed hit tuples.
+    /// Fill one `PrefixPhysicalCol::Text` output column over packed hit tuples, caching interned words per file.
     fn fill_hit_text_column(
         &mut self,
         reg_idx: usize,
@@ -535,6 +536,8 @@ impl<
     ) -> Result<(), OperatorFault> {
         let slices = ElementSlices::from(inputs.tree);
         let reader = self.owner.pass.reader();
+        let elem_count = slices.kinds.len();
+        let epoch = self.frame.0.scratch.element_words.epoch;
         for tuple in positions.chunks_exact(stride) {
             let at = *tuple.get(reg_idx).ok_or(OperatorFault::ShapeMismatch)?;
             let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
@@ -543,6 +546,12 @@ impl<
             ));
             if inputs.text_kinds.get(kind) != Some(&TextCarriage::Carries) {
                 field.push(self.cached_empty_word(cached_empty));
+                continue;
+            }
+            if let Some(slot) = self.frame.0.scratch.element_words.slots.get(idx)
+                && slot.epoch == epoch
+            {
+                field.push(slot.word);
                 continue;
             }
             let word = match reader.decoded_of(inputs.tree, at) {
@@ -576,6 +585,21 @@ impl<
                     }
                 }
             };
+            let slots = &mut self.frame.0.scratch.element_words.slots;
+            if idx < elem_count {
+                if slots.len() < elem_count {
+                    slots.resize(
+                        elem_count,
+                        ElementWordSlot {
+                            epoch: FileTextEpoch(0),
+                            word: CellWord::from(0_u64),
+                        },
+                    );
+                }
+                if let Some(slot) = slots.get_mut(idx) {
+                    *slot = ElementWordSlot { epoch, word };
+                }
+            }
             field.push(word);
         }
         Ok(())

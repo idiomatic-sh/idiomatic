@@ -21,7 +21,7 @@ use ryo_table::row_lookup::types::IndexKey;
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{
-    CellKind, CellWord, Count, KeyReach, MatchedRows, RowCount, RowNumber,
+    CellKind, CellWord, Count, IndexState, KeyReach, MatchedRows, RowCount, RowNumber,
 };
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
@@ -278,6 +278,7 @@ impl<C: WorkerTableServicePort> TableReadServicePort for WorkerReader<'_, C> {
         }
     }
 
+    #[inline]
     fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {
         match self.source() {
             ReaderSource::Empty => MatchedRows(&[]),
@@ -324,6 +325,53 @@ impl<C: WorkerTableServicePort> TableReadServicePort for WorkerReader<'_, C> {
             .copied()
             .chain(selected.into_iter().flatten())
             .chain(piece.into_iter().flatten())
+    }
+
+    #[inline]
+    fn index_state(&self, column: ColumnNumber) -> IndexState {
+        let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+        match self.source() {
+            ReaderSource::Empty => IndexState::Indexed,
+            ReaderSource::Piece { block, .. } => {
+                if block
+                    .postings
+                    .get()
+                    .and_then(|slots| slots.get(col_idx))
+                    .is_some_and(|slot| slot.get().is_some())
+                {
+                    IndexState::Indexed
+                } else {
+                    IndexState::Unindexed
+                }
+            }
+            ReaderSource::Table(inner) => match &inner.storage {
+                TableStorage::Owned(owned) => {
+                    if owned
+                        .indexes
+                        .slots
+                        .get(col_idx)
+                        .is_some_and(|slot| slot.get().is_some())
+                    {
+                        IndexState::Indexed
+                    } else {
+                        IndexState::Unindexed
+                    }
+                }
+                TableStorage::Filled(filled) => {
+                    if filled
+                        .indexes
+                        .slots
+                        .get(col_idx)
+                        .is_some_and(|slot| slot.get().is_some())
+                    {
+                        IndexState::Indexed
+                    } else {
+                        IndexState::Unindexed
+                    }
+                }
+                TableStorage::Population(_) => IndexState::Unindexed,
+            },
+        }
     }
 }
 

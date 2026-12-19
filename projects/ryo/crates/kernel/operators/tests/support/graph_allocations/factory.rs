@@ -155,7 +155,18 @@ fn chain_tables(chains: u32) -> ([Shape; 2], Vec<TestTable>) {
     ([roots, edges], vec![root_table, edge_table])
 }
 
-pub(crate) fn seeded_closure(chains: u32, materialize: bool) -> u64 {
+/// Allocation totals observed during cold and warmed seeded-closure execution rounds.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ClosureAllocations {
+    /// Total heap bytes allocated during the cold (`round == 0`) execution.
+    pub(crate) cold_bytes: u64,
+    /// Total heap allocation calls during the warmed (`round == 1`) execution.
+    pub(crate) warm_blocks: u64,
+    /// Total heap bytes allocated during the warmed (`round == 1`) execution.
+    pub(crate) warm_bytes: u64,
+}
+
+pub(crate) fn seeded_closure(chains: u32, materialize: bool) -> ClosureAllocations {
     let (shapes, tables) = chain_tables(chains);
     let (closure, select) = seeded_join();
     let mut work = run_factory::restore_graph(
@@ -180,12 +191,21 @@ pub(crate) fn seeded_closure(chains: u32, materialize: bool) -> u64 {
         .into_iter()
         .flat_map(|origin| (1..=10).map(move |offset| vec![origin, origin + offset]))
         .collect::<Vec<_>>();
-    let mut last = 0;
+    let mut last = ClosureAllocations {
+        cold_bytes: 0,
+        warm_blocks: 0,
+        warm_bytes: 0,
+    };
     for round in 0_u8..2 {
         let before = HeapStats::get();
         let result = run_factory::execute(&mut work).expect("seeded graph executes");
         let after = HeapStats::get();
-        last = after.total_blocks - before.total_blocks;
+        if round == 0 {
+            last.cold_bytes = after.total_bytes - before.total_bytes;
+        } else {
+            last.warm_blocks = after.total_blocks - before.total_blocks;
+            last.warm_bytes = after.total_bytes - before.total_bytes;
+        }
         let NodeTable::Materialized(output) = result else {
             panic!("missing seeded answers")
         };

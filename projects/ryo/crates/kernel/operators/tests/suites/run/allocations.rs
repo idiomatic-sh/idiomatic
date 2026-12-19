@@ -114,20 +114,36 @@ fn allocations_do_not_grow_with_rows_or_the_graph() {
     let whole = [100, 10_000].map(|chains| graph_allocations::seeded_closure(chains, true));
     writeln!(
         std::io::stderr().lock(),
-        "seeded closure warm {} {}, whole closure {} {}",
-        seeded[0],
-        seeded[1],
-        whole[0],
-        whole[1]
+        "seeded closure warm {} ({}B, cold {}B) {} ({}B, cold {}B), whole closure warm {} ({}B, cold {}B) {} ({}B, cold {}B)",
+        seeded[0].warm_blocks,
+        seeded[0].warm_bytes,
+        seeded[0].cold_bytes,
+        seeded[1].warm_blocks,
+        seeded[1].warm_bytes,
+        seeded[1].cold_bytes,
+        whole[0].warm_blocks,
+        whole[0].warm_bytes,
+        whole[0].cold_bytes,
+        whole[1].warm_blocks,
+        whole[1].warm_bytes,
+        whole[1].cold_bytes,
     )
     .unwrap();
     assert_eq!(
-        seeded[0], seeded[1],
+        seeded[0].warm_blocks, seeded[1].warm_blocks,
         "seeded lookups retain a fixed allocation count"
     );
+    assert_eq!(
+        seeded[0].warm_bytes, seeded[1].warm_bytes,
+        "seeded lookups retain a fixed allocation byte total"
+    );
     assert!(
-        whole[1] > whole[0],
+        whole[1].cold_bytes > whole[0].cold_bytes,
         "fully materialized closure grows with chain count"
+    );
+    assert!(
+        whole[0].warm_blocks > seeded[0].warm_blocks,
+        "fully materialized closure performs more work than seeded closure"
     );
     let graphs = graph_allocations::graph();
     for (name, [cold, warm]) in graphs {

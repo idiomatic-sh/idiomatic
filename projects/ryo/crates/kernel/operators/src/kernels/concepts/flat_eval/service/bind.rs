@@ -82,7 +82,11 @@ where
     C: ColumnRead,
 {
     /// Resolve a pre-bound column accessor from `columns[source][col]`, hoisting contiguous slices.
-    pub(super) fn cursor(&self, source: SourceOrdinal, col: ColumnNumber) -> Option<FlatCol<'a, C>> {
+    pub(super) fn cursor(
+        &self,
+        source: SourceOrdinal,
+        col: ColumnNumber,
+    ) -> Option<FlatCol<'a, C>> {
         let Ok(col_idx) = usize::try_from(u32::from(col)) else {
             return None;
         };
@@ -354,9 +358,10 @@ where
             CompiledCheckSpec::EqCC(..)
             | CompiledCheckSpec::NeCC(..)
             | CompiledCheckSpec::SignedCC(..)
-            | CompiledCheckSpec::UnsignedCC(..) => {
-                self.bind_col_col_spec(entry.spec).map(FlatCheck).or_else(fallback)
-            }
+            | CompiledCheckSpec::UnsignedCC(..) => self
+                .bind_col_col_spec(entry.spec)
+                .map(FlatCheck)
+                .or_else(fallback),
             CompiledCheckSpec::EqCK(target, val) => self
                 .cursor(target.src, target.col)
                 .map(|col| {

@@ -107,9 +107,7 @@ fn check(policy: &impl BandPathBindingServicePort<Kit = Recorder>) {
     let left = TestTable::from_rows(&shape, &[&[5], &[9]]);
     let right = TestTable::from_rows(&shape, &[&[8], &[4]]);
     let readers = [left.reader(), right.reader()];
-    let columns = readers
-        .each_ref()
-        .map(|reader| [reader.column(0.into())]);
+    let columns = readers.each_ref().map(|reader| [reader.column(0.into())]);
     let col_slices = [columns[0].as_slice(), columns[1].as_slice()];
     let ctx = PairContext {
         columns: &col_slices,
@@ -242,9 +240,7 @@ fn reversed_equijoin_retries_after_second_publication_without_resetting_evaluati
     let left = TestTable::from_rows(&shape, &[&[9], &[4], &[9]]);
     let right = TestTable::from_rows(&shape, &[&[4], &[9]]);
     let readers = [left.reader(), right.reader()];
-    let columns = readers
-        .each_ref()
-        .map(|reader| [reader.column(0.into())]);
+    let columns = readers.each_ref().map(|reader| [reader.column(0.into())]);
     let col_slices = [columns[0].as_slice(), columns[1].as_slice()];
     let ctx = PairContext {
         columns: &col_slices,

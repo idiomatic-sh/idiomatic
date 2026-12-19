@@ -2,6 +2,7 @@
 
 use crate::table::schema::ColumnNumber;
 use crate::table::types::CellWord;
+use crate::table::types::IndexState;
 use crate::table::types::MatchedRows;
 use crate::table::types::RowNumber;
 use crate::table_columns::interface::TableColumnsServicePort;
@@ -15,4 +16,8 @@ pub trait TableReadServicePort: TableColumnsServicePort {
     fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_>;
     /// Lazily yield matches in row order, stopping as soon as the caller drops the iterator.
     fn find(&self, column: ColumnNumber, key: CellWord) -> impl Iterator<Item = RowNumber> + '_;
+    /// Reports whether `column` already holds a built lookup index without constructing one.
+    fn index_state(&self, _column: ColumnNumber) -> IndexState {
+        IndexState::Unindexed
+    }
 }

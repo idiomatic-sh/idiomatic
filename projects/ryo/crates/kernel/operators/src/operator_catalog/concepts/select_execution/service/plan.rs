@@ -192,7 +192,11 @@ fn symbol_bucket_column(expr: &Scalar, source: SourceOrdinal) -> Option<ColumnNu
 }
 
 /// Compile a same-kind column-to-column comparison into a `CompiledCheckSpec`.
-fn compile_col_col_spec(op: Comparator, left: &Scalar, right: &Scalar) -> Option<CompiledCheckSpec> {
+fn compile_col_col_spec(
+    op: Comparator,
+    left: &Scalar,
+    right: &Scalar,
+) -> Option<CompiledCheckSpec> {
     let (Scalar::Column(ls, lc, lk), Scalar::Column(rs, rc, rk)) = (left, right) else {
         return None;
     };
@@ -216,7 +220,11 @@ fn compile_col_col_spec(op: Comparator, left: &Scalar, right: &Scalar) -> Option
 }
 
 /// Compile a same-kind column-to-constant comparison into a `CompiledCheckSpec`.
-fn compile_col_val_spec(op: Comparator, left: &Scalar, right: &Scalar) -> Option<CompiledCheckSpec> {
+fn compile_col_val_spec(
+    op: Comparator,
+    left: &Scalar,
+    right: &Scalar,
+) -> Option<CompiledCheckSpec> {
     for (col_side, val_side, norm_op) in [(left, right, op), (right, left, flip_op(op))] {
         let (Scalar::Column(src, col, ck), Scalar::Value(vk, val)) = (col_side, val_side) else {
             continue;
@@ -620,9 +628,7 @@ fn mark_used_columns(term: &Scalar, used: &mut [ColumnMask; 2]) {
             }
         }
         Scalar::Value(..) => {}
-        Scalar::Compare(_, left, right)
-        | Scalar::And(left, right)
-        | Scalar::Or(left, right) => {
+        Scalar::Compare(_, left, right) | Scalar::And(left, right) | Scalar::Or(left, right) => {
             mark_used_columns(left, used);
             mark_used_columns(right, used);
         }

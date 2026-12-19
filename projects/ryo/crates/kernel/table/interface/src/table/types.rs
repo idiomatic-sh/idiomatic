@@ -224,6 +224,15 @@ pub enum KeyReach {
     EveryPiece,
 }
 
+/// Whether a table column already holds a materialized lookup index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexState {
+    /// A lookup index is already built for this column (probing is O(1)).
+    Indexed,
+    /// No lookup index has been built yet for this column.
+    Unindexed,
+}
+
 /// One column of a shape.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ShapeColumn {

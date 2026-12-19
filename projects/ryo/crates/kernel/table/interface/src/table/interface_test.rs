@@ -351,3 +351,15 @@ fn table_ports_compose_on_one_worker() {
     store.release(pop);
     store.release(table);
 }
+
+#[test]
+fn default_index_state_reports_unindexed() {
+    assert_eq!(
+        NullReader.index_state(0.into()),
+        crate::table::types::IndexState::Unindexed
+    );
+    assert_ne!(
+        NullReader.index_state(0.into()),
+        crate::table::types::IndexState::Indexed
+    );
+}

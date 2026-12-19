@@ -18,18 +18,24 @@ use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{
-    CellKind, CellWord, Count, DirectSlice, KeyReach, RowCount, RowNumber,
+    CellKind, CellWord, Count, DirectSlice, IndexState, KeyReach, RowCount, RowNumber,
 };
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 
 /// Maximum contiguous partner row count scanned linearly regardless of driver size.
-const SMALL_PARTNER_SCAN_LIMIT: usize = 32;
+const SMALL_PARTNER_SCAN_LIMIT: usize = 64;
 
 /// Maximum `driver_rows * partner_rows` product scanned linearly before building a postings index.
-const SMALL_PAIR_PRODUCT_LIMIT: usize = 2_048;
+const SMALL_PAIR_PRODUCT_LIMIT: usize = 8_192;
 
 /// Minimum `EveryPiece` cross-file partner row count required to flip to build-small / scan-large.
 const ASYMMETRIC_SCAN_MIN_PARTNER: usize = 4_096;
+
+/// Minimum unindexed single-file partner row count eligible to flip to build-small / scan-large.
+const SINGLE_FILE_SCAN_MIN_PARTNER: usize = 512;
+
+/// Maximum driver row count eligible for single-file build-small / scan-large.
+const SINGLE_FILE_SCAN_MAX_DRIVER: usize = 256;
 
 /// Build a [`RowBitmap`] covering `rows` within a table of `total_rows`.
 fn build_row_bitmap(total_rows: Count, rows: &[RowNumber]) -> RowBitmap {
@@ -168,12 +174,15 @@ where
                 bucket,
                 root,
                 ..
-            } => self.read.compiler.bind_checks(CompiledChecksRequest::Tagged {
-                specs,
-                skip_bucket: SkipColumn::from(bucket),
-                skip_pred: SkipPredicate::None,
-                root,
-            }),
+            } => self
+                .read
+                .compiler
+                .bind_checks(CompiledChecksRequest::Tagged {
+                    specs,
+                    skip_bucket: SkipColumn::from(bucket),
+                    skip_pred: SkipPredicate::None,
+                    root,
+                }),
         }
     }
 
@@ -208,11 +217,23 @@ where
         'scan: 'a,
     {
         let partner_len = usize::from(effective_partner_len);
-        if input.phase != PairPhase::CrossFile
-            || input.partner_reach != KeyReach::EveryPiece
-            || partner_len < ASYMMETRIC_SCAN_MIN_PARTNER
-            || usize::from(input.driver_est).saturating_mul(4) >= partner_len
-        {
+        let driver_len = usize::from(input.driver_est);
+        let eligible = match input.phase {
+            PairPhase::CrossFile => {
+                input.partner_reach == KeyReach::EveryPiece
+                    && partner_len >= ASYMMETRIC_SCAN_MIN_PARTNER
+                    && driver_len.saturating_mul(4) < partner_len
+            }
+            PairPhase::SingleFile | PairPhase::SingleFileClean => {
+                partner_len >= SINGLE_FILE_SCAN_MIN_PARTNER
+                    && driver_len <= SINGLE_FILE_SCAN_MAX_DRIVER
+                    && driver_len.saturating_mul(8) < partner_len
+                    && self.source(input.partner_side).is_ok_and(|partner| {
+                        partner.index_state(input.partner_col) == IndexState::Unindexed
+                    })
+            }
+        };
+        if !eligible {
             return None;
         }
         let key_cols = if input.non_file_pairs.len() >= 2 {

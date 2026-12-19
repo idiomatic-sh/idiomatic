@@ -1421,7 +1421,11 @@ where
                 share: guard,
             };
             let worker_pool = pool.for_share(&storage.share);
-            let indexes = Rc::new(kept_indexes::factory::new(lookup.clone(), share, kit.clone()));
+            let indexes = Rc::new(kept_indexes::factory::new(
+                lookup.clone(),
+                share,
+                kit.clone(),
+            ));
             let columns = worker_column::factory::new(kit.clone());
             let populations = packed_population::factory::new(
                 Rc::clone(&rooms),

@@ -736,8 +736,8 @@ fn table_cursors_and_flat_buffers_handle_inline_and_wide_arity_fallbacks() {
     let worker = super::factory::new(Off);
     let slices = [wide_cursors.as_ref()];
     let compiler = open_compiler(&worker, &slices);
-    let specs = Option::<&[TaggedCheckSpec]>::from(&plan.single_checks)
-        .expect("compiled single checks");
+    let specs =
+        Option::<&[TaggedCheckSpec]>::from(&plan.single_checks).expect("compiled single checks");
     assert_eq!(specs.len(), pred_count);
     let bound_checks = compiler.bind_checks(CompiledChecksRequest::Tagged {
         specs,
@@ -748,21 +748,21 @@ fn table_cursors_and_flat_buffers_handle_inline_and_wide_arity_fallbacks() {
     assert_eq!(bound_checks.len(), pred_count);
     let mut fallback = never_fallback;
     assert_eq!(
-        compiler
-            .predicate()(&bound_checks, &mut fallback)
-            .evaluate(&[0.into()]),
+        compiler.predicate()(&bound_checks, &mut fallback).evaluate(&[0.into()]),
         Ok(FlatVerdict::Holds)
     );
-    let proj_specs = plan.proj_specs.as_ref().expect("compiled projections").as_ref();
+    let proj_specs = plan
+        .proj_specs
+        .as_ref()
+        .expect("compiled projections")
+        .as_ref();
     let bound_projs = compiler.compile_projections(ProjectionSource::Precompiled {
         values: &values,
         specs: proj_specs,
     });
     assert_eq!(bound_projs.len(), wide_width);
     assert_eq!(
-        compiler
-            .projection()(&bound_projs[9], &mut fallback)
-            .evaluate(&[0.into()]),
+        compiler.projection()(&bound_projs[9], &mut fallback).evaluate(&[0.into()]),
         Ok(109_u64.into())
     );
 }

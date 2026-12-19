@@ -8,8 +8,8 @@ use crate::compare::types::LiteralWord;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::OpenFileBytes;
 use crate::frame_owner::types::FrameLoan;
-use crate::operator_catalog::concepts::select_execution::schema::ColumnPredicate;
 use crate::operator_catalog::collections::operators::select::types::Fallibility;
+use crate::operator_catalog::concepts::select_execution::schema::ColumnPredicate;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::TreeForm;
@@ -17,8 +17,8 @@ use crate::run::concepts::native_rows::interface::NativeRowsServicePort;
 use crate::run::concepts::writers::interface::{WriterSessionServicePort as _, WritersServicePort};
 use crate::run::types::FileBuffers;
 use crate::run::types::{
-    ColumnMask, NativeExtent, TextCarriage, TraversalFieldWords, TreeKindsValidity,
-    TreeSpanValidity,
+    ColumnMask, ElementWordSlot, FileTextEpoch, NativeExtent, TextCarriage, TraversalFieldWords,
+    TreeKindsValidity, TreeSpanValidity,
 };
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::{TextBytes, TextLookup};
@@ -689,7 +689,7 @@ where
         Ok(())
     }
 
-    /// Encode one `Elements` token spelling column directly from tree slices.
+    /// Encode one `Elements` token spelling column directly from tree slices, caching interned words per file.
     fn fill_elements_text(
         &mut self,
         rows: RowSelection<'_>,
@@ -700,35 +700,59 @@ where
         let tree = self.inputs.tree();
         let text_kinds = self.inputs.text_kinds();
         let reader = self.inputs.tree_reader();
+        let elem_count = slices.kinds.len();
+        let epoch = self.buffers.0.scratch.element_words.epoch;
         let mut encode_at = |at: Position, kind: KindBits| -> Result<CellWord, OperatorFault> {
             if text_kinds.get(usize::from(u16::from(kind))) != Some(&TextCarriage::Carries) {
                 return Ok(self.cached_empty_word(cached_empty));
             }
-            match reader.decoded_of(tree, at) {
+            let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+            if let Some(slot) = self.buffers.0.scratch.element_words.slots.get(idx)
+                && slot.epoch == epoch
+            {
+                return Ok(slot.word);
+            }
+            let word = match reader.decoded_of(tree, at) {
                 TokenText::Decoded(text) => {
                     let bytes = <&str>::from(text).as_bytes();
                     if bytes.is_empty() {
-                        Ok(self.cached_empty_word(cached_empty))
+                        self.cached_empty_word(cached_empty)
                     } else {
-                        Ok(u64::from(u32::from(self.resources.intern_word(bytes.into()))).into())
+                        u64::from(u32::from(self.resources.intern_word(bytes.into()))).into()
                     }
                 }
                 TokenText::AsWritten => {
                     let bytes = spelling(self.resources.source(), span_at(slices.spans, at))?;
                     let raw = <&[u8]>::from(bytes);
                     if raw.is_empty() {
-                        Ok(self.cached_empty_word(cached_empty))
+                        self.cached_empty_word(cached_empty)
                     } else {
                         let scratch = &mut self.buffers.0.scratch.spelling.0;
                         scratch.clear();
                         scratch.extend_from_slice(raw);
-                        Ok(u64::from(u32::from(
+                        u64::from(u32::from(
                             self.resources.intern_word(scratch.as_slice().into()),
                         ))
-                        .into())
+                        .into()
                     }
                 }
+            };
+            let slots = &mut self.buffers.0.scratch.element_words.slots;
+            if idx < elem_count {
+                if slots.len() < elem_count {
+                    slots.resize(
+                        elem_count,
+                        ElementWordSlot {
+                            epoch: FileTextEpoch(0),
+                            word: CellWord::from(0_u64),
+                        },
+                    );
+                }
+                if let Some(slot) = slots.get_mut(idx) {
+                    *slot = ElementWordSlot { epoch, word };
+                }
             }
+            Ok(word)
         };
         match rows {
             RowSelection::Contiguous(len) => {

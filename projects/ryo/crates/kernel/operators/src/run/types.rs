@@ -372,6 +372,29 @@ pub(crate) enum TreeSpanValidity {
 }
 
 /// Retained execution state. Table and schema values belong to the worker's store.
+/// Monotonic file-scoped epoch for O(1) invalidation of cached element text words.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FileTextEpoch(pub(crate) u32);
+
+/// One epoch-stamped interned text word slot in [`ElementWordCache`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ElementWordSlot {
+    /// File text epoch when `word` was populated.
+    pub(crate) epoch: FileTextEpoch,
+    /// Cached interned dictionary word for this AST position.
+    pub(crate) word: CellWord,
+}
+
+/// Per-file cache of interned AST element text words indexed by `Position`.
+#[derive(Debug, Default)]
+pub(crate) struct ElementWordCache {
+    /// Active epoch (starts at 1; bumped on each file transition without clearing `slots`).
+    pub(crate) epoch: FileTextEpoch,
+    /// Cached `(epoch, word)` pairs indexed by element ordinal.
+    pub(crate) slots: Vec<ElementWordSlot>,
+}
+
+/// Per-worker storage for one active file frame, retained scratch buffers, and request constants.
 pub struct WorkerStorage<T, P> {
     /// Published tables for the open file, indexed by physical [`FrameSlot`] when colored.
     pub(crate) frame: Vec<FrameSlotEntry<T>>,
@@ -412,6 +435,8 @@ pub struct WorkerStorage<T, P> {
     pub(crate) lines: Vec<Count>,
     /// Cached empty-string dictionary word for the active file (avoids repeated `intern_word(&[])`).
     pub(crate) empty_word: Option<CellWord>,
+    /// Per-file epoch-stamped cache of interned AST element text words indexed by `Position`.
+    pub(crate) element_words: ElementWordCache,
     /// Cached grammar-kind bounds check for the active file's syntax tree.
     pub(crate) tree_kinds_valid: TreeKindsValidity,
     /// Cached token-span bounds check per visible extent (`[Own, Whole]`) on the active file.

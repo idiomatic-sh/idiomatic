@@ -732,9 +732,7 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
     let shape = schema(&[("n", CellKind::Number)]);
     let table = TestTable::from_rows(&shape, &[&[3]]);
     let readers = [table.reader(), table.reader()];
-    let columns = readers
-        .each_ref()
-        .map(|reader| [reader.column(0.into())]);
+    let columns = readers.each_ref().map(|reader| [reader.column(0.into())]);
     let col_slices = [columns[0].as_slice(), columns[1].as_slice()];
     let run = |count, condition| {
         let select = Selection {
@@ -827,9 +825,7 @@ fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced
     let left = TestTable::from_rows(&shape, &[&[8]]);
     let right = TestTable::from_rows(&shape, &[&[9], &[10]]);
     let readers = [left.reader(), right.reader()];
-    let columns = readers
-        .each_ref()
-        .map(|reader| [reader.column(0.into())]);
+    let columns = readers.each_ref().map(|reader| [reader.column(0.into())]);
     let col_slices = [columns[0].as_slice(), columns[1].as_slice()];
     let ctx = PairContext {
         columns: &col_slices,
@@ -897,9 +893,7 @@ fn factory_retries_the_failed_row_before_advancing() {
     let left = TestTable::from_rows(&shape, &[&[5], &[6]]);
     let right = TestTable::from_rows(&shape, &[&[9]]);
     let readers = [left.reader(), right.reader()];
-    let columns = readers
-        .each_ref()
-        .map(|reader| [reader.column(0.into())]);
+    let columns = readers.each_ref().map(|reader| [reader.column(0.into())]);
     let col_slices = [columns[0].as_slice(), columns[1].as_slice()];
     let ctx = PairContext {
         columns: &col_slices,

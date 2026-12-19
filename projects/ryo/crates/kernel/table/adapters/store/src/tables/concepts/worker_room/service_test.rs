@@ -23,7 +23,8 @@ use std::sync::Arc;
 
 #[test]
 fn empty_packed_and_piece_block_share_canonical_allocations() {
-    let rooms = crate::tables::concepts::worker_room::factory::new(WorkerShare(Count::from(1)), Off);
+    let rooms =
+        crate::tables::concepts::worker_room::factory::new(WorkerShare(Count::from(1)), Off);
     let decl = types_test::test_shape(&[("v", CellKind::Number)]);
     let e1 = rooms.empty_packed(&decl);
     let e2 = rooms.empty_packed(&decl);
@@ -215,7 +216,8 @@ fn piece_rows_of_matches_every_encoding() {
         &[RowNumber::from(0), RowNumber::from(3)]
     );
 
-    let rooms = crate::tables::concepts::worker_room::factory::new(WorkerShare(Count::from(1)), Off);
+    let rooms =
+        crate::tables::concepts::worker_room::factory::new(WorkerShare(Count::from(1)), Off);
     let block = rooms.piece_block(&packed);
     assert_eq!(
         rooms

@@ -12,6 +12,10 @@ use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServi
 use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
 use crate::kernels::concepts::flat_eval;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
+use crate::kernels::concepts::flat_eval::schema::{
+    CompiledChecksRequest, FlatCheck, FlatChecks, FlatProj, FlatProjs, FlatVerdict,
+    ProjectionSource, ScanFilter, SelectScanPlan,
+};
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
@@ -40,10 +44,6 @@ use crate::test_tables::{TestTable, TestWriter};
 use crate::{run_factory, test_dispatch, test_operations};
 use candidate_cursor::{interface::CandidateRowsServicePort, schema::CandidateStep};
 use flat_eval::interface::{FlatCompilerServicePort, FlatRowsConstructorServicePort};
-use crate::kernels::concepts::flat_eval::schema::{
-    CompiledChecksRequest, FlatCheck, FlatChecks, FlatProj, FlatProjs, FlatVerdict,
-    ProjectionSource, ScanFilter, SelectScanPlan,
-};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::{CellKind, KeyReach};

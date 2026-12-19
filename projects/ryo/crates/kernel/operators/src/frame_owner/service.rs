@@ -16,7 +16,8 @@ use crate::run::constants::{
 };
 use crate::run::schema::SlotReplacement;
 use crate::run::types::{
-    FileBuffers, OperatorsPoint, SourceSpelling, TreeKindsValidity, TreeSpanValidity, WorkerStorage,
+    ElementWordCache, FileBuffers, FileTextEpoch, OperatorsPoint, SourceSpelling,
+    TreeKindsValidity, TreeSpanValidity, WorkerStorage,
 };
 use crate::run::types::{FrameSlot, FrameSlotEntry, KnownStop, SlotDirty, StopEpoch};
 use crate::run::types::{NodeTable, TableHandle};
@@ -127,6 +128,10 @@ impl<S: Tables, I: WritePolicyServicePort> FrameOwnerService<S, I> {
             answers: AnswerBank::default(),
             lines: Vec::new(),
             empty_word: None,
+            element_words: ElementWordCache {
+                epoch: FileTextEpoch(1),
+                slots: Vec::new(),
+            },
             tree_kinds_valid: TreeKindsValidity::Unchecked,
             tree_spans_valid: [TreeSpanValidity::Unchecked; 2],
             spelling: SourceSpelling::default(),
@@ -464,6 +469,16 @@ impl<
         state.empty_fills_overflow = OverflowEpoch(0);
         state.lines.clear();
         state.empty_word = None;
+        let next_text_epoch = state.element_words.epoch.0.wrapping_add(1);
+        if next_text_epoch == 0 {
+            state.element_words.slots.clear();
+            state.element_words.epoch = FileTextEpoch(1);
+        } else {
+            state.element_words.epoch = FileTextEpoch(next_text_epoch);
+        }
+        if state.element_words.slots.len() > SOFT_CAP_LINES {
+            state.element_words.slots = Vec::new();
+        }
         state.tree_kinds_valid = TreeKindsValidity::Unchecked;
         state.tree_spans_valid = [TreeSpanValidity::Unchecked; 2];
         shrink_vec(&mut state.lines, Count::from(SOFT_CAP_LINES));
@@ -506,6 +521,16 @@ impl<
         state.empty_fills_mask = EmptyRelationMask(0);
         state.empty_fills_overflow = OverflowEpoch(0);
         state.empty_word = None;
+        let next_text_epoch = state.element_words.epoch.0.wrapping_add(1);
+        if next_text_epoch == 0 {
+            state.element_words.slots.clear();
+            state.element_words.epoch = FileTextEpoch(1);
+        } else {
+            state.element_words.epoch = FileTextEpoch(next_text_epoch);
+        }
+        if state.element_words.slots.len() > SOFT_CAP_LINES {
+            state.element_words.slots = Vec::new();
+        }
         state.tree_kinds_valid = TreeKindsValidity::Unchecked;
         state.tree_spans_valid = [TreeSpanValidity::Unchecked; 2];
         if let Some(prefix) = frame.scratch.prefix.as_mut() {

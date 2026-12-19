@@ -667,6 +667,117 @@ where
             BandAttempt::from((inputs, self.write)).emit_reordered_pairs(state.matched_pairs)
         }
     }
+}
+
+/// Matched execution route for the zero-check contiguous `BorrowRows` equijoin fast path.
+#[derive(Clone, Copy)]
+enum DirectBorrowRoute {
+    /// Drive from left, emit all matches directly.
+    LeftExhaustive,
+    /// Drive from left, stop after the first match per driver row.
+    LeftStopOnFirst,
+    /// Drive from right, stop after the first match per driver row.
+    RightStopOnFirst,
+    /// Drive from right, collect matches and reorder by `(left, right)`.
+    RightReorder,
+}
+
+impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
+    BandAttempt<
+        (
+            &BandInputs<'scan, 'read, 'cols, S, P>,
+            EquijoinPlan<'_, S::Cursor<'cols>>,
+        ),
+        &mut BandOutput<E, F>,
+    >
+where
+    S: TableRead + 'cols,
+    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
+    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+    F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
+{
+    /// Fast path for pure equijoins over a contiguous driver column and `TableIndex::BorrowRows`
+    /// with no driver, partner, cross, or bitmap filters.
+    fn execute_direct_borrow_rows(
+        self,
+        route: DirectBorrowRoute,
+        partner_col: ryo_table::table::schema::ColumnNumber,
+        driver_slice: &[ryo_table::table::types::CellWord],
+    ) -> Result<(), OperatorFault> {
+        let (inputs, plan) = self.read;
+        let partner = BandAttempt::from((inputs, &mut *self.write)).source(plan.partner_side)?;
+        match route {
+            DirectBorrowRoute::LeftExhaustive => {
+                for (idx, &key) in driver_slice.iter().enumerate() {
+                    if u64::from(key) == u64::MAX {
+                        continue;
+                    }
+                    let p_rows = TableRead::rows_of(partner, partner_col, key).0;
+                    if p_rows.is_empty() {
+                        continue;
+                    }
+                    let d_row = RowNumber::from(
+                        u32::try_from(idx).map_err(|_ovf| OperatorFault::ShapeMismatch)?,
+                    );
+                    for &p_row in p_rows {
+                        (self.write.emit)([d_row, p_row], &mut self.write.eval)?;
+                    }
+                }
+                Ok(())
+            }
+            DirectBorrowRoute::LeftStopOnFirst => {
+                for (idx, &key) in driver_slice.iter().enumerate() {
+                    if u64::from(key) == u64::MAX {
+                        continue;
+                    }
+                    if let Some(&p_row) = TableRead::rows_of(partner, partner_col, key).0.first() {
+                        let d_row = RowNumber::from(
+                            u32::try_from(idx).map_err(|_ovf| OperatorFault::ShapeMismatch)?,
+                        );
+                        (self.write.emit)([d_row, p_row], &mut self.write.eval)?;
+                    }
+                }
+                Ok(())
+            }
+            DirectBorrowRoute::RightStopOnFirst => {
+                for (idx, &key) in driver_slice.iter().enumerate() {
+                    if u64::from(key) == u64::MAX {
+                        continue;
+                    }
+                    if let Some(&p_row) = TableRead::rows_of(partner, partner_col, key).0.first() {
+                        let d_row = RowNumber::from(
+                            u32::try_from(idx).map_err(|_ovf| OperatorFault::ShapeMismatch)?,
+                        );
+                        (self.write.emit)([p_row, d_row], &mut self.write.eval)?;
+                    }
+                }
+                Ok(())
+            }
+            DirectBorrowRoute::RightReorder => {
+                let mut matched_pairs: Vec<MatchedPair> = Vec::new();
+                for (idx, &key) in driver_slice.iter().enumerate() {
+                    if u64::from(key) == u64::MAX {
+                        continue;
+                    }
+                    let p_rows = TableRead::rows_of(partner, partner_col, key).0;
+                    if p_rows.is_empty() {
+                        continue;
+                    }
+                    let d_row = RowNumber::from(
+                        u32::try_from(idx).map_err(|_ovf| OperatorFault::ShapeMismatch)?,
+                    );
+                    for &p_row in p_rows {
+                        matched_pairs.push(MatchedPair {
+                            left: p_row,
+                            right: d_row,
+                        });
+                    }
+                }
+                BandAttempt::from((inputs, self.write)).emit_reordered_pairs(matched_pairs)
+            }
+        }
+    }
+
     /// Drive the chosen `EquijoinPlan` and restore `(lhs, rhs)` encounter order when reversed.
     pub(super) fn execute_equijoin_plan(self) -> Result<(), OperatorFault> {
         if matches!(self.read.1.probe, PartnerProbe::ScanPartner { .. }) {
@@ -680,6 +791,48 @@ where
         };
         let driver = BandAttempt::from((inputs, &mut *self.write)).source(plan.driver_side)?;
         let driving_key = driver.column(plan.driving_col);
+        let direct_route = match (plan.driver_side, plan.stop, plan.order) {
+            (BandSide::Left, ProbeStop::Exhaustive, OutputOrder::Direct) => {
+                Some(DirectBorrowRoute::LeftExhaustive)
+            }
+            (BandSide::Left, ProbeStop::StopOnFirst, OutputOrder::Direct) => {
+                Some(DirectBorrowRoute::LeftStopOnFirst)
+            }
+            (BandSide::Right, ProbeStop::StopOnFirst, OutputOrder::Direct) => {
+                Some(DirectBorrowRoute::RightStopOnFirst)
+            }
+            (BandSide::Right, ProbeStop::Exhaustive, OutputOrder::ReorderByLeft) => {
+                Some(DirectBorrowRoute::RightReorder)
+            }
+            _ => None,
+        };
+        if let Some(route) = direct_route
+            && driver_prefiltered.is_none()
+            && plan.driver_checks.is_empty()
+            && plan.partner_checks.is_empty()
+            && plan.cross_checks.is_empty()
+            && let PartnerProbe::TableIndex {
+                partner_col,
+                bitmap: None,
+                mode: TableProbeMode::BorrowRows,
+            } = plan.probe
+            && let Some(driver_col_cursor) = inputs
+                .ctx
+                .columns
+                .get(usize::from(predicates::side_ordinal(plan.driver_side)))
+                .and_then(|cols| {
+                    cols.get(usize::try_from(u32::from(plan.driving_col)).unwrap_or(usize::MAX))
+                })
+            && let DirectSlice::Contiguous(raw_slice) = driver_col_cursor.direct_slice()
+        {
+            let limit = usize::from(driver.rows());
+            let driver_slice = raw_slice.get(..limit).unwrap_or(raw_slice);
+            return BandAttempt::from(((inputs, plan), self.write)).execute_direct_borrow_rows(
+                route,
+                partner_col,
+                driver_slice,
+            );
+        }
         let mut match_buf: Vec<RowNumber> = Vec::new();
         let mut state = DriverRunState {
             matched_pairs: Vec::new(),

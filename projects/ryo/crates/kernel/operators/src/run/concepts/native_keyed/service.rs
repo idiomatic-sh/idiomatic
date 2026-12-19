@@ -727,7 +727,8 @@ where
             };
             found
         } else {
-            let Some(found) = Option::<Probe>::from(ProbeQuery(form, condition.scalar, partner, columns))
+            let Some(found) =
+                Option::<Probe>::from(ProbeQuery(form, condition.scalar, partner, columns))
             else {
                 return Ok(NativePartner::Declined);
             };

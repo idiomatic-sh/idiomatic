@@ -339,7 +339,9 @@ where
                     || columns
                         .get(usize::from(predicates::side_ordinal(side)))
                         .and_then(|cols| {
-                            cols.get(usize::try_from(u32::from(cached.column)).unwrap_or(usize::MAX))
+                            cols.get(
+                                usize::try_from(u32::from(cached.column)).unwrap_or(usize::MAX),
+                            )
                         })
                         .is_some_and(|cursor| {
                             matches!(cursor.direct_slice(), DirectSlice::Contiguous(_))
@@ -359,12 +361,15 @@ where
                     }
                     Candidates::All | Candidates::Pair { .. } => {}
                 }
-                let checks = self.read.compiler.bind_checks(CompiledChecksRequest::Tagged {
-                    specs,
-                    skip_bucket: SkipColumn::from(bucket),
-                    skip_pred: SkipPredicate::Index(cached.pred_index),
-                    root,
-                });
+                let checks = self
+                    .read
+                    .compiler
+                    .bind_checks(CompiledChecksRequest::Tagged {
+                        specs,
+                        skip_bucket: SkipColumn::from(bucket),
+                        skip_pred: SkipPredicate::Index(cached.pred_index),
+                        root,
+                    });
                 if checks.is_empty() {
                     return Ok(initial);
                 }
@@ -379,12 +384,15 @@ where
                 return Ok(kept);
             }
         }
-        let checks = self.read.compiler.bind_checks(CompiledChecksRequest::Tagged {
-            specs,
-            skip_bucket: SkipColumn::from(bucket),
-            skip_pred: SkipPredicate::None,
-            root,
-        });
+        let checks = self
+            .read
+            .compiler
+            .bind_checks(CompiledChecksRequest::Tagged {
+                specs,
+                skip_bucket: SkipColumn::from(bucket),
+                skip_pred: SkipPredicate::None,
+                root,
+            });
         if checks.is_empty() {
             return Ok(RowNumbers::try_from(source.rows())?.collect());
         }
@@ -406,15 +414,15 @@ where
         stop_on_first: Option<PairDirection>,
     ) -> Result<BandHandled, OperatorFault> {
         if !compiled.constants.is_empty() {
-            let const_checks = self.read.compiler.bind_checks(CompiledChecksRequest::Entries {
-                entries: &compiled.constants,
-                root: &select.condition,
-            });
+            let const_checks = self
+                .read
+                .compiler
+                .bind_checks(CompiledChecksRequest::Entries {
+                    entries: &compiled.constants,
+                    root: &select.condition,
+                });
             if !const_checks.is_empty()
-                && self
-                    .read
-                    .compiler
-                    .predicate()(&const_checks, &mut self.write.eval)
+                && self.read.compiler.predicate()(&const_checks, &mut self.write.eval)
                     .evaluate(&[RowNumber::from(0); 2])?
                     != FlatVerdict::Holds
             {
@@ -426,7 +434,8 @@ where
                 let file_only_in_single_file = matches!(
                     self.read.ctx.phase,
                     PairPhase::SingleFile | PairPhase::SingleFileClean
-                ) && compiled.file_only_cross == FileOnlyCross::OnlyFile;
+                ) && compiled.file_only_cross
+                    == FileOnlyCross::OnlyFile;
                 if file_only_in_single_file {
                     self.run_cartesian_pushed_compiled(compiled, &select.condition, stop_on_first)
                 } else {
@@ -493,12 +502,15 @@ where
         } else {
             Presence::Absent
         };
-        let cross_checks = self.read.compiler.bind_checks(CompiledChecksRequest::Cross {
-            specs: &compiled.cross_checks,
-            elide_primary: Presence::Absent,
-            elide_file,
-            root,
-        });
+        let cross_checks = self
+            .read
+            .compiler
+            .bind_checks(CompiledChecksRequest::Cross {
+                specs: &compiled.cross_checks,
+                elide_primary: Presence::Absent,
+                elide_file,
+                root,
+            });
         if stop_on_first == Some(PairDirection::Reversed) {
             for &r_row in &right_rows {
                 for &l_row in &left_rows {
@@ -630,8 +642,7 @@ where
                     select,
                     probe: args_probe,
                 } = request;
-                if select.plan.proj_specs.is_some()
-                    && select.plan.has_band_ineq == Presence::Absent
+                if select.plan.proj_specs.is_some() && select.plan.has_band_ineq == Presence::Absent
                 {
                     return Ok(BandHandled::Fallback);
                 }
