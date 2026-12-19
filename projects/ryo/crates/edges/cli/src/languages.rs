@@ -2,308 +2,560 @@
 //! The language providers this build links, one per adapter directory: each is linked for its
 //! registration with the policies selected by this edge.
 
-use ryo_language::BaseRoles;
-use ryo_language::BuildersService;
-use ryo_language::DiagnosticRowsService;
-use ryo_language::ElementReadsService;
-use ryo_language::ExpansionMarksService;
-use ryo_language::ExpansionRoles;
-use ryo_language::FlowRoles;
-use ryo_language::KeysService;
-use ryo_language::LosslessTreesService;
-use ryo_language::NamesService;
-use ryo_language::ShapesService;
-use ryo_language::SourceTextService;
-use ryo_language::TargetRoles;
-use ryo_language::TargetsService;
-use ryo_language::Terms;
-use ryo_language::TermsService;
-use ryo_language::author::concepts::targets::service::TargetResolutionService;
+use ryo_language::author::concepts::builders;
+use ryo_language::author::concepts::decoded;
+use ryo_language::author::concepts::diagnostics;
+use ryo_language::author::concepts::element_reads;
+use ryo_language::author::concepts::expansion_marks;
+use ryo_language::author::concepts::flow;
+use ryo_language::author::concepts::keys;
+use ryo_language::author::concepts::names;
+use ryo_language::author::concepts::shapes;
+use ryo_language::author::concepts::source_trees;
+use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort;
+use ryo_language::author::concepts::targets;
+use ryo_language::project::types::BaseRoles;
+use ryo_language::project::types::ExpansionRoles;
+use ryo_language::project::types::FlowRoles;
+use ryo_language::project::types::ReaderRoles;
+use ryo_language::project::types::TargetRoles;
 use ryo_python::settings::Settings;
 
-use instrumentation::Instruments;
-#[cfg(test)]
-use ryo_language::LanguageConnection;
-use ryo_language::ProjectInputsServicePort as _;
-use ryo_language::{
-    CellsService, Dictionaries, FileTrees, FilesServicePort, FixedNamesError, LanguageRegistration,
-    Languages, OrdinaryRegistration, ProjectContextServicePort, ProjectDependencies,
-    SymbolTableService, TextRoles, TreeLookup, WalkDependenciesServicePort, WalkSelection,
+use instrumentation::{Instruments, Off};
+use ryo_language::author::concepts::files::interface::FilesServicePort;
+use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
+use ryo_language::author::concepts::symbol_table;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::concepts::token_words;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::{
+    Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectDependencies, ProjectEntries,
+    SourcePath,
 };
-use ryo_table::row_lookup::types::IndexSpare;
-use ryo_table::table::interface::TableServicePort as _;
-use ryo_tree::trees::interface::TreesServicePort;
-use std::collections::BTreeSet;
+use ryo_language::connection::concepts::languages::types::Languages;
+use ryo_language::connection::concepts::manifest::types::{
+    PerFileSupport, ProjectRequest, Resolved,
+};
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort, VisitServicePort,
+};
+use ryo_language::connection::concepts::vocabulary::types::{
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+};
+use ryo_language::connection::concepts::walk_engine::interface::{
+    NumberedReaderServicePort, WalkEngineServicePort,
+};
+use ryo_language::connection::errors::{ProjectError, WalkError};
+use ryo_language::connection::interface::ConnectionServicePort as _;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::connection::types::{
+    Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
+};
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::project::types::TextRoles;
+use ryo_language::walk::concepts::registrar;
+use ryo_language::{
+    CatalogServicePort, CellsServicePort, DescriptionServicePort, Expansions, FileId,
+    InternServicePort, OptionalCapability, Relation, TermsServicePort, TextCarriage,
+    TreesServicePort, UnknownName,
+};
+use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::KindBits;
+use std::sync::Arc;
 
-/// Paired language connections registered once from the linked providers.
-#[derive(Clone, Debug)]
-pub(crate) struct Registered<I, Words, Trees> {
-    /// Ordered connections shared by validation, scan and cross-file execution.
-    pub(crate) languages: Languages,
-    /// Dictionary factory selected for every walk and worker.
-    pub(crate) dictionaries: Words,
-    /// Factory for the worker trees.
-    pub(crate) trees: Trees,
-    /// Instruments shared with the workers.
-    pub(crate) kit: I,
+/// Generates closed static-dispatch enums for the linked languages without trait-object erasure.
+macro_rules! define_cli_languages {
+    ($($lang:ident),+ $(,)?) => {
+        /// Closed per-worker visit session dispatching statically across the linked languages.
+        enum CliVisitSessionReader<$($lang),+> {
+            $($lang($lang),)+
+        }
+
+        impl<$($lang: VisitServicePort),+> VisitServicePort for CliVisitSessionReader<$($lang),+> {
+            fn visit(
+                &mut self,
+                visit: VisitRequest<'_>,
+                symbols: &mut Symbols,
+            ) -> Result<(), WalkError> {
+                match self {
+                    $(Self::$lang(inner) => inner.visit(visit, symbols),)+
+                }
+            }
+        }
+
+        /// Closed per-worker numbered reader dispatching statically across the linked languages.
+        enum CliReader<$($lang),+> {
+            $($lang($lang),)+
+        }
+
+        impl<'a, C, $($lang),+> From<(&'a mut CliReader<$($lang),+>, &'a mut C)>
+            for CliVisitSessionReader<$($lang::Session<'a, C>),+>
+        where
+            C: NumberedConsumerServicePort + 'a,
+            $($lang: NumberedReaderServicePort + 'a,)+
+        {
+            fn from((reader, consumer): (&'a mut CliReader<$($lang),+>, &'a mut C)) -> Self {
+                match reader {
+                    $(CliReader::$lang(inner) => {
+                        Self::$lang($lang::Session::from((inner, consumer)))
+                    })+
+                }
+            }
+        }
+
+        impl<$($lang: NumberedReaderServicePort),+> NumberedReaderServicePort
+            for CliReader<$($lang),+>
+        {
+            fn release_tree(&mut self) {
+                match self {
+                    $(Self::$lang(inner) => inner.release_tree(),)+
+                }
+            }
+
+            type Session<'a, C>
+                = CliVisitSessionReader<$($lang::Session<'a, C>),+>
+            where
+                Self: 'a,
+                C: NumberedConsumerServicePort + 'a;
+        }
+
+        /// Closed walk engine dispatching statically across every linked language provider.
+        enum CliWalkService<$($lang),+> {
+            $($lang(Arc<$lang>),)+
+        }
+
+        impl<$($lang: WalkEngineServicePort),+> WalkEngineServicePort
+            for CliWalkService<$($lang),+>
+        {
+            fn capabilities(&self) -> Vec<OptionalCapability> {
+                match self {
+                    $(Self::$lang(inner) => inner.capabilities(),)+
+                }
+            }
+
+            fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+                match self {
+                    $(Self::$lang(inner) => inner.configuration_identity(),)+
+                }
+            }
+
+            fn coverage(&self, relation: Relation) -> Coverage {
+                match self {
+                    $(Self::$lang(inner) => inner.coverage(relation),)+
+                }
+            }
+
+            fn includes_expansions(&self, relation: Relation) -> Expansions {
+                match self {
+                    $(Self::$lang(inner) => inner.includes_expansions(relation),)+
+                }
+            }
+
+            fn kind_count(&self) -> Count {
+                match self {
+                    $(Self::$lang(inner) => inner.kind_count(),)+
+                }
+            }
+
+            fn named_declarations(&self) -> &'static [FileRelation] {
+                match self {
+                    $(Self::$lang(inner) => inner.named_declarations(),)+
+                }
+            }
+
+            type Reader<'a>
+                = CliReader<$($lang::Reader<'a>),+>
+            where
+                Self: 'a;
+
+            fn open(&self) -> Self::Reader<'_> {
+                match self {
+                    $(Self::$lang(inner) => CliReader::$lang(inner.open()),)+
+                }
+            }
+
+            fn projections(&self) -> &'static [Relation] {
+                match self {
+                    $(Self::$lang(inner) => inner.projections(),)+
+                }
+            }
+
+            fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+                match self {
+                    $(Self::$lang(inner) => inner.recognizes(path),)+
+                }
+            }
+
+            fn render_support(&self) -> RenderSupport {
+                match self {
+                    $(Self::$lang(inner) => inner.render_support(),)+
+                }
+            }
+
+            fn skips(&self) -> &'static [SkippedDirectory] {
+                match self {
+                    $(Self::$lang(inner) => inner.skips(),)+
+                }
+            }
+
+            fn source_words(&self) -> SourceWords {
+                match self {
+                    $(Self::$lang(inner) => inner.source_words(),)+
+                }
+            }
+
+            fn spells(&self, kind: KindBits) -> TextCarriage {
+                match self {
+                    $(Self::$lang(inner) => inner.spells(kind),)+
+                }
+            }
+
+            fn unknown_reasons(&self) -> &'static [UnknownName] {
+                match self {
+                    $(Self::$lang(inner) => inner.unknown_reasons(),)+
+                }
+            }
+
+            fn uses_project(&self) -> ProjectUse {
+                match self {
+                    $(Self::$lang(inner) => inner.uses_project(),)+
+                }
+            }
+
+            fn vocabulary(&self) -> WalkVocabulary {
+                match self {
+                    $(Self::$lang(inner) => inner.vocabulary(),)+
+                }
+            }
+        }
+
+        /// Closed linked project engine dispatching statically across every linked language provider.
+        enum CliProjectService<$($lang),+> {
+            $($lang(Arc<$lang>),)+
+        }
+
+        impl<$($lang: LinkedServicePort),+> LinkedServicePort for CliProjectService<$($lang),+> {
+            fn coverage(&self, relation: Relation) -> Coverage {
+                match self {
+                    $(Self::$lang(inner) => inner.coverage(relation),)+
+                }
+            }
+
+            fn per_file_support(&self) -> PerFileSupport {
+                match self {
+                    $(Self::$lang(inner) => inner.per_file_support(),)+
+                }
+            }
+
+            fn per_file_relations(&self) -> &'static [Relation] {
+                match self {
+                    $(Self::$lang(inner) => inner.per_file_relations(),)+
+                }
+            }
+
+            fn file_entries(
+                &self,
+                request: &ProjectRequest<'_>,
+                file: FileId,
+                bytes: &Bytes,
+                entries: &mut ProjectEntries,
+            ) {
+                match self {
+                    $(Self::$lang(inner) => inner.file_entries(request, file, bytes, entries),)+
+                }
+            }
+
+            fn file_rows(
+                &self,
+                request: &ProjectRequest<'_>,
+                file: FileId,
+                bytes: &Bytes,
+                observed: &ObservedEntries,
+                symbols: &mut Symbols,
+                rows: &mut ProjectFileRows,
+            ) -> Result<Resolved, ProjectError> {
+                match self {
+                    $(Self::$lang(inner) => {
+                        inner.file_rows(request, file, bytes, observed, symbols, rows)
+                    })+
+                }
+            }
+
+            fn manifest_names(&self) -> &'static [ManifestName] {
+                match self {
+                    $(Self::$lang(inner) => inner.manifest_names(),)+
+                }
+            }
+
+            fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
+                match self {
+                    $(Self::$lang(inner) => inner.primary_role(path),)+
+                }
+            }
+
+            fn project(
+                &self,
+                request: &ProjectRequest<'_>,
+                symbols: &mut Symbols,
+                out: &mut ProjectFileRows,
+            ) -> Result<Resolved, ProjectError> {
+                match self {
+                    $(Self::$lang(inner) => inner.project(request, symbols, out),)+
+                }
+            }
+
+            fn project_entries(&self, request: &ProjectRequest<'_>, entries: &mut ProjectEntries) {
+                match self {
+                    $(Self::$lang(inner) => inner.project_entries(request, entries),)+
+                }
+            }
+        }
+    };
 }
 
-impl<I: Instruments, Words, Trees> Registered<I, Words, Trees> {
-    /// Directory exclusions declared by the registered languages in stable order.
-    pub(crate) fn skipped(&self) -> BTreeSet<&'static str> {
-        self.languages
-            .0
-            .iter()
-            .flat_map(|language| language.walk().skips())
-            .map(|directory| <&'static str>::from(*directory))
-            .collect()
-    }
-}
-
-/// Registry binding the process instrumentation kit once to connect every linked language provider.
-#[derive(Clone, Debug)]
-pub(crate) struct LanguageRegistry<I, F, C> {
-    /// Constructs each project classifier with the registry's instruments.
-    files: F,
-    /// Constructs the observation policy with the same instruments.
-    context: C,
-    /// Measuring kit injected into every linked language registration.
-    kit: I,
-}
-
-impl<I, F, C, Classifier, Context> LanguageRegistry<I, F, C>
+/// Assembles the relation cells service bound to `kit`.
+fn cells<I>(kit: I) -> impl CellsServicePort + Clone + Send + Sync
 where
     I: Instruments,
-    F: Fn(I) -> Classifier,
-    C: Fn(I) -> Context,
+{
+    ryo_relations::cells::factory::new(kit)
+}
+
+/// Assembles the relation description service bound to `kit`.
+fn description<I>(kit: I) -> impl DescriptionServicePort + Clone + Send + Sync
+where
+    I: Instruments,
+{
+    ryo_relations::description::factory::new(kit)
+}
+
+/// Assembles the relation catalog service bound to `kit` and compact `terms`.
+fn catalog<I, T>(kit: I) -> impl CatalogServicePort + Send + Sync
+where
+    I: Instruments,
+    T: TermsServicePort + From<I> + Clone + Send + Sync + 'static,
+{
+    let desc = description(kit.clone());
+    let vocab = T::from(kit.clone());
+    let cell_svc = cells(kit.clone());
+    let writer = ryo_relations::row_writer::factory::new(kit.clone());
+    let form = ryo_relations::form::factory::new(cell_svc.clone(), writer.clone(), kit.clone());
+    ryo_relations::factory::new(desc, vocab, cell_svc, writer, form, kit)
+}
+
+/// Wraps a linked provider's walk and project engines in the closed CLI static-dispatch enums.
+fn pack<W, P, CW, CP>(
+    linked: &LanguageConnection<W, P>,
+    wrap_walk: fn(Arc<W>) -> CW,
+    wrap_project: fn(Arc<P>) -> CP,
+) -> LanguageConnection<CW, CP>
+where
+    CW: WalkEngineServicePort + 'static,
+    CP: LinkedServicePort + 'static,
+{
+    let reg = linked.as_ref();
+    ryo_language::connection::factory::new(
+        wrap_walk(Arc::clone(&reg.walk)),
+        wrap_project(Arc::clone(&reg.project)),
+        Off,
+    )
+    .connect(reg.identity.name.clone(), reg.identity.build.clone())
+}
+
+/// Builds the project-dependencies closure without capturing unrelated registration generics.
+fn make_project_deps<I, F, C, Classifier, Context>(
+    kit: I,
+    files: F,
+    context: C,
+) -> impl Fn() -> ProjectDependencies<Classifier, Context> + Send + Sync + 'static
+where
+    I: Instruments,
+    F: Fn(I) -> Classifier + Send + Sync + 'static,
+    C: Fn(I) -> Context + Send + Sync + 'static,
     Classifier: FilesServicePort + Send + Sync + 'static,
     Context: ProjectContextServicePort + Send + Sync + 'static,
 {
-    /// Select the kit used by both providers and their workers.
-    #[must_use = "call connect() on LanguageRegistry to register the linked languages"]
-    pub(crate) fn new(kit: I, files: F, context: C) -> Self {
-        Self {
-            files,
-            context,
-            kit,
-        }
-    }
-
-    /// Registers every language provider this build links, in deterministic directory order.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FixedNamesError`] if any linked language declares invalid fixed vocabulary names.
-    pub(crate) fn connect(
-        self,
-    ) -> Result<
-        Registered<I, impl Dictionaries<Instruments = I>, impl TreesServicePort>,
-        FixedNamesError,
-    > {
-        let dictionaries = ryo_symbols::factory::new(self.kit.clone());
-        let table = ryo_table::factory::new(self.kit.clone(), IndexSpare::default());
-        let trees = ryo_tree::factory::new(self.kit.clone(), table.row_lookup());
-
-        let languages = register(&self, &trees, || dictionaries.clone())?;
-        Ok(Registered {
-            languages,
-            dictionaries,
-            trees,
-            kit: self.kit,
-        })
-    }
-
-    /// Rebuild the dictionary for each provider when comparing independent links.
-    #[cfg(test)]
-    pub(crate) fn standalone_links(&self) -> Result<Vec<LanguageConnection>, FixedNamesError> {
-        let table = ryo_table::factory::new(self.kit.clone(), IndexSpare::default());
-        let trees = ryo_tree::factory::new(self.kit.clone(), table.row_lookup());
-        Ok(register(self, &trees, || ryo_symbols::factory::new(self.kit.clone()))?.0)
+    move || ProjectDependencies {
+        files: files(kit.clone()),
+        context: context(kit.clone()),
     }
 }
 
-/// Concrete parser and relation inputs returned by a configured worker.
-type Roles<W, L, S, D, R> = TextRoles<W, L, CellsService, S, D, R>;
-
-/// One selection for registration and for constructing workers on demand.
-struct Selection<I, P, W, L, S, D, R> {
-    /// The observer supplied by the edge.
-    kit: I,
-    /// Project-specific policies.
-    project: P,
-    /// The same dictionary factory for registration and worker creation.
-    words: W,
-    /// Lookup from the trees supplied to the registrar.
-    lookup: L,
-    /// Read the requested source.
-    source: S,
-    /// Emit diagnostics on this worker's dictionary.
-    diagnostics: D,
-    /// Construct language-specific policies on the worker kit.
-    relations: R,
+/// Binds one provider's project and worker roles while keeping `register` concise.
+macro_rules! bind_roles {
+    ($kit:expr, $files:expr, $context:expr, $words:expr, $lookup:expr => |$observer:ident: $kit_ty:ty, $ww:ident| ($source:expr, $diag:expr, $rel:expr)) => {{
+        let words = $words;
+        let $ww = words.clone();
+        let worker_lookup = $lookup.clone();
+        let selected = ryo_language::factory::new(
+            $kit.clone(),
+            make_project_deps($kit.clone(), $files.clone(), $context.clone()),
+            move |$observer: $kit_ty| TextRoles {
+                dictionaries: $ww.clone(),
+                lookup: worker_lookup.clone(),
+                cells: cells($observer.clone()),
+                source: $source,
+                diagnostics: $diag,
+                relations: $rel,
+            },
+        );
+        (words, selected)
+    }};
+    ($kit:expr, $files:expr, $context:expr, $words:expr, $lookup:expr, $keys:expr => |$observer:ident: $kit_ty:ty, $ww:ident, $shared_keys:ident| ($source:expr, $diag:expr, $rel:expr)) => {{
+        let words = $words;
+        let $ww = words.clone();
+        let worker_lookup = $lookup.clone();
+        let $shared_keys = $keys;
+        let selected = ryo_language::factory::new(
+            $kit.clone(),
+            make_project_deps($kit.clone(), $files.clone(), $context.clone()),
+            move |$observer: $kit_ty| TextRoles {
+                dictionaries: $ww.clone(),
+                lookup: worker_lookup.clone(),
+                cells: cells($observer.clone()),
+                source: $source,
+                diagnostics: $diag,
+                relations: $rel,
+            },
+        );
+        (words, selected)
+    }};
 }
 
-impl<I, P, W, L, S, D, R> Selection<I, P, W, L, S, D, R>
+/// Constructs the retained per-worker source-tree service without rebuilding collaborators.
+fn default_source_trees<I, T>(observer: I) -> impl SourceTreesServicePort
 where
     I: Instruments,
-    W: Dictionaries<Instruments = I>,
-    L: TreeLookup,
+    T: TermsServicePort + From<I> + Clone + Send + Sync + 'static,
 {
-    /// Bind the shared graph and the provider's worker policy once.
-    fn new(
-        (kit, project, lookup): (I, P, L),
-        words: W,
-        source: S,
-        diagnostics: D,
-        relations: R,
-    ) -> Self {
-        Self {
-            kit,
-            project,
-            words,
-            lookup,
-            source,
-            diagnostics,
-            relations,
-        }
-    }
-
-    /// Preserve each provider's role types while sharing the worker lifetime.
-    fn bind<Source, Diagnostics, Relations>(
-        self,
-    ) -> impl WalkDependenciesServicePort<
-        I,
-        Project = P,
-        Worker = impl Fn(I) -> Roles<W, L, Source, Diagnostics, Relations> + Send + Sync + 'static,
-    >
-    where
-        S: Fn(I) -> Source + Send + Sync + 'static,
-        D: Fn(I, W) -> Diagnostics + Send + Sync + 'static,
-        R: Fn(I) -> Relations + Send + Sync + 'static,
-    {
-        let words = self.words;
-        ryo_language::factory::new(WalkSelection {
-            instruments: self.kit,
-            project: self.project,
-            worker: move |observer: I| TextRoles {
-                dictionaries: words.clone(),
-                lookup: self.lookup.clone(),
-                cells: CellsService,
-                source: (self.source)(observer.clone()),
-                diagnostics: (self.diagnostics)(observer.clone(), words.clone()),
-                relations: (self.relations)(observer),
-            },
-        })
-        .registration()
-    }
+    let syms = symbol_table::factory::new(T::from(observer.clone()), observer.clone());
+    let reads = element_reads::factory::new(observer.clone());
+    let builder = builders::factory::new(observer.clone(), reads, syms);
+    source_trees::factory::new(observer, builder, |_, _, _| {})
 }
+
+define_cli_languages!(
+    Css, Go, Html, Json, Markdown, Python, Rust, Toml, Typescript
+);
 
 /// Connect the selected workers and their project classifiers in directory order.
-pub(crate) fn register<I, F, C, Classifier, Context, Words>(
-    root: &LanguageRegistry<I, F, C>,
-    trees: &impl FileTrees,
-    dictionary: impl Fn() -> Words,
-) -> Result<Languages, FixedNamesError>
+///
+/// # Errors
+///
+/// Returns [`FixedNamesError`] if any linked language declares invalid fixed vocabulary names.
+pub(crate) fn register<I, F, C, Classifier, Context, Words, Trees, T>(
+    kit: &I,
+    files: F,
+    context: C,
+    trees: &Trees,
+    shared_words: Option<&Words>,
+    build_words: fn(I) -> Words,
+) -> Result<
+    Languages<
+        impl WalkEngineServicePort + 'static + use<I, F, C, Classifier, Context, Words, Trees, T>,
+        impl LinkedServicePort + 'static + use<I, F, C, Classifier, Context, Words, Trees, T>,
+    >,
+    FixedNamesError,
+>
 where
     I: Instruments,
-    F: Fn(I) -> Classifier,
-    C: Fn(I) -> Context,
+    F: Fn(I) -> Classifier + Clone + Send + Sync + 'static,
+    C: Fn(I) -> Context + Clone + Send + Sync + 'static,
     Classifier: FilesServicePort + Send + Sync + 'static,
     Context: ProjectContextServicePort + Send + Sync + 'static,
-    Words: Dictionaries<Instruments = I>,
+    Words: InternServicePort<Instruments = I>,
+    Trees: TreesServicePort,
+    T: TermsServicePort + From<I> + Clone + Send + Sync + 'static,
 {
-    let mut registrar = OrdinaryRegistration(SymbolTableService, trees.clone());
-    let kit = &root.kit;
-    let project = || ProjectDependencies {
-        files: (root.files)(kit.clone()),
-        context: (root.context)(kit.clone()),
+    let lookup = TreesServicePort::lookup(trees).clone();
+    let symbols = symbol_table::factory::new(T::from(kit.clone()), kit.clone());
+    let registrar = registrar::factory::new(
+        token_words::factory::new(symbols, kit.clone()),
+        trees.clone(),
+        kit.clone(),
+    );
+    let cel = || cells(kit.clone());
+    let cat = || catalog::<I, T>(kit.clone());
+    let des = || description(kit.clone());
+    let next_dictionary = || match shared_words {
+        Some(words) => words.clone(),
+        None => build_words(kit.clone()),
     };
-    let lookup = FileTrees::lookup(LanguageRegistration::<I>::trees(&registrar)).clone();
-    let inputs = || (kit.clone(), project, lookup.clone());
-    let text = SourceTextService::owned;
-    let diag = DiagnosticRowsService::new;
-    let linked_css = {
-        let roles = |_| TargetRoles {
-            targets: TargetsService,
-            unknown_symbol: |reason| Terms::unknown_symbol(&TermsService, reason),
-        };
-        let words = dictionary();
-        let selected = Selection::new(inputs(), words.clone(), text, diag, roles).bind();
-        ryo_css::factory::new(kit.clone(), selected, words, &mut registrar)?
-    };
-    let linked_go = {
-        let roles = |_| TermsService;
-        let words = dictionary();
-        let selected = Selection::new(inputs(), words.clone(), text, diag, roles).bind();
-        ryo_go::factory::new(kit.clone(), selected, words, &mut registrar)?
-    };
-    let linked_html = {
-        let roles = |observer: I| BaseRoles {
-            links: TargetsService,
-            base: TargetResolutionService::owned(observer),
-        };
-        let words = dictionary();
-        let selected = Selection::new(inputs(), words.clone(), text, diag, roles).bind();
-        ryo_html::factory::new(kit.clone(), selected, words, &mut registrar)?
-    };
-    let linked_json = {
-        let roles = |observer: I| ryo_language::factory::new(observer).decoded();
-        let words = dictionary();
-        let selected = Selection::new(inputs(), words.clone(), text, diag, roles).bind();
-        ryo_json::factory::new(kit.clone(), selected, words, &mut registrar)?
-    };
-    let linked_markdown = {
-        let roles = |_| TargetsService;
-        let words = dictionary();
-        let selected = Selection::new(inputs(), words.clone(), text, diag, roles).bind();
-        ryo_markdown::factory::new(kit.clone(), selected, words, &mut registrar)?
-    };
-    let linked_python = {
-        let roles = |_| Settings::default();
-        let words = dictionary();
-        let selected = Selection::new(inputs(), words.clone(), |_| (), diag, roles).bind();
-        ryo_python::factory::new(kit.clone(), selected, words, &mut registrar)?
-    };
-    let linked_rust = {
-        let roles = |observer: I| ExpansionRoles {
-            elements: ElementReadsService,
-            decoded: ryo_language::factory::new(observer.clone()).decoded(),
-            symbols: SymbolTableService,
-            names: NamesService,
-            builders: BuildersService,
-            expansion_marks: ExpansionMarksService,
-            shapes: ShapesService,
-            index: ryo_language::factory::new(observer).shapes(),
-        };
-        let words = dictionary();
-        let selected = Selection::new(inputs(), words.clone(), |_| (), |_, _| (), roles).bind();
-        ryo_rust::factory::new(kit.clone(), selected, words, &mut registrar)?
-    };
-    let linked_toml = {
-        let roles = |_| ();
-        let words = dictionary();
-        let selected = Selection::new(inputs(), words.clone(), text, diag, roles).bind();
-        ryo_toml::factory::new(kit.clone(), selected, words, &mut registrar)?
-    };
-    let linked_typescript = {
-        let roles = |observer: I| FlowRoles {
-            keys: KeysService,
-            flow_source: LosslessTreesService,
-            decoded: ryo_language::factory::new(observer).decoded(),
-        };
-        let words = dictionary();
-        let selected = Selection::new(inputs(), words.clone(), text, diag, roles).bind();
-        ryo_typescript::factory::new(kit.clone(), selected, words, &mut registrar)?
-    };
+    let (w_css, s_css) = bind_roles!(kit, files, context, next_dictionary(), lookup => |observer: I, ww| (default_source_trees::<I, T>(observer.clone()), diagnostics::factory::new(observer.clone(), ww.clone(), cells(observer.clone())), {
+        let terms = T::from(observer.clone());
+        TargetRoles {
+            targets: targets::factory::new(observer),
+            unknown_symbol: move |reason| TermsServicePort::unknown_symbol(&terms, reason),
+        }
+    }));
+    let linked_css = ryo_css::factory::new(s_css, w_css, cel(), cat(), des(), &registrar)?;
+    let (w_go, s_go) = bind_roles!(kit, files, context, next_dictionary(), lookup => |observer: I, ww| (default_source_trees::<I, T>(observer.clone()), diagnostics::factory::new(observer.clone(), ww.clone(), cells(observer.clone())), T::from(observer)));
+    let linked_go = ryo_go::factory::new(s_go, w_go, cel(), cat(), des(), &registrar)?;
+    let (w_htm, s_htm) = bind_roles!(kit, files, context, next_dictionary(), lookup => |observer: I, ww| (default_source_trees::<I, T>(observer.clone()), diagnostics::factory::new(observer.clone(), ww.clone(), cells(observer.clone())), BaseRoles {
+        links: targets::factory::new(observer.clone()),
+        base: targets::factory::new(observer),
+    }));
+    let linked_html = ryo_html::factory::new(s_htm, w_htm, cel(), cat(), des(), &registrar)?;
+    let (w_jso, s_jso) = bind_roles!(kit, files, context, next_dictionary(), lookup => |observer: I, ww| (default_source_trees::<I, T>(observer.clone()), diagnostics::factory::new(observer.clone(), ww.clone(), cells(observer.clone())), decoded::factory::new(observer)));
+    let linked_json = ryo_json::factory::new(s_jso, w_jso, cel(), cat(), des(), &registrar)?;
+    let (w_mar, s_mar) = bind_roles!(kit, files, context, next_dictionary(), lookup => |observer: I, ww| (default_source_trees::<I, T>(observer.clone()), diagnostics::factory::new(observer.clone(), ww.clone(), cells(observer.clone())), targets::factory::new(observer)));
+    let linked_markdown =
+        ryo_markdown::factory::new(s_mar, w_mar, cel(), cat(), des(), &registrar)?;
+    let (w_pyt, s_pyt) = bind_roles!(kit, files, context, next_dictionary(), lookup => |observer: I, ww| (ReaderRoles {
+        terms: T::from(observer.clone()),
+        selector: ryo_language::walk::factory::new(observer.clone()),
+    }, diagnostics::factory::new(observer.clone(), ww.clone(), cells(observer.clone())), Settings::default()));
+    let linked_python = ryo_python::factory::new(s_pyt, w_pyt, cel(), cat(), des(), &registrar)?;
+    let keys = keys::factory::new(kit.clone());
+    let (w_rus, s_rus) = bind_roles!(kit, files, context, next_dictionary(), lookup, keys.clone() => |observer: I, ww, shared_keys| ((), (), {
+        let reads = element_reads::factory::new(observer.clone());
+        let syms = symbol_table::factory::new(T::from(observer.clone()), observer.clone());
+        ExpansionRoles {
+            elements: reads.clone(),
+            decoded: decoded::factory::new(observer.clone()),
+            symbols: syms.clone(),
+            names: names::factory::new(syms.clone(), observer.clone()),
+            builders: builders::factory::new(observer.clone(), reads.clone(), syms),
+            expansion_marks: expansion_marks::factory::new(observer.clone(), reads),
+            shapes: shapes::factory::new(observer.clone(), shared_keys.clone()),
+            index: shared_keys.clone(),
+        }
+    }));
+    let linked_rust = ryo_rust::factory::new(s_rus, w_rus, cel(), cat(), des(), &registrar)?;
+    let (w_tom, s_tom) = bind_roles!(kit, files, context, next_dictionary(), lookup => |observer: I, ww| (default_source_trees::<I, T>(observer.clone()), diagnostics::factory::new(observer.clone(), ww.clone(), cells(observer.clone())), ()));
+    let linked_toml = ryo_toml::factory::new(s_tom, w_tom, cel(), cat(), des(), &registrar)?;
+    let (w_typ, s_typ) = bind_roles!(kit, files, context, next_dictionary(), lookup, keys.clone() => |observer: I, ww, shared_keys| (default_source_trees::<I, T>(observer.clone()), diagnostics::factory::new(observer.clone(), ww.clone(), cells(observer.clone())), FlowRoles {
+        terms: T::from(observer.clone()),
+        flow_words: flow::factory::new(observer.clone()),
+        keys: shared_keys.clone(),
+        flow_source: default_source_trees::<I, T>(observer.clone()),
+        decoded: decoded::factory::new(observer),
+    }));
+    let linked_typescript =
+        ryo_typescript::factory::new(s_typ, w_typ, cel(), cat(), des(), &registrar)?;
     Ok(Languages(vec![
-        linked_css,
-        linked_go,
-        linked_html,
-        linked_json,
-        linked_markdown,
-        linked_python,
-        linked_rust,
-        linked_toml,
-        linked_typescript,
+        pack(&linked_css, CliWalkService::Css, CliProjectService::Css),
+        pack(&linked_go, CliWalkService::Go, CliProjectService::Go),
+        pack(&linked_html, CliWalkService::Html, CliProjectService::Html),
+        pack(&linked_json, CliWalkService::Json, CliProjectService::Json),
+        pack(
+            &linked_markdown,
+            CliWalkService::Markdown,
+            CliProjectService::Markdown,
+        ),
+        pack(
+            &linked_python,
+            CliWalkService::Python,
+            CliProjectService::Python,
+        ),
+        pack(&linked_rust, CliWalkService::Rust, CliProjectService::Rust),
+        pack(&linked_toml, CliWalkService::Toml, CliProjectService::Toml),
+        pack(
+            &linked_typescript,
+            CliWalkService::Typescript,
+            CliProjectService::Typescript,
+        ),
     ]))
 }

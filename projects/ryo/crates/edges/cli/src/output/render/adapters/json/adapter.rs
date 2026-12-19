@@ -1,23 +1,26 @@
 //! JSON render adapter: one compact JSON document written only when the run ends well.
-use crate::output::progress::{ProgressShown, ProgressSlot};
-use crate::output::render::interface::{Encoded, Render};
-use crate::output::render::types::{Destination, Document, Opened, RenderPoint, RenderSession};
+use crate::output::progress::{ProgressMode, ProgressSlotServicePort};
+use crate::output::render::interface::RenderOutboundPort;
+use crate::output::render::types::{
+    AnswerForm, DestinationServicePort, Document, EncodedAnswer, Opened, RenderPoint, RenderSession,
+};
 use instrumentation::Instruments;
-use std::io::{Result as IoResult, Write as _};
+use std::io::{Error as IoError, ErrorKind, Result as IoResult};
+use tracing::subscriber::DefaultGuard;
 
 /// Renders answers as compact JSON documents, drawing progress into `slot`.
 #[derive(Clone, Debug)]
-pub(crate) struct JsonRender<I> {
+pub(crate) struct RenderJsonAdapter<I, P, D> {
     /// Instrumentation and progress for this invocation.
-    context: RenderSession<I>,
+    context: RenderSession<I, P>,
     /// Answer destination chosen at composition.
-    destination: Destination,
+    destination: D,
 }
 
-impl<I> JsonRender<I> {
+impl<I, P, D> RenderJsonAdapter<I, P, D> {
     /// Builds a JSON render holding `slot`.
-    #[must_use = "use JsonRender as a Render"]
-    pub(crate) const fn new(kit: I, slot: ProgressSlot, destination: Destination) -> Self {
+    #[must_use = "use RenderJsonAdapter as a RenderOutboundPort"]
+    pub(crate) const fn new(kit: I, slot: P, destination: D) -> Self {
         Self {
             context: RenderSession { kit, slot },
             destination,
@@ -25,18 +28,25 @@ impl<I> JsonRender<I> {
     }
 }
 
-impl<I: Instruments> Render for JsonRender<I> {
-    fn answer_writer<A>(&self) -> Option<impl FnOnce(&A) -> IoResult<()>>
-    where
-        A: Encoded,
-    {
-        Some(move |answer: &A| {
-            self.context.kit.measure(RenderPoint::Json.into(), || {
-                self.destination.write(|stdout| {
-                    answer.json(stdout).and_then(|()| writeln!(stdout))?;
-                    stdout.flush()
-                })
-            })
+impl<I: Instruments, P: ProgressSlotServicePort, D: DestinationServicePort> RenderOutboundPort
+    for RenderJsonAdapter<I, P, D>
+{
+    fn answer_form(&self) -> AnswerForm {
+        AnswerForm::Json
+    }
+
+    fn write_answer(&self, answer: IoResult<EncodedAnswer>) -> IoResult<()> {
+        self.context.kit.measure(RenderPoint::Json.into(), || {
+            let EncodedAnswer::Json(json) = answer? else {
+                return Err(IoError::new(
+                    ErrorKind::InvalidInput,
+                    "expected JSON answer",
+                ));
+            };
+            let mut encoded = Vec::with_capacity(json.len().saturating_add(1));
+            encoded.extend_from_slice(json.as_bytes());
+            encoded.push(b'\n');
+            self.destination.write_bytes(&encoded)
         })
     }
 
@@ -44,8 +54,12 @@ impl<I: Instruments> Render for JsonRender<I> {
         Ok(Opened::Direct(self.destination.stream()))
     }
 
-    fn progress_shown(&self) -> ProgressShown {
-        ProgressShown::Drawn(self.context.slot.clone())
+    fn progress_mode(&self) -> ProgressMode {
+        ProgressMode::Drawn
+    }
+
+    fn install_progress(&self) -> Option<DefaultGuard> {
+        self.context.slot.install(self.progress_mode())
     }
 
     fn document(&self) -> Document {

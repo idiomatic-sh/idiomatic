@@ -1,12 +1,13 @@
 //! What the user does next about each error a command can end with (clig.dev, Errors),
 //! printed as `help:` under it by `crate::output::fail`. Each product implements
-//! [`Remedy`] here for every error type its commands fail with, and every match names
+//! [`RemedyServicePort`] here for every error type its commands fail with, and every match names
 //! every variant: a wildcard is refused, so a new variant does not compile until it is
 //! given its next step.
 #![deny(clippy::wildcard_enum_match_arm)]
-use ryo_language::FixedNamesError;
-use ryo_query::{Port, QueryError, RowsError};
-use ryo_ryoql::RefusedKind;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_query::inbound::use_cases::query::errors::QueryError;
+use ryo_query::inbound::use_cases::query::types::FailedPort;
+use ryo_ryoql::check::types::RefusedKind;
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 
@@ -66,113 +67,95 @@ impl Display for Next {
 }
 
 /// An error that says what to do about it.
-pub(crate) trait Remedy {
+pub(crate) trait RemedyServicePort {
     /// What the user does next.
     fn next(&self) -> Next;
 }
 
-/// A linked language declared invalid fixed names: a bug in the linked language provider.
-impl Remedy for FixedNamesError {
+/// Service wrapping a resolved [`Next`] remedy behind [`RemedyServicePort`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RemedyService {
+    /// Resolved next step presented under an error message.
+    pub(crate) next: Next,
+}
+
+impl RemedyServicePort for RemedyService {
     fn next(&self) -> Next {
-        Next::Report
+        self.next.clone()
+    }
+}
+
+/// A linked language declared invalid fixed names: a bug in the linked language provider.
+impl From<&FixedNamesError> for Next {
+    fn from(error: &FixedNamesError) -> Self {
+        match error {
+            FixedNamesError::Empty { .. } | FixedNamesError::Twice { .. } => Self::Report,
+        }
     }
 }
 
 /// A query the validator refused: wrong text is fixed in the text, a word for a kind in the word.
-impl Remedy for ValidateError {
-    fn next(&self) -> Next {
-        match self {
+impl From<&ValidateError> for Next {
+    fn from(error: &ValidateError) -> Self {
+        match error {
             ValidateError::Refused { error } => match error.kind {
-                RefusedKind::Syntax => Next::Fix(RemedyText::from(
+                RefusedKind::Syntax => Self::Fix(RemedyText::from(
                     "correct the query text at the byte the message names",
                 )),
-                RefusedKind::UnknownRelation => Next::Fix(RemedyText::from(
+                RefusedKind::UnknownRelation => Self::Fix(RemedyText::from(
                     "correct the relation name in the query text",
                 )),
-                RefusedKind::Type | RefusedKind::Invalid => Next::Fix(RemedyText::from(
+                RefusedKind::Type | RefusedKind::Invalid => Self::Fix(RemedyText::from(
                     "correct the query text where the message says",
                 )),
             },
-            ValidateError::Uncompilable { .. } => Next::Fix(RemedyText::from(
+            ValidateError::Uncompilable { .. } => Self::Fix(RemedyText::from(
                 "correct the query text where the message says",
             )),
-            ValidateError::UnknownKind { .. } => Next::Fix(RemedyText::from(
+            ValidateError::UnknownKind { .. } => Self::Fix(RemedyText::from(
                 "correct the kind the query text compares with",
             )),
         }
     }
 }
 
-/// Every `QueryError` variant named explicitly (no wildcard arm).
-impl Remedy for QueryError {
-    fn next(&self) -> Next {
-        match self {
-            QueryError::Rule { .. }
+/// Every `QueryError` variant named explicitly without wildcards.
+impl From<&QueryError> for Next {
+    fn from(error: &QueryError) -> Self {
+        match error {
+            QueryError::Query { .. }
+            | QueryError::Rule { .. }
             | QueryError::MissingParameter { .. }
-            | QueryError::Unrunnable { .. } => Next::Fix(RemedyText::from(
+            | QueryError::Unrunnable { .. } => Self::Fix(RemedyText::from(
                 "correct the query text; `ryo query validate --text <query>` checks it without running it",
             )),
-            QueryError::ObservationBindings { .. } => Next::Fix(RemedyText::from(
+            QueryError::ObservationBindings { .. } => Self::Fix(RemedyText::from(
                 "correct the declared observation producer and output bindings",
             )),
             QueryError::PathNotText { .. }
             | QueryError::Io {
-                what: Port::Corpus, ..
-            } => Next::Fix(RemedyText::from(
+                what: FailedPort::Corpus,
+                ..
+            } => Self::Fix(RemedyText::from(
                 "give `--root` a directory that exists and can be read",
             )),
-            QueryError::TooLarge { .. }
-            | QueryError::MemoryBudgetExceeded { .. }
+            QueryError::MemoryBudgetExceeded { .. }
             | QueryError::Io {
-                what: Port::Memory, ..
-            } => Next::Fix(RemedyText::from(
+                what: FailedPort::Memory,
+                ..
+            } => Self::Fix(RemedyText::from(
                 "raise `--memory-budget`, or run on a smaller repository",
             )),
-            QueryError::DuplicateHostRelation { .. }
+            QueryError::Io {
+                what: FailedPort::Cache,
+                ..
+            }
+            | QueryError::DuplicateHostRelation { .. }
             | QueryError::Execution { .. }
             | QueryError::HostCellKind { .. }
             | QueryError::HostRowWidth { .. }
-            | QueryError::Io {
-                what: Port::Language | Port::Scheduler | Port::Store,
-                ..
-            }
-            | QueryError::ObservationExecution { .. }
-            | QueryError::ProjectPath { .. }
-            | QueryError::Provider { .. }
-            | QueryError::SourceLanguage { .. } => Next::Report,
-        }
-    }
-}
-
-/// Every `RowsError` variant mapped to its user next step (`#[non_exhaustive]`).
-impl Remedy for RowsError {
-    fn next(&self) -> Next {
-        match self {
-            RowsError::Query { .. } => Next::Fix(RemedyText::from(
-                "correct the query text; `ryo query validate --text <query>` checks it without running it",
-            )),
-            RowsError::PathNotText { .. }
-            | RowsError::Io {
-                what: Port::Corpus, ..
-            } => Next::Fix(RemedyText::from(
-                "give `--root` a directory that exists and can be read",
-            )),
-            RowsError::TooLarge { .. }
-            | RowsError::MemoryBudgetExceeded { .. }
-            | RowsError::Io {
-                what: Port::Memory, ..
-            } => Next::Fix(RemedyText::from(
-                "raise `--memory-budget`, or run on a smaller repository",
-            )),
-            RowsError::Evaluate { .. } => Next::Fix(RemedyText::from(
-                "correct the arguments of the operation the message names",
-            )),
-            RowsError::Language { .. }
-            | RowsError::Io {
-                what: Port::Language | Port::Scheduler | Port::Store,
-                ..
-            }
-            | _ => Next::Report,
+            | QueryError::Language { .. }
+            | QueryError::SourceLanguage { .. } => Self::Report,
         }
     }
 }

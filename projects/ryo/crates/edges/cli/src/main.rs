@@ -3,8 +3,8 @@ use instrumentation::Off;
 #[cfg(target_os = "windows")]
 use mimalloc::MiMalloc;
 use ryo_cli::resources::{CliRunnerServicePort as _, CommandLine};
-use ryo_language::RootPath;
-use ryo_query::WorkerCount;
+use ryo_language::author::types::RootPath;
+use ryo_query::inbound::use_cases::query::types::QueryWorkers;
 use std::process::ExitCode;
 #[cfg(all(
     not(target_os = "windows"),
@@ -55,6 +55,6 @@ fn main() -> ExitCode {
         Ok(workers) => u32::try_from(workers.get()).unwrap_or(u32::MAX),
         Err(_) => 1_u32,
     };
-    let runner = ryo_cli::factory::new(RootPath::from(start), WorkerCount::from(machine), Off);
+    let runner = ryo_cli::factory::new(RootPath::from(start), QueryWorkers::from(machine), Off);
     runner.run(CommandLine(std::env::args_os().collect()))
 }

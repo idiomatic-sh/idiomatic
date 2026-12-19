@@ -1,9 +1,13 @@
 //! The shape of the data this command does not control: its arguments become the service's request,
 //! and the service's end becomes what the command reports.
 use super::interface::{RunArguments, RunInput, RunOptions};
-use crate::outcome::remedy::{Next, PASS_TEXT_REMEDY, Remedy, RemedyText};
-use ryo_query::{MemoryBudget, MemoryBytes, RowLimit, RowsError, RunRequest};
-use ryo_ryoql::{QueryView, RyoQlQuery};
+use crate::outcome::remedy::{Next, PASS_TEXT_REMEDY, RemedyText};
+use ryo_query::inbound::use_cases::query::errors::QueryError;
+use ryo_query::inbound::use_cases::query::types::{
+    MaxRows, MemorySelection, QueryMemoryBytes, RunRequest,
+};
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 use std::io::{Error as IoError, ErrorKind};
 use std::num::NonZeroU64;
 
@@ -15,7 +19,7 @@ pub(crate) enum RunSchemaError {
     BlankText,
     /// The queries could not be answered: what is wrong, as `ryo_query` says it.
     #[error("{0}")]
-    Failed(RowsError),
+    Failed(QueryError),
     /// Whoever reads the answer stopped reading, so it was not finished.
     #[error("whoever reads the answer stopped reading")]
     OutputClosed,
@@ -49,15 +53,15 @@ impl TryFrom<RunSchema> for RunRequest {
         Ok(Self {
             root: schema.root.into(),
             queries,
-            limit: RowLimit::from(capped),
+            limit: MaxRows::from(capped),
         })
     }
 }
 
-/// Default row limit sourced from `ryo_query::RowLimit::default()`.
+/// Default row limit sourced from `MaxRows::default()`.
 #[must_use = "use as the default clap --limit argument value"]
 pub(super) fn default_limit() -> u64 {
-    u64::try_from(usize::from(RowLimit::default())).unwrap_or(u64::MAX)
+    u64::try_from(usize::from(MaxRows::default())).unwrap_or(u64::MAX)
 }
 
 impl RunArguments {
@@ -88,11 +92,11 @@ impl RunInput {
     }
 }
 
-/// Converts `--memory-budget` bytes into a [`MemoryBudget`]: zero means machine memory.
-#[must_use = "pass MemoryBudget into query run composition"]
-pub(super) fn memory(bytes: u64) -> MemoryBudget {
-    NonZeroU64::new(bytes).map_or(MemoryBudget::Machine, |limit| {
-        MemoryBudget::Bytes(MemoryBytes::from(limit.get()))
+/// Converts `--memory-budget` bytes into a [`MemorySelection`]: zero means machine memory.
+#[must_use = "pass MemorySelection into query run composition"]
+pub(super) fn memory(bytes: u64) -> MemorySelection {
+    NonZeroU64::new(bytes).map_or(MemorySelection::SysinfoMachine, |limit| {
+        MemorySelection::SysinfoBytes(QueryMemoryBytes::from(limit.get()))
     })
 }
 
@@ -118,12 +122,13 @@ pub(super) fn delivered(ended: Result<(), RunSchemaError>) -> Result<(), RunSche
     }
 }
 
-/// What the user does next about a refusal of the arguments or run.
-impl Remedy for RunSchemaError {
-    fn next(&self) -> Next {
+impl RunSchemaError {
+    /// What the user does next about a refusal of the arguments or run.
+    #[must_use = "report the remedy alongside the error"]
+    pub(crate) fn next_action(&self) -> Next {
         match self {
             Self::BlankText => Next::Fix(RemedyText::from(PASS_TEXT_REMEDY)),
-            Self::Failed(error) => Remedy::next(error),
+            Self::Failed(inner) => Next::from(inner),
             Self::OutputClosed | Self::Output(_) => Next::Fix(RemedyText::from(
                 "give the command a stdout that takes its answer, or pass `--quiet`",
             )),

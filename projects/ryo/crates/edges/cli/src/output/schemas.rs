@@ -2,29 +2,31 @@
 //! The shape of the data this output does not control: each wire shape is a `<Name>Schema`, its
 //! conversion into or from the workflow's types is explicit, and each refusal is a
 //! `<Name>SchemaError`.
-use super::RowWriter;
-use crate::output::render::interface::{CellDisplay, ReportWriter};
+use super::{CellDisplayServicePort, ReportWriterServicePort, RowWriter};
 use crate::output::render::types::{Document, RenderPoint};
 use instrumentation::Instruments;
-use ryo_query::{Cell, NodeFile, RunReport, Slot, Unread};
+use ryo_query::inbound::use_cases::query::types::{
+    QueryCell as Cell, QueryNodeFile as NodeFile, QuerySlot as Slot, RunReport,
+    UnreadFile as Unread,
+};
 use ryo_relations::cells::types::Locatedness;
 use ryo_relations::row_writer::types::ReportText;
 use ryo_table::table::types::RowCount;
 use serde::ser::SerializeStruct as _;
 use serde::{Serialize, Serializer};
-use std::fmt::{Display, Formatter, Result as FmtResult};
-use std::io::{Result as IoResult, Write};
+use std::fmt::{Display, Formatter, Result as FmtResult, Write as _};
+use std::io::{Error as IoError, Result as IoResult, Write as _};
 
 #[cfg(test)]
 #[path = "schemas_test.rs"]
 mod tests;
 
 /// Between the cells of a line of text.
-const TAB: &[u8] = b"\t";
+pub(super) const TAB_STR: &str = "\t";
 /// Before each line of text after the headings.
-const NEWLINE: &[u8] = b"\n";
+pub(super) const NEWLINE_STR: &str = "\n";
 /// Before the name of a file nothing read, in text.
-const UNREAD_LINE: &[u8] = b"\nunread ";
+pub(super) const UNREAD_LINE_STR: &str = "\nunread ";
 /// Opens the document.
 const OBJECT_OPEN: &[u8] = b"{";
 /// Ends the key of a member of the document, before its value.
@@ -42,9 +44,9 @@ const COLON: &str = ": ";
 /// Between a node's file path and its node position when printed.
 const NODE_SEPARATOR: &str = "#";
 /// After the rows of a cut answer, once its count has been written.
-const ROWS_WORD: &[u8] = b" rows; showing ";
+pub(super) const ROWS_WORD_STR: &str = " rows; showing ";
 /// Ends the line that says how many rows were shown.
-const MORE: &[u8] = b". Use --limit <n> for more.";
+pub(super) const MORE_STR: &str = ". Use --limit <n> for more.";
 
 /// A key of the JSON document, written as `serde_json` writes its name.
 #[derive(Clone, Copy, serde::Serialize)]
@@ -71,7 +73,7 @@ enum JsonKeySchema {
 /// As JSON: a file, symbol, flag, or node as a string, a number as an integer, a located span as
 /// `{"start":…,"end":…}`, and `Slot::Nothing` or an absent span as `null`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct CellSchema<'a, C> {
+pub(super) struct CellSchema<'a, C> {
     /// Slot being encoded.
     slot: &'a Slot,
     /// Codec selected by the command's composition root.
@@ -84,7 +86,7 @@ impl<'a, C> From<(&'a Slot, &'a C)> for CellSchema<'a, C> {
     }
 }
 
-impl<C: CellDisplay> Display for CellSchema<'_, C> {
+impl<C: CellDisplayServicePort> Display for CellSchema<'_, C> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self.slot {
             Slot::Value(Cell::File(path)) => f.write_str(path.as_ref()),
@@ -110,7 +112,7 @@ impl<C: CellDisplay> Display for CellSchema<'_, C> {
     }
 }
 
-impl<C: CellDisplay> Serialize for CellSchema<'_, C> {
+impl<C: CellDisplayServicePort> Serialize for CellSchema<'_, C> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
@@ -132,34 +134,42 @@ impl<C: CellDisplay> Serialize for CellSchema<'_, C> {
     }
 }
 
-impl<C: CellDisplay, I: Instruments> ReportWriter for RowWriter<C, I> {
-    fn document(&self) -> Document {
-        self.document
-    }
+/// Wire-format JSON document view over a completed [`RunReport`].
+struct ReportSchema<'a, C> {
+    /// Finished report being serialized.
+    report: &'a RunReport,
+    /// Cell codec used to format nodes and spans.
+    cells: &'a C,
+}
 
-    fn write_report(&self, report: &RunReport, mut stream: impl Write) -> IoResult<()> {
-        self.kit.measure(RenderPoint::Rows.into(), || {
-            match self.document {
-                Document::Whole => self.write_json(report, &mut stream),
-                Document::Lines => self.write_text(report, &mut stream),
-            }?;
-            stream.flush()
-        })
+impl<'a, C> From<(&'a RunReport, &'a C)> for ReportSchema<'a, C> {
+    fn from((report, cells): (&'a RunReport, &'a C)) -> Self {
+        Self { report, cells }
     }
 }
 
-impl<C: CellDisplay, I> RowWriter<C, I> {
-    /// Writes `report` as one compact JSON document.
-    fn write_json(&self, report: &RunReport, mut out: impl Write) -> IoResult<()> {
-        let names: Vec<&str> = report.columns.iter().map(AsRef::as_ref).collect();
-        let unread_lines: Vec<String> = report.unread.iter().map(unread_line).collect();
+impl<C: CellDisplayServicePort> ReportSchema<'_, C> {
+    /// Serializes `self.report` into one compact UTF-8 JSON document before delivery.
+    ///
+    /// # Errors
+    /// Returns any JSON serialization or UTF-8 conversion failure.
+    fn encode_json(&self) -> IoResult<String> {
+        let mut out = Vec::new();
+        self.write_json(&mut out)?;
+        String::from_utf8(out).map_err(|error| IoError::other(error.to_string()))
+    }
+
+    /// Writes `self.report` as one compact JSON document into an in-memory buffer.
+    fn write_json(&self, out: &mut Vec<u8>) -> IoResult<()> {
+        let names: Vec<&str> = self.report.columns.iter().map(AsRef::as_ref).collect();
+        let unread_lines: Vec<String> = self.report.unread.iter().map(unread_line).collect();
         out.write_all(OBJECT_OPEN)?;
-        write_key(&mut out, JsonKeySchema::Columns)?;
-        serde_json::to_writer(&mut out, &names)?;
+        write_key(out, JsonKeySchema::Columns)?;
+        serde_json::to_writer(&mut *out, &names)?;
         out.write_all(COMMA)?;
-        write_key(&mut out, JsonKeySchema::Rows)?;
+        write_key(out, JsonKeySchema::Rows)?;
         out.write_all(ROW_OPEN)?;
-        for (row_index, row) in report.rows.iter().enumerate() {
+        for (row_index, row) in self.report.rows.iter().enumerate() {
             if row_index > 0_usize {
                 out.write_all(COMMA)?;
             }
@@ -168,57 +178,167 @@ impl<C: CellDisplay, I> RowWriter<C, I> {
                 if cell_index > 0_usize {
                     out.write_all(COMMA)?;
                 }
-                serde_json::to_writer(&mut out, &CellSchema::from((slot, &self.cells)))?;
+                serde_json::to_writer(&mut *out, &CellSchema::from((slot, self.cells)))?;
             }
             out.write_all(CLOSE)?;
         }
         out.write_all(CLOSE)?;
         out.write_all(COMMA)?;
-        write_key(&mut out, JsonKeySchema::Count)?;
-        out.write_all(usize::from(report.total).to_string().as_bytes())?;
+        write_key(out, JsonKeySchema::Count)?;
+        out.write_all(usize::from(self.report.total).to_string().as_bytes())?;
         out.write_all(COMMA)?;
-        write_key(&mut out, JsonKeySchema::Shown)?;
-        out.write_all(usize::from(report.shown).to_string().as_bytes())?;
+        write_key(out, JsonKeySchema::Shown)?;
+        out.write_all(usize::from(self.report.shown).to_string().as_bytes())?;
         out.write_all(COMMA)?;
-        write_key(&mut out, JsonKeySchema::Unread)?;
-        serde_json::to_writer(&mut out, &unread_lines)?;
+        write_key(out, JsonKeySchema::Unread)?;
+        serde_json::to_writer(&mut *out, &unread_lines)?;
         out.write_all(DOCUMENT_CLOSE)
     }
+}
 
-    /// Writes `report` as tab-separated text lines, optional truncation summary, and unread lines.
-    fn write_text(&self, report: &RunReport, mut out: impl Write) -> IoResult<()> {
-        for (place, heading) in report.columns.iter().enumerate() {
-            if place > 0_usize {
-                out.write_all(TAB)?;
+/// Wire-format streaming phase for incremental row-by-row or buffered whole-document encoding.
+enum ReportPhaseSchema {
+    /// Initial unpulled state; starts `cli.render.rows` lazily only when a chunk is demanded.
+    Start(Document),
+    /// Emit one complete buffered JSON document.
+    WholeJson,
+    /// Emit the TSV header row.
+    Header,
+    /// Emit the TSV row at the given index.
+    Row(usize),
+    /// Emit the truncation summary if `shown < total`.
+    Summary,
+    /// Emit the unread file entry at the given index.
+    Unread(usize),
+    /// Emit the trailing newline for TSV output.
+    TrailingNewline,
+    /// Encoding finished.
+    Done,
+}
+
+/// Lazy pull-based wire-format report stream keeping the `cli.render.rows` span balanced even when
+/// delivery stops early on write/flush failure, and doing zero work when dropped unpulled (`--quiet`).
+struct ReportStreamSchema<'a, C, I: Instruments> {
+    /// Cell codec used to format nodes and spans.
+    cells: &'a C,
+    /// Instrumentation kit whose `cli.render.rows` span is closed on completion or drop.
+    kit: &'a I,
+    /// Finished report being encoded incrementally.
+    report: &'a RunReport,
+    /// Current streaming phase.
+    phase: ReportPhaseSchema,
+    /// Active measurement start token closed on completion or drop.
+    start: Option<I::Start>,
+}
+
+impl<C, I: Instruments> Drop for ReportStreamSchema<'_, C, I> {
+    fn drop(&mut self) {
+        if let Some(start) = self.start.take() {
+            self.kit.leave(start, &[]);
+        }
+    }
+}
+
+impl<C: CellDisplayServicePort, I: Instruments> Iterator for ReportStreamSchema<'_, C, I> {
+    type Item = IoResult<String>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            match self.phase {
+                ReportPhaseSchema::Start(document) => {
+                    self.start = Some(self.kit.enter(RenderPoint::Rows.into()));
+                    self.phase = match document {
+                        Document::Whole => ReportPhaseSchema::WholeJson,
+                        Document::Lines => ReportPhaseSchema::Header,
+                    };
+                }
+                ReportPhaseSchema::WholeJson => {
+                    self.phase = ReportPhaseSchema::Done;
+                    return Some(ReportSchema::from((self.report, self.cells)).encode_json());
+                }
+                ReportPhaseSchema::Header => {
+                    self.phase = ReportPhaseSchema::Row(0_usize);
+                    let mut line = String::new();
+                    for (place, heading) in self.report.columns.iter().enumerate() {
+                        if place > 0_usize {
+                            line.push_str(TAB_STR);
+                        }
+                        line.push_str(heading.as_ref());
+                    }
+                    return Some(Ok(line));
+                }
+                ReportPhaseSchema::Row(index) => {
+                    let Some(row) = self.report.rows.get(index) else {
+                        self.phase = ReportPhaseSchema::Summary;
+                        continue;
+                    };
+                    self.phase = ReportPhaseSchema::Row(index.saturating_add(1_usize));
+                    let mut line = String::new();
+                    for (place, slot) in row.cells.iter().enumerate() {
+                        line.push_str(if place == 0_usize {
+                            NEWLINE_STR
+                        } else {
+                            TAB_STR
+                        });
+                        if let Err(error) = write!(line, "{}", CellSchema::from((slot, self.cells)))
+                        {
+                            return Some(Err(IoError::other(error.to_string())));
+                        }
+                    }
+                    return Some(Ok(line));
+                }
+                ReportPhaseSchema::Summary => {
+                    self.phase = ReportPhaseSchema::Unread(0_usize);
+                    if usize::from(self.report.shown) < usize::from(self.report.total) {
+                        let line = format!(
+                            "{NEWLINE_STR}{}{ROWS_WORD_STR}{}{MORE_STR}",
+                            grouped(self.report.total),
+                            grouped(self.report.shown),
+                        );
+                        return Some(Ok(line));
+                    }
+                }
+                ReportPhaseSchema::Unread(index) => {
+                    let Some(file) = self.report.unread.get(index) else {
+                        self.phase = ReportPhaseSchema::TrailingNewline;
+                        continue;
+                    };
+                    self.phase = ReportPhaseSchema::Unread(index.saturating_add(1_usize));
+                    let line = [UNREAD_LINE_STR, &unread_line(file)].concat();
+                    return Some(Ok(line));
+                }
+                ReportPhaseSchema::TrailingNewline => {
+                    self.phase = ReportPhaseSchema::Done;
+                    return Some(Ok(NEWLINE_STR.to_owned()));
+                }
+                ReportPhaseSchema::Done => {
+                    if let Some(start) = self.start.take() {
+                        self.kit.leave(start, &[]);
+                    }
+                    return None;
+                }
             }
-            out.write_all(heading.as_ref().as_bytes())?;
         }
-        for row in &report.rows {
-            for (place, slot) in row.cells.iter().enumerate() {
-                out.write_all(if place == 0_usize { NEWLINE } else { TAB })?;
-                write!(out, "{}", CellSchema::from((slot, &self.cells)))?;
-            }
+    }
+}
+
+impl<C: CellDisplayServicePort, I: Instruments> ReportWriterServicePort for RowWriter<C, I> {
+    fn stream_report<'a>(
+        &'a self,
+        report: &'a RunReport,
+    ) -> impl Iterator<Item = IoResult<String>> + 'a {
+        ReportStreamSchema {
+            cells: &self.cells,
+            kit: &self.kit,
+            report,
+            phase: ReportPhaseSchema::Start(self.document),
+            start: None,
         }
-        if usize::from(report.shown) < usize::from(report.total) {
-            out.write_all(NEWLINE)?;
-            out.write_all(grouped(report.total).as_bytes())?;
-            out.write_all(ROWS_WORD)?;
-            out.write_all(grouped(report.shown).as_bytes())?;
-            out.write_all(MORE)?;
-        }
-        for file in &report.unread {
-            out.write_all(UNREAD_LINE)?;
-            out.write_all(unread_line(file).as_bytes())?;
-        }
-        out.write_all(NEWLINE)
     }
 }
 
 /// Writes the key of a JSON member and its trailing `:`.
-fn write_key<W>(out: &mut W, name: JsonKeySchema) -> IoResult<()>
-where
-    W: Write,
-{
+fn write_key(out: &mut Vec<u8>, name: JsonKeySchema) -> IoResult<()> {
     serde_json::to_writer(&mut *out, &name)?;
     out.write_all(KEY_END)
 }

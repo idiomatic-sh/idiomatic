@@ -2,13 +2,16 @@
 use super::interface::{ValidateArguments, ValidateCommandServicePort};
 use crate::edge::CommandPoint;
 use crate::outcome::Outcome;
+use crate::outcome::remedy::Next;
 use crate::output::PresentationServicePort as _;
-use crate::output::render::interface::{Encoded, Render};
+use crate::output::render::interface::RenderOutboundPort;
+use crate::output::render::types::EncodedAnswer;
 use instrumentation::Instruments;
-use ryo_operators::operator_catalog::interface::OperatorCatalog;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
+use std::io::Result as IoResult;
 
 /// Composed `query validate` command owning its validator use case, operator catalog, and render.
 pub(super) struct ValidateCommandService<V, C, I, R> {
@@ -35,10 +38,10 @@ impl<V, C, I, R> ValidateCommandService<V, C, I, R> {
     }
 }
 
-impl<V, C, I, R: Render> ValidateCommandService<V, C, I, R>
+impl<V, C, I, R: RenderOutboundPort> ValidateCommandService<V, C, I, R>
 where
     V: ValidateUseCase,
-    C: OperatorCatalog,
+    C: OperatorCatalogServicePort,
     I: Instruments,
 {
     /// Executes `request` once through the composed validator and spells its report into an answer.
@@ -46,7 +49,7 @@ where
     /// # Errors
     ///
     /// Returns [`ValidateError`] when the query fails validation.
-    fn execute(&self, request: ValidateRequest) -> Result<impl Encoded, ValidateError> {
+    fn execute(&self, request: ValidateRequest) -> Result<IoResult<EncodedAnswer>, ValidateError> {
         let report = self.operation.validate(request)?;
         let operators = report
             .operators
@@ -54,31 +57,35 @@ where
             .copied()
             .map(|name| <&str>::from(self.operators.word(name)).to_owned())
             .collect();
-        Ok(super::schemas::answer(report, operators))
+        Ok(super::schemas::answer(
+            report,
+            operators,
+            self.render.answer_form(),
+        ))
     }
 
     /// Checks `arguments`, executes the composed validator once, and shapes its answer; when it
     /// cannot answer, prints the error and returns the exit outcome.
-    fn answer(&self, arguments: ValidateArguments) -> Result<impl Encoded, Outcome> {
+    fn answer(&self, arguments: ValidateArguments) -> Result<IoResult<EncodedAnswer>, Outcome> {
         let render = &self.render;
         let request = super::schemas::request(arguments.text)
-            .map_err(|error| render.fail(&error, Outcome::Failure))?;
+            .map_err(|error| render.fail(&error, error.next_action(), Outcome::Failure))?;
         self.execute(request)
-            .map_err(|error| render.fail(&error, Outcome::Error))
+            .map_err(|error| render.fail(&error, Next::from(&error), Outcome::Error))
     }
 }
 
 impl<V, C, I, R> ValidateCommandServicePort for ValidateCommandService<V, C, I, R>
 where
     V: ValidateUseCase,
-    C: OperatorCatalog,
+    C: OperatorCatalogServicePort,
     I: Instruments,
-    R: Render,
+    R: RenderOutboundPort,
 {
     fn run(&self, arguments: ValidateArguments) -> Outcome {
         self.kit.measure(CommandPoint::Validate.into(), || {
             match self.answer(arguments) {
-                Ok(verdict) => self.render.present(&verdict, Outcome::Success),
+                Ok(encoded) => self.render.present(encoded, Outcome::Success),
                 Err(outcome) => outcome,
             }
         })

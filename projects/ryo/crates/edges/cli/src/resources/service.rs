@@ -1,143 +1,89 @@
-//! Command dispatch shared by console and captured runs.
-use super::query::{QueryCommand, QueryDispatcher};
+//! Private implementation of the CLI runner over console and captured output destinations.
+use super::query::QueryDispatchServicePort;
 use super::{Cli, CliRunnerServicePort, CommandLine, Resource};
 use crate::edge::{CommandPoint, Edge};
-use crate::languages::Registered;
 use crate::outcome::Outcome;
-use crate::output::PresentationServicePort as _;
-use crate::output::progress::ProgressSlot;
-use crate::output::render::interface::Render;
-use crate::output::render::types::{Destination, Format, Held};
+use crate::output::render::types::{InvocationOutcome, OutputMode};
 use clap::FromArgMatches;
 use instrumentation::Instruments;
-use ryo_language::{Dictionaries, FixedNamesError, RootPath};
-use ryo_query::WorkerCount;
-use ryo_tree::trees::interface::TreesServicePort;
+use ryo_language::author::types::RootPath;
 use std::panic::AssertUnwindSafe;
 use std::process::ExitCode;
 
-/// Startup state shared by commands. Each dispatch creates its own destination and progress slot.
-pub(super) struct CliRunnerService<I, Connect, Present, Dispatch> {
+/// Runs parsed command lines through console or captured output with one startup configuration.
+pub(super) struct CliRunnerService<I, D> {
     /// Recorder for this runner and its selected commands.
     kit: I,
-    /// Default project directory, overridden by the command's root option.
+    /// Process directory read once at startup.
     start: RootPath,
-    /// Number of workers available when the process started.
-    machine: WorkerCount,
-    /// Establish linked project inputs after parsing succeeds.
-    connect: Connect,
-    /// Choose the renderer from this command's global options.
-    present: Present,
-    /// Route the parsed command through the operation selected by the root.
-    dispatch_query: Dispatch,
+    /// Pre-wired query command dispatcher supplied by the CLI composition root.
+    dispatch: D,
 }
 
-impl<I, Connect, Present, Dispatch> CliRunnerService<I, Connect, Present, Dispatch>
-where
-    I: Instruments,
-{
-    /// Store both selections without connecting a project or opening output.
-    pub(super) const fn new(
-        kit: I,
-        start: RootPath,
-        machine: WorkerCount,
-        connect: Connect,
-        present: Present,
-        dispatch_query: Dispatch,
-    ) -> Self {
+impl<I: Instruments, D> CliRunnerService<I, D> {
+    /// Bind the startup environment and query dispatcher once for this runner.
+    pub(super) const fn new(kit: I, start: RootPath, dispatch: D) -> Self {
         Self {
             kit,
             start,
-            machine,
-            connect,
-            present,
-            dispatch_query,
+            dispatch,
         }
     }
 }
 
-impl<I, Connect, Present, Dispatch, Words, Trees, R> CliRunnerServicePort
-    for CliRunnerService<I, Connect, Present, Dispatch>
+impl<I, D> CliRunnerServicePort for CliRunnerService<I, D>
 where
     I: Instruments,
-    Connect: Fn() -> Result<Registered<I, Words, Trees>, FixedNamesError>,
-    Words: Dictionaries<Instruments = I>,
-    Trees: TreesServicePort,
-    Present: Fn(Format, ProgressSlot, Destination, I) -> R,
-    R: Render,
-    Dispatch: Fn(Edge<I, R, Words, Trees>, QueryCommand) -> Outcome,
+    D: QueryDispatchServicePort,
 {
     fn run(&self, arguments: CommandLine) -> ExitCode {
-        self.dispatch(arguments, Destination::Console)
+        self.dispatch(arguments, OutputMode::Console).0
     }
 
     fn run_captured(&self, arguments: CommandLine) -> (ExitCode, Vec<u8>) {
-        let output = Held::default();
-        let status = self.dispatch(arguments, Destination::Captured(output.clone()));
-        (status, output.take())
+        self.dispatch(arguments, OutputMode::Capture)
     }
 }
 
-impl<I, Connect, Present, Dispatch, Words, Trees, R> CliRunnerService<I, Connect, Present, Dispatch>
+impl<I, D> CliRunnerService<I, D>
 where
     I: Instruments,
-    Connect: Fn() -> Result<Registered<I, Words, Trees>, FixedNamesError>,
-    Words: Dictionaries<Instruments = I>,
-    Trees: TreesServicePort,
-    Present: Fn(Format, ProgressSlot, Destination, I) -> R,
-    R: Render,
-    Dispatch: Fn(Edge<I, R, Words, Trees>, QueryCommand) -> Outcome,
+    D: QueryDispatchServicePort,
 {
-    /// Use the same parsing, composition and panic boundary for both destinations.
-    fn dispatch(&self, arguments: CommandLine, destination: Destination) -> ExitCode {
+    /// Use the same parsing, composition and panic boundary for both output modes.
+    fn dispatch(&self, arguments: CommandLine, mode: OutputMode) -> (ExitCode, Vec<u8>) {
         super::report_panics();
-        let slot = ProgressSlot::default();
-        let run_slot = slot.clone();
         let start = &self.start;
-        let machine = self.machine;
-        let connect = &self.connect;
-        let present = &self.present;
-        let dispatch_query = &self.dispatch_query;
-        let render_kit = &self.kit;
+        let dispatch = &self.dispatch;
         // Convert command panics to outcomes before returning to the recorder, so
         // it can close this attempt even when a provider fails during connection.
-        let outcome = self.kit.measure(CommandPoint::Dispatch.into(), || {
+        let invocation = self.kit.measure(CommandPoint::Dispatch.into(), || {
             std::panic::catch_unwind(AssertUnwindSafe(move || {
                 super::color(&arguments.0);
                 let matches = match super::command().try_get_matches_from(arguments.0) {
                     Ok(matches) => matches,
-                    Err(error) => return super::usage(&error),
+                    Err(error) => return super::usage(&error, mode),
                 };
                 let cli = match <Cli as FromArgMatches>::from_arg_matches(&matches) {
                     Ok(cli) => cli,
-                    Err(error) => return super::usage(&error),
+                    Err(error) => return super::usage(&error, mode),
                 };
-                let render = present(
-                    cli.output.format(),
-                    run_slot,
-                    destination,
-                    render_kit.clone(),
-                );
-                let shown = render.progress_shown();
-                crate::output::progress::with_progress(shown, || {
-                    let registered = match connect() {
-                        Ok(set) => set,
-                        Err(error) => {
-                            return render.fail(&error, Outcome::Error);
-                        }
-                    };
-                    let start = cli.root.map_or_else(|| start.clone(), RootPath::from);
-                    let edge = Edge::new(start, machine, registered, render);
-                    match cli.resource {
-                        Resource::Query(subcommand) => {
-                            QueryDispatcher::new(edge, dispatch_query).run(subcommand)
-                        }
+                let edge = Edge {
+                    start: cli.root.map_or_else(|| start.clone(), RootPath::from),
+                    format: cli.output.format(),
+                    mode,
+                };
+                match cli.resource {
+                    Resource::Query(subcommand) => {
+                        QueryDispatchServicePort::run(dispatch, edge, subcommand)
                     }
-                })
+                }
             }))
-            .unwrap_or(Outcome::Error)
+            .unwrap_or_else(|_| InvocationOutcome::uncaptured(Outcome::Error))
         });
-        slot.settle();
-        ExitCode::from(outcome)
+        (
+            ExitCode::from(invocation.outcome),
+            invocation.captured.into_vec(),
+        )
     }
 }

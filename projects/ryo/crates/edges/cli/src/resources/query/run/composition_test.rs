@@ -3,22 +3,87 @@ use super::interface::{RunArguments, RunCommandServicePort as _, RunInput};
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::outcome::Outcome;
 use crate::output::RowWriter;
-use crate::output::progress::ProgressSlot;
-use crate::output::render::adapters::quiet::adapter::QuietRender;
-use crate::output::render::interface::Render as _;
+use crate::output::progress::ProgressService;
+use crate::output::render::adapters::markdown::adapter::RenderMarkdownAdapter;
+use crate::output::render::interface::RenderOutboundPort as _;
+use crate::output::render::types::{DestinationService, Document, Held};
 use instrumentation::recording::{Recorder, RecordingError};
-use ryo_language::RootPath;
-use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
-use ryo_query::{Message, RowsError, RunReport, RunRequest};
-use ryo_relations::CellsService;
+use ryo_engine::rule_budget::types::BudgetCheck;
+use ryo_language::author::types::RootPath;
+use ryo_query::inbound::use_cases::query::errors::QueryError;
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::{
+    BatchQueryRequest, QueryBatchReport, QueryBuildIdentity, QueryCacheKeepOutcome,
+    QueryCacheSnapshot, QueryKeptScope, QueryReport, QueryRoundTally, RunReport, RunRequest,
+    SessionReportOutput,
+};
 
 /// A selected answer for the same checked request.
-struct SelectedRows(Result<RunReport, RowsError>);
+struct SelectedRows(Result<RunReport, QueryError>);
 
-impl RowsUseCase for SelectedRows {
-    fn rows(&self, request: RunRequest) -> Result<RunReport, RowsError> {
+impl QueryUseCase for SelectedRows {
+    fn query(&self, _request: BatchQueryRequest) -> Result<QueryReport, QueryError> {
+        Err(QueryError::Execution {
+            reason: "selected rows double handles rows() only".to_owned(),
+        })
+    }
+
+    fn query_batch(
+        &self,
+        requests: Vec<BatchQueryRequest>,
+    ) -> Vec<Result<QueryReport, QueryError>> {
+        requests
+            .into_iter()
+            .map(|request| self.query(request))
+            .collect()
+    }
+
+    fn rows(&self, request: RunRequest) -> Result<RunReport, QueryError> {
         assert_eq!(request.root, std::path::Path::new("project"));
         self.0.clone()
+    }
+
+    fn check_budget(&self) -> Result<BudgetCheck, QueryError> {
+        Ok(BudgetCheck::Fits)
+    }
+
+    fn session_report(&self) -> SessionReportOutput {
+        SessionReportOutput::Absent
+    }
+
+    fn query_batch_with_tally(
+        &self,
+        requests: Vec<BatchQueryRequest>,
+    ) -> QueryBatchReport<QueryError> {
+        QueryBatchReport {
+            results: self.query_batch(requests),
+            round_tally: QueryRoundTally::default(),
+        }
+    }
+
+    fn cache_read(&self) -> Result<QueryCacheSnapshot, QueryError> {
+        Err(QueryError::Execution {
+            reason: "selected rows double handles rows() only".to_owned(),
+        })
+    }
+
+    fn cache_keep(
+        &self,
+        _scopes: Vec<QueryKeptScope>,
+    ) -> Result<QueryCacheKeepOutcome, QueryError> {
+        Err(QueryError::Execution {
+            reason: "selected rows double handles rows() only".to_owned(),
+        })
+    }
+
+    fn cache_build_identity(&self) -> Result<QueryBuildIdentity, QueryError> {
+        Err(QueryError::Execution {
+            reason: "selected rows double handles rows() only".to_owned(),
+        })
+    }
+
+    fn verify_scheduler(&self) -> Result<(), QueryError> {
+        Ok(())
     }
 }
 
@@ -26,10 +91,14 @@ impl RowsUseCase for SelectedRows {
 struct Fixture {
     /// The only input replaced between cases.
     operation: SelectedRows,
-    /// The command's tabular encoder.
-    writer: RowWriter<CellsService, Recorder>,
-    /// The same silent destination for each answer.
-    render: QuietRender<Recorder>,
+    /// Document framing matched to the render adapter.
+    document: Document,
+    /// Recorder passed to the cell codec.
+    cells_kit: Recorder,
+    /// Recorder passed to the report writer.
+    writer_kit: Recorder,
+    /// The same captured destination for each answer.
+    render: RenderMarkdownAdapter<Recorder, ProgressService, DestinationService>,
     /// The selected writer records a successful delivery only.
     kit: Recorder,
     /// Root selected by the caller.
@@ -39,12 +108,19 @@ struct Fixture {
 }
 
 /// Supply the same request, encoding and destination to both workflows.
-fn fixture(answer: Result<RunReport, RowsError>) -> Fixture {
+fn fixture(answer: Result<RunReport, QueryError>) -> Fixture {
     let kit = Recorder::default();
-    let render = QuietRender::new(kit.clone(), ProgressSlot::default());
+    let render = RenderMarkdownAdapter::new(
+        kit.clone(),
+        ProgressService::default(),
+        DestinationService::Captured(Held::default()),
+    );
+    let document = render.document();
     Fixture {
         operation: SelectedRows(answer),
-        writer: RowWriter::new(CellsService, render.document(), kit.clone()),
+        document,
+        cells_kit: kit.clone(),
+        writer_kit: kit.clone(),
         render,
         kit,
         start: RootPath::from("project".to_owned()),
@@ -80,8 +156,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("the replacement workflow refuses the same query"),
         word: Word::Succeeds,
         input: || {
-            fixture(Err(RowsError::Query {
-                reason: Message::from("refused"),
+            fixture(Err(QueryError::Query {
+                reason: "refused".to_owned(),
             }))
         },
         expect: Expect::Value(Outcome::Error),
@@ -91,9 +167,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Call the same build and command as production.
 fn subject(input: Input) -> Result<Value, Failure> {
     let observer = input.kit.clone();
+    let cell_codec = ryo_relations::cells::factory::new(input.cells_kit);
+    let writer = RowWriter::new(cell_codec, input.document, input.writer_kit);
     let command = super::composition::build(
         input.operation,
-        input.writer,
+        writer,
         input.render,
         input.start,
         input.kit,
@@ -107,13 +185,13 @@ fn subject(input: Input) -> Result<Value, Failure> {
         .map(|point| point.calls)
         .sum::<u64>();
     assert_eq!(calls, 1);
-    let writes = snapshot
+    let row_writes = snapshot
         .threads
         .values()
         .filter_map(|thread| thread.points.get("cli.render.rows"))
         .map(|point| point.calls)
         .sum::<u64>();
-    assert_eq!(writes, u64::from(outcome == Outcome::Success));
+    assert_eq!(row_writes, u64::from(outcome == Outcome::Success));
     Ok(outcome)
 }
 

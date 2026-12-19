@@ -1,32 +1,31 @@
-//! `query run`: execute a checked query and present its report.
+//! Run one or more RyoQL queries over a repository and print their rows.
 use super::interface::{RunCommandServicePort, RunInput};
 use super::schemas::RunSchemaError as RunRefusal;
 use crate::edge::CommandPoint;
 use crate::outcome::Outcome;
-use crate::output::PresentationServicePort as _;
-use crate::output::render::interface::{Render, ReportWriter};
+use crate::output::render::interface::RenderOutboundPort;
+use crate::output::{PresentationServicePort as _, ReportWriterServicePort};
 use instrumentation::Instruments;
-use ryo_language::RootPath;
-use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
-use ryo_query::inbound::use_cases::rows::types::{RunReport, RunRequest};
-use std::io::Write;
+use ryo_language::author::types::RootPath;
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::{RunReport, RunRequest};
 
-/// Composed `query run` executor owning its pre-wired [`RowsUseCase`], report writer and selected render adapter.
+/// Composed `query run` command owning its unified query use case, report writer, and render.
 pub(super) struct RunCommandService<U, W, R, I> {
-    /// The rows workflow selected for this invocation.
+    /// Pre-wired query use case supplying tabular rows.
     rows_use_case: U,
-    /// The report encoder bound to this invocation.
+    /// Pre-wired report writer matching the selected render framing.
     writer: W,
-    /// Render adapter selected for this invocation.
+    /// Selected render adapter for output delivery and diagnostics.
     render: R,
-    /// The root selected for this invocation.
+    /// Root path read at startup for request construction.
     start: RootPath,
-    /// Measure the complete command with the caller's instrument set.
+    /// Measuring kit supplied by the command composition root.
     kit: I,
 }
 
 impl<U, W, R, I> RunCommandService<U, W, R, I> {
-    /// Constructs a composed `query run` executor from the use case, report writer and render adapter.
+    /// Constructs a composed `query run` command from its wired collaborators.
     #[must_use = "invoke run() on RunCommandService"]
     pub(super) fn new(rows_use_case: U, writer: W, render: R, start: RootPath, kit: I) -> Self {
         Self {
@@ -39,8 +38,14 @@ impl<U, W, R, I> RunCommandService<U, W, R, I> {
     }
 }
 
-impl<U: RowsUseCase, W: ReportWriter, R: Render, I: Instruments> RunCommandService<U, W, R, I> {
-    /// Executes `request` once through the pre-wired [`RowsUseCase`].
+impl<U, W, R, I> RunCommandService<U, W, R, I>
+where
+    U: QueryUseCase,
+    W: ReportWriterServicePort,
+    R: RenderOutboundPort,
+    I: Instruments,
+{
+    /// Executes `request` once through the pre-wired [`QueryUseCase`].
     ///
     /// # Errors
     ///
@@ -49,59 +54,39 @@ impl<U: RowsUseCase, W: ReportWriter, R: Render, I: Instruments> RunCommandServi
         self.rows_use_case.rows(request).map_err(RunRefusal::Failed)
     }
 
-    /// Buffer a whole document until encoding succeeds, or stream lines directly.
-    fn write_finished(&self, report: &RunReport, out: impl Write + Send) -> Result<(), RunRefusal> {
-        let writer = &self.writer;
-        crate::output::written(
-            writer.document(),
-            out,
-            |stream| {
-                writer
-                    .write_report(report, stream)
-                    .map_err(|error| super::schemas::unwritten(&error))
-            },
-            super::schemas::unwritten,
-        )
-    }
-    /// Executes `request` first (while progress draws cleanly without an open pager), and only
-    /// then opens the render's output stream (settling progress and spawning any pager) to print
-    /// the finished `RunReport`.
+    /// Executes `request` first (while progress draws cleanly without an open pager), skips
+    /// serialization completely under `--quiet`, and otherwise opens the destination stream to
+    /// stream rows (`Document::Lines`) or write the buffered JSON document (`Document::Whole`).
     fn deliver(&self, request: RunRequest) -> Outcome {
         let render = &self.render;
         let report = match self.execute(request) {
             Ok(report) => report,
-            Err(error) => return render.fail(&error, Outcome::Error),
+            Err(error) => return render.fail(&error, error.next_action(), Outcome::Error),
         };
-        let mut ended = Ok(());
-        render.settle();
-        let delivered = render.open_stream().and_then(|mut opened| {
-            ended = opened
-                .stream()
-                .map_or(Ok(()), |out| self.write_finished(&report, out));
-            opened.finish()
-        });
-        let outcome = crate::output::delivery(delivered, Outcome::Success);
+        let ended = render
+            .write_stream(self.writer.stream_report(&report))
+            .map_err(|error| super::schemas::unwritten(&error));
         match super::schemas::delivered(ended) {
-            Ok(()) => outcome,
-            Err(error) => render.fail(&error, Outcome::Error),
+            Ok(()) => Outcome::Success,
+            Err(error) => render.fail(&error, error.next_action(), Outcome::Error),
         }
     }
 }
 
-impl<U: RowsUseCase, W: ReportWriter, R: Render, I: Instruments> RunCommandServicePort
-    for RunCommandService<U, W, R, I>
+impl<U, W, R, I> RunCommandServicePort for RunCommandService<U, W, R, I>
+where
+    U: QueryUseCase,
+    W: ReportWriterServicePort,
+    R: RenderOutboundPort,
+    I: Instruments,
 {
-    #[cfg(test)]
-    fn answer(&self, request: RunRequest, out: impl Write + Send) -> Result<(), RunRefusal> {
-        let report = self.execute(request)?;
-        self.write_finished(&report, out)
-    }
-
     fn run(self, input: RunInput) -> Outcome {
         self.kit.measure(CommandPoint::Run.into(), || {
             match input.checked(self.start.as_ref().to_owned()) {
                 Ok(request) => self.deliver(request),
-                Err(error) => self.render.fail(&error, Outcome::Failure),
+                Err(error) => self
+                    .render
+                    .fail(&error, error.next_action(), Outcome::Failure),
             }
         })
     }

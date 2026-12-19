@@ -6,13 +6,13 @@ The `ryo` command lets developers validate RyoQL queries and run them against a 
 
 ```rust
 use ryo_cli::resources::{CliRunnerServicePort as _, CommandLine};
-use ryo_language::RootPath;
-use ryo_query::WorkerCount;
+use ryo_language::author::types::RootPath;
+use ryo_query::inbound::use_cases::query::types::QueryWorkers;
 use std::process::ExitCode;
 
 let runner = ryo_cli::factory::new(
     RootPath::from(".".to_owned()),
-    WorkerCount::from(1_u32),
+    QueryWorkers::from(1_u32),
     instrumentation::Off,
 );
 let query = r#"let files = select path from "filesystem.file";

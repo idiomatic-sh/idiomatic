@@ -1,19 +1,27 @@
 //! The edge every command takes: what the command line read of where it runs, built once before the command runs and
 //! handed to it, so no command reads the process's directory, its worker count, or its own format switches.
-use crate::languages::Registered;
-use crate::output::render::interface::Render;
-use instrumentation::{Instruments, PointName};
-use ryo_language::{Dictionaries, FilePath, RootPath};
-use ryo_query::{SkippedDirectories, WorkerCount};
-use ryo_tree::trees::interface::TreesServicePort;
+use crate::output::render::types::{Format, OutputMode};
+use instrumentation::PointName;
+use ryo_language::author::types::{FilePath, RootPath};
+use ryo_language::connection::concepts::languages::types::Languages;
+use ryo_query::inbound::use_cases::query::types::QueryWorkers;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 
-/// What every command reads of where it runs: the directory the command line names as its root,
-/// the directories a walk skips, the selected render adapter, the machine's worker count,
-/// the registered language connections, and the injected instrumentation kit.
-pub(crate) struct Edge<I, R, Words, Trees> {
+/// Pure invocation context read once from the command line and handed to the selected resource.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Edge {
+    /// The project's directory: where the command reads, with no search in its ancestors.
+    pub(crate) start: RootPath,
+    /// Output format selected from `--format`, `--json`, or `--quiet`.
+    pub(crate) format: Format,
+    /// Whether stdout targets the console or an in-memory capture buffer.
+    pub(crate) mode: OutputMode,
+}
+
+/// Wired project context bound by the CLI root after connecting the linked language providers.
+pub(crate) struct WiredEdge<I, R, Words, Trees, W, P> {
     /// Inputs for constructing the selected project workflow.
-    pub(crate) project: QueryProject<I, Words, Trees>,
+    pub(crate) project: QueryProject<I, Words, Trees, W, P>,
     /// The render the command line's format picked, holding the run's progress slot.
     pub(crate) render: R,
     /// Injected instrumentation kit for the run.
@@ -21,49 +29,26 @@ pub(crate) struct Edge<I, R, Words, Trees> {
 }
 
 /// Project inputs retained until a valid query needs a worker.
-pub(crate) struct QueryProject<I, Words, Trees> {
+pub(crate) struct QueryProject<I, Words, Trees, W, P> {
     /// The project's directory: where the command reads, with no search in its ancestors.
     pub(crate) start: RootPath,
     /// The directories every walk of the project skips: those the linked languages never read.
-    pub(crate) skipped: SkippedDirectories,
+    pub(crate) skipped: Vec<FilePath>,
     /// How many threads the machine can run at once, read once where the process starts.
-    pub(crate) machine: WorkerCount,
-    /// Paired language connections registered once at startup.
-    pub(crate) registered: Registered<I, Words, Trees>,
+    pub(crate) machine: QueryWorkers,
+    /// Ordered connections shared by validation, scan and cross-file execution.
+    pub(crate) languages: Languages<W, P>,
+    /// Dictionary factory selected for every walk and worker.
+    pub(crate) dictionaries: Words,
+    /// Factory for the worker trees.
+    pub(crate) trees: Trees,
+    /// Instruments shared with the workers.
+    pub(crate) kit: I,
 }
 
-impl<I: Instruments, R: Render, Words: Dictionaries<Instruments = I>, Trees: TreesServicePort>
-    Edge<I, R, Words, Trees>
-{
-    /// Builds the command edge using the registered language set's declared skips.
-    #[must_use = "pass Edge to the dispatched resource command"]
-    pub(crate) fn new(
-        start: RootPath,
-        machine: WorkerCount,
-        registered: Registered<I, Words, Trees>,
-        render: R,
-    ) -> Self {
-        let skipped: Vec<FilePath> = registered
-            .skipped()
-            .into_iter()
-            .map(|key| FilePath::from(String::from(key)))
-            .collect();
-        Self {
-            render,
-            kit: registered.kit.clone(),
-            project: QueryProject {
-                start,
-                skipped: SkippedDirectories(skipped),
-                machine,
-                registered,
-            },
-        }
-    }
-}
-
-impl<I, R, Words, Trees> Debug for Edge<I, R, Words, Trees> {
+impl<I, R, Words, Trees, W, P> Debug for WiredEdge<I, R, Words, Trees, W, P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(Edge))
+        f.debug_struct(stringify!(WiredEdge))
             .field("start", &self.project.start)
             .field("skipped", &self.project.skipped)
             .field("machine", &self.project.machine)

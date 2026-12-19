@@ -3,8 +3,8 @@
 use divan::{self, Bencher};
 use instrumentation::Off;
 use ryo_cli::resources::{CliRunnerServicePort, CommandLine};
-use ryo_language::RootPath;
-use ryo_query::WorkerCount;
+use ryo_language::author::types::RootPath;
+use ryo_query::inbound::use_cases::query::types::QueryWorkers;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError, Suite,
 };
@@ -48,8 +48,12 @@ fn query_run_entry(bencher: Bencher<'_, '_>, count: usize) {
         OsString::from("--text"),
         OsString::from(FUNCTION_QUERY),
     ];
-    let runner = ryo_cli::factory::new(RootPath::from(root_text), WorkerCount::from(1_u32), Off);
-    bencher.bench_local(|| divan::black_box(runner.run(CommandLine(args.clone()))));
+    let runner = ryo_cli::factory::new(RootPath::from(root_text), QueryWorkers::from(1_u32), Off);
+    bencher.bench_local(|| {
+        let code = runner.run(CommandLine(args.clone()));
+        assert_eq!(code, ExitCode::SUCCESS, "query_run_entry must succeed");
+        divan::black_box(code)
+    });
 }
 
 /// Benchmarks `query validate` through `CliRunnerServicePort::run` over 1 and 4 repeated queries.
@@ -65,12 +69,13 @@ fn query_validate_entry(bencher: Bencher<'_, '_>, repeats: usize) {
     ];
     let runner = ryo_cli::factory::new(
         RootPath::from(".".to_owned()),
-        WorkerCount::from(1_u32),
+        QueryWorkers::from(1_u32),
         Off,
     );
     bencher.bench_local(|| {
         for _ in 0_usize..repeats {
-            let _code = divan::black_box(runner.run(CommandLine(args.clone())));
+            let code = divan::black_box(runner.run(CommandLine(args.clone())));
+            assert_eq!(code, ExitCode::SUCCESS, "query_validate_entry must succeed");
         }
     });
 }
@@ -261,7 +266,7 @@ fn replay() -> Result<(), ReplayError> {
     let mut suite = Suite::from_env(std::io::stdout())?;
     let bind = |kit: RecordingKit| {
         move |root, point| {
-            ryo_cli::factory::new(root, WorkerCount::from(1_u32), kit.at_point(point))
+            ryo_cli::factory::new(root, QueryWorkers::from(1_u32), kit.at_point(point))
         }
     };
     suite.run_with::<RunnerDispatch, _>(&capture, bind)?;

@@ -1,43 +1,52 @@
 //! Quiet render adapter: writes no answer and suppresses progress output.
-use crate::output::progress::{ProgressShown, ProgressSlot};
-use crate::output::render::interface::{Encoded, Render};
-use crate::output::render::types::{Document, Opened, RenderPoint, RenderSession, Stream};
+use crate::output::progress::{ProgressMode, ProgressSlotServicePort};
+use crate::output::render::interface::RenderOutboundPort;
+use crate::output::render::types::{
+    AnswerForm, Document, EncodedAnswer, Opened, RenderPoint, RenderSession, Stream,
+};
 use instrumentation::Instruments;
 use std::io::Result as IoResult;
+use tracing::subscriber::DefaultGuard;
 
 /// Suppresses stdout answers and progress lines (`--quiet`).
 #[derive(Clone, Debug)]
-pub(crate) struct QuietRender<I> {
+pub(crate) struct RenderQuietAdapter<I, P> {
     /// Instrumentation and progress for this invocation.
-    context: RenderSession<I>,
+    context: RenderSession<I, P>,
 }
 
-impl<I> QuietRender<I> {
+impl<I, P> RenderQuietAdapter<I, P> {
     /// Builds a quiet render holding `slot`.
-    #[must_use = "use QuietRender as a Render"]
-    pub(crate) const fn new(kit: I, slot: ProgressSlot) -> Self {
+    #[must_use = "use RenderQuietAdapter as a RenderOutboundPort"]
+    pub(crate) const fn new(kit: I, slot: P) -> Self {
         Self {
             context: RenderSession { kit, slot },
         }
     }
 }
 
-impl<I: Instruments> Render for QuietRender<I> {
-    fn answer_writer<A>(&self) -> Option<impl FnOnce(&A) -> IoResult<()>>
-    where
-        A: Encoded,
-    {
-        self.context
-            .kit
-            .measure(RenderPoint::Quiet.into(), || None::<fn(&A) -> IoResult<()>>)
+impl<I: Instruments, P: ProgressSlotServicePort> RenderOutboundPort for RenderQuietAdapter<I, P> {
+    fn answer_form(&self) -> AnswerForm {
+        AnswerForm::None
+    }
+
+    fn write_answer(&self, answer: IoResult<EncodedAnswer>) -> IoResult<()> {
+        self.context.kit.measure(RenderPoint::Quiet.into(), || {
+            let _suppressed: EncodedAnswer = answer?;
+            Ok(())
+        })
     }
 
     fn open_stream(&self) -> IoResult<Opened> {
-        Ok(Opened::Direct(Stream::Quiet(std::io::sink())))
+        Ok(Opened::Direct(Stream::quiet()))
     }
 
-    fn progress_shown(&self) -> ProgressShown {
-        ProgressShown::Silent
+    fn progress_mode(&self) -> ProgressMode {
+        ProgressMode::Silent
+    }
+
+    fn install_progress(&self) -> Option<DefaultGuard> {
+        self.context.slot.install(self.progress_mode())
     }
 
     fn document(&self) -> Document {

@@ -1,13 +1,91 @@
 //! Types shared across the private `Render` adapters.
-use crate::output::progress::ProgressSlot;
+use crate::outcome::Outcome;
 use anstream::adapter::StripBytes;
 use anstream::{AutoStream, ColorChoice};
 use instrumentation::PointName;
+use std::io::{BufWriter, Result as IoResult, Sink, Stdout, Write};
 #[cfg(test)]
-use std::io::Cursor;
-use std::io::{BufWriter, Result as IoResult, Sink, Stdout, StdoutLock, Write};
+use std::io::{Cursor, Error as IoError, ErrorKind};
 use std::process::{Child, ChildStdin, ExitStatus};
 use std::sync::{Arc, Mutex, PoisonError};
+
+/// Whether a render targets the interactive console or a redirected buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PagerTarget {
+    /// Output targets process stdout and may spawn a pager when stdout is a terminal.
+    Console,
+    /// Output is redirected to a buffer or test sink and must not spawn a pager.
+    Redirected,
+}
+
+/// Which representation an answer renderer consumes so callers encode only what is needed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AnswerForm {
+    /// Human-readable text (terminal or markdown).
+    Text,
+    /// Compact JSON text encoded by the command's `schemas.rs`.
+    Json,
+    /// Suppressed (`--quiet`): neither form is encoded.
+    None,
+}
+
+/// One pre-encoded answer handed to a renderer after selecting [`AnswerForm`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum EncodedAnswer {
+    /// Human-readable text for terminal or markdown output.
+    Text(String),
+    /// Compact JSON text (without trailing newline) for `--format json`.
+    Json(String),
+    /// Suppressed payload for `--quiet`.
+    None,
+}
+
+/// Plain stdout bytes collected in capture mode.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CapturedBytes(Vec<u8>);
+
+impl CapturedBytes {
+    /// Wraps captured output bytes.
+    #[must_use = "store or unwrap CapturedBytes"]
+    pub(crate) const fn new(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    /// Unwraps the collected bytes.
+    #[must_use = "use the unwrapped stdout bytes"]
+    pub(crate) fn into_vec(self) -> Vec<u8> {
+        self.0
+    }
+}
+
+/// Outcome and optional captured stdout bytes produced by one CLI invocation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct InvocationOutcome {
+    /// Process exit outcome of the invocation.
+    pub(crate) outcome: Outcome,
+    /// Captured plain stdout bytes (empty in console mode).
+    pub(crate) captured: CapturedBytes,
+}
+
+impl InvocationOutcome {
+    /// Builds an invocation outcome with no captured output bytes.
+    #[must_use = "return InvocationOutcome from command dispatch"]
+    pub(crate) const fn uncaptured(outcome: Outcome) -> Self {
+        Self {
+            outcome,
+            captured: CapturedBytes(Vec::new()),
+        }
+    }
+}
+
+/// Whether a CLI invocation writes to the console or captures stdout into a returned buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OutputMode {
+    /// Write answers directly to process stdout.
+    Console,
+    /// Capture plain answers into an in-memory buffer returned to the caller.
+    Capture,
+}
 
 /// The formats an answer is printed in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
@@ -33,36 +111,119 @@ pub(crate) enum Document {
     Lines,
 }
 
-/// Destination selected by the caller for a single invocation.
+/// Outbound destination selected by the CLI root for one invocation (`Console` or `Captured`).
+pub(crate) trait DestinationServicePort: Clone + Send + Sync + 'static {
+    /// Classifies whether this destination targets the interactive console or a redirected sink.
+    fn pager_target(&self) -> PagerTarget;
+
+    /// Writes `bytes` to this destination and flushes it, holding the stdout lock for the console.
+    ///
+    /// # Errors
+    ///
+    /// Propagates any write or flush I/O failure.
+    fn write_bytes(&self, bytes: &[u8]) -> IoResult<()>;
+
+    /// Opens a buffered stream targeting this destination.
+    fn stream(&self) -> Stream;
+
+    /// Opens a buffered stream targeting this destination with ANSI escapes stripped unconditionally.
+    fn plain_stream(&self) -> Stream;
+}
+
+/// Destination service selected by the caller for a single invocation.
 #[derive(Clone, Debug)]
-pub(crate) enum Destination {
+pub(crate) enum DestinationService {
     /// Normal process stdout with terminal detection.
     Console,
     /// Collect redirected plain text in the caller’s buffer.
     Captured(Held),
+    /// A buffer preserving ANSI escapes on `stream()` and stripping them only on `plain_stream()`,
+    /// used in tests to prove Markdown selects `plain_stream()`.
+    #[cfg(test)]
+    StyledCaptured(Held),
     /// A zero-capacity destination for checking how renderers handle refused writes.
     #[cfg(test)]
     Full,
+    /// A destination whose stream refuses every write with the supplied error kind.
+    #[cfg(test)]
+    Refusing(ErrorKind),
+    /// A destination whose stream accepts writes and refuses `flush` with the supplied error kind.
+    #[cfg(test)]
+    RefusingFlush(ErrorKind),
 }
 
-impl Destination {
-    /// Keep the console locked for the entire answer, including its final flush.
-    pub(crate) fn write(&self, body: impl FnOnce(&mut Locked) -> IoResult<()>) -> IoResult<()> {
+impl DestinationServicePort for DestinationService {
+    fn pager_target(&self) -> PagerTarget {
         match self {
-            Self::Console => body(&mut Locked::Console(anstream::stdout().lock())),
-            Self::Captured(buffer) => body(&mut Locked::Captured(Plain::new(buffer.clone()))),
+            Self::Console => PagerTarget::Console,
+            Self::Captured(_) => PagerTarget::Redirected,
             #[cfg(test)]
-            Self::Full => body(&mut Locked::Full(Cursor::new([]))),
+            Self::StyledCaptured(_) | Self::Full | Self::Refusing(_) | Self::RefusingFlush(_) => {
+                PagerTarget::Redirected
+            }
         }
     }
 
-    /// Stream a command's rows to a buffered writer.
-    pub(crate) fn stream(&self) -> Stream {
+    fn write_bytes(&self, bytes: &[u8]) -> IoResult<()> {
         match self {
-            Self::Console => Stream::Console(BufWriter::new(anstream::stdout())),
-            Self::Captured(buffer) => Stream::Captured(Plain::new(buffer.clone())),
+            Self::Console => {
+                let mut stdout = anstream::stdout().lock();
+                stdout.write_all(bytes)?;
+                stdout.flush()
+            }
+            Self::Captured(buffer) => {
+                let mut out = Plain::new(buffer.clone());
+                out.write_all(bytes)?;
+                out.flush()
+            }
             #[cfg(test)]
-            Self::Full => Stream::Full(Cursor::new([])),
+            Self::StyledCaptured(buffer) => {
+                let mut out = buffer.clone();
+                out.write_all(bytes)?;
+                out.flush()
+            }
+            #[cfg(test)]
+            Self::Full => {
+                let mut out = Cursor::new([]);
+                out.write_all(bytes)?;
+                out.flush()
+            }
+            #[cfg(test)]
+            Self::Refusing(kind) => Err(IoError::from(*kind)),
+            #[cfg(test)]
+            Self::RefusingFlush(kind) => Err(IoError::from(*kind)),
+        }
+    }
+
+    fn stream(&self) -> Stream {
+        match self {
+            Self::Console => Stream(Output::Console(BufWriter::new(anstream::stdout()))),
+            Self::Captured(buffer) => Stream(Output::Captured(Plain::new(buffer.clone()))),
+            #[cfg(test)]
+            Self::StyledCaptured(buffer) => {
+                Stream(Output::StyledCaptured(BufWriter::new(buffer.clone())))
+            }
+            #[cfg(test)]
+            Self::Full => Stream(Output::Full(Cursor::new([]))),
+            #[cfg(test)]
+            Self::Refusing(kind) => Stream(Output::Refusing(*kind)),
+            #[cfg(test)]
+            Self::RefusingFlush(kind) => Stream(Output::RefusingFlush(*kind)),
+        }
+    }
+
+    fn plain_stream(&self) -> Stream {
+        match self {
+            Self::Console => Stream(Output::PlainConsole(Plain::new(anstream::stdout()))),
+            Self::Captured(buffer) => Stream(Output::Captured(Plain::new(buffer.clone()))),
+            #[cfg(test)]
+            Self::StyledCaptured(buffer) => Stream(Output::Captured(Plain::new(buffer.clone()))),
+            #[cfg(test)]
+            Self::Full => Stream(Output::Full(Cursor::new([]))),
+            #[cfg(test)]
+            Self::Refusing(kind) => Stream(Output::Refusing(*kind)),
+            #[cfg(test)]
+            Self::RefusingFlush(kind) => Stream(Output::RefusingFlush(*kind)),
         }
     }
 }
@@ -97,18 +258,20 @@ impl Opened {
     }
 }
 
-/// A completed answer holds the stdout lock on the caller's thread.
-type Locked = Output<AutoStream<StdoutLock<'static>>>;
-
 /// Reports use a buffered console and can move to a worker thread.
-pub(crate) type Stream = Output<BufWriter<AutoStream<Stdout>>>;
+pub(crate) struct Stream(Output<BufWriter<AutoStream<Stdout>>>);
 
 /// Output opened for one answer or report.
 pub(crate) enum Output<C> {
     /// The invocation's console writer.
     Console(C),
+    /// Process stdout with ANSI escapes stripped unconditionally (used by Markdown).
+    PlainConsole(Plain<AutoStream<Stdout>>),
     /// Plain output captured by the caller.
     Captured(Plain<Held>),
+    /// Styled output captured without stripping ANSI (used to test `stream()` vs `plain_stream()`).
+    #[cfg(test)]
+    StyledCaptured(BufWriter<Held>),
     /// A pager that accepts ANSI styles.
     StyledPager(BufWriter<ChildStdin>),
     /// A pager with styles disabled.
@@ -118,16 +281,43 @@ pub(crate) enum Output<C> {
     /// A writer that refuses every nonempty write.
     #[cfg(test)]
     Full(Cursor<[u8; 0]>),
+    /// A writer that refuses every write with the supplied error kind.
+    #[cfg(test)]
+    Refusing(ErrorKind),
+    /// A writer that accepts writes and refuses `flush` with the supplied error kind.
+    #[cfg(test)]
+    RefusingFlush(ErrorKind),
 }
 
 impl Stream {
     /// Apply the console's resolved style policy to the pager pipe.
     pub(crate) fn pager(input: ChildStdin, choice: ColorChoice) -> Self {
         if choice == ColorChoice::Never {
-            Self::PlainPager(Plain::new(input))
+            Self(Output::PlainPager(Plain::new(input)))
         } else {
-            Self::StyledPager(BufWriter::new(input))
+            Self(Output::StyledPager(BufWriter::new(input)))
         }
+    }
+
+    /// Suppressed output stream for `--quiet`.
+    pub(crate) fn quiet() -> Self {
+        Self(Output::Quiet(std::io::sink()))
+    }
+
+    /// Returns `true` when this stream is backed by the unconditional ANSI-stripping console.
+    #[cfg(test)]
+    pub(crate) fn is_plain_console(&self) -> bool {
+        matches!(self.0, Output::PlainConsole(_))
+    }
+}
+
+impl Write for Stream {
+    fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> IoResult<()> {
+        self.0.flush()
     }
 }
 
@@ -135,24 +325,38 @@ impl<C: Write> Write for Output<C> {
     fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
         match self {
             Self::Console(out) => out.write(buf),
+            Self::PlainConsole(out) => out.write(buf),
             Self::Captured(out) => out.write(buf),
+            #[cfg(test)]
+            Self::StyledCaptured(out) => out.write(buf),
             Self::StyledPager(out) => out.write(buf),
             Self::PlainPager(out) => out.write(buf),
             Self::Quiet(out) => out.write(buf),
             #[cfg(test)]
             Self::Full(out) => out.write(buf),
+            #[cfg(test)]
+            Self::Refusing(kind) => Err(IoError::from(*kind)),
+            #[cfg(test)]
+            Self::RefusingFlush(_) => Ok(buf.len()),
         }
     }
 
     fn flush(&mut self) -> IoResult<()> {
         match self {
             Self::Console(out) => out.flush(),
+            Self::PlainConsole(out) => out.flush(),
             Self::Captured(out) => out.flush(),
+            #[cfg(test)]
+            Self::StyledCaptured(out) => out.flush(),
             Self::StyledPager(out) => out.flush(),
             Self::PlainPager(out) => out.flush(),
             Self::Quiet(out) => out.flush(),
             #[cfg(test)]
             Self::Full(out) => out.flush(),
+            #[cfg(test)]
+            Self::Refusing(_) => Ok(()),
+            #[cfg(test)]
+            Self::RefusingFlush(kind) => Err(IoError::from(*kind)),
         }
     }
 }
@@ -191,7 +395,8 @@ impl<W: Write> Write for Plain<W> {
 /// Production calls that render a command result.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RenderPoint {
-    /// Encode rows, including writes and flush for streamed output. Buffered delivery runs later.
+    /// Encode and deliver rows (streamed row-by-row for `Document::Lines`, buffered whole-document
+    /// before writing and flushing for `Document::Whole`).
     Rows,
     /// Write the JSON document and trailing newline.
     Json,
@@ -221,11 +426,11 @@ impl From<RenderPoint> for PointName {
 
 /// Run-scoped state shared by the render implementations.
 #[derive(Clone, Debug)]
-pub(crate) struct RenderSession<I> {
+pub(crate) struct RenderSession<I, P> {
     /// The root's choice of instruments.
     pub(crate) kit: I,
     /// The progress display for this invocation.
-    pub(crate) slot: ProgressSlot,
+    pub(crate) slot: P,
 }
 
 /// Captured output shared by the invocation and its selected destination.

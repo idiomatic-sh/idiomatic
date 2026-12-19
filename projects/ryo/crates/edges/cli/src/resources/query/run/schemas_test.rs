@@ -3,13 +3,15 @@ use super::super::interface::RunArguments;
 use super::RunSchemaError;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Selection, Word};
-use crate::output::progress::ProgressSlot;
+use crate::output::progress::ProgressService;
 use crate::output::render::factory as render_factory;
-use crate::output::render::interface::Render as _;
-use crate::output::render::types::{Destination, Format};
+use crate::output::render::interface::RenderOutboundPort as _;
+use crate::output::render::types::{DestinationService, Format};
+use crate::output::{PresentationServicePort as _, ReportWriterServicePort as _, RowWriter};
 use clap::Parser;
 use instrumentation::Off;
-use std::io::{Error as IoError, ErrorKind, Result as IoResult, Write};
+use ryo_query::inbound::use_cases::query::types::RunReport;
+use std::io::ErrorKind;
 
 /// What a row gives the schemas: a command line, as clap reads it, or the error a stream refuses
 /// every write of the JSON answer with.
@@ -138,32 +140,22 @@ fn fails() {
     cases::run(CASES, Word::Fails, subject);
 }
 
-/// A stream whose every write ends in `kind`: a reader that closed, or a disk that is full.
-struct Refusing(ErrorKind);
-
-impl Write for Refusing {
-    fn write(&mut self, _buf: &[u8]) -> IoResult<usize> {
-        Err(IoError::from(self.0))
-    }
-
-    fn flush(&mut self) -> IoResult<()> {
-        Err(IoError::from(self.0))
-    }
-}
-
 /// How the run ends when its whole JSON answer is written onto a refusing stream.
 fn json_ended_by(kind: ErrorKind) -> Result<(), RunSchemaError> {
     let json_render = render_factory::render(
         Format::Json,
-        ProgressSlot::default(),
-        Destination::Console,
+        ProgressService::default(),
+        DestinationService::Refusing(kind),
         Off,
     );
-    let ended = crate::output::written(
+    let writer = RowWriter::new(
+        ryo_relations::cells::factory::new(Off),
         json_render.document(),
-        Refusing(kind),
-        |mut held| Write::write_all(&mut held, b"{}").map_err(|error| super::unwritten(&error)),
-        super::unwritten,
+        Off,
     );
+    let report = RunReport::default();
+    let ended = json_render
+        .write_stream(writer.stream_report(&report))
+        .map_err(|error| super::unwritten(&error));
     super::delivered(ended)
 }

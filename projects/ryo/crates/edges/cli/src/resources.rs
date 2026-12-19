@@ -2,6 +2,7 @@
 //! command line itself answers: help, the version, usage errors, `--no-color` and a panic.
 use crate::outcome::Outcome;
 use crate::output::FormatSwitch;
+use crate::output::render::types::{CapturedBytes, InvocationOutcome, OutputMode};
 use anstream::ColorChoice;
 use clap::{Arg, ArgAction, Command, CommandFactory, Error as ClapError};
 use query::QueryCommand;
@@ -38,7 +39,7 @@ struct Cli {
 
 /// The resources.
 #[derive(clap::Subcommand)]
-enum Resource {
+pub(crate) enum Resource {
     /// RyoQL queries: check one, or run it over a repository.
     #[command(subcommand)]
     Query(QueryCommand),
@@ -107,17 +108,24 @@ fn report_panics() {
     std::panic::set_hook(Box::new(crate::output::panicked));
 }
 
-/// Prints clap's own answer, help, the version or a usage error, on the stream clap
-/// chooses, and ends as clap does: help and the version as [`crate::outcome::Outcome::Success`], a usage
-/// error as [`crate::outcome::Outcome::Error`]. A reader that closed the pipe does not make help fail.
-fn usage(error: &ClapError) -> Outcome {
+/// Delivers clap's own answer: help, version, or usage error. In [`OutputMode::Capture`],
+/// successful help and version responses are captured without touching process stdout; usage errors
+/// always go to stderr. A reader that closed the pipe does not make help fail.
+fn usage(error: &ClapError, mode: OutputMode) -> InvocationOutcome {
+    if !error.use_stderr() && mode == OutputMode::Capture {
+        return InvocationOutcome {
+            outcome: Outcome::Success,
+            captured: CapturedBytes::new(error.render().to_string().into_bytes()),
+        };
+    }
     let outcome = if error.use_stderr() {
         Outcome::Error
     } else {
         Outcome::Success
     };
-    match error.print() {
+    let final_outcome = match error.print() {
         Err(failed) if failed.kind() != ErrorKind::BrokenPipe => Outcome::Error,
         Ok(()) | Err(_) => outcome,
-    }
+    };
+    InvocationOutcome::uncaptured(final_outcome)
 }

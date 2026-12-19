@@ -4,7 +4,8 @@ use super::ValidateSchemaError;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use clap::Parser;
-use ryo_ryoql::{QueryView, RyoQlQuery};
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 
 /// The command line, as clap reads it.

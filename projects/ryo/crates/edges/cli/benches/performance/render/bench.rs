@@ -1,5 +1,5 @@
 //! Compare all answer formats for the same command and query.
-use super::{CommandLine, FUNCTION_QUERY, Off, OsString, RootPath, WorkerCount};
+use super::{CommandLine, FUNCTION_QUERY, Off, OsString, QueryWorkers, RootPath};
 use divan::{self, Bencher};
 use ryo_cli::resources::CliRunnerServicePort as _;
 
@@ -17,7 +17,7 @@ fn validation_answer(bencher: Bencher<'_, '_>, format: &str) {
     }
     let runner = ryo_cli::factory::new(
         RootPath::from(".".to_owned()),
-        WorkerCount::from(1_u32),
+        QueryWorkers::from(1_u32),
         Off,
     );
     let (status, _) = runner.run_captured(CommandLine(args.clone()));

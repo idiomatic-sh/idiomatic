@@ -2,11 +2,11 @@
 use super::interface::{ValidateArguments, ValidateCommandServicePort as _};
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::outcome::Outcome;
-use crate::output::progress::ProgressSlot;
-use crate::output::render::adapters::quiet::adapter::QuietRender;
+use crate::output::progress::ProgressService;
+use crate::output::render::adapters::quiet::adapter::RenderQuietAdapter;
 use instrumentation::recording::{Recorder, RecordingError};
-use ryo_operators::{OperatorCatalogService, OperatorItems, StepCount};
-use ryo_ryoql::{Attribution, QuerySpan};
+use ryo_operators::run::types::StepCount;
+use ryo_ryoql::query_tokens::types::{Attribution, QuerySpan};
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, ValidateRequest};
@@ -31,12 +31,14 @@ const QUERY: &str = "let f = select * from \"function\"; emit f subject file key
 struct Fixture {
     /// The only choice varied by the cases.
     operation: Verdict,
-    /// Spell any reported operators.
-    operators: OperatorCatalogService<Recorder>,
+    /// Recorder passed to operator bindings.
+    bindings_kit: Recorder,
+    /// Recorder passed to the operator catalog.
+    operators_kit: Recorder,
     /// Record command execution.
     kit: Recorder,
     /// Suppress standard output.
-    output: QuietRender<Recorder>,
+    output: RenderQuietAdapter<Recorder, ProgressService>,
     /// Unchanged arguments.
     arguments: ValidateArguments,
 }
@@ -53,8 +55,9 @@ fn fixture(verdict: Result<ValidateReport, ValidateError>) -> Input {
     let kit = Recorder::default();
     Fixture {
         operation: Verdict(verdict),
-        operators: OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
-        output: QuietRender::new(kit.clone(), ProgressSlot::default()),
+        bindings_kit: kit.clone(),
+        operators_kit: kit.clone(),
+        output: RenderQuietAdapter::new(kit.clone(), ProgressService::default()),
         kit,
         arguments: ValidateArguments {
             text: QUERY.to_owned(),
@@ -96,8 +99,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Check the command through its executable contract.
 fn subject(input: Input) -> Result<Value, Failure> {
     let log = input.kit.clone();
-    let command =
-        super::composition::build(input.operation, input.operators, input.kit, input.output);
+    let bindings = ryo_operators::operator_catalog::concepts::operator_bindings::factory::new(
+        input.bindings_kit,
+    );
+    let operators = ryo_operators::operator_catalog::factory::new(bindings, input.operators_kit);
+    let command = super::composition::build(input.operation, operators, input.kit, input.output);
     let outcome = command.run(input.arguments);
     let snapshot = log.snapshot()?;
     let worker = &snapshot.threads[&std::thread::current().id()];

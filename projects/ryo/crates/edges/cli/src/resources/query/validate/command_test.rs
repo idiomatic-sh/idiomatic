@@ -2,14 +2,13 @@
 use super::interface::{ValidateArguments, ValidateCommandServicePort as _};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::languages::LanguageRegistry;
 use crate::outcome::Outcome;
-use crate::output::progress::ProgressSlot;
+use crate::output::progress::ProgressService;
 use crate::output::render::factory as render_factory;
-use crate::output::render::types::{Destination, Format, Held};
+use crate::output::render::types::{DestinationService, Format, Held};
 use clap::Parser;
 use instrumentation::recording::Recorder;
-use ryo_language::ProjectInputsServicePort as _;
+use ryo_language::author::concepts::{files, project_context};
 use std::borrow::Cow;
 
 /// The command line or a check of the selected grammar.
@@ -100,16 +99,15 @@ fn subject(input: Input) -> Result<Value, Failure> {
     let held = Held::default();
     let output = render_factory::render(
         Format::Terminal,
-        ProgressSlot::default(),
-        Destination::Captured(held.clone()),
+        ProgressService::default(),
+        DestinationService::Captured(held.clone()),
         kit.clone(),
     );
-    let registered = LanguageRegistry::new(
+    let registered = crate::factory::connect_languages(
         kit.clone(),
-        |kit| ryo_language::factory::new(kit).files(),
-        |kit| ryo_language::factory::new(kit).context(),
+        files::factory::new,
+        project_context::factory::new,
     )
-    .connect()
     .expect("all nine languages link");
     let command = crate::factory::validation(registered.languages, kit.clone(), output);
     let expected = u64::from(!parsed.arguments.text.trim().is_empty());

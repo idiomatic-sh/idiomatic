@@ -1,32 +1,31 @@
 //! Terminal render adapter: styled text on a terminal via the resolved pager (`$PAGER` or `less -FRX`).
 use crate::output::pager;
 use crate::output::pager::PagerCommand;
-use crate::output::progress::{ProgressShown, ProgressSlot};
-use crate::output::render::interface::{Encoded, Render};
-use crate::output::render::types::{Destination, Document, Opened, RenderPoint, RenderSession};
+use crate::output::progress::{ProgressMode, ProgressSlotServicePort};
+use crate::output::render::interface::RenderOutboundPort;
+use crate::output::render::types::{
+    AnswerForm, DestinationServicePort, Document, EncodedAnswer, Opened, RenderPoint,
+    RenderSession, Stream,
+};
 use instrumentation::Instruments;
-use std::io::Result as IoResult;
+use std::io::{Error as IoError, ErrorKind, Result as IoResult};
+use tracing::subscriber::DefaultGuard;
 
 /// Renders answers as terminal text through `pager`, drawing progress into `slot`.
 #[derive(Clone, Debug)]
-pub(crate) struct TerminalRender<I> {
+pub(crate) struct RenderTerminalAdapter<I, P, D> {
     /// Instrumentation and progress for this invocation.
-    context: RenderSession<I>,
+    context: RenderSession<I, P>,
     /// Answer destination chosen at composition.
-    destination: Destination,
+    destination: D,
     /// Optional resolved terminal pager command (`None` disables paging).
     pager: Option<PagerCommand>,
 }
 
-impl<I> TerminalRender<I> {
+impl<I, P, D> RenderTerminalAdapter<I, P, D> {
     /// Builds a terminal render holding `slot` and `pager`.
-    #[must_use = "use TerminalRender as a Render"]
-    pub(crate) const fn new(
-        kit: I,
-        slot: ProgressSlot,
-        pager: Option<PagerCommand>,
-        destination: Destination,
-    ) -> Self {
+    #[must_use = "use RenderTerminalAdapter as a RenderOutboundPort"]
+    pub(crate) const fn new(kit: I, slot: P, pager: Option<PagerCommand>, destination: D) -> Self {
         Self {
             context: RenderSession { kit, slot },
             destination,
@@ -35,24 +34,44 @@ impl<I> TerminalRender<I> {
     }
 }
 
-impl<I: Instruments> Render for TerminalRender<I> {
-    fn answer_writer<A>(&self) -> Option<impl FnOnce(&A) -> IoResult<()>>
-    where
-        A: Encoded,
-    {
-        Some(move |answer: &A| {
-            self.context.kit.measure(RenderPoint::Terminal.into(), || {
-                pager::page_display(self.pager.as_ref(), &self.destination, answer)
-            })
+impl<I: Instruments, P: ProgressSlotServicePort, D: DestinationServicePort> RenderOutboundPort
+    for RenderTerminalAdapter<I, P, D>
+{
+    fn answer_form(&self) -> AnswerForm {
+        AnswerForm::Text
+    }
+
+    fn write_answer(&self, answer: IoResult<EncodedAnswer>) -> IoResult<()> {
+        self.context.kit.measure(RenderPoint::Terminal.into(), || {
+            let EncodedAnswer::Text(text) = answer? else {
+                return Err(IoError::new(
+                    ErrorKind::InvalidInput,
+                    "expected text answer",
+                ));
+            };
+            match pager::open_pager(self.pager.as_ref(), self.destination.pager_target())? {
+                Some((child, choice)) => pager::write_pager(child, choice, &text),
+                None => self.destination.write_bytes(text.as_bytes()),
+            }
         })
     }
 
     fn open_stream(&self) -> IoResult<Opened> {
-        pager::open_stream(self.pager.as_ref(), &self.destination)
+        match pager::open_pager(self.pager.as_ref(), self.destination.pager_target())? {
+            Some((mut child, choice)) => {
+                let input = child.stdin.take().map(|pipe| Stream::pager(pipe, choice));
+                Ok(Opened::Pager(child, input))
+            }
+            None => Ok(Opened::Direct(self.destination.stream())),
+        }
     }
 
-    fn progress_shown(&self) -> ProgressShown {
-        ProgressShown::Drawn(self.context.slot.clone())
+    fn progress_mode(&self) -> ProgressMode {
+        ProgressMode::Drawn
+    }
+
+    fn install_progress(&self) -> Option<DefaultGuard> {
+        self.context.slot.install(self.progress_mode())
     }
 
     fn document(&self) -> Document {

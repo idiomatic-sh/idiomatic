@@ -4,10 +4,9 @@
 //! starts the pager, is the terminal's boundary.
 //! Missing pager executables fall back to writing straight to the destination; other spawn or wait errors
 //! propagate to the caller.
-use crate::output::render::types::{Destination, Opened, Stream};
-use anstream::AutoStream;
+use crate::output::render::types::{PagerTarget, Stream};
+use anstream::{AutoStream, ColorChoice};
 use std::ffi::OsString;
-use std::fmt::Display;
 use std::io::{ErrorKind, IsTerminal as _, Result as IoResult, Write as _};
 use std::process::{Child, Command, ExitStatus, Stdio};
 
@@ -27,7 +26,7 @@ pub(crate) struct PagerCommand {
 impl PagerCommand {
     /// Default pager command (`less -FRX`): quit when the answer fits one screen, keep ANSI
     /// styles, and leave output on the screen.
-    #[must_use = "inject the default PagerCommand into TerminalRender"]
+    #[must_use = "inject the default PagerCommand into RenderTerminalAdapter"]
     pub(crate) fn default_less() -> Self {
         Self {
             program: "less".to_owned(),
@@ -37,7 +36,7 @@ impl PagerCommand {
 
     /// Resolves the pager from the `PAGER` environment variable, falling back to `less -FRX` when
     /// unset and returning `None` when empty or `cat`.
-    #[must_use = "inject the resolved Option<PagerCommand> into TerminalRender"]
+    #[must_use = "inject the resolved Option<PagerCommand> into RenderTerminalAdapter"]
     pub(crate) fn from_env() -> Option<Self> {
         Self::from_var(std::env::var_os("PAGER"))
     }
@@ -67,36 +66,37 @@ impl PagerCommand {
     }
 }
 
-/// Writes `answer`'s text through `pager` for a terminal console, styled as stdout would be,
-/// and straight to the destination otherwise or when paging is disabled or the pager executable is not
-/// installed. A pager the user quit early (`BrokenPipe`) took what they wanted.
+/// Spawns `pager` when `target` is [`PagerTarget::Console`] and stdout is a terminal, returning
+/// the child process together with stdout's resolved color choice.
 ///
 /// # Errors
 ///
-/// Returns an I/O error if writing to stdout fails or spawning/waiting on the pager fails for
-/// reasons other than `NotFound` or `BrokenPipe`.
-pub(crate) fn page_display(
+/// Returns any spawn failure other than a missing pager executable (`NotFound`).
+pub(crate) fn open_pager(
     pager: Option<&PagerCommand>,
-    destination: &Destination,
-    answer: &impl Display,
-) -> IoResult<()> {
+    target: PagerTarget,
+) -> IoResult<Option<(Child, ColorChoice)>> {
     let stdout = std::io::stdout();
-    let child = match pager
-        .filter(|_| matches!(destination, Destination::Console) && stdout.is_terminal())
-    {
-        Some(configured) => spawned(configured.command())?,
-        None => None,
-    };
-    let Some(mut child) = child else {
-        return destination.write(|locked| {
-            write!(locked, "{answer}")?;
-            locked.flush()
-        });
+    let Some(configured) = pager.filter(|_| target == PagerTarget::Console && stdout.is_terminal())
+    else {
+        return Ok(None);
     };
     let choice = AutoStream::choice(&stdout);
+    Ok(spawned(configured.command())?.map(|child| (child, choice)))
+}
+
+/// Pipes `text` into a spawned pager `child` styled according to `choice`, then waits for it to exit.
+/// A pager the user quit early (`BrokenPipe`) took what they wanted.
+///
+/// # Errors
+///
+/// Returns an I/O error if writing to the pager fails for reasons other than `BrokenPipe` or if
+/// waiting on the child process fails.
+pub(crate) fn write_pager(mut child: Child, choice: ColorChoice, text: &str) -> IoResult<()> {
     let written = child.stdin.take().map_or(Ok(()), |pipe| {
         let mut styled = Stream::pager(pipe, choice);
-        write!(styled, "{answer}").and_then(|()| styled.flush())
+        styled.write_all(text.as_bytes())?;
+        styled.flush()
     });
     // The pager's own exit status is the user's business (they may quit any way they like); only waiting matters.
     let _: ExitStatus = child.wait()?;
@@ -104,29 +104,6 @@ pub(crate) fn page_display(
         Err(failed) if failed.kind() == ErrorKind::BrokenPipe => Ok(()),
         other => other,
     }
-}
-
-/// Open the terminal pager when enabled, falling back to the normal destination.
-///
-/// # Errors
-/// Returns any spawn failure other than a missing pager executable.
-pub(crate) fn open_stream(
-    pager: Option<&PagerCommand>,
-    destination: &Destination,
-) -> IoResult<Opened> {
-    let stdout = std::io::stdout();
-    let child = match pager
-        .filter(|_| matches!(destination, Destination::Console) && stdout.is_terminal())
-    {
-        Some(configured) => spawned(configured.command())?,
-        None => None,
-    };
-    let Some(mut child) = child else {
-        return Ok(Opened::Direct(destination.stream()));
-    };
-    let choice = AutoStream::choice(&stdout);
-    let input = child.stdin.take().map(|pipe| Stream::pager(pipe, choice));
-    Ok(Opened::Pager(child, input))
 }
 
 /// Starts `command` with piped stdin; returns `Ok(None)` when the executable is not installed so

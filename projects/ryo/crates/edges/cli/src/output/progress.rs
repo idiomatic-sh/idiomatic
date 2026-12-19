@@ -3,12 +3,14 @@
 //! (`tracing::info!(target: "progress", "checking {phase}")`), drawn with indicatif, only
 //! when stderr is a terminal and `--quiet` was not asked.
 //!
-//! No process-global static holds the line: [`ProgressSlot`] is created once per run, handed to
-//! the selected render, drawn into by the tracing layer, and settled when printing or exiting.
+//! No process-global static holds the line: [`ProgressService`] is created once per run at the
+//! composition root, handed behind [`ProgressSlotServicePort`] to the selected render, drawn into
+//! by the scoped tracing layer, and settled when printing or exiting.
 use indicatif::ProgressBar;
 use std::io::IsTerminal as _;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
+use tracing::subscriber::DefaultGuard;
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::field::MakeVisitor as _;
@@ -16,38 +18,60 @@ use tracing_subscriber::filter::Targets;
 use tracing_subscriber::fmt::format;
 use tracing_subscriber::fmt::format::Writer;
 use tracing_subscriber::layer::{Context, SubscriberExt as _};
-use tracing_subscriber::registry::LookupSpan;
 
 #[cfg(test)]
 #[path = "progress_test.rs"]
 mod tests;
 
 /// Whether a render draws a progress line on stderr.
-#[derive(Clone, Debug)]
-pub(crate) enum ProgressShown {
-    /// Draw progress events into this slot when stderr is a terminal.
-    Drawn(ProgressSlot),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProgressMode {
+    /// Draw progress events into the bound progress service when stderr is a terminal.
+    Drawn,
     /// Suppress progress output (`--quiet`).
     Silent,
+}
+
+/// Port controlling one run's scoped stderr progress line without exposing concrete mutex state.
+pub(crate) trait ProgressSlotServicePort: Clone + Send + Sync + 'static {
+    /// Clears the progress line so an answer or error starts on a clean line.
+    fn settle(&self);
+
+    /// Installs a scoped default tracing subscriber drawing progress events when `mode` is
+    /// [`ProgressMode::Drawn`] and stderr is a terminal.
+    #[must_use = "keep the returned DefaultGuard alive for the duration of the command"]
+    fn install(&self, mode: ProgressMode) -> Option<DefaultGuard>;
+}
+
+/// RAII guard settling a [`ProgressSlotServicePort`] on normal return and panic unwinding.
+pub(crate) struct ProgressSettleGuard<P: ProgressSlotServicePort> {
+    /// Progress service cleared when this guard drops.
+    slot: P,
+}
+
+impl<P: ProgressSlotServicePort> ProgressSettleGuard<P> {
+    /// Wraps `slot` so dropping the returned guard always settles its progress line.
+    #[must_use = "bind ProgressSettleGuard to keep it alive until the invocation completes"]
+    pub(crate) const fn new(slot: P) -> Self {
+        Self { slot }
+    }
+}
+
+impl<P: ProgressSlotServicePort> Drop for ProgressSettleGuard<P> {
+    fn drop(&mut self) {
+        self.slot.settle();
+    }
 }
 
 /// The run's one progress line, shared between the tracing layer that draws into it and the
 /// render that settles it before answers or errors.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ProgressSlot {
+pub(crate) struct ProgressService {
     /// Active indicatif spinner when a progress event has been drawn.
     line: Arc<Mutex<Option<ProgressBar>>>,
 }
 
-impl ProgressSlot {
-    /// Clears the progress line so an answer or error starts on a clean line.
-    pub(crate) fn settle(&self) {
-        let active = std::mem::take(&mut *self.line.lock().unwrap_or_else(PoisonError::into_inner));
-        if let Some(bar) = active {
-            bar.finish_and_clear();
-        }
-    }
-
+impl ProgressService {
     /// Updates or starts the progress spinner with `message`.
     fn update(&self, message: String) {
         self.line
@@ -63,13 +87,13 @@ impl ProgressSlot {
 
     /// Mark the line active without drawing on the test process's terminal.
     #[cfg(test)]
-    pub(super) fn mark_active(&self) {
+    pub(crate) fn mark_active(&self) {
         *self.line.lock().unwrap_or_else(PoisonError::into_inner) = Some(ProgressBar::hidden());
     }
 
     /// Asserts that no progress bar is currently drawn (used in unit tests).
     #[cfg(test)]
-    pub(super) fn assert_no_bar(&self) {
+    pub(crate) fn assert_no_bar(&self) {
         assert!(
             self.line
                 .lock()
@@ -80,58 +104,30 @@ impl ProgressSlot {
     }
 }
 
-/// The progress line's two cases, named in place of an `Option`.
-#[derive(Debug)]
-pub(crate) enum ProgressLine<L> {
-    /// Stderr is a terminal and `--quiet` was not asked: the layer that draws the line.
-    Drawn(L),
-    /// Stderr is a file or a pipe, or `--quiet` was asked: nothing is installed.
-    Silent,
-}
+impl ProgressSlotServicePort for ProgressService {
+    fn settle(&self) {
+        let active = std::mem::take(&mut *self.line.lock().unwrap_or_else(PoisonError::into_inner));
+        if let Some(bar) = active {
+            bar.finish_and_clear();
+        }
+    }
 
-/// The tracing layer that draws each `progress` event into `shown`'s [`ProgressSlot`]:
-/// present only when stderr is a terminal and `shown` is [`ProgressShown::Drawn`].
-#[must_use = "install the returned ProgressLine into the tracing subscriber"]
-pub(crate) fn layer<S>(shown: ProgressShown) -> ProgressLine<impl Layer<S>>
-where
-    S: Subscriber + for<'span> LookupSpan<'span>,
-{
-    match shown {
-        ProgressShown::Drawn(slot) if std::io::stderr().is_terminal() => {
-            ProgressLine::Drawn(Layer::with_filter(
-                Progress { slot },
+    fn install(&self, mode: ProgressMode) -> Option<DefaultGuard> {
+        (mode == ProgressMode::Drawn && std::io::stderr().is_terminal()).then(|| {
+            let layer = Layer::with_filter(
+                self.clone(),
                 Targets::new().with_target("progress", Level::INFO),
-            ))
-        }
-        ProgressShown::Drawn(_) | ProgressShown::Silent => ProgressLine::Silent,
+            );
+            let subscriber = tracing_subscriber::registry().with(layer);
+            tracing::subscriber::set_default(subscriber)
+        })
     }
 }
 
-/// Runs `body` with the progress layer installed as the scoped default subscriber when stderr is
-/// a terminal and `shown` draws progress; runs `body` directly otherwise.
-///
-/// Using a scoped default instead of a process-global subscriber keeps repeated in-process CLI
-/// runs free of global-subscriber conflicts on a terminal.
-pub(crate) fn with_progress<R>(shown: ProgressShown, body: impl FnOnce() -> R) -> R {
-    match layer(shown) {
-        ProgressLine::Drawn(progress) => {
-            let subscriber = tracing_subscriber::registry().with(progress);
-            tracing::subscriber::with_default(subscriber, body)
-        }
-        ProgressLine::Silent => body(),
-    }
-}
-
-/// Draws each `progress` event's message into `slot`.
-struct Progress {
-    /// Shared progress line handle owned by the run.
-    slot: ProgressSlot,
-}
-
-impl<S: Subscriber> Layer<S> for Progress {
+impl<S: Subscriber> Layer<S> for ProgressService {
     fn on_event(&self, event: &Event<'_>, _context: Context<'_, S>) {
-        let message = message(event);
-        self.slot.update(message);
+        let text = message(event);
+        self.update(text);
     }
 }
 

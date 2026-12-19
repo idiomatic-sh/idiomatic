@@ -1,6 +1,7 @@
 //! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
 use instrumentation::recording::Recorder;
-use ryo_ryoql::{QuerySourceId, QueryView, Syntax};
+use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
+use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
 use std::fmt::Debug;
 use std::panic::AssertUnwindSafe;
 
@@ -125,20 +126,40 @@ where
 /// Check that a command's chosen grammar reports both paths to its supplied recorder.
 pub(crate) fn check_grammar<S>(build: impl FnOnce(Recorder) -> S)
 where
-    S: Syntax,
+    S: RyoQlSyntaxServicePort,
 {
     let kit = Recorder::default();
     let reader = build(kit.clone());
-    let _program = reader
+    let program = reader
         .read("let hits = source(); emit hits subject file key(file);".into())
         .expect("root with a call");
-    let _module = reader
+    assert_eq!(
+        program.steps.len(),
+        1_usize,
+        "root program parses its one let step"
+    );
+    assert_eq!(
+        program.emit.step.0.as_ref(),
+        "hits",
+        "root program preserves the emitted step name"
+    );
+    let module = reader
         .read_fragment(
             &QuerySourceId::from(QueryView::from("lib.ryoql")),
             r#"output relation<file:file>; let hits=select file from "function"; return hits;"#
                 .into(),
         )
         .expect("named fragment with a select");
+    assert_eq!(
+        module.steps.len(),
+        1_usize,
+        "fragment parses its one let step"
+    );
+    assert_eq!(
+        module.result.step.0.as_ref(),
+        "hits",
+        "fragment preserves its returned step name"
+    );
     let snapshot = kit.snapshot().expect("balanced document reads");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     for point in [

@@ -1,13 +1,6 @@
 //! Parsed input and the contract for running a checked query.
-#[cfg(test)]
-use super::schemas::RunSchemaError as RunRefusal;
 use crate::outcome::Outcome;
-use ryo_query::MemoryBudget;
-
-#[cfg(test)]
-use ryo_query::RunRequest;
-#[cfg(test)]
-use std::io::Write;
+use ryo_query::inbound::use_cases::query::types::MemorySelection;
 
 /// The arguments of `query run`.
 #[derive(Clone, Debug, clap::Args)]
@@ -32,10 +25,6 @@ pub(crate) struct RunArguments {
 pub(crate) trait RunCommandServicePort {
     /// Check and deliver a query, opening the destination only after rows succeed.
     fn run(self, input: RunInput) -> Outcome;
-
-    /// Exercise the selected provider and encoder with a fallible test stream.
-    #[cfg(test)]
-    fn answer(&self, request: RunRequest, out: impl Write + Send) -> Result<(), RunRefusal>;
 }
 
 /// Invocation settings separated from the command's runtime input.
@@ -43,7 +32,7 @@ pub(crate) struct RunOptions {
     /// Queries and output limit.
     pub(crate) input: RunInput,
     /// Memory configuration for this invocation.
-    pub(crate) memory: MemoryBudget,
+    pub(crate) memory: MemorySelection,
 }
 
 /// Runtime values to validate before starting the workflow.

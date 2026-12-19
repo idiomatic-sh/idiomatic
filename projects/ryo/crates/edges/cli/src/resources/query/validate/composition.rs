@@ -1,18 +1,18 @@
 //! Bind the validation workflow, operator names, recorder and presentation adapter.
 
 use super::interface::ValidateCommandServicePort;
-use crate::output::render::interface::Render;
+use crate::output::render::interface::RenderOutboundPort;
 use instrumentation::Instruments;
-use ryo_operators::operator_catalog::interface::OperatorCatalog;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 
 /// Construct the command with the supplied collaborators.
 #[must_use = "run the selected command"]
 pub(crate) fn build(
     operation: impl ValidateUseCase,
-    operators: impl OperatorCatalog,
+    operators: impl OperatorCatalogServicePort,
     kit: impl Instruments,
-    output: impl Render,
+    output: impl RenderOutboundPort,
 ) -> impl ValidateCommandServicePort {
     super::factory::new(operation, operators, kit, output)
 }

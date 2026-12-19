@@ -1,41 +1,48 @@
-//! Picks the one [`Render`] adapter for the parsed `--format`, holding the run's [`ProgressSlot`].
+//! Picks the one [`RenderOutboundPort`] adapter for the parsed `--format`, holding the run's progress service.
 use crate::output::pager::PagerCommand;
-use crate::output::progress::{ProgressShown, ProgressSlot};
-use crate::output::render::adapters::json::adapter::JsonRender;
-use crate::output::render::adapters::markdown::adapter::MarkdownRender;
-use crate::output::render::adapters::quiet::adapter::QuietRender;
-use crate::output::render::adapters::terminal::adapter::TerminalRender;
-use crate::output::render::interface::{Encoded, Render};
-use crate::output::render::types::{Destination, Document, Format, Opened};
+use crate::output::progress::{ProgressMode, ProgressSlotServicePort};
+use crate::output::render::adapters::json::adapter::RenderJsonAdapter;
+use crate::output::render::adapters::markdown::adapter::RenderMarkdownAdapter;
+use crate::output::render::adapters::quiet::adapter::RenderQuietAdapter;
+use crate::output::render::adapters::terminal::adapter::RenderTerminalAdapter;
+use crate::output::render::interface::RenderOutboundPort;
+use crate::output::render::types::{
+    AnswerForm, DestinationServicePort, Document, EncodedAnswer, Format, Opened,
+};
 use instrumentation::Instruments;
 use std::io::Result as IoResult;
+use tracing::subscriber::DefaultGuard;
 
 /// Compose each render with the invocation's answer destination.
-#[must_use = "store the chosen Render in Edge"]
-pub(crate) fn render<I>(
+#[must_use = "store the chosen RenderOutboundPort in Edge"]
+pub(crate) fn render<I, P, D>(
     format: Format,
-    slot: ProgressSlot,
-    destination: Destination,
+    slot: P,
+    destination: D,
     kit: I,
-) -> impl Render
+) -> impl RenderOutboundPort
 where
     I: Instruments,
+    P: ProgressSlotServicePort,
+    D: DestinationServicePort,
 {
     match format {
-        Format::Terminal => Selected::Terminal(TerminalRender::new(
+        Format::Terminal => SelectedRenderAdapter::Terminal(RenderTerminalAdapter::new(
             kit,
             slot,
             PagerCommand::from_env(),
             destination,
         )),
-        Format::Json => Selected::Json(JsonRender::new(kit, slot, destination)),
-        Format::Markdown => Selected::Markdown(MarkdownRender::new(kit, slot, destination)),
-        Format::Quiet => Selected::Quiet(QuietRender::new(kit, slot)),
+        Format::Json => SelectedRenderAdapter::Json(RenderJsonAdapter::new(kit, slot, destination)),
+        Format::Markdown => {
+            SelectedRenderAdapter::Markdown(RenderMarkdownAdapter::new(kit, slot, destination))
+        }
+        Format::Quiet => SelectedRenderAdapter::Quiet(RenderQuietAdapter::new(kit, slot)),
     }
 }
 
-/// The format chosen at composition, carrying either the renderer or its answer writer.
-enum Selected<T, J, M, Q> {
+/// The format chosen at composition.
+enum SelectedRenderAdapter<T, J, M, Q> {
     /// Human-readable output with optional paging.
     Terminal(T),
     /// One JSON document.
@@ -46,23 +53,29 @@ enum Selected<T, J, M, Q> {
     Quiet(Q),
 }
 
-impl<T: Render, J: Render, M: Render, Q: Render> Render for Selected<T, J, M, Q> {
-    fn answer_writer<A>(&self) -> Option<impl FnOnce(&A) -> IoResult<()>>
-    where
-        A: Encoded,
-    {
-        let writer = match self {
-            Self::Terminal(render) => render.answer_writer().map(Selected::Terminal),
-            Self::Json(render) => render.answer_writer().map(Selected::Json),
-            Self::Markdown(render) => render.answer_writer().map(Selected::Markdown),
-            Self::Quiet(render) => render.answer_writer().map(Selected::Quiet),
-        }?;
-        Some(move |answer: &A| match writer {
-            Selected::Terminal(write) => write(answer),
-            Selected::Json(write) => write(answer),
-            Selected::Markdown(write) => write(answer),
-            Selected::Quiet(write) => write(answer),
-        })
+impl<T, J, M, Q> RenderOutboundPort for SelectedRenderAdapter<T, J, M, Q>
+where
+    T: RenderOutboundPort,
+    J: RenderOutboundPort,
+    M: RenderOutboundPort,
+    Q: RenderOutboundPort,
+{
+    fn answer_form(&self) -> AnswerForm {
+        match self {
+            Self::Terminal(render) => render.answer_form(),
+            Self::Json(render) => render.answer_form(),
+            Self::Markdown(render) => render.answer_form(),
+            Self::Quiet(render) => render.answer_form(),
+        }
+    }
+
+    fn write_answer(&self, answer: IoResult<EncodedAnswer>) -> IoResult<()> {
+        match self {
+            Self::Terminal(render) => render.write_answer(answer),
+            Self::Json(render) => render.write_answer(answer),
+            Self::Markdown(render) => render.write_answer(answer),
+            Self::Quiet(render) => render.write_answer(answer),
+        }
     }
 
     fn open_stream(&self) -> IoResult<Opened> {
@@ -74,12 +87,21 @@ impl<T: Render, J: Render, M: Render, Q: Render> Render for Selected<T, J, M, Q>
         }
     }
 
-    fn progress_shown(&self) -> ProgressShown {
+    fn progress_mode(&self) -> ProgressMode {
         match self {
-            Self::Terminal(render) => render.progress_shown(),
-            Self::Json(render) => render.progress_shown(),
-            Self::Markdown(render) => render.progress_shown(),
-            Self::Quiet(render) => render.progress_shown(),
+            Self::Terminal(render) => render.progress_mode(),
+            Self::Json(render) => render.progress_mode(),
+            Self::Markdown(render) => render.progress_mode(),
+            Self::Quiet(render) => render.progress_mode(),
+        }
+    }
+
+    fn install_progress(&self) -> Option<DefaultGuard> {
+        match self {
+            Self::Terminal(render) => render.install_progress(),
+            Self::Json(render) => render.install_progress(),
+            Self::Markdown(render) => render.install_progress(),
+            Self::Quiet(render) => render.install_progress(),
         }
     }
 

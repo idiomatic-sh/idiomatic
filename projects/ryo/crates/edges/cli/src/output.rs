@@ -1,14 +1,18 @@
 //! How a command's answer is printed: one `--format` switch, the one place an answer is
-//! written. A command hands over its answer and never knows the format: json is
-//! what its `schemas.rs` writes ([`Encoded`]), markdown is its text, and terminal is its text,
+//! written. A command hands over its encoded answer and never knows the format: json is
+//! what its `schemas.rs` writes, markdown is its text, and terminal is its text,
 //! styled where stdout takes styles and paged through `less -FRX` on a terminal.
 //!
 //! On stderr, `PresentationServicePort::fail` prints the error and the next step from `crate::outcome::remedy`.
 //! Long commands also show one line of [`progress`]. The `--quiet` flag keeps only the error.
 use crate::outcome::Outcome;
-use crate::outcome::remedy::Remedy;
-use crate::output::render::interface::{Encoded, Render};
-use crate::output::render::types::{Document, Format};
+use crate::outcome::remedy::Next;
+use crate::output::render::interface::RenderOutboundPort;
+use crate::output::render::types::{AnswerForm, Document, EncodedAnswer, Format};
+use ryo_query::inbound::use_cases::query::types::RunReport;
+use ryo_relations::cells::interface::CellsServicePort;
+use ryo_relations::cells::types::{Locatedness, NodeId};
+use ryo_table::table::types::{ByteSpan, Position};
 use std::error::Error as ErrorError;
 use std::io::{Error as IoError, ErrorKind, Result as IoResult, Write};
 use std::panic::{Location, PanicHookInfo};
@@ -22,32 +26,8 @@ pub(crate) mod schemas;
 #[path = "output_test.rs"]
 mod tests;
 
-/// Writes lines directly or collects a document until its encoding succeeds.
-pub(crate) enum Frame<'a, W> {
-    /// Direct line output.
-    Lines(&'a mut W),
-    /// Buffer awaiting successful encoding.
-    Whole(&'a mut Vec<u8>),
-}
-
-impl<W: Write> Write for Frame<'_, W> {
-    fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
-        match self {
-            Self::Lines(out) => out.write(buf),
-            Self::Whole(out) => out.write(buf),
-        }
-    }
-
-    fn flush(&mut self) -> IoResult<()> {
-        match self {
-            Self::Lines(out) => out.flush(),
-            Self::Whole(out) => out.flush(),
-        }
-    }
-}
-
-/// Writes a finished [`ryo_query::RunReport`] to a stream in either JSON (`Document::Whole`) or tabular text
-/// (`Document::Lines`) form.
+/// Writes a finished [`ryo_query::inbound::use_cases::query::types::RunReport`] to a stream in
+/// either JSON (`Document::Whole`) or streamed tabular text (`Document::Lines`) form.
 #[derive(Debug)]
 pub(crate) struct RowWriter<C, I> {
     /// The codec for stored spans and node identities.
@@ -98,42 +78,93 @@ impl FormatSwitch {
     }
 }
 
+/// Encode a completed query using the framing and cell codec selected at composition.
+pub(crate) trait ReportWriterServicePort {
+    /// Streams `report` as sequential UTF-8 chunks: row-by-row for [`Document::Lines`], or one
+    /// complete buffered JSON document for [`Document::Whole`].
+    fn stream_report<'a>(
+        &'a self,
+        report: &'a RunReport,
+    ) -> impl Iterator<Item = IoResult<String>> + 'a;
+}
+
+/// Only the cell interpretation needed when printing a query result.
+pub(crate) trait CellDisplayServicePort {
+    /// Return the file-local position used in a qualified node identity.
+    fn node_position(&self, node: NodeId) -> Position;
+    /// Distinguish a missing span from a range in the input file.
+    fn location(&self, span: ByteSpan) -> Locatedness;
+}
+
+impl<C: CellsServicePort> CellDisplayServicePort for C {
+    fn node_position(&self, node: NodeId) -> Position {
+        CellsServicePort::node_position(self, node)
+    }
+
+    fn location(&self, span: ByteSpan) -> Locatedness {
+        CellsServicePort::location(self, span)
+    }
+}
+
 /// Common delivery and diagnostics for any renderer.
-pub(crate) trait PresentationServicePort: Render {
-    /// Encode an answer when the selected renderer requests one.
+pub(crate) trait PresentationServicePort: RenderOutboundPort {
+    /// Deliver a pre-encoded answer (or encoding failure) through the selected renderer.
     ///
     /// # Errors
     /// Returns any encoding or output error.
-    fn answer(&self, answer: &impl Encoded) -> IoResult<()>;
+    fn answer(&self, answer: IoResult<EncodedAnswer>) -> IoResult<()>;
 
     /// Settle progress and deliver one complete answer.
-    fn present(&self, answer: &impl Encoded, outcome: Outcome) -> Outcome;
+    fn present(&self, answer: IoResult<EncodedAnswer>, outcome: Outcome) -> Outcome;
+
+    /// Settle progress and stream encoded chunks through the selected renderer, skipping
+    /// iteration completely when the renderer emits no answer (`--quiet`).
+    ///
+    /// # Errors
+    /// Returns any encoding, write, flush, or pager-reaping error.
+    fn write_stream(&self, chunks: impl Iterator<Item = IoResult<String>>) -> IoResult<()>;
 
     /// Report a failure and its remedy on stderr.
-    fn fail(&self, error: &(impl ErrorError + Remedy), outcome: Outcome) -> Outcome;
+    fn fail(&self, error: &impl ErrorError, next: Next, outcome: Outcome) -> Outcome;
 }
 
-impl<R: Render> PresentationServicePort for R {
-    /// Let the selected format decide whether it needs a payload before encoding it.
-    fn answer(&self, answer: &impl Encoded) -> IoResult<()> {
-        match self.answer_writer() {
-            Some(writer) => writer(answer),
-            None => Ok(()),
-        }
+impl<R: RenderOutboundPort> PresentationServicePort for R {
+    /// Deliver the encoded answer through the selected format adapter.
+    fn answer(&self, answer: IoResult<EncodedAnswer>) -> IoResult<()> {
+        self.write_answer(answer)
     }
 
     /// Prints `answer` through `render` and ends the command as `outcome`, or as
     /// [`Outcome::Error`] when stdout refuses it: the answer never reached its reader. A
     /// reader that closed the pipe (`| head`) took what it wanted, so the outcome stands.
-    fn present(&self, answer: &impl Encoded, outcome: Outcome) -> Outcome {
+    fn present(&self, answer: IoResult<EncodedAnswer>, outcome: Outcome) -> Outcome {
         self.settle();
         delivery(self.answer(answer), outcome)
+    }
+
+    fn write_stream(&self, chunks: impl Iterator<Item = IoResult<String>>) -> IoResult<()> {
+        self.settle();
+        if self.answer_form() == AnswerForm::None {
+            return Ok(());
+        }
+        let mut ended = Ok(());
+        let delivered = self.open_stream().and_then(|mut opened| {
+            ended = opened.stream().map_or(Ok(()), |out| {
+                for chunk in chunks {
+                    let text = chunk?;
+                    Write::write_all(out, text.as_bytes())?;
+                }
+                Write::flush(out)
+            });
+            opened.finish()
+        });
+        ended.and(delivered)
     }
 
     /// Says why the command could not answer, `error` with each cause beneath it once
     /// (`error: cause: cause`), then what to do next (`help: …`), on stderr in every format,
     /// and ends the command as `outcome`, unless stderr refuses delivery.
-    fn fail(&self, error: &(impl ErrorError + Remedy), outcome: Outcome) -> Outcome {
+    fn fail(&self, error: &impl ErrorError, next: Next, outcome: Outcome) -> Outcome {
         self.settle();
         let mut message = error.to_string();
         let mut cause = error.source();
@@ -142,10 +173,9 @@ impl<R: Render> PresentationServicePort for R {
             message.push_str(&source.to_string());
             cause = source.source();
         }
-        match writeln!(
-            anstream::stderr().lock(),
-            "error: {message}\nhelp: {}",
-            error.next()
+        match Write::write_fmt(
+            &mut anstream::stderr().lock(),
+            format_args!("error: {message}\nhelp: {next}\n"),
         ) {
             Ok(()) => outcome,
             Err(_) => Outcome::Error,
@@ -159,32 +189,6 @@ pub(crate) fn delivery(result: IoResult<()>, outcome: Outcome) -> Outcome {
         Err(failed) if failed.kind() != ErrorKind::BrokenPipe => unwritten(&failed),
         Ok(()) | Err(_) => outcome,
     }
-}
-
-/// Writes to `out` the answer `body` produces, in the way `render` needs: as [`Document::Whole`],
-/// one complete document written only when `body` ends well, so that a run that stops leaves no
-/// part of a document behind; row by row as [`Document::Lines`] otherwise.
-///
-/// # Errors
-///
-/// `body`'s own failure, or `unwritable` of the error `out` refused the document with.
-pub(crate) fn written<E, W>(
-    document: Document,
-    mut out: W,
-    body: impl FnOnce(Frame<'_, W>) -> Result<(), E>,
-    unwritable: impl FnOnce(&IoError) -> E,
-) -> Result<(), E>
-where
-    W: Write + Send,
-{
-    if document != Document::Whole {
-        return body(Frame::Lines(&mut out));
-    }
-    let mut held = Vec::new();
-    body(Frame::Whole(&mut held))?;
-    out.write_all(&held)
-        .and_then(|()| out.flush())
-        .map_err(|error| unwritable(&error))
 }
 
 /// Ends a command whose answer stdout `failed` to take, as [`Outcome::Error`]: the answer

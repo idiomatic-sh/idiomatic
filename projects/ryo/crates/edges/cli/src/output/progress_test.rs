@@ -1,8 +1,8 @@
-//! Proves when the progress line is drawn on stderr, and that `ProgressSlot::settle` takes it down.
-use super::{ProgressLine, ProgressShown, ProgressSlot, layer};
+//! Proves when the progress line is drawn on stderr, and that `ProgressService::settle` takes it down.
+use super::{ProgressMode, ProgressService, ProgressSlotServicePort as _};
 use crate::output::render::factory as render_factory;
-use crate::output::render::interface::Render as _;
-use crate::output::render::types::{Destination, Format};
+use crate::output::render::interface::RenderOutboundPort as _;
+use crate::output::render::types::{DestinationService, Format};
 use instrumentation::Off;
 use std::sync::{Arc, Mutex, PoisonError};
 use tracing::{Event, Subscriber};
@@ -38,27 +38,35 @@ fn progress_succeeds_reading_the_message_of_an_event() {
     );
 }
 
-/// `ProgressSlot::settle` leaves no line drawn, whether one was drawn or not, and quiet renders are silent.
+/// `ProgressService::settle` leaves no line drawn, whether one was drawn or not, and quiet renders are silent.
 #[test]
 fn settle_succeeds_leaving_no_line() {
-    let slot = ProgressSlot::default();
+    let slot = ProgressService::default();
     slot.settle();
     slot.settle();
     slot.assert_no_bar();
-    let quiet = render_factory::render(Format::Quiet, slot, Destination::Console, Off);
+    let quiet = render_factory::render(Format::Quiet, slot, DestinationService::Console, Off);
+    assert_eq!(
+        quiet.progress_mode(),
+        ProgressMode::Silent,
+        "quiet render always selects ProgressMode::Silent"
+    );
     assert!(
-        matches!(
-            layer::<tracing_subscriber::Registry>(quiet.progress_shown()),
-            ProgressLine::Silent
-        ),
-        "quiet render always yields ProgressLine::Silent"
+        quiet.install_progress().is_none(),
+        "quiet render installs no progress guard"
     );
 }
 
 /// Repeated in-process scoped progress runs never conflict with one another.
 #[test]
 fn with_progress_runs_repeatedly_without_global_conflict() {
-    let first = super::with_progress(ProgressShown::Drawn(ProgressSlot::default()), || 1_u32);
-    let second = super::with_progress(ProgressShown::Drawn(ProgressSlot::default()), || 2_u32);
+    let first = {
+        let _guard = ProgressService::default().install(ProgressMode::Drawn);
+        1_u32
+    };
+    let second = {
+        let _guard = ProgressService::default().install(ProgressMode::Drawn);
+        2_u32
+    };
     assert_eq!((first, second), (1_u32, 2_u32));
 }
