@@ -1,6 +1,8 @@
 //! `query report`: session report sinks and tally vocabulary.
 pub use interface::{ReportDelivery, ReportEntryServicePort};
-pub use types::{RoundTally, SessionFailureReason, SessionLineWriter, SessionReportBytes};
+pub use types::{
+    RoundTally, SessionFailureReason, SessionLineWriter, SessionReportBytes, TallyDelivery,
+};
 
 pub(crate) mod composition;
 pub(crate) mod connections;

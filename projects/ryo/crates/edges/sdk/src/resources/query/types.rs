@@ -1,33 +1,29 @@
-//! Resource-level declared-relation checks and lock-free multi-root query routing (`RootedQueryUseCaseImpl`).
+//! Resource-level declared-relation checks and single-workflow dynamic-disk query dispatch
+//! (`SdkQueryUseCaseImpl`).
 
+use super::cache::interface::CacheEntryServicePort;
+use super::cache::types::CacheBacking;
 use super::report::interface::ReportEntryServicePort;
-use super::report::types::{ReportMode, RoundTally};
+use super::report::types::{RoundTally, TallyDelivery};
 use super::run::connections;
-use super::run::constants::{
-    KEY_BINDINGS, KEY_BOUND_PROOFS, KEY_BULK_SCREEN_FILES, KEY_CALLS, KEY_CERTIFIED_PAIRS,
-    KEY_DISTINCT_PAIRS, KEY_EMPTY, KEY_EVALUATED, KEY_FAILED_CALLS, KEY_LITERAL_POSITIONS,
-    KEY_PARSES, KEY_PRODUCTIVE, KEY_PROGRAMS, KEY_READS, KEY_REFUSED, KEY_REQUESTS,
-    KEY_REQUIREMENT_BINDINGS, KEY_REQUIREMENT_PROGRAMS, KEY_REUSED_BINDING_ENTRIES, KEY_SKIPPED,
-    KEY_SOURCES, KEY_VISIT_PROJECTS, MISSING_ANSWER_MESSAGE, REPORT_PREFIX_ADMISSION_EPOCH,
-    REPORT_PREFIX_CHECK_SESSION_LIVE, REPORT_PREFIX_TM_ROUND_COUNTS,
-};
+use super::run::constants::MISSING_ANSWER_MESSAGE;
 use super::run::errors::RegistrationError;
-use core::cmp::Ordering;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use ryo_engine::rule_budget::types::BudgetCheck;
-use ryo_language::author::types::RootPath;
+use ryo_language::author::types::FilePath;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::types::FileRelation;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
-    BatchQueryRequest, FailedPort, QueryCorpus, QueryDiagnostic, QueryReport, RunReport,
-    RunRequest, SessionReportOutput,
+    BatchQueryRequest, FailedPort, ProjectRepository, QueryBatchReport, QueryBuildIdentity,
+    QueryCacheKeepOutcome, QueryCacheSnapshot, QueryCorpus, QueryDiagnostic, QueryKeptScope,
+    QueryNumber, QueryReport, QueryRoundTally, RunReport, RunRequest, SessionReportOutput,
 };
 use ryo_relations::description::types::{LanguageName, RelationName};
 use ryo_ryoql::check::types::NamedRelationSchema;
 use ryo_table::table::types::{ColumnName, Count, ShapeColumn};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -58,8 +54,8 @@ pub(crate) struct DeclaredLanguage<'a> {
     pub(crate) relations: &'a [FileRelation],
 }
 
-/// Validates uniqueness and named-relation schema compatibility for an incoming language
-/// declaration against already-registered languages.
+/// Validates uniqueness, self-consistency, and cross-language named-relation schema compatibility
+/// for an incoming language declaration against already-registered languages.
 pub(crate) fn check_declared_compatible(
     existing: &[DeclaredLanguage<'_>],
     incoming: &DeclaredLanguage<'_>,
@@ -69,9 +65,24 @@ pub(crate) fn check_declared_compatible(
             name: incoming.name.clone(),
         });
     }
+    let mut incoming_seen: Vec<(RelationName, Vec<ShapeColumn>)> = Vec::new();
     for incoming_rel in incoming.relations {
         let incoming_name = RelationName::from(String::from(<&str>::from(incoming_rel.name)));
         let incoming_cols = relation_columns(incoming_rel);
+        if let Some((_, prior_cols)) = incoming_seen
+            .iter()
+            .find(|(name, _)| *name == incoming_name)
+        {
+            if *prior_cols != incoming_cols {
+                return Err(RegistrationError::ConflictingNamedRelation {
+                    relation: incoming_name,
+                    existing_language: incoming.name.clone(),
+                    conflicting_language: incoming.name.clone(),
+                });
+            }
+        } else {
+            incoming_seen.push((incoming_name.clone(), incoming_cols.clone()));
+        }
         for entry in existing {
             for existing_rel in entry.relations {
                 let existing_name =
@@ -115,24 +126,15 @@ pub(crate) fn collect_declared_relations(
     Ok(seen)
 }
 
-/// Maximum number of distinct canonical repository roots retained in one `Linter`'s per-root
-/// use-case table so long-lived linters scanning unbounded temporary directories cannot leak memory.
-const MAX_RETAINED_ROOTS: usize = 64_usize;
-
-/// Ordered key wrapper for deterministic root grouping in multi-root disk batches.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct OrderedRoot(RootPath);
-
-impl Ord for OrderedRoot {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.0.as_ref().cmp(other.0.as_ref())
-    }
-}
-
-impl PartialOrd for OrderedRoot {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
+/// Target lane for one request slot inside [`SdkQueryUseCaseImpl`].
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum DispatchLane {
+    /// Zero-disk-I/O in-memory `Corpus::Given` workflow.
+    Given,
+    /// Shared `CorpusSelection::DynamicDisk` workflow (no cache-directory skip needed).
+    DefaultDisk,
+    /// Dynamic-disk workflow excluding the exact root-relative cache directory path.
+    SkippedDisk(FilePath),
 }
 
 /// One request paired with its original batch position.
@@ -143,227 +145,172 @@ struct IndexedSlot {
     request: BatchQueryRequest,
 }
 
-/// Cumulative counters previously observed on one `QueryUseCase` instance so delta per-round
-/// tallies can be forwarded to the caller's report entry.
-#[derive(Clone, Copy, Debug, Default)]
-struct ObservedCumulative {
-    /// Cumulative calls already delivered.
-    calls: Count,
-    /// Cumulative requests already delivered.
-    requests: Count,
-    /// Cumulative refused calls already delivered.
-    refused: Count,
-}
-
-/// One summary line borrowed from a `CHECK_SESSION live` output string.
-#[derive(Clone, Copy)]
-struct ReportLine<'a>(&'a str);
-
-/// Key token name inside a `CHECK_SESSION live` summary line.
-#[derive(Clone, Copy)]
-struct MetricKey(&'static str);
-
-/// Parses one `key=value` count token from a `CHECK_SESSION live` summary line.
-fn parse_kv_count(line: ReportLine<'_>, key: MetricKey) -> Count {
-    for token in line.0.split_whitespace() {
-        if let Some(raw) = token
-            .strip_prefix(key.0)
-            .and_then(|rest| rest.strip_prefix('='))
-            && let Ok(val) = raw.parse::<usize>()
-        {
-            return Count::from(val);
-        }
-    }
-    Count::from(0_usize)
-}
-
-/// Extracts the latest delta [`RoundTally`] from `output` relative to `prev`, updating `prev`.
-fn extract_round_tally(
-    output: &SessionReportOutput,
-    prev: &mut ObservedCumulative,
-) -> Option<RoundTally> {
-    let SessionReportOutput::Line(text) = output else {
-        return None;
-    };
-    let mut reused_binding_entries = Count::from(0_usize);
-    let mut bulk_screen_files = Count::from(0_usize);
-    let mut live_line = None;
-    for raw_line in text.as_ref().lines() {
-        let line = ReportLine(raw_line);
-        if raw_line.starts_with(REPORT_PREFIX_ADMISSION_EPOCH) {
-            reused_binding_entries = parse_kv_count(line, MetricKey(KEY_REUSED_BINDING_ENTRIES));
-        } else if raw_line.starts_with(REPORT_PREFIX_TM_ROUND_COUNTS) {
-            bulk_screen_files = parse_kv_count(line, MetricKey(KEY_BULK_SCREEN_FILES));
-        } else if raw_line.starts_with(REPORT_PREFIX_CHECK_SESSION_LIVE) {
-            live_line = Some(line);
-        } else {
-            // Unrecognized report line.
-        }
-    }
-    let live = live_line?;
-    let total_calls = parse_kv_count(live, MetricKey(KEY_CALLS));
-    let total_requests = parse_kv_count(live, MetricKey(KEY_REQUESTS));
-    let total_refused = parse_kv_count(live, MetricKey(KEY_FAILED_CALLS));
-    let delta_calls = Count::from(usize::from(total_calls).saturating_sub(usize::from(prev.calls)));
-    let delta_requests =
-        Count::from(usize::from(total_requests).saturating_sub(usize::from(prev.requests)));
-    let delta_refused =
-        Count::from(usize::from(total_refused).saturating_sub(usize::from(prev.refused)));
-    prev.calls = total_calls;
-    prev.requests = total_requests;
-    prev.refused = total_refused;
-    Some(RoundTally {
-        calls: delta_calls,
-        requests: delta_requests,
-        refused: delta_refused,
-        programs: parse_kv_count(live, MetricKey(KEY_PROGRAMS)),
-        bindings: parse_kv_count(live, MetricKey(KEY_BINDINGS)),
-        sources: parse_kv_count(live, MetricKey(KEY_SOURCES)),
-        reads: parse_kv_count(live, MetricKey(KEY_READS)),
-        files: parse_kv_count(live, MetricKey(KEY_PARSES)),
-        distinct_pairs: parse_kv_count(live, MetricKey(KEY_DISTINCT_PAIRS)),
-        skipped: parse_kv_count(live, MetricKey(KEY_SKIPPED)),
-        evaluated: parse_kv_count(live, MetricKey(KEY_EVALUATED)),
-        productive: parse_kv_count(live, MetricKey(KEY_PRODUCTIVE)),
-        empty: parse_kv_count(live, MetricKey(KEY_EMPTY)),
-        refused_files: parse_kv_count(live, MetricKey(KEY_REFUSED)),
-        reused_binding_entries,
-        bulk_screen_files,
-        bound_proofs: parse_kv_count(live, MetricKey(KEY_BOUND_PROOFS)),
-        literal_positions: parse_kv_count(live, MetricKey(KEY_LITERAL_POSITIONS)),
-        certified: parse_kv_count(live, MetricKey(KEY_CERTIFIED_PAIRS)),
-        requirement_programs: parse_kv_count(live, MetricKey(KEY_REQUIREMENT_PROGRAMS)),
-        requirement_bindings: parse_kv_count(live, MetricKey(KEY_REQUIREMENT_BINDINGS)),
-        visit_projects: parse_kv_count(live, MetricKey(KEY_VISIT_PROJECTS)),
-        reasons: BTreeMap::new(),
-    })
-}
-
-/// Bounded map of canonical root keys to retained per-root `QueryUseCase` instances and their
-/// previously observed cumulative session report counters.
-struct RootTable<U> {
-    /// Retained use cases keyed by canonical root path.
-    entries: BTreeMap<OrderedRoot, Arc<U>>,
-    /// Observed cumulative counters keyed by canonical root path.
-    observed: BTreeMap<OrderedRoot, ObservedCumulative>,
-    /// Insertion order for bounded eviction past [`MAX_RETAINED_ROOTS`].
-    order: VecDeque<OrderedRoot>,
-    /// Observed cumulative counters for the shared `given` use case.
-    given_observed: ObservedCumulative,
-}
-
-impl<U> Default for RootTable<U> {
-    fn default() -> Self {
-        Self {
-            entries: BTreeMap::new(),
-            observed: BTreeMap::new(),
-            order: VecDeque::new(),
-            given_observed: ObservedCumulative::default(),
-        }
+/// Adds `rhs` into `lhs` for typed per-round tally aggregation across split dispatch lanes.
+fn merge_tally(lhs: &mut QueryRoundTally, rhs: &QueryRoundTally) {
+    let add = |left: QueryNumber, right: QueryNumber| QueryNumber(left.0.saturating_add(right.0));
+    lhs.calls = add(lhs.calls, rhs.calls);
+    lhs.requests = add(lhs.requests, rhs.requests);
+    lhs.failed_calls = add(lhs.failed_calls, rhs.failed_calls);
+    lhs.programs = add(lhs.programs, rhs.programs);
+    lhs.bindings = add(lhs.bindings, rhs.bindings);
+    lhs.sources = add(lhs.sources, rhs.sources);
+    lhs.reads = add(lhs.reads, rhs.reads);
+    lhs.parses = add(lhs.parses, rhs.parses);
+    lhs.skipped = add(lhs.skipped, rhs.skipped);
+    lhs.evaluated = add(lhs.evaluated, rhs.evaluated);
+    lhs.productive = add(lhs.productive, rhs.productive);
+    lhs.refused_files = add(lhs.refused_files, rhs.refused_files);
+    lhs.refused = add(lhs.refused, rhs.refused);
+    lhs.literal_positions = add(lhs.literal_positions, rhs.literal_positions);
+    lhs.distinct_pairs = add(lhs.distinct_pairs, rhs.distinct_pairs);
+    lhs.certified = add(lhs.certified, rhs.certified);
+    lhs.bound_proofs = add(lhs.bound_proofs, rhs.bound_proofs);
+    lhs.empty = add(lhs.empty, rhs.empty);
+    lhs.requirement_programs = add(lhs.requirement_programs, rhs.requirement_programs);
+    lhs.requirement_bindings = add(lhs.requirement_bindings, rhs.requirement_bindings);
+    lhs.visit_projects = add(lhs.visit_projects, rhs.visit_projects);
+    lhs.reused_binding_entries = add(lhs.reused_binding_entries, rhs.reused_binding_entries);
+    lhs.bulk_screen_files = add(lhs.bulk_screen_files, rhs.bulk_screen_files);
+    lhs.step_runs = add(lhs.step_runs, rhs.step_runs);
+    lhs.nodes_made = add(lhs.nodes_made, rhs.nodes_made);
+    for (reason, count) in &rhs.reasons {
+        let prev = lhs.reasons.get(reason).copied().unwrap_or_default();
+        let _old = lhs.reasons.insert(reason.clone(), add(prev, *count));
     }
 }
 
-/// Lock-free-during-dispatch root router for `Linter`.
-pub(crate) struct RootedQueryUseCaseImpl<U, B, R> {
-    /// Dedicated use case for `Corpus::Given`-only batches (zero disk corpus work).
-    given: U,
-    /// Lightweight builder creating one per-root `QueryUseCase` from shared `Arc`-backed services.
-    build_root: B,
-    /// Bounded table of per-root use cases (locked only for nanoseconds during lookup/insert).
-    roots: Mutex<RootTable<U>>,
+/// Single-workflow dynamic-disk dispatcher for `Linter`, preserving zero-disk-I/O `Corpus::Given`
+/// isolation, strict root canonicalization, `CacheAdapter::at()` directory skips, REQ-SDK-9
+/// build-identity enforcement, and typed per-round session reporting.
+pub(crate) struct SdkQueryUseCaseImpl<U, G, C, B, R> {
+    /// Shared `CorpusSelection::DynamicDisk` workflow serving arbitrary disk roots with one pool,
+    /// one cache, one budget, and one session reporter.
+    default_disk: U,
+    /// Dedicated `CorpusSelection::Memory` workflow (`MissingProbeMode::GivenOnly`) for zero-disk
+    /// `Corpus::Given` requests.
+    given: G,
+    /// Cache entry used solely for root-relative skip computation on file-backed stores.
+    cache: C,
+    /// Builder creating a skip-scoped `DynamicDisk` workflow only when a file cache lies beneath a
+    /// scanned root.
+    build_skipped: B,
+    /// Cached skip-scoped workflows keyed by root-relative skip path (typically empty or 1 entry).
+    skipped: Mutex<BTreeMap<FilePath, Arc<U>>>,
     /// Pre-recorded build identification failure enforcing REQ-SDK-9 when present.
     unidentified_reason: Option<QueryDiagnostic>,
-    /// Whether session reports are observed and forwarded.
-    report_mode: ReportMode,
     /// Caller's session report entry.
     report: R,
 }
 
-impl<U, B, R> Debug for RootedQueryUseCaseImpl<U, B, R> {
+impl<U, G, C, B, R> Debug for SdkQueryUseCaseImpl<U, G, C, B, R> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(RootedQueryUseCaseImpl))
+        f.debug_struct(stringify!(SdkQueryUseCaseImpl))
             .finish_non_exhaustive()
     }
 }
 
-impl<U, B, R> RootedQueryUseCaseImpl<U, B, R>
+impl<U, G, C, B, R> SdkQueryUseCaseImpl<U, G, C, B, R>
 where
-    B: Fn(RootPath) -> U + Send + Sync,
+    U: QueryUseCase,
+    G: QueryUseCase,
+    C: CacheEntryServicePort,
+    B: Fn(FilePath) -> U + Send + Sync,
     R: ReportEntryServicePort,
 {
-    /// Builds a [`RootedQueryUseCaseImpl`] over its given-only use case, per-root builder, cache
-    /// failure policy, and report entry.
-    #[must_use = "wrap RootedQueryUseCaseImpl in LintEntryService before placing inside Linter"]
+    /// Builds an [`SdkQueryUseCaseImpl`] over its shared dynamic-disk workflow, given-only
+    /// workflow, cache skip metadata, skip-scoped builder, build-ID policy, and report entry.
+    #[must_use = "wrap SdkQueryUseCaseImpl in LintEntryService before placing inside Linter"]
     pub(crate) fn new(
-        given_use_case: U,
-        build_root: B,
+        default_disk: U,
+        given: G,
+        cache: C,
+        build_skipped: B,
         unidentified_reason: Option<QueryDiagnostic>,
-        report_mode: ReportMode,
         report: R,
     ) -> Self {
         Self {
-            given: given_use_case,
-            build_root,
-            roots: Mutex::new(RootTable::default()),
+            default_disk,
+            given,
+            cache,
+            build_skipped,
+            skipped: Mutex::new(BTreeMap::new()),
             unidentified_reason,
-            report_mode,
             report,
         }
     }
 
-    /// Looks up or constructs the retained `QueryUseCase` for `root` without holding any lock
-    /// during query execution.
-    fn entry_for_root(&self, root: RootPath) -> Arc<U> {
-        let key = OrderedRoot(root.clone());
+    /// Returns the skip-scoped workflow excluding `skip_path` without holding any lock during
+    /// query execution.
+    fn workflow_for_skip(&self, skip_path: &FilePath) -> Arc<U> {
         {
-            let guard = self.roots.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(existing) = guard.entries.get(&key) {
+            let guard = self.skipped.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(existing) = guard.get(skip_path) {
                 return Arc::clone(existing);
             }
         }
-        let created = Arc::new((self.build_root)(root));
-        let mut guard = self.roots.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(existing) = guard.entries.get(&key) {
+        let created = Arc::new((self.build_skipped)(skip_path.clone()));
+        let mut guard = self.skipped.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(existing) = guard.get(skip_path) {
             return Arc::clone(existing);
         }
-        if guard.entries.len() >= MAX_RETAINED_ROOTS
-            && let Some(oldest) = guard.order.pop_front()
-        {
-            let _evicted = guard.entries.remove(&oldest);
-            let _evicted_obs = guard.observed.remove(&oldest);
-        }
-        let _prev = guard.entries.insert(key.clone(), Arc::clone(&created));
-        guard.order.push_back(key);
+        let _prev = guard.insert(skip_path.clone(), Arc::clone(&created));
         created
     }
 
-    /// Forwards one completed round's delta tally from `output` onto `self.report` when observed.
-    fn forward_report_output(&self, root: Option<&OrderedRoot>, output: &SessionReportOutput) {
-        if self.report_mode != ReportMode::Observed {
-            return;
+    /// Strictly canonicalizes existing disk roots on `request` (without lexically collapsing `..`)
+    /// and determines which dispatch lane owns `request`.
+    fn prepare_slot(&self, request: &mut BatchQueryRequest) -> DispatchLane {
+        if matches!(request.corpus, QueryCorpus::Given(_)) {
+            return DispatchLane::Given;
         }
-        let tally = {
-            let mut guard = self.roots.lock().unwrap_or_else(PoisonError::into_inner);
-            let prev = match root {
-                Some(key) => guard.observed.entry(key.clone()).or_default(),
-                None => &mut guard.given_observed,
-            };
-            extract_round_tally(output, prev)
-        };
-        if let Some(tally) = tally {
-            let _delivery = self.report.report(&tally);
+        let canonical_root = connections::canonical_root_key(&request.root);
+        if let Some(canon) = &canonical_root {
+            request.root = PathBuf::from(canon.as_ref());
+        }
+        if let ProjectRepository::Disk(repo_root) = &mut request.project.authority.repository
+            && let Some(canon_repo) = connections::canonical_root_key(repo_root)
+        {
+            *repo_root = PathBuf::from(canon_repo.as_ref());
+        }
+        if self.cache.backing() == CacheBacking::FileBacked
+            && let Some(root_path) = canonical_root
+        {
+            let skipped = self.cache.skipped(&root_path);
+            if let Some(first) = skipped.0.into_iter().next() {
+                return DispatchLane::SkippedDisk(first);
+            }
+        }
+        DispatchLane::DefaultDisk
+    }
+
+    /// Dispatches one homogeneous lane and returns its typed [`QueryBatchReport`].
+    fn dispatch_lane(
+        &self,
+        lane: &DispatchLane,
+        batch: Vec<BatchQueryRequest>,
+    ) -> QueryBatchReport<QueryError> {
+        match lane {
+            DispatchLane::Given => self.given.query_batch_with_tally(batch),
+            DispatchLane::DefaultDisk => self.default_disk.query_batch_with_tally(batch),
+            DispatchLane::SkippedDisk(skip_path) => {
+                let entry = self.workflow_for_skip(skip_path);
+                entry.query_batch_with_tally(batch)
+            }
         }
     }
 }
 
-impl<U, B, R> QueryUseCase for RootedQueryUseCaseImpl<U, B, R>
+impl<U, G, C, B, R> QueryUseCase for SdkQueryUseCaseImpl<U, G, C, B, R>
 where
     U: QueryUseCase,
-    B: Fn(RootPath) -> U + Send + Sync,
+    G: QueryUseCase,
+    C: CacheEntryServicePort,
+    B: Fn(FilePath) -> U + Send + Sync,
     R: ReportEntryServicePort,
 {
     fn query(&self, request: BatchQueryRequest) -> Result<QueryReport, QueryError> {
-        self.query_batch(vec![request])
+        self.query_batch_with_tally(vec![request])
+            .results
             .into_iter()
             .next()
             .unwrap_or_else(|| {
@@ -375,81 +322,60 @@ where
 
     fn query_batch(
         &self,
-        mut requests: Vec<BatchQueryRequest>,
+        requests: Vec<BatchQueryRequest>,
     ) -> Vec<Result<QueryReport, QueryError>> {
-        let mut distinct_roots: Vec<RootPath> = Vec::new();
+        self.query_batch_with_tally(requests).results
+    }
+
+    fn query_batch_with_tally(
+        &self,
+        mut requests: Vec<BatchQueryRequest>,
+    ) -> QueryBatchReport<QueryError> {
+        if requests.is_empty() {
+            return QueryBatchReport {
+                results: Vec::new(),
+                round_tally: QueryRoundTally::default(),
+            };
+        }
+        let mut lanes: Vec<DispatchLane> = Vec::with_capacity(requests.len());
         for request in &mut requests {
-            if matches!(request.corpus, QueryCorpus::Disk(_))
-                && let Some(candidate) = connections::canonical_root_key(&request.root)
-            {
-                request.root = PathBuf::from(candidate.as_ref());
-                if !distinct_roots.contains(&candidate) {
-                    distinct_roots.push(candidate);
-                }
-            }
+            lanes.push(self.prepare_slot(request));
         }
 
-        let answers = if distinct_roots.is_empty() {
-            let batch_answers = self.given.query_batch(requests);
-            self.forward_report_output(None, &self.given.session_report());
-            batch_answers
-        } else if let [only_root] = distinct_roots.as_slice() {
-            let key = OrderedRoot(only_root.clone());
-            let entry = self.entry_for_root(only_root.clone());
-            let batch_answers = entry.query_batch(requests);
-            self.forward_report_output(Some(&key), &entry.session_report());
-            batch_answers
+        let uniform_lane = lanes
+            .first()
+            .filter(|first| lanes.iter().all(|lane| lane == *first))
+            .cloned();
+
+        let (raw_answers, round_tally) = if let Some(lane) = uniform_lane {
+            let batch_report = self.dispatch_lane(&lane, requests);
+            (batch_report.results, batch_report.round_tally)
         } else {
             let total = requests.len();
-            let mut by_root: BTreeMap<OrderedRoot, Vec<IndexedSlot>> = BTreeMap::new();
-            let mut non_disk: Vec<IndexedSlot> = Vec::new();
-            for (idx, request) in requests.into_iter().enumerate() {
-                let slot = IndexedSlot {
+            let mut grouped: BTreeMap<DispatchLane, Vec<IndexedSlot>> = BTreeMap::new();
+            for (idx, (lane, request)) in lanes.into_iter().zip(requests).enumerate() {
+                grouped.entry(lane).or_default().push(IndexedSlot {
                     index: Count::from(idx),
                     request,
-                };
-                if matches!(slot.request.corpus, QueryCorpus::Disk(_))
-                    && let Some(root_key) = connections::canonical_root_key(&slot.request.root)
-                {
-                    by_root.entry(OrderedRoot(root_key)).or_default().push(slot);
-                } else {
-                    non_disk.push(slot);
-                }
+                });
             }
-
             let mut scattered: Vec<Option<Result<QueryReport, QueryError>>> =
                 std::iter::repeat_with(|| None).take(total).collect();
-
-            if !non_disk.is_empty() {
-                let (indices, batch): (Vec<Count>, Vec<BatchQueryRequest>) = non_disk
-                    .into_iter()
-                    .map(|slot| (slot.index, slot.request))
-                    .unzip();
-                let batch_answers = self.given.query_batch(batch);
-                self.forward_report_output(None, &self.given.session_report());
-                for (idx, answer) in indices.iter().zip(batch_answers) {
-                    if let Some(cell) = scattered.get_mut(usize::from(*idx)) {
-                        *cell = Some(answer);
-                    }
-                }
-            }
-
-            for (key, slots) in by_root {
-                let entry = self.entry_for_root(key.0.clone());
+            let mut merged_tally = QueryRoundTally::default();
+            for (lane, slots) in grouped {
                 let (indices, batch): (Vec<Count>, Vec<BatchQueryRequest>) = slots
                     .into_iter()
                     .map(|slot| (slot.index, slot.request))
                     .unzip();
-                let batch_answers = entry.query_batch(batch);
-                self.forward_report_output(Some(&key), &entry.session_report());
-                for (idx, answer) in indices.iter().zip(batch_answers) {
+                let batch_report = self.dispatch_lane(&lane, batch);
+                merge_tally(&mut merged_tally, &batch_report.round_tally);
+                for (idx, answer) in indices.iter().zip(batch_report.results) {
                     if let Some(cell) = scattered.get_mut(usize::from(*idx)) {
                         *cell = Some(answer);
                     }
                 }
             }
-
-            scattered
+            let answers = scattered
                 .into_iter()
                 .map(|slot| {
                     slot.unwrap_or_else(|| {
@@ -458,45 +384,69 @@ where
                         })
                     })
                 })
-                .collect()
+                .collect();
+            (answers, merged_tally)
         };
 
-        let Some(reason) = self.unidentified_reason.as_ref() else {
-            return answers;
-        };
-        answers
-            .into_iter()
-            .map(|answer| match answer {
-                Err(
-                    err @ (QueryError::PathNotText { .. }
-                    | QueryError::Io {
-                        what: FailedPort::Corpus,
-                        ..
+        if self.report.tally_delivery() == TallyDelivery::Deliver {
+            let tally = RoundTally::from(&round_tally);
+            let _delivery = self.report.report(&tally);
+        }
+
+        let results = if let Some(reason) = self.unidentified_reason.as_ref() {
+            raw_answers
+                .into_iter()
+                .map(|answer| match answer {
+                    Err(
+                        err @ (QueryError::PathNotText { .. }
+                        | QueryError::Io {
+                            what: FailedPort::Corpus,
+                            ..
+                        }),
+                    ) => Err(err),
+                    Ok(_) | Err(_) => Err(QueryError::Execution {
+                        reason: reason.0.clone(),
                     }),
-                ) => Err(err),
-                Ok(_) | Err(_) => Err(QueryError::Execution {
-                    reason: reason.0.clone(),
-                }),
-            })
-            .collect()
+                })
+                .collect()
+        } else {
+            raw_answers
+        };
+
+        QueryBatchReport {
+            results,
+            round_tally,
+        }
     }
 
     fn rows(&self, mut request: RunRequest) -> Result<RunReport, QueryError> {
-        let root = if let Some(canonical) = connections::canonical_root_key(&request.root) {
+        if let Some(canonical) = connections::canonical_root_key(&request.root) {
             request.root = PathBuf::from(canonical.as_ref());
-            canonical
-        } else {
-            RootPath::from(request.root.to_string_lossy().into_owned())
-        };
-        let entry = self.entry_for_root(root);
-        entry.rows(request)
+        }
+        self.default_disk.rows(request)
     }
 
     fn check_budget(&self) -> Result<BudgetCheck, QueryError> {
-        self.given.check_budget()
+        self.default_disk.check_budget()
     }
 
     fn session_report(&self) -> SessionReportOutput {
-        self.given.session_report()
+        self.default_disk.session_report()
+    }
+
+    fn cache_read(&self) -> Result<QueryCacheSnapshot, QueryError> {
+        self.default_disk.cache_read()
+    }
+
+    fn cache_keep(&self, scopes: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, QueryError> {
+        self.default_disk.cache_keep(scopes)
+    }
+
+    fn cache_build_identity(&self) -> Result<QueryBuildIdentity, QueryError> {
+        self.default_disk.cache_build_identity()
+    }
+
+    fn verify_scheduler(&self) -> Result<(), QueryError> {
+        self.default_disk.verify_scheduler()
     }
 }

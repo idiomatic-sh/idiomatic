@@ -1,86 +1,59 @@
-//! Dispatch findings operations to the store bound at construction.
+//! Dispatch findings operations to the workflow cache store bound at construction.
 
 use super::errors::CacheError;
 use super::interface::CacheEntryServicePort;
 use super::types::{
-    CacheCount, CachePersistence, CachePoint, CacheStoreSpec, Kept, KeptEntry, PackCachePolicy,
+    CacheBacking, CachePersistence, CachePoint, CacheStoreSpec, Kept, PackCachePolicy,
     SkippedDirectories,
 };
-use instrumentation::{CountName, Instruments, MeasurementCount, OutcomeName, PointName};
+use instrumentation::Instruments;
 use ryo_language::author::types::RootPath;
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
     CacheSelection, PackCacheSelection, QueryWorkers,
 };
-use std::sync::{Mutex, PoisonError};
 
-/// Store selected at construction.
-pub(super) struct CacheEntryService<I> {
-    /// Pure-data store configuration selecting discard, memory, or file behavior.
+/// Store selected at construction backed by a real [`QueryUseCase`] cache adapter.
+pub(super) struct CacheEntryService<Q> {
+    /// Pure-data store configuration selecting walk skips, worker caps, and pack policy.
     spec: CacheStoreSpec,
-    /// Retained scopes in oldest-first order for in-process reads and writes.
-    scopes: Mutex<Vec<KeptEntry>>,
-    /// Measuring kit injected at construction for read and keep events.
-    instruments: I,
+    /// Real workflow cache backend (`CacheFileAdapter`, `CacheMemoryAdapter`, or `CacheDiscardAdapter`).
+    workflow: Q,
 }
 
-impl<I: Instruments> CacheEntryService<I> {
+impl<Q: QueryUseCase> CacheEntryService<Q> {
     /// Open the selected store exactly once. `memory_meter` covers memory-store construction
     /// (`sdk.cache.memory`); non-memory selectors pass `Off`.
-    pub(super) fn new<M>(spec: CacheStoreSpec, memory_meter: M, instruments: I) -> Self
+    pub(super) fn new<M>(spec: CacheStoreSpec, workflow: Q, memory_meter: M) -> Self
     where
         M: Instruments,
     {
-        let service = memory_meter.measure(CachePoint::Memory.into(), || Self {
-            spec,
-            scopes: Mutex::new(Vec::new()),
-            instruments,
-        });
+        let service = memory_meter.measure(CachePoint::Memory.into(), || Self { spec, workflow });
         drop(memory_meter);
         service
     }
 }
 
-impl<I: Instruments> CacheEntryServicePort for CacheEntryService<I> {
+impl<Q: QueryUseCase> CacheEntryServicePort for CacheEntryService<Q> {
     fn persistence(&self) -> CachePersistence {
         self.spec.persistence()
     }
 
     fn cache(&self) -> Result<Kept, CacheError> {
-        self.spec.check_identity()?;
-        let point = PointName::from(CachePoint::Read);
-        let start = self.instruments.enter(point);
-        let guard = self.scopes.lock().unwrap_or_else(PoisonError::into_inner);
-        let result = self.spec.read_scopes(&guard);
-        drop(guard);
-        self.instruments
-            .outcome(point, OutcomeName::from(result.outcome));
-        self.instruments.leave(
-            start,
-            &[MeasurementCount {
-                name: CountName::from(CacheCount::Scopes),
-                value: result.scopes,
-            }],
-        );
-        Ok(result.snapshot)
+        let status = self.spec.build_status();
+        self.workflow
+            .cache_read()
+            .map(Kept::from)
+            .map_err(|err| CacheError::from(err).for_build_status(status))
     }
 
     fn keep(&self, updates: &Kept) -> Result<(), CacheError> {
-        self.spec.check_identity()?;
-        let point = PointName::from(CachePoint::Keep);
-        let start = self.instruments.enter(point);
-        let mut guard = self.scopes.lock().unwrap_or_else(PoisonError::into_inner);
-        let result = self.spec.keep_scopes(&mut guard, updates);
-        drop(guard);
-        self.instruments
-            .outcome(point, OutcomeName::from(result.outcome));
-        self.instruments.leave(
-            start,
-            &[MeasurementCount {
-                name: CountName::from(CacheCount::Scopes),
-                value: result.scopes,
-            }],
-        );
-        Ok(())
+        let scopes = updates.to_query_scopes();
+        let status = self.spec.build_status();
+        self.workflow
+            .cache_keep(scopes)
+            .map(|_outcome| ())
+            .map_err(|err| CacheError::from(err).for_build_status(status))
     }
 
     fn skipped(&self, root: &RootPath) -> SkippedDirectories {
@@ -101,5 +74,16 @@ impl<I: Instruments> CacheEntryServicePort for CacheEntryService<I> {
 
     fn pack_cache_selection(&self) -> PackCacheSelection {
         self.spec.pack_cache_selection()
+    }
+
+    fn check_build_identity(&self) -> Result<(), CacheError> {
+        self.workflow
+            .cache_build_identity()
+            .map(|_id| ())
+            .map_err(|err| CacheError::from(err).into_unidentified())
+    }
+
+    fn backing(&self) -> CacheBacking {
+        self.spec.backing()
     }
 }

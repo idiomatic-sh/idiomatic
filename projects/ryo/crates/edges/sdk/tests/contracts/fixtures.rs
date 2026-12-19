@@ -3,7 +3,9 @@
 //! relation with real `observe_entry` recording), `RecordingReport`, and `RecordingInstruments`.
 
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use ryo::query::report::{ReportDelivery, ReportEntryServicePort, RoundTally, SessionReportBytes};
+use ryo::query::report::{
+    ReportDelivery, ReportEntryServicePort, RoundTally, SessionReportBytes, TallyDelivery,
+};
 use ryo::query::{
     EntryObservation, FilePath, Glob, GlobSchema, LanguageBuild, LanguageName,
     LanguageRegistrations, ObservedEntryState, RootPath,
@@ -47,6 +49,7 @@ use ryo_language::{
     RowsServicePort as Rows, Symbol, TableFillServicePort, TextBytes, TextCarriage,
     TreeReadServicePort as TreeRead, TreesServicePort, UnknownName,
 };
+use ryo_query::inbound::use_cases::query::types::SessionReportSelection;
 use ryo_relations::catalog::types::Provenance;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::interface::DescriptionServicePort as _;
@@ -162,6 +165,10 @@ ryo_language::fills! {
     }
 }
 
+/// Callback invoked per walked file during same-pool reentrancy testing.
+#[derive(Clone)]
+pub(crate) struct WalkHook(pub(crate) Arc<dyn Fn(&str) + Send + Sync>);
+
 /// Test provider bound to the same dictionary service as the query workers.
 #[derive(Clone)]
 pub(crate) struct DemoWorker<K, Words> {
@@ -169,6 +176,8 @@ pub(crate) struct DemoWorker<K, Words> {
     pub(crate) walk: DemoWalk<K>,
     /// Function relation filler.
     pub(crate) function: DemoFunctionItem<K, Words>,
+    /// Optional per-file walk callback for same-pool reentrancy testing.
+    pub(crate) on_walk: Option<WalkHook>,
 }
 
 macro_rules! all_but_demo_entry {
@@ -361,6 +370,9 @@ impl<
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (provider, tree, _, visit) = &mut self.0;
+        if let Some(hook) = &provider.on_walk {
+            (hook.0)(request.path.as_ref());
+        }
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
         let mut has_syntax_error = false;
@@ -824,6 +836,49 @@ pub(crate) fn demo_registrations<K>(
 where
     K: Instruments,
 {
+    demo_registrations_inner(walk, None)
+}
+
+/// Registers `DemoWalk` with a per-file walk hook for same-Rayon-pool reentrancy testing.
+pub(crate) fn demo_registrations_with_hook<K, H>(
+    walk: DemoWalk<K>,
+    hook: H,
+) -> Result<
+    LanguageRegistrations<
+        K,
+        impl InternServicePort<Instruments = K>,
+        impl TreesServicePort,
+        impl SymbolTableServicePort + Clone + Send + Sync + 'static,
+        impl WalkEngineServicePort + 'static,
+        impl LinkedServicePort + 'static,
+    >,
+    String,
+>
+where
+    K: Instruments,
+    H: Fn(&str) + Send + Sync + 'static,
+{
+    demo_registrations_inner(walk, Some(WalkHook(Arc::new(hook))))
+}
+
+/// Shared registration helper for `DemoWalk` with an optional walk callback.
+fn demo_registrations_inner<K>(
+    walk: DemoWalk<K>,
+    on_walk: Option<WalkHook>,
+) -> Result<
+    LanguageRegistrations<
+        K,
+        impl InternServicePort<Instruments = K>,
+        impl TreesServicePort,
+        impl SymbolTableServicePort + Clone + Send + Sync + 'static,
+        impl WalkEngineServicePort + 'static,
+        impl LinkedServicePort + 'static,
+    >,
+    String,
+>
+where
+    K: Instruments,
+{
     let DemoWalk {
         kit,
         config,
@@ -837,6 +892,7 @@ where
             move |worker_kit, dictionaries| {
                 let worker_kit = worker_kit.clone();
                 let words = dictionaries.clone();
+                let hook = on_walk.clone();
                 move || DemoWorker {
                     walk: DemoWalk {
                         kit: worker_kit.clone(),
@@ -848,6 +904,7 @@ where
                         instruments: worker_kit.clone(),
                         dictionaries: words.clone(),
                     },
+                    on_walk: hook.clone(),
                 }
             },
             |_| NoopProjectEngine,
@@ -997,6 +1054,7 @@ where
                         instruments: kit_inner.clone(),
                         dictionaries: words.clone(),
                     },
+                    on_walk: None,
                 }
             },
             |_| ObservingProjectEngine,
@@ -1049,6 +1107,7 @@ where
                         instruments: kit_inner.clone(),
                         dictionaries: words.clone(),
                     },
+                    on_walk: None,
                 }
             },
             |_| ModuleIdProjectEngine,
@@ -1082,6 +1141,7 @@ pub(crate) fn multi_language_registrations() -> Result<
                         instruments: Off,
                         dictionaries: words.clone(),
                     },
+                    on_walk: None,
                 }
             },
             |_| NoopProjectEngine,
@@ -1145,6 +1205,14 @@ impl ReportEntryServicePort for RecordingReport {
     fn render_lines(&self) -> SessionReportBytes {
         SessionReportBytes::default()
     }
+
+    fn session_report_selection(&self) -> SessionReportSelection {
+        SessionReportSelection::Off
+    }
+
+    fn tally_delivery(&self) -> TallyDelivery {
+        TallyDelivery::Deliver
+    }
 }
 
 /// Local recording measurement kit capturing completed points and `(point, outcome)` pairs.
@@ -1154,6 +1222,8 @@ pub(crate) struct RecordingInstruments {
     pub(crate) completed: Arc<Mutex<Vec<String>>>,
     /// Recorded `(point, outcome)` pairs.
     pub(crate) outcomes: Arc<Mutex<Vec<(String, String)>>>,
+    /// Recorded `(point, count_name, value)` measurements.
+    pub(crate) counts: Arc<Mutex<Vec<(String, String, u64)>>>,
 }
 
 impl RecordingInstruments {
@@ -1172,6 +1242,17 @@ impl RecordingInstruments {
             .filter(|name| name.as_str() == point)
             .count()
     }
+
+    /// Sums recorded measurement values for `(point, count_name)` so far.
+    pub(crate) fn sum_count(&self, point: &str, count_name: &str) -> u64 {
+        self.counts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(pt, cname, _)| pt.as_str() == point && cname.as_str() == count_name)
+            .map(|(_, _, val)| *val)
+            .sum()
+    }
 }
 
 impl Instruments for RecordingInstruments {
@@ -1181,11 +1262,22 @@ impl Instruments for RecordingInstruments {
         point
     }
 
-    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
+        let pt = String::from(<&str>::from(start));
+        if !counts.is_empty() {
+            let mut guard = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
+            for count in counts {
+                guard.push((
+                    pt.clone(),
+                    String::from(<&str>::from(count.name)),
+                    u64::from(count.value),
+                ));
+            }
+        }
         self.completed
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(String::from(<&str>::from(start)));
+            .push(pt);
     }
 
     fn outcome(&self, point: PointName, outcome: OutcomeName) {

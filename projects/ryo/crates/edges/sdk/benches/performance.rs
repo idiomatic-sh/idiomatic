@@ -101,7 +101,8 @@ fn linter_lint_cold_16_files(bencher: Bencher<'_, '_>) {
         CacheAdapter::off(),
     );
     let request = sample_request(16_usize);
-    let _warm = linter.lint(vec![request.clone()]);
+    let warm = linter.lint(vec![request.clone()]);
+    assert!(warm.iter().all(Result::is_ok), "warm-up lint must succeed");
     bencher.bench_local(|| divan::black_box(linter.lint(vec![request.clone()])));
 }
 
@@ -114,7 +115,11 @@ fn linter_lint_warm_memory_16_files(bencher: Bencher<'_, '_>) {
         CacheAdapter::memory(),
     );
     let request = sample_request(16_usize);
-    let _warm = linter.lint(vec![request.clone()]);
+    let warm = linter.lint(vec![request.clone()]);
+    assert!(
+        warm.iter().all(Result::is_ok),
+        "warm-up memory lint must succeed"
+    );
     bencher.bench_local(|| divan::black_box(linter.lint(vec![request.clone()])));
 }
 

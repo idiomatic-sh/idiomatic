@@ -180,7 +180,9 @@ impl<Words: InternServicePort<Instruments = InstrumentsOff>> Fillers for AllocDe
     }
 
     fn notes(&self) -> FileNotes<Self> {
-        FileNotes::Absent
+        FileNotes::FromFile(|_, _, out| {
+            *out = Bytes::default();
+        })
     }
 
     fn spells(&self, kind: KindBits) -> TextCarriage {

@@ -15,6 +15,8 @@ struct Fixture {
     instruments: Recorder,
     /// Tally submitted to the configured entry.
     tally: RoundTally,
+    /// Expected number of `session_report.round` invocations recorded on `instruments`.
+    expected_round_calls: u64,
     /// Expected `calls=` count observed in the formatted session line.
     expected_calls: usize,
 }
@@ -34,6 +36,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             policy: RoundPolicy::All,
             instruments: Recorder::default(),
             tally: RoundTally::default(),
+            expected_round_calls: 1_u64,
             expected_calls: 0_usize,
         },
         expect: Expect::Value(ReportDelivery::Forwarded),
@@ -48,6 +51,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             policy: RoundPolicy::NonEmpty,
             instruments: Recorder::default(),
             tally: RoundTally::default(),
+            expected_round_calls: 0_u64,
             expected_calls: 0_usize,
         },
         expect: Expect::Value(ReportDelivery::Filtered),
@@ -65,6 +69,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 calls: Count::from(5_usize),
                 ..RoundTally::default()
             },
+            expected_round_calls: 1_u64,
             expected_calls: 5_usize,
         },
         expect: Expect::Value(ReportDelivery::Forwarded),
@@ -80,6 +85,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 calls: Count::from(5_usize),
                 ..RoundTally::default()
             },
+            expected_round_calls: 1_u64,
             expected_calls: 0_usize,
         },
         expect: Expect::Value(ReportDelivery::Forwarded),
@@ -87,8 +93,20 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(fixture: Input) -> Result<Value, Failure> {
+    let recorder = fixture.instruments.clone();
     let entry = super::composition::build(fixture.spec, fixture.policy, fixture.instruments);
     let delivery = entry.report(&fixture.tally);
+    let observed_round_calls: u64 = recorder
+        .snapshot()
+        .map_err(|_err| "unbalanced spans")?
+        .threads
+        .values()
+        .filter_map(|thread| thread.points.get("session_report.round"))
+        .map(|point| point.calls)
+        .sum();
+    if observed_round_calls != fixture.expected_round_calls {
+        return Err("observed session_report.round call count did not match expected");
+    }
     let bytes = entry.render_lines();
     let observed_calls: usize = std::str::from_utf8(&bytes.0)
         .map_err(|_err| "utf8")?

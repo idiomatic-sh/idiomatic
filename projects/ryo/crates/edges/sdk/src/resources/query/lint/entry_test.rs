@@ -9,7 +9,8 @@ use ryo_plan::lower::schema::RuleId as CoreRuleId;
 use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
-    BatchQueryRequest, FailedPort, QueryReport as CoreQueryReport, RunReport as CoreRunReport,
+    BatchQueryRequest, FailedPort, QueryBatchReport, QueryBuildIdentity, QueryCacheKeepOutcome,
+    QueryCacheSnapshot, QueryKeptScope, QueryReport as CoreQueryReport, RunReport as CoreRunReport,
     RunRequest as CoreRunRequest, SessionReportOutput,
 };
 use ryo_relations::description::types::{HostColumnName, HostKind, HostRelationName, LanguageName};
@@ -31,6 +32,13 @@ impl QueryUseCase for NoDispatch {
         panic!("an empty batch should never reach the workflow")
     }
 
+    fn query_batch_with_tally(
+        &self,
+        _: Vec<BatchQueryRequest>,
+    ) -> QueryBatchReport<CoreQueryError> {
+        panic!("an empty batch should never reach the workflow")
+    }
+
     fn rows(&self, _: CoreRunRequest) -> Result<CoreRunReport, CoreQueryError> {
         panic!("rows unused by lint entry test")
     }
@@ -42,13 +50,37 @@ impl QueryUseCase for NoDispatch {
     fn session_report(&self) -> SessionReportOutput {
         SessionReportOutput::Absent
     }
+
+    fn cache_read(&self) -> Result<QueryCacheSnapshot, CoreQueryError> {
+        panic!("cache_read unused by lint entry test")
+    }
+
+    fn cache_keep(&self, _: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+        panic!("cache_keep unused by lint entry test")
+    }
+
+    fn cache_build_identity(&self) -> Result<QueryBuildIdentity, CoreQueryError> {
+        panic!("cache_build_identity unused by lint entry test")
+    }
+
+    fn verify_scheduler(&self) -> Result<(), CoreQueryError> {
+        panic!("verify_scheduler unused by lint entry test")
+    }
 }
 
-/// Verifies every `LintError` variant is preserved by `From<CoreQueryError>`.
-fn verify_error_mapping() {
-    type ErrorCheck = fn(&LintError) -> bool;
-    let rule =
-        CoreRuleId::from(RuleId::try_from(RuleIdSchema::from("rule-one")).expect("valid rule id"));
+/// Expected `CoreQueryError` -> `LintError` mapping assertion pair.
+type LintErrorPair = (CoreQueryError, fn(&LintError) -> bool);
+
+/// Runs `(CoreQueryError, predicate)` mapping assertions for `LintError::from`.
+fn assert_lint_error_pairs(pairs: Vec<LintErrorPair>) {
+    for (core_err, check) in pairs {
+        let mapped = LintError::from(core_err);
+        assert!(check(&mapped), "unexpected mapped LintError: {mapped:?}");
+    }
+}
+
+/// Verifies rule, query, observation, and unrunnable `LintError` variants.
+fn verify_error_mapping_tail(rule: CoreRuleId) {
     let refused = RefusedQuery {
         kind: RefusedKind::Syntax,
         message: RefusalMessage::from(String::from("bad")),
@@ -58,7 +90,57 @@ fn verify_error_mapping() {
         },
         origin: Attribution::Unlocated,
     };
-    let pairs: [(CoreQueryError, ErrorCheck); 11] = [
+    assert_lint_error_pairs(vec![
+        (
+            CoreQueryError::MissingParameter { id: rule.clone() },
+            |err| matches!(err, LintError::MissingParameter { .. }),
+        ),
+        (
+            CoreQueryError::ObservationBindings {
+                reason: String::from("bad binding"),
+            },
+            |err| matches!(err, LintError::ObservationBindings { .. }),
+        ),
+        (
+            CoreQueryError::PathNotText {
+                path: PathBuf::from("non-utf8"),
+            },
+            |err| matches!(err, LintError::PathNotText { .. }),
+        ),
+        (
+            CoreQueryError::Query {
+                reason: String::from("bad query"),
+            },
+            |err| matches!(err, LintError::Query { .. }),
+        ),
+        (
+            CoreQueryError::Rule {
+                id: rule.clone(),
+                error: refused,
+            },
+            |err| matches!(err, LintError::Rule { .. }),
+        ),
+        (
+            CoreQueryError::SourceLanguage {
+                name: LanguageName::from(String::from("unknown")),
+            },
+            |err| matches!(err, LintError::SourceLanguage { .. }),
+        ),
+        (
+            CoreQueryError::Unrunnable {
+                id: rule,
+                reason: String::from("cannot run"),
+            },
+            |err| matches!(err, LintError::Unrunnable { .. }),
+        ),
+    ]);
+}
+
+/// Verifies every `LintError` variant is preserved by `From<CoreQueryError>`.
+fn verify_error_mapping() {
+    let rule =
+        CoreRuleId::from(RuleId::try_from(RuleIdSchema::from("rule-one")).expect("valid rule id"));
+    assert_lint_error_pairs(vec![
         (
             CoreQueryError::DuplicateHostRelation {
                 name: HostRelationName::from(String::from("dup")),
@@ -97,46 +179,30 @@ fn verify_error_mapping() {
             |err| matches!(err, LintError::Io { .. }),
         ),
         (
-            CoreQueryError::MissingParameter { id: rule.clone() },
-            |err| matches!(err, LintError::MissingParameter { .. }),
+            CoreQueryError::Language {
+                reason: String::from("bad lang"),
+            },
+            |err| matches!(err, LintError::Language { .. }),
         ),
         (
-            CoreQueryError::ObservationBindings {
-                reason: String::from("bad binding"),
+            CoreQueryError::MemoryBudgetExceeded {
+                used: 100_u64,
+                budget: 50_u64,
+                plans: vec![rule.clone()],
             },
-            |err| matches!(err, LintError::ObservationBindings { .. }),
-        ),
-        (
-            CoreQueryError::PathNotText {
-                path: PathBuf::from("non-utf8"),
+            |err| {
+                matches!(
+                    err,
+                    LintError::MemoryBudgetExceeded {
+                        used: 100_u64,
+                        budget: 50_u64,
+                        plans
+                    } if plans.len() == 1_usize
+                )
             },
-            |err| matches!(err, LintError::PathNotText { .. }),
         ),
-        (
-            CoreQueryError::Rule {
-                id: rule.clone(),
-                error: refused,
-            },
-            |err| matches!(err, LintError::Rule { .. }),
-        ),
-        (
-            CoreQueryError::SourceLanguage {
-                name: LanguageName::from(String::from("unknown")),
-            },
-            |err| matches!(err, LintError::SourceLanguage { .. }),
-        ),
-        (
-            CoreQueryError::Unrunnable {
-                id: rule,
-                reason: String::from("cannot run"),
-            },
-            |err| matches!(err, LintError::Unrunnable { .. }),
-        ),
-    ];
-    for (core_err, check) in pairs {
-        let mapped = LintError::from(core_err);
-        assert!(check(&mapped), "unexpected mapped LintError: {mapped:?}");
-    }
+    ]);
+    verify_error_mapping_tail(rule);
 }
 
 type Input = Vec<QueryRequest>;

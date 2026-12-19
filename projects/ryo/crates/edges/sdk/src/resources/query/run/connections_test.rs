@@ -1,7 +1,10 @@
-//! Check canonical root resolution on opened `query run` connections.
+//! Check strict canonical root resolution and path containment on `query run` connections.
 
+use super::MissingContributionService;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use ryo_engine::missing::interface::MissingServicePort as _;
+use ryo_language::author::types::{FilePath, RootPath};
 use std::path::PathBuf;
 
 /// Input case for `run::connections::connect()`.
@@ -11,6 +14,10 @@ enum RootCase {
     ExistingDir,
     /// Empty path produces no canonical root key.
     EmptyPath,
+    /// Non-existent intermediate `..` traversal is never lexically collapsed onto an existing dir.
+    MissingParentDotDot,
+    /// `GivenOnly` missing-contribution probe never opens files on disk and rejects escapes.
+    GivenOnlyAndContainment,
 }
 
 type Input = RootCase;
@@ -30,6 +37,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || RootCase::EmptyPath,
         expect: Expect::Value(false),
     },
+    Case {
+        name: CaseName("missing parent with dot-dot does not lexically collapse to existing dir"),
+        word: Word::Succeeds,
+        input: || RootCase::MissingParentDotDot,
+        expect: Expect::Value(false),
+    },
+    Case {
+        name: CaseName("GivenOnly never touches disk and Disk rejects escaping paths"),
+        word: Word::Succeeds,
+        input: || RootCase::GivenOnlyAndContainment,
+        expect: Expect::Value(true),
+    },
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
@@ -40,6 +59,21 @@ fn subject(input: Input) -> Result<Value, Failure> {
             Ok(conn.canonical_root_key(dir.path()).is_some())
         }
         RootCase::EmptyPath => Ok(conn.canonical_root_key(&PathBuf::new()).is_some()),
+        RootCase::MissingParentDotDot => {
+            let dir = tempfile::tempdir().map_err(|_err| "tempdir failed")?;
+            let bogus = dir.path().join("missing-dir").join("..");
+            Ok(conn.canonical_root_key(&bogus).is_some())
+        }
+        RootCase::GivenOnlyAndContainment => {
+            let dir = tempfile::tempdir().map_err(|_err| "tempdir failed")?;
+            let root = RootPath::from(dir.path().to_string_lossy().into_owned());
+            let given_msg = MissingContributionService::given_only()
+                .missing_contribution(&root, &FilePath::from(String::from("absent.rs")));
+            let escape_msg = MissingContributionService::disk()
+                .missing_contribution(&root, &FilePath::from(String::from("../etc/passwd")));
+            Ok(given_msg.as_ref() == "cannot read the file"
+                && escape_msg.as_ref().contains("escapes"))
+        }
     }
 }
 

@@ -1,6 +1,9 @@
 //! Submit a completed query round to the configured reporting policy.
 
-use super::types::{ReportAdapter, RoundTally, SessionLineWriter, SessionReportBytes};
+use super::types::{
+    ReportAdapter, RoundTally, SessionLineWriter, SessionReportBytes, TallyDelivery,
+};
+use ryo_query::inbound::use_cases::query::types::SessionReportSelection;
 use std::io::Result as IoResult;
 
 /// A session report entry bound to one reporting mode and round filter.
@@ -10,6 +13,12 @@ pub trait ReportEntryServicePort: Clone + Send + Sync {
 
     /// Render any retained `CHECK_SESSION live` summary lines into a UTF-8 byte buffer.
     fn render_lines(&self) -> SessionReportBytes;
+
+    /// Workflow session-report adapter mode paired with this SDK report entry.
+    fn session_report_selection(&self) -> SessionReportSelection;
+
+    /// Whether completed round tallies should be forwarded to [`Self::report`].
+    fn tally_delivery(&self) -> TallyDelivery;
 }
 
 /// Result of applying the entry's round filter.

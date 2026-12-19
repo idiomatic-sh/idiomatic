@@ -14,8 +14,8 @@ use super::super::types::{self as query_types, DeclaredLanguage};
 use super::super::validate::types::{QueryTextSchema, RyoQlQuery};
 use super::errors::{RegistrationError, RunError, SchedulerError};
 use super::types::{
-    LanguageRegistrations, MemoryBudget, RowLimit, RunRequest, Runner, WorkerCount, WorkerPool,
-    Workers,
+    BasisPoints, LanguageRegistrations, MemoryBudget, RowLimit, RunRequest, Runner, WorkerCount,
+    WorkerPool, Workers,
 };
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::{cases, factory};
@@ -62,9 +62,10 @@ use ryo_operators::run::types::{StepCount, TextCarriage};
 use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
-    BatchQueryRequest, FailedPort, MemorySelection, QueryDiagnostic, QueryMemoryBytes,
-    QueryReport as CoreQueryReport, RefusalAttribution, RunReport as CoreRunReport,
-    RunRequest as CoreRunRequest, SessionReportOutput,
+    BatchQueryRequest, FailedPort, MemorySelection, QueryBatchReport, QueryBuildIdentity,
+    QueryCacheKeepOutcome, QueryCacheSnapshot, QueryDiagnostic, QueryKeptScope, QueryMemoryBytes,
+    QueryReport as CoreQueryReport, QueryRoundTally, RefusalAttribution,
+    RunReport as CoreRunReport, RunRequest as CoreRunRequest, SessionReportOutput,
 };
 use ryo_relations::catalog::types::{
     Expansions, NameRef, OptionalCapability, Provenance, Relation,
@@ -182,6 +183,16 @@ impl QueryUseCase for ScriptedQueryUseCase {
             .collect()
     }
 
+    fn query_batch_with_tally(
+        &self,
+        requests: Vec<BatchQueryRequest>,
+    ) -> QueryBatchReport<CoreQueryError> {
+        QueryBatchReport {
+            results: self.query_batch(requests),
+            round_tally: QueryRoundTally::default(),
+        }
+    }
+
     fn rows(&self, _request: CoreRunRequest) -> Result<CoreRunReport, CoreQueryError> {
         panic!("rows unused by scripted lint double")
     }
@@ -192,6 +203,22 @@ impl QueryUseCase for ScriptedQueryUseCase {
 
     fn session_report(&self) -> SessionReportOutput {
         SessionReportOutput::Absent
+    }
+
+    fn cache_read(&self) -> Result<QueryCacheSnapshot, CoreQueryError> {
+        panic!("cache_read unused by scripted lint double")
+    }
+
+    fn cache_keep(&self, _: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+        panic!("cache_keep unused by scripted lint double")
+    }
+
+    fn cache_build_identity(&self) -> Result<QueryBuildIdentity, CoreQueryError> {
+        panic!("cache_build_identity unused by scripted lint double")
+    }
+
+    fn verify_scheduler(&self) -> Result<(), CoreQueryError> {
+        panic!("verify_scheduler unused by scripted lint double")
     }
 }
 
@@ -210,6 +237,13 @@ impl QueryUseCase for PanickingQueryUseCase {
         panic!("simulated inner query panic")
     }
 
+    fn query_batch_with_tally(
+        &self,
+        _requests: Vec<BatchQueryRequest>,
+    ) -> QueryBatchReport<CoreQueryError> {
+        panic!("simulated inner query panic")
+    }
+
     fn rows(&self, _request: CoreRunRequest) -> Result<CoreRunReport, CoreQueryError> {
         panic!("simulated inner query panic")
     }
@@ -220,6 +254,22 @@ impl QueryUseCase for PanickingQueryUseCase {
 
     fn session_report(&self) -> SessionReportOutput {
         SessionReportOutput::Absent
+    }
+
+    fn cache_read(&self) -> Result<QueryCacheSnapshot, CoreQueryError> {
+        panic!("simulated inner query panic")
+    }
+
+    fn cache_keep(&self, _: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+        panic!("simulated inner query panic")
+    }
+
+    fn cache_build_identity(&self) -> Result<QueryBuildIdentity, CoreQueryError> {
+        panic!("simulated inner query panic")
+    }
+
+    fn verify_scheduler(&self) -> Result<(), CoreQueryError> {
+        panic!("simulated inner query panic")
     }
 }
 
@@ -890,6 +940,26 @@ fn check_refusal_mapping_spec_parity() -> RunVerdict {
     }
 }
 
+/// Verifies a single language declaring conflicting schemas for the same named relation is rejected.
+fn assert_self_conflict_rejected(name: &LanguageName, first: FileRelation, second: FileRelation) {
+    let combined = [first, second];
+    let refused = matches!(
+        query_types::check_declared_compatible(
+            &[],
+            &DeclaredLanguage {
+                name,
+                relations: &combined,
+            },
+        ),
+        Err(RegistrationError::ConflictingNamedRelation { relation, .. })
+            if relation.as_ref() == "shared.rel"
+    );
+    assert!(
+        refused,
+        "single language declaring incompatible columns for the same named relation must be rejected"
+    );
+}
+
 /// Checks headings resolution judges with an empty kind vocabulary and refuses conflicting named schemas.
 fn check_headings_spec_parity() -> RunVerdict {
     let kit = InstrumentsOff;
@@ -957,6 +1027,11 @@ fn check_headings_spec_parity() -> RunVerdict {
     ) && matches!(
         query_types::collect_declared_relations(&[decl_a, decl_b]),
         Err(msg) if msg.as_ref().contains("shared.rel")
+    );
+    assert_self_conflict_rejected(
+        &reg_a.identity.name,
+        reg_a.walk.named_declarations()[0],
+        reg_b.walk.named_declarations()[0],
     );
     // Also verify `with_walk` catches the conflict directly between A and B.
     let (bundle_with_a, _) = LanguageRegistrations::instrumented(InstrumentsOff)
@@ -1599,7 +1674,7 @@ fn check_run_over_disk_repo() -> RunVerdict {
     let inst_runner = Runner::instrumented(
         mini_languages(kit.clone()),
         WorkerPool::current_thread(kit.clone()),
-        MemoryBudget::Unbounded,
+        MemoryBudget::FractionOfTotal(BasisPoints(10_000_u16)),
     );
     let inst_report = inst_runner
         .run(RunRequest {
@@ -1610,12 +1685,25 @@ fn check_run_over_disk_repo() -> RunVerdict {
         .expect("Runner::instrumented succeeds");
     assert_eq!(inst_report.rows, report.rows);
     let events = kit.log.lock().unwrap_or_else(PoisonError::into_inner);
-    for point in ["language.walk", "symbols.intern", "tree.numbering.postings"] {
+    for point in [
+        "language.connection.register",
+        "language.walk",
+        "symbols.intern",
+        "tree.numbering.postings",
+    ] {
         assert!(
             events.iter().any(|entry| entry.name == point),
             "missing {point}"
         );
     }
+    let budget_calls = events
+        .iter()
+        .filter(|entry| entry.name == "memory.budget")
+        .count();
+    assert_eq!(
+        budget_calls, 1_usize,
+        "Runner::run must probe host memory.budget() exactly once per run"
+    );
     let instrumented_saw_rows = events.iter().any(|entry| entry.name == "query.rows");
 
     let cols: Vec<&str> = report.columns.iter().map(AsRef::as_ref).collect();

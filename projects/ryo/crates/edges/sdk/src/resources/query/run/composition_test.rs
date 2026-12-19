@@ -9,7 +9,8 @@ use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
-    BatchQueryRequest, QueryReport as CoreQueryReport, RunReport as CoreRunReport,
+    BatchQueryRequest, QueryBatchReport, QueryBuildIdentity, QueryCacheKeepOutcome,
+    QueryCacheSnapshot, QueryKeptScope, QueryReport as CoreQueryReport, RunReport as CoreRunReport,
     RunRequest as CoreRunRequest, SessionReportOutput,
 };
 use std::path::PathBuf;
@@ -39,6 +40,13 @@ impl QueryUseCase for CountRows {
         panic!("query_batch unused by run composition test")
     }
 
+    fn query_batch_with_tally(
+        &self,
+        _: Vec<BatchQueryRequest>,
+    ) -> QueryBatchReport<CoreQueryError> {
+        panic!("query_batch_with_tally unused by run composition test")
+    }
+
     fn rows(&self, request: CoreRunRequest) -> Result<CoreRunReport, CoreQueryError> {
         assert_eq!(request, CoreRunRequest::from(sample_request()));
         Ok(CoreRunReport {
@@ -53,6 +61,22 @@ impl QueryUseCase for CountRows {
 
     fn session_report(&self) -> SessionReportOutput {
         SessionReportOutput::Absent
+    }
+
+    fn cache_read(&self) -> Result<QueryCacheSnapshot, CoreQueryError> {
+        panic!("cache_read unused by run composition test")
+    }
+
+    fn cache_keep(&self, _: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+        panic!("cache_keep unused by run composition test")
+    }
+
+    fn cache_build_identity(&self) -> Result<QueryBuildIdentity, CoreQueryError> {
+        panic!("cache_build_identity unused by run composition test")
+    }
+
+    fn verify_scheduler(&self) -> Result<(), CoreQueryError> {
+        panic!("verify_scheduler unused by run composition test")
     }
 }
 

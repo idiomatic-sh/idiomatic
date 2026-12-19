@@ -1,16 +1,13 @@
 //! SDK findings cache types and pure-data storage policy supplied to query execution.
 
 use super::connections::QueryCacheConnections;
-use super::constants::{
-    COUNT_SCOPES, MAX_KEPT_SCOPES, MEMORY, OUTCOME_EMPTY, OUTCOME_LOADED, OUTCOME_UNCHANGED,
-    OUTCOME_WRITTEN, POINT_KEEP, POINT_READ,
-};
-use super::errors::CacheError;
+use super::constants::MEMORY;
 use core::fmt::{Display, Formatter, Result as FmtResult};
-use instrumentation::{CountAmount, CountName, OutcomeName, PointName};
-use ryo_language::author::types::{FilePath, RootPath};
+use instrumentation::PointName;
+use ryo_language::author::types::{Bytes, FilePath, RootPath};
 use ryo_query::inbound::use_cases::query::types::{
-    CacheSelection, PackCacheSelection, QueryBuildTag, QueryDiagnostic, QueryWorkers,
+    CacheSelection, PackCacheSelection, QueryBuildTag, QueryCachePersistence, QueryCacheSnapshot,
+    QueryDiagnostic, QueryKeptScope, QueryScopeKey, QueryWorkers,
 };
 use std::path::{Path, PathBuf};
 
@@ -21,6 +18,15 @@ pub enum CachePersistence {
     Discard,
     /// Written scopes are retained for reuse.
     Active,
+}
+
+impl From<QueryCachePersistence> for CachePersistence {
+    fn from(persistence: QueryCachePersistence) -> Self {
+        match persistence {
+            QueryCachePersistence::Active => Self::Active,
+            QueryCachePersistence::Discard => Self::Discard,
+        }
+    }
 }
 
 /// Fixed-width scope key identifying one cached entry.
@@ -58,6 +64,36 @@ pub struct KeptEntry {
 pub struct Kept {
     /// Retained scopes in oldest-first order.
     pub scopes: Vec<KeptEntry>,
+}
+
+impl From<QueryCacheSnapshot> for Kept {
+    fn from(snapshot: QueryCacheSnapshot) -> Self {
+        Self {
+            scopes: snapshot
+                .scopes
+                .into_iter()
+                .map(|entry| KeptEntry {
+                    key: KeptKey(entry.key.0),
+                    scope: KeptScope {
+                        whole: KeptRecord(Vec::from(entry.payload.as_ref())),
+                    },
+                })
+                .collect(),
+        }
+    }
+}
+
+impl Kept {
+    /// Converts SDK scopes into workflow [`QueryKeptScope`] entries for persistence.
+    pub(super) fn to_query_scopes(&self) -> Vec<QueryKeptScope> {
+        self.scopes
+            .iter()
+            .map(|entry| QueryKeptScope {
+                key: QueryScopeKey(entry.key.0),
+                payload: Bytes::from(entry.scope.whole.0.clone()),
+            })
+            .collect()
+    }
 }
 
 /// Explicit binary build identity string scoping a persistent findings cache.
@@ -232,22 +268,22 @@ pub(crate) enum CacheStoreSpec {
     },
 }
 
-/// Structured outcome of reading scopes from a `CacheEntryService`.
-pub(super) struct CacheReadOutcome {
-    /// Snapshot returned to the caller.
-    pub(super) snapshot: Kept,
-    /// Recorded cache read outcome.
-    pub(super) outcome: CacheOutcome,
-    /// Number of retained scopes observed.
-    pub(super) scopes: CountAmount,
+/// Whether a cache store is backed by an on-disk directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CacheBacking {
+    /// Discard or in-memory store with no on-disk directory to skip.
+    Volatile,
+    /// Persistent on-disk store that may reside beneath a scanned root.
+    FileBacked,
 }
 
-/// Structured outcome of applying scope updates inside a `CacheEntryService`.
-pub(super) struct CacheKeepOutcome {
-    /// Recorded cache keep outcome.
-    pub(super) outcome: CacheOutcome,
-    /// Number of retained scopes after applying updates.
-    pub(super) scopes: CountAmount,
+/// Whether a store's build identity configuration is statically known to be unavailable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CacheBuildStatus {
+    /// Build identity is available (or resolved from the running binary).
+    Available,
+    /// Caller injected an unavailable build identity.
+    Unavailable,
 }
 
 impl CacheStoreSpec {
@@ -259,88 +295,26 @@ impl CacheStoreSpec {
         }
     }
 
-    /// Rejects operations on a disk store whose build identity could not be resolved.
-    pub(super) fn check_identity(&self) -> Result<(), CacheError> {
-        let Self::File { location, .. } = self else {
-            return Ok(());
-        };
-        match &location.build {
-            CacheBuild::Running | CacheBuild::Explicit(_) => Ok(()),
-            CacheBuild::Unavailable(reason) => Err(CacheError::Unidentified {
-                reason: QueryDiagnostic::from(reason.0.clone()),
-            }),
+    /// Returns whether this store's build identity is statically unavailable.
+    pub(super) const fn build_status(&self) -> CacheBuildStatus {
+        match self {
+            Self::File {
+                location:
+                    CacheLocation {
+                        build: CacheBuild::Unavailable(_),
+                        ..
+                    },
+                ..
+            } => CacheBuildStatus::Unavailable,
+            Self::Discard | Self::Memory | Self::File { .. } => CacheBuildStatus::Available,
         }
     }
 
-    /// Snapshots `scopes` according to this store's retention policy.
-    pub(super) fn read_scopes(&self, scopes: &[KeptEntry]) -> CacheReadOutcome {
+    /// Returns whether this store is backed by an on-disk directory.
+    pub(super) const fn backing(&self) -> CacheBacking {
         match self {
-            Self::Discard => CacheReadOutcome {
-                snapshot: Kept::default(),
-                outcome: CacheOutcome::Empty,
-                scopes: CountAmount::from(0_u64),
-            },
-            Self::Memory | Self::File { .. } => {
-                let snapshot = scopes.to_vec();
-                let outcome = if snapshot.is_empty() {
-                    CacheOutcome::Empty
-                } else {
-                    CacheOutcome::Loaded
-                };
-                let count = CountAmount::from(u64::try_from(snapshot.len()).unwrap_or(u64::MAX));
-                CacheReadOutcome {
-                    snapshot: Kept { scopes: snapshot },
-                    outcome,
-                    scopes: count,
-                }
-            }
-        }
-    }
-
-    /// Merges `updates` into `scopes` according to this store's retention policy and cap.
-    pub(super) fn keep_scopes(
-        &self,
-        scopes: &mut Vec<KeptEntry>,
-        updates: &Kept,
-    ) -> CacheKeepOutcome {
-        match self {
-            Self::Discard => CacheKeepOutcome {
-                outcome: CacheOutcome::Unchanged,
-                scopes: CountAmount::from(0_u64),
-            },
-            Self::Memory | Self::File { .. } => {
-                let mut changed = false;
-                for entry in &updates.scopes {
-                    if let Some(pos) = scopes.iter().position(|existing| existing.key == entry.key)
-                    {
-                        let is_last = pos + 1_usize == scopes.len();
-                        let same_scope = scopes
-                            .get(pos)
-                            .is_some_and(|existing| existing.scope == entry.scope);
-                        if is_last && same_scope {
-                            continue;
-                        }
-                        let _removed = scopes.remove(pos);
-                    }
-                    scopes.push(entry.clone());
-                    changed = true;
-                }
-                if scopes.len() > MAX_KEPT_SCOPES {
-                    let excess = scopes.len() - MAX_KEPT_SCOPES;
-                    let _drained = scopes.drain(..excess);
-                    changed = true;
-                }
-                let outcome = if changed {
-                    CacheOutcome::Written
-                } else {
-                    CacheOutcome::Unchanged
-                };
-                let count = CountAmount::from(u64::try_from(scopes.len()).unwrap_or(u64::MAX));
-                CacheKeepOutcome {
-                    outcome,
-                    scopes: count,
-                }
-            }
+            Self::Discard | Self::Memory => CacheBacking::Volatile,
+            Self::File { .. } => CacheBacking::FileBacked,
         }
     }
 
@@ -388,7 +362,7 @@ impl CacheStoreSpec {
     }
 
     /// Translates this store's findings policy into a workflow [`CacheSelection`].
-    pub(super) fn cache_selection(&self) -> CacheSelection {
+    pub(crate) fn cache_selection(&self) -> CacheSelection {
         match self {
             Self::Discard => CacheSelection::Discard,
             Self::Memory => CacheSelection::Memory,
@@ -433,59 +407,12 @@ impl CacheStoreSpec {
 pub(crate) enum CachePoint {
     /// Construct the retained in-process store.
     Memory,
-    /// Read snapshot from a cache store.
-    Read,
-    /// Write snapshot updates to a cache store.
-    Keep,
 }
 
 impl From<CachePoint> for PointName {
     fn from(point: CachePoint) -> Self {
         match point {
             CachePoint::Memory => const { instrumentation::point_literal(MEMORY) },
-            CachePoint::Read => const { instrumentation::point_literal(POINT_READ) },
-            CachePoint::Keep => const { instrumentation::point_literal(POINT_KEEP) },
-        }
-    }
-}
-
-/// Closed outcome vocabulary for SDK cache store measurements.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CacheOutcome {
-    /// Read returned no retained scopes.
-    Empty,
-    /// Read returned retained scopes.
-    Loaded,
-    /// Keep stored new or updated scopes.
-    Written,
-    /// Keep made no change.
-    Unchanged,
-}
-
-impl From<CacheOutcome> for OutcomeName {
-    fn from(outcome: CacheOutcome) -> Self {
-        match outcome {
-            CacheOutcome::Empty => const { instrumentation::outcome_literal(OUTCOME_EMPTY) },
-            CacheOutcome::Loaded => const { instrumentation::outcome_literal(OUTCOME_LOADED) },
-            CacheOutcome::Written => const { instrumentation::outcome_literal(OUTCOME_WRITTEN) },
-            CacheOutcome::Unchanged => {
-                const { instrumentation::outcome_literal(OUTCOME_UNCHANGED) }
-            }
-        }
-    }
-}
-
-/// Closed count vocabulary for SDK cache store measurements.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CacheCount {
-    /// Number of retained scopes.
-    Scopes,
-}
-
-impl From<CacheCount> for CountName {
-    fn from(count: CacheCount) -> Self {
-        match count {
-            CacheCount::Scopes => const { instrumentation::count_literal(COUNT_SCOPES) },
         }
     }
 }

@@ -74,6 +74,22 @@ pub enum LintError {
         /// Original failure diagnostic.
         reason: ReadFailure,
     },
+    /// Language or admission setup refusal.
+    #[error("{reason}")]
+    Language {
+        /// Diagnostic text.
+        reason: Message,
+    },
+    /// The run outgrew its resident-memory budget.
+    #[error("the run holds {used} bytes and the budget is {budget}")]
+    MemoryBudgetExceeded {
+        /// Measured resident memory in bytes.
+        used: u64,
+        /// Configured budget in bytes.
+        budget: u64,
+        /// Rule identifiers running when exceeded.
+        plans: Vec<RuleId>,
+    },
     /// A rule lacks a required parameter.
     #[error("rule `{id}`: missing parameter")]
     MissingParameter {
@@ -91,6 +107,12 @@ pub enum LintError {
     PathNotText {
         /// Offending path.
         path: PathBuf,
+    },
+    /// A query was refused during heading or lowering checks.
+    #[error("{reason}")]
+    Query {
+        /// Diagnostic text.
+        reason: Message,
     },
     /// Refusal attribution supplied a source span for a refused rule query.
     #[error("rule `{id}`: {}", error.message)]
@@ -149,6 +171,18 @@ impl From<CoreQueryError> for LintError {
                 what: Port::from(what),
                 reason: ReadFailure::from(reason),
             },
+            CoreQueryError::Language { reason } => Self::Language {
+                reason: Message::from(reason),
+            },
+            CoreQueryError::MemoryBudgetExceeded {
+                used,
+                budget,
+                plans,
+            } => Self::MemoryBudgetExceeded {
+                used,
+                budget,
+                plans: plans.into_iter().map(RuleId::from).collect(),
+            },
             CoreQueryError::MissingParameter { id } => Self::MissingParameter {
                 id: RuleId::from(id),
             },
@@ -156,6 +190,9 @@ impl From<CoreQueryError> for LintError {
                 reason: Message::from(reason),
             },
             CoreQueryError::PathNotText { path } => Self::PathNotText { path },
+            CoreQueryError::Query { reason } => Self::Query {
+                reason: Message::from(reason),
+            },
             CoreQueryError::Rule { id, error } => Self::Rule {
                 id: RuleId::from(id),
                 error: Box::new(error),
@@ -164,14 +201,6 @@ impl From<CoreQueryError> for LintError {
             CoreQueryError::Unrunnable { id, reason } => Self::Unrunnable {
                 id: RuleId::from(id),
                 reason: Message::from(reason),
-            },
-            CoreQueryError::Language { reason } | CoreQueryError::Query { reason } => {
-                Self::Execution {
-                    reason: Message::from(reason),
-                }
-            }
-            other @ CoreQueryError::MemoryBudgetExceeded { .. } | other => Self::Execution {
-                reason: Message::from(other.to_string()),
             },
         }
     }

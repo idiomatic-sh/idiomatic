@@ -3,8 +3,11 @@
 use super::connections::{self, SessionHistory};
 use super::interface::{ReportDelivery, ReportEntryServicePort};
 use super::schemas;
-use super::types::{ReportPoint, ReportSinkSpec, RoundPolicy, RoundTally, SessionReportBytes};
+use super::types::{
+    ReportPoint, ReportSinkSpec, RoundPolicy, RoundTally, SessionReportBytes, TallyDelivery,
+};
 use instrumentation::{Instruments, OutcomeName, PointName};
+use ryo_query::inbound::use_cases::query::types::SessionReportSelection;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// A bound reporting mode, round filter, retained history, and measurement kit.
@@ -54,5 +57,13 @@ impl<I: Instruments> ReportEntryServicePort for ReportEntryService<I> {
             let guard = self.history.lock().unwrap_or_else(PoisonError::into_inner);
             connections::format_session_lines(&guard)
         })
+    }
+
+    fn session_report_selection(&self) -> SessionReportSelection {
+        self.spec.workflow_selection()
+    }
+
+    fn tally_delivery(&self) -> TallyDelivery {
+        self.spec.tally_delivery()
     }
 }

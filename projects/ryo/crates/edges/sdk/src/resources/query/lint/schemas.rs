@@ -2,6 +2,8 @@
 
 use super::errors::PathGlobsError;
 use super::types::{Glob, GlobSchema, Message, QueryRequest, RuleId, RuleIdSchema};
+use core::iter::Peekable;
+use core::str::Chars;
 use ryo_plan::lower::errors::{RuleIdSchemaError, WrittenText};
 use ryo_plan::lower::schema::RuleId as CoreRuleId;
 
@@ -11,6 +13,92 @@ mod tests;
 
 /// Refusal message emitted when a caller supplies an empty glob pattern.
 const EMPTY_GLOB_MESSAGE: &str = "glob pattern must not be empty";
+/// Refusal message emitted when a glob character class is never closed.
+const UNCLOSED_CLASS_MESSAGE: &str = "unclosed character class `[`";
+/// Refusal message emitted when a glob character class has no items.
+const EMPTY_CLASS_MESSAGE: &str = "empty character class `[]`";
+/// Refusal message emitted when a glob character range has start > end.
+const REVERSED_RANGE_MESSAGE: &str = "character class range start exceeds end";
+/// Refusal message emitted when a glob alternation brace is never closed.
+const UNCLOSED_ALT_MESSAGE: &str = "unclosed alternation `{`";
+/// Refusal message emitted when a closing alternation brace has no opener.
+const UNMATCHED_ALT_MESSAGE: &str = "unmatched closing brace `}`";
+/// Refusal message emitted when a glob ends with a dangling escape backslash.
+const DANGLING_ESCAPE_MESSAGE: &str = "trailing escape character `\\`";
+
+/// Validates glob syntax (`[...]`, `{...}`, escapes) matching `globset` before accepting a [`Glob`].
+fn validate_glob_syntax(pattern: &str) -> Result<(), &'static str> {
+    if pattern.trim().is_empty() {
+        return Err(EMPTY_GLOB_MESSAGE);
+    }
+    let mut chars = pattern.chars().peekable();
+    let mut brace_depth = 0_usize;
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => {
+                if chars.next().is_none() {
+                    return Err(DANGLING_ESCAPE_MESSAGE);
+                }
+            }
+            '{' => {
+                brace_depth = brace_depth.saturating_add(1_usize);
+            }
+            '}' => {
+                if brace_depth == 0_usize {
+                    return Err(UNMATCHED_ALT_MESSAGE);
+                }
+                brace_depth -= 1_usize;
+            }
+            '[' => validate_char_class(&mut chars)?,
+            _ => {}
+        }
+    }
+    if brace_depth > 0_usize {
+        return Err(UNCLOSED_ALT_MESSAGE);
+    }
+    Ok(())
+}
+
+/// Validates a `[...]` character class starting just after `[`.
+fn validate_char_class(chars: &mut Peekable<Chars<'_>>) -> Result<(), &'static str> {
+    if matches!(chars.peek(), Some('!' | '^')) {
+        let _neg = chars.next();
+    }
+    let mut prev: Option<char> = None;
+    let mut items = 0_usize;
+    while let Some(ch) = chars.next() {
+        if ch == ']' && items > 0_usize {
+            return Ok(());
+        }
+        if ch == ']' {
+            return Err(EMPTY_CLASS_MESSAGE);
+        }
+        let item = if ch == '\\' {
+            chars.next().ok_or(DANGLING_ESCAPE_MESSAGE)?
+        } else {
+            ch
+        };
+        if item == '-'
+            && let Some(start) = prev
+            && !matches!(chars.peek(), Some(']'))
+        {
+            let next_raw = chars.next().ok_or(UNCLOSED_CLASS_MESSAGE)?;
+            let end = if next_raw == '\\' {
+                chars.next().ok_or(DANGLING_ESCAPE_MESSAGE)?
+            } else {
+                next_raw
+            };
+            if start > end {
+                return Err(REVERSED_RANGE_MESSAGE);
+            }
+            prev = None;
+        } else {
+            prev = Some(item);
+        }
+        items = items.saturating_add(1_usize);
+    }
+    Err(UNCLOSED_CLASS_MESSAGE)
+}
 
 /// Only nonempty batches reach the workflow and its dispatch clock.
 pub(super) fn read(requests: Vec<QueryRequest>) -> Result<Vec<QueryRequest>, LintSchemaError> {
@@ -59,10 +147,10 @@ impl TryFrom<&str> for Glob {
     type Error = PathGlobsError;
 
     fn try_from(pattern: &str) -> Result<Self, Self::Error> {
-        if pattern.trim().is_empty() {
+        if let Err(reason) = validate_glob_syntax(pattern) {
             return Err(PathGlobsError {
                 pattern: Message::from(pattern),
-                reason: Message::from(EMPTY_GLOB_MESSAGE),
+                reason: Message::from(reason),
             });
         }
         Ok(Self(pattern.to_owned()))

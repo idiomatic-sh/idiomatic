@@ -3,6 +3,9 @@
 use super::constants::{OUTCOME_EMITTED, OUTCOME_RECORDED, POINT_ROUND, WRITE};
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use instrumentation::{OutcomeName, PointName};
+use ryo_query::inbound::use_cases::query::types::{
+    QueryNumber, QueryRoundTally, SessionReportSelection,
+};
 use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 
@@ -81,8 +84,83 @@ pub struct RoundTally {
     pub requirement_bindings: Count,
     /// Cross-file project visits executed.
     pub visit_projects: Count,
+    /// Total evaluation step runs executed.
+    pub step_runs: Count,
+    /// Total syntax/table nodes constructed.
+    pub nodes_made: Count,
     /// Unanswered failure counts keyed by diagnostic reason.
     pub reasons: BTreeMap<SessionFailureReason, Count>,
+}
+
+/// Converts a non-negative workflow counter into a [`Count`].
+fn count_from_query(value: QueryNumber) -> Count {
+    Count::from(usize::try_from(value.0).unwrap_or(0_usize))
+}
+
+impl From<&QueryRoundTally> for RoundTally {
+    fn from(tally: &QueryRoundTally) -> Self {
+        let mut reasons = BTreeMap::new();
+        for (reason, count) in &tally.reasons {
+            let _prev = reasons.insert(
+                SessionFailureReason::from(reason.as_ref()),
+                count_from_query(*count),
+            );
+        }
+        Self {
+            calls: count_from_query(tally.calls),
+            requests: count_from_query(tally.requests),
+            refused: count_from_query(tally.failed_calls),
+            programs: count_from_query(tally.programs),
+            bindings: count_from_query(tally.bindings),
+            sources: count_from_query(tally.sources),
+            reads: count_from_query(tally.reads),
+            files: count_from_query(tally.parses),
+            distinct_pairs: count_from_query(tally.distinct_pairs),
+            skipped: count_from_query(tally.skipped),
+            evaluated: count_from_query(tally.evaluated),
+            productive: count_from_query(tally.productive),
+            empty: count_from_query(tally.empty),
+            refused_files: count_from_query(tally.refused_files),
+            reused_binding_entries: count_from_query(tally.reused_binding_entries),
+            bulk_screen_files: count_from_query(tally.bulk_screen_files),
+            bound_proofs: count_from_query(tally.bound_proofs),
+            literal_positions: count_from_query(tally.literal_positions),
+            certified: count_from_query(tally.certified),
+            requirement_programs: count_from_query(tally.requirement_programs),
+            requirement_bindings: count_from_query(tally.requirement_bindings),
+            visit_projects: count_from_query(tally.visit_projects),
+            step_runs: count_from_query(tally.step_runs),
+            nodes_made: count_from_query(tally.nodes_made),
+            reasons,
+        }
+    }
+}
+
+/// Whether completed round tallies should be forwarded to [`ReportEntryServicePort::report`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TallyDelivery {
+    /// Workflow handles or discards reporting directly; skip SDK tally forwarding.
+    Bypass,
+    /// Forward typed per-round tallies into the SDK report sink.
+    Deliver,
+}
+
+impl ReportSinkSpec {
+    /// Translates this sink into the workflow [`SessionReportSelection`].
+    pub(super) const fn workflow_selection(&self) -> SessionReportSelection {
+        match self {
+            Self::Off | Self::SessionLine { .. } => SessionReportSelection::Off,
+            Self::NodeCounters => SessionReportSelection::NodeCountersEvent,
+        }
+    }
+
+    /// Returns whether `SdkQueryUseCaseImpl` should forward typed round tallies to this sink.
+    pub(super) const fn tally_delivery(&self) -> TallyDelivery {
+        match self {
+            Self::SessionLine { .. } => TallyDelivery::Deliver,
+            Self::Off | Self::NodeCounters => TallyDelivery::Bypass,
+        }
+    }
 }
 
 /// Whether a reporting adapter should receive empty tallies.
@@ -92,15 +170,6 @@ pub(crate) enum RoundPolicy {
     All,
     /// A zero-call round does not contribute to the session history.
     NonEmpty,
-}
-
-/// Whether a composed `Linter` observes session reports from `ryo_query`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ReportMode {
-    /// Silent reporting (`Linter::new`): no session report buffer is retained inside `ryo_query`.
-    Silent,
-    /// Active reporting (`Linter::instrumented`): observe each completed round and forward its tally.
-    Observed,
 }
 
 /// Rendered UTF-8 byte buffer of `CHECK_SESSION live` report lines.

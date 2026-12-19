@@ -7,6 +7,7 @@ use crate::query::{
     CacheAdapter, CacheEntryServicePort, LanguageRegistrations, ReportAdapter,
     ReportEntryServicePort, Validator,
 };
+use crate::resources::query::cache::errors::CacheError;
 use crate::resources::query::cache::types::{
     CacheBuild, CacheLocation, CacheSettingsSchema, CacheStoreSpec,
 };
@@ -15,22 +16,19 @@ use crate::resources::query::cache::{
 };
 use crate::resources::query::lint::interface::LintEntryServicePort;
 use crate::resources::query::lint::types::{LintPoint, Linter};
-use crate::resources::query::report::types::{
-    ReportMode, ReportSinkSpec, RoundPolicy, SessionLineWriter,
-};
+use crate::resources::query::report::types::{ReportSinkSpec, RoundPolicy, SessionLineWriter};
 use crate::resources::query::report::{
     composition as report_composition, connections as report_connections,
 };
-use crate::resources::query::run::connections::MissingContributionService;
+use crate::resources::query::run::connections::{MissingContributionService, MissingProbeMode};
 use crate::resources::query::run::constants::{BLANK_ROOT_HEADING_MESSAGE, ROOT_SOURCE_ID};
-use crate::resources::query::run::errors::RegistrationError;
+use crate::resources::query::run::errors::{RegistrationError, SchedulerError};
 use crate::resources::query::run::interface::RunEntryServicePort;
 use crate::resources::query::run::types::{
-    MemoryBudget, RepositoryRowsUseCaseImpl, Runner, WorkerPool,
+    self as run_types, MemoryBudget, RepositoryRowsUseCaseImpl, Runner, WorkerCount, WorkerPool,
+    Workers,
 };
-use crate::resources::query::types::{
-    self as query_types, DeclaredLanguage, RootedQueryUseCaseImpl,
-};
+use crate::resources::query::types::{self as query_types, DeclaredLanguage, SdkQueryUseCaseImpl};
 use crate::resources::query::validate::composition as validate_composition;
 use crate::resources::query::validate::interface::ValidateEntryServicePort;
 use crate::resources::query::{lint, run};
@@ -59,6 +57,7 @@ use ryo_engine::cross_file::concepts::{
 use ryo_engine::file_lend::interface::FileLendServicePort;
 use ryo_engine::file_visit::interface::FileVisitServicePort;
 use ryo_engine::file_visit::types::{FilePreparation, GroupPreparation, VocabularyResources};
+use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_engine::scan::concepts::{
     catalog_snapshot, crossing_origins, evaluation, fact_access, file_inputs, file_relations,
     outcomes, rule_dispatch, rule_eval, screening_pass, upfront_fill, word_projection,
@@ -73,7 +72,7 @@ use ryo_language::author::concepts::symbol_table::interface::SymbolTableServiceP
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::{
     Bytes, FilePath, GivenProjectInventory, ManifestName, ObservedEntries, PrimaryFileRole,
-    ProjectEntries, RootPath, SourcePath,
+    ProjectEntries, SourcePath,
 };
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
@@ -156,12 +155,16 @@ use ryo_programs::load::concepts::{admission, assembly, catalog_parse};
 use ryo_programs::load::interface::LoadServicePort;
 use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
+use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
-    CacheSelection, CorpusSelection, EmptyHeadings, MemorySelection, PackCacheSelection,
-    QueryConfig, QueryCrossFileWiring, QueryDiagnostic, QueryEvaluateWiring,
-    QueryHeadingsSelection, QueryWiring, RefusalAttribution, RefusalSelection, SchedulerSelection,
-    SessionReportSelection, UnclaimedFiles,
+    BatchQueryRequest, CacheSelection, ClosedWorkersLimit, CorpusSelection, EmptyHeadings,
+    MemorySelection, PackCacheSelection, QueryBatchReport, QueryBuildIdentity,
+    QueryCacheKeepOutcome, QueryCacheSnapshot, QueryConfig, QueryCrossFileWiring, QueryDiagnostic,
+    QueryEvaluateWiring, QueryHeadingsSelection, QueryKeptScope, QueryReport as CoreQueryReport,
+    QueryWiring, QueryWorkers, RefusalAttribution, RefusalSelection, RunReport as CoreRunReport,
+    RunRequest as CoreRunRequest, SchedulerSelection, SessionReportOutput, SessionReportSelection,
+    UnclaimedFiles,
 };
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
@@ -208,7 +211,7 @@ use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest as CoreValidateRequest;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Build a reusable validation entry. Each request passes the SDK schema before
 /// the supplied recorder measures dispatch to the selected workflow.
@@ -449,6 +452,76 @@ where
     }
 }
 
+impl From<Workers> for WorkerPool<Off> {
+    fn from(workers: Workers) -> Self {
+        let clamped = run_types::clamp_to_host(workers, run_types::host_worker_count());
+        Self {
+            selection: SchedulerSelection::Rayon(QueryWorkers(u32::from(clamped))),
+            workers: clamped,
+            kit: Off,
+        }
+    }
+}
+
+impl WorkerPool<()> {
+    /// Builds a Rayon worker pool sized to the host's available parallelism, preserving `kit` for
+    /// eager `verify()` checks.
+    #[must_use = "pass the WorkerPool into Linter or Runner"]
+    pub fn default_with<I>(kit: I) -> WorkerPool<I> {
+        let host = run_types::host_worker_count();
+        WorkerPool {
+            selection: SchedulerSelection::Rayon(QueryWorkers(u32::from(host))),
+            workers: host,
+            kit,
+        }
+    }
+
+    /// Builds a Rayon worker pool clamped to host parallelism, preserving `kit` for eager
+    /// `verify()` checks.
+    #[must_use = "pass the WorkerPool into Linter or Runner"]
+    pub fn with_workers<I>(workers: Workers, kit: I) -> WorkerPool<I> {
+        let clamped = run_types::clamp_to_host(workers, run_types::host_worker_count());
+        WorkerPool {
+            selection: SchedulerSelection::Rayon(QueryWorkers(u32::from(clamped))),
+            workers: clamped,
+            kit,
+        }
+    }
+
+    /// Builds a single-worker pool that runs every job inline on the calling thread, preserving
+    /// `kit` for eager `verify()` checks.
+    #[must_use = "pass the WorkerPool into Linter or Runner"]
+    pub fn current_thread<I>(kit: I) -> WorkerPool<I> {
+        WorkerPool {
+            selection: SchedulerSelection::Sequential,
+            workers: WorkerCount::from(1_u32),
+            kit,
+        }
+    }
+
+    /// Builds an unavailable worker pool carrying `reason` for error-path verification.
+    #[must_use = "pass the unavailable WorkerPool into Linter or Runner"]
+    pub fn unavailable(reason: impl Into<QueryDiagnostic>) -> WorkerPool<Off> {
+        WorkerPool {
+            selection: SchedulerSelection::Unavailable(reason.into()),
+            workers: WorkerCount::from(1_u32),
+            kit: Off,
+        }
+    }
+}
+
+impl<K: Instruments> WorkerPool<K> {
+    /// Eagerly validates that this pool configuration can initialize and dispatch work, recording
+    /// scheduler instrumentation points on the pool's kit.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SchedulerError`] if the configured scheduler is unavailable or fails to start.
+    pub fn verify(&self) -> Result<(), SchedulerError> {
+        verify_scheduler_with(&self.selection, self.kit.clone())
+    }
+}
+
 impl CacheAdapter<()> {
     /// Returns a store that keeps nothing between rounds; suitable for single-call processes.
     #[must_use = "pass the store into Linter::new or Linter::instrumented"]
@@ -462,8 +535,10 @@ impl CacheAdapter<()> {
     where
         I: Instruments,
     {
+        let workflow =
+            build_minimal_workflow(CacheSelection::Discard, SchedulerSelection::Sequential, kit);
         CacheAdapter {
-            entry: cache_composition::build(CacheStoreSpec::Discard, Off, kit),
+            entry: cache_composition::build(CacheStoreSpec::Discard, workflow, Off),
         }
     }
 
@@ -479,8 +554,13 @@ impl CacheAdapter<()> {
     where
         I: Instruments,
     {
+        let workflow = build_minimal_workflow(
+            CacheSelection::Memory,
+            SchedulerSelection::Sequential,
+            kit.clone(),
+        );
         CacheAdapter {
-            entry: cache_composition::build(CacheStoreSpec::Memory, kit.clone(), kit),
+            entry: cache_composition::build(CacheStoreSpec::Memory, workflow, kit),
         }
     }
 
@@ -507,15 +587,14 @@ impl CacheAdapter<()> {
     ) -> CacheAdapter<impl CacheEntryServicePort> {
         let connections = cache_connections::connect();
         let location = CacheLocation::from(CacheSettingsSchema { directory, build });
+        let spec = CacheStoreSpec::File {
+            connections,
+            location,
+        };
+        let selection = spec.cache_selection();
+        let workflow = build_minimal_workflow(selection, SchedulerSelection::Sequential, kit);
         CacheAdapter {
-            entry: cache_composition::build(
-                CacheStoreSpec::File {
-                    connections,
-                    location,
-                },
-                Off,
-                kit,
-            ),
+            entry: cache_composition::build(spec, workflow, Off),
         }
     }
 }
@@ -594,7 +673,7 @@ impl Linter<()> {
     /// Functions borrowing this handle can accept `&Linter<impl LintEntryServicePort>`
     /// with both names imported from `ryo::query`.
     #[must_use = "invoke lint() on the constructed Linter"]
-    pub fn new<C, W, P>(
+    pub fn new<C, PK, W, P>(
         languages: LanguageRegistrations<
             Off,
             impl InternServicePort<Instruments = Off>,
@@ -603,7 +682,7 @@ impl Linter<()> {
             W,
             P,
         >,
-        pool: WorkerPool,
+        pool: WorkerPool<PK>,
         cache: CacheAdapter<C>,
     ) -> Linter<impl LintEntryServicePort>
     where
@@ -611,19 +690,13 @@ impl Linter<()> {
         W: WalkEngineServicePort + 'static,
         P: LinkedServicePort + 'static,
     {
-        linter(
-            languages,
-            pool,
-            cache.entry,
-            ReportMode::Silent,
-            ReportAdapter::off().entry,
-        )
+        linter(languages, pool, cache.entry, ReportAdapter::off().entry)
     }
 
     /// Builds and wires every part of the linter once with the registration bundle's instruments and
     /// session `report` sink.
     #[must_use = "invoke lint() on the constructed Linter"]
-    pub fn instrumented<C, K, R, RW, W, P>(
+    pub fn instrumented<C, K, PK, R, RW, W, P>(
         languages: LanguageRegistrations<
             K,
             impl InternServicePort<Instruments = K>,
@@ -632,7 +705,7 @@ impl Linter<()> {
             W,
             P,
         >,
-        pool: WorkerPool,
+        pool: WorkerPool<PK>,
         cache: CacheAdapter<C>,
         report: ReportAdapter<R, RW>,
     ) -> Linter<impl LintEntryServicePort>
@@ -643,13 +716,7 @@ impl Linter<()> {
         W: WalkEngineServicePort + 'static,
         P: LinkedServicePort + 'static,
     {
-        linter(
-            languages,
-            pool,
-            cache.entry,
-            ReportMode::Observed,
-            report.entry,
-        )
+        linter(languages, pool, cache.entry, report.entry)
     }
 }
 
@@ -660,7 +727,7 @@ impl Runner<()> {
     /// Functions borrowing this handle can accept `&Runner<impl RunEntryServicePort>`
     /// with both names imported from `ryo::query`.
     #[must_use = "invoke run() on the constructed Runner"]
-    pub fn new<W, P>(
+    pub fn new<PK, W, P>(
         languages: LanguageRegistrations<
             Off,
             impl InternServicePort<Instruments = Off>,
@@ -669,7 +736,7 @@ impl Runner<()> {
             W,
             P,
         >,
-        pool: WorkerPool,
+        pool: WorkerPool<PK>,
         memory: MemoryBudget,
     ) -> Runner<impl RunEntryServicePort>
     where
@@ -682,7 +749,7 @@ impl Runner<()> {
     /// Builds and wires a tabular query runner once over `languages`, `pool`, and `memory` while
     /// recording instrumentation points on the registration bundle's kit.
     #[must_use = "invoke run() on the constructed Runner"]
-    pub fn instrumented<K, W, P>(
+    pub fn instrumented<K, PK, W, P>(
         languages: LanguageRegistrations<
             K,
             impl InternServicePort<Instruments = K>,
@@ -691,7 +758,7 @@ impl Runner<()> {
             W,
             P,
         >,
-        pool: WorkerPool,
+        pool: WorkerPool<PK>,
         memory: MemoryBudget,
     ) -> Runner<impl RunEntryServicePort>
     where
@@ -823,12 +890,12 @@ where
 
 /// Assembles worker-local table stores sharing hoisted `column_pool`, `row_key`, `row_lookup`,
 /// and `table` spare pools outside the per-worker closure.
-fn build_stores<I>(kit: I) -> impl TablesServicePort + Clone + Send + 'static
+fn build_stores<I, Tbl>(kit: I, table: Tbl) -> impl TablesServicePort + Clone + Send + 'static
 where
     I: Instruments,
+    Tbl: TableServicePort + 'static,
 {
     let pool = ryo_column_pool::factory::new(kit.clone());
-    let table = build_table(kit.clone());
     let keys = table.clone().row_key();
     let lookup = table.clone().row_lookup();
     let instruments = kit.clone();
@@ -1738,6 +1805,7 @@ fn build_cross_file_wiring<Stores, Lang, Words, Tbl, Tr, Sy, I>(
     language: Arc<Lang>,
     workers: &WorkerFactories<Tr, Words, Sy>,
     tbl: &Tbl,
+    missing_mode: MissingProbeMode,
     kit: I,
 ) -> UnboundCrossFile<
     impl PopulationServicePort<Instruments = I> + Send + Sync + use<Stores, Lang, Words, Tbl, Tr, Sy, I>,
@@ -1777,9 +1845,13 @@ where
         words.clone(),
         kit.clone(),
     );
+    let missing = match missing_mode {
+        MissingProbeMode::Disk => MissingContributionService::disk(),
+        MissingProbeMode::GivenOnly => MissingContributionService::given_only(),
+    };
     let project_collect = project_collect::factory::new(
         Arc::clone(&language),
-        MissingContributionService,
+        missing,
         kit.clone(),
         words.clone(),
         writers,
@@ -1987,10 +2059,164 @@ struct HoistedServices<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K> {
     kit: K,
 }
 
-/// Constructs one [`QueryUseCase`] for `config` and `headings` over hoisted services.
+/// Monomorphic heap-allocated [`QueryUseCase`] wrapper (static dispatch, zero `dyn`) keeping
+/// session handles (`Linter`, `Runner`, `CacheAdapter`) pointer-sized on caller stacks.
+struct BoxedQueryUseCaseImpl<U>(Box<U>);
+
+impl<U> QueryUseCase for BoxedQueryUseCaseImpl<U>
+where
+    U: QueryUseCase,
+{
+    fn query(&self, request: BatchQueryRequest) -> Result<CoreQueryReport, CoreQueryError> {
+        self.0.query(request)
+    }
+
+    fn query_batch(
+        &self,
+        requests: Vec<BatchQueryRequest>,
+    ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
+        self.0.query_batch(requests)
+    }
+
+    fn query_batch_with_tally(
+        &self,
+        requests: Vec<BatchQueryRequest>,
+    ) -> QueryBatchReport<CoreQueryError> {
+        self.0.query_batch_with_tally(requests)
+    }
+
+    fn rows(&self, request: CoreRunRequest) -> Result<CoreRunReport, CoreQueryError> {
+        self.0.rows(request)
+    }
+
+    fn check_budget(&self) -> Result<BudgetCheck, CoreQueryError> {
+        self.0.check_budget()
+    }
+
+    fn session_report(&self) -> SessionReportOutput {
+        self.0.session_report()
+    }
+
+    fn cache_read(&self) -> Result<QueryCacheSnapshot, CoreQueryError> {
+        self.0.cache_read()
+    }
+
+    fn cache_keep(
+        &self,
+        scopes: Vec<QueryKeptScope>,
+    ) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+        self.0.cache_keep(scopes)
+    }
+
+    fn cache_build_identity(&self) -> Result<QueryBuildIdentity, CoreQueryError> {
+        self.0.cache_build_identity()
+    }
+
+    fn verify_scheduler(&self) -> Result<(), CoreQueryError> {
+        self.0.verify_scheduler()
+    }
+}
+
+/// Lazily initialized [`QueryUseCase`] wrapper so `Corpus::Given` never spawns a second Rayon
+/// pool on disk-only `Linter`s while still keeping `GivenOnly` 100% isolated from physical disk.
+struct LazyQueryUseCaseImpl<F, U> {
+    /// Builder invoked at most once on first use.
+    build: F,
+    /// Cached initialized workflow instance (lock released prior to dispatch).
+    cell: Mutex<Option<Arc<U>>>,
+}
+
+impl<F, U> LazyQueryUseCaseImpl<F, U>
+where
+    F: Fn() -> U + Send + Sync,
+    U: QueryUseCase,
+{
+    /// Wraps `build` in an uninitialized mutex-guarded slot.
+    const fn new(build: F) -> Self {
+        Self {
+            build,
+            cell: Mutex::new(None),
+        }
+    }
+
+    /// Returns the lazily initialized workflow without holding the lock across execution.
+    fn get(&self) -> Arc<U> {
+        {
+            let guard = self.cell.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(existing) = guard.as_ref() {
+                return Arc::clone(existing);
+            }
+        }
+        let created = Arc::new((self.build)());
+        let mut guard = self.cell.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(existing) = guard.as_ref() {
+            return Arc::clone(existing);
+        }
+        *guard = Some(Arc::clone(&created));
+        created
+    }
+}
+
+impl<F, U> QueryUseCase for LazyQueryUseCaseImpl<F, U>
+where
+    F: Fn() -> U + Send + Sync,
+    U: QueryUseCase,
+{
+    fn query(&self, request: BatchQueryRequest) -> Result<CoreQueryReport, CoreQueryError> {
+        self.get().query(request)
+    }
+
+    fn query_batch(
+        &self,
+        requests: Vec<BatchQueryRequest>,
+    ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
+        self.get().query_batch(requests)
+    }
+
+    fn query_batch_with_tally(
+        &self,
+        requests: Vec<BatchQueryRequest>,
+    ) -> QueryBatchReport<CoreQueryError> {
+        self.get().query_batch_with_tally(requests)
+    }
+
+    fn rows(&self, request: CoreRunRequest) -> Result<CoreRunReport, CoreQueryError> {
+        self.get().rows(request)
+    }
+
+    fn check_budget(&self) -> Result<BudgetCheck, CoreQueryError> {
+        self.get().check_budget()
+    }
+
+    fn session_report(&self) -> SessionReportOutput {
+        self.get().session_report()
+    }
+
+    fn cache_read(&self) -> Result<QueryCacheSnapshot, CoreQueryError> {
+        self.get().cache_read()
+    }
+
+    fn cache_keep(
+        &self,
+        scopes: Vec<QueryKeptScope>,
+    ) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+        self.get().cache_keep(scopes)
+    }
+
+    fn cache_build_identity(&self) -> Result<QueryBuildIdentity, CoreQueryError> {
+        self.get().cache_build_identity()
+    }
+
+    fn verify_scheduler(&self) -> Result<(), CoreQueryError> {
+        self.get().verify_scheduler()
+    }
+}
+
+/// Constructs one [`QueryUseCase`] for `config`, `missing_mode`, and `headings` over hoisted services.
 fn build_query_use_case<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K, Hd>(
     hoisted: &HoistedServices<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K>,
     config: QueryConfig,
+    missing_mode: MissingProbeMode,
     headings: QueryHeadingsSelection<Hd>,
 ) -> impl QueryUseCase + use<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K, Hd>
 where
@@ -2034,6 +2260,7 @@ where
         lang_arc,
         &hoisted.workers,
         &hoisted.table,
+        missing_mode,
         kit.clone(),
     );
     let validator = ryo_validate::factory::new(
@@ -2046,7 +2273,7 @@ where
     let cf_words = hoisted.workers.dictionaries.clone();
     let cf_prefix = hoisted.prefix.clone();
     let cf_kit = kit.clone();
-    ryo_query::factory::new(
+    BoxedQueryUseCaseImpl(Box::new(ryo_query::factory::new(
         QueryWiring {
             visit,
             lend,
@@ -2080,15 +2307,194 @@ where
         RefusalSelection::Custom(refusal),
         headings,
         kit,
+    )))
+}
+
+/// Builds a lightweight empty-language [`QueryUseCase`] for direct cache operations (`CacheAdapter`)
+/// and eager scheduler verification (`WorkerPool::verify`).
+fn build_minimal_workflow<I>(
+    cache: CacheSelection,
+    scheduler: SchedulerSelection,
+    kit: I,
+) -> impl QueryUseCase
+where
+    I: Instruments,
+{
+    let dictionaries = build_dictionaries(kit.clone());
+    let trees = build_trees(kit.clone());
+    let symbols = build_symbol_table(kit.clone());
+    let table = build_table(kit.clone());
+    let stores = Arc::new(build_stores(kit.clone(), table.clone()));
+    let hoisted = HoistedServices {
+        stores,
+        linked: Languages(empty_connections()),
+        snapshots: build_program_snapshots(dictionaries.clone(), kit.clone()),
+        prefix: build_prefix(kit.clone(), trees.lookup().clone()),
+        workers: WorkerFactories {
+            dictionaries,
+            trees,
+            symbols,
+        },
+        table,
+        kit,
+    };
+    let config = QueryConfig {
+        cache,
+        corpus: CorpusSelection::Memory {
+            files: Vec::new(),
+            inventory: GivenProjectInventory::default(),
+        },
+        pack_cache: PackCacheSelection::Disabled,
+        memory: MemorySelection::SysinfoUnbounded,
+        scheduler,
+        closed_workers: ClosedWorkersLimit::SchedulerWidth,
+        session_report: SessionReportSelection::Off,
+        row_keeping: RowKeeping::OnePerKey,
+        unclaimed: UnclaimedFiles::Ignore,
+    };
+    build_query_use_case(
+        &hoisted,
+        config,
+        MissingProbeMode::GivenOnly,
+        QueryHeadingsSelection::from(EmptyHeadings),
     )
 }
 
+/// Verifies `selection` by dispatching a real probe through `ryo_query`'s `verify_scheduler()`.
+fn verify_scheduler_with<I>(selection: &SchedulerSelection, kit: I) -> Result<(), SchedulerError>
+where
+    I: Instruments,
+{
+    let workflow = build_minimal_workflow(CacheSelection::Discard, selection.clone(), kit);
+    workflow.verify_scheduler().map_err(|err| {
+        if let SchedulerSelection::Unavailable(expected) = selection {
+            return SchedulerError {
+                reason: expected.clone(),
+            };
+        }
+        let reason = match err {
+            CoreQueryError::Execution { reason } | CoreQueryError::Io { reason, .. } => {
+                QueryDiagnostic::from(reason)
+            }
+            other @ (CoreQueryError::DuplicateHostRelation { .. }
+            | CoreQueryError::HostCellKind { .. }
+            | CoreQueryError::HostRowWidth { .. }
+            | CoreQueryError::Language { .. }
+            | CoreQueryError::MemoryBudgetExceeded { .. }
+            | CoreQueryError::MissingParameter { .. }
+            | CoreQueryError::ObservationBindings { .. }
+            | CoreQueryError::PathNotText { .. }
+            | CoreQueryError::Query { .. }
+            | CoreQueryError::Rule { .. }
+            | CoreQueryError::SourceLanguage { .. }
+            | CoreQueryError::Unrunnable { .. }) => QueryDiagnostic::from(other.to_string()),
+        };
+        SchedulerError { reason }
+    })
+}
+
+/// Shared reference to hoisted per-session services.
+type SharedHoisted<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K> =
+    Arc<HoistedServices<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K>>;
+
+/// Shared immutable template for constructing skip-scoped or lazy-given [`QueryUseCase`]s
+/// without capturing outer linter builder locals.
+struct LinterWorkflowTemplate<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K> {
+    /// Hoisted per-session services.
+    hoisted: SharedHoisted<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K>,
+    /// Static language skip directories.
+    language_skips: Arc<[FilePath]>,
+    /// Selected findings cache policy.
+    cache: CacheSelection,
+    /// Selected `.ryopack` policy.
+    pack_cache: PackCacheSelection,
+    /// Selected worker scheduler.
+    scheduler: SchedulerSelection,
+    /// Closed-project worker cap.
+    closed_workers: ClosedWorkersLimit,
+    /// Workflow session report selection.
+    session_report: SessionReportSelection,
+}
+
+impl<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K>
+    LinterWorkflowTemplate<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K>
+where
+    Stores: TablesServicePort + Clone + Send + Sync + 'static,
+    Snap: ProgramSnapshotServicePort<Instruments = K> + Clone + Send + Sync + 'static,
+    Words: InternServicePort<Instruments = K> + 'static,
+    Tbl: TableServicePort + 'static,
+    Tr: TreesServicePort,
+    Sy: SymbolTableServicePort + Clone + Send + Sync + 'static,
+    Pf: PrefixServicePort + 'static,
+    W: WalkEngineServicePort + 'static,
+    P: LinkedServicePort + 'static,
+    K: Instruments,
+{
+    /// Builds a `DynamicDisk` workflow with optional extra root-relative cache skip directory.
+    fn build_disk(
+        &self,
+        extra_skip: Option<FilePath>,
+    ) -> impl QueryUseCase + use<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K> {
+        let mut skipped_directories: Vec<FilePath> = self.language_skips.as_ref().to_vec();
+        if let Some(extra) = extra_skip
+            && !skipped_directories.contains(&extra)
+        {
+            skipped_directories.push(extra);
+        }
+        let config = QueryConfig {
+            cache: self.cache.clone(),
+            corpus: CorpusSelection::DynamicDisk {
+                beside: Vec::new(),
+                skipped_directories,
+            },
+            pack_cache: self.pack_cache.clone(),
+            memory: MemorySelection::SysinfoUnbounded,
+            scheduler: self.scheduler.clone(),
+            closed_workers: self.closed_workers,
+            session_report: self.session_report,
+            row_keeping: RowKeeping::OnePerKey,
+            unclaimed: UnclaimedFiles::Ignore,
+        };
+        build_query_use_case(
+            &self.hoisted,
+            config,
+            MissingProbeMode::Disk,
+            QueryHeadingsSelection::from(EmptyHeadings),
+        )
+    }
+
+    /// Builds a zero-disk-I/O `Corpus::Given` workflow.
+    fn build_given(
+        &self,
+    ) -> impl QueryUseCase + use<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K> {
+        let config = QueryConfig {
+            cache: self.cache.clone(),
+            corpus: CorpusSelection::Memory {
+                files: Vec::new(),
+                inventory: GivenProjectInventory::default(),
+            },
+            pack_cache: self.pack_cache.clone(),
+            memory: MemorySelection::SysinfoUnbounded,
+            scheduler: self.scheduler.clone(),
+            closed_workers: self.closed_workers,
+            session_report: self.session_report,
+            row_keeping: RowKeeping::OnePerKey,
+            unclaimed: UnclaimedFiles::Ignore,
+        };
+        build_query_use_case(
+            &self.hoisted,
+            config,
+            MissingProbeMode::GivenOnly,
+            QueryHeadingsSelection::from(EmptyHeadings),
+        )
+    }
+}
+
 /// Builds a full production [`Linter`] once, emitting `sdk.linter.new` around composition.
-fn linter<K, C, R, Words, Trees, Syms, W, P>(
+fn linter<K, PK, C, R, Words, Trees, Syms, W, P>(
     languages: LanguageRegistrations<K, Words, Trees, Syms, W, P>,
-    pool: WorkerPool,
+    pool: WorkerPool<PK>,
     cache: C,
-    report_mode: ReportMode,
     report: R,
 ) -> Linter<impl LintEntryServicePort>
 where
@@ -2107,77 +2513,48 @@ where
     let language_skips = language_skips_of(&linked, kit.clone());
     let cache_selection = cache.cache_selection();
     let pack_cache_selection = cache.pack_cache_selection();
-    let unidentified_reason = match &cache_selection {
-        CacheSelection::FileUnavailable { failure, .. } => Some(failure.clone()),
-        CacheSelection::Discard
-        | CacheSelection::Memory
-        | CacheSelection::FileRunning { .. }
-        | CacheSelection::FileExplicit { .. } => None,
+    let unidentified_reason = match cache.check_build_identity() {
+        Ok(()) => None,
+        Err(CacheError::Unidentified { reason } | CacheError::Io { reason }) => Some(reason),
+    };
+    let pool_workers = QueryWorkers(u32::from(pool.workers));
+    let closed_workers = if cache.closed_workers(pool_workers) == QueryWorkers(1_u32) {
+        ClosedWorkersLimit::Capped(QueryWorkers(1_u32))
+    } else {
+        ClosedWorkersLimit::SchedulerWidth
     };
     let scheduler = pool.selection;
-    let session_report = match report_mode {
-        ReportMode::Silent => SessionReportSelection::Off,
-        ReportMode::Observed => SessionReportSelection::CheckSessionLine,
-    };
+    let session_report = report.session_report_selection();
+    let table = build_table(kit.clone());
+    let stores = Arc::new(build_stores(kit.clone(), table.clone()));
     let hoisted = Arc::new(HoistedServices {
-        stores: Arc::new(build_stores(kit.clone())),
+        stores,
         linked,
-        table: build_table(kit.clone()),
+        table,
         snapshots: build_program_snapshots(languages.workers.dictionaries.clone(), kit.clone()),
         prefix: build_prefix(kit.clone(), languages.workers.trees.lookup().clone()),
         workers: languages.workers,
         kit: kit.clone(),
     });
-    let given_config = QueryConfig {
-        cache: cache_selection.clone(),
-        corpus: CorpusSelection::Memory {
-            files: Vec::new(),
-            inventory: GivenProjectInventory::default(),
-        },
-        pack_cache: pack_cache_selection.clone(),
-        memory: MemorySelection::SysinfoUnbounded,
-        scheduler: scheduler.clone(),
+    let template = Arc::new(LinterWorkflowTemplate {
+        hoisted,
+        language_skips,
+        cache: cache_selection,
+        pack_cache: pack_cache_selection,
+        scheduler,
+        closed_workers,
         session_report,
-        row_keeping: RowKeeping::OnePerKey,
-        unclaimed: UnclaimedFiles::Ignore,
-    };
-    let given_use_case = build_query_use_case(
-        &hoisted,
-        given_config,
-        QueryHeadingsSelection::from(EmptyHeadings),
-    );
-    let root_hoisted = Arc::clone(&hoisted);
-    let rooted = RootedQueryUseCaseImpl::new(
+    });
+    let default_disk = template.build_disk(None);
+    let given_template = Arc::clone(&template);
+    let given_use_case = LazyQueryUseCaseImpl::new(move || given_template.build_given());
+    let skip_template = Arc::clone(&template);
+    let rooted = SdkQueryUseCaseImpl::new(
+        default_disk,
         given_use_case,
-        move |root: RootPath| {
-            let mut skipped_directories: Vec<FilePath> = language_skips.as_ref().to_vec();
-            for extra in cache.skipped(&root).0 {
-                if !skipped_directories.contains(&extra) {
-                    skipped_directories.push(extra);
-                }
-            }
-            let disk_config = QueryConfig {
-                cache: cache_selection.clone(),
-                corpus: CorpusSelection::Disk {
-                    root,
-                    beside: Vec::new(),
-                    skipped_directories,
-                },
-                pack_cache: pack_cache_selection.clone(),
-                memory: MemorySelection::SysinfoUnbounded,
-                scheduler: scheduler.clone(),
-                session_report,
-                row_keeping: RowKeeping::OnePerKey,
-                unclaimed: UnclaimedFiles::Ignore,
-            };
-            build_query_use_case(
-                &root_hoisted,
-                disk_config,
-                QueryHeadingsSelection::from(EmptyHeadings),
-            )
-        },
+        cache,
+        move |skip_path: FilePath| skip_template.build_disk(Some(skip_path)),
         unidentified_reason,
-        report_mode,
         report,
     );
     kit.leave(start, &[]);
@@ -2186,11 +2563,11 @@ where
     }
 }
 
-/// Builds a composed [`Runner`] over an injected [`MemorySelection`] so services are wired once
-/// and the workflow's single memory budget enforces resident-memory limits across all rows runs.
-pub(crate) fn runner_with_memory<K, Words, Trees, Syms, W, P>(
+/// Builds a composed [`Runner`] over an injected [`MemorySelection`] with ONE reusable
+/// `DynamicDisk` workflow sharing one Rayon pool and one single-probe memory budget across all runs.
+pub(crate) fn runner_with_memory<K, PK, Words, Trees, Syms, W, P>(
     languages: LanguageRegistrations<K, Words, Trees, Syms, W, P>,
-    pool: WorkerPool,
+    pool: WorkerPool<PK>,
     memory: MemorySelection,
 ) -> Runner<impl RunEntryServicePort>
 where
@@ -2216,47 +2593,46 @@ where
         })
         .collect();
     let named = query_types::collect_declared_relations(&declared);
-    let hoisted = Arc::new(HoistedServices {
-        stores: Arc::new(build_stores(kit.clone())),
+    let table = build_table(kit.clone());
+    let stores = Arc::new(build_stores(kit.clone(), table.clone()));
+    let hoisted = HoistedServices {
+        stores,
         linked,
-        table: build_table(kit.clone()),
+        table,
         snapshots: build_program_snapshots(languages.workers.dictionaries.clone(), kit.clone()),
         prefix: build_prefix(kit.clone(), languages.workers.trees.lookup().clone()),
         workers: languages.workers,
         kit: kit.clone(),
-    });
-    let scheduler: SchedulerSelection = pool.selection;
-
-    let session = named.map(|decls| {
-        move |root: RootPath| {
-            let headings_fn = make_headings_fn(
-                checker(syntax(hoisted.kit.clone()), hoisted.kit.clone()),
-                lowering(hoisted.kit.clone()),
-                decls.clone(),
-            );
-            let config = QueryConfig {
-                cache: CacheSelection::Discard,
-                corpus: CorpusSelection::Disk {
-                    root,
-                    beside: Vec::new(),
-                    skipped_directories: language_skips.as_ref().to_vec(),
-                },
-                pack_cache: PackCacheSelection::Disabled,
-                memory: memory.clone(),
-                scheduler: scheduler.clone(),
-                session_report: SessionReportSelection::Off,
-                row_keeping: RowKeeping::EveryRow,
-                unclaimed: UnclaimedFiles::Ignore,
-            };
-            build_query_use_case(
-                &hoisted,
-                config,
-                QueryHeadingsSelection::Custom(headings_fn),
-            )
-        }
+    };
+    let inner = named.map(|decls| {
+        let headings_fn = make_headings_fn(
+            checker(syntax(hoisted.kit.clone()), hoisted.kit.clone()),
+            lowering(hoisted.kit.clone()),
+            decls,
+        );
+        let config = QueryConfig {
+            cache: CacheSelection::Discard,
+            corpus: CorpusSelection::DynamicDisk {
+                beside: Vec::new(),
+                skipped_directories: language_skips.as_ref().to_vec(),
+            },
+            pack_cache: PackCacheSelection::Disabled,
+            memory,
+            scheduler: pool.selection,
+            closed_workers: ClosedWorkersLimit::SchedulerWidth,
+            session_report: SessionReportSelection::Off,
+            row_keeping: RowKeeping::EveryRow,
+            unclaimed: UnclaimedFiles::Report,
+        };
+        build_query_use_case(
+            &hoisted,
+            config,
+            MissingProbeMode::Disk,
+            QueryHeadingsSelection::Custom(headings_fn),
+        )
     });
 
-    let workflow = RepositoryRowsUseCaseImpl { bind: session };
+    let workflow = RepositoryRowsUseCaseImpl { inner };
     Runner {
         inner: run::composition::build(workflow, kit),
     }

@@ -5,19 +5,18 @@ use super::super::lint::types::Slot;
 use super::super::validate::types::RyoQlQuery;
 use super::connections;
 use super::constants::RUN_DISPATCH;
-use super::errors::SchedulerError;
 use crate::domain::language::types::WorkerFactories;
 use core::fmt::{Debug, Display, Formatter, Result as FmtResult};
 use core::num::NonZeroUsize;
-use instrumentation::{Instruments, PointName};
+use instrumentation::PointName;
 use ryo_engine::rule_budget::types::BudgetCheck;
-use ryo_language::author::types::RootPath;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
-    BatchQueryRequest, MaxRows, MemorySelection, QueryBasisPoints, QueryDiagnostic,
-    QueryMemoryBytes, QueryReport as CoreQueryReport, QueryWorkers, RunReport as CoreRunReport,
+    BatchQueryRequest, MaxRows, MemorySelection, QueryBasisPoints, QueryBatchReport,
+    QueryBuildIdentity, QueryCacheKeepOutcome, QueryCacheSnapshot, QueryDiagnostic, QueryKeptScope,
+    QueryMemoryBytes, QueryReport as CoreQueryReport, QueryRoundTally, RunReport as CoreRunReport,
     RunRequest as CoreRunRequest, SchedulerSelection, SessionReportOutput, UnreadFile,
 };
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery as CoreRyoQlQuery;
@@ -60,89 +59,20 @@ pub(crate) fn clamp_to_host(asked: Workers, host: WorkerCount) -> WorkerCount {
 
 /// Worker execution pool selection supplied to SDK `Linter` and `Runner` constructors.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WorkerPool {
+pub struct WorkerPool<K = ()> {
     /// Underlying scheduler selection passed into `ryo_query::factory::new`.
     pub(crate) selection: SchedulerSelection,
     /// Effective worker concurrency count advertised to callers.
     pub(crate) workers: WorkerCount,
+    /// Caller's measuring kit preserved for `verify()` probes.
+    pub(crate) kit: K,
 }
 
-impl From<Workers> for WorkerPool {
-    fn from(workers: Workers) -> Self {
-        let clamped = clamp_to_host(workers, host_worker_count());
-        Self {
-            selection: SchedulerSelection::Rayon(QueryWorkers(u32::from(clamped))),
-            workers: clamped,
-        }
-    }
-}
-
-impl WorkerPool {
+impl<K> WorkerPool<K> {
     /// Returns the resolved worker concurrency count of this pool.
     #[must_use = "inspect the pool's effective worker count"]
     pub const fn workers(&self) -> WorkerCount {
         self.workers
-    }
-
-    /// Eagerly validates that this pool configuration is runnable.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SchedulerError`] if the pool was configured as unavailable.
-    pub fn verify(&self) -> Result<(), SchedulerError> {
-        match &self.selection {
-            SchedulerSelection::Sequential | SchedulerSelection::Rayon(_) => Ok(()),
-            SchedulerSelection::Unavailable(reason) => Err(SchedulerError {
-                reason: reason.clone(),
-            }),
-        }
-    }
-
-    /// Builds a Rayon worker pool sized to the host's available parallelism.
-    #[must_use = "pass the WorkerPool into Linter or Runner"]
-    pub fn default_with<I>(_kit: I) -> Self
-    where
-        I: Instruments,
-    {
-        let host = host_worker_count();
-        Self {
-            selection: SchedulerSelection::Rayon(QueryWorkers(u32::from(host))),
-            workers: host,
-        }
-    }
-
-    /// Builds a Rayon worker pool clamped to host parallelism.
-    #[must_use = "pass the WorkerPool into Linter or Runner"]
-    pub fn with_workers<I>(workers: Workers, _kit: I) -> Self
-    where
-        I: Instruments,
-    {
-        let clamped = clamp_to_host(workers, host_worker_count());
-        Self {
-            selection: SchedulerSelection::Rayon(QueryWorkers(u32::from(clamped))),
-            workers: clamped,
-        }
-    }
-
-    /// Builds a single-worker pool that runs every job inline on the calling thread.
-    #[must_use = "pass the WorkerPool into Linter or Runner"]
-    pub fn current_thread<I>(_kit: I) -> Self
-    where
-        I: Instruments,
-    {
-        Self {
-            selection: SchedulerSelection::Sequential,
-            workers: WorkerCount::from(1_u32),
-        }
-    }
-
-    /// Builds an unavailable worker pool carrying `reason` for error-path verification.
-    #[must_use = "pass the unavailable WorkerPool into Linter or Runner"]
-    pub fn unavailable(reason: impl Into<QueryDiagnostic>) -> Self {
-        Self {
-            selection: SchedulerSelection::Unavailable(reason.into()),
-            workers: WorkerCount::from(1_u32),
-        }
     }
 }
 
@@ -385,60 +315,131 @@ impl<U> Debug for Runner<U> {
     }
 }
 
-/// Per-root tabular [`QueryUseCase`] wrapper binding the caller's runtime repository root onto
-/// `ryo_query::factory::new` on demand for `Runner::run`.
-pub(crate) struct RepositoryRowsUseCaseImpl<B> {
-    /// Bind the runtime canonical root to a composed `QueryUseCase`.
-    pub(crate) bind: Result<B, QueryDiagnostic>,
+/// Reusable single-`QueryUseCase` wrapper for `Runner::run` backed by
+/// `CorpusSelection::DynamicDisk` (sharing one Rayon pool and one budget across all roots).
+pub(crate) struct RepositoryRowsUseCaseImpl<U> {
+    /// Pre-composed dynamic-disk `QueryUseCase`, or a language setup conflict error.
+    pub(crate) inner: Result<U, QueryDiagnostic>,
 }
 
-impl<B, U> QueryUseCase for RepositoryRowsUseCaseImpl<B>
-where
-    B: Fn(RootPath) -> U + Send + Sync,
-    U: QueryUseCase,
-{
+impl<U: QueryUseCase> QueryUseCase for RepositoryRowsUseCaseImpl<U> {
     fn query(&self, mut request: BatchQueryRequest) -> Result<CoreQueryReport, CoreQueryError> {
-        let bind = self.bind.as_ref().map_err(|reason| CoreQueryError::Query {
-            reason: reason.0.clone(),
-        })?;
-        let root = if let Some(canonical) = connections::canonical_root_key(&request.root) {
+        let inner = self
+            .inner
+            .as_ref()
+            .map_err(|reason| CoreQueryError::Language {
+                reason: reason.0.clone(),
+            })?;
+        if let Some(canonical) = connections::canonical_root_key(&request.root) {
             request.root = PathBuf::from(canonical.as_ref());
-            canonical
-        } else {
-            RootPath::from(request.root.to_string_lossy().into_owned())
-        };
-        bind(root).query(request)
+        }
+        inner.query(request)
     }
 
     fn query_batch(
         &self,
         requests: Vec<BatchQueryRequest>,
     ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
-        requests.into_iter().map(|req| self.query(req)).collect()
+        self.query_batch_with_tally(requests).results
+    }
+
+    fn query_batch_with_tally(
+        &self,
+        mut requests: Vec<BatchQueryRequest>,
+    ) -> QueryBatchReport<CoreQueryError> {
+        let inner = match self.inner.as_ref() {
+            Ok(inner) => inner,
+            Err(reason) => {
+                return QueryBatchReport {
+                    results: vec![
+                        Err(CoreQueryError::Language {
+                            reason: reason.0.clone(),
+                        });
+                        requests.len()
+                    ],
+                    round_tally: QueryRoundTally::default(),
+                };
+            }
+        };
+        for request in &mut requests {
+            if let Some(canonical) = connections::canonical_root_key(&request.root) {
+                request.root = PathBuf::from(canonical.as_ref());
+            }
+        }
+        inner.query_batch_with_tally(requests)
     }
 
     fn rows(&self, mut request: CoreRunRequest) -> Result<CoreRunReport, CoreQueryError> {
-        let bind = self.bind.as_ref().map_err(|reason| CoreQueryError::Query {
-            reason: reason.0.clone(),
-        })?;
-        let root = if let Some(canonical) = connections::canonical_root_key(&request.root) {
+        let inner = self
+            .inner
+            .as_ref()
+            .map_err(|reason| CoreQueryError::Language {
+                reason: reason.0.clone(),
+            })?;
+        if let Some(canonical) = connections::canonical_root_key(&request.root) {
             request.root = PathBuf::from(canonical.as_ref());
-            canonical
-        } else {
-            RootPath::from(request.root.to_string_lossy().into_owned())
-        };
-        bind(root).rows(request)
+        }
+        inner.rows(request)
     }
 
     fn check_budget(&self) -> Result<BudgetCheck, CoreQueryError> {
-        let bind = self.bind.as_ref().map_err(|reason| CoreQueryError::Query {
-            reason: reason.0.clone(),
-        })?;
-        bind(RootPath::default()).check_budget()
+        let inner = self
+            .inner
+            .as_ref()
+            .map_err(|reason| CoreQueryError::Language {
+                reason: reason.0.clone(),
+            })?;
+        inner.check_budget()
     }
 
     fn session_report(&self) -> SessionReportOutput {
-        SessionReportOutput::Absent
+        match self.inner.as_ref() {
+            Ok(inner) => inner.session_report(),
+            Err(_) => SessionReportOutput::Absent,
+        }
+    }
+
+    fn cache_read(&self) -> Result<QueryCacheSnapshot, CoreQueryError> {
+        let inner = self
+            .inner
+            .as_ref()
+            .map_err(|reason| CoreQueryError::Language {
+                reason: reason.0.clone(),
+            })?;
+        inner.cache_read()
+    }
+
+    fn cache_keep(
+        &self,
+        scopes: Vec<QueryKeptScope>,
+    ) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+        let inner = self
+            .inner
+            .as_ref()
+            .map_err(|reason| CoreQueryError::Language {
+                reason: reason.0.clone(),
+            })?;
+        inner.cache_keep(scopes)
+    }
+
+    fn cache_build_identity(&self) -> Result<QueryBuildIdentity, CoreQueryError> {
+        let inner = self
+            .inner
+            .as_ref()
+            .map_err(|reason| CoreQueryError::Language {
+                reason: reason.0.clone(),
+            })?;
+        inner.cache_build_identity()
+    }
+
+    fn verify_scheduler(&self) -> Result<(), CoreQueryError> {
+        let inner = self
+            .inner
+            .as_ref()
+            .map_err(|reason| CoreQueryError::Language {
+                reason: reason.0.clone(),
+            })?;
+        inner.verify_scheduler()
     }
 }
 

@@ -2,14 +2,15 @@
 use super::errors::CacheError;
 use super::interface::CacheEntryServicePort;
 use super::types::{
-    CacheAdapter, CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope, PackBuild,
-    PackCacheDirectory, PackCacheLocation, PackCachePolicy,
+    CacheAdapter, CacheBuild, CacheFailure, CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord,
+    KeptScope, PackBuild, PackCacheDirectory, PackCacheLocation, PackCachePolicy,
 };
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use instrumentation::Off as InstrumentsOff;
 use ryo_language::author::types::RootPath;
-use ryo_query::inbound::use_cases::query::types::{QueryDiagnostic, QueryWorkers};
+use ryo_query::inbound::use_cases::query::types::QueryWorkers;
+use std::fs;
 use std::path::Path;
 
 /// Selector variant exercised by one `CASES` row.
@@ -180,10 +181,6 @@ where
 
 /// Evaluate one public cache selector against its promised storage policy.
 fn subject(choice: CacheChoice) -> Result<CacheBehavior, Failure> {
-    let err = CacheError::Io {
-        reason: QueryDiagnostic::from("disk read failed"),
-    };
-    assert!(matches!(err, CacheError::Io { .. }));
     let root = Path::new("/workspace/repo");
     match choice {
         CacheChoice::Off => observe(&CacheAdapter::off(), root, &PackCachePolicy::Disabled),
@@ -205,15 +202,46 @@ fn subject(choice: CacheChoice) -> Result<CacheBehavior, Failure> {
                 directory: PackCacheDirectory::from(store_dir.clone()),
                 build: PackBuild::Running,
             });
-            if matches!(choice, CacheChoice::AtBeneathRoot) {
-                observe(&CacheAdapter::at(store_dir), dir.path(), &policy)
+            let result = if matches!(choice, CacheChoice::AtBeneathRoot) {
+                observe(&CacheAdapter::at(store_dir.clone()), dir.path(), &policy)?
             } else {
                 observe(
-                    &CacheAdapter::at_with(store_dir, InstrumentsOff),
+                    &CacheAdapter::at_with(store_dir.clone(), InstrumentsOff),
                     dir.path(),
                     &policy,
-                )
+                )?
+            };
+            // Verify real on-disk persistence survives reopening a fresh CacheAdapter on the same directory.
+            let reopened = CacheAdapter::at(store_dir);
+            let persisted = reopened.read().map_err(|_err| "reopened read failed")?;
+            let expected = Kept {
+                scopes: vec![KeptEntry {
+                    key: KeptKey::default(),
+                    scope: KeptScope {
+                        whole: KeptRecord::from(vec![3, 1, 4]),
+                    },
+                }],
+            };
+            if persisted != expected {
+                return Err("reopened disk cache did not retain persisted scopes");
             }
+            // Verify genuine filesystem I/O failure surfaces as `CacheError::Io`.
+            let blocker = dir.path().join("not-a-dir");
+            fs::write(&blocker, b"file").map_err(|_err| "write blocker failed")?;
+            let unwritable = CacheAdapter::at(blocker.join("nested"));
+            if !matches!(unwritable.keep(&expected), Err(CacheError::Io { .. })) {
+                return Err("unwritable cache directory must fail with CacheError::Io");
+            }
+            // Verify unavailable build identity surfaces as `CacheError::Unidentified`.
+            let broken_build = CacheAdapter::at_with_build(
+                dir.path().join("broken-build"),
+                CacheBuild::Unavailable(CacheFailure::from("build id unavailable")),
+                InstrumentsOff,
+            );
+            if !matches!(broken_build.read(), Err(CacheError::Unidentified { .. })) {
+                return Err("unavailable build identity must fail with CacheError::Unidentified");
+            }
+            Ok(result)
         }
     }
 }

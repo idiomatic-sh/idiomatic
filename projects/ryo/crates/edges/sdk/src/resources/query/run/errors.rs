@@ -153,8 +153,7 @@ impl From<CoreQueryError> for RunError {
             | CoreQueryError::ObservationBindings { .. }
             | CoreQueryError::Rule { .. }
             | CoreQueryError::SourceLanguage { .. }
-            | CoreQueryError::Unrunnable { .. })
-            | other => Self::Execution {
+            | CoreQueryError::Unrunnable { .. }) => Self::Language {
                 reason: QueryDiagnostic::from(other.to_string()),
             },
         }

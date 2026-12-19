@@ -20,8 +20,16 @@ use instrumentation::recording::Recorder;
 use instrumentation::{
     Instruments, MeasurementCount, Off as InstrumentsOff, OutcomeName, PointName,
 };
+use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_language::author::types::{FilePath, GivenProjectInventory, ProjectSearchScope, RootPath};
-use ryo_query::inbound::use_cases::query::types::QueryDiagnostic;
+use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::{
+    BatchQueryRequest, QueryBatchReport, QueryBuildIdentity, QueryCacheKeepOutcome,
+    QueryCachePersistence, QueryCacheSnapshot, QueryDiagnostic, QueryKeptScope,
+    QueryReport as CoreQueryReport, RunReport as CoreRunReport, RunRequest as CoreRunRequest,
+    SessionReportOutput,
+};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -646,10 +654,96 @@ fn policy(input: PolicyInput) -> Result<PolicyValue, PolicyFailure> {
     }
 }
 
+/// Minimal `QueryUseCase` fake implementing `cache_read` / `cache_keep` for composition substitution.
+struct FakeCacheWorkflow {
+    /// Whether writes are retained or discarded.
+    persistence: QueryCachePersistence,
+    /// Retained scopes when active.
+    scopes: Mutex<Vec<QueryKeptScope>>,
+}
+
+impl FakeCacheWorkflow {
+    /// Builds a fake workflow cache matching `persistence`.
+    const fn new(persistence: QueryCachePersistence) -> Self {
+        Self {
+            persistence,
+            scopes: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl QueryUseCase for FakeCacheWorkflow {
+    fn query(&self, _: BatchQueryRequest) -> Result<CoreQueryReport, CoreQueryError> {
+        panic!("query unused by cache composition test")
+    }
+
+    fn query_batch(
+        &self,
+        _: Vec<BatchQueryRequest>,
+    ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
+        panic!("query_batch unused by cache composition test")
+    }
+
+    fn query_batch_with_tally(
+        &self,
+        _: Vec<BatchQueryRequest>,
+    ) -> QueryBatchReport<CoreQueryError> {
+        panic!("query_batch_with_tally unused by cache composition test")
+    }
+
+    fn rows(&self, _: CoreRunRequest) -> Result<CoreRunReport, CoreQueryError> {
+        panic!("rows unused by cache composition test")
+    }
+
+    fn check_budget(&self) -> Result<BudgetCheck, CoreQueryError> {
+        panic!("check_budget unused by cache composition test")
+    }
+
+    fn session_report(&self) -> SessionReportOutput {
+        SessionReportOutput::Absent
+    }
+
+    fn cache_read(&self) -> Result<QueryCacheSnapshot, CoreQueryError> {
+        let scopes = match self.persistence {
+            QueryCachePersistence::Discard => Vec::new(),
+            QueryCachePersistence::Active => self
+                .scopes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+        };
+        Ok(QueryCacheSnapshot {
+            scopes,
+            persistence: self.persistence,
+        })
+    }
+
+    fn cache_keep(
+        &self,
+        scopes: Vec<QueryKeptScope>,
+    ) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+        match self.persistence {
+            QueryCachePersistence::Discard => Ok(QueryCacheKeepOutcome::Discarded),
+            QueryCachePersistence::Active => {
+                *self.scopes.lock().unwrap_or_else(PoisonError::into_inner) = scopes;
+                Ok(QueryCacheKeepOutcome::Kept)
+            }
+        }
+    }
+
+    fn cache_build_identity(&self) -> Result<QueryBuildIdentity, CoreQueryError> {
+        Ok(QueryBuildIdentity::Unscoped)
+    }
+
+    fn verify_scheduler(&self) -> Result<(), CoreQueryError> {
+        Ok(())
+    }
+}
+
 struct Fixture {
     spec: CacheStoreSpec,
+    workflow: FakeCacheWorkflow,
     meter: Recorder,
-    instruments: Recorder,
 }
 
 type Input = Fixture;
@@ -662,8 +756,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Fixture {
             spec: CacheStoreSpec::Discard,
+            workflow: FakeCacheWorkflow::new(QueryCachePersistence::Discard),
             meter: Recorder::default(),
-            instruments: Recorder::default(),
         },
         expect: Expect::Value(CachePersistence::Discard),
     },
@@ -672,15 +766,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Fixture {
             spec: CacheStoreSpec::Memory,
+            workflow: FakeCacheWorkflow::new(QueryCachePersistence::Active),
             meter: Recorder::default(),
-            instruments: Recorder::default(),
         },
         expect: Expect::Value(CachePersistence::Active),
     },
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
-    let entry = super::composition::build(input.spec, input.meter, input.instruments);
+    let entry = super::composition::build(input.spec, input.workflow, input.meter);
     let sample = Kept {
         scopes: vec![KeptEntry {
             key: KeptKey::default(),

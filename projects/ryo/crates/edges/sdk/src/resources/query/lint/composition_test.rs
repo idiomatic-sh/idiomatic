@@ -9,8 +9,9 @@ use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
-    BatchQueryRequest, QueryReport as CoreQueryReport, RunReport as CoreRunReport,
-    RunRequest as CoreRunRequest, SessionReportOutput,
+    BatchQueryRequest, QueryBatchReport, QueryBuildIdentity, QueryCacheKeepOutcome,
+    QueryCacheSnapshot, QueryKeptScope, QueryReport as CoreQueryReport, QueryRoundTally,
+    RunReport as CoreRunReport, RunRequest as CoreRunRequest, SessionReportOutput,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -49,6 +50,16 @@ impl QueryUseCase for ScriptedQuery {
         }]
     }
 
+    fn query_batch_with_tally(
+        &self,
+        requests: Vec<BatchQueryRequest>,
+    ) -> QueryBatchReport<CoreQueryError> {
+        QueryBatchReport {
+            results: self.query_batch(requests),
+            round_tally: QueryRoundTally::default(),
+        }
+    }
+
     fn rows(&self, _request: CoreRunRequest) -> Result<CoreRunReport, CoreQueryError> {
         panic!("rows unused by lint composition test")
     }
@@ -59,6 +70,22 @@ impl QueryUseCase for ScriptedQuery {
 
     fn session_report(&self) -> SessionReportOutput {
         SessionReportOutput::Absent
+    }
+
+    fn cache_read(&self) -> Result<QueryCacheSnapshot, CoreQueryError> {
+        panic!("cache_read unused by lint composition test")
+    }
+
+    fn cache_keep(&self, _: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+        panic!("cache_keep unused by lint composition test")
+    }
+
+    fn cache_build_identity(&self) -> Result<QueryBuildIdentity, CoreQueryError> {
+        panic!("cache_build_identity unused by lint composition test")
+    }
+
+    fn verify_scheduler(&self) -> Result<(), CoreQueryError> {
+        panic!("verify_scheduler unused by lint composition test")
     }
 }
 struct Fixture<W> {

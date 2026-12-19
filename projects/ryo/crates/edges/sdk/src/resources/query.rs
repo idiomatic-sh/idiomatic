@@ -6,13 +6,13 @@ pub use cache::types::CacheAdapter;
 pub use lint::errors::{LintError, LintError as QueryError, PathGlobsError};
 pub use lint::interface::LintEntryServicePort;
 pub use lint::types::{
-    CaseSource, Cell, CellNumber, CellText, ClosedInventory, Corpus, CorpusListing, EmittedColumn,
-    EmittedRow, ExecutablePermission, FlagState, Glob, GlobSchema, HostCell, HostNumber,
-    HostRelation, HostRow, HostText, Linter, Message, NamedQuery, ObservationBinding,
-    ParameterCell, ParameterNumber, ParameterNumbers, ParameterTable, ParameterText,
-    ParameterValue, PathList, Port, ProducerSelection, ProjectAuthorityInputs, QueryApplicability,
-    QueryReport, QueryRequest, ReadFailure, RepositorySource, RowKey, RuleId, RuleIdSchema,
-    SkipReason, Skipped, Slot, SourceLanguage, SourceText, Unknown, Unread,
+    CaseSource, Cell, CellNode, CellNumber, CellText, ClosedInventory, Corpus, CorpusListing,
+    EmittedColumn, EmittedRow, ExecutablePermission, FlagState, Glob, GlobSchema, HostCell,
+    HostNumber, HostRelation, HostRow, HostText, Linter, Message, NamedQuery, NodeFile,
+    ObservationBinding, ParameterCell, ParameterNumber, ParameterNumbers, ParameterTable,
+    ParameterText, ParameterValue, PathList, Port, ProducerSelection, ProjectAuthorityInputs,
+    QueryApplicability, QueryReport, QueryRequest, ReadFailure, RepositorySource, RowKey, RuleId,
+    RuleIdSchema, SkipReason, Skipped, Slot, SourceLanguage, SourceText, Unknown, Unread,
 };
 pub use report::interface::ReportEntryServicePort;
 pub use report::types::ReportAdapter;

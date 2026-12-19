@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - Cohesive SDK lint vocabulary: request, report, row/slot/cell, rule, parameter, and host-relation value types with their core query conversions.
+// ignore: idiomatic.arch/file-length - Cohesive SDK query-lint public vocabulary: under sdk@0.3.20 entry layout, all public request, report, cell, slot, corpus, host-relation, parameter, and Linter types for query::lint live in this single types.rs file.
 
 //! Public SDK lint vocabulary, request/report types, and reusable `Linter` handle.
 
@@ -12,10 +12,11 @@ use ryo_plan::lower::schema::RuleId as CoreRuleId;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, DiskListing, ExecutableMode, FailedPort, InlineSource, ProjectInventory,
     ProjectRepository, QueryCell, QueryColumn, QueryCorpus, QueryFlag, QueryGlob, QueryHostCell,
-    QueryHostRow, QueryHostTable, QueryLanguage, QueryNumber, QueryProjectAuthority,
-    QueryProjectScope, QueryReport as CoreQueryReport, QueryRow, QueryRule, QuerySkipReason,
-    QuerySkipped, QuerySlot, QuerySourceBody, QueryUnknown, QueryValueText, RuleApplicability,
-    RuleObservation, RuleParameter, RuleParameterCell, RulePathFilter, RuleProducers, UnreadFile,
+    QueryHostRow, QueryHostTable, QueryLanguage, QueryNode, QueryNodeFile, QueryNumber,
+    QueryProjectAuthority, QueryProjectScope, QueryReport as CoreQueryReport, QueryRow, QueryRule,
+    QuerySkipReason, QuerySkipped, QuerySlot, QuerySourceBody, QueryUnknown, QueryValueText,
+    RuleApplicability, RuleObservation, RuleParameter, RuleParameterCell, RulePathFilter,
+    RuleProducers, UnreadFile,
 };
 use ryo_relations::cells::types::NodeId;
 use ryo_relations::description::types::{HostRelationName, HostedColumn, LanguageName};
@@ -25,41 +26,93 @@ use ryo_tree::locate::types::Place;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-/// Cached UTF-8 spelling of a validated [`RuleId`].
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct RuleIdText(Box<str>);
+/// Declares a mirrored enum `From<Src> for Dst` conversion across identical unit variants.
+macro_rules! map_unit_enum {
+    ($src:ty => $dst:ty { $($variant:ident),+ $(,)? }) => {
+        impl From<$src> for $dst {
+            fn from(value: $src) -> Self {
+                match value {
+                    $(<$src>::$variant => Self::$variant,)+
+                }
+            }
+        }
+    };
+}
+
+/// Declares a UTF-8 string newtype with `From<String>` and `From<&str>`.
+macro_rules! string_wrapper {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name(pub String);
+        impl From<String> for $name {
+            fn from(value: String) -> Self {
+                Self(value)
+            }
+        }
+        impl From<&str> for $name {
+            fn from(value: &str) -> Self {
+                Self(value.to_owned())
+            }
+        }
+    };
+}
+
+/// Declares a UTF-8 displayable text newtype with `From<String>`, `From<&str>`, `AsRef<str>`, and `Display`.
+macro_rules! display_text_newtype {
+    ($(#[$meta:meta])* $name:ident) => {
+        string_wrapper!($(#[$meta])* $name);
+        impl AsRef<str> for $name {
+            fn as_ref(&self) -> &str {
+                self.0.as_str()
+            }
+        }
+        impl Display for $name {
+            fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+                f.write_str(self.0.as_str())
+            }
+        }
+    };
+}
+
+/// Declares a signed 64-bit integer newtype with `From<i64>` and `From<Self> for i64`.
+macro_rules! i64_newtype {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name(pub i64);
+        impl From<i64> for $name {
+            fn from(value: i64) -> Self {
+                Self(value)
+            }
+        }
+        impl From<$name> for i64 {
+            fn from(value: $name) -> Self {
+                value.0
+            }
+        }
+    };
+}
 
 /// Validated rule identifier key inside a query request.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RuleId {
-    /// Underlying validated core rule identifier.
-    inner: CoreRuleId,
-    /// Cached string spelling for O(1) `AsRef<str>`.
-    text: RuleIdText,
-}
-
-impl AsRef<str> for RuleId {
-    fn as_ref(&self) -> &str {
-        &self.text.0
-    }
-}
+pub struct RuleId(CoreRuleId);
 
 impl Display for RuleId {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.write_str(&self.text.0)
+        Display::fmt(&self.0, f)
     }
 }
 
 impl From<CoreRuleId> for RuleId {
     fn from(inner: CoreRuleId) -> Self {
-        let text = RuleIdText(inner.to_string().into_boxed_str());
-        Self { inner, text }
+        Self(inner)
     }
 }
 
 impl From<RuleId> for CoreRuleId {
     fn from(id: RuleId) -> Self {
-        id.inner
+        id.0
     }
 }
 
@@ -100,14 +153,14 @@ impl Display for Glob {
 pub struct GlobSchema(pub String);
 
 impl From<String> for GlobSchema {
-    fn from(pattern: String) -> Self {
-        Self(pattern)
+    fn from(text: String) -> Self {
+        Self(text)
     }
 }
 
 impl From<&str> for GlobSchema {
-    fn from(pattern: &str) -> Self {
-        Self(pattern.to_owned())
+    fn from(text: &str) -> Self {
+        Self(text.to_owned())
     }
 }
 
@@ -118,82 +171,27 @@ pub enum Port {
     Corpus,
     /// Host memory budget and usage port.
     Memory,
+    /// Findings cache persistence port.
+    Cache,
 }
+map_unit_enum!(Port => FailedPort { Corpus, Memory, Cache });
+map_unit_enum!(FailedPort => Port { Corpus, Memory, Cache });
 
 impl Display for Port {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        let core_port = match self {
-            Self::Corpus => FailedPort::Corpus,
-            Self::Memory => FailedPort::Memory,
-        };
-        Display::fmt(&core_port, f)
+        Display::fmt(&FailedPort::from(*self), f)
     }
 }
 
-impl From<FailedPort> for Port {
-    fn from(port: FailedPort) -> Self {
-        match port {
-            FailedPort::Corpus => Self::Corpus,
-            FailedPort::Memory => Self::Memory,
-        }
-    }
-}
+display_text_newtype!(
+    /// Human-readable diagnostic message carried on SDK errors and unknowns.
+    Message
+);
 
-/// Human-readable diagnostic message carried on SDK errors and unknowns.
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Message(pub String);
-
-impl From<String> for Message {
-    fn from(value: String) -> Self {
-        Self(value)
-    }
-}
-
-impl From<&str> for Message {
-    fn from(value: &str) -> Self {
-        Self(value.to_owned())
-    }
-}
-
-impl AsRef<str> for Message {
-    fn as_ref(&self) -> &str {
-        self.0.as_str()
-    }
-}
-
-impl Display for Message {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.write_str(self.0.as_str())
-    }
-}
-
-/// Human-readable diagnostic text describing a corpus or memory read failure.
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ReadFailure(pub String);
-
-impl From<String> for ReadFailure {
-    fn from(value: String) -> Self {
-        Self(value)
-    }
-}
-
-impl From<&str> for ReadFailure {
-    fn from(value: &str) -> Self {
-        Self(value.to_owned())
-    }
-}
-
-impl AsRef<str> for ReadFailure {
-    fn as_ref(&self) -> &str {
-        self.0.as_str()
-    }
-}
-
-impl Display for ReadFailure {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.write_str(self.0.as_str())
-    }
-}
+display_text_newtype!(
+    /// Human-readable diagnostic text describing a corpus, memory, or cache read failure.
+    ReadFailure
+);
 
 /// Boolean flag state carried in parameters and decoded cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -203,66 +201,52 @@ pub enum FlagState {
     /// Lowered (false).
     Lowered,
 }
+map_unit_enum!(FlagState => QueryFlag { Raised, Lowered });
+map_unit_enum!(QueryFlag => FlagState { Raised, Lowered });
 
-impl From<FlagState> for QueryFlag {
-    fn from(flag: FlagState) -> Self {
-        match flag {
-            FlagState::Raised => Self::Raised,
-            FlagState::Lowered => Self::Lowered,
+display_text_newtype!(
+    /// Decoded UTF-8 symbol or text payload carried inside [`Cell::Symbol`].
+    CellText
+);
+
+i64_newtype!(
+    /// Signed 64-bit integer value carried inside [`Cell::Number`].
+    CellNumber
+);
+
+/// Whether a decoded syntax node's originating file path was resolved from the answer vocabulary.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum NodeFile {
+    /// Resolved repository-relative file path.
+    Known(FilePath),
+    /// File path was absent from the answer word table.
+    Unknown,
+}
+
+impl From<QueryNodeFile> for NodeFile {
+    fn from(file: QueryNodeFile) -> Self {
+        match file {
+            QueryNodeFile::Known(path) => Self::Known(path),
+            QueryNodeFile::Unknown => Self::Unknown,
         }
     }
 }
 
-impl From<QueryFlag> for FlagState {
-    fn from(flag: QueryFlag) -> Self {
-        match flag {
-            QueryFlag::Raised => Self::Raised,
-            QueryFlag::Lowered => Self::Lowered,
+/// Decoded syntax node identity with its resolved originating file path state.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CellNode {
+    /// Raw packed syntax node identity (`file_id << 32 | node_position`).
+    pub id: NodeId,
+    /// Resolved repository-relative file path when known.
+    pub file: NodeFile,
+}
+
+impl From<QueryNode> for CellNode {
+    fn from(node: QueryNode) -> Self {
+        Self {
+            id: node.id,
+            file: NodeFile::from(node.file),
         }
-    }
-}
-
-/// Decoded UTF-8 symbol or text payload carried inside [`Cell::Symbol`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct CellText(pub String);
-
-impl From<String> for CellText {
-    fn from(value: String) -> Self {
-        Self(value)
-    }
-}
-
-impl From<&str> for CellText {
-    fn from(value: &str) -> Self {
-        Self(value.to_owned())
-    }
-}
-
-impl AsRef<str> for CellText {
-    fn as_ref(&self) -> &str {
-        self.0.as_str()
-    }
-}
-
-impl Display for CellText {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.write_str(self.0.as_str())
-    }
-}
-
-/// Signed 64-bit integer value carried inside [`Cell::Number`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct CellNumber(pub i64);
-
-impl From<i64> for CellNumber {
-    fn from(value: i64) -> Self {
-        Self(value)
-    }
-}
-
-impl From<CellNumber> for i64 {
-    fn from(value: CellNumber) -> Self {
-        value.0
     }
 }
 
@@ -271,8 +255,8 @@ impl From<CellNumber> for i64 {
 pub enum Cell {
     /// Repository-relative file path.
     File(FilePath),
-    /// Syntax node identity.
-    Node(NodeId),
+    /// Syntax node identity and originating file path.
+    Node(CellNode),
     /// Byte span in a source file.
     Span(ByteSpan),
     /// Decoded UTF-8 symbol or text value.
@@ -287,7 +271,7 @@ impl From<QueryCell> for Cell {
     fn from(cell: QueryCell) -> Self {
         match cell {
             QueryCell::File(path) => Self::File(path),
-            QueryCell::Node(node) => Self::Node(node.id),
+            QueryCell::Node(node) => Self::Node(CellNode::from(node)),
             QueryCell::Span(span) => Self::Span(span),
             QueryCell::Symbol(text) => Self::Symbol(CellText(text.0)),
             QueryCell::Number(num) => Self::Number(CellNumber(num.0)),
@@ -461,33 +445,17 @@ pub enum ExecutablePermission {
     /// Executable bit unsupported by host platform.
     Unsupported,
 }
+map_unit_enum!(ExecutablePermission => ExecutableMode {
+    PosixExecutable,
+    PosixNotExecutable,
+    Unknown,
+    Unsupported,
+});
 
-impl From<ExecutablePermission> for ExecutableMode {
-    fn from(perm: ExecutablePermission) -> Self {
-        match perm {
-            ExecutablePermission::PosixExecutable => Self::PosixExecutable,
-            ExecutablePermission::PosixNotExecutable => Self::PosixNotExecutable,
-            ExecutablePermission::Unknown => Self::Unknown,
-            ExecutablePermission::Unsupported => Self::Unsupported,
-        }
-    }
-}
-
-/// Owned UTF-8 source text for an in-memory file.
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SourceText(pub String);
-
-impl From<String> for SourceText {
-    fn from(value: String) -> Self {
-        Self(value)
-    }
-}
-
-impl From<&str> for SourceText {
-    fn from(value: &str) -> Self {
-        Self(value.to_owned())
-    }
-}
+string_wrapper!(
+    /// Owned UTF-8 source text for an in-memory file.
+    SourceText
+);
 
 /// One in-memory UTF-8 source file supplied in [`Corpus::Given`] or `beside`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -645,41 +613,17 @@ pub enum QueryApplicability {
     /// Skip files with syntax errors.
     AcceptedSyntax,
 }
+map_unit_enum!(QueryApplicability => RuleApplicability { Always, AcceptedSyntax });
 
-impl From<QueryApplicability> for RuleApplicability {
-    fn from(app: QueryApplicability) -> Self {
-        match app {
-            QueryApplicability::Always => Self::Always,
-            QueryApplicability::AcceptedSyntax => Self::AcceptedSyntax,
-        }
-    }
-}
+string_wrapper!(
+    /// Text scalar bound to a rule parameter.
+    ParameterText
+);
 
-/// Text scalar bound to a rule parameter.
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ParameterText(pub String);
-
-impl From<String> for ParameterText {
-    fn from(value: String) -> Self {
-        Self(value)
-    }
-}
-
-impl From<&str> for ParameterText {
-    fn from(value: &str) -> Self {
-        Self(value.to_owned())
-    }
-}
-
-/// Integer scalar bound to a rule parameter.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ParameterNumber(pub i64);
-
-impl From<i64> for ParameterNumber {
-    fn from(value: i64) -> Self {
-        Self(value)
-    }
-}
+i64_newtype!(
+    /// Integer scalar bound to a rule parameter.
+    ParameterNumber
+);
 
 /// Integer list bound to a rule parameter.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -861,31 +805,15 @@ impl From<NamedQuery> for QueryRule {
     }
 }
 
-/// Text cell in a caller-supplied host relation.
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct HostText(pub String);
+string_wrapper!(
+    /// Text cell in a caller-supplied host relation.
+    HostText
+);
 
-impl From<String> for HostText {
-    fn from(value: String) -> Self {
-        Self(value)
-    }
-}
-
-impl From<&str> for HostText {
-    fn from(value: &str) -> Self {
-        Self(value.to_owned())
-    }
-}
-
-/// Integer cell in a caller-supplied host relation.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct HostNumber(pub i64);
-
-impl From<i64> for HostNumber {
-    fn from(value: i64) -> Self {
-        Self(value)
-    }
-}
+i64_newtype!(
+    /// Integer cell in a caller-supplied host relation.
+    HostNumber
+);
 
 /// One cell value in a caller-supplied host relation row.
 #[derive(Clone, Debug, PartialEq, Eq)]

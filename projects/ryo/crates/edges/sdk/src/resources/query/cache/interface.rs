@@ -1,7 +1,9 @@
 //! Findings cache contract exposed to the SDK's query cache handle and linter composition.
 
 use super::errors::CacheError;
-use super::types::{CacheAdapter, CachePersistence, Kept, PackCachePolicy, SkippedDirectories};
+use super::types::{
+    CacheAdapter, CacheBacking, CachePersistence, Kept, PackCachePolicy, SkippedDirectories,
+};
 use ryo_language::author::types::RootPath;
 use ryo_query::inbound::use_cases::query::types::{
     CacheSelection, PackCacheSelection, QueryWorkers,
@@ -40,6 +42,18 @@ pub trait CacheEntryServicePort: Send + Sync {
 
     /// Translates this store's rule-pack policy into a workflow [`PackCacheSelection`].
     fn pack_cache_selection(&self) -> PackCacheSelection;
+
+    /// Checks whether this store's build identity resolves cleanly (proving `REQ-SDK-9` for file
+    /// stores, including `CacheBuild::Running` and `CacheBuild::Unavailable`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError::Unidentified`] when a file-backed store's build identity cannot be
+    /// resolved.
+    fn check_build_identity(&self) -> Result<(), CacheError>;
+
+    /// Returns whether this store is backed by an on-disk directory (and thus may require root-relative skips).
+    fn backing(&self) -> CacheBacking;
 }
 
 impl<C: CacheEntryServicePort> CacheAdapter<C> {

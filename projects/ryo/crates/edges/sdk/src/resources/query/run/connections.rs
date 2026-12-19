@@ -1,11 +1,13 @@
 //! Edge-boundary filesystem canonicalization and missing-contribution probe for `query run`.
 
+use super::constants::{CANNOT_READ_FILE_MESSAGE, PATH_ESCAPES_ROOT_MESSAGE};
 use crate::domain::cache::types as cache_types;
 use core::num::NonZeroUsize;
 use ryo_engine::missing::interface::MissingServicePort;
 use ryo_language::author::types::{FilePath, RootPath, ToolMessage};
 use ryo_table::table::types::Count;
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::path::{Component, Path, PathBuf};
 
 /// Queries the host's available logical parallelism, defaulting to `1` if unavailable.
 #[must_use = "cap worker pools to host parallelism"]
@@ -42,8 +44,9 @@ pub(crate) fn connect() -> QueryRunConnections {
 }
 
 impl QueryRunConnections {
-    /// Canonicalizes `path` against the captured working directory, returning `None` when `path`
-    /// is empty or non-UTF-8.
+    /// Strictly canonicalizes an existing filesystem path against the captured working directory,
+    /// returning `None` when `path` is empty, non-UTF-8, or cannot be resolved on disk (never
+    /// lexically collapsing `..` across missing path components).
     pub(crate) fn canonical_root_key(&self, path: &Path) -> Option<RootPath> {
         let _utf8 = path.to_str()?;
         let fallback;
@@ -59,49 +62,91 @@ impl QueryRunConnections {
             }
         };
         let absolute = cache_types::resolve_absolute(base, path)?;
-        let resolved = if let Ok(canon) = std::fs::canonicalize(&absolute) {
-            canon
-        } else {
-            let lexical = cache_types::lexically_normalize(&absolute);
-            if let Ok(canon) = std::fs::canonicalize(&lexical) {
-                canon
-            } else {
-                let mut found = None;
-                for candidate in cache_types::ancestor_candidates(&lexical) {
-                    if let Ok(mut canon_parent) = std::fs::canonicalize(candidate.ancestor) {
-                        for segment in candidate.suffix {
-                            canon_parent.push(segment);
-                        }
-                        found = Some(canon_parent);
-                        break;
-                    }
-                }
-                found.unwrap_or(lexical)
-            }
+        let Ok(canonical) = std::fs::canonicalize(&absolute) else {
+            return None;
         };
-        let utf8 = resolved.to_str()?;
+        let utf8 = canonical.to_str()?;
         Some(RootPath::from(utf8.to_owned()))
     }
 }
 
-/// Canonicalizes `path` into a UTF-8 [`RootPath`] key when `path` is valid UTF-8 and non-empty.
+/// Strictly canonicalizes an existing `path` into a UTF-8 [`RootPath`] without lexical `..` collapse.
 pub(crate) fn canonical_root_key(path: &Path) -> Option<RootPath> {
     connect().canonical_root_key(path)
 }
 
-/// Root-accurate [`MissingServicePort`] resolver probing the originating repository root directly.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct MissingContributionService;
+/// Whether [`MissingContributionService`] may probe the physical filesystem.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MissingProbeMode {
+    /// Physical disk corpus: open contained relative paths beneath `root` to report OS open errors.
+    Disk,
+    /// In-memory `GivenOnly` corpus: never touch the physical filesystem.
+    GivenOnly,
+}
+
+/// Root-accurate [`MissingServicePort`] resolver honoring path containment and `GivenOnly` isolation.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MissingContributionService {
+    /// Whether filesystem probing is permitted for this pipeline instance.
+    mode: MissingProbeMode,
+}
+
+impl MissingContributionService {
+    /// Builds a disk-probing [`MissingContributionService`] enforcing strict root containment.
+    #[must_use = "pass MissingContributionService into project_collect::factory::new"]
+    pub(crate) const fn disk() -> Self {
+        Self {
+            mode: MissingProbeMode::Disk,
+        }
+    }
+
+    /// Builds a zero-disk-I/O [`MissingContributionService`] for `Corpus::Given` execution.
+    #[must_use = "pass MissingContributionService into project_collect::factory::new"]
+    pub(crate) const fn given_only() -> Self {
+        Self {
+            mode: MissingProbeMode::GivenOnly,
+        }
+    }
+}
+
+/// Whether a relative path stays strictly beneath its repository root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PathContainment {
+    /// Path has at least one normal segment and no parent/root/prefix traversal.
+    Contained,
+    /// Path is empty or attempts to escape its repository root.
+    Escapes,
+}
+
+/// Validates that `relative` contains only normal/current-dir components (no `..`, root, or prefix).
+fn check_contained_relative(relative: &Path) -> PathContainment {
+    let mut state = PathContainment::Escapes;
+    for component in relative.components() {
+        match component {
+            Component::Normal(_) => state = PathContainment::Contained,
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return PathContainment::Escapes;
+            }
+        }
+    }
+    state
+}
 
 impl MissingServicePort for MissingContributionService {
     fn missing_contribution(&self, root: &RootPath, path: &FilePath) -> ToolMessage {
-        let full = Path::new(root.as_ref()).join(path.as_ref());
-        match std::fs::metadata(&full) {
-            Ok(meta) if meta.is_file() => {
-                ToolMessage::from(format!("{} was not included in the run", path.as_ref()))
-            }
-            Ok(_) => ToolMessage::from(format!("{} is not a regular file", path.as_ref())),
-            Err(error) => ToolMessage::from(format!("{}: {error}", path.as_ref())),
+        if self.mode == MissingProbeMode::GivenOnly {
+            return ToolMessage::from(CANNOT_READ_FILE_MESSAGE.to_owned());
+        }
+        let root_str = root.as_ref();
+        let rel_path = Path::new(path.as_ref());
+        if root_str.is_empty() || check_contained_relative(rel_path) == PathContainment::Escapes {
+            return ToolMessage::from(PATH_ESCAPES_ROOT_MESSAGE.to_owned());
+        }
+        let full = Path::new(root_str).join(rel_path);
+        match File::open(&full) {
+            Ok(_) => ToolMessage::from(CANNOT_READ_FILE_MESSAGE.to_owned()),
+            Err(error) => ToolMessage::from(error.to_string()),
         }
     }
 }

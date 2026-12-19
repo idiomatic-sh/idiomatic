@@ -7,18 +7,19 @@ use fixtures::{
 use instrumentation::Off as InstrumentsOff;
 use ryo::query::report::SessionReportBytes;
 use ryo::query::{
-    Attribution, ByteOffset, CacheAdapter, CaseSource, Cell, ClosedInventory, ColumnName, Corpus,
-    CorpusListing, ExecutablePermission, FilePath, GivenProjectInventory, HostCell, HostColumnName,
-    HostKind, HostNumber, HostRelation, HostRelationName, HostRow, HostText, HostedColumn,
-    LanguageBuild, LanguageName, Line, LineColumn, LintEntryServicePort, Linter, MemoryBudget,
-    MemoryBytes, NamedQuery, ObservationBinding, ObservationName, OperatorName, PathList, Place,
-    Port, ProducerSelection, ProjectAuthorityInputs, ProjectSearchScope, QueryApplicability,
-    QueryBundleError, QueryBundleSchema, QueryCatalogSchema, QueryError, QueryModuleCatalog,
-    QueryModuleSchema, QueryModuleSource, QueryRequest, QuerySpan, QueryTextSchema, QueryView,
-    RefusalMessage, RefusedKind, RefusedQuery, RegistrationError, ReportAdapter, RepositorySource,
-    RowLimit, RowsError, RuleId, RuleIdSchema, RunRequest, Runner, RyoQlQuery, SkipReason, Skipped,
-    Slot, SourceLanguage, SourceText, StepCount, ValidateEntryServicePort as _, ValidateError,
-    ValidateRequest, Validator, WorkerCount, WorkerPool, Workers,
+    Attribution, BasisPoints, ByteOffset, CacheAdapter, CaseSource, Cell, ClosedInventory,
+    ColumnName, Corpus, CorpusListing, ExecutablePermission, FilePath, GivenProjectInventory,
+    HostCell, HostColumnName, HostKind, HostNumber, HostRelation, HostRelationName, HostRow,
+    HostText, HostedColumn, LanguageBuild, LanguageName, Line, LineColumn, LintEntryServicePort,
+    Linter, MemoryBudget, MemoryBytes, NamedQuery, ObservationBinding, ObservationName,
+    OperatorName, PathList, Place, Port, ProducerSelection, ProjectAuthorityInputs,
+    ProjectSearchScope, QueryApplicability, QueryBundleError, QueryBundleSchema,
+    QueryCatalogSchema, QueryError, QueryModuleCatalog, QueryModuleSchema, QueryModuleSource,
+    QueryRequest, QuerySpan, QueryTextSchema, QueryView, RefusalMessage, RefusedKind, RefusedQuery,
+    RegistrationError, ReportAdapter, RepositorySource, RowLimit, RowsError, RuleId, RuleIdSchema,
+    RunRequest, Runner, RyoQlQuery, SkipReason, Skipped, Slot, SourceLanguage, SourceText,
+    StepCount, ValidateEntryServicePort as _, ValidateError, ValidateRequest, Validator,
+    WorkerCount, WorkerPool, Workers,
 };
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError as CoreValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
@@ -36,7 +37,7 @@ use std::os::unix::ffi::OsStrExt as _;
 #[cfg(windows)]
 use std::os::windows::ffi::OsStringExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
 use std::time::Duration;
 
 mod fixtures;
@@ -252,14 +253,25 @@ fn worker_pool_executes_scan_and_cross_file_jobs_with_exact_counts() {
         1_usize,
         "exact spread call count for file scan"
     );
+    assert_eq!(
+        scan_kit.count_completed("scheduler.job"),
+        2_usize,
+        "exact job count for two claimed files"
+    );
 
     let dir = tempfile::tempdir().expect("tempdir");
     fs::write(dir.path().join("a.demo"), "fn_one").expect("write a");
     fs::write(dir.path().join("b.demo"), "fn_two").expect("write b");
     fs::create_dir_all(dir.path().join("pkg")).expect("mkdir pkg");
-    fs::write(dir.path().join(OBSERVED_MANIFEST_PATH), "manifest").expect("write manifest");
+    let manifest_path = dir.path().join(OBSERVED_MANIFEST_PATH);
+    if let Some(parent) = manifest_path.parent() {
+        fs::create_dir_all(parent).expect("create manifest dir");
+    }
+    fs::write(manifest_path, "manifest").expect("write manifest");
 
-    // Closed cross-file query with `CacheAdapter::off()` dispatches both scan and cross-file spreads.
+    // Closed cross-file query with two independent groups: `CacheAdapter::off()` fans out across
+    // both workers (`shards_in == 2`), while `CacheAdapter::at()` caps `closed_workers` to 1
+    // (`shards_in == 1`) on the exact same 2-worker Rayon pool.
     let cf_kit = RecordingInstruments::default();
     let cf_linter = Linter::instrumented(
         fixtures::observing_demo_registrations(cf_kit.clone()).expect("observing demo"),
@@ -270,16 +282,30 @@ fn worker_pool_executes_scan_and_cross_file_jobs_with_exact_counts() {
         CacheAdapter::off(),
         ReportAdapter::off(),
     );
-    let cf_req = walked_request(
+    let mut cf_req = walked_request(
         dir.path(),
         rule_id("pkg-files").expect("rule id"),
         query_of(FILE_PACKAGE_QUERY).expect("query"),
+    );
+    let _old = cf_req.rules.insert(
+        rule_id("pkg-files-filtered").expect("rule id"),
+        NamedQuery {
+            query: query_of(
+                "let p = select path, package from \"file-package\" where package != \"none\";\nemit p subject \"path\" key(\"path\");",
+            )
+            .expect("filtered cross-file query"),
+            applicability: QueryApplicability::Always,
+            parameters: BTreeMap::new(),
+            include: vec![fixtures::glob_of("**/*.demo").expect("glob")],
+            exclude: Vec::new(),
+            observations: Vec::new(),
+        },
     );
     let cf_report = cf_linter.lint(vec![cf_req.clone()])[0]
         .as_ref()
         .expect("cross-file lint succeeds")
         .clone();
-    assert_eq!(cf_report.rows.len(), 2_usize);
+    assert_eq!(cf_report.rows.len(), 4_usize);
     assert_eq!(
         cf_kit.count_completed("scheduler.on_owner"),
         1_usize,
@@ -290,8 +316,14 @@ fn worker_pool_executes_scan_and_cross_file_jobs_with_exact_counts() {
         2_usize,
         "pooled cross-file spread must run both scan and cross-file spreads"
     );
+    assert_eq!(
+        cf_kit.sum_count("query.spread.cross_file", "shards_in"),
+        2_u64,
+        "CacheAdapter::off() allows 2 cross-file shards on a 2-worker pool"
+    );
 
-    // With `CacheAdapter::at`, cross-file lint persists and produces identical findings.
+    // With `CacheAdapter::at`, cross-file lint persists, caps closed-project shards to 1, and
+    // produces identical findings.
     let disk_kit = RecordingInstruments::default();
     let disk_store = dir.path().join(".ryo-disk-cache");
     let disk_linter = Linter::instrumented(
@@ -307,11 +339,16 @@ fn worker_pool_executes_scan_and_cross_file_jobs_with_exact_counts() {
         .as_ref()
         .expect("disk-cached cross-file lint succeeds")
         .clone();
-    assert_eq!(disk_report.rows.len(), 2_usize);
+    assert_eq!(disk_report.rows.len(), 4_usize);
     assert_eq!(
         disk_kit.count_completed("scheduler.on_owner"),
         1_usize,
         "disk-cached round must still enter owner once"
+    );
+    assert_eq!(
+        disk_kit.sum_count("query.spread.cross_file", "shards_in"),
+        1_u64,
+        "DiskStore limits closed_workers to 1 even with 2 cross-file groups on a 2-worker pool"
     );
 }
 
@@ -826,6 +863,99 @@ fn cache_memory_reuses_and_multi_root_batch_deterministically_reorders_and_canon
         .expect("single-crossing canonical and given batches");
 }
 
+/// Reentrant nested lint callback invoked from inside Rayon worker threads.
+type NestedLintCallback = Arc<dyn Fn(usize) -> usize + Send + Sync>;
+
+#[test]
+fn b2_nested_lint_inside_same_rayon_pool_never_deadlocks() {
+    let base = tempfile::tempdir().expect("base");
+    let mut roots = Vec::new();
+    for idx in 0_usize..4_usize {
+        let repo = base.path().join(format!("repo_{idx}"));
+        fs::create_dir_all(&repo).expect("mkdir repo");
+        for file_idx in 0_usize..=idx {
+            fs::write(
+                repo.join(format!("f_{file_idx}.demo")),
+                format!("fn_r{idx}_{file_idx}"),
+            )
+            .expect("write demo");
+        }
+        roots.push(repo);
+    }
+    let id = rule_id("fns").expect("rule id");
+    let query = query_of(FUNCTION_QUERY).expect("query");
+    let (tx, rx) = mpsc::channel();
+    let outer_dir = tempfile::tempdir().expect("outer dir");
+    for idx in 0_usize..4_usize {
+        fs::write(
+            outer_dir.path().join(format!("trigger_{idx}.demo")),
+            format!("fn_outer_{idx}"),
+        )
+        .expect("write outer");
+    }
+    let outer_path = outer_dir.path().to_path_buf();
+    let driver = std::thread::spawn(move || {
+        let nested_counts = Arc::new(Mutex::new(vec![0_usize; 4_usize]));
+        let shared_slot: Arc<OnceLock<NestedLintCallback>> = Arc::new(OnceLock::new());
+        let hook_slot = Arc::clone(&shared_slot);
+        let hook_counts = Arc::clone(&nested_counts);
+        let reentrant_linter = Arc::new(Linter::new(
+            fixtures::demo_registrations_with_hook(DemoWalk::default(), move |path| {
+                if let Some(stem) = path
+                    .strip_prefix("trigger_")
+                    .and_then(|rest| rest.strip_suffix(".demo"))
+                    && let Ok(idx) = stem.parse::<usize>()
+                    && let Some(run_nested) = hook_slot.get()
+                {
+                    let rows = run_nested(idx);
+                    let mut guard = hook_counts.lock().unwrap_or_else(PoisonError::into_inner);
+                    if let Some(cell) = guard.get_mut(idx) {
+                        *cell = rows;
+                    }
+                }
+            })
+            .expect("reentrant demo"),
+            WorkerPool::from(Workers(NonZeroUsize::new(2_usize).expect("non-zero"))),
+            CacheAdapter::memory(),
+        ));
+        let linter_for_hook = Arc::clone(&reentrant_linter);
+        let id_for_hook = id.clone();
+        let query_for_hook = query.clone();
+        let _set = shared_slot.set(Arc::new(move |idx: usize| {
+            let repo = roots.get(idx).expect("inner root");
+            let ans = linter_for_hook.lint(vec![walked_request(
+                repo,
+                id_for_hook.clone(),
+                query_for_hook.clone(),
+            )]);
+            ans.first()
+                .expect("nested reply")
+                .as_ref()
+                .expect("nested lint inside same Rayon pool")
+                .rows
+                .len()
+        }));
+        let outer_answers = reentrant_linter.lint(vec![walked_request(&outer_path, id, query)]);
+        let outer_report = outer_answers
+            .first()
+            .expect("outer reply")
+            .as_ref()
+            .expect("outer lint with nested same-pool reentrancy");
+        assert_eq!(outer_report.rows.len(), 4_usize);
+        let observed = nested_counts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        tx.send(observed).expect("send results");
+    });
+
+    let nested_counts = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("nested lint inside the same Rayon pool must not deadlock");
+    driver.join().expect("driver joined");
+    assert_eq!(nested_counts, vec![1_usize, 2_usize, 3_usize, 4_usize]);
+}
+
 #[test]
 fn b2_concurrent_lint_across_threads_and_inside_rayon_pool_never_deadlocks() {
     let base = tempfile::tempdir().expect("base");
@@ -846,13 +976,13 @@ fn b2_concurrent_lint_across_threads_and_inside_rayon_pool_never_deadlocks() {
     let pool = WorkerPool::from(Workers(NonZeroUsize::new(2_usize).expect("non-zero")));
     let linter = Arc::new(Linter::new(
         fixtures::demo_registrations(DemoWalk::default()).expect("demo"),
-        pool.clone(),
+        pool,
         CacheAdapter::memory(),
     ));
     let id = rule_id("fns").expect("rule id");
     let query = query_of(FUNCTION_QUERY).expect("query");
 
-    // 1. Concurrent `Linter::lint` across 4 OS threads (both distinct roots and repeated shared root).
+    // Concurrent `Linter::lint` across 4 OS threads (both distinct roots and repeated shared root).
     let mut handles = Vec::new();
     for (idx, repo) in roots.iter().cloned().enumerate() {
         let shared_linter = Arc::clone(&linter);
@@ -872,49 +1002,6 @@ fn b2_concurrent_lint_across_threads_and_inside_rayon_pool_never_deadlocks() {
             .join()
             .expect("worker thread completed without panic");
     }
-
-    // 2. Concurrent `Linter::lint` called across multiple threads sharing one 2-worker pool
-    //    over distinct roots (previously risked deadlock on `RootedQuery::gate: Mutex<()>`).
-    let (tx, rx) = std::sync::mpsc::channel();
-    let nested_roots = roots;
-    let nested_id = id;
-    let nested_query = query;
-    let driver = std::thread::spawn(move || {
-        let nested_linter = Arc::new(Linter::new(
-            fixtures::demo_registrations(DemoWalk::default()).expect("demo"),
-            WorkerPool::from(Workers(NonZeroUsize::new(2_usize).expect("non-zero"))),
-            CacheAdapter::memory(),
-        ));
-        let mut results = Vec::with_capacity(nested_roots.len());
-        std::thread::scope(|scope| {
-            let workers: Vec<_> = nested_roots
-                .into_iter()
-                .map(|repo| {
-                    let shared_linter = Arc::clone(&nested_linter);
-                    let rule = nested_id.clone();
-                    let query_text = nested_query.clone();
-                    scope.spawn(move || {
-                        let ans = shared_linter.lint(vec![walked_request(&repo, rule, query_text)]);
-                        ans[0]
-                            .as_ref()
-                            .expect("concurrent lint with shared pooled linter")
-                            .rows
-                            .len()
-                    })
-                })
-                .collect();
-            for worker in workers {
-                results.push(worker.join().expect("scoped worker joined"));
-            }
-        });
-        tx.send(results).expect("send results");
-    });
-
-    let nested_counts = rx
-        .recv_timeout(Duration::from_secs(10))
-        .expect("concurrent lint over pooled linter must not deadlock");
-    driver.join().expect("driver joined");
-    assert_eq!(nested_counts, vec![1_usize, 2_usize, 3_usize, 4_usize]);
 }
 
 #[test]
@@ -937,6 +1024,7 @@ fn multi_language_registrations_and_unclaimed_files_work_together() {
                     instruments: InstrumentsOff,
                     dictionaries: words.clone(),
                 },
+                on_walk: None,
             }
         },
         |_| NoopProjectEngine,
@@ -1069,12 +1157,29 @@ fn report_adapters_record_live_session_lines_and_node_counters() {
     let answers = linter.lint(vec![req.clone()]);
     let _report = answers[0].as_ref().expect("instrumented lint succeeds");
 
+    // Also run an unanswered request (missing directory) so `QueryRoundTally.reasons` flows into
+    // the rendered `CHECK_SESSION` `UNANSWERED` summary.
+    let missing_req = walked_request(
+        &dir.path().join("does-not-exist"),
+        rule_id("fns").expect("rule id"),
+        query_of(FUNCTION_QUERY).expect("query"),
+    );
+    let missing_answers = linter.lint(vec![missing_req]);
+    assert!(
+        missing_answers[0].is_err(),
+        "missing root must return an error recorded in session reasons"
+    );
+
     let mut rendered = SessionReportBytes::default();
     session.write(&mut rendered).expect("write session lines");
     let text = String::from_utf8(rendered.0).expect("utf8");
     assert!(text.contains("CHECK_SESSION live"));
-    assert!(text.contains("calls=1"));
-    assert!(text.contains("requests=1"));
+    assert!(text.contains("calls=2"));
+    assert!(text.contains("requests=2"));
+    assert!(
+        text.contains("UNANSWERED"),
+        "expected typed QueryRoundTally reasons in CHECK_SESSION output, got:\n{text}"
+    );
 
     let event_kit = RecordingInstruments::default();
     let events_linter = Linter::instrumented(
@@ -1199,7 +1304,11 @@ fn query_run_executes_over_demo_language_truncates_by_limit_and_enforces_budget(
     let dir = tempfile::tempdir().expect("tempdir");
     fs::write(dir.path().join("a.demo"), "fn_first fn_second").expect("write a");
     fs::create_dir_all(dir.path().join("pkg")).expect("mkdir pkg");
-    fs::write(dir.path().join(OBSERVED_MANIFEST_PATH), "manifest").expect("write manifest");
+    let manifest_path = dir.path().join(OBSERVED_MANIFEST_PATH);
+    if let Some(parent) = manifest_path.parent() {
+        fs::create_dir_all(parent).expect("create manifest dir");
+    }
+    fs::write(manifest_path, "manifest").expect("write manifest");
 
     let pool = WorkerPool::current_thread(InstrumentsOff);
     let demo_runner = Runner::new(
@@ -1945,4 +2054,102 @@ fn proved_per_file_project_rule_executes_in_scan_with_zero_handover_and_exact_fi
         !completed.iter().any(|name| name == "execute.carry.gather"),
         "Proved FileSlice rule must run 100% during Scan with zero carry gathers; completed={completed:?}"
     );
+}
+
+#[test]
+fn single_probe_budget_on_cross_file_runner_verify_and_strict_root_canonicalization() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("alpha.demo"), "fn_alpha").expect("write alpha");
+    fs::write(dir.path().join("beta.demo"), "fn_beta").expect("write beta");
+    let manifest_path = dir.path().join(OBSERVED_MANIFEST_PATH);
+    if let Some(parent) = manifest_path.parent() {
+        fs::create_dir_all(parent).expect("create manifest dir");
+    }
+    fs::write(manifest_path, "manifest").expect("write manifest");
+
+    // 1. `WorkerPool::verify()` dispatches a real probe on the pool's recorded instruments.
+    let verify_kit = RecordingInstruments::default();
+    let pool = WorkerPool::with_workers(
+        Workers(NonZeroUsize::new(2_usize).expect("non-zero")),
+        verify_kit.clone(),
+    );
+    pool.verify().expect("2-worker Rayon pool verifies cleanly");
+    assert_eq!(
+        verify_kit.count_completed("scheduler.on_owner"),
+        1_usize,
+        "WorkerPool::verify() must execute an owner probe on the pool kit"
+    );
+    assert_eq!(
+        verify_kit.count_completed("scheduler.spread"),
+        1_usize,
+        "WorkerPool::verify() must execute a spread probe on the pool kit"
+    );
+
+    // 2. Cross-file `Runner::instrumented` probes `memory.budget` exactly once per run across
+    //    pre-run, cross-file evaluation, and publish gates.
+    let cf_kit = RecordingInstruments::default();
+    let runner = Runner::instrumented(
+        fixtures::observing_demo_registrations(cf_kit.clone()).expect("observing demo"),
+        WorkerPool::current_thread(cf_kit.clone()),
+        MemoryBudget::FractionOfTotal(BasisPoints(10_000_u16)),
+    );
+    let report = runner
+        .run(RunRequest {
+            root: dir.path().to_path_buf(),
+            queries: vec![query_of(FILE_PACKAGE_QUERY).expect("cross-file query")],
+            limit: RowLimit::default(),
+        })
+        .expect("cross-file runner succeeds");
+    assert_eq!(report.rows.len(), 2_usize);
+    assert_eq!(
+        cf_kit.count_completed("memory.budget"),
+        1_usize,
+        "cross-file Runner::run must probe host memory.budget() exactly once"
+    );
+
+    // 3. `/repo/missing/../existing` must NEVER lexically collapse into `/repo/existing`.
+    let linter = Linter::new(
+        fixtures::observing_demo_registrations(InstrumentsOff).expect("observing demo"),
+        WorkerPool::current_thread(InstrumentsOff),
+        CacheAdapter::off(),
+    );
+    let non_existent_dotdot = dir
+        .path()
+        .join("does-not-exist")
+        .join("..")
+        .join("alpha.demo");
+    let dotdot_answers = linter.lint(vec![walked_request(
+        &non_existent_dotdot,
+        rule_id("fns").expect("rule id"),
+        query_of(FUNCTION_QUERY).expect("query"),
+    )]);
+    assert!(
+        matches!(
+            dotdot_answers.as_slice(),
+            [Err(QueryError::Io {
+                what: Port::Corpus,
+                ..
+            })]
+        ),
+        "non-existent parent with `..` must fail with Io(Corpus), got {dotdot_answers:?}"
+    );
+
+    // 4. `RepositorySource::Disk(path)` canonicalizes consistently with `request.root` across symlinks.
+    #[cfg(unix)]
+    {
+        let link_parent = tempfile::tempdir().expect("link parent");
+        let symlink_root = link_parent.path().join("repo-link");
+        std::os::unix::fs::symlink(dir.path(), &symlink_root).expect("symlink repo");
+        let mut req = walked_request(
+            &symlink_root,
+            rule_id("pkg-files").expect("rule id"),
+            query_of(FILE_PACKAGE_QUERY).expect("query"),
+        );
+        req.project_inputs.repository = RepositorySource::Disk(dir.path().to_path_buf());
+        let answers = linter.lint(vec![req]);
+        let sym_report = answers[0]
+            .as_ref()
+            .expect("symlinked request.root matching canonical RepositorySource::Disk succeeds");
+        assert_eq!(sym_report.rows.len(), 2_usize);
+    }
 }

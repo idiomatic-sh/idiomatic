@@ -2,9 +2,9 @@
 pub use errors::CacheError;
 pub use interface::CacheEntryServicePort;
 pub use types::{
-    BuildIdentity, CacheBuild, CacheFailure, CachePersistence, Kept, KeptEntry, KeptKey,
-    KeptRecord, KeptScope, PackBuild, PackBuildIdentity, PackCacheDirectory, PackCacheLocation,
-    PackCachePolicy, SkippedDirectories,
+    BuildIdentity, CacheBacking, CacheBuild, CacheFailure, CachePersistence, Kept, KeptEntry,
+    KeptKey, KeptRecord, KeptScope, PackBuild, PackBuildIdentity, PackCacheDirectory,
+    PackCacheLocation, PackCachePolicy, SkippedDirectories,
 };
 
 pub(crate) mod composition;
