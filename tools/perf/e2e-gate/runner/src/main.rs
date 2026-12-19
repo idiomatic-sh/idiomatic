@@ -4,27 +4,64 @@ static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 use cpu_time::ProcessTime;
 use instrumentation::{
-    Instruments, MeasurementCount, OutcomeName, PointName, outcome_literal, point_literal,
+    Instruments, MeasurementCount, Off as InstrumentsOff, OutcomeName, PointName, outcome_literal,
+    point_literal,
 };
-use ryo::query::report::{RoundTally, SessionReportOutboundPort};
+use ryo::query::report::{
+    ReportDelivery, ReportEntryServicePort, RoundTally, SessionReportBytes, TallyDelivery,
+};
 use ryo::query::{
     CacheAdapter, CaseSource, Cell, ClosedInventory, ColumnName, Corpus, CorpusListing,
-    ExecutablePermission, FilePath, FlagState, GivenProjectInventory, Glob, GlobSchema,
+    ExecutablePermission, FilePath, FlagState, GivenProjectInventory, Glob, GlobSchema, HostCell,
     HostColumnName, HostKind, HostRelation, HostRelationName, HostRow, HostText, HostedColumn,
-    InstrumentsOff, LanguageName, LanguageRegistrations, Linter, NamedQuery, ObservationBinding,
-    ObservationName, ParameterCell, ParameterName, ParameterNumber, ParameterNumbers,
-    ParameterTable, ParameterText, ParameterValue, ProducerSelection, ProjectAuthorityInputs,
-    ProjectSearchScope, QueryApplicability, QueryModuleCatalog, QueryReport, QueryRequest,
-    QueryText, QueryView, RepositorySource, RuleId, RyoQlQuery, Slot, SourceLanguage, SourceText,
-    WorkerPool, Workers, WrittenText,
+    LanguageName, LanguageRegistrations, Linter, NamedQuery, ObservationBinding, ObservationName,
+    ParameterCell, ParameterName, ParameterNumber, ParameterNumbers, ParameterTable, ParameterText,
+    ParameterValue, PathList, ProducerSelection, ProjectAuthorityInputs, ProjectSearchScope,
+    QueryApplicability, QueryBundleSchema, QueryCatalogSchema, QueryModuleCatalog,
+    QueryModuleSchema, QueryModuleSource, QueryReport, QueryRequest, QueryView, ReportAdapter,
+    RepositorySource, RuleId, RyoQlQuery, Slot, SourceLanguage, SourceText, WorkerPool, Workers,
 };
-use ryo_language::ProjectInputsServicePort as _;
+use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::concepts::{
+    builders, decoded, diagnostics, element_reads, expansion_marks, files, flow, keys, names,
+    project_context, shapes, source_trees, symbol_table, targets,
+};
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::{
+    Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectDependencies, ProjectEntries,
+    SourcePath,
+};
+use ryo_language::connection::concepts::manifest::types::{
+    PerFileSupport, ProjectRequest, Resolved,
+};
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort, VisitServicePort,
+};
+use ryo_language::connection::concepts::vocabulary::types::{
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary, WordForm,
+};
+use ryo_language::connection::concepts::walk_engine::interface::{
+    NumberedReaderServicePort, WalkEngineServicePort,
+};
+use ryo_language::connection::errors::{ProjectError, WalkError};
+use ryo_language::connection::interface::ConnectionServicePort as _;
+use ryo_language::connection::types::{
+    Coverage, FileRelation, LanguageConnection, ProjectUse, Recognition, RenderSupport,
+    VisitRequest,
+};
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::project::types::{
+    BaseRoles, ExpansionRoles, FlowRoles, ReaderRoles, TargetRoles, TextRoles,
+};
+use ryo_language::{
+    Count, Expansions, FileId, InternServicePort, KindBits, NameText, OptionalCapability, Relation,
+    TermsServicePort, TextCarriage, TreesServicePort, UnknownName,
+};
 use ryo_python::settings::{PythonTargetVersion, Settings};
-use ryo_query::domain::admit::types::HostCell;
-use ryo_query::outbound::corpus::types::PathList;
-use ryo_ryoql::ryo_ql_syntax::service::{
-    query_module_catalog_try_new, query_module_source_try_new, with_modules,
-};
+use ryo_query::inbound::use_cases::query::types::SessionReportSelection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -77,11 +114,24 @@ struct TallyCollector {
     rounds: Arc<Mutex<Vec<RoundTally>>>,
 }
 
-impl SessionReportOutboundPort for TallyCollector {
-    fn round(&self, tally: &RoundTally) {
+impl ReportEntryServicePort for TallyCollector {
+    fn report(&self, tally: &RoundTally) -> ReportDelivery {
         if let Ok(mut guard) = self.rounds.lock() {
             guard.push(tally.clone());
         }
+        ReportDelivery::Forwarded
+    }
+
+    fn render_lines(&self) -> SessionReportBytes {
+        SessionReportBytes::default()
+    }
+
+    fn session_report_selection(&self) -> SessionReportSelection {
+        SessionReportSelection::Off
+    }
+
+    fn tally_delivery(&self) -> TallyDelivery {
+        TallyDelivery::Deliver
     }
 }
 
@@ -265,7 +315,7 @@ impl<'a> Workload<'a> {
             return Err("workload inventory requires an explicit disk listing".into());
         };
         Ok(Self {
-            files: paths.as_ref().iter().map(AsRef::as_ref).collect(),
+            files: paths.0.iter().map(AsRef::as_ref).collect(),
             rules: request.rules.keys().map(ToString::to_string).collect(),
         })
     }
@@ -424,8 +474,7 @@ fn parse_cli() -> Result<Cli, String> {
 }
 
 fn rule_id(name: &str) -> Result<RuleId, String> {
-    RuleId::try_from(WrittenText::from(name.to_owned()))
-        .map_err(|e| format!("invalid RuleId `{name}`: {e}"))
+    RuleId::try_from(name).map_err(|e| format!("invalid RuleId `{name}`: {e}"))
 }
 
 fn glob_of(pattern: &str) -> Result<Glob, String> {
@@ -478,14 +527,14 @@ fn load_module_catalog(
         }
         let body = fs::read_to_string(&full)
             .map_err(|e| format!("read module {}: {e}", full.display()))?;
-        let src = query_module_source_try_new(
-            QueryView::from(name.as_str()),
-            QueryView::from(body.as_str()),
-        )
+        let src = QueryModuleSource::try_from(QueryModuleSchema {
+            id: QueryView::from(name.as_str()),
+            text: QueryView::from(body.as_str()),
+        })
         .map_err(|e| format!("module `{name}`: {e}"))?;
         sources.push(src);
     }
-    query_module_catalog_try_new(sources).map_err(|e| format!("catalog: {e}"))
+    QueryModuleCatalog::try_from(QueryCatalogSchema(sources)).map_err(|e| format!("catalog: {e}"))
 }
 
 fn load_pack_observations(pack: &Path) -> Result<BTreeMap<String, Vec<ObsJson>>, String> {
@@ -621,11 +670,11 @@ fn load_rules_into_map(
         let text = fs::read_to_string(&query_path)
             .map_err(|e| format!("read {}: {e}", query_path.display()))?;
         let doc_id = format!("rules/{name}");
-        let query: RyoQlQuery = with_modules(
-            QueryView::from(doc_id.as_str()),
-            QueryView::from(text.as_str()),
-            spec.catalog,
-        )
+        let query: RyoQlQuery = RyoQlQuery::try_from(QueryBundleSchema {
+            id: QueryView::from(doc_id.as_str()),
+            text: QueryView::from(text.as_str()),
+            catalog: spec.catalog,
+        })
         .map_err(|e| format!("bundle {name}: {e}"))?;
         let app = match spec.applicability.get(name).map(String::as_str) {
             Some("accepted-syntax") => QueryApplicability::AcceptedSyntax,
@@ -756,18 +805,312 @@ fn walk_matching_files(
     Ok(out)
 }
 
+macro_rules! define_runner_languages {
+    ($($lang:ident),+ $(,)?) => {
+        enum RunnerVisitSessionReader<$($lang),+> {
+            $($lang($lang),)+
+        }
+
+        impl<$($lang: VisitServicePort),+> VisitServicePort
+            for RunnerVisitSessionReader<$($lang),+>
+        {
+            fn visit(
+                &mut self,
+                visit: VisitRequest<'_>,
+                symbols: &mut Symbols,
+            ) -> Result<(), WalkError> {
+                match self {
+                    $(Self::$lang(inner) => inner.visit(visit, symbols),)+
+                }
+            }
+        }
+
+        enum RunnerReader<$($lang),+> {
+            $($lang($lang),)+
+        }
+
+        impl<'a, C, $($lang),+> From<(&'a mut RunnerReader<$($lang),+>, &'a mut C)>
+            for RunnerVisitSessionReader<$($lang::Session<'a, C>),+>
+        where
+            C: NumberedConsumerServicePort + 'a,
+            $($lang: NumberedReaderServicePort + 'a,)+
+        {
+            fn from((reader, consumer): (&'a mut RunnerReader<$($lang),+>, &'a mut C)) -> Self {
+                match reader {
+                    $(RunnerReader::$lang(inner) => {
+                        Self::$lang($lang::Session::from((inner, consumer)))
+                    })+
+                }
+            }
+        }
+
+        impl<$($lang: NumberedReaderServicePort),+> NumberedReaderServicePort
+            for RunnerReader<$($lang),+>
+        {
+            fn release_tree(&mut self) {
+                match self {
+                    $(Self::$lang(inner) => inner.release_tree(),)+
+                }
+            }
+
+            type Session<'a, C>
+                = RunnerVisitSessionReader<$($lang::Session<'a, C>),+>
+            where
+                Self: 'a,
+                C: NumberedConsumerServicePort + 'a;
+        }
+
+        enum RunnerWalkService<$($lang),+> {
+            $($lang(Arc<$lang>),)+
+        }
+
+        impl<$($lang: WalkEngineServicePort),+> WalkEngineServicePort
+            for RunnerWalkService<$($lang),+>
+        {
+            fn capabilities(&self) -> Vec<OptionalCapability> {
+                match self {
+                    $(Self::$lang(inner) => inner.capabilities(),)+
+                }
+            }
+
+            fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+                match self {
+                    $(Self::$lang(inner) => inner.configuration_identity(),)+
+                }
+            }
+
+            fn coverage(&self, relation: Relation) -> Coverage {
+                match self {
+                    $(Self::$lang(inner) => inner.coverage(relation),)+
+                }
+            }
+
+            fn includes_expansions(&self, relation: Relation) -> Expansions {
+                match self {
+                    $(Self::$lang(inner) => inner.includes_expansions(relation),)+
+                }
+            }
+
+            fn kind_count(&self) -> Count {
+                match self {
+                    $(Self::$lang(inner) => inner.kind_count(),)+
+                }
+            }
+
+            fn named_declarations(&self) -> &'static [FileRelation] {
+                match self {
+                    $(Self::$lang(inner) => inner.named_declarations(),)+
+                }
+            }
+
+            type Reader<'a>
+                = RunnerReader<$($lang::Reader<'a>),+>
+            where
+                Self: 'a;
+
+            fn open(&self) -> Self::Reader<'_> {
+                match self {
+                    $(Self::$lang(inner) => RunnerReader::$lang(inner.open()),)+
+                }
+            }
+
+            fn projections(&self) -> &'static [Relation] {
+                match self {
+                    $(Self::$lang(inner) => inner.projections(),)+
+                }
+            }
+
+            fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+                match self {
+                    $(Self::$lang(inner) => inner.recognizes(path),)+
+                }
+            }
+
+            fn render_support(&self) -> RenderSupport {
+                match self {
+                    $(Self::$lang(inner) => inner.render_support(),)+
+                }
+            }
+
+            fn skips(&self) -> &'static [SkippedDirectory] {
+                match self {
+                    $(Self::$lang(inner) => inner.skips(),)+
+                }
+            }
+
+            fn source_words(&self) -> SourceWords {
+                match self {
+                    $(Self::$lang(inner) => inner.source_words(),)+
+                }
+            }
+
+            fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+                match self {
+                    $(Self::$lang(inner) => inner.classify_source_words(texts, out),)+
+                }
+            }
+
+            fn spells(&self, kind: KindBits) -> TextCarriage {
+                match self {
+                    $(Self::$lang(inner) => inner.spells(kind),)+
+                }
+            }
+
+            fn unknown_reasons(&self) -> &'static [UnknownName] {
+                match self {
+                    $(Self::$lang(inner) => inner.unknown_reasons(),)+
+                }
+            }
+
+            fn uses_project(&self) -> ProjectUse {
+                match self {
+                    $(Self::$lang(inner) => inner.uses_project(),)+
+                }
+            }
+
+            fn vocabulary(&self) -> WalkVocabulary {
+                match self {
+                    $(Self::$lang(inner) => inner.vocabulary(),)+
+                }
+            }
+        }
+
+        enum RunnerProjectService<$($lang),+> {
+            $($lang(Arc<$lang>),)+
+        }
+
+        impl<$($lang: LinkedServicePort),+> LinkedServicePort
+            for RunnerProjectService<$($lang),+>
+        {
+            fn coverage(&self, relation: Relation) -> Coverage {
+                match self {
+                    $(Self::$lang(inner) => inner.coverage(relation),)+
+                }
+            }
+
+            fn per_file_support(&self) -> PerFileSupport {
+                match self {
+                    $(Self::$lang(inner) => inner.per_file_support(),)+
+                }
+            }
+
+            fn per_file_relations(&self) -> &'static [Relation] {
+                match self {
+                    $(Self::$lang(inner) => inner.per_file_relations(),)+
+                }
+            }
+
+            fn file_entries(
+                &self,
+                request: &ProjectRequest<'_>,
+                file: FileId,
+                bytes: &Bytes,
+                entries: &mut ProjectEntries,
+            ) {
+                match self {
+                    $(Self::$lang(inner) => inner.file_entries(request, file, bytes, entries),)+
+                }
+            }
+
+            fn file_rows(
+                &self,
+                request: &ProjectRequest<'_>,
+                file: FileId,
+                bytes: &Bytes,
+                observed: &ObservedEntries,
+                symbols: &mut Symbols,
+                rows: &mut ProjectFileRows,
+            ) -> Result<Resolved, ProjectError> {
+                match self {
+                    $(Self::$lang(inner) => {
+                        inner.file_rows(request, file, bytes, observed, symbols, rows)
+                    })+
+                }
+            }
+
+            fn manifest_names(&self) -> &'static [ManifestName] {
+                match self {
+                    $(Self::$lang(inner) => inner.manifest_names(),)+
+                }
+            }
+
+            fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
+                match self {
+                    $(Self::$lang(inner) => inner.primary_role(path),)+
+                }
+            }
+
+            fn project(
+                &self,
+                request: &ProjectRequest<'_>,
+                symbols: &mut Symbols,
+                out: &mut ProjectFileRows,
+            ) -> Result<Resolved, ProjectError> {
+                match self {
+                    $(Self::$lang(inner) => inner.project(request, symbols, out),)+
+                }
+            }
+
+            fn project_entries(&self, request: &ProjectRequest<'_>, entries: &mut ProjectEntries) {
+                match self {
+                    $(Self::$lang(inner) => inner.project_entries(request, entries),)+
+                }
+            }
+        }
+    };
+}
+
+define_runner_languages!(
+    Css, Go, Html, Json, Markdown, Python, Rust, Toml, Typescript
+);
+
+fn pack_connection<W, P, RW, RP>(
+    linked: &LanguageConnection<W, P>,
+    wrap_walk: fn(Arc<W>) -> RW,
+    wrap_project: fn(Arc<P>) -> RP,
+) -> LanguageConnection<RW, RP>
+where
+    RW: WalkEngineServicePort + 'static,
+    RP: LinkedServicePort + 'static,
+{
+    let reg = linked.as_ref();
+    ryo_language::connection::factory::new(
+        wrap_walk(Arc::clone(&reg.walk)),
+        wrap_project(Arc::clone(&reg.project)),
+        InstrumentsOff,
+    )
+    .connect(reg.identity.name.clone(), reg.identity.build.clone())
+}
+
+fn default_source_trees<I, T>(observer: I, terms: T) -> impl SourceTreesServicePort
+where
+    I: Instruments,
+    T: TermsServicePort + Clone + Send + Sync + 'static,
+{
+    let syms = symbol_table::factory::new(terms, observer.clone());
+    let reads = element_reads::factory::new(observer.clone());
+    let builder = builders::factory::new(observer.clone(), reads, syms);
+    source_trees::factory::new(observer, builder, |_, _, _| {})
+}
+
 fn build_registrations<K: Instruments>(
     py_target: &str,
     kit: K,
 ) -> Result<
     LanguageRegistrations<
         K,
-        impl ryo_language::Dictionaries<Instruments = K>,
-        impl ryo_language::FileTrees,
+        impl InternServicePort<Instruments = K>,
+        impl TreesServicePort,
+        impl ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort
+        + Clone
+        + Send
+        + Sync
+        + 'static,
+        impl WalkEngineServicePort + 'static,
+        impl LinkedServicePort + 'static,
     >,
     String,
 > {
-    let mut regs = LanguageRegistrations::instrumented(kit);
     let tv = match py_target {
         "3.7" => PythonTargetVersion::Py37,
         "3.8" => PythonTargetVersion::Py38,
@@ -779,42 +1122,178 @@ fn build_registrations<K: Instruments>(
         "latest" => PythonTargetVersion::Latest,
         other => return Err(format!("unsupported py-target: {other}")),
     };
-    macro_rules! reg {
-        ($crate_ident:ident, $name:literal) => {
-            regs.register_provider(|kit, dictionaries, registrar| {
-                let dependencies = ryo_language::ProjectDependencies {
-                    files: ryo_language::factory::new(kit.clone()).files(),
-                    context: ryo_language::factory::new(kit.clone()).context(),
-                };
-                $crate_ident::factory::new(kit, dependencies, dictionaries, registrar)
-            })
-            .map_err(|e| format!("{} register: {e}", $name))?;
-        };
-    }
-    reg!(ryo_css, "css");
-    reg!(ryo_go, "go");
-    reg!(ryo_html, "html");
-    reg!(ryo_json, "json");
-    reg!(ryo_markdown, "markdown");
-    regs.register_provider(|kit, dictionaries, registrar| {
-        let dependencies = ryo_language::ProjectDependencies {
-            files: ryo_language::factory::new(kit.clone()).files(),
-            context: ryo_language::factory::new(kit.clone()).context(),
-        };
-        let settings = Settings::new(tv);
-        ryo_python::factory::new(kit, dependencies, dictionaries, registrar, settings)
-    })
-    .map_err(|e| format!("python register: {e}"))?;
-    reg!(ryo_rust, "rust");
-    reg!(ryo_toml, "toml");
-    reg!(ryo_typescript, "typescript");
+    let (regs, _) = LanguageRegistrations::instrumented(kit)
+        .with_connections(move |wiring| -> Result<_, FixedNamesError> {
+            let kit = wiring.kit().clone();
+            let words = wiring.dictionaries().clone();
+            let lookup = TreesServicePort::lookup(wiring.trees()).clone();
+            let registrar = wiring.registrar();
+            let cel = wiring.cells();
+            let terms = wiring.terms();
+            let cat = || wiring.catalog();
+            let des = || wiring.description();
+            let keys = keys::factory::new(kit.clone());
+
+            macro_rules! bind_roles {
+                (|$observer:ident: $kit_ty:ty, $ww:ident, $cc:ident, $tt:ident| ($source:expr, $diag:expr, $rel:expr)) => {{
+                    let reg_words = words.clone();
+                    let worker_words = words.clone();
+                    let worker_lookup = lookup.clone();
+                    let worker_cells = cel.clone();
+                    let worker_terms = terms.clone();
+                    let project_kit = kit.clone();
+                    let selected = ryo_language::factory::new(
+                        kit.clone(),
+                        move || ProjectDependencies {
+                            files: files::factory::new(project_kit.clone()),
+                            context: project_context::factory::new(project_kit.clone()),
+                        },
+                        move |$observer: $kit_ty| {
+                            let $ww = worker_words.clone();
+                            let $cc = worker_cells.clone();
+                            let $tt = worker_terms.clone();
+                            TextRoles {
+                                dictionaries: worker_words.clone(),
+                                lookup: worker_lookup.clone(),
+                                cells: worker_cells.clone(),
+                                source: $source,
+                                diagnostics: $diag,
+                                relations: $rel,
+                            }
+                        },
+                    );
+                    (reg_words, selected)
+                }};
+            }
+
+            let (w_css, s_css) = bind_roles!(|observer: K, ww, cc, tt| (
+                default_source_trees(observer.clone(), tt.clone()),
+                diagnostics::factory::new(observer.clone(), ww, cc),
+                TargetRoles {
+                    targets: targets::factory::new(observer),
+                    unknown_symbol: move |reason| TermsServicePort::unknown_symbol(&tt, reason),
+                }
+            ));
+            let linked_css = ryo_css::factory::new(s_css, w_css, cel.clone(), cat(), des(), &registrar)?;
+
+            let (w_go, s_go) = bind_roles!(|observer: K, ww, cc, tt| (
+                default_source_trees(observer.clone(), tt.clone()),
+                diagnostics::factory::new(observer, ww, cc),
+                tt
+            ));
+            let linked_go = ryo_go::factory::new(s_go, w_go, cel.clone(), cat(), des(), &registrar)?;
+
+            let (w_htm, s_htm) = bind_roles!(|observer: K, ww, cc, tt| (
+                default_source_trees(observer.clone(), tt),
+                diagnostics::factory::new(observer.clone(), ww, cc),
+                BaseRoles {
+                    links: targets::factory::new(observer.clone()),
+                    base: targets::factory::new(observer),
+                }
+            ));
+            let linked_html = ryo_html::factory::new(s_htm, w_htm, cel.clone(), cat(), des(), &registrar)?;
+
+            let (w_jso, s_jso) = bind_roles!(|observer: K, ww, cc, tt| (
+                default_source_trees(observer.clone(), tt),
+                diagnostics::factory::new(observer.clone(), ww, cc),
+                decoded::factory::new(observer)
+            ));
+            let linked_json = ryo_json::factory::new(s_jso, w_jso, cel.clone(), cat(), des(), &registrar)?;
+
+            let (w_mar, s_mar) = bind_roles!(|observer: K, ww, cc, tt| (
+                default_source_trees(observer.clone(), tt),
+                diagnostics::factory::new(observer.clone(), ww, cc),
+                targets::factory::new(observer)
+            ));
+            let linked_markdown =
+                ryo_markdown::factory::new(s_mar, w_mar, cel.clone(), cat(), des(), &registrar)?;
+
+            let py_settings = Settings::new(tv);
+            let (w_pyt, s_pyt) = bind_roles!(|observer: K, ww, cc, tt| (
+                ReaderRoles {
+                    terms: tt,
+                    selector: ryo_language::walk::factory::new(observer.clone()),
+                },
+                diagnostics::factory::new(observer, ww, cc),
+                py_settings.clone()
+            ));
+            let linked_python =
+                ryo_python::factory::new(s_pyt, w_pyt, cel.clone(), cat(), des(), &registrar)?;
+
+            let rust_keys = keys.clone();
+            let (w_rus, s_rus) = bind_roles!(|observer: K, _ww, _cc, tt| (
+                (),
+                (),
+                {
+                    let reads = element_reads::factory::new(observer.clone());
+                    let syms = symbol_table::factory::new(tt, observer.clone());
+                    ExpansionRoles {
+                        elements: reads.clone(),
+                        decoded: decoded::factory::new(observer.clone()),
+                        symbols: syms.clone(),
+                        names: names::factory::new(syms.clone(), observer.clone()),
+                        builders: builders::factory::new(observer.clone(), reads.clone(), syms),
+                        expansion_marks: expansion_marks::factory::new(observer.clone(), reads),
+                        shapes: shapes::factory::new(observer, rust_keys.clone()),
+                        index: rust_keys.clone(),
+                    }
+                }
+            ));
+            let linked_rust =
+                ryo_rust::factory::new(s_rus, w_rus, cel.clone(), cat(), des(), &registrar)?;
+
+            let (w_tom, s_tom) = bind_roles!(|observer: K, ww, cc, tt| (
+                default_source_trees(observer.clone(), tt),
+                diagnostics::factory::new(observer, ww, cc),
+                ()
+            ));
+            let linked_toml =
+                ryo_toml::factory::new(s_tom, w_tom, cel.clone(), cat(), des(), &registrar)?;
+
+            let ts_keys = keys;
+            let (w_typ, s_typ) = bind_roles!(|observer: K, ww, cc, tt| (
+                default_source_trees(observer.clone(), tt.clone()),
+                diagnostics::factory::new(observer.clone(), ww, cc),
+                FlowRoles {
+                    terms: tt.clone(),
+                    flow_words: flow::factory::new(observer.clone()),
+                    keys: ts_keys.clone(),
+                    flow_source: default_source_trees(observer.clone(), tt),
+                    decoded: decoded::factory::new(observer),
+                }
+            ));
+            let linked_typescript =
+                ryo_typescript::factory::new(s_typ, w_typ, cel, cat(), des(), &registrar)?;
+
+            Ok(vec![
+                pack_connection(&linked_css, RunnerWalkService::Css, RunnerProjectService::Css),
+                pack_connection(&linked_go, RunnerWalkService::Go, RunnerProjectService::Go),
+                pack_connection(&linked_html, RunnerWalkService::Html, RunnerProjectService::Html),
+                pack_connection(&linked_json, RunnerWalkService::Json, RunnerProjectService::Json),
+                pack_connection(
+                    &linked_markdown,
+                    RunnerWalkService::Markdown,
+                    RunnerProjectService::Markdown,
+                ),
+                pack_connection(
+                    &linked_python,
+                    RunnerWalkService::Python,
+                    RunnerProjectService::Python,
+                ),
+                pack_connection(&linked_rust, RunnerWalkService::Rust, RunnerProjectService::Rust),
+                pack_connection(&linked_toml, RunnerWalkService::Toml, RunnerProjectService::Toml),
+                pack_connection(
+                    &linked_typescript,
+                    RunnerWalkService::Typescript,
+                    RunnerProjectService::Typescript,
+                ),
+            ])
+        })
+        .map_err(|e| format!("language register: {e}"))?;
     Ok(regs)
 }
 
-fn build_worker_pool<K: Instruments>(
-    workers: usize,
-    kit: K,
-) -> Result<WorkerPool<ryo::query::DefaultScheduler<K>>, String> {
+fn build_worker_pool<K: Instruments>(workers: usize, kit: K) -> Result<WorkerPool<K>, String> {
     let nz = NonZeroUsize::new(workers).ok_or("workers must be >= 1")?;
     Ok(WorkerPool::with_workers(Workers(nz), kit))
 }
@@ -1014,11 +1493,11 @@ fn summarize_report(
     })
 }
 
-fn run_once<K: Instruments>(
+fn run_once_cached<K: Instruments>(
     meta: &PassMeta<'_>,
     py_target: &str,
     workers: usize,
-    cache_dir: Option<&Path>,
+    dir: &Path,
     requests: Vec<QueryRequest>,
     kit: K,
 ) -> Result<PassSummary, String> {
@@ -1028,26 +1507,13 @@ fn run_once<K: Instruments>(
 
     let t0 = Instant::now();
     let c0 = ProcessTime::now();
-    let answers = match cache_dir {
-        Some(dir) => {
-            let linter = Linter::instrumented(
-                regs,
-                pool,
-                CacheAdapter::at_with(dir.to_path_buf(), kit.clone()),
-                collector.clone(),
-            );
-            linter.lint(requests)
-        }
-        None => {
-            let linter = Linter::instrumented(
-                regs,
-                pool,
-                CacheAdapter::off_with(kit.clone()),
-                collector.clone(),
-            );
-            linter.lint(requests)
-        }
-    };
+    let linter = Linter::instrumented(
+        regs,
+        pool,
+        CacheAdapter::at_with(dir.to_path_buf(), kit),
+        ReportAdapter::custom(collector.clone()),
+    );
+    let answers = linter.lint(requests);
     let cpu_ms = c0.elapsed().as_secs_f64() * 1000.0;
     let wall_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
@@ -1057,6 +1523,51 @@ fn run_once<K: Instruments>(
         .map_err(|_| "lock poisoned")?
         .clone();
     summarize_report(meta, PassTiming { wall_ms, cpu_ms }, answers, &rounds)
+}
+
+fn run_once_uncached<K: Instruments>(
+    meta: &PassMeta<'_>,
+    py_target: &str,
+    workers: usize,
+    requests: Vec<QueryRequest>,
+    kit: K,
+) -> Result<PassSummary, String> {
+    let regs = build_registrations(py_target, kit.clone())?;
+    let pool = build_worker_pool(workers, kit.clone())?;
+    let collector = TallyCollector::default();
+
+    let t0 = Instant::now();
+    let c0 = ProcessTime::now();
+    let linter = Linter::instrumented(
+        regs,
+        pool,
+        CacheAdapter::off_with(kit),
+        ReportAdapter::custom(collector.clone()),
+    );
+    let answers = linter.lint(requests);
+    let cpu_ms = c0.elapsed().as_secs_f64() * 1000.0;
+    let wall_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+    let rounds = collector
+        .rounds
+        .lock()
+        .map_err(|_| "lock poisoned")?
+        .clone();
+    summarize_report(meta, PassTiming { wall_ms, cpu_ms }, answers, &rounds)
+}
+
+fn run_once<K: Instruments>(
+    meta: &PassMeta<'_>,
+    py_target: &str,
+    workers: usize,
+    cache_dir: Option<&Path>,
+    requests: Vec<QueryRequest>,
+    kit: K,
+) -> Result<PassSummary, String> {
+    match cache_dir {
+        Some(dir) => run_once_cached(meta, py_target, workers, dir, requests, kit),
+        None => run_once_uncached(meta, py_target, workers, requests, kit),
+    }
 }
 
 fn build_python_request(
@@ -1517,7 +2028,7 @@ fn build_tastemaker_request(cli: &Cli) -> Result<(QueryRequest, usize, usize), S
             continue;
         }
         let id = rule_id(&r.id)?;
-        let query = RyoQlQuery::try_from(QueryText::from(r.query.clone()))
+        let query = RyoQlQuery::try_from(r.query.as_str())
             .map_err(|e| format!("RyoQlQuery `{}`: {e}", r.id))?;
         let mut parse_globs = |list: &[String]| -> Result<Vec<Glob>, String> {
             list.iter()
@@ -1710,7 +2221,7 @@ fn apply_incremental_edit(
     }
     for req in requests.iter_mut() {
         let listed_paths = match &req.corpus {
-            Corpus::Disk(CorpusListing::Listed(paths)) => paths.as_ref(),
+            Corpus::Disk(CorpusListing::Listed(paths)) => &paths.0,
             _ => continue,
         };
         if listed_paths.is_empty() {
@@ -1733,6 +2244,56 @@ fn apply_incremental_edit(
         return Ok((rel, cli.incremental_scope.clone()));
     }
     Err("no disk corpus request available for --incremental-edit-one-file".into())
+}
+
+fn run_cli_pass(
+    meta: &PassMeta<'_>,
+    py_target: &str,
+    workers: usize,
+    cache_dir: Option<&Path>,
+    requests: Vec<QueryRequest>,
+    measure_pack_hits: bool,
+) -> Result<PassSummary, String> {
+    #[cfg(not(test))]
+    {
+        if measure_pack_hits {
+            let pack_kit = PackHitInstruments::default();
+            let mut summary = run_once(
+                meta,
+                py_target,
+                workers,
+                cache_dir,
+                requests,
+                pack_kit.clone(),
+            )?;
+            let (hits, misses) = pack_kit.counts();
+            summary.ryopack_hits = Some(hits);
+            summary.ryopack_misses = Some(misses);
+            Ok(summary)
+        } else {
+            run_once(
+                meta,
+                py_target,
+                workers,
+                cache_dir,
+                requests,
+                InstrumentsOff,
+            )
+        }
+    }
+    #[cfg(test)]
+    {
+        let _ = (
+            meta,
+            py_target,
+            workers,
+            cache_dir,
+            requests,
+            measure_pack_hits,
+            PackHitInstruments::default().counts(),
+        );
+        unreachable!("CLI main is not executed under unit tests")
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -1804,30 +2365,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         dump_jsonl: cli.dump_jsonl.as_deref(),
         dump_dedup_jsonl: cli.dump_dedup_jsonl.as_deref(),
     };
-    let mut pass1 = if incremental_info.is_some() {
-        let pack_kit = PackHitInstruments::default();
-        let mut summary = run_once(
-            &pass1_meta,
-            &py_target,
-            cli.workers,
-            cli.cache_dir.as_deref(),
-            requests.clone(),
-            pack_kit.clone(),
-        )?;
-        let (hits, misses) = pack_kit.counts();
-        summary.ryopack_hits = Some(hits);
-        summary.ryopack_misses = Some(misses);
-        summary
-    } else {
-        run_once(
-            &pass1_meta,
-            &py_target,
-            cli.workers,
-            cli.cache_dir.as_deref(),
-            requests.clone(),
-            InstrumentsOff,
-        )?
-    };
+    let mut pass1 = run_cli_pass(
+        &pass1_meta,
+        &py_target,
+        cli.workers,
+        cli.cache_dir.as_deref(),
+        requests.clone(),
+        incremental_info.is_some(),
+    )?;
     if let Some((ref edited_file, ref scope)) = incremental_info {
         pass1.edited_file = Some(edited_file.clone());
         pass1.incremental_scope = Some(scope.clone());
@@ -1842,30 +2387,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             dump_jsonl: None,
             dump_dedup_jsonl: None,
         };
-        let mut pass2 = if incremental_info.is_some() {
-            let pack_kit = PackHitInstruments::default();
-            let mut summary = run_once(
-                &pass2_meta,
-                &py_target,
-                cli.workers,
-                cli.cache_dir.as_deref(),
-                requests,
-                pack_kit.clone(),
-            )?;
-            let (hits, misses) = pack_kit.counts();
-            summary.ryopack_hits = Some(hits);
-            summary.ryopack_misses = Some(misses);
-            summary
-        } else {
-            run_once(
-                &pass2_meta,
-                &py_target,
-                cli.workers,
-                cli.cache_dir.as_deref(),
-                requests,
-                InstrumentsOff,
-            )?
-        };
+        let mut pass2 = run_cli_pass(
+            &pass2_meta,
+            &py_target,
+            cli.workers,
+            cli.cache_dir.as_deref(),
+            requests,
+            incremental_info.is_some(),
+        )?;
         if let Some((edited_file, scope)) = incremental_info {
             pass2.edited_file = Some(edited_file);
             pass2.incremental_scope = Some(scope);
@@ -1878,10 +2407,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use instrumentation::recording::ThreadSnapshot;
-    use ryo_query::outbound::path_globs::factory::globset as globset_factory;
-    use ryo_query::outbound::path_globs::interface::PathGlobsOutboundPort;
-    use ryo_query::outbound::path_globs::types::{GlobPathOrdinal, SortedPaths};
+    use instrumentation::recording::{Recorder, ThreadSnapshot};
+
+    /// Single test-only `Instruments` enum so unit tests exercise both silent (`Off`) and
+    /// `Recorder` instrumentation without duplicating full 9-language debuginfo instantiations.
+    #[derive(Clone)]
+    enum TestKit {
+        Off,
+        Record(Recorder),
+    }
+
+    enum TestStart {
+        Off,
+        Record(<Recorder as Instruments>::Start),
+    }
+
+    impl Instruments for TestKit {
+        type Start = TestStart;
+
+        fn enter(&self, point: PointName) -> Self::Start {
+            match self {
+                Self::Off => TestStart::Off,
+                Self::Record(recorder) => TestStart::Record(recorder.enter(point)),
+            }
+        }
+
+        fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
+            if let (Self::Record(recorder), TestStart::Record(token)) = (self, start) {
+                recorder.leave(token, counts);
+            }
+        }
+
+        fn outcome(&self, point: PointName, outcome: OutcomeName) {
+            if let Self::Record(recorder) = self {
+                recorder.outcome(point, outcome);
+            }
+        }
+    }
 
     #[test]
     fn append_harmless_comment_preserves_eol_and_empty() {
@@ -1932,21 +2494,71 @@ mod tests {
         let tricky = "src/a[1]{x}*?!.py";
         let escaped = escape_glob_literal(tricky);
         let glob = glob_of(&escaped).expect("escaped literal must parse as Glob");
-        let port = globset_factory(InstrumentsOff);
-        let compiled = port.compile(&[glob]).expect("glob must compile");
-        let empty = port.compile(&[]).expect("empty glob must compile");
-        let sorted = SortedPaths::from(vec![
-            FilePath::from("src/a1xfoo!.py".to_owned()),
-            FilePath::from(tricky.to_owned()),
-        ]);
-        let mut matched: Vec<GlobPathOrdinal> = Vec::new();
-        port.select(&sorted, &[&compiled], &empty, &mut matched);
-        assert_eq!(matched.len(), 1);
-        assert_eq!(
-            sorted.as_ref()[usize::try_from(u32::from(matched[0])).expect("u32 fits usize")]
-                .as_ref(),
-            tricky
+
+        let root = tempfile::tempdir().expect("tempdir");
+        fs::create_dir_all(root.path().join("src")).expect("create src dir");
+        fs::write(root.path().join("src/a1xfoo!.py"), "x = 1\n").expect("write decoy");
+        fs::write(root.path().join(tricky), "x = 2\n").expect("write tricky");
+
+        let request = QueryRequest {
+            project_inputs: ProjectAuthorityInputs {
+                repository: RepositorySource::FromCorpus,
+                inventory: ClosedInventory::FromCorpus,
+            },
+            given_project_inventory: GivenProjectInventory::default(),
+            source_language: SourceLanguage::Recognized,
+            root: root.path().to_owned(),
+            project_search_scope: ProjectSearchScope::Undeclared,
+            rules: BTreeMap::from([(
+                RuleId::try_from("match-file").expect("rule id"),
+                NamedQuery {
+                    query: RyoQlQuery::try_from(
+                        "let f = select path from \"filesystem.file\";\nemit f subject \"path\" key(\"path\");",
+                    )
+                    .expect("query"),
+                    applicability: QueryApplicability::Always,
+                    parameters: BTreeMap::new(),
+                    include: Vec::new(),
+                    exclude: Vec::new(),
+                    observations: Vec::new(),
+                },
+            )]),
+            files: vec![glob],
+            hosted: Vec::new(),
+            corpus: Corpus::Disk(CorpusListing::Listed(PathList::from(vec![
+                FilePath::from("src/a1xfoo!.py".to_owned()),
+                FilePath::from(tricky.to_owned()),
+            ]))),
+            beside: Vec::new(),
+        };
+        let summary = run_once_uncached(
+            &PassMeta {
+                pass_name: "match-file",
+                rules_loaded: 1,
+                files_listed: 2,
+                dump_jsonl: None,
+                dump_dedup_jsonl: None,
+            },
+            "3.10",
+            1,
+            vec![request],
+            TestKit::Off,
+        )
+        .expect("run glob match query");
+        assert_eq!(summary.refused_error, None);
+        assert_eq!(summary.rows_emitted, 1);
+        let expected_line = format!(
+            "{}\n",
+            serde_json::to_string(&CanonicalFinding {
+                rule: "match-file".to_owned(),
+                file: tricky.to_owned(),
+                start: 0,
+                end: 0,
+            })
+            .expect("serialize expected finding")
         );
+        let expected_digest = format!("{:x}", Sha256::digest(expected_line.as_bytes()));
+        assert_eq!(summary.sha256_all, expected_digest);
     }
 
     #[test]
@@ -1962,52 +2574,35 @@ mod tests {
             "3.13",
             "latest",
         ] {
-            let _registrations = super::build_registrations(target, Completed::default())
+            let _registrations = super::build_registrations(target, TestKit::Off)
                 .unwrap_or_else(|error| panic!("{target} registration failed: {error}"));
         }
-        assert!(super::build_registrations("unknown", Completed::default()).is_err());
+        assert!(super::build_registrations("unknown", TestKit::Off).is_err());
     }
 
-    #[derive(Clone, Default)]
-    struct Completed(Arc<Mutex<Vec<&'static str>>>);
-
-    impl Instruments for Completed {
-        type Start = PointName;
-
-        fn enter(&self, point: PointName) -> PointName {
-            point
-        }
-
-        fn leave(&self, point: PointName, _counts: &[MeasurementCount]) {
-            self.0
-                .lock()
-                .expect("record completed call")
-                .push(point.into());
-        }
-
-        fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+    fn recorded_count(kit: &Recorder, point: &str) -> usize {
+        let snapshot = kit
+            .snapshot()
+            .expect("every worker closed its own instrumentation spans");
+        snapshot
+            .threads
+            .values()
+            .map(|thread| {
+                thread
+                    .points
+                    .get(point)
+                    .map_or(0_usize, |entry| usize::try_from(entry.calls).unwrap_or(0))
+            })
+            .sum()
     }
 
-    impl Completed {
-        fn count(&self, point: &str) -> usize {
-            self.0
-                .lock()
-                .expect("completed calls")
-                .iter()
-                .filter(|&&name| name == point)
-                .count()
-        }
-    }
-
-    fn disk_query(
+    fn build_disk_query_request(
         root: &Path,
         files: &[&str],
         rule: &str,
         query: &str,
-        cache_dir: Option<&Path>,
-        kit: impl Instruments,
-    ) -> PassSummary {
-        let request = QueryRequest {
+    ) -> QueryRequest {
+        QueryRequest {
             project_inputs: ProjectAuthorityInputs {
                 repository: RepositorySource::FromCorpus,
                 inventory: ClosedInventory::FromCorpus,
@@ -2017,9 +2612,9 @@ mod tests {
             root: root.to_owned(),
             project_search_scope: ProjectSearchScope::Undeclared,
             rules: BTreeMap::from([(
-                RuleId::try_from(WrittenText::from(rule.to_owned())).expect("rule id"),
+                RuleId::try_from(rule).expect("rule id"),
                 NamedQuery {
-                    query: RyoQlQuery::try_from(QueryText::from(query.to_owned())).expect("query"),
+                    query: RyoQlQuery::try_from(query).expect("query"),
                     applicability: QueryApplicability::Always,
                     parameters: BTreeMap::new(),
                     include: Vec::new(),
@@ -2036,8 +2631,19 @@ mod tests {
                     .collect::<Vec<_>>(),
             ))),
             beside: Vec::new(),
-        };
-        let summary = run_once(
+        }
+    }
+
+    fn disk_query_cached(
+        root: &Path,
+        files: &[&str],
+        rule: &str,
+        query: &str,
+        cache_dir: &Path,
+        kit: TestKit,
+    ) -> PassSummary {
+        let request = build_disk_query_request(root, files, rule, query);
+        let summary = run_once_cached(
             &PassMeta {
                 pass_name: rule,
                 rules_loaded: 1,
@@ -2060,17 +2666,37 @@ mod tests {
         summary
     }
 
-    fn list_runner_manifest(cache_dir: Option<&Path>) -> (PassSummary, Completed) {
-        let kit = Completed::default();
+    fn list_runner_manifest(cache_dir: Option<&Path>) -> (PassSummary, Recorder) {
+        let kit = Recorder::default();
         // Cargo can reuse this test binary after the previous scratch manifest has gone.
         let root = std::env::current_dir().expect("Cargo runs tests in the package directory");
-        let summary = disk_query(
+        let files = &["Cargo.toml"];
+        let request = build_disk_query_request(
             &root,
-            &["Cargo.toml"],
+            files,
             "list-files",
             "let f = select path from \"filesystem.file\";\nemit f subject \"path\" key(\"path\");",
+        );
+        let meta = PassMeta {
+            pass_name: "list-files",
+            rules_loaded: 1,
+            files_listed: files.len(),
+            dump_jsonl: None,
+            dump_dedup_jsonl: None,
+        };
+        let summary = run_once(
+            &meta,
+            "3.10",
+            2,
             cache_dir,
-            kit.clone(),
+            vec![request],
+            TestKit::Record(kit.clone()),
+        )
+        .expect("run list_runner_manifest");
+        assert_eq!(summary.refused_error, None);
+        assert_eq!(
+            (summary.unknowns, summary.unread, summary.skipped),
+            (0, 0, 0)
         );
         assert_eq!(summary.rows_emitted, 1);
         (summary, kit)
@@ -2154,21 +2780,21 @@ emit s subject "file" key("span");"#;
                 [first, second].concat()
             };
             let kit = Recorder::default();
-            let plain = disk_query(
+            let plain = disk_query_cached(
                 root.path(),
                 files,
                 "json-syntax",
                 query,
-                Some(disabled.path()),
-                InstrumentsOff,
+                disabled.path(),
+                TestKit::Off,
             );
-            let measured = disk_query(
+            let measured = disk_query_cached(
                 root.path(),
                 files,
                 "json-syntax",
                 query,
-                Some(recorded.path()),
-                kit.clone(),
+                recorded.path(),
+                TestKit::Record(kit.clone()),
             );
             let digest = format!("{:x}", Sha256::digest(expected.as_bytes()));
             for answer in [&plain, &measured] {
@@ -2251,9 +2877,9 @@ emit s subject "file" key("span");"#;
     #[test]
     fn run_once_reports_scheduler_and_discard_cache_on_the_supplied_kit() {
         let (_, kit) = list_runner_manifest(None);
-        assert!(kit.count("scheduler.on_owner") > 0);
-        assert_eq!(kit.count("cache.read"), 1);
-        assert_eq!(kit.count("cache.keep"), 0);
+        assert!(recorded_count(&kit, "scheduler.on_owner") > 0);
+        assert_eq!(recorded_count(&kit, "cache.read"), 1);
+        assert_eq!(recorded_count(&kit, "cache.keep"), 0);
     }
 
     #[test]
@@ -2264,10 +2890,10 @@ emit s subject "file" key("span");"#;
         let (warm, second) = list_runner_manifest(Some(&dir));
         fs::remove_dir_all(&dir).expect("remove test cache");
         assert_eq!(cold.sha256_all, warm.sha256_all);
-        assert_eq!(first.count("cache.read"), 1);
-        assert_eq!(first.count("cache.keep"), 1);
-        assert_eq!(second.count("cache.read"), 1);
-        assert_eq!(second.count("cache.read.decode"), 1);
-        assert_eq!(second.count("cache.keep"), 0);
+        assert_eq!(recorded_count(&first, "cache.read"), 1);
+        assert_eq!(recorded_count(&first, "cache.keep"), 1);
+        assert_eq!(recorded_count(&second, "cache.read"), 1);
+        assert_eq!(recorded_count(&second, "cache.read.decode"), 1);
+        assert_eq!(recorded_count(&second, "cache.keep"), 0);
     }
 }
