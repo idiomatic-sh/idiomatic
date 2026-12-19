@@ -85,6 +85,7 @@ fn check(service: &impl PrefixSemijoinsServicePort) {
         values: vec![id(0)],
         condition,
         multiplicity: Multiplicity::All,
+        plan: std::sync::Arc::default(),
     };
     let matched = select(Scalar::Compare(
         Comparator::Equal,

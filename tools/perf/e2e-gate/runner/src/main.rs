@@ -76,6 +76,19 @@ use std::time::Instant;
 
 static NEXT_PROFILE_SESSION: AtomicU64 = AtomicU64::new(1);
 
+struct ProfileSession {
+    slots: Mutex<Vec<Arc<Mutex<HashMap<&'static str, PointAgg>>>>>,
+    pack_hits: AtomicUsize,
+    pack_misses: AtomicUsize,
+}
+
+static PROFILE_SESSIONS: std::sync::OnceLock<Mutex<HashMap<u64, Arc<ProfileSession>>>> =
+    std::sync::OnceLock::new();
+
+fn profile_sessions() -> &'static Mutex<HashMap<u64, Arc<ProfileSession>>> {
+    PROFILE_SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 #[derive(Default, Clone)]
 struct PointAgg {
     calls: u64,
@@ -107,6 +120,7 @@ struct ActiveSpan {
 
 struct LocalProfile {
     session_id: u64,
+    session: Option<Arc<ProfileSession>>,
     shared: Arc<Mutex<HashMap<&'static str, PointAgg>>>,
     stack: Vec<ActiveSpan>,
     pending: HashMap<&'static str, PointAgg>,
@@ -129,12 +143,10 @@ thread_local! {
     static LOCAL_PROFILE: RefCell<Option<LocalProfile>> = const { RefCell::new(None) };
 }
 
-#[derive(Clone)]
+/// Zero-atomic `Copy` instruments handle so cloning `kit` inside hot inner loops never bounces shared cache lines.
+#[derive(Clone, Copy)]
 struct TimedProfileInstruments {
     session_id: u64,
-    slots: Arc<Mutex<Vec<Arc<Mutex<HashMap<&'static str, PointAgg>>>>>>,
-    pack_hits: Arc<AtomicUsize>,
-    pack_misses: Arc<AtomicUsize>,
 }
 
 #[derive(Serialize)]
@@ -158,12 +170,23 @@ struct ProfileReport {
 
 impl TimedProfileInstruments {
     fn new() -> Self {
-        Self {
-            session_id: NEXT_PROFILE_SESSION.fetch_add(1, Ordering::Relaxed),
-            slots: Arc::new(Mutex::new(Vec::new())),
-            pack_hits: Arc::new(AtomicUsize::new(0)),
-            pack_misses: Arc::new(AtomicUsize::new(0)),
+        let session_id = NEXT_PROFILE_SESSION.fetch_add(1, Ordering::Relaxed);
+        let session = Arc::new(ProfileSession {
+            slots: Mutex::new(Vec::new()),
+            pack_hits: AtomicUsize::new(0),
+            pack_misses: AtomicUsize::new(0),
+        });
+        if let Ok(mut map) = profile_sessions().lock() {
+            map.insert(session_id, session);
         }
+        Self { session_id }
+    }
+
+    fn session(&self) -> Option<Arc<ProfileSession>> {
+        profile_sessions()
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&self.session_id).cloned())
     }
 
     fn with_local<R>(&self, f: impl FnOnce(&mut LocalProfile) -> R) -> R {
@@ -178,11 +201,15 @@ impl TimedProfileInstruments {
                     prev.flush();
                 }
                 let shared = Arc::new(Mutex::new(HashMap::new()));
-                if let Ok(mut guard) = self.slots.lock() {
+                let session = self.session();
+                if let Some(sess) = &session
+                    && let Ok(mut guard) = sess.slots.lock()
+                {
                     guard.push(Arc::clone(&shared));
                 }
                 *slot = Some(LocalProfile {
                     session_id: self.session_id,
+                    session,
                     shared,
                     stack: Vec::with_capacity(32),
                     pending: HashMap::new(),
@@ -193,10 +220,12 @@ impl TimedProfileInstruments {
     }
 
     fn pack_counts(&self) -> (usize, usize) {
-        (
-            self.pack_hits.load(Ordering::Relaxed),
-            self.pack_misses.load(Ordering::Relaxed),
-        )
+        self.session().map_or((0, 0), |sess| {
+            (
+                sess.pack_hits.load(Ordering::Relaxed),
+                sess.pack_misses.load(Ordering::Relaxed),
+            )
+        })
     }
 
     fn report(&self) -> ProfileReport {
@@ -208,7 +237,9 @@ impl TimedProfileInstruments {
             }
         });
         let mut merged: HashMap<&'static str, PointAgg> = HashMap::new();
-        let threads = if let Ok(slots) = self.slots.lock() {
+        let threads = if let Some(sess) = self.session()
+            && let Ok(slots) = sess.slots.lock()
+        {
             for slot in slots.iter() {
                 if let Ok(guard) = slot.lock() {
                     for (&pt, agg) in guard.iter() {
@@ -308,16 +339,17 @@ impl Instruments for TimedProfileInstruments {
 
     #[inline]
     fn outcome(&self, point: PointName, outcome: OutcomeName) {
-        if point == const { point_literal(b"load.group") } {
-            if outcome == const { outcome_literal(b"hit") } {
-                self.pack_hits.fetch_add(1, Ordering::Relaxed);
-            } else if outcome == const { outcome_literal(b"miss") } {
-                self.pack_misses.fetch_add(1, Ordering::Relaxed);
-            }
-        }
         let pt: &'static str = point.into();
         let out: &'static str = outcome.into();
+        let is_load_group = point == const { point_literal(b"load.group") };
         self.with_local(|lp| {
+            if is_load_group && let Some(sess) = &lp.session {
+                if outcome == const { outcome_literal(b"hit") } {
+                    sess.pack_hits.fetch_add(1, Ordering::Relaxed);
+                } else if outcome == const { outcome_literal(b"miss") } {
+                    sess.pack_misses.fetch_add(1, Ordering::Relaxed);
+                }
+            }
             let entry = lp.pending.entry(pt).or_default();
             *entry.outcomes.entry(out).or_insert(0) += 1;
             if lp.stack.is_empty() {

@@ -1211,7 +1211,7 @@ where
     let condition = Scalar::Value(CellKind::Flag, 1_u64.into());
     assert!(matches!(
         <S::Native as NativeKeyedServicePort>::Probe::from((service.native(), &mut run))
-            .select_bucket(0.into(), BoundCondition(&condition), &OnceCell::new()),
+            .select_bucket(0.into(), (&condition).into(), &OnceCell::new()),
         Ok(BucketedScan::Declined)
     ));
 

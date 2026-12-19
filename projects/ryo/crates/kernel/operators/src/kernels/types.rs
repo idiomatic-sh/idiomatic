@@ -1,6 +1,7 @@
 //! Selected policies and live loans for evaluating one operator.
 use crate::compare::types::{AnswerBank, Scalar};
 use crate::frame_owner::types::FrameLoan;
+use crate::operator_catalog::collections::operators::select::types::{SelectPlan, Selection};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::row_groups::schema::DistinctRows;
@@ -82,11 +83,28 @@ pub struct Evaluation<'r, D, S: Tables, P, R> {
 
 /// A predicate borrowed from the current bound step for a physical access choice.
 #[derive(Clone, Copy, Debug)]
-pub struct BoundCondition<'a>(pub(crate) &'a Scalar);
+pub struct BoundCondition<'a> {
+    /// Bound scalar predicate expression.
+    pub(crate) scalar: &'a Scalar,
+    /// Optional precomputed access summary when borrowed from a prepared `Selection`.
+    pub(crate) plan: Option<&'a SelectPlan>,
+}
 
 impl<'a> From<&'a Scalar> for BoundCondition<'a> {
     fn from(value: &'a Scalar) -> Self {
-        Self(value)
+        Self {
+            scalar: value,
+            plan: None,
+        }
+    }
+}
+
+impl<'a> From<&'a Selection> for BoundCondition<'a> {
+    fn from(value: &'a Selection) -> Self {
+        Self {
+            scalar: &value.condition,
+            plan: Some(value.plan.as_ref()),
+        }
     }
 }
 

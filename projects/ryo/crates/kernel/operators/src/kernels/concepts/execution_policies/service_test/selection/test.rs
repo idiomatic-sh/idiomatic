@@ -312,14 +312,9 @@ fn scan_rows(
         values: (0..selected_readers.len())
             .map(|source| Scalar::Column(source.into(), 0.into(), CellKind::Number))
             .collect(),
+        plan: std::sync::Arc::default(),
     };
-    let spec = SelectSpec {
-        select: &select,
-        args: &args,
-        bucketed: [None, None],
-        phase: PairPhase::CrossFile,
-        reaches: [KeyReach::EveryPiece; 2],
-    };
+    let spec = SelectSpec { select: &select, args: &args, bucketed: [None, None], phase: PairPhase::CrossFile, reaches: [KeyReach::EveryPiece; 2] };
     let state = &mut work.worker.frame_mut().scratch;
     let scratch = SelectScratch {
         seen: &mut state.projected,

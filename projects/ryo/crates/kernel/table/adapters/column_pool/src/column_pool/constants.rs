@@ -11,6 +11,9 @@ pub(crate) const CLASSES: usize = 20;
 /// Maximum cached outer column lists per thread.
 pub(crate) const KEEP: usize = 1 << 14;
 
+/// Floor on per-thread cached outer column lists under high worker fan-out.
+pub(crate) const MIN_KEEP_LISTS: usize = 256;
+
 /// Maximum outer column-list capacity retained in `COLS`.
 pub(crate) const COLUMN_LIST_CAP: usize = 64;
 

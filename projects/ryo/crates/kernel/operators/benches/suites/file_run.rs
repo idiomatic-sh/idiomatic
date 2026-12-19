@@ -510,11 +510,13 @@ impl<
                 shape: &state.shape,
                 form: TreeForm::Elements,
                 columns: &[0.into(), 1.into()],
+                used_columns: ryo_operators::run::types::ColumnMask::ALL,
             },
             extent: state.input.extent,
             file: state.input.file,
             source_ordinal: 0.into(),
             condition: &state.predicate,
+            precomputed_required: None,
             max_bucket_rows: BucketBudget::Unbounded,
         };
         let rows = Tables::Rows::from((

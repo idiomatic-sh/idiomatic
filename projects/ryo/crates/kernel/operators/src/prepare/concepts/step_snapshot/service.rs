@@ -13,7 +13,7 @@ use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepRecipe};
 use crate::operator_catalog::collections::operators::rank::types::{RankLayers, RankSpelling};
 use crate::operator_catalog::collections::operators::select::types::{
-    Candidates, Multiplicity, Selection,
+    Candidates, Multiplicity, SelectPlan, Selection,
 };
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::types::{
@@ -611,12 +611,14 @@ fn restore_step(
                 OptionalAdmission::Absent => None,
                 OptionalAdmission::Fault(fault) => Some(fault),
             };
+            let plan = Arc::new(SelectPlan::from((&condition, values.as_slice())));
             BoundOperation::Select(Selection {
                 admission,
                 candidates,
                 values,
                 condition,
                 multiplicity,
+                plan,
             })
         }
         BoundOperationSnapshot::Ranks(result) => BoundOperation::Ranks(match result {

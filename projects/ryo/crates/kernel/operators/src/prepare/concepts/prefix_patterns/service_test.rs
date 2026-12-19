@@ -228,6 +228,7 @@ fn select(source: usize) -> Selection {
         values: vec![Scalar::Column(source.into(), 1.into(), CellKind::Node)],
         condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
         multiplicity: Multiplicity::All,
+        plan: std::sync::Arc::default(),
     }
 }
 

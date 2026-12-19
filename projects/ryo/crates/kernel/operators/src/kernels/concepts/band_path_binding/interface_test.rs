@@ -59,6 +59,7 @@ fn unsupported_arities_decline_both_attempts_without_evaluation_or_publication()
             Box::new(Scalar::Column(1.into(), 0.into(), CellKind::Number)),
         ),
         values: Vec::new(),
+        plan: std::sync::Arc::default(),
     };
     let request = BandRequest {
         select: &select,

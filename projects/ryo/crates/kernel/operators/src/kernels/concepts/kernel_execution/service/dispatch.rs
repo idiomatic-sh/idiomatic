@@ -191,12 +191,11 @@ where
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault> {
         let owner = self.0.run.node;
-        let condition = &select.condition;
         let partner = self.0.order.choose_pair_partner(
             self.0.run.program,
             node,
             &self.0.run.buffers.scratch.fills,
-            condition.into(),
+            select.into(),
             &args.probe,
         );
         let kept_ord = self.0.order.kept_ordinal(partner);
@@ -204,7 +203,7 @@ where
             let primary_slot = &self.0.run.frame_slots[0];
             match Native::Probe::from((self.0.native, &mut *self.0.run)).select_bucket(
                 kept_ord,
-                condition.into(),
+                select.into(),
                 primary_slot,
             )? {
                 BucketedScan::Matched(bucketed) => {
@@ -319,7 +318,7 @@ where
         if node.source_shapes.len() == 1 {
             let slot = OnceCell::new();
             let (source, bucket_col) = match Native::Probe::from((self.0.native, &mut *self.0.run))
-                .select_bucket(0.into(), (&select.condition).into(), &slot)?
+                .select_bucket(0.into(), select.into(), &slot)?
             {
                 BucketedScan::Matched(bucketed) => (bucketed.reader, Some(bucketed.column)),
                 BucketedScan::Empty => {

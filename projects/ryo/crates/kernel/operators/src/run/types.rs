@@ -336,6 +336,41 @@ pub(crate) enum FrameProtection {
     Saved(FxHashSet<PlanNodeId>),
 }
 
+/// Bitmask of logical columns read by a downstream selection (bit `i` = column `i`; all bits set for `>= 64`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ColumnMask(pub u64);
+
+impl ColumnMask {
+    /// Every column is required.
+    pub const ALL: Self = Self(u64::MAX);
+    /// No columns are required.
+    pub const EMPTY: Self = Self(0);
+}
+
+/// Cached grammar-kind bounds summary for the active file's syntax tree.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TreeKindsValidity {
+    /// Not yet scanned on the active file.
+    #[default]
+    Unchecked,
+    /// The active tree contains no grammar kinds.
+    Empty,
+    /// The highest grammar kind code present in the active tree.
+    MaxKind(u16),
+}
+
+/// Cached source-span bounds validation for text-carrying nodes of the active file's tree.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TreeSpanValidity {
+    /// Not yet validated for this extent on the active file.
+    #[default]
+    Unchecked,
+    /// Every `AsWritten` text-carrying node span in this extent lies within `source`.
+    Valid,
+    /// At least one `AsWritten` text-carrying node span in this extent is invalid.
+    Invalid,
+}
+
 /// Retained execution state. Table and schema values belong to the worker's store.
 pub struct WorkerStorage<T, P> {
     /// Published tables for the open file, indexed by physical [`FrameSlot`] when colored.
@@ -375,6 +410,12 @@ pub struct WorkerStorage<T, P> {
     pub(crate) answers: AnswerBank,
     /// Lazy byte offsets of physical line starts in this file.
     pub(crate) lines: Vec<Count>,
+    /// Cached empty-string dictionary word for the active file (avoids repeated `intern_word(&[])`).
+    pub(crate) empty_word: Option<CellWord>,
+    /// Cached grammar-kind bounds check for the active file's syntax tree.
+    pub(crate) tree_kinds_valid: TreeKindsValidity,
+    /// Cached token-span bounds check per visible extent (`[Own, Whole]`) on the active file.
+    pub(crate) tree_spans_valid: [TreeSpanValidity; 2],
     /// Reusable physical source bytes for native text extraction.
     pub(crate) spelling: SourceSpelling,
     /// Project compares its column keys against the original rows.

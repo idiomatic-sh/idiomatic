@@ -231,11 +231,11 @@ where
     R: FileResourcesServicePort,
 {
     /// Pair pushdown requires exactly two readers and a reorderable predicate.
-    fn pair_inputs(&self, condition: &Scalar) -> Option<[&'scan S; 2]> {
+    fn pair_inputs(&self, select: &Selection) -> Option<[&'scan S; 2]> {
         let [left, right] = self.inputs else {
             return None;
         };
-        (Fallibility::from(condition) == Fallibility::Pure).then_some([left, right])
+        (select.plan.fallibility == Fallibility::Pure).then_some([left, right])
     }
 
     /// Open each source's cursors in the same order for both selection paths.
@@ -316,7 +316,7 @@ where
             concat!(module_path!(), stringify!(::), stringify!(run_select_pair)).into(),
             || {
                 let select = spec.select;
-                let Some(pair) = self.pair_inputs(&select.condition) else {
+                let Some(pair) = self.pair_inputs(select) else {
                     return Ok(BandHandled::Fallback);
                 };
                 let columns = self.input_columns()?;

@@ -168,6 +168,7 @@ fn check(compiler: &impl PrefixCompilationServicePort) {
         values: vec![Scalar::Column(0.into(), 0.into(), CellKind::Node)],
         condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
         multiplicity,
+        plan: std::sync::Arc::default(),
     };
     let distinct = selection(Multiplicity::Distinct);
     let all = selection(Multiplicity::All);

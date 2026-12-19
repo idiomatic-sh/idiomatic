@@ -61,6 +61,7 @@ fn check_paths(paths: &mut impl BandPathsServicePort) {
         multiplicity: Multiplicity::All,
         condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
         values: Vec::new(),
+        plan: std::sync::Arc::default(),
     };
     let request = BandRequest {
         select: &select,
@@ -212,6 +213,7 @@ fn a_false_constant_stops_both_paths_before_the_next_operand_or_publication() {
                     )),
                 ),
                 values: Vec::new(),
+                plan: std::sync::Arc::default(),
             };
             let request = BandRequest {
                 select: &select,
@@ -263,6 +265,7 @@ fn reversed_equijoin_retries_after_second_publication_without_resetting_evaluati
             )),
         ),
         values: Vec::new(),
+        plan: std::sync::Arc::default(),
     };
     let request = BandRequest {
         select: &select,

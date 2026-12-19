@@ -15,7 +15,9 @@ use crate::run::constants::{
     SOFT_CAP_TEMPORARIES,
 };
 use crate::run::schema::SlotReplacement;
-use crate::run::types::{FileBuffers, OperatorsPoint, SourceSpelling, WorkerStorage};
+use crate::run::types::{
+    FileBuffers, OperatorsPoint, SourceSpelling, TreeKindsValidity, TreeSpanValidity, WorkerStorage,
+};
 use crate::run::types::{FrameSlot, FrameSlotEntry, KnownStop, SlotDirty, StopEpoch};
 use crate::run::types::{NodeTable, TableHandle};
 use crate::steps::types::PlanNodeId;
@@ -124,6 +126,9 @@ impl<S: Tables, I: WritePolicyServicePort> FrameOwnerService<S, I> {
             steps: Vec::new(),
             answers: AnswerBank::default(),
             lines: Vec::new(),
+            empty_word: None,
+            tree_kinds_valid: TreeKindsValidity::Unchecked,
+            tree_spans_valid: [TreeSpanValidity::Unchecked; 2],
             spelling: SourceSpelling::default(),
             projected: DistinctRows::default(),
             numbers: Vec::new(),
@@ -458,6 +463,9 @@ impl<
         state.empty_fills_mask = EmptyRelationMask(0);
         state.empty_fills_overflow = OverflowEpoch(0);
         state.lines.clear();
+        state.empty_word = None;
+        state.tree_kinds_valid = TreeKindsValidity::Unchecked;
+        state.tree_spans_valid = [TreeSpanValidity::Unchecked; 2];
         shrink_vec(&mut state.lines, Count::from(SOFT_CAP_LINES));
         state.spelling.0.clear();
         shrink_vec(&mut state.spelling.0, Count::from(SOFT_CAP_SPELLING_BYTES));
@@ -497,6 +505,9 @@ impl<
         state.pending_loans.clear();
         state.empty_fills_mask = EmptyRelationMask(0);
         state.empty_fills_overflow = OverflowEpoch(0);
+        state.empty_word = None;
+        state.tree_kinds_valid = TreeKindsValidity::Unchecked;
+        state.tree_spans_valid = [TreeSpanValidity::Unchecked; 2];
         if let Some(prefix) = frame.scratch.prefix.as_mut() {
             prefix.clear_file();
         }

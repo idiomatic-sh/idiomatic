@@ -214,6 +214,7 @@ fn check(service: &impl PrefixJoinsServicePort) {
         values: vec![id(0)],
         condition,
         multiplicity: Multiplicity::All,
+        plan: std::sync::Arc::default(),
     };
     let matched = select(Scalar::Compare(
         Comparator::Equal,

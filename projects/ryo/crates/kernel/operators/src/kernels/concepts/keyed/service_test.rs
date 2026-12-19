@@ -352,6 +352,7 @@ fn bind(condition: Scalar) -> Selection {
         multiplicity: Multiplicity::All,
         condition,
         values: vec![Scalar::Column(0.into(), 0.into(), CellKind::Number)],
+        plan: Arc::default(),
     }
 }
 

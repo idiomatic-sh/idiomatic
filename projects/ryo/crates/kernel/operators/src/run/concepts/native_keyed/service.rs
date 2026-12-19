@@ -6,6 +6,7 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::frame_owner::types::FrameLoan;
 use crate::kernels::types::BoundCondition;
 use crate::kernels::types::Evaluation;
+use crate::operator_catalog::collections::operators::select::types::{CrossEqualityKey, SelectPlan};
 use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::select_execution::schema::Conjuncts;
 use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
@@ -19,9 +20,9 @@ use crate::run::concepts::inputs::schema::InputCount;
 use crate::run::concepts::native_probe::interface::NativeProbeServicePort;
 use crate::run::concepts::native_rows::interface::NativeRowsServicePort as _;
 use crate::run::concepts::native_tables::interface::{NativeReadPolicy, NativeTablesServicePort};
-use crate::run::concepts::native_tables::schema::{BucketBudget, NativeProjection, NativeWidth};
+use crate::run::concepts::native_tables::schema::{BucketBudget, NativeProjection};
 use crate::run::concepts::native_tables::schema::{BucketMaterialize, BucketScan, BucketedTable};
-use crate::run::types::FrameSlot;
+use crate::run::types::{ColumnMask, FrameSlot};
 use crate::run::types::{NativeExtent, NodeTable, RunPhase, WorkerStorage, WriterSlot};
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::SourceOrdinal;
@@ -151,6 +152,100 @@ impl From<ProbeQuery<'_>> for Option<Probe> {
         }
         parent.map(Probe::Parent)
     }
+}
+
+/// Select the highest-selectivity native probe from precomputed cross-source equalities.
+fn probe_from_equalities(
+    form: TreeForm,
+    equalities: &[CrossEqualityKey],
+    partner: SourceOrdinal,
+    projection: &[ColumnNumber],
+) -> Option<Probe> {
+    let partner_is_right = usize::from(partner) == 1;
+    let mut element = None;
+    let mut parent = None;
+    let mut span = None;
+    let mut file = None;
+    for eq in equalities {
+        let (native_col, driver_col) = if partner_is_right {
+            (eq.right, eq.left)
+        } else {
+            (eq.left, eq.right)
+        };
+        let physical = if projection.is_empty() {
+            native_col
+        } else {
+            let Ok(index) = usize::try_from(u32::from(native_col)) else {
+                continue;
+            };
+            let Some(&col) = projection.get(index) else {
+                continue;
+            };
+            col
+        };
+        match (form, u32::from(physical), eq.kind) {
+            (TreeForm::Elements, 0, CellKind::Node) | (TreeForm::Edges, 1, CellKind::Node)
+                if element.is_none() =>
+            {
+                element = Some(driver_col);
+            }
+            (TreeForm::Edges, 0, CellKind::Node) if parent.is_none() => {
+                parent = Some(driver_col);
+            }
+            (TreeForm::Elements, 4, CellKind::Span) if span.is_none() => {
+                span = Some(driver_col);
+            }
+            (TreeForm::Elements, 3, CellKind::File) if file.is_none() => {
+                file = Some(driver_col);
+            }
+            _ => {}
+        }
+    }
+    if let Some(driver) = element {
+        return Some(Probe::Element(driver));
+    }
+    if let Some(span_driver) = span {
+        return Some(Probe::Span {
+            span: span_driver,
+            file,
+        });
+    }
+    parent.map(Probe::Parent)
+}
+
+/// Logical column ordinal holding `target_physical` within a native projection.
+fn logical_bucket_column(
+    form: TreeForm,
+    columns: &[ColumnNumber],
+    width: usize,
+) -> Option<ColumnNumber> {
+    let target_physical: ColumnNumber = match form {
+        TreeForm::Elements => 1_u32.into(),
+        TreeForm::Edges => 3_u32.into(),
+        TreeForm::Places | TreeForm::TokenLinks => return None,
+    };
+    if columns.is_empty() {
+        let idx = usize::try_from(u32::from(target_physical)).unwrap_or(usize::MAX);
+        (idx < width).then_some(target_physical)
+    } else if let Some(pos) = columns.iter().position(|&col| col == target_physical)
+        && let Ok(col) = u32::try_from(pos)
+    {
+        Some(ColumnNumber::from(col))
+    } else {
+        None
+    }
+}
+
+/// Look up precomputed bucket literals for `(ordinal, logical_column)` in `plan`.
+fn plan_bucket_words(
+    plan: &SelectPlan,
+    ordinal: SourceOrdinal,
+    logical_column: ColumnNumber,
+) -> Option<&[crate::compare::types::LiteralWord]> {
+    plan.bucket_constraints
+        .iter()
+        .find(|entry| entry.source == ordinal && entry.column == logical_column)
+        .map(|entry| entry.words.as_ref())
 }
 impl<'p, 'b, T, P>
     From<(
@@ -353,13 +448,27 @@ where
         let (run, driver) = &self.run;
         let inputs = &*run.inputs;
         let tree = inputs.tree();
-        let mut matched = FxHashSet::default();
-        let mut visited = FxHashSet::default();
         let visible = |position: Position| {
             usize::try_from(u32::from(position))
                 .is_ok_and(|ordinal| ordinal < usize::from(limit))
                 .then_some(position)
         };
+        if let Probe::Element(column) = *probe {
+            let keys = driver.column(column);
+            let mut ordered = Vec::with_capacity(usize::from(driver.rows()));
+            for row in RowNumbers::try_from(driver.rows())? {
+                if let Ok(id) = u32::try_from(u64::from(keys.at(row)))
+                    && let Some(ordinal) = visible(id.into())
+                {
+                    ordered.push(ordinal);
+                }
+            }
+            ordered.sort_unstable();
+            ordered.dedup();
+            return Ok(ordered);
+        }
+        let mut matched = FxHashSet::default();
+        let mut visited = FxHashSet::default();
         let (key, file_column) = match *probe {
             Probe::Parent(column) | Probe::Element(column) => (column, None),
             Probe::Span {
@@ -375,13 +484,9 @@ where
                     let Ok(id) = u32::try_from(u64::from(keys.at(row))) else {
                         continue;
                     };
-                    let Some(ordinal) = visible(id.into()) else {
+                    let Some(_ordinal) = visible(id.into()) else {
                         continue;
                     };
-                    if matches!(probe, Probe::Element(_)) {
-                        let _inserted = matched.insert(ordinal);
-                        continue;
-                    }
                     if visited.insert(u64::from(id)) {
                         matched.extend(
                             inputs
@@ -434,12 +539,17 @@ where
     fn read_bucket<'t>(
         self,
         ordinal: SourceOrdinal,
-        condition: &Scalar,
+        condition: BoundCondition<'_>,
         slot: &'t OnceCell<S::Table>,
     ) -> Result<BucketedScan<S::Reader<'t>>, OperatorFault>
     where
         S: 't,
     {
+        if let Some(plan) = condition.plan
+            && (plan.fallibility == Fallibility::Fallible || plan.bucket_constraints.is_empty())
+        {
+            return Ok(BucketedScan::Declined);
+        }
         let run = self.run;
         let Some(node) = run
             .program
@@ -464,16 +574,34 @@ where
         let Some(shape) = node.source_shapes.get(usize::from(ordinal)) else {
             return Err(OperatorFault::ShapeMismatch);
         };
+        let precomputed_required = if let Some(plan) = condition.plan {
+            let Some(logical_col) =
+                logical_bucket_column(resolved.form, resolved.columns, shape.as_ref().len())
+            else {
+                return Ok(BucketedScan::Declined);
+            };
+            let Some(words) = plan_bucket_words(plan, ordinal, logical_col) else {
+                return Ok(BucketedScan::Declined);
+            };
+            Some(words)
+        } else {
+            None
+        };
         let max_bucket_rows = resolved.cached.map_or(BucketBudget::Unbounded, |table| {
             BucketBudget::Below(Count::from(
                 usize::from(run.buffers.store.read(table).rows()) / 4,
             ))
         });
+        let used_columns = condition
+            .plan
+            .and_then(|plan| plan.used_columns.get(usize::from(ordinal)).copied())
+            .unwrap_or(ColumnMask::ALL);
         let projection = NativeProjection {
             writer: WriterSlot::Source,
             shape,
             form: resolved.form,
             columns: resolved.columns,
+            used_columns,
         };
         let BucketedTable { table, column } = match T::Rows::from((
             self.policy.tables,
@@ -486,7 +614,8 @@ where
             extent,
             file,
             source_ordinal: ordinal,
-            condition,
+            condition: condition.scalar,
+            precomputed_required,
             max_bucket_rows,
         })? {
             BucketMaterialize::Matched(bucketed) => bucketed,
@@ -524,7 +653,7 @@ where
         let kit = self.policy.instruments;
         let point = concat!(module_path!(), stringify!(::select_bucket)).into();
         let start = kit.enter(point);
-        let answer = self.read_bucket(ordinal, condition.0, slot);
+        let answer = self.read_bucket(ordinal, condition, slot);
         let outcome = match &answer {
             Ok(BucketedScan::Matched(_)) => stringify!(Matched),
             Ok(BucketedScan::Empty) => stringify!(Empty),
@@ -558,6 +687,11 @@ where
     where
         S: 't,
     {
+        if let Some(plan) = condition.plan
+            && (plan.fallibility == Fallibility::Fallible || plan.cross_equalities.is_empty())
+        {
+            return Ok(NativePartner::Declined);
+        }
         let frame = &*self.run.0;
         let driving = self.run.1;
         let Some(node) = frame.program.as_ref().nodes.get(
@@ -585,38 +719,23 @@ where
             columns,
             ..
         } = resolved;
-        let Some(key) = Option::<Probe>::from(ProbeQuery(form, condition.0, partner, columns))
-        else {
-            return Ok(NativePartner::Declined);
+        let key = if let Some(plan) = condition.plan {
+            let Some(found) = probe_from_equalities(form, &plan.cross_equalities, partner, columns)
+            else {
+                return Ok(NativePartner::Declined);
+            };
+            found
+        } else {
+            let Some(found) = Option::<Probe>::from(ProbeQuery(form, condition.scalar, partner, columns))
+            else {
+                return Ok(NativePartner::Declined);
+            };
+            found
         };
         let Some(shape) = node.source_shapes.get(usize::from(partner)) else {
             return Err(OperatorFault::ShapeMismatch);
         };
-        // Text projection can intern new spellings in file order; decline keyed reads for `text`.
-        // Kind and field words belong to fixed grammar vocabularies, so keyed projection is safe
-        // once all present grammar kind codes are validated in-bounds.
-        let width = shape.as_ref().len();
-        let projects = |physical: ColumnNumber| {
-            if columns.is_empty() {
-                usize::try_from(u32::from(physical)).is_ok_and(|index| index < width)
-            } else {
-                columns.contains(&physical)
-            }
-        };
-        if form == TreeForm::Elements && projects(2.into()) {
-            return Ok(NativePartner::Declined);
-        }
         let tree = frame.inputs.tree();
-        if form == TreeForm::Elements
-            && projects(1.into())
-            && frame
-                .inputs
-                .tree_reader()
-                .kinds(tree)
-                .any(|code| usize::from(u16::from(code)) >= frame.inputs.kind_words().len())
-        {
-            return Err(OperatorFault::Unbound);
-        }
         let extent = frame.inputs.native_extent(relation);
         let limit = match extent {
             NativeExtent::Own => usize::try_from(u32::from(FileSummary::from(tree).own_end))
@@ -627,14 +746,25 @@ where
         };
         let matched = self.positions(&key, file, limit)?;
         let run = self.run.0;
+        let used_columns = condition
+            .plan
+            .and_then(|plan| plan.used_columns.get(usize::from(partner)).copied())
+            .unwrap_or(ColumnMask::ALL);
         let projection = NativeProjection {
             writer: WriterSlot::Source,
             shape,
             form,
             columns,
+            used_columns,
         };
         if matched.is_empty() {
-            let _width = NativeWidth::try_from(projection)?;
+            T::Rows::from((
+                self.policy.tables,
+                FrameLoan(&mut *run.buffers),
+                &*run.inputs,
+                &mut *run.resources,
+            ))
+            .validate_empty(projection, extent)?;
             return Ok(NativePartner::Empty);
         }
         let result = T::Rows::from((

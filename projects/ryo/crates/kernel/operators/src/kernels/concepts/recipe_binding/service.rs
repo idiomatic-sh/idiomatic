@@ -31,7 +31,7 @@ use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerSe
 use crate::kernels::types::KernelRun;
 use crate::kernels::types::SelectionPolicies;
 use crate::operator_catalog::collections::operators::select::types::{
-    Candidates, Multiplicity, Selection,
+    Candidates, Multiplicity, SelectPlan, Selection,
 };
 use crate::operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort;
 use crate::operator_catalog::concepts::operator_bindings::types::SelectedRecipe;
@@ -516,12 +516,14 @@ impl<
             AccessPath::Scan => Candidates::All,
             AccessPath::Probe => candidates,
         };
+        let plan = Arc::new(SelectPlan::from((&condition, values.as_slice())));
         Selection {
             admission,
             candidates,
             values,
             condition,
             multiplicity,
+            plan,
         }
     }
 }

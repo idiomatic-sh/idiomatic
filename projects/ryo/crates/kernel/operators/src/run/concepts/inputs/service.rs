@@ -20,7 +20,9 @@ use crate::run::concepts::native_tables::schema::NativeProjection;
 use crate::run::concepts::writers::interface::{WriterSessionServicePort as _, WritersServicePort};
 #[cfg(debug_assertions)]
 use crate::run::types::FrameColoring;
-use crate::run::types::{FactRows, HeldRows, NativeExtent, NodeTable, RunPhase, WriterSlot};
+use crate::run::types::{
+    ColumnMask, FactRows, HeldRows, NativeExtent, NodeTable, RunPhase, WriterSlot,
+};
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use instrumentation::Instruments;
@@ -189,6 +191,7 @@ impl<
                                     shape,
                                     form: *form,
                                     columns,
+                                    used_columns: ColumnMask::ALL,
                                 },
                                 extent,
                                 file,

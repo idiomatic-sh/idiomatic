@@ -1,8 +1,8 @@
 //! Physical column projection over a native input.
-use crate::compare::types::Scalar;
+use crate::compare::types::{LiteralWord, Scalar};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::TreeForm;
-use crate::run::types::{NativeExtent, WriterSlot};
+use crate::run::types::{ColumnMask, NativeExtent, WriterSlot};
 use crate::steps::types::SourceOrdinal;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellWord, Count};
@@ -18,6 +18,8 @@ pub struct NativeProjection<'a> {
     pub form: TreeForm,
     /// Explicit source ordinals, or implicit leading columns when empty.
     pub columns: &'a [ColumnNumber],
+    /// Bitmask of logical output columns read by the consumer (`ColumnMask::ALL` for shared tables).
+    pub used_columns: ColumnMask,
 }
 
 /// Maximum cost permitted for an indexed read.
@@ -42,6 +44,8 @@ pub struct BucketScan<'a> {
     pub source_ordinal: SourceOrdinal,
     /// Bound select condition to inspect for kind/field literal constraints.
     pub condition: &'a Scalar,
+    /// Precomputed sorted positive literal words for the target bucket column (implies non-fallible).
+    pub precomputed_required: Option<&'a [LiteralWord]>,
     /// Row budget derived from the upstream cached table, if present.
     pub max_bucket_rows: BucketBudget,
 }

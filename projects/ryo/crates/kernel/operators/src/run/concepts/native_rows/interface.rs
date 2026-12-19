@@ -41,4 +41,13 @@ pub trait NativeRowsServicePort {
         file: CellWord,
         positions: &[Position],
     ) -> Result<Self::Table, OperatorFault>;
+    /// Validate projection width, grammar kind bounds, and source span bounds without allocating a table.
+    ///
+    /// # Errors
+    /// Returns the same projection or bounds fault that `project` would produce on a non-empty read.
+    fn validate_empty(
+        self,
+        projection: NativeProjection<'_>,
+        extent: NativeExtent,
+    ) -> Result<(), OperatorFault>;
 }

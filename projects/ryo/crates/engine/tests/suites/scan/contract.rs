@@ -301,6 +301,92 @@ fn active_prefix_uses_the_scan_recorder_on_the_selected_tree() {
 }
 
 #[test]
+fn active_prefix_preserves_rule_activations_for_materialization() {
+    let log = PointLog::default();
+    let rule_a = plan::local_planned_rule(
+        0_u32,
+        vec![
+            base(0_u32),
+            select_where(0_usize, col_eq_text("kind", "function")),
+            project_cols(1_usize, &["file", "span", "id", "text"]),
+        ],
+        2_usize,
+        "file",
+        0_u32,
+        &["span"],
+    );
+    let rule_b = plan::local_planned_rule(
+        1_u32,
+        vec![
+            base(0_u32),
+            select_where(0_usize, col_eq_text("kind", "call")),
+            project_cols(1_usize, &["file", "span", "id", "text"]),
+        ],
+        2_usize,
+        "file",
+        0_u32,
+        &["span"],
+    );
+    let programs = plan::build_programs(
+        &[plan::catalog_plan_relation(Relation::SyntaxTree)],
+        &[rule_a, rule_b],
+        &KIND_NAMES,
+    );
+    let spec = ScanHarnessSpec {
+        programs: &programs,
+        supplied_relations: &[Relation::SyntaxTree],
+        offered_relations: &[Relation::SyntaxTree],
+        rule_count: 2_usize,
+        unclaimed_count: 0_usize,
+        paths: &[SourcePath::from("src/mixed.ext")],
+    };
+    scan::with_scan_worker(&file::scan_service(log.clone()), &log, &spec, |session| {
+        assert!(session.places.len() > 1_usize);
+        let enabled = [
+            scan::enabled_rule(
+                session.places[0],
+                SyntaxGate::AcceptedOnly,
+                RowKeeping::EveryRow,
+                0_u32,
+            ),
+            scan::enabled_rule(
+                session.places[1],
+                SyntaxGate::AcceptedOnly,
+                RowKeeping::EveryRow,
+                0_u32,
+            ),
+        ];
+        let (scan, answers) = session.scan_claimed(
+            0_u32,
+            b"target_fn call_hit helper_fn",
+            ExecutablePermission::NotExecutable,
+            SelectionNumber::from(0_u32),
+            &enabled,
+            ProjectNotes::Unwanted,
+        );
+        scan.status.expect("two-rule mixed-kind scan");
+        assert!(answers.rules.len() > 1_usize);
+        file::assert_rows(&answers.rules[0].answer, 2_usize, "two function nodes");
+        file::assert_rows(&answers.rules[1].answer, 1_usize, "one call node");
+    });
+    assert_eq!(
+        log.pair("ryo_operators::run::concepts::prefix_eval::service::run_active_pass"),
+        (1, 1)
+    );
+    assert_eq!(
+        log.pair("ryo_operators::run::concepts::prefix::service::try_materialize"),
+        (2, 2),
+        "both rules must hit try_materialize through the shared active prefix pass"
+    );
+    assert_eq!(
+        log.pair("ryo_operators::run::concepts::prefix_materialize::service::write_hit_tuples"),
+        (2, 2),
+        "active prefix pass must preserve activations for every surviving rule instead of falling back"
+    );
+    log.assert_all_balanced();
+}
+
+#[test]
 fn scan_syntax_gate_partial_read_and_provider_faults() {
     let log = PointLog::default();
     let rule_func =

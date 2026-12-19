@@ -457,7 +457,6 @@ where
     ) -> Result<PairPartner<'r, Store>, OperatorFault> {
         let kept_ord = self.0.order.kept_ordinal(partner);
         let owner = self.0.run.node;
-        let condition = &select.condition;
         let partner_slot = &self.0.run.frame_slots[1];
         let native = if state.pair_probe.is_none() {
             let kept = self
@@ -467,7 +466,7 @@ where
                 .take()
                 .ok_or(OperatorFault::MissingInput)?;
             let probed = Native::PartnerProbe::from((self.0.native, &mut *self.0.run, &kept))
-                .partner(condition.into(), partner, partner_slot);
+                .partner(select.into(), partner, partner_slot);
             self.0.run.primary_reader = Some(kept);
             probed?
         } else {
@@ -489,7 +488,7 @@ where
         let bucket = if state.pair_probe.is_none() {
             Native::Probe::from((self.0.native, &mut *self.0.run)).select_bucket(
                 partner,
-                condition.into(),
+                select.into(),
                 partner_slot,
             )?
         } else {

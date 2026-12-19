@@ -19,6 +19,7 @@ fn filter_preserves_the_authored_predicate_and_first_source_extent() {
         multiplicity: Multiplicity::All,
         condition: Scalar::Value(CellKind::Flag, 1.into()),
         values: Vec::new(),
+        plan: std::sync::Arc::default(),
     };
     let full = SelectionFilter::from((&select, 2_usize.into(), None)).0;
     assert!(ptr::eq(full.authored, &raw const select.candidates));

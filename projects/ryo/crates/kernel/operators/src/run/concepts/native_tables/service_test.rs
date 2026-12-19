@@ -7,7 +7,7 @@ use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::run::concepts::native_rows::interface::NativeRowsServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::service_test::Recording;
-use crate::run::types::{PreparedShapeId, TextCarriage, WriterSlot};
+use crate::run::types::{ColumnMask, PreparedShapeId, TextCarriage, WriterSlot};
 use crate::test_tables::TestTable;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
@@ -135,6 +135,7 @@ where
                 shape: &shape,
                 form,
                 columns: &[column.into()],
+                used_columns: ColumnMask::ALL,
             },
             extent,
             0.into(),
@@ -222,7 +223,8 @@ where
                 shape: &crate::test_dispatch::numeric_shape(columns.len()),
                 form: TreeForm::Places,
                 columns: &columns,
-            },
+        used_columns: ColumnMask::ALL,
+    },
             extent,
             0.into(),
         )
@@ -256,6 +258,7 @@ where
         shape: &shape,
         form: TreeForm::Elements,
         columns: &[1.into(), 0.into()],
+        used_columns: ColumnMask::ALL,
     };
     let rows = T::Rows::from((
         tables,
@@ -282,15 +285,9 @@ where
         &work.input,
         &mut work.context,
     ))
-    .project(
-        projection,
-        NativeExtent::Whole,
-        0.into(),
-        &[0.into(), 2.into()],
-    );
+    .project(projection, NativeExtent::Whole, 0.into(), &[0.into(), 2.into()]);
     assert_eq!(invalid, Err(OperatorFault::ShapeMismatch));
     assert_eq!(work.worker.frame().scratch.temporaries.len(), 1);
-
     let condition = Scalar::Compare(
         Comparator::Equal,
         Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
@@ -302,6 +299,7 @@ where
         file: 0.into(),
         source_ordinal: 0.into(),
         condition: &condition,
+        precomputed_required: None,
         max_bucket_rows: BucketBudget::Below(2.into()),
     };
     let declined = T::Rows::from((
@@ -378,6 +376,7 @@ where
         shape: &shape,
         form: TreeForm::Elements,
         columns: &[],
+        used_columns: ColumnMask::ALL,
     };
     work.input.extent = NativeExtent::Own;
     let beyond_host = T::Rows::from((
@@ -458,6 +457,7 @@ where
         shape: &crate::test_dispatch::numeric_shape(1),
         form: TreeForm::Elements,
         columns: &[2.into()],
+        used_columns: ColumnMask::ALL,
     };
     let actual = T::Rows::from((
         tables,

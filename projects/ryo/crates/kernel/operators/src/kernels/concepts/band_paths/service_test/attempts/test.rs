@@ -31,6 +31,7 @@ fn selection(condition: Scalar) -> Selection {
         multiplicity: Multiplicity::All,
         condition,
         values: Vec::new(),
+        plan: std::sync::Arc::default(),
     }
 }
 

@@ -251,6 +251,7 @@ fn restricted_join<'scope, 'r>(
             Arc::new("unclosed class".to_owned().into()),
             vec![],
         ),
+        plan: Arc::default(),
     };
     assert_eq!(
         service.run_restricted_pair_table(

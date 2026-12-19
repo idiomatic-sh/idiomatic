@@ -585,6 +585,7 @@ fn run_no_rows_of_join(
             Scalar::Column(0.into(), 1.into(), CellKind::Number),
             Scalar::Column(1.into(), 1.into(), CellKind::Number),
         ],
+        plan: std::sync::Arc::default(),
     };
     let columns = vec![
         vec![lhs.column(0.into()), lhs.column(1.into())],
@@ -739,6 +740,7 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
             multiplicity: Multiplicity::All,
             condition,
             values: Vec::new(),
+            plan: std::sync::Arc::default(),
         };
         let ctx = PairContext {
             columns: &columns,
@@ -795,6 +797,7 @@ fn check_retry(worker: &mut impl BandServicePort) {
         multiplicity: Multiplicity::All,
         condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
         values: Vec::new(),
+        plan: std::sync::Arc::default(),
     };
     assert_eq!(
         worker.run_pair(BandRequest {

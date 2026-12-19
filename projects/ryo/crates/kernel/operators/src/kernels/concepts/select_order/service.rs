@@ -4,6 +4,7 @@ use super::interface::SelectOrderServicePort;
 use crate::compare::types::Scalar;
 use crate::kernels::types::BoundCondition;
 use crate::operands::types::{FileDomain, ProbeMark};
+use crate::operator_catalog::collections::operators::select::types::SourceBucketHint;
 use crate::operator_catalog::concepts::select_execution::schema::{
     Conjuncts, ScoredCandidate, SourcePredicate,
 };
@@ -221,7 +222,17 @@ impl<I: Instruments> SelectOrderServicePort for SelectOrderService<I> {
         condition: BoundCondition<'_>,
         probe: &ProbeMark,
     ) -> SourceOrdinal {
-        let condition = condition.0;
+        let bucket_for = |side: SourceOrdinal| {
+            if let Some(plan) = condition.plan
+                && let Some(hint) = plan.source_bucket_hints.get(usize::from(side))
+            {
+                return match hint {
+                    SourceBucketHint::Present => BucketFilter::Present,
+                    SourceBucketHint::Absent => BucketFilter::Absent,
+                };
+            }
+            has_bucket_filter(condition.scalar, side)
+        };
         let default_partner = self.partner_ordinal(probe);
         let default_first = self.kept_ordinal(default_partner);
         let p_first = producer_profile(program, node, default_first);
@@ -233,13 +244,13 @@ impl<I: Instruments> SelectOrderServicePort for SelectOrderService<I> {
         }
         let first_raw_tree = is_tree_producer(program, node, default_first)
             == TreeProducer::RawTree
-            && has_bucket_filter(condition, default_first) == BucketFilter::Absent;
+            && bucket_for(default_first) == BucketFilter::Absent;
         let first_unfilled_rel = unfilled_relation_producer(program, node, fills, default_first)
             == UnfilledRelation::Unfilled;
         let second_is_selective = p_second.heavy_traversal == TraversalCost::Light
             && (p_second.unfiltered_scan == ScanSelectivity::Selective
                 || (is_tree_producer(program, node, default_partner) == TreeProducer::RawTree
-                    && has_bucket_filter(condition, default_partner) == BucketFilter::Present));
+                    && bucket_for(default_partner) == BucketFilter::Present));
         let first_much_heavier = p_first.probe_reachable == ProbeReachability::HeavyPartition
             && p_first.subgraph_weight.0 >= p_second.subgraph_weight.0.saturating_mul(3).max(48);
         if (p_first.heavy_traversal == TraversalCost::Heavy

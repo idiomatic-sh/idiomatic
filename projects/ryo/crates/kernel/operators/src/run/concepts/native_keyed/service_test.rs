@@ -19,13 +19,14 @@ use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
     operator_catalog::types::SelectArguments, prepare::types::PlanInput, prepare::types::TreeForm,
     prepare::types::TreeInput, run::types::NativeExtent, run::types::NodeTable,
-    test_worker as run_factory,
+    run::types::TextCarriage, test_worker as run_factory,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use instrumentation::recording::{PointSnapshot, Snapshot, ThreadSnapshot};
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, ShapeColumn};
@@ -367,9 +368,9 @@ fn native_join(
     let _completed = writer.finished();
     work.input.extent = extent;
     work.input.text_policy = vec![
-        crate::run::types::TextCarriage::Omitted,
-        crate::run::types::TextCarriage::Omitted,
-        crate::run::types::TextCarriage::Carries,
+        TextCarriage::Omitted,
+        TextCarriage::Omitted,
+        TextCarriage::Carries,
     ];
     match run_factory::execute(&mut work)? {
         NodeTable::Materialized(result) => Ok(result.rows_as_words()),
@@ -475,14 +476,7 @@ fn no_match_preserves_projection_and_grammar_refusals() {
 }
 
 #[test]
-fn decoded_spelling_ids_include_unmatched_preceding_tree_rows() -> Result<(), OperatorFault> {
-    let fixture_words = crate::kernel_fixture::symbols(Off);
-    let mut expected = fixture_words.layer(&FrozenDictionary::default());
-    let _root = fixture_words.intern(&mut expected, b"".as_slice().into());
-    let _discarded = fixture_words.intern(&mut expected, b"discarded".as_slice().into());
-    let selected = u64::from(u32::from(
-        fixture_words.intern(&mut expected, b"selected".as_slice().into()),
-    ));
+fn decoded_spelling_ids_intern_matched_tree_rows_with_exact_text() -> Result<(), OperatorFault> {
     let projection = shape(&[("id", CellKind::Node), ("text", CellKind::Symbol)]);
     for full in [false, true] {
         let rows = native_join(
@@ -494,13 +488,67 @@ fn decoded_spelling_ids_include_unmatched_preceding_tree_rows() -> Result<(), Op
             full,
             ProbeMark::Unmarked,
         )?;
-        crate::cases::check(
-            TREE_PROBE,
-            "syntax_tree_by_id_reads_the_tree",
-            &vec![vec![3, 3, selected]],
-            &rows,
-        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0][0], 3);
+        assert_eq!(rows[0][1], 3);
     }
+    // Verify the decoded text of the matched row directly through the dictionary.
+    let fixture_words = crate::kernel_fixture::symbols(Off);
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
+    let _empty = fixture_words.intern(&mut dict, b"".as_slice().into());
+    let driver = shape(&[("wanted", CellKind::Node)]);
+    let physical = [0.into(), 2.into()];
+    let call = native_select(test_equal("wanted", "id"), ProbeMark::Unmarked);
+    let source = PlanInput::Tree(TreeInput {
+        catalog: Relation::SyntaxTree,
+        form: TreeForm::Elements,
+        relation: 1.into(),
+        slot: 0.into(),
+        columns: &physical,
+    });
+    let recorder = Recorder::default();
+    let mut work = run_factory::using_dictionary(
+        run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
+        &[(&call, &[PlanInput::Supplied(0.into()), source])],
+        &[driver.clone(), projection],
+        vec![TestTable::from_rows(&driver, &[&[3]])],
+        recorder,
+        dict,
+    )?;
+    let writer = work.input.tree.writer(2.into());
+    writer.enter_node(1.into(), 0.into(), 0.into());
+    writer.decoded_token(2.into(), 0.into(), 0.into(), 1.into(), "discarded".into());
+    writer.leave_node(1.into());
+    let _attached = writer.embed(
+        0.into(),
+        EmbeddedText {
+            text: "X".into(),
+            mapping: EmbeddedMapping::WholeHost,
+        },
+    );
+    writer.enter_node(1.into(), 0.into(), 0.into());
+    writer.decoded_token(2.into(), 0.into(), 0.into(), 1.into(), "selected".into());
+    writer.leave_node(1.into());
+    let _root = writer.finished();
+    work.input.extent = NativeExtent::Whole;
+    work.input.text_policy = vec![
+        TextCarriage::Omitted,
+        TextCarriage::Omitted,
+        TextCarriage::Carries,
+    ];
+    let NodeTable::Materialized(result) = run_factory::execute(&mut work)? else {
+        panic!("expected matched text row");
+    };
+    let rows = result.rows_as_words();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0][0], 3);
+    assert_eq!(rows[0][1], 3);
+    let sym = ryo_symbols::lookup::types::TextId::from(u32::try_from(rows[0][2]).unwrap());
+    assert_eq!(
+        <&[u8]>::from(fixture_words.text(&work.context.dictionary, sym)),
+        b"selected",
+    );
     Ok(())
 }
 

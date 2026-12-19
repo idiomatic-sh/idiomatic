@@ -14,7 +14,10 @@ use crate::prepare::types::TreeForm;
 use crate::run::concepts::native_rows::interface::NativeRowsServicePort;
 use crate::run::concepts::writers::interface::{WriterSessionServicePort as _, WritersServicePort};
 use crate::run::types::FileBuffers;
-use crate::run::types::{NativeExtent, TextCarriage, TraversalFieldWords};
+use crate::run::types::{
+    ColumnMask, NativeExtent, TextCarriage, TraversalFieldWords, TreeKindsValidity,
+    TreeSpanValidity,
+};
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::{TextBytes, TextLookup};
 use ryo_table::table::schema::ColumnNumber;
@@ -26,6 +29,7 @@ use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::types::{Element, FieldCode, FileSummary, KindBits, TokenText};
 
 /// Tree values that still need the open file or its dictionary are resolved during the write.
+#[derive(Clone, Copy)]
 enum NativeValue<'a> {
     /// A column already encoded for the table.
     Word(CellWord),
@@ -72,6 +76,118 @@ fn cut_positions(slice: &[Position], extent: NativeExtent, limit: Position) -> &
         }
         NativeExtent::Filled => &[],
     }
+}
+
+/// Whether `projection` exposes physical column `physical`.
+fn projection_projects(projection: NativeProjection<'_>, physical: ColumnNumber) -> bool {
+    let width = projection.shape.as_ref().len();
+    if projection.columns.is_empty() {
+        usize::try_from(u32::from(physical)).is_ok_and(|index| index < width)
+    } else {
+        projection.columns.contains(&physical)
+    }
+}
+
+/// Validate once per file that all present grammar kinds fit within `kind_words`.
+fn validate_tree_kinds_cached<S, P>(
+    buffers: &mut FileBuffers<S>,
+    inputs: &P,
+) -> Result<(), OperatorFault>
+where
+    S: Tables,
+    P: PlanInputsServicePort<S>,
+{
+    let kind_len = inputs.kind_words().len();
+    let max_kind = match buffers.scratch.tree_kinds_valid {
+        TreeKindsValidity::Empty => return Ok(()),
+        TreeKindsValidity::MaxKind(max) => max,
+        TreeKindsValidity::Unchecked => {
+            let mut highest: Option<u16> = None;
+            for code in inputs.tree_reader().kinds(inputs.tree()) {
+                let raw = u16::from(code);
+                highest = Some(highest.map_or(raw, |prev| prev.max(raw)));
+            }
+            match highest {
+                None => {
+                    buffers.scratch.tree_kinds_valid = TreeKindsValidity::Empty;
+                    return Ok(());
+                }
+                Some(max) => {
+                    buffers.scratch.tree_kinds_valid = TreeKindsValidity::MaxKind(max);
+                    max
+                }
+            }
+        }
+    };
+    if usize::from(max_kind) >= kind_len {
+        Err(OperatorFault::Unbound)
+    } else {
+        Ok(())
+    }
+}
+
+/// Validate once per file extent that all `AsWritten` text-carrying token spans lie within `source`.
+fn validate_tree_spans_cached<S, P, R>(
+    buffers: &mut FileBuffers<S>,
+    inputs: &P,
+    resources: &R,
+    extent: NativeExtent,
+) -> Result<(), OperatorFault>
+where
+    S: Tables,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+{
+    let slot = match extent {
+        NativeExtent::Own => 0_usize,
+        NativeExtent::Whole => 1_usize,
+        NativeExtent::Filled => return Ok(()),
+    };
+    match buffers
+        .scratch
+        .tree_spans_valid
+        .get(slot)
+        .copied()
+        .unwrap_or_default()
+    {
+        TreeSpanValidity::Valid => return Ok(()),
+        TreeSpanValidity::Invalid => return Err(OperatorFault::InvalidSpan),
+        TreeSpanValidity::Unchecked => {}
+    }
+    let tree = inputs.tree();
+    let limit = match extent {
+        NativeExtent::Own => FileSummary::from(tree).own_end,
+        NativeExtent::Whole => Position::from(
+            u32::try_from(usize::from(FileSummary::from(tree).elements))
+                .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+        ),
+        NativeExtent::Filled => return Ok(()),
+    };
+    let source_len = <&[u8]>::from(resources.source()).len();
+    let text_kinds = inputs.text_kinds();
+    let reader = inputs.tree_reader();
+    for kind in reader.kinds(tree) {
+        if text_kinds.get(usize::from(u16::from(kind))) != Some(&TextCarriage::Carries) {
+            continue;
+        }
+        for &pos in cut_positions(&tree[kind], extent, limit) {
+            if matches!(reader.decoded_of(tree, pos), TokenText::AsWritten) {
+                let range = Element::from((tree, pos)).span;
+                let start = usize::try_from(u32::from(range.start)).unwrap_or(usize::MAX);
+                let end = usize::try_from(u32::from(range.end)).unwrap_or(usize::MAX);
+                if start > end || end > source_len {
+                    if let Some(entry) = buffers.scratch.tree_spans_valid.get_mut(slot) {
+                        *entry = TreeSpanValidity::Invalid;
+                    }
+                    return Err(OperatorFault::InvalidSpan);
+                }
+            }
+        }
+    }
+    if let Some(entry) = buffers.scratch.tree_spans_valid.get_mut(slot) {
+        *entry = TreeSpanValidity::Valid;
+    }
+    Ok(())
 }
 
 /// Read and measure the worker’s native relation projections.
@@ -173,7 +289,7 @@ where
     }
 
     fn materialize_bucket(
-        self,
+        mut self,
         scan: BucketScan<'_>,
     ) -> Result<BucketMaterialize<Self::Table>, OperatorFault> {
         let BucketScan {
@@ -182,9 +298,10 @@ where
             file,
             source_ordinal,
             condition,
+            precomputed_required,
             max_bucket_rows,
         } = scan;
-        if Fallibility::from(condition) == Fallibility::Fallible {
+        if precomputed_required.is_none() && Fallibility::from(condition) == Fallibility::Fallible {
             return Ok(BucketMaterialize::Declined);
         }
         let target_physical: ColumnNumber = match projection.form {
@@ -209,12 +326,21 @@ where
         let Some(logical_column) = logical_column else {
             return Ok(BucketMaterialize::Declined);
         };
-        let Some(required) =
-            Option::<Vec<_>>::from(ColumnPredicate(condition, source_ordinal, logical_column))
-        else {
-            return Ok(BucketMaterialize::Declined);
+        let owned_required;
+        let required: &[LiteralWord] = if let Some(pre) = precomputed_required {
+            pre
+        } else {
+            let Some(found) = Option::<Vec<_>>::from(ColumnPredicate(
+                condition,
+                source_ordinal,
+                logical_column,
+            )) else {
+                return Ok(BucketMaterialize::Declined);
+            };
+            owned_required = found;
+            owned_required.as_slice()
         };
-        let Some(slices) = self.bucket_slices(projection.form, extent, &required)? else {
+        let Some(slices) = self.bucket_slices(projection.form, extent, required)? else {
             return Ok(BucketMaterialize::Declined);
         };
         if let BucketBudget::Below(budget) = max_bucket_rows {
@@ -223,11 +349,18 @@ where
                 return Ok(BucketMaterialize::Declined);
             }
         }
+        if slices.is_empty() {
+            let _width = NativeWidth::try_from(projection)?;
+            return Ok(BucketMaterialize::Empty);
+        }
+        if projection.form == TreeForm::Elements
+            && projection.used_columns != ColumnMask::ALL
+            && projection_projects(projection, 1.into())
+        {
+            self.validate_tree_kinds()?;
+        }
         let table = match slices.as_slice() {
-            [] => {
-                let _width = NativeWidth::try_from(projection)?;
-                return Ok(BucketMaterialize::Empty);
-            }
+            [] => return Ok(BucketMaterialize::Empty),
             [only] => self.write(projection, file, only.iter().copied().map(Ok))?,
             many => {
                 let total: usize = many.iter().map(|slice| slice.len()).sum();
@@ -247,13 +380,21 @@ where
     }
 
     fn project(
-        self,
+        mut self,
         projection: NativeProjection<'_>,
         extent: NativeExtent,
         file: CellWord,
         positions: &[Position],
     ) -> Result<Self::Table, OperatorFault> {
         let limit = usize::from(self.visible_limit(extent)?);
+        if projection.form == TreeForm::Elements {
+            if projection_projects(projection, 1.into()) {
+                self.validate_tree_kinds()?;
+            }
+            if projection_projects(projection, 2.into()) {
+                self.validate_tree_spans(extent)?;
+            }
+        }
         self.write(
             projection,
             file,
@@ -265,6 +406,23 @@ where
                 }
             }),
         )
+    }
+
+    fn validate_empty(
+        mut self,
+        projection: NativeProjection<'_>,
+        extent: NativeExtent,
+    ) -> Result<(), OperatorFault> {
+        let _width = NativeWidth::try_from(projection)?;
+        if projection.form == TreeForm::Elements {
+            if projection_projects(projection, 1.into()) {
+                self.validate_tree_kinds()?;
+            }
+            if projection_projects(projection, 2.into()) {
+                self.validate_tree_spans(extent)?;
+            }
+        }
+        Ok(())
     }
 }
 impl<'a, I: Instruments, Y: WritersServicePort, S, P, R>
@@ -286,16 +444,24 @@ where
         }
     }
 
+    /// Validate once per file that all present grammar kinds fit within `kind_words`.
+    fn validate_tree_kinds(&mut self) -> Result<(), OperatorFault> {
+        validate_tree_kinds_cached(self.buffers.0, self.inputs)
+    }
+
+    /// Validate once per file extent that all `AsWritten` text-carrying token spans lie within `source`.
+    fn validate_tree_spans(&mut self, extent: NativeExtent) -> Result<(), OperatorFault> {
+        validate_tree_spans_cached(self.buffers.0, self.inputs, &*self.resources, extent)
+    }
+
     /// Collect matching slices directly from the original tree.
     fn bucket_slices(
-        &self,
+        &mut self,
         form: TreeForm,
         extent: NativeExtent,
         required: &[LiteralWord],
     ) -> Result<Option<Vec<&'a [Position]>>, OperatorFault> {
-        let inputs = self.inputs;
-        let resources = &*self.resources;
-        let tree = inputs.tree();
+        let tree = self.inputs.tree();
         let limit = match extent {
             NativeExtent::Own => FileSummary::from(tree).own_end,
             NativeExtent::Whole => Position::from(
@@ -307,44 +473,74 @@ where
         let mut slices = Vec::new();
         match form {
             TreeForm::Elements => {
-                let kind_words = inputs.kind_words();
-                if inputs
-                    .tree_reader()
-                    .kinds(tree)
-                    .any(|code| usize::from(u16::from(code)) >= kind_words.len())
-                {
-                    return Err(OperatorFault::Unbound);
+                self.validate_tree_kinds()?;
+                if required.is_empty() {
+                    return Ok(Some(slices));
                 }
-                for (code, word) in kind_words.iter().enumerate() {
-                    let target = LiteralWord(u64::from(*word));
-                    if required.binary_search(&target).is_ok()
-                        && let Ok(code) = u16::try_from(code)
-                    {
-                        let slice = cut_positions(&tree[KindBits::from(code)], extent, limit);
-                        if !slice.is_empty() {
-                            slices.push(slice);
+                let kind_words = self.inputs.kind_words();
+                if let [single] = required {
+                    let target = single.0;
+                    for (code, word) in kind_words.iter().enumerate() {
+                        if u64::from(*word) == target
+                            && let Ok(code) = u16::try_from(code)
+                        {
+                            let slice = cut_positions(&tree[KindBits::from(code)], extent, limit);
+                            if !slice.is_empty() {
+                                slices.push(slice);
+                            }
+                        }
+                    }
+                } else {
+                    for (code, word) in kind_words.iter().enumerate() {
+                        let target = LiteralWord(u64::from(*word));
+                        if required.binary_search(&target).is_ok()
+                            && let Ok(code) = u16::try_from(code)
+                        {
+                            let slice = cut_positions(&tree[KindBits::from(code)], extent, limit);
+                            if !slice.is_empty() {
+                                slices.push(slice);
+                            }
                         }
                     }
                 }
             }
             TreeForm::Edges => {
-                if let TextLookup::Found(empty_id) = resources.find_word([].as_slice().into()) {
+                if let TextLookup::Found(empty_id) =
+                    self.resources.find_word([].as_slice().into())
+                {
                     let empty_word = LiteralWord(u64::from(u32::from(empty_id)));
                     if required.binary_search(&empty_word).is_ok() {
                         return Ok(None);
                     }
                 }
-                let field_words = match inputs.field_words() {
+                if required.is_empty() {
+                    return Ok(Some(slices));
+                }
+                let field_words = match self.inputs.field_words() {
                     TraversalFieldWords::Fixed(words) | TraversalFieldWords::File(words) => words,
                 };
-                for (code, word) in field_words.iter().enumerate() {
-                    let target = LiteralWord(u64::from(*word));
-                    if required.binary_search(&target).is_ok()
-                        && let Ok(code) = u16::try_from(code)
-                    {
-                        let slice = cut_positions(&tree[FieldCode::from(code)], extent, limit);
-                        if !slice.is_empty() {
-                            slices.push(slice);
+                if let [single] = required {
+                    let target = single.0;
+                    for (code, word) in field_words.iter().enumerate() {
+                        if u64::from(*word) == target
+                            && let Ok(code) = u16::try_from(code)
+                        {
+                            let slice = cut_positions(&tree[FieldCode::from(code)], extent, limit);
+                            if !slice.is_empty() {
+                                slices.push(slice);
+                            }
+                        }
+                    }
+                } else {
+                    for (code, word) in field_words.iter().enumerate() {
+                        let target = LiteralWord(u64::from(*word));
+                        if required.binary_search(&target).is_ok()
+                            && let Ok(code) = u16::try_from(code)
+                        {
+                            let slice = cut_positions(&tree[FieldCode::from(code)], extent, limit);
+                            if !slice.is_empty() {
+                                slices.push(slice);
+                            }
                         }
                     }
                 }
@@ -354,9 +550,79 @@ where
         Ok(Some(slices))
     }
 
+    /// Return or intern the empty-string dictionary word once per active file.
+    fn cached_empty_word(&mut self, cached_empty: &mut Option<CellWord>) -> CellWord {
+        if let Some(word) = *cached_empty {
+            return word;
+        }
+        let word = CellWord::from(u64::from(u32::from(
+            self.resources.intern_word([].as_slice().into()),
+        )));
+        *cached_empty = Some(word);
+        self.buffers.0.scratch.empty_word = Some(word);
+        word
+    }
+
+    /// Resolve a decoded `NativeValue` into its table `CellWord`, caching the empty-string symbol.
+    fn encode_native_value(
+        &mut self,
+        value: NativeValue<'a>,
+        cached_empty: &mut Option<CellWord>,
+    ) -> Result<CellWord, OperatorFault> {
+        Ok(match value {
+            NativeValue::Word(word) => word,
+            NativeValue::Text(text) => {
+                if <&[u8]>::from(text).is_empty() {
+                    self.cached_empty_word(cached_empty)
+                } else {
+                    u64::from(u32::from(self.resources.intern_word(text))).into()
+                }
+            }
+            NativeValue::Spelling(range) => {
+                let bytes = spelling(self.resources.source(), range)?;
+                if <&[u8]>::from(bytes).is_empty() {
+                    self.cached_empty_word(cached_empty)
+                } else {
+                    let spelling = &mut self.buffers.0.scratch.spelling.0;
+                    spelling.clear();
+                    spelling.extend_from_slice(<&[u8]>::from(bytes));
+                    u64::from(u32::from(
+                        self.resources.intern_word(spelling.as_slice().into()),
+                    ))
+                    .into()
+                }
+            }
+            NativeValue::Line(offset) | NativeValue::Column(offset) => {
+                let source = self.resources.source();
+                let offset = usize::try_from(u32::from(offset))
+                    .map_err(|_overflow| OperatorFault::InvalidSpan)?;
+                if offset > <&[u8]>::from(source).len() {
+                    return Err(OperatorFault::InvalidSpan);
+                }
+                let starts = &mut self.buffers.0.scratch.lines;
+                if starts.is_empty() {
+                    starts.extend(line_starts(source));
+                }
+                let line = starts.partition_point(|start| usize::from(*start) <= offset);
+                let coordinate = if matches!(value, NativeValue::Line(_)) {
+                    line
+                } else {
+                    let start = line
+                        .checked_sub(1)
+                        .and_then(|idx| starts.get(idx))
+                        .ok_or(OperatorFault::InvalidSpan)?;
+                    offset - usize::from(*start)
+                };
+                u64::try_from(coordinate)
+                    .map_err(|_cause| OperatorFault::InvalidSpan)?
+                    .into()
+            }
+        })
+    }
+
     /// Write projected rows in the order selected by the full reader or index.
     fn write(
-        self,
+        mut self,
         projection: NativeProjection<'_>,
         file: CellWord,
         positions: impl ExactSizeIterator<Item = Result<Position, OperatorFault>>,
@@ -366,9 +632,20 @@ where
             shape,
             form,
             columns,
+            used_columns,
         } = projection;
         let NativeWidth(width) = NativeWidth::try_from(projection)?;
         let tree = self.inputs.tree();
+        let mut physicals = [ColumnNumber::from(0_u32); 9];
+        for (ordinal, slot) in physicals.iter_mut().take(width).enumerate() {
+            *slot = match columns.get(ordinal) {
+                Some(column) => *column,
+                None => u32::try_from(ordinal)
+                    .map_err(|_overflow| OperatorFault::ShapeMismatch)?
+                    .into(),
+            };
+        }
+        let mut cached_empty = self.buffers.0.scratch.empty_word;
         let mut out = Y::Session::from((self.writers, FrameLoan(&mut *self.buffers.0)))
             .temporary_writer(writer, shape, positions.len().into())?;
         let mut fields = std::iter::repeat_with(|| TableFillServicePort::take(&mut out))
@@ -390,54 +667,31 @@ where
                 out.row(&[]);
             }
             for (ordinal, field) in fields.iter_mut().enumerate() {
-                let physical = match columns.get(ordinal) {
-                    Some(column) => *column,
-                    None => u32::try_from(ordinal)
-                        .map_err(|_overflow| OperatorFault::ShapeMismatch)?
-                        .into(),
-                };
+                let physical = physicals
+                    .get(ordinal)
+                    .copied()
+                    .ok_or(OperatorFault::ShapeMismatch)?;
+                if used_columns != ColumnMask::ALL
+                    && ordinal < 64
+                    && (used_columns.0 & (1_u64 << ordinal)) == 0
+                {
+                    if form == TreeForm::Elements && u32::from(physical) == 2 {
+                        let kind = usize::from(u16::from(Element::from((tree, at)).kind));
+                        if self.inputs.text_kinds().get(kind) == Some(&TextCarriage::Carries)
+                            && matches!(
+                                self.inputs.tree_reader().decoded_of(tree, at),
+                                TokenText::AsWritten
+                            )
+                        {
+                            let _checked =
+                                spelling(self.resources.source(), Element::from((tree, at)).span)?;
+                        }
+                    }
+                    field.push(CellWord::from(0_u64));
+                    continue;
+                }
                 let value = self.native_value(form, at, physical, file)?;
-                let word = match value {
-                    NativeValue::Word(word) => word,
-                    NativeValue::Text(text) => {
-                        u64::from(u32::from(self.resources.intern_word(text))).into()
-                    }
-                    NativeValue::Spelling(range) => {
-                        let bytes = spelling(self.resources.source(), range)?;
-                        let spelling = &mut self.buffers.0.scratch.spelling.0;
-                        spelling.clear();
-                        spelling.extend_from_slice(<&[u8]>::from(bytes));
-                        u64::from(u32::from(
-                            self.resources.intern_word(spelling.as_slice().into()),
-                        ))
-                        .into()
-                    }
-                    NativeValue::Line(offset) | NativeValue::Column(offset) => {
-                        let source = self.resources.source();
-                        let offset = usize::try_from(u32::from(offset))
-                            .map_err(|_overflow| OperatorFault::InvalidSpan)?;
-                        if offset > <&[u8]>::from(source).len() {
-                            return Err(OperatorFault::InvalidSpan);
-                        }
-                        let starts = &mut self.buffers.0.scratch.lines;
-                        if starts.is_empty() {
-                            starts.extend(line_starts(source));
-                        }
-                        let line = starts.partition_point(|start| usize::from(*start) <= offset);
-                        let coordinate = if matches!(value, NativeValue::Line(_)) {
-                            line
-                        } else {
-                            let start = line
-                                .checked_sub(1)
-                                .and_then(|idx| starts.get(idx))
-                                .ok_or(OperatorFault::InvalidSpan)?;
-                            offset - usize::from(*start)
-                        };
-                        u64::try_from(coordinate)
-                            .map_err(|_cause| OperatorFault::InvalidSpan)?
-                            .into()
-                    }
-                };
+                let word = self.encode_native_value(value, &mut cached_empty)?;
                 field.push(word);
             }
             Ok(())

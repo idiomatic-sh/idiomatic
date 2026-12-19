@@ -42,7 +42,7 @@ fn set_side(pair: &mut [RowNumber; 2], side: BandSide, row: RowNumber) {
 }
 
 /// Maximum contiguous single-source row count scanned linearly in `collect_filtered_rows`.
-const SMALL_FILTER_SCAN_LIMIT: usize = 16;
+const SMALL_FILTER_SCAN_LIMIT: usize = 128;
 
 /// Decompose a two-source select condition for sorted-band execution with `probed_side` sorted.
 #[cfg(test)]

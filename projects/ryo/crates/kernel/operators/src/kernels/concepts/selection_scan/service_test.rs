@@ -102,6 +102,7 @@ where
         multiplicity: Multiplicity::All,
         condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
         values: vec![Scalar::Column(0.into(), 0.into(), CellKind::Number)],
+        plan: std::sync::Arc::default(),
     };
     let spec = SelectSpec {
         select: &select,
@@ -185,6 +186,7 @@ where
         candidates: Candidates::All,
         multiplicity: Multiplicity::All,
         condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
+        plan: std::sync::Arc::default(),
     };
     let algorithms = policy.pair_paths().observer();
     assert_eq!(algorithms, &Calls(SORTED, 0));
@@ -290,6 +292,7 @@ fn check_scans<'a>(
         multiplicity: Multiplicity::All,
         condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
         values: vec![Scalar::Column(0.into(), 0.into(), CellKind::Number)],
+        plan: std::sync::Arc::default(),
     };
     let invalid_recipe = Selection {
         admission: None,
@@ -300,6 +303,7 @@ fn check_scans<'a>(
             Scalar::Column(0.into(), 0.into(), CellKind::Number),
             Scalar::Column(1.into(), 0.into(), CellKind::Number),
         ],
+        plan: std::sync::Arc::default(),
     };
     let spec = SelectSpec {
         select: &recipe,

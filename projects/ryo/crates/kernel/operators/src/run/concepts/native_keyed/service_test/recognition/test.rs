@@ -259,6 +259,13 @@ impl<T: NativeRowsServicePort> NativeRowsServicePort for CountedRows<T> {
     ) -> Result<Self::Table, OperatorFault> {
         self.0.project(projection, extent, file, positions)
     }
+    fn validate_empty(
+        self,
+        projection: NativeProjection<'_>,
+        extent: NativeExtent,
+    ) -> Result<(), OperatorFault> {
+        self.0.validate_empty(projection, extent)
+    }
 }
 
 #[test]

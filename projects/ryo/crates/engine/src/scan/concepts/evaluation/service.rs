@@ -5,7 +5,9 @@
 use super::interface::{EvaluationServicePort, EvaluationSessionServicePort};
 use super::types::{BindingOrder, EvalFileView, EvalLoopContext, LoadSharing};
 use crate::answers::types::{AbsentWord, AnswerPlace};
-use crate::file_visit::types::{FileDemand, FrozenScan, GroupKey, ReleaseTurn, ScanScratch};
+use crate::file_visit::types::{
+    FileDemand, FrozenScan, GroupKey, PreparedGroup, ReleaseTurn, ScanScratch,
+};
 use crate::project_tables::interface::{FileTablesServicePort as _, ProjectTablesServicePort};
 use crate::project_tables::types::FileTablesRequest;
 use crate::scan::concepts::catalog_snapshot::types::{
@@ -64,8 +66,9 @@ use ryo_language::connection::concepts::file_project::interface::FileProjectServ
 use ryo_language::connection::concepts::manifest::types::ManifestText;
 use ryo_language::connection::types::FileRelation;
 use ryo_operators::file_resources::types::OpenFileBytes;
-use ryo_operators::prefix::interface::{PrefixSelectionServicePort as _, PrefixServicePort as _};
+use ryo_operators::prefix::interface::{PrefixSelectionServicePort, PrefixServicePort as _};
 use ryo_operators::prefix_pass::interface::PrefixPassServicePort as _;
+use ryo_operators::prepare::types::PreparedProgram;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::{FrameColoring, NativeExtent, PrefixPassInput};
 use ryo_operators::steps::types::RelationInput;
@@ -328,6 +331,88 @@ where
                 return NativeExtent::Filled;
             }
             resolve_tree_extent(rel)
+        }
+    }
+}
+
+/// Activates syntax prefix roots for one prepared group on a single active selection loan.
+fn activate_group_prefix_roots<S, Sel>(
+    key: GroupKey,
+    group: &PreparedGroup,
+    shared: &FrozenScan<'_>,
+    loop_ctx: &RuleLoopContext<'_, S>,
+    plan: &PreparedProgram,
+    selection: &mut Sel,
+) where
+    S: Tables,
+    Sel: PrefixSelectionServicePort,
+{
+    let has_named_partials = loop_ctx
+        .group_named
+        .get(&key)
+        .is_some_and(|res| !res.partials.is_empty());
+    if has_named_partials {
+        return;
+    }
+    for (rule_idx, enabled) in loop_ctx.file.rules.rules.iter().enumerate() {
+        if loop_ctx
+            .initial_refusals
+            .contains_key(&Count::from(rule_idx))
+        {
+            continue;
+        }
+        let verdict = Verdict::from((loop_ctx.verdicts, Count::from(rule_idx)));
+        if verdict == Verdict::Skip || verdict == Verdict::DeferredEmpty {
+            continue;
+        }
+        let Some(spec) = shared.bindings.get(usize::from(enabled.binding.0)) else {
+            continue;
+        };
+        if spec.load != key.load {
+            continue;
+        }
+        let has_layout_partials = matches!(
+            spec.layout,
+            BindingLayout::Selected(layout_idx)
+                if loop_ctx
+                    .populated
+                    .partials
+                    .get(&GroupLayoutKey {
+                        group: key,
+                        layout: layout_idx,
+                    })
+                    .is_some_and(|list| !list.is_empty())
+        );
+        if has_layout_partials {
+            continue;
+        }
+        let Some(&binding_num) = group.place_to_binding.get(&enabled.binding) else {
+            continue;
+        };
+        let Ok(cut) = BoundCutView::from((&group.bound, binding_num)).0 else {
+            continue;
+        };
+        match cut {
+            RuleCut::FileLocal => {
+                if verdict == Verdict::ExactCandidate
+                    && spec.layout == BindingLayout::NoneNeeded
+                {
+                    continue;
+                }
+                if let Ok(emit) = BoundEmitView::from((&group.bound, binding_num)).0 {
+                    selection.activate_root(plan, emit.node);
+                }
+            }
+            RuleCut::Split(cut) => {
+                for crossing in &cut.crossing {
+                    if let Ok(root) =
+                        BoundNodeView::from((&group.bound, binding_num, crossing.step)).0
+                    {
+                        selection.activate_root(plan, root);
+                    }
+                }
+            }
+            RuleCut::ProjectOnly => {}
         }
     }
 }
@@ -1135,37 +1220,13 @@ where
         view: &EvalFileView<'_>,
         inputs: &EvalPhaseInputs<S::Table>,
     ) -> Self {
-        let mut this = self;
+        let this = self;
         if inputs.syntax_rejected == Presence::Present
             || !matches!(this.lent, LentFileLoan::Lent(_))
         {
             return this;
         }
-        let Some(core) = this.scratch.core.as_mut() else {
-            return this;
-        };
-        let mut any_matchers = Presence::Absent;
-        let shared = core.shared;
-        for (key, worker_group) in &mut core.groups {
-            if key.language != view.file.language {
-                continue;
-            }
-            if let Some(group) = shared.groups.get(key)
-                && worker_group
-                    .buffers
-                    .prefix()
-                    .has_matchers(BoundPlanView::from(&group.bound).0)
-                    == Presence::Present
-            {
-                worker_group.buffers.selection()(|_| NativeExtent::Own).begin_active_selection();
-                any_matchers = Presence::Present;
-            }
-        }
-        if any_matchers == Presence::Absent {
-            return this;
-        }
-        let loop_ctx = EvalLoopContext::from((view, inputs)).0;
-        this = this.activate_surviving_prefix_roots(&loop_ctx);
+        let loop_ctx: RuleLoopContext<'_, S> = EvalLoopContext::from((view, inputs)).0;
         let LentFileLoan::Lent(lent_file) = &this.lent else {
             return this;
         };
@@ -1185,7 +1246,7 @@ where
                 continue;
             }
             let fact_cache = &worker_group.fact_cache;
-            let selection = worker_group.buffers.selection()(|rel| {
+            let mut selection = worker_group.buffers.selection()(|rel| {
                 resolve_prefix_native_extent(
                     &group.bound,
                     &group.walk,
@@ -1194,6 +1255,14 @@ where
                     rel,
                 )
             });
+            activate_group_prefix_roots(
+                *key,
+                group,
+                frozen,
+                &loop_ctx,
+                plan,
+                &mut selection,
+            );
             selection.execute_active_pass(
                 plan,
                 &PrefixPassInput {
@@ -1929,93 +1998,6 @@ where
                 visit_projects: read_res.visit_projects,
             },
         }
-    }
-
-    /// Activates syntax prefix roots for every non-skipped, partial-free rule on the open file.
-    fn activate_surviving_prefix_roots(self, loop_ctx: &RuleLoopContext<'_, S>) -> Self {
-        let this = self;
-        let Some(core) = this.scratch.core.as_mut() else {
-            return this;
-        };
-        let shared = core.shared;
-        for (rule_idx, enabled) in loop_ctx.file.rules.rules.iter().enumerate() {
-            if loop_ctx
-                .initial_refusals
-                .contains_key(&Count::from(rule_idx))
-            {
-                continue;
-            }
-            let verdict = Verdict::from((loop_ctx.verdicts, Count::from(rule_idx)));
-            if verdict == Verdict::Skip {
-                continue;
-            }
-            let Some(spec) = shared.bindings.get(usize::from(enabled.binding.0)) else {
-                continue;
-            };
-            let key = GroupKey {
-                load: spec.load,
-                language: loop_ctx.file.language,
-            };
-            let has_layout_partials = matches!(
-                spec.layout,
-                BindingLayout::Selected(layout_idx)
-                    if loop_ctx
-                        .populated
-                        .partials
-                        .get(&GroupLayoutKey {
-                            group: key,
-                            layout: layout_idx,
-                        })
-                        .is_some_and(|list| !list.is_empty())
-            );
-            let has_named_partials = loop_ctx
-                .group_named
-                .get(&key)
-                .is_some_and(|res| !res.partials.is_empty());
-            if has_layout_partials || has_named_partials || verdict == Verdict::DeferredEmpty {
-                continue;
-            }
-            let (Some(group), Some(worker_group)) =
-                (shared.groups.get(&key), core.groups.get_mut(&key))
-            else {
-                continue;
-            };
-            let plan = BoundPlanView::from(&group.bound).0;
-            if worker_group.buffers.prefix().has_matchers(plan) == Presence::Absent {
-                continue;
-            }
-            let Some(&binding_num) = group.place_to_binding.get(&enabled.binding) else {
-                continue;
-            };
-            let Ok(cut) = BoundCutView::from((&group.bound, binding_num)).0 else {
-                continue;
-            };
-            match cut {
-                RuleCut::FileLocal => {
-                    if verdict == Verdict::ExactCandidate
-                        && spec.layout == BindingLayout::NoneNeeded
-                    {
-                        continue;
-                    }
-                    if let Ok(emit) = BoundEmitView::from((&group.bound, binding_num)).0 {
-                        worker_group.buffers.selection()(|_| NativeExtent::Own)
-                            .activate_root(plan, emit.node);
-                    }
-                }
-                RuleCut::Split(cut) => {
-                    for crossing in &cut.crossing {
-                        if let Ok(root) =
-                            BoundNodeView::from((&group.bound, binding_num, crossing.step)).0
-                        {
-                            worker_group.buffers.selection()(|_| NativeExtent::Own)
-                                .activate_root(plan, root);
-                        }
-                    }
-                }
-                RuleCut::ProjectOnly => {}
-            }
-        }
-        this
     }
 
     /// Configures the active frame slot coloring on every prepared group matching `language`.

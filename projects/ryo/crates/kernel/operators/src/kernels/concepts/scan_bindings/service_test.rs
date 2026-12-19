@@ -308,6 +308,7 @@ fn selected_rows(binding: &impl SelectionBindingServicePort) -> Vec<Vec<u64>> {
         multiplicity: Multiplicity::All,
         condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
         values: vec![Scalar::Column(0.into(), 0.into(), CellKind::Number)],
+        plan: Arc::default(),
     };
     let spec = SelectSpec {
         select: &select,

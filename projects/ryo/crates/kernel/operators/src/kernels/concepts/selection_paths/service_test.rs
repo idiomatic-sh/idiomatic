@@ -46,6 +46,7 @@ fn check_single(
         multiplicity: Multiplicity::All,
         condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
         values: vec![Scalar::Column(0.into(), 0.into(), CellKind::Number)],
+        plan: std::sync::Arc::default(),
     };
     let spec = request(&recipe, args);
     assert_eq!(paths.empty_input(), ScanReadiness::Ready);
@@ -119,6 +120,7 @@ fn check(paths: &mut impl SelectionPathsServicePort, args: &SelectArguments) {
             Scalar::Column(0.into(), 0.into(), CellKind::Number),
             Scalar::Column(1.into(), 0.into(), CellKind::Number),
         ],
+        plan: std::sync::Arc::default(),
     };
     let invalid = request(&recipe, args);
     assert_eq!(paths.empty_input(), ScanReadiness::Ready);
@@ -193,6 +195,7 @@ fn distinct_pairs_keep_the_first_projected_row_even_with_no_output_columns() {
             values: std::iter::repeat_with(|| Scalar::Column(0.into(), 0.into(), CellKind::Number))
                 .take(width)
                 .collect(),
+            plan: std::sync::Arc::default(),
         };
         let spec = request(&recipe, args);
         let mut writer = TestWriter::new(&test_dispatch::numeric_shape(width));
@@ -235,6 +238,7 @@ fn missing_second_projection_discards_the_partial_pair_in_both_modes() {
                 Scalar::Column(0.into(), 0.into(), CellKind::Number),
                 Scalar::Column(2.into(), 0.into(), CellKind::Number),
             ],
+            plan: std::sync::Arc::default(),
         };
         let mut writer = TestWriter::new(&test_dispatch::numeric_shape(2));
         let state = &mut work.worker.frame_mut().scratch;

@@ -522,6 +522,7 @@ fn selection() -> Selection {
             Scalar::Column(0.into(), 0.into(), CellKind::Symbol),
             Scalar::Column(3.into(), 0.into(), CellKind::Number),
         ],
+        plan: std::sync::Arc::default(),
     }
 }
 

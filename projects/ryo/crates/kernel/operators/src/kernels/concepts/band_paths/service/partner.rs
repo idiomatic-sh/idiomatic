@@ -20,10 +20,10 @@ use ryo_table::table::types::{
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 
 /// Maximum contiguous partner row count scanned linearly regardless of driver size.
-const SMALL_PARTNER_SCAN_LIMIT: usize = 4;
+const SMALL_PARTNER_SCAN_LIMIT: usize = 32;
 
 /// Maximum `driver_rows * partner_rows` product scanned linearly before building a postings index.
-const SMALL_PAIR_PRODUCT_LIMIT: usize = 64;
+const SMALL_PAIR_PRODUCT_LIMIT: usize = 2_048;
 
 /// Minimum `EveryPiece` cross-file partner row count required to flip to build-small / scan-large.
 const ASYMMETRIC_SCAN_MIN_PARTNER: usize = 4_096;
