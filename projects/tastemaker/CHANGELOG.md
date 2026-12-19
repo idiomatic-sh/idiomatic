@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.12...idiomatic-sh-tastemaker-v0.2.0) - 2026-12-18
+
+### Features
+
+- *(tastemaker)* [**breaking**] make tastemaker-ignore[rule]: reason the sole ignore syntax ([#1191](https://github.com/idiomatic-sh/idiomatic/pull/1191))
+
+## [0.1.12](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.11...idiomatic-sh-tastemaker-v0.1.12) - 2026-12-18
+
+### Features
+
+- *(tastemaker)* add repeatable --rule filter to tm check ([#1189](https://github.com/idiomatic-sh/idiomatic/pull/1189))
+
+## [0.1.11](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.10...idiomatic-sh-tastemaker-v0.1.11) - 2026-12-17
+
+### Bug fixes
+
+- *(tastemaker)* make check.store portable across worktrees and document cache reuse ([#1172](https://github.com/idiomatic-sh/idiomatic/pull/1172))
+
+## [0.1.10](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.9...idiomatic-sh-tastemaker-v0.1.10) - 2026-12-17
+
+### Bug fixes
+
+- *(tastemaker)* reuse scoped reports and recheck affected inputs after edits ([#1133](https://github.com/idiomatic-sh/idiomatic/pull/1133))
+
 ## [0.1.9](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.8...idiomatic-sh-tastemaker-v0.1.9) - 2026-12-16
 
 ### Bug fixes

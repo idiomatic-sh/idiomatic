@@ -44,9 +44,10 @@ Asymptote runs project checks against a checked-in baseline.
 
 ## Ratcheting the baseline
 
-- Run `asymptote down` after verifying which accepted findings have cleared.
+- Run `asymptote down` after verifying which accepted findings have cleared. `asymptote down` also records new in-source ignores (`// ignore: ...`) and re-keys shifted in-source ignores in one operation (no `asymptote up --reason` needed).
 - A plain `asymptote check` tightens a performance baseline when the whole measured range improves. Review any resulting lockfile changes before committing.
 - Get explicit user approval before every `asymptote up --reason "<why>"`, including accepting a finding or creating or loosening a performance baseline.
+- **Line fingerprints & edits:** Line-located findings are fingerprinted by the reported line's non-whitespace text plus its enclosing item name. Ignore syntax and scope are defined by each underlying tool (for example, Tastemaker scopes an inline `// ignore:` to that single line, so editing the comment shifts the line's fingerprint, whereas a `// ignore:` on its own line suppresses the entire next item — choose inline when you want single-line scope and run `asymptote down` if its fingerprint shifts). If refactoring shifts an accepted finding's line fingerprint (`1 new, 1 resolved` on the same rule/file), either fix the finding, keep the baselined line text intact, or get approval to re-baseline with `asymptote up --reason "<why>"` and `asymptote down`.
 
 ## Where checks are defined
 

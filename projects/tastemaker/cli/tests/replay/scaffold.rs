@@ -87,11 +87,39 @@ fn a_report_without_its_findings_is_no_report() {
 fn a_captured_nested_item_is_written_and_held() {
     let scratch = tempfile::tempdir().expect("the scene directory");
     let scene = scratch.path();
-    crate::locks::copy_locks(&root(), &root(), scene).expect("the workspace locks copied");
-    let roles = "projects/tastemaker/cli/tests/fixtures/replay/roles";
-    copy(&root().join(roles), &scene.join(roles)).expect("the role package copied");
-    copy(&root().join("tastemaker"), &scene.join("tastemaker"))
-        .expect("the package tastemaker/ copied");
+    let source = root().join("tastemaker");
+    let package = scene.join("tastemaker");
+    std::fs::create_dir_all(&package).expect("the package directory");
+    let _: u64 = std::fs::copy(source.join("package.toml"), package.join("package.toml"))
+        .expect("package.toml copied");
+    for definition in [
+        "specs/collection/0.1.3",
+        "specs/item/0.1.2",
+        "templates/collections/0.1.0",
+        "templates/collection/0.1.1",
+        "templates/constants/0.1.0",
+        "templates/unit-test/0.1.0",
+        "rules/case-expectation/0.1.0",
+        "rules/error-name/0.1.0",
+        "rules/factory-calls/0.1.0",
+        "rules/hollow-artifacts/0.1.0",
+        "rules/hollow-types/0.1.0",
+        "rules/interface-shape/0.1.0",
+        "rules/kind-suffix/0.1.0",
+        "rules/no-domain-aliases/0.1.0",
+        "rules/no-inherent-impls/0.1.0",
+        "rules/no-runtime-fixtures/0.2.0",
+        "rules/orphan-rust-files/0.1.0",
+        "rules/proof-beside/0.1.0",
+        "rules/public-fields/0.3.0",
+        "rules/test-runners-match-rows/0.1.0",
+        "rules/test-shape/0.1.0",
+        "rules/unit-cases/0.2.0",
+        "rules/validation-at-edges/0.1.0",
+    ] {
+        copy(&source.join(definition), &package.join(definition))
+            .expect("the collection dependency copied");
+    }
     run(Command::new("git").args(["init", "-q"]), scene);
     let directory = scene.join("nested");
     std::fs::create_dir_all(&directory).expect("the nested workspace directory");

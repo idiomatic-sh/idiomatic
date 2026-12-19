@@ -27,7 +27,11 @@ use asymptote_values::domain::operations::types::{
 };
 use asymptote_values::domain::perf::service::threshold;
 use asymptote_values::domain::perf::types::{PerfOutcome, Rewriting};
-use asymptote_values::domain::violations::types::{Justification, Standing, Suppression, ToolId};
+use asymptote_values::domain::violations::constants::WHOLE_FILE;
+use asymptote_values::domain::violations::service::{standing, word};
+use asymptote_values::domain::violations::types::{
+    Fingerprinted, Justification, Place, Standing, Suppression, ToolId,
+};
 
 use crate::outcome::Outcome;
 use crate::output::Format;
@@ -532,6 +536,9 @@ pub(super) struct CheckReportSchema {
     /// counters are omitted from the terminal/markdown summary line.
     #[serde(skip)]
     pub perf_only: bool,
+    /// Shifted line-fingerprint pairs derived once from typed judgement data for terminal and GitHub hints.
+    #[serde(skip)]
+    pub shifted: ShiftedSchema,
 }
 
 /// Formats a test case identifier from its classname and name.
@@ -718,6 +725,157 @@ fn unjudged(outcome: &Judged) -> Vec<UnjudgedSchema> {
         .collect()
 }
 
+/// Fingerprint-independent identity of a shifted finding: tool, rule, file, severity, and standing.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ShiftKeySchema {
+    /// The tool.
+    tool: String,
+    /// The rule.
+    rule: String,
+    /// The product-relative file path.
+    path: String,
+    /// The severity word.
+    level: String,
+    /// Whether an in-source ignore suppresses it.
+    standing: Standing,
+}
+
+/// Shifted line-fingerprint summary derived once from typed judgement data.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct ShiftedSchema {
+    /// Exact `(key, formatted_fingerprint)` pairs that participated in a typed shifted-fingerprint match.
+    entries: std::collections::BTreeSet<(ShiftKeySchema, String)>,
+    /// Shifted pair count (`min(new, resolved)` per key) for `Standing::Suppressed` findings.
+    suppressed_pairs: usize,
+    /// Shifted pair count (`min(new, resolved)` per key) for `Standing::Reported` findings.
+    reported_pairs: usize,
+}
+
+/// Builds a [`ShiftKeySchema`] from a rendered finding row and its standing.
+fn row_shift_key(row: &ViolationSchema, standing: Standing) -> ShiftKeySchema {
+    ShiftKeySchema {
+        tool: row.tool.clone(),
+        rule: row.rule.clone(),
+        path: row.path.clone(),
+        level: row.level.clone(),
+        standing,
+    }
+}
+
+/// Derives likely shifted line-fingerprint pairs once from typed judgement data (`Place`, `Fingerprinted`, `Standing`,
+/// and `WHOLE_FILE`), avoiding string-based re-parsing of rendered rows.
+fn shifted_from_judged(judged: &Judged) -> ShiftedSchema {
+    let mut new_entries: std::collections::BTreeMap<ShiftKeySchema, (usize, Vec<String>)> =
+        std::collections::BTreeMap::new();
+    for found in &judged.new {
+        let (Place::Line(_) | Place::At(..), Fingerprinted::Known(print)) =
+            (found.place, found.fingerprint)
+        else {
+            continue;
+        };
+        if print == WHOLE_FILE {
+            continue;
+        }
+        let key = ShiftKeySchema {
+            tool: found.tool.0.to_string(),
+            rule: found.rule.0.to_string(),
+            path: found.path.0.to_string(),
+            level: word(found.level).0.to_owned(),
+            standing: standing(&found.suppression),
+        };
+        let entry = new_entries.entry(key).or_insert((0_usize, Vec::new()));
+        entry.0 += 1_usize;
+        entry.1.push(crate::output::schemas::fingerprint(print));
+    }
+    let mut resolved_entries: std::collections::BTreeMap<ShiftKeySchema, (usize, Vec<String>)> =
+        std::collections::BTreeMap::new();
+    for resolved in &judged.resolved {
+        let record_key = &resolved.record.key;
+        if record_key.fingerprint == WHOLE_FILE {
+            continue;
+        }
+        let key = ShiftKeySchema {
+            tool: record_key.tool.0.to_string(),
+            rule: record_key.rule.0.to_string(),
+            path: record_key.path.0.to_string(),
+            level: word(record_key.level).0.to_owned(),
+            standing: record_key.standing,
+        };
+        let count = usize::try_from(resolved.count.0).unwrap_or(usize::MAX);
+        let entry = resolved_entries.entry(key).or_insert((0_usize, Vec::new()));
+        entry.0 += count;
+        entry
+            .1
+            .push(crate::output::schemas::fingerprint(record_key.fingerprint));
+    }
+    let mut entries = std::collections::BTreeSet::new();
+    let mut suppressed_pairs = 0_usize;
+    let mut reported_pairs = 0_usize;
+    for (key, (new_total, new_prints)) in new_entries {
+        let Some((resolved_total, resolved_prints)) = resolved_entries.remove(&key) else {
+            continue;
+        };
+        let matched = new_total.min(resolved_total);
+        if matched == 0_usize {
+            continue;
+        }
+        match key.standing {
+            Standing::Suppressed => suppressed_pairs += matched,
+            Standing::Reported => reported_pairs += matched,
+        }
+        for print in new_prints.into_iter().chain(resolved_prints) {
+            let _inserted = entries.insert((key.clone(), print));
+        }
+    }
+    ShiftedSchema {
+        entries,
+        suppressed_pairs,
+        reported_pairs,
+    }
+}
+
+/// Whether `row` of `standing` participated in a typed shifted-fingerprint pair in `shifted`.
+fn is_shifted_row(row: &ViolationSchema, standing: Standing, shifted: &ShiftedSchema) -> bool {
+    row.fingerprint.as_ref().is_some_and(|print| {
+        shifted
+            .entries
+            .contains(&(row_shift_key(row, standing), print.clone()))
+    })
+}
+
+/// Writes shifted-fingerprint hints for human-readable `check` output, propagating any non-default `--root`.
+fn write_shifted_notes(
+    formatter: &mut std::fmt::Formatter<'_>,
+    shifted: &ShiftedSchema,
+    root_flag: &str,
+) -> std::fmt::Result {
+    if shifted.suppressed_pairs > 0_usize {
+        let (noun, pronoun) = if shifted.suppressed_pairs == 1_usize {
+            ("in-source ignore", "it")
+        } else {
+            ("in-source ignores", "them")
+        };
+        writeln!(
+            formatter,
+            "note: {} {noun} likely shifted line fingerprint (line text, inline comment, or enclosing item changed); run `asymptote down{root_flag}` to re-key {pronoun}",
+            shifted.suppressed_pairs
+        )?;
+    }
+    if shifted.reported_pairs > 0_usize {
+        let (noun, pronoun, lines_noun) = if shifted.reported_pairs == 1_usize {
+            ("baselined finding", "it", "the baselined line")
+        } else {
+            ("baselined findings", "them", "the baselined lines")
+        };
+        writeln!(
+            formatter,
+            "note: {} {noun} likely shifted line fingerprint (line text, wrapping, or enclosing item changed); fix {pronoun}, keep {lines_noun} unchanged, or re-baseline with `asymptote up{root_flag} --reason <why>` and `asymptote down{root_flag}`",
+            shifted.reported_pairs
+        )?;
+    }
+    Ok(())
+}
+
 impl std::fmt::Display for CheckReportSchema {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // A SARIF log was written only because `--format sarif` asked for it: it is the whole answer then.
@@ -744,6 +902,7 @@ impl std::fmt::Display for CheckReportSchema {
                 found.tool, found.rule, found.message
             )?;
         }
+        write_shifted_notes(f, &self.shifted, &self.perf.root_flag)?;
         self.perf.lines(f)?;
         let summary = &self.summary;
         if self.perf_only
@@ -839,6 +998,7 @@ fn printed(report: &CheckReport) -> CheckReportSchema {
         .collect();
     let judged = &report.outcome;
     let (reported, suppressed) = violations(judged);
+    let shifted = shifted_from_judged(judged);
     CheckReportSchema {
         tools,
         violations: reported,
@@ -865,6 +1025,7 @@ fn printed(report: &CheckReport) -> CheckReportSchema {
             .collect(),
         sarif: None,
         perf_only: false,
+        shifted,
     }
 }
 
@@ -1569,22 +1730,42 @@ fn push_github_product(
     schema: &CheckReportSchema,
     root_flag: &str,
 ) {
-    let ignored = schema.suppressed.iter().map(|each| (&each.finding, true));
+    let ignored = schema
+        .suppressed
+        .iter()
+        .map(|each| (&each.finding, Standing::Suppressed));
     let shown = schema
         .violations
         .iter()
-        .map(|found| (found, false))
+        .map(|found| (found, Standing::Reported))
         .chain(ignored);
-    for (found, suppressed) in shown.filter(|(found, _)| found.status != ACCEPTED) {
+    for (found, item_standing) in shown.filter(|(found, _)| found.status != ACCEPTED) {
         let full_path = workspace_file_path(member_path, &found.path);
         let title = format!("{}/{}", found.tool, found.rule);
-        let message = match (found.status.as_str(), suppressed) {
-            (RESOLVED, _) => format!(
+        let shifted = is_shifted_row(found, item_standing, &schema.shifted);
+        let message = match (found.status.as_str(), item_standing, shifted) {
+            (RESOLVED, Standing::Suppressed, true) => format!(
+                "{} (resolved; in-source ignore line fingerprint likely shifted; run `asymptote down{root_flag}` to re-key)",
+                found.message
+            ),
+            (RESOLVED, Standing::Reported, true) => format!(
+                "{} (resolved; baselined line fingerprint likely shifted; fix it, keep the baselined line unchanged, or re-baseline with `asymptote up{root_flag} --reason <why>` and `asymptote down{root_flag}`)",
+                found.message
+            ),
+            (RESOLVED, _, false) => format!(
                 "{} (resolved; run `asymptote down{root_flag}`)",
                 found.message
             ),
-            (_, true) => format!("{} (an in-source ignore)", found.message),
-            _ => found.message.clone(),
+            (_, Standing::Suppressed, true) => format!(
+                "{} (an in-source ignore; line fingerprint likely shifted; run `asymptote down{root_flag}` to re-key)",
+                found.message
+            ),
+            (_, Standing::Suppressed, false) => format!("{} (an in-source ignore)", found.message),
+            (_, Standing::Reported, true) => format!(
+                "{} (baselined line fingerprint likely shifted; fix it, keep the baselined line unchanged, or re-baseline with `asymptote up{root_flag} --reason <why>` and `asymptote down{root_flag}`)",
+                found.message
+            ),
+            (_, Standing::Reported, false) => found.message.clone(),
         };
         lines.push(github_command(
             "error",

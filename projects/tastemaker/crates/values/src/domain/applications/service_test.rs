@@ -16,7 +16,7 @@ type Failure = ();
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("a_file_a_template_places_is_settled_again_whatever_its_findings_were"),
+    name: CaseName("a_placed_file_requires_matching_contract_inputs_as_well_as_rule_findings"),
     word: Word::Succeeds,
     input: || Question::ReusableWithAContract,
     expect: Expect::Value(String::new()),
@@ -24,7 +24,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// A file `a.toml` with the same findings as when it was last settled, and a file `b.toml` likewise: only `a.toml` has a template.
 fn reusable_with_a_contract() -> Value {
-    use super::service::reusable_paths;
+    use super::service::{reusable_paths, track_contracts};
     use crate::domain::applications::types::{Judged, Plan};
     use crate::domain::contracts::types::{
         Contract, RenderedContent, RowKey, RowNode, SyntaxKind, TemplateIdentity, WrittenValue,
@@ -73,6 +73,32 @@ fn reusable_with_a_contract() -> Value {
         ..Judged::default()
     };
     let reusable = reusable_paths(&plan, &judged, &had, &had, &[]);
+    let tracked = |current: &Judged| {
+        let mut incoming = had.clone();
+        track_contracts(&plan, current, &mut incoming);
+        incoming
+    };
+    let original = tracked(&judged);
+    assert_ne!(original[&placed], had[&placed]);
+    assert_eq!(original[&loose], had[&loose]);
+    for path in [&placed, &plan.contracts[0].rendered] {
+        let mut changed = judged.clone();
+        changed
+            .data
+            .entry(path.clone())
+            .or_default()
+            .push(row(crate::domain::contracts::types::Syntax::Mappings));
+        assert_ne!(tracked(&changed)[&placed], original[&placed]);
+        let mut missing = judged.clone();
+        assert!(missing.unread.insert(path.clone()));
+        assert_ne!(tracked(&missing)[&placed], original[&placed]);
+        let mut dropped = judged.clone();
+        assert!(dropped.dropped.insert(path.clone()));
+        assert_ne!(tracked(&dropped)[&placed], original[&placed]);
+    }
+    let mut other = judged.clone();
+    assert!(other.unread.insert(loose.clone()));
+    assert_eq!(tracked(&other), original);
     if reusable.contains(&loose) && !reusable.contains(&placed) {
         String::new()
     } else {

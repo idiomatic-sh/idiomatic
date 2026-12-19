@@ -15,7 +15,7 @@ use tastemaker_values::domain::files::types::{FileText, MachinePath};
 use tastemaker_values::domain::paths::types::RepoPath;
 
 /// A TOML file whose second line's finding is ignored, and whose third line's ignore covers nothing.
-const IGNORED: &str = "kept = 1\nother = 2 # ignore: p/marker - accepted here\nstale = 3 # ignore: p/marker - nothing here\n";
+const IGNORED: &str = "kept = 1\nother = 2 # tastemaker-ignore[p/marker]: accepted here\nstale = 3 # tastemaker-ignore[p/marker]: nothing here\n";
 
 /// The `ignored` input: three markers in a TOML file, one on a line no ignore covers, one under an ignore at the end of its
 /// line, and an ignore at the end of the last line that covers no finding.
@@ -42,11 +42,11 @@ fn ignored(
         vec![
             (
                 "notes.toml".into(),
-                "19..53,false, ignore: p/marker - accepted here".into(),
+                "19..63,false, tastemaker-ignore[p/marker]: accepted here".into(),
             ),
             (
                 "notes.toml".into(),
-                "64..97,false, ignore: p/marker - nothing here".into(),
+                "74..117,false, tastemaker-ignore[p/marker]: nothing here".into(),
             ),
         ],
     ));
@@ -101,6 +101,7 @@ fn runs(world: &mut Behavior) -> Result<(), Failure> {
     world.answer = match check.check(CheckRequest {
         start: MachinePath("/fake".into()),
         within: Vec::new(),
+        rules: Vec::new(),
         fixing: Fixing::Fix,
         writing: if dry {
             tastemaker_values::domain::writing::types::Writing::DryRun
@@ -154,6 +155,7 @@ fn real_check(project: &std::path::Path) -> String {
     match check.check(CheckRequest {
         start: MachinePath(project.display().to_string().into()),
         within: Vec::new(),
+        rules: Vec::new(),
         fixing: Fixing::Fix,
         writing: tastemaker_values::domain::writing::types::Writing::Write,
     }) {
@@ -174,13 +176,33 @@ pub(super) fn real_services(
     tastemaker_core::inbound::use_cases::check::use_case::CheckUseCaseImpl,
     tastemaker_core::inbound::use_cases::validate::use_case::ValidateUseCaseImpl,
 ) {
+    use tastemaker_core::outbound::{analysis, scheduler};
+    let analysis: Arc<dyn analysis::interface::AnalysisPort> = Arc::new(analysis::factory::ryo(
+        ryo::linter::Languages(Vec::new()),
+        analysis::types::AnalysisSettings {
+            pool: scheduler::factory::pool(scheduler::types::WorkerCount(1)),
+            memory: analysis::types::Memory::Machine,
+        },
+    ));
+    real_services_with_analysis(start, build, analysis)
+}
+
+/// Real core boundaries using the provided `analysis` port, keeping their store for `build` in `start/.tastemaker_cache`.
+fn real_services_with_analysis(
+    start: &std::path::Path,
+    build: &str,
+    analysis: Arc<dyn tastemaker_core::outbound::analysis::interface::AnalysisPort>,
+) -> (
+    tastemaker_core::inbound::use_cases::check::use_case::CheckUseCaseImpl,
+    tastemaker_core::inbound::use_cases::validate::use_case::ValidateUseCaseImpl,
+) {
     use tastemaker_core::inbound::use_cases::check::use_case::{CheckPorts, CheckUseCaseImpl};
     use tastemaker_core::inbound::use_cases::validate::use_case::{
         ValidatePorts, ValidateUseCaseImpl,
     };
     use tastemaker_core::outbound::{
-        analysis, check_store, digest, manifest, matching, packages, repository, scheduler,
-        templates, validate_store,
+        check_store, digest, manifest, matching, packages, repository, scheduler, templates,
+        validate_store,
     };
     let repository: Arc<dyn repository::interface::RepositoryPort> =
         Arc::new(repository::factory::disk(
@@ -189,13 +211,6 @@ pub(super) fn real_services(
         ));
     let manifest: Arc<dyn manifest::interface::ManifestPort> = Arc::new(manifest::factory::toml());
     let packages: Arc<dyn packages::interface::PackagesPort> = Arc::new(packages::factory::path());
-    let analysis: Arc<dyn analysis::interface::AnalysisPort> = Arc::new(analysis::factory::ryo(
-        ryo::linter::Languages(Vec::new()),
-        analysis::types::AnalysisSettings {
-            pool: scheduler::factory::pool(scheduler::types::WorkerCount(1)),
-            memory: analysis::types::Memory::Machine,
-        },
-    ));
     // Where the store is, and the build that writes it: values only, each store opens its own file.
     let store_at = tastemaker_values::domain::settings::types::Store {
         directory: MachinePath(start.join(".tastemaker_cache").display().to_string().into()),
@@ -487,6 +502,7 @@ fn concurrent_builds(world: &mut Behavior) -> Result<(), Failure> {
         let report = check.check(CheckRequest {
             start: root.clone(),
             within: Vec::new(),
+            rules: Vec::new(),
             fixing: Fixing::Fix,
             writing: Writing::Write,
         })?;
@@ -519,6 +535,7 @@ fn persistent_lifecycle(world: &mut Behavior) -> Result<(), Failure> {
     let request = CheckRequest {
         start: MachinePath(project.display().to_string().into()),
         within: Vec::new(),
+        rules: Vec::new(),
         fixing: Fixing::Fix,
         writing: Writing::Write,
     };
@@ -567,5 +584,227 @@ fn persistent_lifecycle(world: &mut Behavior) -> Result<(), Failure> {
         "a reopened store answers the edited report from the kept answer"
     );
     world.answer = "persistent lifecycle holds".into();
+    Ok(())
+}
+
+/// Recursively copies `source` into `destination`, setting a distinct modification time on every copied file outside `.tastemaker_cache`.
+fn copy_tree_with_mtime(
+    source: &std::path::Path,
+    destination: &std::path::Path,
+    modified: std::time::SystemTime,
+    in_cache: bool,
+) -> Result<(), Failure> {
+    std::fs::create_dir_all(destination)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let from = entry.path();
+        let to = destination.join(&name);
+        let child_in_cache = in_cache || name == ".tastemaker_cache";
+        if entry.file_type()?.is_dir() {
+            copy_tree_with_mtime(&from, &to, modified, child_in_cache)?;
+        } else {
+            let _bytes = std::fs::copy(&from, &to)?;
+            if !child_in_cache {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&to)?
+                    .set_modified(modified)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Copies a warm real consumer and its `.tastemaker_cache` to a second worktree path with fresh mtimes,
+/// verifying a 100% `check.store` hit (no analysis) and clean invalidation on repo and package edits.
+#[when("the real consumer copies its cache to a relocated worktree with fresh timestamps")]
+fn portable_cache_lifecycle(world: &mut Behavior) -> Result<(), Failure> {
+    use tastemaker_core::inbound::use_cases::check::types::LockOutcome;
+    use tastemaker_core::outbound::analysis::fixtures::fake::AnalysisFake;
+    use tastemaker_values::domain::writing::types::Writing;
+
+    let first = root(world)?;
+    let first_request = CheckRequest {
+        start: MachinePath(first.display().to_string().into()),
+        within: Vec::new(),
+        rules: Vec::new(),
+        fixing: Fixing::Fix,
+        writing: Writing::Write,
+    };
+    let cold = real_services(first, "proof-behavior")
+        .0
+        .check(first_request)?;
+    assert!(
+        cold.report.findings.is_empty(),
+        "the consumer is clean on the cold check"
+    );
+
+    let relocated = tempfile::tempdir()?;
+    let second = relocated.path();
+    let fresh_mtime = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_001_001);
+    copy_tree_with_mtime(first, second, fresh_mtime, false)?;
+
+    let second_request = CheckRequest {
+        start: MachinePath(second.display().to_string().into()),
+        within: Vec::new(),
+        rules: Vec::new(),
+        fixing: Fixing::Report,
+        writing: Writing::Write,
+    };
+    let failing: Arc<dyn tastemaker_core::outbound::analysis::interface::AnalysisPort> =
+        Arc::new(AnalysisFake {
+            fails: true,
+            ..AnalysisFake::default()
+        });
+    let hit = real_services_with_analysis(second, "proof-behavior", Arc::clone(&failing))
+        .0
+        .check(second_request.clone())?;
+    assert_eq!(
+        hit.report, cold.report,
+        "copied check.store must hit in a relocated worktree with fresh mtimes without running analysis"
+    );
+    assert_eq!(
+        hit.lock,
+        LockOutcome::Current,
+        "copied store answers with the lock current"
+    );
+
+    // Second check in the relocated worktree also hits cleanly with refreshed stamps.
+    let repeat = real_services_with_analysis(second, "proof-behavior", Arc::clone(&failing))
+        .0
+        .check(second_request.clone())?;
+    assert_eq!(
+        repeat.report, cold.report,
+        "repeat check in relocated worktree keeps hitting cache with refreshed stamps"
+    );
+
+    // Editing a repository file in the relocated worktree invalidates check.store and re-runs analysis.
+    write(second, "src/bad.txt", "bad\n")?;
+    let repo_miss = real_services_with_analysis(second, "proof-behavior", Arc::clone(&failing))
+        .0
+        .check(second_request.clone());
+    assert!(
+        matches!(repo_miss, Err(CheckError::Analysis(_))),
+        "editing a repo file in the relocated worktree must miss check.store"
+    );
+    let repo_rechecked = real_services(second, "proof-behavior")
+        .0
+        .check(second_request.clone())?;
+    assert_eq!(
+        repo_rechecked.report.findings.len(),
+        1,
+        "re-running analysis reports the new finding"
+    );
+
+    // Editing a package file in the relocated worktree invalidates check.store and re-runs analysis.
+    write(
+        second,
+        "p/package.toml",
+        "name = \"p\"\ndependencies = [{ package = \"a\", path = \"../a\" }]\n# edited\n",
+    )?;
+    let pkg_miss = real_services_with_analysis(second, "proof-behavior", failing)
+        .0
+        .check(second_request.clone());
+    assert!(
+        matches!(pkg_miss, Err(CheckError::Analysis(_))),
+        "editing a package file in the relocated worktree must miss check.store"
+    );
+    let pkg_rechecked = real_services(second, "proof-behavior")
+        .0
+        .check(second_request)?;
+    assert_eq!(
+        pkg_rechecked.report.findings.len(),
+        1,
+        "re-running analysis after package edit still reports the repo finding"
+    );
+
+    world.answer = "portable cache lifecycle holds".into();
+    Ok(())
+}
+
+/// Exercises `--rule` filtering end-to-end against a real consumer and on-disk `check.store`:
+/// cold filtered miss leaves `check.store` unpolluted, unknown rule returns `UnknownRule`, and
+/// warm `check.store` serves filtered queries without invoking analysis.
+#[when("the real consumer checks with rule filters across cold and warm stores")]
+fn rule_filter_lifecycle(world: &mut Behavior) -> Result<(), Failure> {
+    use tastemaker_core::inbound::use_cases::check::types::RuleFilter;
+    use tastemaker_core::outbound::analysis::fixtures::fake::AnalysisFake;
+    use tastemaker_values::domain::writing::types::Writing;
+
+    let project = root(world)?;
+    write(project, "src/bad.txt", "bad\n")?;
+    let start = MachinePath(project.display().to_string().into());
+    let store_path = project.join(".tastemaker_cache/check.store");
+
+    // Cold filtered run by leaf name: reports `a/marker` and must not write `check.store`.
+    let cold_filtered = real_services(project, "proof-behavior")
+        .0
+        .check(CheckRequest {
+            start: start.clone(),
+            within: Vec::new(),
+            rules: vec![RuleFilter("marker".into())],
+            fixing: Fixing::Fix,
+            writing: Writing::Write,
+        })?;
+    assert_eq!(cold_filtered.report.findings.len(), 1);
+    assert_eq!(
+        &*tastemaker_core::inbound::use_cases::check::fixtures::printed_rule(
+            &cold_filtered.report.findings[0]
+        )
+        .0,
+        "a/marker"
+    );
+    assert!(
+        !store_path.exists(),
+        "a cold --rule check must never write check.store"
+    );
+
+    // Unknown rule is refused with `CheckError::UnknownRule`.
+    let unknown = real_services(project, "proof-behavior")
+        .0
+        .check(CheckRequest {
+            start: start.clone(),
+            within: Vec::new(),
+            rules: vec![RuleFilter("nonexistent-rule".into())],
+            fixing: Fixing::Report,
+            writing: Writing::Write,
+        });
+    assert!(
+        matches!(unknown, Err(CheckError::UnknownRule { ref rule }) if rule == "nonexistent-rule"),
+        "unknown --rule must return UnknownRule, got {unknown:?}"
+    );
+
+    // Full check warms `check.store`.
+    let full = real_services(project, "proof-behavior")
+        .0
+        .check(CheckRequest {
+            start: start.clone(),
+            within: Vec::new(),
+            rules: Vec::new(),
+            fixing: Fixing::Report,
+            writing: Writing::Write,
+        })?;
+    assert_eq!(full.report.findings.len(), 1);
+    assert!(store_path.exists(), "a full check persists check.store");
+
+    // Warm `--rule` check hits `check.store` without running analysis.
+    let failing: Arc<dyn tastemaker_core::outbound::analysis::interface::AnalysisPort> =
+        Arc::new(AnalysisFake {
+            fails: true,
+            ..AnalysisFake::default()
+        });
+    let warm_hit = real_services_with_analysis(project, "proof-behavior", failing)
+        .0
+        .check(CheckRequest {
+            start,
+            within: Vec::new(),
+            rules: vec![RuleFilter("a/marker".into())],
+            fixing: Fixing::Report,
+            writing: Writing::Write,
+        })?;
+    assert_eq!(warm_hit.report, cold_filtered.report);
+
+    world.answer = "rule filter lifecycle holds".into();
     Ok(())
 }

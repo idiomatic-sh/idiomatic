@@ -19,19 +19,3 @@ pub(super) const GITIGNORE_TEXT: &str =
 pub(super) const TAG_TEXT: &str = "Signature: 8a477f597d28d172789f06886806bc55\n# The store of asymptote: rebuilt by any run, safe to delete.\n";
 /// The head of a check run with no commit to name.
 pub(super) const DETACHED: &str = "detached";
-/// A run that completed in the check that kept it.
-pub(super) const COMPLETED: &str = "completed";
-/// A run an earlier check completed, kept for a later check to reuse.
-pub(super) const RETAINED: &str = "retained";
-/// A run that exited with a code that is no verdict.
-pub(super) const EXITED: &str = "exited";
-/// A run a signal ended.
-pub(super) const SIGNALLED: &str = "signalled";
-/// A run past its timeout.
-pub(super) const TIMED_OUT: &str = "timed-out";
-/// A run that could not start.
-pub(super) const UNSTARTABLE: &str = "unstartable";
-/// A run whose output could not be read.
-pub(super) const UNREADABLE: &str = "unreadable";
-/// A run whose `JUnit` report contained failing or erroring test cases.
-pub(super) const TESTS_FAILED: &str = "tests-failed";

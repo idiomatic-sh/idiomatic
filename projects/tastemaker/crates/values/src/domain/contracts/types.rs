@@ -7,7 +7,7 @@ use crate::domain::definitions::types::Exactness;
 use crate::domain::paths::types::RepoPath;
 
 /// A placed file, and the content its template renders for it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Contract {
     /// The placed file.
     pub target: RepoPath,
@@ -74,7 +74,7 @@ pub enum Syntax {
 }
 
 /// One row of a shared relation the comparison reads, by the columns it compares.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DataRow {
     /// Which relation it is of.
     pub syntax: Syntax,
@@ -166,11 +166,11 @@ pub enum Mismatch {
 }
 
 /// The content a template renders for a placed file.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RenderedContent(pub Box<str>);
 
 /// A template entry, by its identity: what a `#template` finding is named after.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TemplateIdentity(pub Box<str>);
 
 /// A kind of a row, as the relation writes it: a shared kind, a kind of value.
@@ -202,7 +202,7 @@ pub struct RowKey(pub Box<str>);
 pub struct WrittenValue(pub Box<str>);
 
 /// Where a row of a document's data is in its file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RowPlace {
     /// At this byte range.
     At(ByteSpan),

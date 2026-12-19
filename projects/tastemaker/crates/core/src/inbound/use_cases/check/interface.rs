@@ -11,6 +11,7 @@ pub trait CheckUseCase: Send + Sync {
     /// # Errors
     ///
     /// `Repository`, `Manifest` or `Packages` when the workspace cannot be read, `Lock` when its lock is stale and the
-    /// request does not fix it, `Placement` when an entry's paths do not compile, `Analysis` when the lint call fails.
+    /// request does not fix it, `Placement` when an entry's paths do not compile, `Within` when a scoped path holds no
+    /// file, `UnknownRule` when a `--rule` filter matches no configured rule or check, `Analysis` when the lint call fails.
     fn check(&self, request: CheckRequest) -> Result<CheckReport, CheckError>;
 }

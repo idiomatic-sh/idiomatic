@@ -13,11 +13,14 @@ use crate::output::Format;
     reason = "clap fills these fields, the command hands them to the sibling `schemas` module and that module's tests read them; `pub` would publish them through the library's public arguments struct, and private fields would hide them from those tests"
 )]
 #[command(
-    after_help = "Examples:\n  tm check\n  tm check crates/core --format sarif\n  tm check --fix"
+    after_help = "Examples:\n  tm check\n  tm check crates/core --format sarif\n  tm check crates/core --rule module-cycles\n  tm check --fix"
 )]
 pub struct CheckArguments {
     /// Report only the findings at or beneath these paths, relative to the current directory.
     pub(super) paths: Vec<std::path::PathBuf>,
+    /// Check only rules or checks matching this id or trailing segment (filters a warm check.store on clean trees; narrows execution on edits without persisting partial results); repeat for more.
+    #[arg(long = "rule", value_name = "RULE", action = clap::ArgAction::Append)]
+    pub(super) rules: Vec<String>,
     /// Rewrite a stale or missing `tastemaker.lock`, then check.
     #[arg(long)]
     pub(super) fix: bool,
@@ -30,7 +33,7 @@ pub(super) fn answer(
     edge: &crate::edge::Edge,
     format: Format,
 ) -> Result<impl crate::output::Encoded + Ending + use<>, Outcome> {
-    let request = super::schemas::request(arguments.paths, arguments.fix, edge)
+    let request = super::schemas::request(arguments.paths, arguments.rules, arguments.fix, edge)
         .map_err(|error| crate::output::fail(&error, Outcome::Failure))?;
     let (check, validate) = super::composition::build(
         &edge.store,

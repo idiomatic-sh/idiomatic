@@ -73,6 +73,16 @@ enum Question {
     PlanSummary,
     /// Perf-only check run omits empty SARIF counters while mixed SARIF+perf keeps them.
     PerfOnlyVsMixed,
+    /// Shifted `Standing::Suppressed` in-source ignore prints a re-key note without altering JSON.
+    ShiftedSuppressedTerminal,
+    /// Shifted `Standing::Reported` baselined findings print a plural note with `--root` propagated.
+    ShiftedReportedRooted,
+    /// Non-matching `new` and `resolved` pairs (path, standing, rule, level, whole-file) emit no shifted note.
+    ShiftedNonMatching,
+    /// `--format github` annotates shifted `Suppressed` and `Reported` pairs with `--root` propagated.
+    ShiftedGithubRooted,
+    /// Shifted pair count caps at `min(new, resolved)` and `--format github` omits `--root` on default root.
+    ShiftedMinCapAndDefaultGithub,
 }
 
 /// The perf outcomes a run comes to.
@@ -538,6 +548,65 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             "perf: 0 regressed, 0 unseeded, 0 improved, 0 resolved, 8 held\n|0 new, 0 resolved; perf: 0 regressed, 0 unseeded, 0 improved, 0 resolved, 8 held\n",
         )),
     },
+    Case {
+        name: CaseName("shifted_in_source_ignore_prints_rekey_note_and_preserves_json"),
+        word: Word::Succeeds,
+        input: || Question::ShiftedSuppressedTerminal,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(concat!(
+            "src/use_case.rs: tastemaker/no-ok-on-result: `ok` drops this error (resolved)\n",
+            "src/use_case.rs:1100:13: tastemaker/no-ok-on-result: `ok` drops this error (an in-source ignore)\n",
+            "note: 1 in-source ignore likely shifted line fingerprint (line text, inline comment, or enclosing item changed); run `asymptote down` to re-key it\n",
+            "1 new, 1 resolved\n",
+            "|json-unchanged",
+        ))),
+    },
+    Case {
+        name: CaseName("shifted_reported_findings_print_plural_note_with_root_flag"),
+        word: Word::Succeeds,
+        input: || Question::ShiftedReportedRooted,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(concat!(
+            "src/a.rs: cargo-clippy/clippy::as_conversions: casting is discouraged (resolved)\n",
+            "src/a.rs:12:5: cargo-clippy/clippy::as_conversions: casting is discouraged\n",
+            "src/a.rs:20:5: cargo-clippy/clippy::as_conversions: casting is discouraged\n",
+            "note: 2 baselined findings likely shifted line fingerprint (line text, wrapping, or enclosing item changed); fix them, keep the baselined lines unchanged, or re-baseline with `asymptote up --root projects/tastemaker --reason <why>` and `asymptote down --root projects/tastemaker`\n",
+            "2 new, 1 resolved\n",
+        ))),
+    },
+    Case {
+        name: CaseName("non_matching_new_and_resolved_pairs_emit_no_shifted_hint"),
+        word: Word::Succeeds,
+        input: || Question::ShiftedNonMatching,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("no-shifted-hints")),
+    },
+    Case {
+        name: CaseName("github_format_annotates_shifted_suppressed_and_reported_pairs_with_root"),
+        word: Word::Succeeds,
+        input: || Question::ShiftedGithubRooted,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(concat!(
+            "::error file=src/a.rs,title=cargo-clippy/clippy%3A%3Aas_conversions::casting is discouraged (resolved; baselined line fingerprint likely shifted; fix it, keep the baselined line unchanged, or re-baseline with `asymptote up --root projects/tastemaker --reason <why>` and `asymptote down --root projects/tastemaker`)\n",
+            "::error file=src/a.rs,line=12,col=5,title=cargo-clippy/clippy%3A%3Aas_conversions::casting is discouraged (baselined line fingerprint likely shifted; fix it, keep the baselined line unchanged, or re-baseline with `asymptote up --root projects/tastemaker --reason <why>` and `asymptote down --root projects/tastemaker`)\n",
+            "::error file=src/use_case.rs,title=tastemaker/no-ok-on-result::`ok` drops this error (resolved; in-source ignore line fingerprint likely shifted; run `asymptote down --root projects/tastemaker` to re-key)\n",
+            "::error file=src/use_case.rs,line=1100,col=13,title=tastemaker/no-ok-on-result::`ok` drops this error (an in-source ignore; line fingerprint likely shifted; run `asymptote down --root projects/tastemaker` to re-key)\n",
+        ))),
+    },
+    Case {
+        name: CaseName("shifted_pair_count_caps_at_min_and_default_root_github_omits_root_flag"),
+        word: Word::Succeeds,
+        input: || Question::ShiftedMinCapAndDefaultGithub,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(concat!(
+            "src/a.rs: lint/r: msg (resolved)\n",
+            "src/a.rs:10:1: lint/r: msg\n",
+            "src/a.rs:11:1: lint/r: msg\n",
+            "src/a.rs:12:1: lint/r: msg\n",
+            "note: 1 baselined finding likely shifted line fingerprint (line text, wrapping, or enclosing item changed); fix it, keep the baselined line unchanged, or re-baseline with `asymptote up --reason <why>` and `asymptote down`\n",
+            "3 new, 1 resolved\n",
+            "|",
+            "::error file=src/a.rs,title=lint/r::msg (resolved; baselined line fingerprint likely shifted; fix it, keep the baselined line unchanged, or re-baseline with `asymptote up --reason <why>` and `asymptote down`)\n",
+            "::error file=src/a.rs,line=10,col=1,title=lint/r::msg (baselined line fingerprint likely shifted; fix it, keep the baselined line unchanged, or re-baseline with `asymptote up --reason <why>` and `asymptote down`)\n",
+            "::error file=src/a.rs,line=11,col=1,title=lint/r::msg (baselined line fingerprint likely shifted; fix it, keep the baselined line unchanged, or re-baseline with `asymptote up --reason <why>` and `asymptote down`)\n",
+            "::error file=src/a.rs,line=12,col=1,title=lint/r::msg (baselined line fingerprint likely shifted; fix it, keep the baselined line unchanged, or re-baseline with `asymptote up --reason <why>` and `asymptote down`)\n",
+        ))),
+    },
 ];
 
 /// Reads a command line into this command's arguments.
@@ -903,6 +972,11 @@ fn subject(question: Input) -> Result<Value, Failure> {
         Question::GithubRootedHints => github_rooted_hints()?,
         Question::PlanSummary => plan_summary()?,
         Question::PerfOnlyVsMixed => perf_only_vs_mixed()?,
+        Question::ShiftedSuppressedTerminal => shifted_suppressed_terminal()?,
+        Question::ShiftedReportedRooted => shifted_reported_rooted()?,
+        Question::ShiftedNonMatching => shifted_non_matching()?,
+        Question::ShiftedGithubRooted => shifted_github_rooted()?,
+        Question::ShiftedMinCapAndDefaultGithub => shifted_min_cap_and_default_github()?,
         Question::Said(layout) => said(layout),
         Question::SaidTail(tail) => said_tail(tail),
         Question::Unanswered => {
@@ -1526,6 +1600,374 @@ fn perf_only_vs_mixed() -> Result<String, Failure> {
     )
     .map_err(|outcome| format!("{outcome:?}"))?;
     Ok(format!("{only_out}|{mixed_out}"))
+}
+
+/// Common coordinates for constructing shifted-fingerprint test findings and baseline records.
+struct FindingSpec<'a> {
+    /// The tool id.
+    tool: &'a str,
+    /// The rule id.
+    rule: &'a str,
+    /// The product-relative file path.
+    path: &'a str,
+    /// The severity level.
+    level: asymptote_values::domain::violations::types::Level,
+    /// The diagnostic message.
+    message: &'a str,
+}
+
+/// Builds a resolved baseline record for shifted-fingerprint tests.
+fn resolved_entry(
+    spec: &FindingSpec<'_>,
+    standing: asymptote_values::domain::violations::types::Standing,
+    fingerprint: asymptote_values::domain::violations::types::Fingerprint,
+    count: u32,
+) -> asymptote_values::domain::judgement::types::Resolved {
+    use asymptote_values::domain::judgement::types::{Resolution, Resolved};
+    use asymptote_values::domain::operations::types::{Day, Provenance, Record};
+    use asymptote_values::domain::violations::types::{
+        Id, Key, MessageText, RepoPath, RuleId, Standing,
+    };
+    Resolved {
+        record: Record {
+            id: Id(format!(
+                "{}-{}-{}-{:016x}",
+                spec.tool, spec.rule, spec.path, fingerprint.0
+            )
+            .into()),
+            key: Key {
+                tool: ToolId(spec.tool.into()),
+                rule: RuleId(spec.rule.into()),
+                path: RepoPath(spec.path.into()),
+                level: spec.level,
+                standing,
+                fingerprint,
+            },
+            count: Count(count),
+            message: MessageText(spec.message.into()),
+            since_rev: Provenance::Unknown,
+            since: Day("2026-12-01".into()),
+            reasons: match standing {
+                Standing::Reported => vec![Reason("baselined".into())],
+                Standing::Suppressed => Vec::new(),
+            },
+        },
+        count: Count(count),
+        remaining: Count(0),
+        resolution: Resolution::NotReported,
+    }
+}
+
+/// Builds a new line-located violation for shifted-fingerprint tests.
+fn new_entry(
+    spec: &FindingSpec<'_>,
+    line: u32,
+    column: u32,
+    suppression: asymptote_values::domain::violations::types::Suppression,
+    fingerprint: u64,
+) -> asymptote_values::domain::violations::types::Violation {
+    use asymptote_values::domain::violations::types::{
+        ColumnNumber, Fingerprint, Fingerprinted, LineNumber, MessageText, Place, RepoPath, RuleId,
+        Violation,
+    };
+    Violation {
+        path: RepoPath(spec.path.into()),
+        place: Place::At(LineNumber(line), ColumnNumber(column)),
+        tool: ToolId(spec.tool.into()),
+        rule: RuleId(spec.rule.into()),
+        level: spec.level,
+        suppression,
+        message: MessageText(spec.message.into()),
+        fingerprint: Fingerprinted::Known(Fingerprint(fingerprint)),
+    }
+}
+
+/// Verifies a shifted `Standing::Suppressed` in-source ignore emits a re-key note without altering JSON.
+fn shifted_suppressed_terminal() -> Result<String, Failure> {
+    use asymptote_values::domain::violations::types::{
+        Fingerprint, Justification, Level, Standing, Suppression,
+    };
+    let spec = FindingSpec {
+        tool: "tastemaker",
+        rule: "no-ok-on-result",
+        path: "src/use_case.rs",
+        level: Level::Error,
+        message: "`ok` drops this error",
+    };
+    let mut checked = report(Verdict::Changed);
+    checked.outcome.resolved.push(resolved_entry(
+        &spec,
+        Standing::Suppressed,
+        Fingerprint(0x1111),
+        1,
+    ));
+    checked.outcome.new.push(new_entry(
+        &spec,
+        1100,
+        13,
+        Suppression::Suppressed(Justification("packages probe".into())),
+        0x2222,
+    ));
+    let json = serde_json::to_value(super::CheckReportSchema::from(&checked))
+        .map_err(|error| error.to_string())?;
+    let keys: Vec<&str> = json
+        .as_object()
+        .map(|object| object.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    assert_eq!(
+        keys,
+        vec!["since", "summary", "suppressed", "tools", "violations"],
+        "JSON schema keys stay backwards-compatible"
+    );
+    let bmf_tools = std::collections::BTreeMap::new();
+    let edge = test_edge(crate::output::Format::Terminal, None);
+    let (printed, _) = answered(
+        Layout::Product,
+        &edge,
+        asymptote_core::inbound::use_cases::check::types::CheckMode::Run,
+        vec![(".".to_owned(), Ok(checked))],
+        None,
+        &bmf_tools,
+    )
+    .map_err(|outcome| format!("{outcome:?}"))?;
+    Ok(format!("{printed}|json-unchanged"))
+}
+
+/// Verifies plural shifted `Standing::Reported` findings propagate `--root` into `up` and `down` hints.
+fn shifted_reported_rooted() -> Result<String, Failure> {
+    use asymptote_values::domain::violations::types::{Fingerprint, Level, Standing, Suppression};
+    let spec = FindingSpec {
+        tool: "cargo-clippy",
+        rule: "clippy::as_conversions",
+        path: "src/a.rs",
+        level: Level::Warning,
+        message: "casting is discouraged",
+    };
+    let mut checked = report(Verdict::Changed);
+    checked.outcome.resolved.push(resolved_entry(
+        &spec,
+        Standing::Reported,
+        Fingerprint(0x3333),
+        2,
+    ));
+    checked
+        .outcome
+        .new
+        .push(new_entry(&spec, 12, 5, Suppression::Unsuppressed, 0x4444));
+    checked
+        .outcome
+        .new
+        .push(new_entry(&spec, 20, 5, Suppression::Unsuppressed, 0x5555));
+    let bmf_tools = std::collections::BTreeMap::new();
+    let edge = test_edge(crate::output::Format::Terminal, Some("projects/tastemaker"));
+    let (printed, _) = answered(
+        Layout::Product,
+        &edge,
+        asymptote_core::inbound::use_cases::check::types::CheckMode::Run,
+        vec![(".".to_owned(), Ok(checked))],
+        None,
+        &bmf_tools,
+    )
+    .map_err(|outcome| format!("{outcome:?}"))?;
+    Ok(printed.to_string())
+}
+
+/// Renders `checked` under `format` and optional `--root` for shifted-fingerprint tests.
+fn render_checked(
+    checked: CheckReport,
+    format: crate::output::Format,
+    root: Option<&str>,
+) -> Result<String, Failure> {
+    let bmf_tools = std::collections::BTreeMap::new();
+    let edge = test_edge(format, root);
+    let (printed, _) = answered(
+        Layout::Product,
+        &edge,
+        asymptote_core::inbound::use_cases::check::types::CheckMode::Run,
+        vec![(".".to_owned(), Ok(checked))],
+        None,
+        &bmf_tools,
+    )
+    .map_err(|outcome| format!("{outcome:?}"))?;
+    Ok(printed.to_string())
+}
+
+/// Verifies mismatched path, standing, rule, level, or whole-file pairs never trigger shifted hints.
+fn shifted_non_matching() -> Result<String, Failure> {
+    use asymptote_values::domain::violations::constants::WHOLE_FILE;
+    use asymptote_values::domain::violations::types::{
+        Fingerprint, Justification, Level, Standing, Suppression,
+    };
+    let spec = |rule, path, level| FindingSpec {
+        tool: "lint",
+        rule,
+        path,
+        level,
+        message: "msg",
+    };
+    let pairs = [
+        (
+            spec("r-path", "src/a.rs", Level::Warning),
+            Standing::Reported,
+            Fingerprint(0x10),
+            spec("r-path", "src/b.rs", Level::Warning),
+            Suppression::Unsuppressed,
+            5_u32,
+        ),
+        (
+            spec("r-standing", "src/same.rs", Level::Error),
+            Standing::Suppressed,
+            Fingerprint(0x20),
+            spec("r-standing", "src/same.rs", Level::Error),
+            Suppression::Unsuppressed,
+            7_u32,
+        ),
+        (
+            spec("r-old", "src/same.rs", Level::Warning),
+            Standing::Reported,
+            Fingerprint(0x30),
+            spec("r-new", "src/same.rs", Level::Warning),
+            Suppression::Unsuppressed,
+            8_u32,
+        ),
+        (
+            spec("r-level", "src/same.rs", Level::Warning),
+            Standing::Reported,
+            Fingerprint(0x40),
+            spec("r-level", "src/same.rs", Level::Error),
+            Suppression::Unsuppressed,
+            9_u32,
+        ),
+        (
+            spec("r-whole", "src/same.rs", Level::Warning),
+            Standing::Reported,
+            WHOLE_FILE,
+            spec("r-whole", "src/same.rs", Level::Warning),
+            Suppression::Unsuppressed,
+            10_u32,
+        ),
+        (
+            spec("r-ignore-added", "src/same.rs", Level::Error),
+            Standing::Reported,
+            Fingerprint(0x60),
+            spec("r-ignore-added", "src/same.rs", Level::Error),
+            Suppression::Suppressed(Justification("reason".into())),
+            11_u32,
+        ),
+    ];
+    let mut checked = report(Verdict::Changed);
+    for (old_spec, standing, old_fp, new_spec, suppression, line) in pairs {
+        checked
+            .outcome
+            .resolved
+            .push(resolved_entry(&old_spec, standing, old_fp, 1));
+        checked.outcome.new.push(new_entry(
+            &new_spec,
+            line,
+            1,
+            suppression,
+            u64::from(line) + 0x100,
+        ));
+    }
+    let terminal_text = render_checked(checked.clone(), crate::output::Format::Terminal, None)?;
+    assert!(
+        !terminal_text.contains("note:") && !terminal_text.contains("shifted"),
+        "terminal must not emit shifted hints for non-matching pairs: {terminal_text}"
+    );
+    let github_text = render_checked(checked, crate::output::Format::Github, None)?;
+    assert!(
+        !github_text.contains("shifted"),
+        "github format must not emit shifted hints for non-matching pairs: {github_text}"
+    );
+    Ok("no-shifted-hints".to_owned())
+}
+
+/// Verifies `--format github` renders shifted hints with `--root` for both `Reported` and `Suppressed`.
+fn shifted_github_rooted() -> Result<String, Failure> {
+    use asymptote_values::domain::violations::types::{
+        Fingerprint, Justification, Level, Standing, Suppression,
+    };
+    let reported_spec = FindingSpec {
+        tool: "cargo-clippy",
+        rule: "clippy::as_conversions",
+        path: "src/a.rs",
+        level: Level::Warning,
+        message: "casting is discouraged",
+    };
+    let suppressed_spec = FindingSpec {
+        tool: "tastemaker",
+        rule: "no-ok-on-result",
+        path: "src/use_case.rs",
+        level: Level::Error,
+        message: "`ok` drops this error",
+    };
+    let mut checked = report(Verdict::Changed);
+    checked.outcome.resolved.push(resolved_entry(
+        &reported_spec,
+        Standing::Reported,
+        Fingerprint(0x1001),
+        1,
+    ));
+    checked.outcome.new.push(new_entry(
+        &reported_spec,
+        12,
+        5,
+        Suppression::Unsuppressed,
+        0x1002,
+    ));
+    checked.outcome.resolved.push(resolved_entry(
+        &suppressed_spec,
+        Standing::Suppressed,
+        Fingerprint(0x2001),
+        1,
+    ));
+    checked.outcome.new.push(new_entry(
+        &suppressed_spec,
+        1100,
+        13,
+        Suppression::Suppressed(Justification("packages probe".into())),
+        0x2002,
+    ));
+    render_checked(
+        checked,
+        crate::output::Format::Github,
+        Some("projects/tastemaker"),
+    )
+}
+
+/// Verifies `min(new, resolved)` caps the shifted pair count and default-root GitHub output omits `--root`.
+fn shifted_min_cap_and_default_github() -> Result<String, Failure> {
+    use asymptote_values::domain::violations::types::{Fingerprint, Level, Standing, Suppression};
+    let spec = FindingSpec {
+        tool: "lint",
+        rule: "r",
+        path: "src/a.rs",
+        level: Level::Warning,
+        message: "msg",
+    };
+    let mut checked = report(Verdict::Changed);
+    checked.outcome.resolved.push(resolved_entry(
+        &spec,
+        Standing::Reported,
+        Fingerprint(0x9000),
+        1,
+    ));
+    for (line, fingerprint) in [
+        (10_u32, 0x9001_u64),
+        (11_u32, 0x9002_u64),
+        (12_u32, 0x9003_u64),
+    ] {
+        checked.outcome.new.push(new_entry(
+            &spec,
+            line,
+            1,
+            Suppression::Unsuppressed,
+            fingerprint,
+        ));
+    }
+    let terminal = render_checked(checked.clone(), crate::output::Format::Terminal, None)?;
+    let github = render_checked(checked, crate::output::Format::Github, None)?;
+    Ok(format!("{terminal}|{github}"))
 }
 
 #[test]

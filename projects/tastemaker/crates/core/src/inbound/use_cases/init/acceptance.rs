@@ -239,6 +239,7 @@ fn enforce(root: &std::path::Path, start: MachinePath) -> Result<(), Failure> {
     let request = CheckRequest {
         start,
         within: Vec::new(),
+        rules: Vec::new(),
         fixing: Fixing::Fix,
         writing: Writing::Write,
     };

@@ -13,6 +13,10 @@ pub enum Fixing {
     Fix,
 }
 
+/// A rule or check selector passed with `--rule`: matches an exact printed id or a trailing `/<segment>`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RuleFilter(pub Box<str>);
+
 /// What `check` is asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckRequest {
@@ -20,6 +24,8 @@ pub struct CheckRequest {
     pub start: MachinePath,
     /// Only the findings at or beneath these paths are reported; none means every finding.
     pub within: Vec<RepoPath>,
+    /// Only the rules or checks matching these ids are evaluated and reported; none means every rule.
+    pub rules: Vec<RuleFilter>,
     /// Whether a stale lock is rewritten.
     pub fixing: Fixing,
     /// Whether the check writes its lock, or `-n/--dry-run` only says it would.
@@ -78,4 +84,13 @@ pub struct Listing {
     pub files: Vec<RepoPath>,
     /// The symbolic links, sorted.
     pub links: Vec<RepoPath>,
+}
+
+/// Whether two sorted file inventories hold identical locations and content digests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InventoryMatch {
+    /// Every file matches in location and digest (and stamp when unreadable).
+    Same,
+    /// At least one file was added, removed, or changed.
+    Different,
 }

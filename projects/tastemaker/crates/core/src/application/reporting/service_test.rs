@@ -208,12 +208,12 @@ fn ignoring_comment(
                     tastemaker_values::domain::applications::types::CellValue::Span(
                         tastemaker_values::domain::comments::types::ByteSpan {
                             start: tastemaker_values::domain::findings::types::ByteOffset(10),
-                            end: tastemaker_values::domain::findings::types::ByteOffset(37),
+                            end: tastemaker_values::domain::findings::types::ByteOffset(47),
                         },
                     ),
                 ),
                 cell("doc", text_cell("false")),
-                cell("text", text_cell(" ignore: p/r - valid value")),
+                cell("text", text_cell(" tastemaker-ignore[p/r]: valid value")),
             ],
         }],
         ..Answers::default()
@@ -273,11 +273,11 @@ fn source_lines_survive_settlement() {
                 [
                     (
                         unplanned.clone(),
-                        "outside = 4 # ignore: p/r - not in plan\n",
+                        "outside = 4 # tastemaker-ignore[p/r]: not in plan\n",
                     ),
                     (
                         path.clone(),
-                        "first = 1 # ignore: p/r - valid value\nsecond = 2\n",
+                        "first = 1 # tastemaker-ignore[p/r]: valid value\nsecond = 2\n",
                     ),
                     (other.clone(), "last = 3\n"),
                 ]
@@ -288,10 +288,10 @@ fn source_lines_survive_settlement() {
         },
         &sets,
         &|identity| match &*identity.parts.0[2] {
-            "first = 1 # ignore: p/r - valid value" => Fingerprint(11),
+            "first = 1 # tastemaker-ignore[p/r]: valid value" => Fingerprint(11),
             "second = 2" => Fingerprint(22),
             "last = 3" => Fingerprint(33),
-            "outside = 4 # ignore: p/r - not in plan" => Fingerprint(44),
+            "outside = 4 # tastemaker-ignore[p/r]: not in plan" => Fingerprint(44),
             text => panic!("unexpected source identity: {text}"),
         },
     )
@@ -325,6 +325,7 @@ fn succeeds() {
     a_file_that_has_what_it_had_is_not_read_again();
     an_allow_pattern_that_does_not_compile_is_refused();
     injected_sources_change_identity();
+    contract_dependencies();
     unreadable_contract_target_reports_unknown();
     run(CASES, Word::Succeeds, |scenario| {
         Ok::<_, Failure>(subject(scenario))
@@ -385,7 +386,7 @@ fn a_file_that_has_what_it_had_is_not_read_again() {
                                 (
                                     at.clone(),
                                     super::service::source(FileText(
-                                        "first = 1 # ignore: p/r - valid value\nsecond = 2\n"
+                                        "first = 1 # tastemaker-ignore[p/r]: valid value\nsecond = 2\n"
                                             .into(),
                                     )),
                                 )
@@ -667,6 +668,73 @@ fn injected_sources_change_identity() {
         report.findings[0].fingerprint
     };
     assert_ne!(identity("a=1"), identity("long_name=42"));
+}
+
+/// A target's own digest can be stable while its rendering or incoming rule answers change.
+fn contract_dependencies() {
+    use tastemaker_values::domain::contracts::types::{
+        Contract, RenderedContent, TemplateIdentity,
+    };
+    use tastemaker_values::domain::definitions::types::Exactness;
+    use tastemaker_values::domain::files::types::FileText;
+    let target = RepoPath("demo/file.txt".into());
+    let plan = |text: &str| Plan {
+        contracts: vec![Contract {
+            target: target.clone(),
+            rendered: RepoPath("rendered/demo/file.txt".into()),
+            text: RenderedContent(text.into()),
+            identity: TemplateIdentity("demo".into()),
+            exact: Exactness::Verbatim,
+        }],
+        ..Plan::default()
+    };
+    let check = |plan: &Plan, reuse: &Reuse, read: bool| {
+        report(
+            Reported {
+                plan,
+                answers: Answers::default(),
+                findings: Vec::new(),
+                within: &[],
+                reuse,
+            },
+            &|wanted| {
+                assert_eq!(
+                    wanted,
+                    if read {
+                        std::slice::from_ref(&target)
+                    } else {
+                        &[]
+                    }
+                );
+                Ok::<_, std::convert::Infallible>(SourceFiles(
+                    wanted
+                        .iter()
+                        .map(|path| {
+                            (
+                                path.clone(),
+                                super::service::source(FileText("actual\n".into())),
+                            )
+                        })
+                        .collect(),
+                ))
+            },
+            &sets,
+            &|_| Fingerprint(1),
+        )
+        .unwrap_or_else(|error| panic!("report: {error}"))
+    };
+    let first = check(&plan("expected\n"), &Reuse::default(), true);
+    assert_eq!(first.findings.len(), 1);
+    let reuse = Reuse {
+        incoming: first.sourced.clone(),
+        findings: first.findings.clone(),
+        suppressed: first.suppressed.clone(),
+    };
+    assert_eq!(check(&plan("expected\n"), &reuse, false), first);
+    let corrected = check(&plan("actual\n"), &reuse, true);
+    assert!(corrected.findings.is_empty());
+    assert_eq!(corrected, check(&plan("actual\n"), &Reuse::default(), true));
+    assert!(check(&Plan::default(), &reuse, false).findings.is_empty());
 }
 
 /// Application-level `mismatches` reports `#unknown` when `read` returns `None`, never substituting empty text.

@@ -18,9 +18,11 @@ pub struct Wanted {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DefinitionFile(pub Box<str>);
 
-/// A definition file a load read: its package's directory and its path within it.
+/// A definition file a load read: its package, its package's directory, and its path within it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ReadFile {
+    /// The package's name.
+    pub package: tastemaker_values::domain::packages::types::PackageName,
     /// The package's directory.
     pub directory: tastemaker_values::domain::packages::types::PackageRoot,
     /// The file, relative to the package.

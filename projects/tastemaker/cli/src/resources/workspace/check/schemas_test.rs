@@ -96,9 +96,14 @@ fn refused() -> Result<Value, Failure> {
         Format::Terminal,
         tastemaker_values::domain::writing::types::Writing::Write,
     );
-    let error = super::request(parsed.arguments.paths, parsed.arguments.fix, &edge)
-        .err()
-        .ok_or(Next::Report)?;
+    let error = super::request(
+        parsed.arguments.paths,
+        parsed.arguments.rules,
+        parsed.arguments.fix,
+        &edge,
+    )
+    .err()
+    .ok_or(Next::Report)?;
     Err(error.next())
 }
 

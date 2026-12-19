@@ -55,6 +55,7 @@ tm check
   --no-color
   --quiet -q
   --root <ROOT>
+  --rule <RULE>
   --timings <TIMINGS>
   <PATHS>
 tm validate

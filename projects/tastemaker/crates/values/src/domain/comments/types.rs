@@ -16,7 +16,7 @@ pub struct ByteSpan {
 }
 
 /// What a comment is.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CommentKind {
     /// The body of a single-line comment, without language-specific delimiters.
     Line(CommentBody),
@@ -44,7 +44,7 @@ pub enum Passing {
 }
 
 /// One comment of a file.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Comment {
     /// Where it is.
     pub span: ByteSpan,
@@ -78,15 +78,6 @@ pub struct SourceLines {
     pub comments: Vec<ByteSpan>,
     /// The byte ranges of the comments a finding's shown line passes over, sorted.
     pub passed: Vec<ByteSpan>,
-}
-
-/// What remains after a recognized ignore marker, before syntax validation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IgnoreMarker<'a> {
-    /// The bracketed rule and its reason.
-    Bracketed(CommentText<'a>),
-    /// The original dash-separated rule and reason.
-    Legacy(CommentText<'a>),
 }
 
 /// What follows a line comment's marker.
