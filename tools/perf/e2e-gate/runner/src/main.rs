@@ -64,14 +64,310 @@ use ryo_python::settings::{PythonTargetVersion, Settings};
 use ryo_query::inbound::use_cases::query::types::SessionReportSelection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::{BufWriter, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+
+static NEXT_PROFILE_SESSION: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Default, Clone)]
+struct PointAgg {
+    calls: u64,
+    incl_ns: u64,
+    self_ns: u64,
+    counts: HashMap<&'static str, u64>,
+    outcomes: HashMap<&'static str, u64>,
+}
+
+impl PointAgg {
+    fn merge_from(&mut self, other: &PointAgg) {
+        self.calls = self.calls.saturating_add(other.calls);
+        self.incl_ns = self.incl_ns.saturating_add(other.incl_ns);
+        self.self_ns = self.self_ns.saturating_add(other.self_ns);
+        for (&k, &v) in &other.counts {
+            *self.counts.entry(k).or_insert(0) += v;
+        }
+        for (&k, &v) in &other.outcomes {
+            *self.outcomes.entry(k).or_insert(0) += v;
+        }
+    }
+}
+
+struct ActiveSpan {
+    point: &'static str,
+    entered: Instant,
+    child_ns: u64,
+}
+
+struct LocalProfile {
+    session_id: u64,
+    shared: Arc<Mutex<HashMap<&'static str, PointAgg>>>,
+    stack: Vec<ActiveSpan>,
+    pending: HashMap<&'static str, PointAgg>,
+}
+
+impl LocalProfile {
+    fn flush(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        if let Ok(mut guard) = self.shared.lock() {
+            for (pt, agg) in self.pending.drain() {
+                guard.entry(pt).or_default().merge_from(&agg);
+            }
+        }
+    }
+}
+
+thread_local! {
+    static LOCAL_PROFILE: RefCell<Option<LocalProfile>> = const { RefCell::new(None) };
+}
+
+#[derive(Clone)]
+struct TimedProfileInstruments {
+    session_id: u64,
+    slots: Arc<Mutex<Vec<Arc<Mutex<HashMap<&'static str, PointAgg>>>>>>,
+    pack_hits: Arc<AtomicUsize>,
+    pack_misses: Arc<AtomicUsize>,
+}
+
+#[derive(Serialize)]
+struct PointProfileRow {
+    point: String,
+    calls: u64,
+    self_ms: f64,
+    incl_ms: f64,
+    self_pct: f64,
+    self_ns_per_call: f64,
+    counts: BTreeMap<String, u64>,
+    outcomes: BTreeMap<String, u64>,
+}
+
+#[derive(Serialize)]
+struct ProfileReport {
+    total_self_ms: f64,
+    threads: usize,
+    points: Vec<PointProfileRow>,
+}
+
+impl TimedProfileInstruments {
+    fn new() -> Self {
+        Self {
+            session_id: NEXT_PROFILE_SESSION.fetch_add(1, Ordering::Relaxed),
+            slots: Arc::new(Mutex::new(Vec::new())),
+            pack_hits: Arc::new(AtomicUsize::new(0)),
+            pack_misses: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    fn with_local<R>(&self, f: impl FnOnce(&mut LocalProfile) -> R) -> R {
+        LOCAL_PROFILE.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            let needs_init = match slot.as_ref() {
+                Some(lp) => lp.session_id != self.session_id,
+                None => true,
+            };
+            if needs_init {
+                if let Some(prev) = slot.as_mut() {
+                    prev.flush();
+                }
+                let shared = Arc::new(Mutex::new(HashMap::new()));
+                if let Ok(mut guard) = self.slots.lock() {
+                    guard.push(Arc::clone(&shared));
+                }
+                *slot = Some(LocalProfile {
+                    session_id: self.session_id,
+                    shared,
+                    stack: Vec::with_capacity(32),
+                    pending: HashMap::new(),
+                });
+            }
+            f(slot.as_mut().expect("local profile initialized"))
+        })
+    }
+
+    fn pack_counts(&self) -> (usize, usize) {
+        (
+            self.pack_hits.load(Ordering::Relaxed),
+            self.pack_misses.load(Ordering::Relaxed),
+        )
+    }
+
+    fn report(&self) -> ProfileReport {
+        LOCAL_PROFILE.with(|cell| {
+            if let Some(lp) = cell.borrow_mut().as_mut()
+                && lp.session_id == self.session_id
+            {
+                lp.flush();
+            }
+        });
+        let mut merged: HashMap<&'static str, PointAgg> = HashMap::new();
+        let threads = if let Ok(slots) = self.slots.lock() {
+            for slot in slots.iter() {
+                if let Ok(guard) = slot.lock() {
+                    for (&pt, agg) in guard.iter() {
+                        merged.entry(pt).or_default().merge_from(agg);
+                    }
+                }
+            }
+            slots.len()
+        } else {
+            0
+        };
+        let total_self_ns: u64 = merged.values().map(|a| a.self_ns).sum();
+        let total_self_ms = total_self_ns as f64 / 1_000_000.0;
+        let mut rows: Vec<PointProfileRow> = merged
+            .into_iter()
+            .map(|(pt, agg)| {
+                let self_ms = agg.self_ns as f64 / 1_000_000.0;
+                let incl_ms = agg.incl_ns as f64 / 1_000_000.0;
+                let self_pct = if total_self_ns > 0 {
+                    (agg.self_ns as f64) * 100.0 / (total_self_ns as f64)
+                } else {
+                    0.0
+                };
+                let self_ns_per_call = if agg.calls > 0 {
+                    agg.self_ns as f64 / agg.calls as f64
+                } else {
+                    0.0
+                };
+                PointProfileRow {
+                    point: pt.to_owned(),
+                    calls: agg.calls,
+                    self_ms,
+                    incl_ms,
+                    self_pct,
+                    self_ns_per_call,
+                    counts: agg.counts.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+                    outcomes: agg.outcomes.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+                }
+            })
+            .collect();
+        rows.sort_by(|a, b| {
+            b.self_ms
+                .total_cmp(&a.self_ms)
+                .then_with(|| b.incl_ms.total_cmp(&a.incl_ms))
+                .then_with(|| a.point.cmp(&b.point))
+        });
+        ProfileReport {
+            total_self_ms,
+            threads,
+            points: rows,
+        }
+    }
+}
+
+impl Instruments for TimedProfileInstruments {
+    type Start = ();
+
+    #[inline]
+    fn enter(&self, point: PointName) -> Self::Start {
+        let name: &'static str = point.into();
+        let now = Instant::now();
+        self.with_local(|lp| {
+            lp.stack.push(ActiveSpan {
+                point: name,
+                entered: now,
+                child_ns: 0,
+            });
+        });
+    }
+
+    #[inline]
+    fn leave(&self, _start: Self::Start, counts: &[MeasurementCount]) {
+        let now = Instant::now();
+        self.with_local(|lp| {
+            let Some(span) = lp.stack.pop() else {
+                return;
+            };
+            let elapsed_ns = now.saturating_duration_since(span.entered).as_nanos() as u64;
+            let self_ns = elapsed_ns.saturating_sub(span.child_ns);
+            if let Some(parent) = lp.stack.last_mut() {
+                parent.child_ns = parent.child_ns.saturating_add(elapsed_ns);
+            }
+            let entry = lp.pending.entry(span.point).or_default();
+            entry.calls = entry.calls.saturating_add(1);
+            entry.incl_ns = entry.incl_ns.saturating_add(elapsed_ns);
+            entry.self_ns = entry.self_ns.saturating_add(self_ns);
+            for count in counts {
+                let name: &'static str = count.name.into();
+                let value: u64 = count.value.into();
+                *entry.counts.entry(name).or_insert(0) += value;
+            }
+            if lp.stack.is_empty() {
+                lp.flush();
+            }
+        });
+    }
+
+    #[inline]
+    fn outcome(&self, point: PointName, outcome: OutcomeName) {
+        if point == const { point_literal(b"load.group") } {
+            if outcome == const { outcome_literal(b"hit") } {
+                self.pack_hits.fetch_add(1, Ordering::Relaxed);
+            } else if outcome == const { outcome_literal(b"miss") } {
+                self.pack_misses.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let pt: &'static str = point.into();
+        let out: &'static str = outcome.into();
+        self.with_local(|lp| {
+            let entry = lp.pending.entry(pt).or_default();
+            *entry.outcomes.entry(out).or_insert(0) += 1;
+            if lp.stack.is_empty() {
+                lp.flush();
+            }
+        });
+    }
+}
+
+fn emit_profile_report(report: &ProfileReport, dest: &Path) -> Result<(), String> {
+    eprintln!(
+        "\n=== KIT POINT PROFILE (total_self={:.1}ms across {} threads, {} points) ===",
+        report.total_self_ms,
+        report.threads,
+        report.points.len()
+    );
+    eprintln!(
+        "{:>7} {:>6} {:>9} {:>10} {:>9}  {}",
+        "SELF_MS", "SELF%", "INCL_MS", "CALLS", "NS/CALL", "POINT [counts / outcomes]"
+    );
+    for row in report.points.iter().take(30) {
+        let mut extras = Vec::new();
+        for (k, v) in &row.counts {
+            extras.push(format!("{k}={v}"));
+        }
+        for (k, v) in &row.outcomes {
+            extras.push(format!("out:{k}={v}"));
+        }
+        let extra_str = if extras.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", extras.join(" "))
+        };
+        eprintln!(
+            "{:7.1} {:5.1}% {:9.1} {:10} {:9.0}  {}{}",
+            row.self_ms, row.self_pct, row.incl_ms, row.calls, row.self_ns_per_call, row.point, extra_str
+        );
+    }
+    if dest != Path::new("-") {
+        if let Some(parent) = dest.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|e| format!("create profile dir: {e}"))?;
+        }
+        let file = fs::File::create(dest).map_err(|e| format!("create {}: {e}", dest.display()))?;
+        serde_json::to_writer_pretty(BufWriter::new(file), report)
+            .map_err(|e| format!("write profile JSON: {e}"))?;
+    }
+    Ok(())
+}
 
 #[derive(Clone, Default)]
 struct PackHitInstruments {
@@ -345,6 +641,7 @@ struct Cli {
     py_target: String,
     dump_jsonl: Option<PathBuf>,
     dump_dedup_jsonl: Option<PathBuf>,
+    profile_points: Option<PathBuf>,
 }
 
 fn parse_cli() -> Result<Cli, String> {
@@ -373,6 +670,7 @@ fn parse_cli() -> Result<Cli, String> {
     let mut py_target = String::from("3.10");
     let mut dump_jsonl = None;
     let mut dump_dedup_jsonl = None;
+    let mut profile_points = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -424,6 +722,7 @@ fn parse_cli() -> Result<Cli, String> {
             "--py-target" => py_target = next(&mut i)?,
             "--dump-jsonl" => dump_jsonl = Some(PathBuf::from(next(&mut i)?)),
             "--dump-dedup-jsonl" => dump_dedup_jsonl = Some(PathBuf::from(next(&mut i)?)),
+            "--profile-points" => profile_points = Some(PathBuf::from(next(&mut i)?)),
             other => return Err(format!("unknown argument: {other}")),
         }
         i += 1;
@@ -470,6 +769,7 @@ fn parse_cli() -> Result<Cli, String> {
         py_target,
         dump_jsonl,
         dump_dedup_jsonl,
+        profile_points,
     })
 }
 
@@ -2253,10 +2553,29 @@ fn run_cli_pass(
     cache_dir: Option<&Path>,
     requests: Vec<QueryRequest>,
     measure_pack_hits: bool,
+    profile_points: Option<&Path>,
 ) -> Result<PassSummary, String> {
     #[cfg(not(test))]
     {
-        if measure_pack_hits {
+        if let Some(dest) = profile_points {
+            let prof_kit = TimedProfileInstruments::new();
+            let mut summary = run_once(
+                meta,
+                py_target,
+                workers,
+                cache_dir,
+                requests,
+                prof_kit.clone(),
+            )?;
+            if measure_pack_hits {
+                let (hits, misses) = prof_kit.pack_counts();
+                summary.ryopack_hits = Some(hits);
+                summary.ryopack_misses = Some(misses);
+            }
+            let report = prof_kit.report();
+            emit_profile_report(&report, dest)?;
+            Ok(summary)
+        } else if measure_pack_hits {
             let pack_kit = PackHitInstruments::default();
             let mut summary = run_once(
                 meta,
@@ -2290,7 +2609,10 @@ fn run_cli_pass(
             cache_dir,
             requests,
             measure_pack_hits,
+            profile_points,
             PackHitInstruments::default().counts(),
+            TimedProfileInstruments::new().pack_counts(),
+            emit_profile_report,
         );
         unreachable!("CLI main is not executed under unit tests")
     }
@@ -2372,6 +2694,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cli.cache_dir.as_deref(),
         requests.clone(),
         incremental_info.is_some(),
+        cli.profile_points.as_deref(),
     )?;
     if let Some((ref edited_file, ref scope)) = incremental_info {
         pass1.edited_file = Some(edited_file.clone());
@@ -2394,6 +2717,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             cli.cache_dir.as_deref(),
             requests,
             incremental_info.is_some(),
+            None,
         )?;
         if let Some((edited_file, scope)) = incremental_info {
             pass2.edited_file = Some(edited_file);
@@ -2895,5 +3219,37 @@ emit s subject "file" key("span");"#;
         assert_eq!(recorded_count(&second, "cache.read"), 1);
         assert_eq!(recorded_count(&second, "cache.read.decode"), 1);
         assert_eq!(recorded_count(&second, "cache.keep"), 0);
+    }
+
+    #[test]
+    fn timed_profile_instruments_tracks_nested_self_time_counts_and_outcomes() {
+        let kit = TimedProfileInstruments::new();
+        let outer = kit.enter(PointName::from("outer"));
+        let inner = kit.enter(PointName::from("inner"));
+        kit.outcome(PointName::from("inner"), OutcomeName::from("hit"));
+        kit.leave(
+            inner,
+            &[MeasurementCount {
+                name: instrumentation::CountName::from("rows"),
+                value: instrumentation::CountAmount::from(7),
+            }],
+        );
+        kit.leave(outer, &[]);
+        let worker_kit = kit.clone();
+        std::thread::spawn(move || {
+            let s = worker_kit.enter(PointName::from("inner"));
+            worker_kit.leave(s, &[]);
+        })
+        .join()
+        .expect("worker thread");
+        let rep = kit.report();
+        assert_eq!(rep.threads, 2);
+        let inner_row = rep.points.iter().find(|r| r.point == "inner").expect("inner");
+        assert_eq!(inner_row.calls, 2);
+        assert_eq!(inner_row.counts.get("rows"), Some(&7));
+        assert_eq!(inner_row.outcomes.get("hit"), Some(&1));
+        let outer_row = rep.points.iter().find(|r| r.point == "outer").expect("outer");
+        assert_eq!(outer_row.calls, 1);
+        assert!(outer_row.incl_ms >= outer_row.self_ms);
     }
 }
