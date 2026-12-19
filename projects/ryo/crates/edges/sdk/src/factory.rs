@@ -7,7 +7,6 @@ use crate::query::{
     CacheAdapter, CacheEntryServicePort, LanguageRegistrations, ReportAdapter,
     ReportEntryServicePort, Validator,
 };
-use crate::resources::query::cache::errors::CacheError;
 use crate::resources::query::cache::types::{
     CacheBuild, CacheLocation, CacheSettingsSchema, CacheStoreSpec,
 };
@@ -592,7 +591,13 @@ impl CacheAdapter<()> {
             location,
         };
         let selection = spec.cache_selection();
-        let workflow = build_minimal_workflow(selection, SchedulerSelection::Sequential, kit);
+        let workflow = LazyQueryUseCaseImpl::new(move || {
+            build_minimal_workflow(
+                selection.clone(),
+                SchedulerSelection::Sequential,
+                kit.clone(),
+            )
+        });
         CacheAdapter {
             entry: cache_composition::build(spec, workflow, Off),
         }
@@ -2522,10 +2527,6 @@ where
     let language_skips = language_skips_of(&linked, kit.clone());
     let cache_selection = cache.cache_selection();
     let pack_cache_selection = cache.pack_cache_selection();
-    let unidentified_reason = match cache.check_build_identity() {
-        Ok(()) => None,
-        Err(CacheError::Unidentified { reason } | CacheError::Io { reason }) => Some(reason),
-    };
     let pool_workers = QueryWorkers(u32::from(pool.workers));
     let closed_workers = if cache.closed_workers(pool_workers) == QueryWorkers(1_u32) {
         ClosedWorkersLimit::Capped(QueryWorkers(1_u32))
@@ -2554,7 +2555,8 @@ where
         closed_workers,
         session_report,
     });
-    let default_disk = template.build_disk(None);
+    let disk_template = Arc::clone(&template);
+    let default_disk = LazyQueryUseCaseImpl::new(move || disk_template.build_disk(None));
     let given_template = Arc::clone(&template);
     let given_use_case = LazyQueryUseCaseImpl::new(move || given_template.build_given());
     let skip_template = Arc::clone(&template);
@@ -2563,7 +2565,6 @@ where
         given_use_case,
         cache,
         move |skip_path: FilePath| skip_template.build_disk(Some(skip_path)),
-        unidentified_reason,
         report,
     );
     kit.leave(start, &[]);

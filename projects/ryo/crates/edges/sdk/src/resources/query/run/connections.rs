@@ -133,44 +133,91 @@ fn check_contained_relative(relative: &Path) -> PathContainment {
     state
 }
 
-/// Checks whether `full` (and its symlink targets or deepest existing ancestor) remains strictly
-/// beneath `canonical_root`.
-fn check_symlink_containment(canonical_root: &Path, full: &Path) -> PathContainment {
-    if let Ok(canon_full) = std::fs::canonicalize(full) {
-        return if canon_full.starts_with(canonical_root) {
-            PathContainment::Contained
-        } else {
-            PathContainment::Escapes
-        };
-    }
-    if let Ok(link_target) = std::fs::read_link(full) {
-        let resolved = if link_target.is_absolute() {
-            link_target
-        } else {
-            full.parent()
-                .map_or_else(|| link_target.clone(), |parent| parent.join(&link_target))
-        };
-        if let Some(normalized) = cache_types::resolve_absolute(None, &resolved)
-            && !normalized.starts_with(canonical_root)
-        {
-            return PathContainment::Escapes;
-        }
-        if !resolved.starts_with(canonical_root) {
-            return PathContainment::Escapes;
+/// Maximum symlink hops followed while verifying path containment.
+const MAX_SYMLINK_HOPS: usize = 40_usize;
+
+/// Lexically normalizes `.` and `..` components on an absolute path without consulting disk.
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
+            Component::RootDir => normalized.push(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                let _popped = normalized.pop();
+            }
+            Component::Normal(part) => normalized.push(part),
         }
     }
-    let mut ancestor = full.parent();
-    while let Some(dir) = ancestor {
-        if let Ok(canon_dir) = std::fs::canonicalize(dir) {
-            return if canon_dir.starts_with(canonical_root) {
+    normalized
+}
+
+/// Verifies that `path` lexically stays inside `canonical_root` and that its deepest existing
+/// ancestor also canonicalizes strictly beneath `canonical_root`.
+fn ancestor_stays_contained(canonical_root: &Path, path: &Path) -> PathContainment {
+    let normalized = normalize_lexical(path);
+    if !normalized.starts_with(canonical_root) {
+        return PathContainment::Escapes;
+    }
+    let mut ancestor = Some(normalized.as_path());
+    while let Some(current) = ancestor {
+        if let Ok(canon) = std::fs::canonicalize(current) {
+            return if canon.starts_with(canonical_root) {
                 PathContainment::Contained
             } else {
                 PathContainment::Escapes
             };
         }
-        ancestor = dir.parent();
+        ancestor = current.parent();
     }
     PathContainment::Escapes
+}
+
+/// Follows any symlinks on `current` (up to [`MAX_SYMLINK_HOPS`]), normalizing relative `..`
+/// targets and verifying both lexical containment and deepest existing ancestor containment.
+fn resolve_symlinks_contained(canonical_root: &Path, current: &mut PathBuf) -> PathContainment {
+    for _ in 0_usize..MAX_SYMLINK_HOPS {
+        let Ok(target) = std::fs::read_link(current.as_path()) else {
+            return ancestor_stays_contained(canonical_root, current);
+        };
+        let joined = if target.is_absolute() {
+            target
+        } else {
+            current
+                .parent()
+                .map_or_else(|| target.clone(), |parent| parent.join(&target))
+        };
+        let normalized = normalize_lexical(&joined);
+        if ancestor_stays_contained(canonical_root, &normalized) == PathContainment::Escapes {
+            return PathContainment::Escapes;
+        }
+        *current = normalized;
+    }
+    PathContainment::Escapes
+}
+
+/// Checks whether every component and symlink along `rel_path` beneath `canonical_root` remains
+/// strictly inside `canonical_root`, including dangling relative symlinks.
+fn check_symlink_containment(canonical_root: &Path, rel_path: &Path) -> PathContainment {
+    let mut current = canonical_root.to_path_buf();
+    for component in rel_path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(segment) => {
+                current.push(segment);
+                if resolve_symlinks_contained(canonical_root, &mut current)
+                    == PathContainment::Escapes
+                {
+                    return PathContainment::Escapes;
+                }
+            }
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return PathContainment::Escapes;
+            }
+        }
+    }
+    ancestor_stays_contained(canonical_root, &current)
 }
 
 impl MissingServicePort for MissingContributionService {
@@ -186,10 +233,10 @@ impl MissingServicePort for MissingContributionService {
         let Ok(canonical_root) = std::fs::canonicalize(root_str) else {
             return ToolMessage::from(PATH_ESCAPES_ROOT_MESSAGE.to_owned());
         };
-        let full = canonical_root.join(rel_path);
-        if check_symlink_containment(&canonical_root, &full) == PathContainment::Escapes {
+        if check_symlink_containment(&canonical_root, rel_path) == PathContainment::Escapes {
             return ToolMessage::from(PATH_ESCAPES_ROOT_MESSAGE.to_owned());
         }
+        let full = canonical_root.join(rel_path);
         match File::open(&full) {
             Ok(_) => ToolMessage::from(CANNOT_READ_FILE_MESSAGE.to_owned()),
             Err(error) => ToolMessage::from(error.to_string()),

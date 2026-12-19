@@ -82,13 +82,28 @@ fn subject(input: Input) -> Result<Value, Failure> {
                 let link_dir = dir.path().join("escape_dir");
                 std::os::unix::fs::symlink(outside.path(), &link_dir)
                     .map_err(|_err| "symlink dir failed")?;
+                let inside = dir.path().join("inside");
+                std::fs::create_dir_all(&inside).map_err(|_err| "mkdir inside failed")?;
+                let dangling_rel = inside.join("link");
+                std::os::unix::fs::symlink("../../outside/missing", &dangling_rel)
+                    .map_err(|_err| "dangling relative symlink failed")?;
+                let root_dangling_rel = dir.path().join("root_dangling");
+                std::os::unix::fs::symlink("../outside/missing", &root_dangling_rel)
+                    .map_err(|_err| "root dangling relative symlink failed")?;
                 let file_msg = MissingContributionService::disk()
                     .missing_contribution(&root, &FilePath::from(String::from("escape_link.rs")));
                 let dir_msg = MissingContributionService::disk().missing_contribution(
                     &root,
                     &FilePath::from(String::from("escape_dir/missing.rs")),
                 );
-                file_msg.as_ref().contains("escapes") && dir_msg.as_ref().contains("escapes")
+                let dangling_inside_msg = MissingContributionService::disk()
+                    .missing_contribution(&root, &FilePath::from(String::from("inside/link")));
+                let dangling_root_msg = MissingContributionService::disk()
+                    .missing_contribution(&root, &FilePath::from(String::from("root_dangling")));
+                file_msg.as_ref().contains("escapes")
+                    && dir_msg.as_ref().contains("escapes")
+                    && dangling_inside_msg.as_ref().contains("escapes")
+                    && dangling_root_msg.as_ref().contains("escapes")
             };
             #[cfg(not(unix))]
             let symlink_escape_ok = true;

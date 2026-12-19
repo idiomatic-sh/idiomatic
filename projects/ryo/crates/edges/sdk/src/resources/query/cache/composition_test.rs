@@ -420,6 +420,12 @@ fn eval_unidentified_build() -> Result<PolicyValue, PolicyFailure> {
         session.clone(),
     );
     let empty_len = linter.lint(Vec::new()).len();
+    let mut given_req = real_rule_request(PathBuf::from("virtual-root"));
+    given_req.corpus = Corpus::Given(Vec::new());
+    let given_answers = linter.lint(vec![given_req]);
+    if !matches!(given_answers.as_slice(), [Ok(_)]) {
+        return Err("Corpus::Given must not probe disk cache build identity");
+    }
     let answers = linter.lint(vec![
         real_rule_request(dir.path().to_path_buf()),
         real_rule_request(dir.path().to_path_buf()),
@@ -429,7 +435,7 @@ fn eval_unidentified_build() -> Result<PolicyValue, PolicyFailure> {
         .write(&mut rendered_bytes)
         .map_err(|_err| "write session report failed")?;
     let rendered = String::from_utf8(rendered_bytes.0).map_err(|_err| "non-utf8 session report")?;
-    if !(rendered.contains("failed_calls=1") && rendered.contains("UNANSWERED")) {
+    if !(rendered.contains("failed_calls=2") && rendered.contains("UNANSWERED")) {
         return Err(
             "unidentified build-ID refusal did not update session report failed_calls/reasons",
         );
