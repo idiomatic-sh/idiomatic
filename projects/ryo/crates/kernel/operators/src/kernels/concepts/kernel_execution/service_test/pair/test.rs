@@ -4,8 +4,8 @@ use crate::compare::types::{
 };
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::execute::schema::{
-    KernelProgress, PairDescent, PairPartner, PairProbeOutcome, PairProbeState,
-    RestrictedSelectFrame,
+    KernelMode, KernelProgress, PairDescent, PairPartner, PairProbeOutcome, PairProbeSlot,
+    PairProbeState, PrimaryBucket, RestrictedSelectFrame, SelectPairState,
 };
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
@@ -328,13 +328,26 @@ fn resume<'scope, 'r>(
             }],
         })
     };
+    let with_probe = |probe| {
+        KernelMode::SelectPair(SelectPairState {
+            partner: 1.into(),
+            primary_bucket: PrimaryBucket::Unbucketed,
+            probe: PairProbeSlot::Active(probe),
+        })
+    };
     let mut state = super::super::pending();
-    state.pair_probe = Some(broken());
+    state.mode = with_probe(broken());
     assert_eq!(
         service.try_select_pair_probe(node, select, 1.into(), 0.into(), &mut state),
         Err(OperatorFault::MissingInput)
     );
-    assert_eq!(state.pair_probe.as_ref().unwrap().stack.len(), 1);
+    assert!(matches!(
+        &state.mode,
+        KernelMode::SelectPair(SelectPairState {
+            probe: PairProbeSlot::Active(probe),
+            ..
+        }) if probe.stack.len() == 1
+    ));
     assert_eq!(Arc::strong_count(kept.as_ref()), owners + 1);
     service.abort_kernel(state);
     assert_eq!(Arc::strong_count(kept.as_ref()), owners);
@@ -343,18 +356,24 @@ fn resume<'scope, 'r>(
         service.try_select_pair_probe(node, select, 1.into(), 0.into(), &mut state),
         Ok(PairProbeOutcome::Fallback)
     );
-    state.pair_probe = Some(broken());
+    state.mode = with_probe(broken());
     service.frame().primary_reader = Some(kept.reader());
     assert_eq!(
         service.resolve_pair_partner(node, select, 1.into(), &mut state),
         Err(OperatorFault::MissingInput)
     );
-    assert_eq!(state.pair_probe.as_ref().unwrap().stack.len(), 1);
+    assert!(matches!(
+        &state.mode,
+        KernelMode::SelectPair(SelectPairState {
+            probe: PairProbeSlot::Active(probe),
+            ..
+        }) if probe.stack.len() == 1
+    ));
     assert_eq!(Arc::strong_count(kept.as_ref()), owners + 1);
     service.abort_kernel(state);
     assert_eq!(Arc::strong_count(kept.as_ref()), owners);
     state = super::super::pending();
-    state.pair_probe = Some(Box::new(PairProbeState {
+    state.mode = with_probe(Box::new(PairProbeState {
         phase: Some(PairProbePhase::Unwind {
             current: Some(partner.clone()),
         }),
@@ -368,5 +387,11 @@ fn resume<'scope, 'r>(
             bucket: None
         })
     );
-    assert!(state.pair_probe.is_none());
+    assert!(matches!(
+        state.mode,
+        KernelMode::SelectPair(SelectPairState {
+            probe: PairProbeSlot::Idle,
+            ..
+        })
+    ));
 }

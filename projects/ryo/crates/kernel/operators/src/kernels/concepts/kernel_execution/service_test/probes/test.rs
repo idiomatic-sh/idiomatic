@@ -1,6 +1,6 @@
 //! Small antijoin inputs fall back to an unrestricted unwind.
 use crate::kernels::concepts::execute::schema::{
-    AntiPhase, PairDescent, PairProbeOutcome, PairProbeState,
+    AntiPhase, AntiProbeState, KernelMode, PairDescent, PairProbeOutcome, PairProbeState, ProbeSpan,
 };
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
@@ -76,15 +76,18 @@ fn check<'scope, 'r>(
         service.probe_one_anti(u32::MAX.into(), args, left, &mut state),
         Err(OperatorFault::MissingInput)
     );
-    assert!(state.anti_phase.is_none());
-    assert!(state.probe_span.is_none());
+    assert!(matches!(state.mode, KernelMode::Idle));
     assert_eq!(
         service.probe_one_anti(owner, args, left, &mut state),
         Ok(None)
     );
     assert!(matches!(
-        state.anti_phase,
-        Some(AntiPhase::Unwind { current: None })
+        state.mode,
+        KernelMode::Antijoin(AntiProbeState {
+            span: ProbeSpan::Closed,
+            phase: AntiPhase::Unwind { current: None },
+            ..
+        })
     ));
 
     // An invalid owner cannot provide the fallback right input.

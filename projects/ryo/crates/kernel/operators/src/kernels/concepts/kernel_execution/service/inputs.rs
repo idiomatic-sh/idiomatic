@@ -3,7 +3,9 @@ use super::{ExecutionRun, KernelExecutionService};
 use crate::fact_reader::interface::FactReaderServicePort as _;
 use crate::fact_selection::interface::FactSelectionServicePort;
 use crate::frame_owner::types::FrameLoan;
-use crate::kernels::concepts::execute::schema::{KernelProgress, KernelState, PrimaryCount};
+use crate::kernels::concepts::execute::schema::{
+    KernelMode, KernelProgress, KernelState, PrimaryCount, ProbeSpan,
+};
 use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort;
 use crate::observation::interface::ObservationServicePort;
 use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
@@ -147,7 +149,9 @@ where
 
     /// Close any open antijoin probe span stored in `state`.
     fn leave_probe(&mut self, state: &mut KernelState<'_, Store, I::Start>) {
-        if let Some(span) = state.probe_span.take() {
+        if let KernelMode::Antijoin(anti) = &mut state.mode
+            && let ProbeSpan::Open(span) = std::mem::replace(&mut anti.span, ProbeSpan::Closed)
+        {
             self.0.kit.leave(span, &[]);
         }
     }

@@ -1,5 +1,6 @@
 //! Primary reads count each open once, even across multiple readiness checks.
 use super::super::Probes;
+use crate::kernels::concepts::execute::schema::{AntiPhase, AntiProbeState, KernelMode, ProbeSpan};
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort;
 use crate::kernels::constants::ANTI_PROBE;
@@ -90,9 +91,19 @@ fn check<'scope, 'r>(
     assert!(extra[1].get().is_none());
 
     let completed = Some(1);
-    state.probe_span = Some(probes.0.enter(ANTI_PROBE.into()));
+    state.mode = KernelMode::Antijoin(AntiProbeState {
+        span: ProbeSpan::Open(probes.0.enter(ANTI_PROBE.into())),
+        phase: AntiPhase::Unwind { current: None },
+        stack: Vec::new(),
+    });
     assert_ne!(probes.completed(), completed);
     service.leave_probe(&mut state);
     assert_eq!(probes.completed(), completed);
-    assert!(state.probe_span.is_none());
+    assert!(matches!(
+        state.mode,
+        KernelMode::Antijoin(AntiProbeState {
+            span: ProbeSpan::Closed,
+            ..
+        })
+    ));
 }

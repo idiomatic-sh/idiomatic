@@ -7,7 +7,7 @@ use crate::kernels::concepts::execute::interface::{
     ExecuteServicePort, ExecuteSessionServicePort as _,
 };
 use crate::kernels::concepts::execute::schema::{
-    KernelProgress, KernelState, PairPartnerChoice, PrimaryCount,
+    KernelMode, KernelProgress, KernelState, PrimaryCount,
 };
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort as _;
@@ -203,7 +203,7 @@ where
     fn missing_standard_node(
         &self,
         node: &BoundNode,
-        axis_plan: &mut Option<AxisPlan>,
+        mode: &mut KernelMode<'_, Store, I::Start>,
     ) -> Result<Option<PlanNodeId>, OperatorFault>
     where
         P: PlanInputsServicePort<Store>,
@@ -236,16 +236,16 @@ where
                 ],
             ),
             OperatorCall::Axis(_) if !primary_nonempty => {
-                *axis_plan = Some(AxisPlan::Empty);
+                *mode = KernelMode::Axis(AxisPlan::Empty);
                 Ok(None)
             }
             OperatorCall::Axis(args) => {
-                if axis_plan.is_none() {
+                if !matches!(mode, KernelMode::Axis(_)) {
                     let plan = <<O::Scans as ScanBindingsServicePort>::Axis as AxisBindingServicePort>::Plan::<'_, Store, P>::from(
                         (self.0.owner.policies().scans().hierarchy(), &*self.0.run.inputs),
                     );
                     let extent = plan.extent(self.0.run.program, node)?;
-                    *axis_plan = Some(match extent {
+                    *mode = KernelMode::Axis(match extent {
                         NativeExtent::Own => {
                             AxisPlan::Own(plan.coverage(self.0.run.program, node, args, extent))
                         }
@@ -256,8 +256,8 @@ where
                     });
                 }
                 if matches!(
-                    axis_plan,
-                    Some(
+                    mode,
+                    KernelMode::Axis(
                         AxisPlan::Own(TreeDomainCoverage::Universal)
                             | AxisPlan::Whole(TreeDomainCoverage::Universal)
                     )
@@ -372,15 +372,8 @@ where
                     )
                     .check_step_ready(step)?;
                 let mut state = KernelState {
-                    axis_plan: None,
                     primary_counted: PrimaryCount::Pending,
-                    primary_bucket: None,
-                    pair_partner: PairPartnerChoice::Pending,
-                    probe_span: None,
-                    anti_phase: None,
-                    union_next: 0,
-                    anti_stack: Vec::new(),
-                    pair_probe: None,
+                    mode: KernelMode::Idle,
                 };
                 loop {
                     match self.step_kernel(node, step, &mut state) {
@@ -410,9 +403,21 @@ where
 }
 
 /// An axis can resume only after its traversal has been planned.
-fn standard_axis_plan(node: &BoundNode, plan: Option<AxisPlan>) -> Result<AxisPlan, OperatorFault> {
+fn standard_axis_plan<S, Span>(
+    node: &BoundNode,
+    mode: &KernelMode<'_, S, Span>,
+) -> Result<AxisPlan, OperatorFault>
+where
+    S: Tables,
+{
     if matches!(node.call, OperatorCall::Axis(_)) {
-        plan.ok_or(OperatorFault::WrongBinding)
+        match mode {
+            KernelMode::Axis(plan) => Ok(*plan),
+            KernelMode::Idle
+            | KernelMode::SelectPair(_)
+            | KernelMode::Antijoin(_)
+            | KernelMode::Union { .. } => Err(OperatorFault::WrongBinding),
+        }
     } else {
         Ok(AxisPlan::Empty)
     }

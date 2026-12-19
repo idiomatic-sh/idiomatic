@@ -1,5 +1,6 @@
 //! Both terminal paths close the worker's outstanding probe exactly once.
 use super::super::Probes;
+use crate::kernels::concepts::execute::schema::{AntiPhase, AntiProbeState, KernelMode, ProbeSpan};
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
 use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort;
 use crate::kernels::constants::ANTI_PROBE;
@@ -34,15 +35,29 @@ fn check<'r>(
     let first = Some(1);
 
     let mut state = super::super::pending();
-    state.probe_span = Some(probes.0.enter(ANTI_PROBE.into()));
+    state.mode = KernelMode::Antijoin(AntiProbeState {
+        span: ProbeSpan::Open(probes.0.enter(ANTI_PROBE.into())),
+        phase: AntiPhase::Unwind { current: None },
+        stack: Vec::new(),
+    });
     assert_ne!(probes.completed(), first);
     service.leave_probe(&mut state);
     assert_eq!(probes.completed(), first);
-    assert!(state.probe_span.is_none());
+    assert!(matches!(
+        state.mode,
+        KernelMode::Antijoin(AntiProbeState {
+            span: ProbeSpan::Closed,
+            ..
+        })
+    ));
     service.leave_probe(&mut state);
     assert_eq!(probes.completed(), first);
 
-    state.probe_span = Some(probes.0.enter(ANTI_PROBE.into()));
+    state.mode = KernelMode::Antijoin(AntiProbeState {
+        span: ProbeSpan::Open(probes.0.enter(ANTI_PROBE.into())),
+        phase: AntiPhase::Unwind { current: None },
+        stack: Vec::new(),
+    });
     assert_eq!(probes.completed(), None);
     service.abort_kernel(state);
     assert_eq!(probes.completed(), Some(2));

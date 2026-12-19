@@ -9,8 +9,9 @@ use crate::kernels::concepts::execute::interface::{
     ExecuteServicePort, ExecuteSessionServicePort as _,
 };
 use crate::kernels::concepts::execute::schema::{
-    AntiPhase, KernelDispatch, KernelProgress, KernelState, PairPartner, PairPartnerChoice,
-    PrimaryCount, PullRequest,
+    AntiPhase, AntiProbeState, KernelDispatch, KernelMode, KernelProgress, KernelState,
+    PairPartner, PairProbeSlot, PrimaryBucket, PrimaryCount, ProbeSpan, PullRequest,
+    SelectPairState,
 };
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
@@ -76,6 +77,29 @@ use ryo_table::table::types::KeyReach;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
+/// Return the mutable antijoin probe state, initializing an unspanned unwind holder if idle.
+fn ensure_anti_state<'m, 'a, S, Span>(
+    mode: &'m mut KernelMode<'a, S, Span>,
+) -> Result<&'m mut AntiProbeState<'a, S, Span>, OperatorFault>
+where
+    S: Tables,
+{
+    if !matches!(mode, KernelMode::Antijoin(_)) {
+        *mode = KernelMode::Antijoin(AntiProbeState {
+            span: ProbeSpan::Closed,
+            phase: AntiPhase::Unwind { current: None },
+            stack: Vec::new(),
+        });
+    }
+    match mode {
+        KernelMode::Antijoin(anti) => Ok(anti),
+        KernelMode::Idle
+        | KernelMode::Axis(_)
+        | KernelMode::SelectPair(_)
+        | KernelMode::Union { .. } => Err(OperatorFault::NotRun),
+    }
+}
+
 impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
     KernelExecutionService<
         ExecutionRun<'_, I, O, Eval, Resolver, Native, Order, Evaluation<'r, D, Store, P, R>>,
@@ -111,10 +135,10 @@ where
         {
             return Ok(KernelProgress::NeedNode(id));
         }
-        if let Some(id) = self.missing_standard_node(node, &mut state.axis_plan)? {
+        if let Some(id) = self.missing_standard_node(node, &mut state.mode)? {
             return Ok(KernelProgress::NeedNode(id));
         }
-        let axis_plan = super::standard_axis_plan(node, state.axis_plan)?;
+        let axis_plan = super::standard_axis_plan(node, &state.mode)?;
         let primary = Option::take(&mut self.0.run.primary_reader);
         let slots = [const { OnceCell::new() }; 3];
         let mut extras: [Option<Store::Reader<'_>>; 3] = [None, None, None];
@@ -160,6 +184,51 @@ where
         Ok(KernelProgress::Done)
     }
 
+    /// Unwind one pending outer antijoin frame, returning `NeedNode` if a fallback input is missing.
+    fn unwind_pending_anti_frame(
+        &mut self,
+        frame_id: PlanNodeId,
+        current: Option<Store::Table>,
+        state: &mut KernelState<'r, Store, I::Start>,
+    ) -> Result<Option<PlanNodeId>, OperatorFault> {
+        if current.is_none()
+            && let Some(id) = self.missing_node(frame_id, 1.into())?
+        {
+            return Ok(Some(id));
+        }
+        let slot = OnceCell::new();
+        let fallback = if current.is_none() {
+            Some(self.pull_ready(frame_id, 1.into(), &slot)?)
+        } else {
+            None
+        };
+        let KernelMode::Antijoin(anti) = &mut state.mode else {
+            return Err(OperatorFault::NotRun);
+        };
+        let Some(frame) = anti.stack.pop() else {
+            return Err(OperatorFault::NotRun);
+        };
+        let result = if let Some(right) = current {
+            let next = {
+                let reader = self.0.run.buffers.store.read(&right);
+                <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.0.owner.policies().restricted(), self.0.owner, self.0.run.buffers, &[reader]))
+                    .unwind_anti_frame(frame)
+            };
+            self.0.run.buffers.store.release(right);
+            next
+        } else {
+            <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.0.owner.policies().restricted(), self.0.owner,
+                self.0.run.buffers,
+                fallback.as_slice()))
+            .unwind_anti_frame(frame)
+        };
+        let next = Some(result?);
+        if let KernelMode::Antijoin(updated) = &mut state.mode {
+            updated.phase = AntiPhase::Unwind { current: next };
+        }
+        Ok(None)
+    }
+
     /// Choose and latch the two-source `Select` partner ordinal across `NeedNode` suspensions.
     fn pair_partner(
         &self,
@@ -168,8 +237,8 @@ where
         args: &SelectArguments,
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> SourceOrdinal {
-        if let PairPartnerChoice::Latched(saved) = state.pair_partner {
-            return saved;
+        if let KernelMode::SelectPair(pair) = &state.mode {
+            return pair.partner;
         }
         let mut chosen = self.0.order.choose_pair_partner(
             self.0.run.program,
@@ -199,7 +268,11 @@ where
                 chosen = kept_cand;
             }
         }
-        state.pair_partner = PairPartnerChoice::Latched(chosen);
+        state.mode = KernelMode::SelectPair(SelectPairState {
+            partner: chosen,
+            primary_bucket: PrimaryBucket::Unbucketed,
+            probe: PairProbeSlot::Idle,
+        });
         chosen
     }
 }
@@ -260,7 +333,9 @@ where
                 BucketedScan::Matched(bucketed) => {
                     self.0.run.primary_reader = Some(bucketed.reader);
                     state.primary_counted = PrimaryCount::Counted;
-                    state.primary_bucket = Some(bucketed.column);
+                    if let KernelMode::SelectPair(pair) = &mut state.mode {
+                        pair.primary_bucket = PrimaryBucket::Bucketed(bucketed.column);
+                    }
                 }
                 BucketedScan::Empty => {
                     self.0.run.output = NodeTable::Empty;
@@ -283,10 +358,17 @@ where
             return Ok(KernelProgress::Done);
         }
         let sources = self.0.order.order_pair_readers(partner, kept, matched);
-        let bucketed =
-            self.0
-                .order
-                .order_pair_readers(partner, state.primary_bucket, partner_bucket);
+        let primary_bucket = match &state.mode {
+            KernelMode::SelectPair(pair) => pair.primary_bucket.into(),
+            KernelMode::Idle
+            | KernelMode::Axis(_)
+            | KernelMode::Antijoin(_)
+            | KernelMode::Union { .. } => None,
+        };
+        let bucketed = self
+            .0
+            .order
+            .order_pair_readers(partner, primary_bucket, partner_bucket);
         let reaches = if matches!(self.0.run.inputs.phase(), RunPhase::AfterLastFile(_)) {
             let source_tables = self.0.order.order_pair_readers(
                 partner,
@@ -422,10 +504,13 @@ where
         left_table: &Store::Table,
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<Option<PlanNodeId>, OperatorFault> {
-        let active = state
-            .anti_stack
-            .last()
-            .map_or(left_table, |frame| &frame.left);
+        let active = match &state.mode {
+            KernelMode::Antijoin(anti) => anti.stack.last().map_or(left_table, |frame| &frame.left),
+            KernelMode::Idle
+            | KernelMode::Axis(_)
+            | KernelMode::SelectPair(_)
+            | KernelMode::Union { .. } => left_table,
+        };
         let ProbePlan::Keyed(ProbeTarget {
             id,
             node,
@@ -445,7 +530,7 @@ where
             active,
         )?
         else {
-            state.anti_phase = Some(AntiPhase::Unwind { current: None });
+            ensure_anti_state(&mut state.mode)?.phase = AntiPhase::Unwind { current: None };
             return Ok(None);
         };
         let next_phase = match form {
@@ -504,11 +589,12 @@ where
                     column,
                     keys,
                 };
+                let anti = ensure_anti_state(&mut state.mode)?;
                 <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.0.owner.policies().restricted(), self.0.owner, self.0.run.buffers, &[whole]))
-                        .apply_anti_probe(rt, inner_args, &mut state.anti_stack)?
+                        .apply_anti_probe(rt, inner_args, &mut anti.stack)?
             }
         };
-        state.anti_phase = Some(next_phase);
+        ensure_anti_state(&mut state.mode)?.phase = next_phase;
         Ok(None)
     }
 
@@ -523,64 +609,54 @@ where
         if let Some(done) = self.ensure_nonempty_primary(owner, 0.into(), state)? {
             return Ok(done);
         }
-        if state.probe_span.is_none() {
-            state.probe_span = Some(
-                self.0
-                    .kit
-                    .enter(crate::kernels::constants::ANTI_PROBE.into()),
-            );
-            state.anti_phase = Some(AntiPhase::Probe { owner, args });
+        if !matches!(state.mode, KernelMode::Antijoin(_)) {
+            state.mode = KernelMode::Antijoin(AntiProbeState {
+                span: ProbeSpan::Open(
+                    self.0
+                        .kit
+                        .enter(crate::kernels::constants::ANTI_PROBE.into()),
+                ),
+                phase: AntiPhase::Probe { owner, args },
+                stack: Vec::new(),
+            });
         }
         let Some(left_table) = self.0.run.frame_slots[0].get() else {
             return Err(OperatorFault::NotRun);
         };
         loop {
-            match state.anti_phase.take() {
-                Some(AntiPhase::Probe {
-                    owner: cur_owner,
-                    args: cur_args,
-                }) => {
+            let probe_step = match &mut state.mode {
+                KernelMode::Antijoin(anti) => match &mut anti.phase {
+                    AntiPhase::Probe {
+                        owner: cur_owner,
+                        args: cur_args,
+                    } => Ok((*cur_owner, *cur_args)),
+                    AntiPhase::Unwind { current } => Err(current.take()),
+                },
+                KernelMode::Idle
+                | KernelMode::Axis(_)
+                | KernelMode::SelectPair(_)
+                | KernelMode::Union { .. } => return Err(OperatorFault::NotRun),
+            };
+            match probe_step {
+                Ok((cur_owner, cur_args)) => {
                     if let Some(id) = self.probe_one_anti(cur_owner, cur_args, left_table, state)? {
-                        state.anti_phase = Some(AntiPhase::Probe {
-                            owner: cur_owner,
-                            args: cur_args,
-                        });
                         return Ok(KernelProgress::NeedNode(id));
                     }
                 }
-                Some(AntiPhase::Unwind { mut current }) => {
-                    if let Some(frame_id) = state.anti_stack.last().map(|frame| frame.id) {
-                        if current.is_none()
-                            && let Some(id) = self.missing_node(frame_id, 1.into())?
+                Err(current) => {
+                    let frame_id = match &state.mode {
+                        KernelMode::Antijoin(anti) => anti.stack.last().map(|frame| frame.id),
+                        KernelMode::Idle
+                        | KernelMode::Axis(_)
+                        | KernelMode::SelectPair(_)
+                        | KernelMode::Union { .. } => None,
+                    };
+                    if let Some(frame_id) = frame_id {
+                        if let Some(id) =
+                            self.unwind_pending_anti_frame(frame_id, current, state)?
                         {
-                            state.anti_phase = Some(AntiPhase::Unwind { current });
                             return Ok(KernelProgress::NeedNode(id));
                         }
-                        let slot = OnceCell::new();
-                        let fallback = if current.is_none() {
-                            Some(self.pull_ready(frame_id, 1.into(), &slot)?)
-                        } else {
-                            None
-                        };
-                        let Some(frame) = state.anti_stack.pop() else {
-                            return Err(OperatorFault::NotRun);
-                        };
-                        let result = if let Some(right) = current {
-                            let next = {
-                                let reader = self.0.run.buffers.store.read(&right);
-                                <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.0.owner.policies().restricted(), self.0.owner, self.0.run.buffers, &[reader]))
-                                    .unwind_anti_frame(frame)
-                            };
-                            self.0.run.buffers.store.release(right);
-                            next
-                        } else {
-                            <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.0.owner.policies().restricted(), self.0.owner,
-                                self.0.run.buffers,
-                                fallback.as_slice()))
-                            .unwind_anti_frame(frame)
-                        };
-                        current = Some(result?);
-                        state.anti_phase = Some(AntiPhase::Unwind { current });
                         continue;
                     }
                     if let Some(owned) = current {
@@ -594,7 +670,6 @@ where
                         return Ok(KernelProgress::Done);
                     }
                     if let Some(id) = self.missing_node(owner, 1.into())? {
-                        state.anti_phase = Some(AntiPhase::Unwind { current: None });
                         return Ok(KernelProgress::NeedNode(id));
                     }
                     let slot = OnceCell::new();
@@ -613,7 +688,6 @@ where
                     )?;
                     return Ok(KernelProgress::Done);
                 }
-                None => return Err(OperatorFault::NotRun),
             }
         }
     }
@@ -660,13 +734,20 @@ where
             .union_many(node, step)?;
             return Ok(KernelProgress::Done);
         }
-        for ord in state.union_next..count {
+        let start = match state.mode {
+            KernelMode::Union { next } => next,
+            KernelMode::Idle
+            | KernelMode::Axis(_)
+            | KernelMode::SelectPair(_)
+            | KernelMode::Antijoin(_) => 0,
+        };
+        for ord in start..count {
             if let Some(id) = self.missing_node(owner, ord.into())? {
-                state.union_next = ord;
+                state.mode = KernelMode::Union { next: ord };
                 return Ok(KernelProgress::NeedNode(id));
             }
         }
-        state.union_next = count;
+        state.mode = KernelMode::Union { next: count };
         let mut active_ords = Vec::new();
         for ord in 0..count {
             if let Some(Producer::Node(id)) = node.producers.get(ord)
@@ -795,39 +876,57 @@ where
     where
         Store: Tables,
     {
-        if let Some(AntiPhase::Unwind {
-            current: Some(owned),
-        }) = state.anti_phase.take()
-        {
-            self.0.run.buffers.store.release(owned);
-        }
-        for frame in state.anti_stack.drain(..) {
-            self.0.run.buffers.store.release(frame.left);
-        }
-        if let Some(mut probe) = state.pair_probe.take() {
-            match probe.phase.take() {
-                Some(PairProbePhase::Unwind {
+        match std::mem::replace(&mut state.mode, KernelMode::Idle) {
+            KernelMode::Antijoin(mut anti) => {
+                if let AntiPhase::Unwind {
                     current: Some(owned),
-                }) => {
+                } = anti.phase
+                {
                     self.0.run.buffers.store.release(owned);
                 }
-                Some(PairProbePhase::RunSubgraph { subgraph_nodes, .. }) => {
-                    self.clear_temporary_subgraph(subgraph_nodes);
+                for frame in anti.stack.drain(..) {
+                    self.0.run.buffers.store.release(frame.left);
                 }
-                Some(PairProbePhase::Descend { .. } | PairProbePhase::Unwind { current: None })
-                | None => {}
+                if let ProbeSpan::Open(span) = anti.span {
+                    self.0.kit.leave(span, &[]);
+                }
             }
-            for frame in probe.stack.drain(..) {
-                match frame {
-                    PendingPairFrame::Select {
-                        filtered_source, ..
-                    } => self.0.run.buffers.store.release(filtered_source),
-                    PendingPairFrame::Anti { filtered_left, .. } => {
-                        self.0.run.buffers.store.release(filtered_left);
+            KernelMode::SelectPair(SelectPairState {
+                probe: PairProbeSlot::Active(mut probe),
+                ..
+            }) => {
+                match probe.phase.take() {
+                    Some(PairProbePhase::Unwind {
+                        current: Some(owned),
+                    }) => {
+                        self.0.run.buffers.store.release(owned);
+                    }
+                    Some(PairProbePhase::RunSubgraph { subgraph_nodes, .. }) => {
+                        self.clear_temporary_subgraph(subgraph_nodes);
+                    }
+                    Some(
+                        PairProbePhase::Descend { .. } | PairProbePhase::Unwind { current: None },
+                    )
+                    | None => {}
+                }
+                for frame in probe.stack.drain(..) {
+                    match frame {
+                        PendingPairFrame::Select {
+                            filtered_source, ..
+                        } => self.0.run.buffers.store.release(filtered_source),
+                        PendingPairFrame::Anti { filtered_left, .. } => {
+                            self.0.run.buffers.store.release(filtered_left);
+                        }
                     }
                 }
             }
+            KernelMode::Idle
+            | KernelMode::Axis(_)
+            | KernelMode::Union { .. }
+            | KernelMode::SelectPair(SelectPairState {
+                probe: PairProbeSlot::Idle,
+                ..
+            }) => {}
         }
-        self.leave_probe(&mut state);
     }
 }

@@ -6,8 +6,9 @@ use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::execute::schema::{
-    KernelProgress, KernelState, PairDescent, PairPartner, PairProbeOutcome, PairProbeState,
-    RestrictedSelectFrame, SubgraphDescent,
+    KernelMode, KernelProgress, KernelState, PairDescent, PairPartner, PairProbeOutcome,
+    PairProbeSlot, PairProbeState, PrimaryBucket, RestrictedSelectFrame, SelectPairState,
+    SubgraphDescent,
 };
 use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort as _;
 use crate::kernels::concepts::partner_descent::interface::PartnerDescentServicePort as _;
@@ -387,10 +388,12 @@ where
         kept_ord: SourceOrdinal,
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<PairProbeOutcome<Store::Table>, OperatorFault> {
-        if let Some(probe) = state.pair_probe.as_deref_mut() {
+        if let KernelMode::SelectPair(pair) = &mut state.mode
+            && let PairProbeSlot::Active(probe) = &mut pair.probe
+        {
             let outcome = self.advance_pair_probe(probe)?;
             if !matches!(outcome, PairProbeOutcome::NeedNode(_)) {
-                state.pair_probe = None;
+                pair.probe = PairProbeSlot::Idle;
             }
             return Ok(outcome);
         }
@@ -431,7 +434,7 @@ where
             return Ok(PairProbeOutcome::Fallback);
         }
         let keys = self.0.run.buffers.store.each_key(kept_table, eq_cols.kept);
-        let probe = state.pair_probe.insert(Box::new(PairProbeState {
+        let next = Box::new(PairProbeState {
             phase: Some(PairProbePhase::Descend {
                 target_id: *partner_id,
                 target_col: eq_cols.partner,
@@ -439,10 +442,33 @@ where
                 policy: NullKeyPolicy::SkipNull,
             }),
             stack: Vec::new(),
-        }));
+        });
+        let pair = match &mut state.mode {
+            KernelMode::SelectPair(pair) => {
+                pair.probe = PairProbeSlot::Active(next);
+                pair
+            }
+            KernelMode::Idle
+            | KernelMode::Axis(_)
+            | KernelMode::Antijoin(_)
+            | KernelMode::Union { .. } => {
+                state.mode = KernelMode::SelectPair(SelectPairState {
+                    partner,
+                    primary_bucket: PrimaryBucket::Unbucketed,
+                    probe: PairProbeSlot::Active(next),
+                });
+                let KernelMode::SelectPair(pair) = &mut state.mode else {
+                    return Err(OperatorFault::NotRun);
+                };
+                pair
+            }
+        };
+        let PairProbeSlot::Active(probe) = &mut pair.probe else {
+            return Err(OperatorFault::NotRun);
+        };
         let outcome = self.advance_pair_probe(probe)?;
         if !matches!(outcome, PairProbeOutcome::NeedNode(_)) {
-            state.pair_probe = None;
+            pair.probe = PairProbeSlot::Idle;
         }
         Ok(outcome)
     }
@@ -458,7 +484,16 @@ where
         let kept_ord = self.0.order.kept_ordinal(partner);
         let owner = self.0.run.node;
         let partner_slot = &self.0.run.frame_slots[1];
-        let native = if state.pair_probe.is_none() {
+        let probe_active = matches!(
+            &state.mode,
+            KernelMode::SelectPair(SelectPairState {
+                probe: PairProbeSlot::Active(_),
+                ..
+            })
+        );
+        let native = if probe_active {
+            NativePartner::Declined
+        } else {
             let kept = self
                 .0
                 .run
@@ -469,8 +504,6 @@ where
                 .partner(select.into(), partner, partner_slot);
             self.0.run.primary_reader = Some(kept);
             probed?
-        } else {
-            NativePartner::Declined
         };
         match native {
             NativePartner::Matched(reader) => {
@@ -485,14 +518,14 @@ where
             }
             NativePartner::Declined => {}
         }
-        let bucket = if state.pair_probe.is_none() {
+        let bucket = if probe_active {
+            BucketedScan::Declined
+        } else {
             Native::Probe::from((self.0.native, &mut *self.0.run)).select_bucket(
                 partner,
                 select.into(),
                 partner_slot,
             )?
-        } else {
-            BucketedScan::Declined
         };
         match bucket {
             BucketedScan::Matched(bucketed) => {
@@ -507,7 +540,7 @@ where
             }
             BucketedScan::Declined => {}
         }
-        let probe_candidate = state.pair_probe.is_some()
+        let probe_candidate = probe_active
             || matches!(
                 node.producers.get(usize::from(partner)),
                 Some(Producer::Node(partner_id))

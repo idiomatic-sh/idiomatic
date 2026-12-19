@@ -135,13 +135,87 @@ where
     pub stack: Vec<PendingPairFrame<'a, S>>,
 }
 
-/// Whether a two-source `Select` has latched its partner ordinal across `NeedNode` suspensions.
+/// Whether `run.primary_reader` was opened via a bucketed native scan.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PairPartnerChoice {
-    /// Partner not yet chosen.
-    Pending,
-    /// Partner ordinal fixed for the remainder of this `Select` step.
-    Latched(SourceOrdinal),
+pub(crate) enum PrimaryBucket {
+    /// Opened without a native bucket prefilter.
+    Unbucketed,
+    /// Opened via `select_bucket` on the given logical column.
+    Bucketed(ColumnNumber),
+}
+
+impl From<PrimaryBucket> for Option<ColumnNumber> {
+    fn from(value: PrimaryBucket) -> Self {
+        match value {
+            PrimaryBucket::Unbucketed => None,
+            PrimaryBucket::Bucketed(col) => Some(col),
+        }
+    }
+}
+
+/// Optional lazily-allocated keyed partner pushdown slot for two-source `Call::Select`.
+pub(crate) enum PairProbeSlot<'a, S>
+where
+    S: Tables,
+{
+    /// No keyed partner pushdown active.
+    Idle,
+    /// Active keyed partner pushdown state machine.
+    Active(Box<PairProbeState<'a, S>>),
+}
+
+/// Resumable state for a two-source `Call::Select` across `NeedNode` suspensions.
+pub(crate) struct SelectPairState<'a, S>
+where
+    S: Tables,
+{
+    /// Chosen partner ordinal latched for the remainder of this `Select` step.
+    pub partner: SourceOrdinal,
+    /// Bucket prefilter state of `run.primary_reader`.
+    pub primary_bucket: PrimaryBucket,
+    /// Lazily allocated keyed partner pushdown state for heavy partner subgraphs.
+    pub probe: PairProbeSlot<'a, S>,
+}
+
+/// Open or closed instrumentation span for an antijoin right-producer probe.
+pub(crate) enum ProbeSpan<Span> {
+    /// No active probe span.
+    Closed,
+    /// Active `ANTI_PROBE` span that must be closed on completion or abort.
+    Open(Span),
+}
+
+/// Resumable state for an active `Call::Antijoin` right-producer probe.
+pub(crate) struct AntiProbeState<'a, S, Span>
+where
+    S: Tables,
+{
+    /// Active `ANTI_PROBE` instrumentation span closed on completion or abort.
+    pub span: ProbeSpan<Span>,
+    /// Active antijoin probe or unwind stage.
+    pub phase: AntiPhase<'a, S>,
+    /// Pending outer antijoin frames awaiting unwind (released on completion or abort).
+    pub stack: Vec<PendingAnti<'a, S>>,
+}
+
+/// Operator-specific resumable state held across `NeedNode` suspensions.
+pub(crate) enum KernelMode<'a, S, Span>
+where
+    S: Tables,
+{
+    /// Initial state before an operator attaches resumable state.
+    Idle,
+    /// Retained traversal plan across suspension for missing axis inputs.
+    Axis(AxisPlan),
+    /// Resumable state for two-source `Call::Select`.
+    SelectPair(SelectPairState<'a, S>),
+    /// Active antijoin probe state once the left input is confirmed non-empty.
+    Antijoin(AntiProbeState<'a, S, Span>),
+    /// Next unchecked input ordinal when resuming an N-ary `Call::Union`.
+    Union {
+        /// Next input ordinal to inspect for missing upstream nodes.
+        next: usize,
+    },
 }
 
 /// Resumable state held across `NeedNode` suspensions of one `KernelsServicePort::kernel` call.
@@ -149,24 +223,10 @@ pub(crate) struct KernelState<'a, S, Span>
 where
     S: Tables,
 {
-    /// Retain the same projection across suspension for missing axis inputs.
-    pub axis_plan: Option<AxisPlan>,
     /// Whether `run.primary_reader` has been accounted for in `run.rows_in`.
     pub primary_counted: PrimaryCount,
-    /// Logical column already bucket-filtered on `run.primary_reader` when opened via `select_bucket`.
-    pub primary_bucket: Option<ColumnNumber>,
-    /// Chosen partner ordinal latched across `NeedNode` suspensions in `step_select_pair`.
-    pub pair_partner: PairPartnerChoice,
-    /// Active `ANTI_PROBE` instrumentation span when probing an antijoin's right side.
-    pub probe_span: Option<Span>,
-    /// Active antijoin probe stage once the left input is confirmed non-empty.
-    pub anti_phase: Option<AntiPhase<'a, S>>,
-    /// Next unchecked input ordinal when resuming an N-ary `Call::Union` after `NeedNode`.
-    pub union_next: usize,
-    /// Pending outer antijoin frames awaiting unwind (released on completion or abort).
-    pub anti_stack: Vec<PendingAnti<'a, S>>,
-    /// Lazily allocated keyed partner pushdown state for heavy two-source `Call::Select` steps.
-    pub pair_probe: Option<Box<PairProbeState<'a, S>>>,
+    /// Operator-specific resumable state.
+    pub mode: KernelMode<'a, S, Span>,
 }
 
 /// Result of advancing a two-source `Select` keyed partner pushdown state machine.
