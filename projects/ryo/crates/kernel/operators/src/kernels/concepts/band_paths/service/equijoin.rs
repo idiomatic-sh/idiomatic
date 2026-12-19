@@ -17,8 +17,66 @@ use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::select_execution::schema::PairDirection;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
-use ryo_table::table::types::{Count, DirectSlice, RowNumber};
+use ryo_table::row_lookup::types::ColumnLookup;
+use ryo_table::table::types::{CellWord, Count, DirectSlice, MatchedRows, RowNumber};
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+
+/// Golden-ratio multiplier for 64-bit Bloom prefiltering in single-column `ScanPartner`.
+const SCAN_BLOOM_MUL: u64 = 0x517c_c1b7_2722_0a95;
+
+/// Compute the 64-bit Bloom bit mask for one key word using its top 6 hash bits.
+#[inline]
+const fn scan_bloom_bit(raw: u64) -> u64 {
+    let shift = raw.wrapping_mul(SCAN_BLOOM_MUL).to_le_bytes()[7] >> 2_u8;
+    1_u64 << shift
+}
+
+/// Deterministic key prefilter built from `kept_rows` for single-column contiguous `ScanPartner`.
+#[derive(Clone, Copy)]
+enum ScanKeyFilter {
+    /// No single-column key filter available (multi-column composite join).
+    Composite,
+    /// Exactly one distinct non-null driver key; match directly without probing `FxHashMap`.
+    Single {
+        /// The sole driver key.
+        key: CellWord,
+        /// The sole driver row range in `driver_index.rows`.
+        range: super::super::types::RunRange,
+    },
+    /// Multiple distinct non-null driver keys; prefilter with inclusive range + 64-bit Bloom mask.
+    Multi {
+        /// Minimum non-null driver key.
+        min: u64,
+        /// Maximum non-null driver key.
+        max: u64,
+        /// 64-bit Bloom bitset over `scan_bloom_bit(key)`.
+        bloom: u64,
+    },
+}
+
+/// Look up a non-null key in a pre-resolved dense CSR postings slice.
+#[inline]
+fn dense_non_null_rows<'a>(
+    base: u64,
+    present_buckets: u64,
+    offsets: &[RowNumber],
+    rows: &'a [RowNumber],
+    key: CellWord,
+) -> &'a [RowNumber] {
+    let delta = u64::from(key).wrapping_sub(base);
+    if delta >= present_buckets {
+        return &[];
+    }
+    let slot = usize::try_from(delta).unwrap_or(usize::MAX);
+    let Some(&[start, end]) = offsets.get(slot..).and_then(|tail| tail.first_chunk::<2>()) else {
+        return &[];
+    };
+    rows.get(
+        usize::try_from(u32::from(start)).unwrap_or(usize::MAX)
+            ..usize::try_from(u32::from(end)).unwrap_or(usize::MAX),
+    )
+    .unwrap_or_default()
+}
 
 /// Test whether `row` is marked present in `bitmap`.
 #[inline]
@@ -346,9 +404,23 @@ where
         self,
         partner_filtered: Option<Vec<RowNumber>>,
         driver_index: &LocalHashIndex,
+        filter: ScanKeyFilter,
         state: &mut ScanPartnerState,
     ) -> Result<(), OperatorFault> {
         let (inputs, plan, partner_cols) = self.read;
+        if partner_filtered.is_none()
+            && !matches!(filter, ScanKeyFilter::Composite)
+            && let [only_col] = partner_cols
+            && let DirectSlice::Contiguous(raw_partner) = only_col.direct_slice()
+        {
+            let partner_len = usize::from(
+                BandAttempt::from((inputs, &mut *self.write))
+                    .source(plan.partner_side)?
+                    .rows(),
+            );
+            let p_slice = raw_partner.get(..partner_len).unwrap_or(raw_partner);
+            return self.stream_scan_partner_contiguous(p_slice, driver_index, filter, state);
+        }
         let mut run = |write: &mut BandOutput<E, F>, p_row| {
             BandAttempt::from(((inputs, plan, partner_cols), write)).probe_streamed_partner_row(
                 driver_index,
@@ -376,21 +448,68 @@ where
         }
         Ok(())
     }
-    /// Probe `driver_index` for one streamed `partner` row `p_row` and record accepted matches.
-    fn probe_streamed_partner_row(
+
+    /// Fast single-column contiguous partner scan using a 1-key compare or `(min, max)` + 64-bit Bloom filter.
+    fn stream_scan_partner_contiguous(
+        self,
+        p_slice: &[CellWord],
+        driver_index: &LocalHashIndex,
+        filter: ScanKeyFilter,
+        state: &mut ScanPartnerState,
+    ) -> Result<(), OperatorFault> {
+        let (inputs, plan, partner_cols) = self.read;
+        match filter {
+            ScanKeyFilter::Composite => Ok(()),
+            ScanKeyFilter::Single { key: target, range } => {
+                for (idx, &word) in p_slice.iter().enumerate() {
+                    if word != target {
+                        continue;
+                    }
+                    let p_row = RowNumber::from(
+                        u32::try_from(idx).map_err(|_ovf| OperatorFault::ShapeMismatch)?,
+                    );
+                    if BandAttempt::from(((inputs, plan, partner_cols), &mut *self.write))
+                        .accept_scan_partner_range(driver_index, range, p_row, state)?
+                        == ScanStep::Done
+                    {
+                        break;
+                    }
+                }
+                Ok(())
+            }
+            ScanKeyFilter::Multi { min, max, bloom } => {
+                for (idx, &word) in p_slice.iter().enumerate() {
+                    let raw = u64::from(word);
+                    if raw < min || raw > max || (bloom & scan_bloom_bit(raw)) == 0 {
+                        continue;
+                    }
+                    let Some(&range) = driver_index.runs.get(&BandKey(raw)) else {
+                        continue;
+                    };
+                    let p_row = RowNumber::from(
+                        u32::try_from(idx).map_err(|_ovf| OperatorFault::ShapeMismatch)?,
+                    );
+                    if BandAttempt::from(((inputs, plan, partner_cols), &mut *self.write))
+                        .accept_scan_partner_range(driver_index, range, p_row, state)?
+                        == ScanStep::Done
+                    {
+                        break;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Evaluate partner/cross checks for one matched `(p_row, range)` during `ScanPartner`.
+    fn accept_scan_partner_range(
         self,
         driver_index: &LocalHashIndex,
+        range: super::super::types::RunRange,
         p_row: RowNumber,
         state: &mut ScanPartnerState,
     ) -> Result<ScanStep, OperatorFault> {
-        let (inputs, plan, partner_cols) = self.read;
-        let Some(key) = super::hash_words(partner_cols.iter().map(|column| column.at(p_row)), None)
-        else {
-            return Ok(ScanStep::Continue);
-        };
-        let Some(range) = driver_index.runs.get(&key) else {
-            return Ok(ScanStep::Continue);
-        };
+        let (inputs, plan, _) = self.read;
         super::set_side(&mut state.cur, plan.partner_side, p_row);
         if !plan.partner_checks.is_empty()
             && inputs.compiler.predicate()(&plan.partner_checks, &mut self.write.eval)
@@ -444,6 +563,24 @@ where
         }
         Ok(ScanStep::Continue)
     }
+
+    /// Probe `driver_index` for one streamed `partner` row `p_row` and record accepted matches.
+    fn probe_streamed_partner_row(
+        self,
+        driver_index: &LocalHashIndex,
+        p_row: RowNumber,
+        state: &mut ScanPartnerState,
+    ) -> Result<ScanStep, OperatorFault> {
+        let (_, _, partner_cols) = self.read;
+        let Some(key) = super::hash_words(partner_cols.iter().map(|column| column.at(p_row)), None)
+        else {
+            return Ok(ScanStep::Continue);
+        };
+        let Some(&range) = driver_index.runs.get(&key) else {
+            return Ok(ScanStep::Continue);
+        };
+        self.accept_scan_partner_range(driver_index, range, p_row, state)
+    }
 }
 
 impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
@@ -461,10 +598,58 @@ where
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
+    /// Execute linear partner scan for one driver row `d_row` with non-null `key`.
+    fn probe_linear_partner(
+        self,
+        d_row: RowNumber,
+        key: CellWord,
+        partner_key: S::Cursor<'_>,
+        partner_len: ryo_table::table::types::RowCount,
+        filtered: Option<&[RowNumber]>,
+        state: &mut DriverRunState,
+    ) -> Result<(), OperatorFault> {
+        let (inputs, plan, _) = self.read;
+        super::set_side(&mut state.cur, plan.driver_side, d_row);
+        let mut accept = |row| {
+            BandAttempt::from(((inputs, plan), &mut *self.write)).accept_partner_row(
+                &mut state.cur,
+                row,
+                &mut state.matched_pairs,
+            )
+        };
+        if let Some(p_slice) = filtered {
+            for &p_row in p_slice {
+                if partner_key.at(p_row) == key && accept(p_row)? == PartnerStep::Stop {
+                    break;
+                }
+            }
+        } else if let DirectSlice::Contiguous(slice) = partner_key.direct_slice() {
+            let limit = usize::from(partner_len);
+            for (idx, &word) in slice.iter().take(limit).enumerate() {
+                if word == key {
+                    let p_row = RowNumber::from(
+                        u32::try_from(idx).map_err(|_ovf| OperatorFault::ShapeMismatch)?,
+                    );
+                    if accept(p_row)? == PartnerStep::Stop {
+                        break;
+                    }
+                }
+            }
+        } else {
+            for p_row in RowNumbers::try_from(partner_len)? {
+                if partner_key.at(p_row) == key && accept(p_row)? == PartnerStep::Stop {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Evaluate one driver row against `plan.probe`, emitting or buffering all accepted matches.
     fn visit_equijoin_driver(
         self,
         step: DriverStep,
+        partner_lookup: ColumnLookup<'_>,
         match_buf: &mut Vec<RowNumber>,
         state: &mut DriverRunState,
     ) -> Result<(), OperatorFault> {
@@ -489,40 +674,14 @@ where
                 if u64::from(key) == u64::MAX {
                     return Ok(());
                 }
-                super::set_side(&mut state.cur, plan.driver_side, d_row);
-                let mut accept = |row| {
-                    BandAttempt::from(((inputs, plan), &mut *self.write)).accept_partner_row(
-                        &mut state.cur,
-                        row,
-                        &mut state.matched_pairs,
-                    )
-                };
-                if let Some(p_slice) = filtered {
-                    for &p_row in p_slice {
-                        if partner_key.at(p_row) == key && accept(p_row)? == PartnerStep::Stop {
-                            break;
-                        }
-                    }
-                } else if let DirectSlice::Contiguous(slice) = partner_key.direct_slice() {
-                    let limit = usize::from(*partner_len);
-                    for (idx, &word) in slice.iter().take(limit).enumerate() {
-                        if word == key {
-                            let p_row = RowNumber::from(
-                                u32::try_from(idx).map_err(|_ovf| OperatorFault::ShapeMismatch)?,
-                            );
-                            if accept(p_row)? == PartnerStep::Stop {
-                                break;
-                            }
-                        }
-                    }
-                } else {
-                    for p_row in RowNumbers::try_from(*partner_len)? {
-                        if partner_key.at(p_row) == key && accept(p_row)? == PartnerStep::Stop {
-                            break;
-                        }
-                    }
-                }
-                return Ok(());
+                return self.probe_linear_partner(
+                    d_row,
+                    key,
+                    *partner_key,
+                    *partner_len,
+                    filtered.as_deref(),
+                    state,
+                );
             }
             PartnerProbe::TableIndex {
                 partner_col,
@@ -533,14 +692,23 @@ where
                 if u64::from(key) == u64::MAX {
                     return Ok(());
                 }
-                let partner =
-                    BandAttempt::from((inputs, &mut *self.write)).source(plan.partner_side)?;
                 match mode {
-                    TableProbeMode::BorrowRows => (
-                        TableRead::rows_of(partner, *partner_col, key).0,
-                        bitmap.as_ref(),
-                    ),
+                    TableProbeMode::BorrowRows => {
+                        let rows = match partner_lookup {
+                            ColumnLookup::Unavailable => {
+                                let partner = BandAttempt::from((inputs, &mut *self.write))
+                                    .source(plan.partner_side)?;
+                                TableRead::rows_of(partner, *partner_col, key).0
+                            }
+                            lookup @ (ColumnLookup::Dense { .. } | ColumnLookup::Sparse(_)) => {
+                                MatchedRows::from((lookup, key)).0
+                            }
+                        };
+                        (rows, bitmap.as_ref())
+                    }
                     TableProbeMode::MatchPieces => {
+                        let partner = BandAttempt::from((inputs, &mut *self.write))
+                            .source(plan.partner_side)?;
                         if plan.stop == ProbeStop::StopOnFirst
                             && bitmap.is_none()
                             && plan.partner_checks.is_empty()
@@ -585,6 +753,60 @@ where
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
+    /// Build the driver `LocalHashIndex` and deterministic single-column prefilter for `ScanPartner`.
+    fn build_scan_driver_index(
+        kept_rows: &[RowNumber],
+        driver_cols: &[&S::Cursor<'_>],
+    ) -> (LocalHashIndex, ScanKeyFilter) {
+        let mut min_key = u64::MAX;
+        let mut max_key = 0_u64;
+        let mut bloom = 0_u64;
+        let single_driver_col = match driver_cols {
+            [only] => Some(*only),
+            _ => None,
+        };
+        let driver_index = super::build_local_index(kept_rows.iter().map(|&row| {
+            let key = if let Some(col) = single_driver_col {
+                let raw = u64::from(col.at(row));
+                if raw == u64::MAX {
+                    None
+                } else {
+                    min_key = min_key.min(raw);
+                    max_key = max_key.max(raw);
+                    bloom |= scan_bloom_bit(raw);
+                    Some(BandKey(raw))
+                }
+            } else {
+                super::hash_words(driver_cols.iter().map(|column| column.at(row)), None)
+            };
+            key.map(|key| LocalEntry { key, row })
+        }));
+        let key_filter = if single_driver_col.is_some() {
+            if min_key == max_key {
+                driver_index.runs.get(&BandKey(min_key)).map_or(
+                    ScanKeyFilter::Multi {
+                        min: min_key,
+                        max: max_key,
+                        bloom,
+                    },
+                    |&range| ScanKeyFilter::Single {
+                        key: CellWord::from(min_key),
+                        range,
+                    },
+                )
+            } else {
+                ScanKeyFilter::Multi {
+                    min: min_key,
+                    max: max_key,
+                    bloom,
+                }
+            }
+        } else {
+            ScanKeyFilter::Composite
+        };
+        (driver_index, key_filter)
+    }
+
     /// Build a tiny `LocalHashIndex` on the surviving driver rows and stream-scan `partner` in
     /// ascending `RowNumber` order, preserving exact `Exhaustive` `(left, right)` and `StopOnFirst`
     /// ascending-driver + earliest-partner semantics while skipping `NULL` keys.
@@ -633,10 +855,7 @@ where
         if kept_rows.is_empty() {
             return Ok(());
         }
-        let driver_index = super::build_local_index(kept_rows.iter().map(|&row| {
-            super::hash_words(driver_cols.iter().map(|column| column.at(row)), None)
-                .map(|key| LocalEntry { key, row })
-        }));
+        let (driver_index, key_filter) = Self::build_scan_driver_index(&kept_rows, &driver_cols);
         if driver_index.rows.is_empty() {
             return Ok(());
         }
@@ -655,7 +874,12 @@ where
             (inputs, &scan_plan, partner_cols.as_slice()),
             &mut *self.write,
         ))
-        .stream_scan_partner_rows(partner_filtered, &driver_index, &mut state)?;
+        .stream_scan_partner_rows(
+            partner_filtered,
+            &driver_index,
+            key_filter,
+            &mut state,
+        )?;
         drop(driver_index);
         if scan_plan.stop == ProbeStop::StopOnFirst {
             state.semi_pairs.sort_unstable_by_key(|pair| pair.driver);
@@ -696,23 +920,24 @@ where
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
-    /// Fast path for pure equijoins over a contiguous driver column and `TableIndex::BorrowRows`
-    /// with no driver, partner, cross, or bitmap filters.
-    fn execute_direct_borrow_rows(
+    /// Execute one monomorphized zero-check contiguous driver loop against `probe`.
+    fn run_direct_borrow_loop<'p, Probe>(
         self,
         route: DirectBorrowRoute,
-        partner_col: ryo_table::table::schema::ColumnNumber,
-        driver_slice: &[ryo_table::table::types::CellWord],
-    ) -> Result<(), OperatorFault> {
-        let (inputs, plan) = self.read;
-        let partner = BandAttempt::from((inputs, &mut *self.write)).source(plan.partner_side)?;
+        driver_slice: &[CellWord],
+        probe: Probe,
+    ) -> Result<(), OperatorFault>
+    where
+        Probe: Fn(CellWord) -> &'p [RowNumber],
+    {
+        let (inputs, _) = self.read;
         match route {
             DirectBorrowRoute::LeftExhaustive => {
                 for (idx, &key) in driver_slice.iter().enumerate() {
                     if u64::from(key) == u64::MAX {
                         continue;
                     }
-                    let p_rows = TableRead::rows_of(partner, partner_col, key).0;
+                    let p_rows = probe(key);
                     if p_rows.is_empty() {
                         continue;
                     }
@@ -730,7 +955,7 @@ where
                     if u64::from(key) == u64::MAX {
                         continue;
                     }
-                    if let Some(&p_row) = TableRead::rows_of(partner, partner_col, key).0.first() {
+                    if let Some(&p_row) = probe(key).first() {
                         let d_row = RowNumber::from(
                             u32::try_from(idx).map_err(|_ovf| OperatorFault::ShapeMismatch)?,
                         );
@@ -744,7 +969,7 @@ where
                     if u64::from(key) == u64::MAX {
                         continue;
                     }
-                    if let Some(&p_row) = TableRead::rows_of(partner, partner_col, key).0.first() {
+                    if let Some(&p_row) = probe(key).first() {
                         let d_row = RowNumber::from(
                             u32::try_from(idx).map_err(|_ovf| OperatorFault::ShapeMismatch)?,
                         );
@@ -759,7 +984,7 @@ where
                     if u64::from(key) == u64::MAX {
                         continue;
                     }
-                    let p_rows = TableRead::rows_of(partner, partner_col, key).0;
+                    let p_rows = probe(key);
                     if p_rows.is_empty() {
                         continue;
                     }
@@ -775,6 +1000,38 @@ where
                 }
                 BandAttempt::from((inputs, self.write)).emit_reordered_pairs(matched_pairs)
             }
+        }
+    }
+
+    /// Fast path for pure equijoins over a contiguous driver column and `TableIndex::BorrowRows`
+    /// with no driver, partner, cross, or bitmap filters, hoisting index dispatch outside the loop.
+    fn execute_direct_borrow_rows(
+        self,
+        route: DirectBorrowRoute,
+        partner_col: ryo_table::table::schema::ColumnNumber,
+        driver_slice: &[CellWord],
+    ) -> Result<(), OperatorFault> {
+        let inputs = self.read.0;
+        let partner_side = self.read.1.partner_side;
+        let partner = BandAttempt::from((inputs, &mut *self.write)).source(partner_side)?;
+        match partner.column_lookup(partner_col) {
+            ColumnLookup::Dense {
+                base,
+                present_buckets,
+                offsets,
+                rows,
+                ..
+            } => self.run_direct_borrow_loop(route, driver_slice, |key| {
+                dense_non_null_rows(base, present_buckets, offsets, rows, key)
+            }),
+            ColumnLookup::Sparse(index) => {
+                self.run_direct_borrow_loop(route, driver_slice, |key| {
+                    MatchedRows::from((index, key)).0
+                })
+            }
+            ColumnLookup::Unavailable => self.run_direct_borrow_loop(route, driver_slice, |key| {
+                TableRead::rows_of(partner, partner_col, key).0
+            }),
         }
     }
 
@@ -833,6 +1090,19 @@ where
                 driver_slice,
             );
         }
+        let partner_lookup = match plan.probe {
+            PartnerProbe::TableIndex {
+                partner_col,
+                mode: TableProbeMode::BorrowRows,
+                ..
+            } => BandAttempt::from((inputs, &mut *self.write))
+                .source(plan.partner_side)?
+                .column_lookup(partner_col),
+            PartnerProbe::TableIndex { .. }
+            | PartnerProbe::LinearScan { .. }
+            | PartnerProbe::LocalIndex { .. }
+            | PartnerProbe::ScanPartner { .. } => ColumnLookup::Unavailable,
+        };
         let mut match_buf: Vec<RowNumber> = Vec::new();
         let mut state = DriverRunState {
             matched_pairs: Vec::new(),
@@ -846,6 +1116,7 @@ where
                             row: d_row,
                             filter: DriverFilter::AlreadyFiltered,
                         },
+                        partner_lookup,
                         &mut match_buf,
                         &mut state,
                     )?;
@@ -858,6 +1129,7 @@ where
                             row: d_row,
                             filter: DriverFilter::CheckDriver,
                         },
+                        partner_lookup,
                         &mut match_buf,
                         &mut state,
                     )?;

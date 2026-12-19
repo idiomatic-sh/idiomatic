@@ -7,8 +7,8 @@ use super::constants::{
 };
 use super::interface::{FilePostingsServicePort, RowLookupServicePort};
 use super::types::{
-    ColumnIndex, IndexCounter, IndexKey, IndexSpare, NullBucket, PostingRange, PostingStorage,
-    TablePoint,
+    ColumnIndex, ColumnLookup, IndexCounter, IndexKey, IndexSpare, NullBucket, PostingRange,
+    PostingStorage, TablePoint,
 };
 use crate::table::types::{CellWord, Count, Half, MatchedRows, RowNumber};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
@@ -63,6 +63,128 @@ impl<'a, I: Instruments, W: RowLookupServicePort + Borrow<I>> From<(&'a W, &'a m
     }
 }
 
+impl<'a> From<&'a ColumnIndex> for ColumnLookup<'a> {
+    #[inline]
+    fn from(index: &'a ColumnIndex) -> Self {
+        let storage = &index.0;
+        if storage.offsets.is_empty() {
+            Self::Sparse(index)
+        } else {
+            let present = usize::from(storage.present_buckets);
+            let null_rows = if storage.null_bucket == NullBucket::Present
+                && let Some(&[start, end]) = storage
+                    .offsets
+                    .get(present..)
+                    .and_then(|tail| tail.first_chunk::<2>())
+            {
+                storage
+                    .rows
+                    .get(
+                        usize::try_from(u32::from(start)).unwrap_or(usize::MAX)
+                            ..usize::try_from(u32::from(end)).unwrap_or(usize::MAX),
+                    )
+                    .unwrap_or_default()
+            } else {
+                &[]
+            };
+            Self::Dense {
+                base: u64::from(storage.base),
+                present_buckets: u64::try_from(present).unwrap_or(0),
+                null_rows,
+                offsets: storage.offsets.as_slice(),
+                rows: storage.rows.as_slice(),
+            }
+        }
+    }
+}
+
+/// Direct lookup on a borrowed [`ColumnIndex`] without routing through a service reference.
+#[inline]
+fn index_rows(index: &ColumnIndex, key: IndexKey) -> MatchedRows<'_> {
+    let storage = &index.0;
+    let range = if storage.offsets.is_empty() {
+        let Some(posting) = storage.spans.get(&key) else {
+            return MatchedRows(&[]);
+        };
+        let start = u32::from(posting.start);
+        start..start + u32::from(posting.length)
+    } else {
+        let raw = u64::from(key);
+        let present = usize::from(storage.present_buckets);
+        let delta = raw.wrapping_sub(u64::from(storage.base));
+        let slot = if delta < u64::try_from(present).unwrap_or(0) {
+            usize::try_from(delta).unwrap_or(usize::MAX)
+        } else if storage.null_bucket == NullBucket::Present && raw == u64::MAX {
+            present
+        } else {
+            return MatchedRows(&[]);
+        };
+        let Some(&[start, end]) = storage
+            .offsets
+            .get(slot..)
+            .and_then(|tail| tail.first_chunk::<2>())
+        else {
+            return MatchedRows(&[]);
+        };
+        u32::from(start)..u32::from(end)
+    };
+    MatchedRows(
+        storage
+            .rows
+            .get(
+                usize::try_from(range.start).unwrap_or(usize::MAX)
+                    ..usize::try_from(range.end).unwrap_or(usize::MAX),
+            )
+            .unwrap_or_default(),
+    )
+}
+
+impl<'a> From<(&'a ColumnIndex, CellWord)> for MatchedRows<'a> {
+    #[inline]
+    fn from((index, key): (&'a ColumnIndex, CellWord)) -> Self {
+        index_rows(index, IndexKey::from(u64::from(key)))
+    }
+}
+
+impl<'a> From<(ColumnLookup<'a>, CellWord)> for MatchedRows<'a> {
+    #[inline]
+    fn from((lookup, key): (ColumnLookup<'a>, CellWord)) -> Self {
+        match lookup {
+            ColumnLookup::Unavailable => Self(&[]),
+            ColumnLookup::Dense {
+                base,
+                present_buckets,
+                null_rows,
+                offsets,
+                rows,
+            } => {
+                let raw = u64::from(key);
+                let delta = raw.wrapping_sub(base);
+                if delta < present_buckets {
+                    let slot = usize::try_from(delta).unwrap_or(usize::MAX);
+                    if let Some(&[start, end]) =
+                        offsets.get(slot..).and_then(|tail| tail.first_chunk::<2>())
+                    {
+                        return Self(
+                            rows.get(
+                                usize::try_from(u32::from(start)).unwrap_or(usize::MAX)
+                                    ..usize::try_from(u32::from(end)).unwrap_or(usize::MAX),
+                            )
+                            .unwrap_or_default(),
+                        );
+                    }
+                    Self(&[])
+                } else if raw == u64::MAX {
+                    Self(null_rows)
+                } else {
+                    Self(&[])
+                }
+            }
+            ColumnLookup::Sparse(index) => index_rows(index, IndexKey::from(u64::from(key))),
+        }
+    }
+}
+
 impl<I: Instruments> FilePostingsServicePort for RowLookupService<&I, &mut IndexSpare> {
     fn build(&mut self, keys: impl ExactSizeIterator<Item = IndexKey>) -> ColumnIndex {
         let buffers = &mut *self.spare;
@@ -71,6 +193,28 @@ impl<I: Instruments> FilePostingsServicePort for RowLookupService<&I, &mut Index
         let start = self.instruments.enter(TablePoint::BuildIndex.into());
         let index = postings(&buffer, input_rows, buffers);
         return_scratch(buffers, buffer);
+        self.instruments.leave(
+            start,
+            &[
+                MeasurementCount {
+                    name: IndexCounter::InputKeys.into(),
+                    value: u64::from(u32::from(input_rows)).into(),
+                },
+                MeasurementCount {
+                    name: IndexCounter::Postings.into(),
+                    value: u64::from(u32::from(posting_count(index.0.rows.len().into()))).into(),
+                },
+            ],
+        );
+        index
+    }
+
+    fn build_slice(&mut self, keys: &[CellWord]) -> ColumnIndex {
+        let buffers = &mut *self.spare;
+        let input_rows = posting_count(keys.len().into());
+        let start = self.instruments.enter(TablePoint::BuildIndex.into());
+        let index = postings(keys, input_rows, buffers);
+        trim_auxiliary_scratch(buffers);
         self.instruments.leave(
             start,
             &[
@@ -105,43 +249,18 @@ impl<I: Instruments> RowLookupServicePort for RowLookupService<I> {
         }
         .build(keys)
     }
+
+    fn build_slice(&mut self, keys: &[CellWord]) -> ColumnIndex {
+        RowLookupService {
+            instruments: &self.instruments,
+            spare: &mut self.spare,
+        }
+        .build_slice(keys)
+    }
+
+    #[inline]
     fn get<'a>(&self, index: &'a ColumnIndex, key: IndexKey) -> MatchedRows<'a> {
-        let index = &index.0;
-        let range = if index.offsets.is_empty() {
-            let Some(posting) = index.spans.get(&key) else {
-                return MatchedRows(&[]);
-            };
-            let start = u32::from(posting.start);
-            start..start + u32::from(posting.length)
-        } else {
-            let raw = u64::from(key);
-            let present = usize::from(index.present_buckets);
-            let delta = raw.wrapping_sub(u64::from(index.base));
-            let slot = if delta < u64::try_from(present).unwrap_or(0) {
-                usize::try_from(delta).unwrap_or(usize::MAX)
-            } else if index.null_bucket == NullBucket::Present && raw == u64::MAX {
-                present
-            } else {
-                return MatchedRows(&[]);
-            };
-            let Some(&[start, end]) = index
-                .offsets
-                .get(slot..)
-                .and_then(|tail| tail.first_chunk::<2>())
-            else {
-                return MatchedRows(&[]);
-            };
-            u32::from(start)..u32::from(end)
-        };
-        MatchedRows(
-            index
-                .rows
-                .get(
-                    usize::try_from(range.start).unwrap_or(usize::MAX)
-                        ..usize::try_from(range.end).unwrap_or(usize::MAX),
-                )
-                .unwrap_or_default(),
-        )
+        index_rows(index, key)
     }
 
     /// Returns the index's storage to the worker's bounded spare.
@@ -235,7 +354,10 @@ struct DenseLayout {
 }
 
 /// Selects the dense CSR or sparse hash postings representation for the input words.
-fn postings(keys: &[IndexKey], input_rows: Half, spare: &mut IndexSpare) -> ColumnIndex {
+fn postings<K>(keys: &[K], input_rows: Half, spare: &mut IndexSpare) -> ColumnIndex
+where
+    K: Copy + Into<u64>,
+{
     if keys.is_empty() {
         return ColumnIndex(PostingStorage {
             base: IndexKey::from(0),
@@ -249,7 +371,7 @@ fn postings(keys: &[IndexKey], input_rows: Half, spare: &mut IndexSpare) -> Colu
     let mut lo = u64::MAX;
     let mut hi = 0_u64;
     for &key in keys {
-        let raw = u64::from(key);
+        let raw = key.into();
         lo = lo.min(raw);
         hi = hi.max(raw);
     }
@@ -257,7 +379,7 @@ fn postings(keys: &[IndexKey], input_rows: Half, spare: &mut IndexSpare) -> Colu
         let mut min_p = u64::MAX;
         let mut max_p = 0_u64;
         for &key in keys {
-            let raw = u64::from(key);
+            let raw = key.into();
             if raw != u64::MAX {
                 min_p = min_p.min(raw);
                 max_p = max_p.max(raw);
@@ -322,7 +444,10 @@ where
 }
 
 /// Prefix-sums counts by key, then scatters source ordinals in input order.
-fn dense(keys: &[IndexKey], layout: DenseLayout, spare: &mut IndexSpare) -> ColumnIndex {
+fn dense<K>(keys: &[K], layout: DenseLayout, spare: &mut IndexSpare) -> ColumnIndex
+where
+    K: Copy + Into<u64>,
+{
     let slot_count = usize::from(layout.slots);
     let base = u64::from(layout.base);
     let null_slot = slot_count.saturating_sub(2);
@@ -332,14 +457,14 @@ fn dense(keys: &[IndexKey], layout: DenseLayout, spare: &mut IndexSpare) -> Colu
     offsets.resize(slot_count, RowNumber::from(0));
     if layout.null_bucket == NullBucket::Absent {
         for &key in keys {
-            let idx = usize::try_from(u64::from(key).wrapping_sub(base)).unwrap_or(usize::MAX);
+            let idx = usize::try_from(key.into().wrapping_sub(base)).unwrap_or(usize::MAX);
             if let Some(count) = offsets.get_mut(idx.saturating_add(1)) {
                 *count = RowNumber::from(u32::from(*count) + 1);
             }
         }
     } else {
         for &key in keys {
-            let raw = u64::from(key);
+            let raw = key.into();
             let idx = if raw == u64::MAX {
                 null_slot
             } else {
@@ -360,7 +485,7 @@ fn dense(keys: &[IndexKey], layout: DenseLayout, spare: &mut IndexSpare) -> Colu
     cursors.extend(offsets.iter().take(slot_count - 1).copied());
     if layout.null_bucket == NullBucket::Absent {
         for (&key, ordinal) in numbered_rows(keys.iter()) {
-            let idx = usize::try_from(u64::from(key).wrapping_sub(base)).unwrap_or(usize::MAX);
+            let idx = usize::try_from(key.into().wrapping_sub(base)).unwrap_or(usize::MAX);
             if let Some(cursor) = cursors.get_mut(idx) {
                 let dst = usize::try_from(u32::from(*cursor)).unwrap_or(usize::MAX);
                 if let Some(row) = rows.get_mut(dst) {
@@ -371,7 +496,7 @@ fn dense(keys: &[IndexKey], layout: DenseLayout, spare: &mut IndexSpare) -> Colu
         }
     } else {
         for (&key, ordinal) in numbered_rows(keys.iter()) {
-            let raw = u64::from(key);
+            let raw = key.into();
             let idx = if raw == u64::MAX {
                 null_slot
             } else {
@@ -406,7 +531,10 @@ fn dense(keys: &[IndexKey], layout: DenseLayout, spare: &mut IndexSpare) -> Colu
 /// Estimates initial hash capacity for an oversized (`> SCRATCH_CAPACITY`) sparse index using a
 /// stack-allocated sample so high-cardinality columns avoid repeated rehashes without bloating
 /// low-cardinality columns.
-fn estimate_large_sparse_reserve(keys: &[IndexKey]) -> Count {
+fn estimate_large_sparse_reserve<K>(keys: &[K]) -> Count
+where
+    K: Copy + Into<u64>,
+{
     const SAMPLE_LEN: usize = 512;
     let total = keys.len();
     let step = (total / SAMPLE_LEN).max(1);
@@ -416,7 +544,7 @@ fn estimate_large_sparse_reserve(keys: &[IndexKey]) -> Count {
         let Some(&key) = keys.get(taken.saturating_mul(step)) else {
             break;
         };
-        *slot = u64::from(key);
+        *slot = key.into();
         taken += 1;
     }
     let slice = sample.get_mut(..taken).unwrap_or(&mut []);
@@ -442,7 +570,10 @@ fn estimate_large_sparse_reserve(keys: &[IndexKey]) -> Count {
 }
 
 /// Chains source rows by key, then writes each posting in input order.
-fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
+fn sparse<K>(keys: &[K], spare: &mut IndexSpare) -> ColumnIndex
+where
+    K: Copy + Into<u64>,
+{
     let mut spans = if keys.len() <= SCRATCH_CAPACITY {
         take_map(spare, Count::from(keys.len()))
     } else {
@@ -453,8 +584,9 @@ fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
     let order = take_order(spare);
     order.reserve_exact(keys.len());
     for (&key, ordinal) in numbered_rows(keys.iter()) {
+        let index_key = IndexKey::from(key.into());
         let ord = u32::from(ordinal);
-        match spans.entry(key) {
+        match spans.entry(index_key) {
             Entry::Vacant(slot) => {
                 let _inserted = slot.insert(PostingRange {
                     start: ord.into(),
@@ -475,12 +607,13 @@ fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
     rows.resize(keys.len(), RowNumber::from(0));
     let mut offset = 0_u32;
     let mut unfilled = rows.as_mut_slice();
-    for ((key, &first_link), ordinal) in numbered_rows(keys.iter().zip(spare.order.iter())) {
+    for ((&key, &first_link), ordinal) in numbered_rows(keys.iter().zip(spare.order.iter())) {
         // A key's first source row links to itself. Lay out its group exactly once.
         if first_link != ordinal {
             continue;
         }
-        let Some(span) = spans.get_mut(key) else {
+        let index_key = IndexKey::from(key.into());
+        let Some(span) = spans.get_mut(&index_key) else {
             continue;
         };
         let length = u32::from(span.length);
@@ -526,6 +659,14 @@ fn take_cursors(spare: &mut IndexSpare) -> &mut Vec<RowNumber> {
 fn take_order(spare: &mut IndexSpare) -> &mut Vec<RowNumber> {
     spare.order.clear();
     &mut spare.order
+}
+
+/// Trims auxiliary scratch buffers after a zero-copy slice build exceeds the retention cap.
+fn trim_auxiliary_scratch(spare: &mut IndexSpare) {
+    if spare.order.capacity() > SCRATCH_CAPACITY || spare.fill.capacity() > SCRATCH_CAPACITY {
+        spare.fill = Vec::new();
+        spare.order = Vec::new();
+    }
 }
 
 /// Returns all fitting scratch together; a large build frees the entire scratch set.

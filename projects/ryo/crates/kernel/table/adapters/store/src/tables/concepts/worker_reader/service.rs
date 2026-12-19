@@ -17,7 +17,7 @@ use crate::tables::constants::NULL_WORD;
 use crate::tables::types::StorePoint;
 use instrumentation::Instruments;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
-use ryo_table::row_lookup::types::IndexKey;
+use ryo_table::row_lookup::types::{ColumnIndex, ColumnLookup, IndexKey};
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{
@@ -373,6 +373,30 @@ impl<C: WorkerTableServicePort> TableReadServicePort for WorkerReader<'_, C> {
             },
         }
     }
+
+    #[inline]
+    fn column_lookup(&self, column: ColumnNumber) -> ColumnLookup<'_> {
+        match self.source() {
+            ReaderSource::Empty | ReaderSource::Piece { .. } => ColumnLookup::Unavailable,
+            ReaderSource::Table(inner) => match &inner.storage {
+                TableStorage::Owned(owned) => inner
+                    .owned_index(owned, column)
+                    .map_or(ColumnLookup::Unavailable, ColumnLookup::from),
+                TableStorage::Filled(filled) => inner
+                    .filled_index(filled, column)
+                    .map_or(ColumnLookup::Unavailable, ColumnLookup::from),
+                TableStorage::Population(pop) => {
+                    if inner.context.population.reach(pop, column) == KeyReach::FilePieces {
+                        ColumnLookup::Unavailable
+                    } else {
+                        inner
+                            .materialized_index(pop, column)
+                            .map_or(ColumnLookup::Unavailable, ColumnLookup::from)
+                    }
+                }
+            },
+        }
+    }
 }
 
 impl<L> StoredReadServicePort for RawFillReader<'_, L> {
@@ -598,39 +622,46 @@ where
         }
     }
 
+    /// Resolves or builds an owned table's lazily-built column index using a zero-copy word slice.
+    #[inline]
+    fn owned_index<'a>(
+        &'a self,
+        owned: &'a OwnedInner,
+        column: ColumnNumber,
+    ) -> Option<&'a ColumnIndex> {
+        let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+        let col = owned.columns.get(col_idx)?;
+        let rows = usize::from(owned.rows);
+        let slice = col.get(..rows).unwrap_or(col.as_slice());
+        self.context
+            .indexes
+            .get_or_build_slice(&owned.indexes, column, slice)
+            .ok()
+    }
+
     /// Looks up `key` in an owned table's lazily-built column index.
+    #[inline]
     fn owned_rows_of<'a>(
         &'a self,
         owned: &'a OwnedInner,
         column: ColumnNumber,
         key: CellWord,
     ) -> MatchedRows<'a> {
-        let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        let Some(col) = owned.columns.get(col_idx) else {
-            return MatchedRows(&[]);
-        };
-        let rows = usize::from(owned.rows);
-        let Ok(index) = self.context.indexes.get_or_build(&owned.indexes, column, {
-            col.iter()
-                .take(rows)
-                .map(|&word| IndexKey::from(u64::from(word)))
-        }) else {
-            return MatchedRows(&[]);
-        };
-        self.context.indexes.rows_for(index, key)
+        self.owned_index(owned, column)
+            .map_or(MatchedRows(&[]), |index| {
+                self.context.indexes.rows_for(index, key)
+            })
     }
 
-    /// Looks up `key` in a filled table's lazily-built column index (one-pass exact-size key iterator).
-    fn filled_rows_of<'a>(
+    /// Resolves or builds a filled table's lazily-built column index (zero-copy for raw/cached slices).
+    #[inline]
+    fn filled_index<'a>(
         &'a self,
         filled: &'a FilledInner,
         column: ColumnNumber,
-        key: CellWord,
-    ) -> MatchedRows<'a> {
+    ) -> Option<&'a ColumnIndex> {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        let Some(col) = filled.columns.get(col_idx) else {
-            return MatchedRows(&[]);
-        };
+        let col = filled.columns.get(col_idx)?;
         let kind = filled
             .shape
             .as_ref()
@@ -639,12 +670,8 @@ where
         let rows = usize::from(filled.rows);
         let indexes = &self.context.indexes;
         let index = if let Some(cached) = filled.cache.cells.get(col_idx).and_then(OnceCell::get) {
-            indexes.get_or_build(&filled.indexes, column, {
-                cached
-                    .iter()
-                    .take(rows)
-                    .map(|&word| IndexKey::from(u64::from(word)))
-            })
+            let slice = cached.get(..rows).unwrap_or(cached.as_slice());
+            indexes.get_or_build_slice(&filled.indexes, column, slice)
         } else {
             match kind {
                 CellKind::Node => indexes.get_or_build(&filled.indexes, column, {
@@ -652,53 +679,70 @@ where
                         .take(rows)
                         .map(|&word| IndexKey::from(u64::from(CellWord::from(NodeWord(word)))))
                 }),
-                CellKind::Symbol => match filled.word_map.get() {
-                    Some(map) => indexes.get_or_build(&filled.indexes, column, {
-                        col.iter().take(rows).map(|&word| {
-                            IndexKey::from(u64::from(CellWord::from(u64::from(u32::from(
-                                map[word],
-                            )))))
+                CellKind::Symbol => {
+                    if let Some(map) = filled.word_map.get() {
+                        indexes.get_or_build(&filled.indexes, column, {
+                            col.iter().take(rows).map(|&word| {
+                                IndexKey::from(u64::from(CellWord::from(u64::from(u32::from(
+                                    map[word],
+                                )))))
+                            })
                         })
-                    }),
-                    None => indexes.get_or_build(&filled.indexes, column, {
-                        col.iter()
-                            .take(rows)
-                            .map(|&word| IndexKey::from(u64::from(word)))
-                    }),
-                },
-                CellKind::File | CellKind::Span | CellKind::Number | CellKind::Flag => indexes
-                    .get_or_build(&filled.indexes, column, {
-                        col.iter()
-                            .take(rows)
-                            .map(|&word| IndexKey::from(u64::from(word)))
-                    }),
+                    } else {
+                        let slice = col.get(..rows).unwrap_or(col.as_slice());
+                        indexes.get_or_build_slice(&filled.indexes, column, slice)
+                    }
+                }
+                CellKind::File | CellKind::Span | CellKind::Number | CellKind::Flag => {
+                    let slice = col.get(..rows).unwrap_or(col.as_slice());
+                    indexes.get_or_build_slice(&filled.indexes, column, slice)
+                }
             }
         };
-        index.map_or(MatchedRows(&[]), |built| {
-            self.context.indexes.rows_for(built, key)
-        })
+        index.ok()
+    }
+
+    /// Looks up `key` in a filled table's lazily-built column index (one-pass exact-size key iterator).
+    #[inline]
+    fn filled_rows_of<'a>(
+        &'a self,
+        filled: &'a FilledInner,
+        column: ColumnNumber,
+        key: CellWord,
+    ) -> MatchedRows<'a> {
+        self.filled_index(filled, column)
+            .map_or(MatchedRows(&[]), |built| {
+                self.context.indexes.rows_for(built, key)
+            })
+    }
+
+    /// Materializes `pop` once and resolves or builds its lazily-built whole-table index.
+    #[inline]
+    fn materialized_index<'a>(
+        &'a self,
+        pop: &'a Population,
+        column: ColumnNumber,
+    ) -> Option<&'a ColumnIndex> {
+        let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+        let full = self.context.population.materialize(pop);
+        let col = full.columns.get(col_idx)?;
+        let row_len = usize::from(full.rows);
+        let slice = col.get(..row_len).unwrap_or(col.as_slice());
+        self.context
+            .indexes
+            .get_or_build_slice(&full.indexes, column, slice)
+            .ok()
     }
 
     /// Materializes `pop` once and looks up `key` in its lazily-built whole-table index.
+    #[inline]
     fn materialized_rows_of<'a>(
         &'a self,
         pop: &'a Population,
         column: ColumnNumber,
         key: CellWord,
     ) -> MatchedRows<'a> {
-        let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        let full = self.context.population.materialize(pop);
-        let Some(col) = full.columns.get(col_idx) else {
-            return MatchedRows(&[]);
-        };
-        let row_len = usize::from(full.rows);
-        self.context
-            .indexes
-            .get_or_build(&full.indexes, column, {
-                col.iter()
-                    .take(row_len)
-                    .map(|&word| IndexKey::from(u64::from(word)))
-            })
+        self.materialized_index(pop, column)
             .map_or(MatchedRows(&[]), |index| {
                 self.context.indexes.rows_for(index, key)
             })

@@ -11,6 +11,7 @@ use crate::kernels::concepts::composite_probe_binding::interface::CompositeProbe
 use crate::operands::types::{FileDomain, StepInputs};
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::column_access::schema::WholeColumns;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndices;
 use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
@@ -22,10 +23,11 @@ use hashbrown::HashTable;
 use instrumentation::Instruments as _;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::row_lookup::types::ColumnLookup;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{
-    CellKind, CellWord, DirectSlice, KeyReach, RowCount, RowHit, RowNumber,
+    CellKind, CellWord, DirectSlice, IndexState, KeyReach, MatchedRows, RowCount, RowHit, RowNumber,
 };
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
@@ -259,6 +261,40 @@ fn dense_node_bitset_contains(bits: &[u64], key: CellWord) -> bool {
         .is_some_and(|&word| (word & (1_u64 << (raw & 63_usize))) != 0)
 }
 
+/// Golden-ratio multiplier for 64-bit Bloom prefiltering during build-left / scan-right antijoin.
+const ANTI_BLOOM_MUL: u64 = 0x517c_c1b7_2722_0a95;
+
+/// Compute the 64-bit Bloom bit mask for one key word using its top 6 hash bits.
+#[inline]
+const fn anti_bloom_bit(raw: u64) -> u64 {
+    let shift = raw.wrapping_mul(ANTI_BLOOM_MUL).to_le_bytes()[7] >> 2_u8;
+    1_u64 << shift
+}
+
+/// Test whether `key` exists in a pre-resolved dense CSR postings slice.
+#[inline]
+fn dense_lookup_contains(
+    base: u64,
+    present_buckets: u64,
+    null_rows: &[RowNumber],
+    offsets: &[RowNumber],
+    key: CellWord,
+) -> bool {
+    let raw = u64::from(key);
+    let delta = raw.wrapping_sub(base);
+    if delta < present_buckets {
+        let slot = usize::try_from(delta).unwrap_or(usize::MAX);
+        offsets
+            .get(slot..)
+            .and_then(|tail| tail.first_chunk::<2>())
+            .is_some_and(|&[start, end]| u32::from(start) < u32::from(end))
+    } else if raw == u64::MAX {
+        !null_rows.is_empty()
+    } else {
+        false
+    }
+}
+
 /// Build the left-hand key table and mark every key matched by a right-hand scan.
 /// Returns `None` when every distinct left key matched.
 fn build_left_unmatched_keys<P, L, R>(
@@ -275,14 +311,46 @@ where
 {
     let mut keys: FxHashMap<CellWord, KeyMatch> =
         FxHashMap::with_capacity_and_hasher(usize::from(left_rows), FxBuildHasher);
+    let mut min_key = u64::MAX;
+    let mut max_key = 0_u64;
+    let mut bloom = 0_u64;
     for number in RowNumbers::try_from(left_rows)? {
-        let _entry = keys
-            .entry(left_col.at(number))
-            .or_insert(KeyMatch::Unmatched);
+        let key = left_col.at(number);
+        let raw = u64::from(key);
+        min_key = min_key.min(raw);
+        max_key = max_key.max(raw);
+        bloom |= anti_bloom_bit(raw);
+        let _entry = keys.entry(key).or_insert(KeyMatch::Unmatched);
     }
     let mut remaining = keys.len();
+    if let DirectSlice::Contiguous(raw_right) = right_col.direct_slice() {
+        let right_slice = raw_right
+            .get(..usize::from(right_rows))
+            .unwrap_or(raw_right);
+        for &key in right_slice {
+            let raw = u64::from(key);
+            if raw < min_key || raw > max_key || (bloom & anti_bloom_bit(raw)) == 0 {
+                continue;
+            }
+            if let Some(slot) = keys.get_mut(&key)
+                && *slot == KeyMatch::Unmatched
+                && probes.word_match(key, key) == RowHit::Hit
+            {
+                *slot = KeyMatch::Matched;
+                remaining = remaining.saturating_sub(1);
+                if remaining == 0 {
+                    return Ok(None);
+                }
+            }
+        }
+        return Ok(Some(keys));
+    }
     for right_row in RowNumbers::try_from(right_rows)? {
         let key = right_col.at(right_row);
+        let raw = u64::from(key);
+        if raw < min_key || raw > max_key || (bloom & anti_bloom_bit(raw)) == 0 {
+            continue;
+        }
         if let Some(slot) = keys.get_mut(&key)
             && *slot == KeyMatch::Unmatched
             && probes.word_match(key, key) == RowHit::Hit
@@ -300,14 +368,34 @@ where
 /// Minimum `EveryPiece` cross-file right-side row count required to flip to build-left / scan-right.
 const ASYMMETRIC_SCAN_MIN_RIGHT: usize = 4_096;
 
-/// Decide whether to flip an asymmetric cross-file `EveryPiece` antijoin to build-left / scan-right.
-fn scan_decision(policy: ProbePolicy, left_rows: RowCount, right_rows: RowCount) -> ScanDecision {
+/// Minimum unindexed single-file right-side row count eligible to flip to build-left / scan-right.
+const SINGLE_FILE_SCAN_MIN_RIGHT: usize = 512;
+
+/// Maximum left-side row count eligible for single-file build-left / scan-right.
+const SINGLE_FILE_SCAN_MAX_LEFT: usize = 256;
+
+/// Decide whether to flip an asymmetric antijoin to build-left / scan-right.
+fn scan_decision(
+    policy: ProbePolicy,
+    left_rows: RowCount,
+    right_rows: RowCount,
+    right_index_state: IndexState,
+) -> ScanDecision {
     let (left_len, right_len) = (usize::from(left_rows), usize::from(right_rows));
-    if policy.phase == PairPhase::CrossFile
-        && policy.reach == KeyReach::EveryPiece
-        && right_len >= ASYMMETRIC_SCAN_MIN_RIGHT
-        && left_len.saturating_mul(4) < right_len
-    {
+    let flip = match policy.phase {
+        PairPhase::CrossFile => {
+            policy.reach == KeyReach::EveryPiece
+                && right_len >= ASYMMETRIC_SCAN_MIN_RIGHT
+                && left_len.saturating_mul(4) < right_len
+        }
+        PairPhase::SingleFile | PairPhase::SingleFileClean => {
+            right_index_state == IndexState::Unindexed
+                && right_len >= SINGLE_FILE_SCAN_MIN_RIGHT
+                && left_len <= SINGLE_FILE_SCAN_MAX_LEFT
+                && left_len.saturating_mul(8) < right_len
+        }
+    };
+    if flip {
         ScanDecision::BuildLeftScanRight
     } else {
         ScanDecision::ProbeRight
@@ -367,6 +455,157 @@ fn order_key_pairs(
         pairs.swap(0, best_idx);
     }
     pairs
+}
+
+/// Emit all left rows absent from `right` using a pre-resolved [`ColumnLookup`].
+fn emit_unmatched_single<P, L, R, W, K, C>(
+    probes: &P,
+    left_rows: RowCount,
+    left_col: &L,
+    right: &R,
+    right_ord: ColumnNumber,
+    output_columns: &WholeColumns<K, C>,
+    writer: &mut W,
+) -> Result<(), OperatorFault>
+where
+    P: CompositeProbeBindingServicePort,
+    L: ColumnRead,
+    R: TableRead,
+    W: RowWriteServicePort,
+    K: ExactSizeIterator<Item = CellKind> + Clone,
+    C: ColumnRead,
+{
+    match right.column_lookup(right_ord) {
+        ColumnLookup::Dense {
+            base,
+            present_buckets,
+            null_rows,
+            offsets,
+            ..
+        } => {
+            for number in RowNumbers::try_from(left_rows)? {
+                let key = left_col.at(number);
+                if !dense_lookup_contains(base, present_buckets, null_rows, offsets, key)
+                    || probes.word_match(key, key) == RowHit::Miss
+                {
+                    writer.project_row(InternalRow::from((output_columns, number)).0);
+                }
+            }
+        }
+        ColumnLookup::Sparse(index) => {
+            for number in RowNumbers::try_from(left_rows)? {
+                let key = left_col.at(number);
+                if MatchedRows::from((index, key)).0.is_empty()
+                    || probes.word_match(key, key) == RowHit::Miss
+                {
+                    writer.project_row(InternalRow::from((output_columns, number)).0);
+                }
+            }
+        }
+        ColumnLookup::Unavailable => {
+            for number in RowNumbers::try_from(left_rows)? {
+                let key = left_col.at(number);
+                if probes.word_match(key, key) == RowHit::Miss
+                    || right.find(right_ord, key).next().is_none()
+                {
+                    writer.project_row(InternalRow::from((output_columns, number)).0);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Inputs bundled for [`probe_multiple_indexed`] to stay within Clippy's argument limit.
+struct MultiProbeInput<'a, P, L, R, K, C> {
+    /// Composite key word matcher.
+    probes: &'a P,
+    /// Number of left-hand rows to probe.
+    left_rows: RowCount,
+    /// Right-hand table reader.
+    right: &'a R,
+    /// Primary left-hand key cursor.
+    primary_left: &'a L,
+    /// Primary right-hand key column ordinal.
+    primary_right: ColumnNumber,
+    /// Output columns copied for surviving left rows.
+    output_columns: &'a WholeColumns<K, C>,
+}
+
+/// Probe a composite-key antijoin via primary postings until complete or skew triggers fallback.
+fn probe_multiple_indexed<P, L, R, W, K, C, M>(
+    input: &MultiProbeInput<'_, P, L, R, K, C>,
+    remaining_match: M,
+    writer: &mut W,
+) -> Result<Option<RowNumber>, OperatorFault>
+where
+    P: CompositeProbeBindingServicePort,
+    L: ColumnRead,
+    R: TableRead,
+    W: RowWriteServicePort,
+    K: ExactSizeIterator<Item = CellKind> + Clone,
+    C: ColumnRead,
+    M: Fn(RowNumber, RowNumber) -> RowHit,
+{
+    let &MultiProbeInput {
+        probes,
+        left_rows,
+        right,
+        primary_left,
+        primary_right,
+        output_columns,
+    } = input;
+    let left_len = usize::from(left_rows);
+    let primary_lookup = right.column_lookup(primary_right);
+    let mut checked = 0_usize;
+    let mut extra_probes = 0_usize;
+    for (idx, number) in RowNumbers::try_from(left_rows)?.enumerate() {
+        let remaining_left = left_len.saturating_sub(idx);
+        let mut bucket_visits = 0_usize;
+        let mut skewed = false;
+        let primary = primary_left.at(number);
+        let mut check_right = |right_row| {
+            bucket_visits += 1;
+            if remaining_match(number, right_row) == RowHit::Hit {
+                true
+            } else if bucket_visits > BUCKET_SKEW_LIMIT
+                && remaining_left > MIN_REMAINING_FOR_FALLBACK
+            {
+                skewed = true;
+                true
+            } else {
+                false
+            }
+        };
+        let hit = probes.word_match(primary, primary) == RowHit::Hit
+            && match primary_lookup {
+                ColumnLookup::Unavailable => {
+                    right.find(primary_right, primary).any(&mut check_right)
+                }
+                lookup @ (ColumnLookup::Dense { .. } | ColumnLookup::Sparse(_)) => {
+                    MatchedRows::from((lookup, primary))
+                        .0
+                        .iter()
+                        .copied()
+                        .any(&mut check_right)
+                }
+            };
+        if skewed {
+            return Ok(Some(number));
+        }
+        if !hit {
+            writer.project_row(InternalRow::from((output_columns, number)).0);
+        }
+        checked += 1;
+        extra_probes = extra_probes.saturating_add(bucket_visits.saturating_sub(1));
+        if extra_probes > EXTRA_PROBES_LIMIT
+            && extra_probes > checked.saturating_mul(4)
+            && remaining_left.saturating_sub(1) > 32
+        {
+            return Ok(Some(RowNumber::from(u32::from(number).saturating_add(1))));
+        }
+    }
+    Ok(None)
 }
 
 item!(AntijoinItem, Antijoin, AntijoinArguments);
@@ -553,7 +792,13 @@ where
                 }
             }
         }
-        if scan_decision(policy, left.rows(), right.rows()) == ScanDecision::BuildLeftScanRight {
+        if scan_decision(
+            policy,
+            left.rows(),
+            right.rows(),
+            right.index_state(right_ord),
+        ) == ScanDecision::BuildLeftScanRight
+        {
             let right_col = right.column(right_ord);
             if let Some(keys) =
                 build_left_unmatched_keys(probes, left.rows(), right.rows(), &left_col, &right_col)?
@@ -566,15 +811,15 @@ where
             }
             return Ok(());
         }
-        for number in RowNumbers::try_from(left.rows())? {
-            let key = left_col.at(number);
-            if probes.word_match(key, key) == RowHit::Miss
-                || right.find(right_ord, key).next().is_none()
-            {
-                writer.project_row(InternalRow::from((&output_columns, number)).0);
-            }
-        }
-        Ok(())
+        emit_unmatched_single(
+            probes,
+            left.rows(),
+            &left_col,
+            right,
+            right_ord,
+            &output_columns,
+            writer,
+        )
     }
     /// Probe all keys in selectivity order, switching to a composite hash for skewed runs.
     fn probe_multiple(
@@ -610,7 +855,10 @@ where
             return Ok(());
         }
         let low_card_primary = matches!(policy.kind, PairKind::Same(CellKind::Flag));
-        let start_row = if scan_decision(policy, left.rows(), right.rows())
+        let primary_index_state = ordered_right
+            .first()
+            .map_or(IndexState::Indexed, |&col| right.index_state(col));
+        let start_row = if scan_decision(policy, left.rows(), right.rows(), primary_index_state)
             == ScanDecision::BuildLeftScanRight
             || (low_card_primary && left_len > 32 && right_len > 32)
         {
@@ -628,48 +876,19 @@ where
                 <Session::Probes as CompositeProbeBindingServicePort>::Reader::from((
                     probes, rest_left, rest_right,
                 ));
-            let mut fallback_start: Option<RowNumber> = None;
-            let mut checked = 0_usize;
-            let mut extra_probes = 0_usize;
-            for (idx, number) in RowNumbers::try_from(left.rows())?.enumerate() {
-                let remaining_left = left_len.saturating_sub(idx);
-                let mut bucket_visits = 0_usize;
-                let mut skewed = false;
-                // Postings enforce raw equality on the primary word. Check its eligibility
-                // once per left row before comparing the remaining columns.
-                let primary = primary_left.at(number);
-                let hit = probes.word_match(primary, primary) == RowHit::Hit
-                    && right.find(primary_right, primary).any(|right_row| {
-                        bucket_visits += 1;
-                        if remaining_keys.key_match(number, right_row) == RowHit::Hit {
-                            true
-                        } else if bucket_visits > BUCKET_SKEW_LIMIT
-                            && remaining_left > MIN_REMAINING_FOR_FALLBACK
-                        {
-                            skewed = true;
-                            true
-                        } else {
-                            false
-                        }
-                    });
-                if skewed {
-                    fallback_start = Some(number);
-                    break;
-                }
-                if !hit {
-                    writer.project_row(InternalRow::from((&output_columns, number)).0);
-                }
-                checked += 1;
-                extra_probes = extra_probes.saturating_add(bucket_visits.saturating_sub(1));
-                if extra_probes > EXTRA_PROBES_LIMIT
-                    && extra_probes > checked.saturating_mul(4)
-                    && remaining_left.saturating_sub(1) > 32
-                {
-                    fallback_start = Some(RowNumber::from(u32::from(number).saturating_add(1)));
-                    break;
-                }
-            }
-            let Some(start) = fallback_start else {
+            let Some(start) = probe_multiple_indexed(
+                &MultiProbeInput {
+                    probes,
+                    left_rows: left.rows(),
+                    right,
+                    primary_left,
+                    primary_right,
+                    output_columns: &output_columns,
+                },
+                |left_row, right_row| remaining_keys.key_match(left_row, right_row),
+                writer,
+            )?
+            else {
                 return Ok(());
             };
             start

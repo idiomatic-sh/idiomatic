@@ -446,33 +446,36 @@ impl<'r, G: GraphReadBindingServicePort, T: TableColumnsServicePort> GraphIndexS
             edges.groups.groups.clear();
 
             edges.starts.clear();
+            let used_slots = edges.start_order.len();
             edges.start_order.clear();
             edges.fixed.clear();
-            for outgoing in &mut edges.outgoing {
+            for outgoing in edges.outgoing.iter_mut().take(used_slots) {
                 outgoing.clear();
             }
             if let Some(last) = last {
+                let no_partitions = columns.keys.as_ref().is_empty();
                 for row in (0..=u32::from(last)).map(RowNumber::from) {
-                    let group = RowNumber::from(PartitionRow(
-                        &mut edges.groups,
-                        columns.keys.as_ref(),
-                        row,
-                    ));
+                    let group = if no_partitions {
+                        RowNumber::from(0)
+                    } else {
+                        RowNumber::from(PartitionRow(&mut edges.groups, columns.keys.as_ref(), row))
+                    };
                     let from = Vertex(from.at(row));
                     let key = PartitionedVertex(group, from);
                     if destinations == Destinations::Fixed && from.0 == to.at(row) {
                         let _: bool = edges.fixed.insert(key);
                     }
-                    let slot = if let Some(&slot) = edges.starts.get(&key) {
-                        slot
-                    } else {
-                        let slot = NodeSlot(edges.starts.len());
-                        let _: Option<NodeSlot> = edges.starts.insert(key, slot);
-                        edges.start_order.push(key);
-                        if slot.0 == edges.outgoing.len() {
-                            edges.outgoing.push(Vec::new());
+                    let next_slot = NodeSlot(edges.starts.len());
+                    let slot = match edges.starts.entry(key) {
+                        std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                        std::collections::hash_map::Entry::Vacant(entry) => {
+                            let _: &mut NodeSlot = entry.insert(next_slot);
+                            edges.start_order.push(key);
+                            if next_slot.0 == edges.outgoing.len() {
+                                edges.outgoing.push(Vec::new());
+                            }
+                            next_slot
                         }
-                        slot
                     };
                     write_slot(&mut edges.outgoing, slot)?.push(row);
                 }

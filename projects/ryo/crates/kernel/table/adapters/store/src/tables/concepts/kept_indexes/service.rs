@@ -112,6 +112,47 @@ where
         });
         Ok(&entry.index)
     }
+    fn get_or_build_slice<'a>(
+        &self,
+        kept: &'a KeptIndexes,
+        column: ColumnNumber,
+        keys: &[CellWord],
+    ) -> Result<&'a ColumnIndex, ColumnNumber> {
+        let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+        let slot = kept.slots.get(col_idx).ok_or(column)?;
+        let entry = slot.get_or_init(|| {
+            let start = self.instruments.enter(StorePoint::ReaderIndex.into());
+            let row_count = keys.len();
+            let index = if row_count <= usize::from(self.max_spare_rows) {
+                let current = usize::from(self.retained_cells.get());
+                self.retained_cells
+                    .set(Count::from(current.saturating_sub(row_count)));
+                self.lookup.borrow_mut().build_slice(keys)
+            } else {
+                let lookup = self.lookup.borrow();
+                let mut transient = IndexSpare::default();
+                L::File::from((&*lookup, &mut transient)).build_slice(keys)
+            };
+            self.instruments.leave(
+                start,
+                &[
+                    MeasurementCount {
+                        name: StoreCount::RowsIn.into(),
+                        value: u64::try_from(row_count).unwrap_or(u64::MAX).into(),
+                    },
+                    MeasurementCount {
+                        name: StoreCount::RowsOut.into(),
+                        value: u64::try_from(row_count).unwrap_or(u64::MAX).into(),
+                    },
+                ],
+            );
+            KeptIndexEntry {
+                index,
+                rows: RowCount::from(row_count),
+            }
+        });
+        Ok(&entry.index)
+    }
     #[inline]
     fn rows_for<'a>(&self, index: &'a ColumnIndex, key: CellWord) -> MatchedRows<'a> {
         self.reader.get(index, IndexKey::from(u64::from(key)))

@@ -60,6 +60,48 @@ pub(super) enum NullBucket {
 #[derive(PartialEq, Eq)]
 pub struct ColumnIndex(pub(super) PostingStorage);
 
+/// Pre-resolved single-table column postings view hoisted outside a hot join or antijoin loop.
+#[derive(Clone, Copy)]
+pub enum ColumnLookup<'a> {
+    /// Column is empty or backed by a multi-piece table without a single contiguous index.
+    Unavailable,
+    /// Dense CSR postings view enabling branch-minimal O(1) lookup without touching `FxHashMap`.
+    Dense {
+        /// Minimum present key mapped to bucket `0`.
+        base: u64,
+        /// Number of non-`NULL` present buckets (`0..present_buckets`) in `offsets`.
+        present_buckets: u64,
+        /// Trailing sentinel postings for `u64::MAX` (`NULL`) keys.
+        null_rows: &'a [RowNumber],
+        /// Prefix-sum bucket delimiters (`offsets[slot]..offsets[slot + 1]`).
+        offsets: &'a [RowNumber],
+        /// Row ordinals grouped by key in source order.
+        rows: &'a [RowNumber],
+    },
+    /// Sparse hash postings index.
+    Sparse(&'a ColumnIndex),
+}
+
+impl core::fmt::Debug for ColumnLookup<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Unavailable => f.write_str("Unavailable"),
+            Self::Dense {
+                base,
+                present_buckets,
+                rows,
+                ..
+            } => f
+                .debug_struct("Dense")
+                .field("base", base)
+                .field("present_buckets", present_buckets)
+                .field("rows", &rows.len())
+                .finish(),
+            Self::Sparse(index) => f.debug_tuple("Sparse").field(&index.0.rows.len()).finish(),
+        }
+    }
+}
+
 /// Internal representation of the column index buffers.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct PostingStorage {

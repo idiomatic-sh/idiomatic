@@ -9,6 +9,13 @@ pub trait RowLookupServicePort: Clone + Send + Sync {
     /// # Panics
     /// The input length must fit 32-bit posting offsets and agree with the iterator.
     fn build(&mut self, keys: impl ExactSizeIterator<Item = IndexKey>) -> ColumnIndex;
+    /// Build ordered postings directly from a contiguous slice of cell words without copying into key scratch.
+    ///
+    /// # Panics
+    /// The input length must fit 32-bit posting offsets.
+    fn build_slice(&mut self, keys: &[CellWord]) -> ColumnIndex {
+        self.build(keys.iter().map(|&word| IndexKey::from(u64::from(word))))
+    }
     /// Bind this worker and an exclusive loan of one file's retained storage.
     type File<'a>: FilePostingsServicePort + From<(&'a Self, &'a mut IndexSpare)> + 'a
     where
@@ -47,6 +54,13 @@ pub trait FilePostingsServicePort {
     /// # Panics
     /// The input length must fit 32-bit posting offsets and agree with the iterator.
     fn build(&mut self, keys: impl ExactSizeIterator<Item = IndexKey>) -> ColumnIndex;
+    /// Build ordered postings in this file's storage directly from a contiguous slice of cell words.
+    ///
+    /// # Panics
+    /// The input length must fit 32-bit posting offsets.
+    fn build_slice(&mut self, keys: &[CellWord]) -> ColumnIndex {
+        self.build(keys.iter().map(|&word| IndexKey::from(u64::from(word))))
+    }
     /// Retain a released index for the next build on this file.
     fn give_back(&mut self, index: ColumnIndex) -> Count;
 }

@@ -1,5 +1,6 @@
 //! The `table_read` contract.
 
+use crate::row_lookup::types::ColumnLookup;
 use crate::table::schema::ColumnNumber;
 use crate::table::types::CellWord;
 use crate::table::types::IndexState;
@@ -19,5 +20,9 @@ pub trait TableReadServicePort: TableColumnsServicePort {
     /// Reports whether `column` already holds a built lookup index without constructing one.
     fn index_state(&self, _column: ColumnNumber) -> IndexState {
         IndexState::Unindexed
+    }
+    /// Pre-resolve and borrow a single-table column postings view once before a probe loop.
+    fn column_lookup(&self, _column: ColumnNumber) -> ColumnLookup<'_> {
+        ColumnLookup::Unavailable
     }
 }
