@@ -610,7 +610,8 @@ def test_release_test_jobs_partition_the_local_group_once_per_platform() -> None
         assert {row["runner"] for row in rows if row["group"] == "release-tests"} == runners
         for runner in runners:
             selected = [row for row in rows if row["runner"] == runner and row["group"] == "release-tests"]
-            assert [row["tool"] for row in selected] == expected
+            expected_for_runner = expected if runner == "ubuntu-26.04" else [tool for tool in expected if tool != "smoke"]
+            assert [row["tool"] for row in selected] == expected_for_runner
         assert all("tool" not in row for row in rows if row["group"] != "release-tests")
 
 
@@ -796,7 +797,8 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
                 assert tool["run"] == command
                 expected_main_tools.append(tool_id)
             timings_tool = product_tools["component-timings"]
-            assert {"pr", "pr-main", "pr-test"} <= set(timings_tool["groups"])
+            assert {"pr-main", "bench"} <= set(timings_tool["groups"])
+            assert "pr" not in timings_tool["groups"]
             assert "target" not in timings_tool
             assert timings_tool["run"] == ["python3", "../../ci/scripts/checks/component_timings.py"]
             expected_main_tools.append("component-timings")

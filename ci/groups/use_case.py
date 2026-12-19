@@ -41,7 +41,6 @@ RELEASE_ROWS: tuple[dict[str, str], ...] = (
     {"runner": "ubuntu-26.04", "group": "release-coverage"},
     {"runner": "ubuntu-26.04", "group": "python-release"},
     {"runner": "ubuntu-26.04", "group": "memory"},
-    {"runner": "ubuntu-26.04", "group": "bench"},
     {"runner": "ubuntu-26.04", "group": "release-msrv"},
     {"runner": "ubuntu-26.04", "group": "release-dylint"},
     {"runner": "ubuntu-26.04", "group": "release-hack"},
@@ -118,7 +117,12 @@ class UseCase:
         jobs = []
         for row in rows:
             if row["group"] == "release-tests":
-                jobs.extend(dict(row, tool=tool) for tool in tools)
+                for tool in tools:
+                    # `smoke` recompiles/installs from scratch and is redundant on non-Linux release runners
+                    # where `check`, `test-default`, and `build` already verify cross-OS compilation and tests.
+                    if tool == "smoke" and row["runner"] != "ubuntu-26.04":
+                        continue
+                    jobs.append(dict(row, tool=tool))
             else:
                 jobs.append(row)
         return tuple(jobs)

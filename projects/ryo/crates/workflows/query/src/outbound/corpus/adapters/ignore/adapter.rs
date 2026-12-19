@@ -444,36 +444,38 @@ fn probe_disk_entry(root: &RootPath, path: &Path) -> ObservedEntryState {
 }
 
 /// Resolves a pure leading-parent ancestor path (`../...`) relative to canonical `root`.
-fn resolve_ancestor_target(root: &Path, raw: &str) -> Option<AncestorTarget> {
-    let segs: Vec<&str> = raw.split(CANONICAL_SEPARATOR).collect();
+fn resolve_ancestor_target(root: &Path, path: &FilePath) -> Option<AncestorTarget> {
+    let segs: Vec<_> = path.as_ref().split(CANONICAL_SEPARATOR).collect();
     let parents = segs
         .iter()
         .take_while(|seg| **seg == PARENT_SEGMENT)
         .count();
     let tail = segs.get(parents..)?;
-    let bad = |seg: &&str| {
-        seg.is_empty()
-            || *seg == PARENT_SEGMENT
-            || *seg == CURRENT_SEGMENT
-            || seg.contains([BACKSLASH_CHAR, COLON_CHAR, NUL_CHAR])
-    };
-    if parents == 0_usize || tail.is_empty() || tail.iter().any(bad) {
+    if parents == 0_usize
+        || tail.is_empty()
+        || tail.iter().any(|seg| {
+            seg.is_empty()
+                || *seg == PARENT_SEGMENT
+                || *seg == CURRENT_SEGMENT
+                || seg.contains([BACKSLASH_CHAR, COLON_CHAR, NUL_CHAR])
+        })
+    {
         return None;
     }
-    let canonical = std::fs::canonicalize(root).ok()?;
+    let Ok(canonical) = std::fs::canonicalize(root) else {
+        return None;
+    };
     let mut base = canonical.as_path();
     for _ in 0_usize..parents {
         base = base.parent()?;
     }
     let (file_name, dir_parts) = tail.split_last()?;
     let mut cur = base.to_path_buf();
-    let dirs = dir_parts
-        .iter()
-        .map(|seg| {
-            cur.push(seg);
-            cur.clone()
-        })
-        .collect();
+    let mut dirs = Vec::with_capacity(dir_parts.len());
+    for seg in dir_parts {
+        cur.push(seg);
+        dirs.push(cur.clone());
+    }
     cur.push(file_name);
     Some(AncestorTarget { dirs, file: cur })
 }
@@ -481,7 +483,7 @@ fn resolve_ancestor_target(root: &Path, raw: &str) -> Option<AncestorTarget> {
 /// Validates one ancestor dependency on disk, rejecting symlinks and non-regular files and
 /// verifying `fstat` stability across the bounded streaming FNV-1a read.
 fn probe_ancestor_consulted(root: &RootPath, path: &FilePath) -> ConsultedAncestor {
-    let Some(target) = resolve_ancestor_target(Path::new(root.as_ref()), path.as_ref()) else {
+    let Some(target) = resolve_ancestor_target(Path::new(root.as_ref()), path) else {
         return ConsultedAncestor::Unverifiable;
     };
     for dir in &target.dirs {
