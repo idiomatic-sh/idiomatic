@@ -282,6 +282,7 @@ fn run_probe(jobs: u32, items: &[(&'static str, Isolation, ProbeSpec)]) -> (Vec<
     let invocations = items
         .iter()
         .map(|(name, isolation, _)| ScheduledInvocation {
+            tool: asymptote_values::domain::violations::types::ToolId((*name).into()),
             invocation: Invocation {
                 tree: ExecutionTree::Working,
                 argv: Argv(vec![Argument((*name).into())]),

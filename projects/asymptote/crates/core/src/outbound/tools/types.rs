@@ -67,6 +67,8 @@ pub struct GroupId(pub u32);
 /// One scheduled tool invocation paired with its concurrency isolation rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScheduledInvocation {
+    /// The tool id being executed, used for progress reporting.
+    pub tool: asymptote_values::domain::violations::types::ToolId,
     /// The invocation to run.
     pub invocation: Invocation,
     /// How this run may overlap with sibling runs in the same batch.

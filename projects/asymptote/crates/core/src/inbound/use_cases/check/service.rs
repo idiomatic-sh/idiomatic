@@ -388,6 +388,7 @@ pub(super) fn scheduled(
     tool: &Tool,
 ) -> ScheduledInvocation {
     ScheduledInvocation {
+        tool: tool.id.clone(),
         invocation: Invocation {
             tree,
             argv: tool.run.clone(),

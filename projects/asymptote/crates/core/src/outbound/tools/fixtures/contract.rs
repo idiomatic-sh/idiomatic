@@ -90,6 +90,7 @@ pub fn check(adapter: &impl ToolsPort, directory: &ProductRoot) {
     let batch = Batch {
         invocations: vec![
             ScheduledInvocation {
+                tool: asymptote_values::domain::violations::types::ToolId("echo".into()),
                 invocation: Invocation {
                     tree: ExecutionTree::Working,
                     argv: Argv(vec![Argument("echo".into()), Argument("out".into())]),
@@ -99,6 +100,7 @@ pub fn check(adapter: &impl ToolsPort, directory: &ProductRoot) {
                 isolation: Isolation::Shared,
             },
             ScheduledInvocation {
+                tool: asymptote_values::domain::violations::types::ToolId("false".into()),
                 invocation: Invocation {
                     tree: ExecutionTree::Working,
                     argv: Argv(vec![Argument("false".into())]),

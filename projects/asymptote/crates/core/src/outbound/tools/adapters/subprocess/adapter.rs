@@ -16,7 +16,10 @@ use process_wrap::std::JobObject;
 use process_wrap::std::{ProcessGroup, ResetSigmask};
 
 use super::connection::ToolsConnection;
-use super::constants::{EMPTY, MAX_OUTPUT, POLL, REMOVED, SET};
+use super::constants::{
+    EMPTY, MAX_OUTPUT, PHASE_DONE, PHASE_START, POLL, PROGRESS_TARGET, REMOVED, SET, STATUS_OK,
+    STATUS_SIGNALLED, STATUS_TIMED_OUT, STATUS_UNSTARTABLE,
+};
 #[cfg(windows)]
 use super::constants::{EXTENSIONS, PATH};
 use crate::outbound::tools::interface::ToolsPort;
@@ -204,6 +207,36 @@ fn release_slot(schedule: &mut BatchSchedule, isolation: &Isolation) {
     }
 }
 
+/// Runs one scheduled invocation, emitting structured `progress` events on start and completion.
+fn run_observed<F>(item: &ScheduledInvocation, run_one: &F) -> Completion
+where
+    F: Fn(&Invocation) -> Completion,
+{
+    let tool = &*item.tool.0;
+    tracing::info!(target: PROGRESS_TARGET, phase = PHASE_START, tool);
+    let started = Instant::now();
+    let completion = run_one(&item.invocation);
+    let secs = started.elapsed().as_secs_f64();
+    match &completion.ending {
+        Ending::Exited(ExitCode(0_i32)) => {
+            tracing::info!(target: PROGRESS_TARGET, phase = PHASE_DONE, tool, secs, status = STATUS_OK);
+        }
+        Ending::Exited(ExitCode(code)) => {
+            tracing::info!(target: PROGRESS_TARGET, phase = PHASE_DONE, tool, secs, exit_code = *code);
+        }
+        Ending::TimedOut => {
+            tracing::info!(target: PROGRESS_TARGET, phase = PHASE_DONE, tool, secs, status = STATUS_TIMED_OUT);
+        }
+        Ending::Signalled => {
+            tracing::info!(target: PROGRESS_TARGET, phase = PHASE_DONE, tool, secs, status = STATUS_SIGNALLED);
+        }
+        Ending::Unstartable(_) => {
+            tracing::info!(target: PROGRESS_TARGET, phase = PHASE_DONE, tool, secs, status = STATUS_UNSTARTABLE);
+        }
+    }
+    completion
+}
+
 /// Executes `batch` honoring `batch.jobs`, `lock`, and `exclusive`, returning completions in exact
 /// `batch.invocations` order.
 pub(super) fn execute_batch<F>(batch: &Batch, run_one: F) -> Vec<Completion>
@@ -217,7 +250,7 @@ where
         return batch
             .invocations
             .iter()
-            .map(|item| run_one(&item.invocation))
+            .map(|item| run_observed(item, &run_one))
             .collect();
     }
     let state = Mutex::new(BatchSchedule {
@@ -277,7 +310,7 @@ fn run_batch_worker<F>(
             return;
         };
         let outcome =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_one(&item.invocation)));
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_observed(item, run_one)));
         match outcome {
             Ok(completion) => {
                 let mut guard = state.lock().unwrap_or_else(PoisonError::into_inner);
