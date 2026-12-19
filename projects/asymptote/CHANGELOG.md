@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.7](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-asymptote-v0.2.6...idiomatic-sh-asymptote-v0.2.7) - 2026-12-19
+
+### Features
+
+- *(asymptote)* configurable parallel tool execution and live non-TTY progress ([#1202](https://github.com/idiomatic-sh/idiomatic/pull/1202))
+
 ## [0.2.6](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-asymptote-v0.2.5...idiomatic-sh-asymptote-v0.2.6) - 2026-12-18
 
 ### Refactoring
