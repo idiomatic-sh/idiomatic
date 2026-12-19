@@ -4,10 +4,67 @@ from __future__ import annotations
 
 import pytest
 
-from ci.changes.builds.interface import Builds
+from ci.changes.builds.interface import Builds, WorkspaceCrates
 from ci.changes.diff.interface import Diff
 from ci.changes.manifest.interface import Manifest
-from ci.changes.use_case import DECIDED, Refused, Request, UseCase
+from ci.changes.use_case import DECIDED, CrateTarget, Refused, Request, UseCase
+
+DEFAULT_GRAPHS: dict[str, WorkspaceCrates] = {
+    "ryo": WorkspaceCrates(
+        members={
+            "idiomatic-sh-ryo-table": "projects/ryo/crates/kernel/table/interface",
+            "idiomatic-sh-ryo-engine": "projects/ryo/crates/engine",
+            "idiomatic-sh-ryo": "projects/ryo/crates/edges/cli",
+        },
+        rdeps={
+            "idiomatic-sh-ryo-table": frozenset({"idiomatic-sh-ryo-engine"}),
+            "idiomatic-sh-ryo-engine": frozenset({"idiomatic-sh-ryo"}),
+            "idiomatic-sh-ryo": frozenset(),
+        },
+    ),
+    "tastemaker": WorkspaceCrates(
+        members={
+            "idiomatic-sh-tastemaker-core": "projects/tastemaker/crates/core",
+            "idiomatic-sh-tastemaker": "projects/tastemaker/cli",
+        },
+        rdeps={
+            "idiomatic-sh-tastemaker-core": frozenset({"idiomatic-sh-tastemaker"}),
+            "idiomatic-sh-tastemaker": frozenset(),
+        },
+    ),
+    "asymptote": WorkspaceCrates(
+        members={
+            "idiomatic-sh-asymptote-core": "projects/asymptote/crates/core",
+            "idiomatic-sh-asymptote": "projects/asymptote/cli",
+        },
+        rdeps={
+            "idiomatic-sh-asymptote-core": frozenset({"idiomatic-sh-asymptote"}),
+            "idiomatic-sh-asymptote": frozenset(),
+        },
+    ),
+}
+
+DEFAULT_CRATES: dict[str, tuple[tuple[str, str], ...]] = {
+    "ryo": (
+        ("table", "idiomatic-sh-ryo-table"),
+        ("engine", "idiomatic-sh-ryo-engine"),
+        ("cli", "idiomatic-sh-ryo"),
+    ),
+    "tastemaker": (
+        ("core", "idiomatic-sh-tastemaker-core"),
+        ("cli", "idiomatic-sh-tastemaker"),
+    ),
+    "asymptote": (
+        ("core", "idiomatic-sh-asymptote-core"),
+        ("cli", "idiomatic-sh-asymptote"),
+    ),
+}
+
+DEFAULT_LOCK_CRATES: dict[str, frozenset[str]] = {
+    "ryo": frozenset({"engine"}),
+    "tastemaker": frozenset(),
+    "asymptote": frozenset({"core"}),
+}
 
 
 class FakeDiff(Diff):
@@ -25,21 +82,42 @@ class FakeDiff(Diff):
 class FakeBuilds(Builds):
     """Products that locally build against another product's tree via `[patch.crates-io]`."""
 
-    def __init__(self, built: dict[str, set[str]] | None = None) -> None:
+    def __init__(
+        self,
+        built: dict[str, set[str]] | None = None,
+        graphs: dict[str, WorkspaceCrates] | None = None,
+    ) -> None:
         self.table = {} if built is None else built
+        self.graphs = DEFAULT_GRAPHS if graphs is None else graphs
 
     def built_on(self, product: str) -> frozenset[str]:
         return frozenset(self.table.get(product, set()))
 
+    def crate_graph(self, product: str) -> WorkspaceCrates:
+        return self.graphs.get(product, WorkspaceCrates())
+
 
 class FakeManifest(Manifest):
-    """Products whose `asymptote.toml` tool targets reference another product."""
+    """Products whose `asymptote.toml` tool targets reference another product or per-crate tools."""
 
-    def __init__(self, named: dict[str, set[str]] | None = None) -> None:
+    def __init__(
+        self,
+        named: dict[str, set[str]] | None = None,
+        declared: dict[str, tuple[tuple[str, str], ...]] | None = None,
+        locks: dict[str, frozenset[str]] | None = None,
+    ) -> None:
         self.table = {} if named is None else named
+        self.declared = DEFAULT_CRATES if declared is None else declared
+        self.locks = DEFAULT_LOCK_CRATES if locks is None else locks
 
     def named(self, product: str) -> frozenset[str]:
         return frozenset(self.table.get(product, set()))
+
+    def crates(self, product: str) -> tuple[tuple[str, str], ...]:
+        return self.declared.get(product, ())
+
+    def lock_crates(self, product: str) -> frozenset[str]:
+        return self.locks.get(product, frozenset())
 
 
 def job(
@@ -61,6 +139,8 @@ def pull_request(
 def test_a_change_to_root_only_documents_runs_no_products() -> None:
     plan = pull_request("README.md", "LICENSE", "_typos.toml")
     assert plan.products == ()
+    assert plan.clippy_products == ()
+    assert plan.crates == ()
     assert plan.perf_products == ()
     assert plan.skips == DECIDED
 
@@ -72,20 +152,49 @@ def test_agent_instructions_are_root_documents_and_preserve_product_changes() ->
     assert pull_request(*instructions, product) == pull_request(product)
 
 
-def test_a_change_inside_ryo_runs_only_ryo() -> None:
-    plan = pull_request("projects/ryo/crates/edges/cli/src/main.rs", "projects/ryo/README.md")
+def test_a_change_inside_ryo_closes_over_affected_crates_only() -> None:
+    cli_only = pull_request("projects/ryo/crates/edges/cli/src/main.rs", "projects/ryo/README.md")
+    assert cli_only.products == ("ryo",)
+    assert cli_only.clippy_products == ()
+    assert cli_only.crates == (CrateTarget("ryo", "cli"),)
+    assert cli_only.perf_products == ("ryo",)
+    assert cli_only.skips == ("check-clippy",)
+
+    table_change = pull_request("projects/ryo/crates/kernel/table/interface/src/lib.rs")
+    assert table_change.crates == (
+        CrateTarget("ryo", "table"),
+        CrateTarget("ryo", "engine"),
+        CrateTarget("ryo", "cli"),
+    )
+
+
+def test_a_workspace_config_edit_fails_closed_to_all_product_crates() -> None:
+    plan = pull_request("projects/ryo/Cargo.toml")
+    assert plan.crates == (
+        CrateTarget("ryo", "table"),
+        CrateTarget("ryo", "engine"),
+        CrateTarget("ryo", "cli"),
+    )
+
+
+def test_a_lockfile_edit_triggers_only_lock_owning_crates() -> None:
+    plan = pull_request("projects/ryo/.asymptote/operations/abc.lock")
     assert plan.products == ("ryo",)
-    assert plan.perf_products == ("ryo",)
-    assert plan.skips == ()
+    assert plan.crates == (CrateTarget("ryo", "engine"),)
+    assert plan.skips == ("check-clippy",)
 
 
 def test_a_change_under_ryo_e2e_gate_runs_only_ryo_and_closes_over_readers() -> None:
     plan = pull_request("tools/perf/e2e-gate/e2e-gate.py", "tools/perf/e2e-gate/runner/src/main.rs")
     assert plan.products == ("ryo",)
+    assert plan.clippy_products == ()
+    assert plan.crates == ()
     assert plan.perf_products == ("ryo",)
-    assert plan.skips == ()
+    assert plan.skips == ("check-clippy", "crate")
     closed = pull_request("tools/perf/e2e-gate/e2e-gate.py", built={"tastemaker": {"ryo"}})
     assert closed.products == ("ryo", "tastemaker")
+    assert closed.clippy_products == ("tastemaker",)
+    assert closed.crates == (CrateTarget("tastemaker", "core"), CrateTarget("tastemaker", "cli"))
     assert closed.perf_products == ("ryo",)
     assert closed.skips == ()
 
@@ -93,6 +202,8 @@ def test_a_change_under_ryo_e2e_gate_runs_only_ryo_and_closes_over_readers() -> 
 def test_a_change_inside_asymptote_runs_only_asymptote() -> None:
     plan = pull_request("projects/asymptote/tastemaker.lock")
     assert plan.products == ("asymptote",)
+    assert plan.clippy_products == ("asymptote",)
+    assert plan.crates == (CrateTarget("asymptote", "core"), CrateTarget("asymptote", "cli"))
     assert plan.perf_products == ()
     assert plan.skips == ("check-perf",)
 
@@ -102,6 +213,7 @@ def test_contributor_skills_run_only_repository_checks_and_leave_other_paths_alo
     extra = ".agents/skills/asymptote/reference.md"
     plan = pull_request(skill)
     assert plan.products == ()
+    assert plan.crates == ()
     assert plan.perf_products == ()
     assert plan.skips == DECIDED
     assert pull_request(extra) == plan
@@ -112,7 +224,7 @@ def test_contributor_skills_run_only_repository_checks_and_leave_other_paths_alo
 def test_the_readers_are_closed_over_local_builds_and_manifest_targets() -> None:
     built = {"tastemaker": {"ryo"}}
     named = {"asymptote": {"tastemaker"}}
-    assert pull_request("projects/ryo/cli/src/main.rs", built=built, named=named).products == ("ryo", "tastemaker", "asymptote")
+    assert pull_request("projects/ryo/crates/edges/cli/src/main.rs", built=built, named=named).products == ("ryo", "tastemaker", "asymptote")
     assert pull_request("projects/tastemaker/cli/src/main.rs", built=built, named=named).products == ("tastemaker", "asymptote")
     assert pull_request("projects/asymptote/cli/src/main.rs", built=built, named=named).products == ("asymptote",)
 
@@ -133,9 +245,19 @@ def test_the_readers_are_closed_over_local_builds_and_manifest_targets() -> None
         "asymptote.toml",
     ],
 )
-def test_a_shared_path_checks_every_product(path: str) -> None:
+def test_a_shared_path_checks_every_product_and_crate(path: str) -> None:
     plan = pull_request(path)
     assert plan.products == ("ryo", "tastemaker", "asymptote")
+    assert plan.clippy_products == ("tastemaker", "asymptote")
+    assert plan.crates == (
+        CrateTarget("ryo", "table"),
+        CrateTarget("ryo", "engine"),
+        CrateTarget("ryo", "cli"),
+        CrateTarget("tastemaker", "core"),
+        CrateTarget("tastemaker", "cli"),
+        CrateTarget("asymptote", "core"),
+        CrateTarget("asymptote", "cli"),
+    )
     assert plan.perf_products == ("ryo",)
     assert plan.skips == ()
 
@@ -151,23 +273,29 @@ def test_a_shared_path_checks_every_product(path: str) -> None:
 )
 def test_a_path_no_list_names_is_refused_not_guessed(path: str, refusal: str) -> None:
     with pytest.raises(Refused) as refused:
-        pull_request("projects/ryo/cli/src/main.rs", path)
+        pull_request("projects/ryo/crates/edges/cli/src/main.rs", path)
     assert str(refused.value) == refusal
 
 
 def test_a_push_checks_every_product_and_a_hand_run_the_one_it_names() -> None:
     pushed = job().run(Request("push", ""))
     assert pushed.products == ("ryo", "tastemaker", "asymptote")
+    assert pushed.clippy_products == ("tastemaker", "asymptote")
+    assert len(pushed.crates) == 7
     assert pushed.perf_products == ("ryo",)
     assert pushed.skips == ()
     handed = job().run(Request("workflow_dispatch", "asymptote"))
     assert handed.products == ("asymptote",)
+    assert handed.clippy_products == ("asymptote",)
+    assert handed.crates == (CrateTarget("asymptote", "core"), CrateTarget("asymptote", "cli"))
     assert handed.perf_products == ()
     assert handed.skips == ("check-perf",)
     handed_ryo = job().run(Request("workflow_dispatch", "ryo"))
     assert handed_ryo.products == ("ryo",)
+    assert handed_ryo.clippy_products == ()
+    assert handed_ryo.crates == (CrateTarget("ryo", "table"), CrateTarget("ryo", "engine"), CrateTarget("ryo", "cli"))
     assert handed_ryo.perf_products == ("ryo",)
-    assert handed_ryo.skips == ()
+    assert handed_ryo.skips == ("check-clippy",)
     with pytest.raises(Refused) as refused:
         job().run(Request("workflow_dispatch", ""))
     assert str(refused.value) == "'' is not a product: ryo, tastemaker, asymptote"
@@ -180,6 +308,8 @@ def test_a_stacked_pull_request_forwards_its_base_ref_to_diff() -> None:
     diff = FakeDiff(("projects/ryo/crates/engine/src/lib.rs",))
     plan = UseCase(diff, FakeBuilds(), FakeManifest()).run(Request("pull_request", "", "perf/wave-a-engine-cpu-rss"))
     assert plan.products == ("ryo",)
+    assert plan.clippy_products == ()
+    assert plan.crates == (CrateTarget("ryo", "engine"), CrateTarget("ryo", "cli"))
     assert plan.perf_products == ("ryo",)
-    assert plan.skips == ()
+    assert plan.skips == ("check-clippy",)
     assert diff.seen_bases == ["perf/wave-a-engine-cpu-rss"]

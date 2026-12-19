@@ -41,16 +41,18 @@ def test_style_failure_has_its_own_mandatory_quality_group(product):
     assert "pr" in pr_quality["groups"]
     assert "cargo clippy" in " ".join(pr_quality["run"])
     workflow = (ROOT / ".github/workflows/check.yml").read_text()
-    # Pull requests select checks against their base branch across parallel lint/clippy/test/perf jobs.
-    # Main and manual runs use the full quality groups.
+    # Pull requests select checks at crate granularity (`crate`) plus project-level lint, clippy (where workspace SARIF
+    # locks exist), and perf gates. Main and manual runs fan out across all crates and full project groups.
     assert "BASE_REF: ${{ github.base_ref }}" in workflow
     assert "'pr-clippy --diff \"origin/${BASE_REF:-main}\"' || 'clippy'" in workflow
-    assert "'pr-test --diff \"origin/${BASE_REF:-main}\"' || 'pr-main'" in workflow
+    assert '--groups "crate/$CRATE"' in workflow
     assert "'pr-perf --diff \"origin/${BASE_REF:-main}\"' || 'pr-perf-main'" in workflow
     for line in workflow.splitlines():
         if line.lstrip().startswith("run:"):
             assert "github.base_ref" not in line, line
             assert "inputs.product" not in line, line
+            assert "matrix.product" not in line, line
+            assert "matrix.crate" not in line, line
 
 
 def test_ci_tests_runs_the_workspace_templates_pytest_line():

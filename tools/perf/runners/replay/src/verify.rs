@@ -11,7 +11,7 @@ use std::{
 
 pub use runner::{
     Selection, base_revision_from_event, default_base_revision, locate_repo_root, run_audit,
-    run_baseline, run_check, run_cli,
+    run_baseline, run_check, run_cli, run_verify,
 };
 
 /// Verified manifest contract for one `(operation, capture digest)` pair.

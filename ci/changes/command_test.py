@@ -18,17 +18,25 @@ def test_a_pull_request_s_products_and_skips_are_printed(capsys, monkeypatch) ->
     assert said == ""
     assert printed.splitlines() == [
         "products=[]",
+        "clippy_products=[]",
+        "crates=[]",
         "perf_products=[]",
-        'skips=["check-lint","check-clippy","check-test","check-perf"]',
+        'skips=["check-lint","check-clippy","crate","check-perf"]',
     ]
 
 
-def test_a_ryo_only_pull_request_selects_only_ryo(capsys, monkeypatch) -> None:
+def test_a_ryo_only_pull_request_selects_only_affected_ryo_crates(capsys, monkeypatch) -> None:
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     assert command.run(["--event=pull_request", "--product="], job("projects/ryo/crates/engine/src/lib.rs")) == 0
     printed, said = capsys.readouterr()
     assert said == ""
-    assert printed.splitlines() == ['products=["ryo"]', 'perf_products=["ryo"]', "skips=[]"]
+    assert printed.splitlines() == [
+        'products=["ryo"]',
+        "clippy_products=[]",
+        'crates=[{"product":"ryo","crate":"engine"},{"product":"ryo","crate":"cli"}]',
+        'perf_products=["ryo"]',
+        'skips=["check-clippy"]',
+    ]
 
 
 def test_on_github_actions_they_are_the_step_s_outputs(tmp_path, monkeypatch) -> None:
@@ -39,6 +47,8 @@ def test_on_github_actions_they_are_the_step_s_outputs(tmp_path, monkeypatch) ->
     assert output.read_text().splitlines() == [
         "before=1",
         'products=["tastemaker"]',
+        'clippy_products=["tastemaker"]',
+        'crates=[{"product":"tastemaker","crate":"core"},{"product":"tastemaker","crate":"cli"}]',
         "perf_products=[]",
         'skips=["check-perf"]',
     ]
