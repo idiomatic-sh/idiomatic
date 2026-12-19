@@ -264,14 +264,32 @@ fn has_literal_child(arena: &FlatArena, node: NodeIndex, span: Span) -> LiteralM
     LiteralMatch::Absent
 }
 
-/// Put a leaf under the first deepest AST node containing its range, iteratively without stack recursion.
+/// Put a leaf under the first deepest AST node containing its range, using a monotonically
+/// maintained ancestor `stack` so left-to-right leaf insertion runs in O(1) amortized time.
 pub(in super::super) fn insert_leaf(
     arena: &mut FlatArena,
     cursors: &mut [SiblingHandle],
+    stack: &mut Vec<SiblingHandle>,
     root: NodeIndex,
     mut raw: RawLeaf,
 ) {
-    let mut current = root;
+    while stack.len() > 1_usize {
+        let Some(&top_handle) = stack.last() else {
+            break;
+        };
+        let top_idx = NodeIndex(top_handle.0);
+        let keep = arena::node_at(arena, top_idx).is_some_and(|node| {
+            node.span.start <= raw.span.start
+                && node.span.end >= raw.span.end
+                && !(raw.kind == Kind::Token(Token::String)
+                    && node.kind == Kind::Node(Node::Literal))
+        });
+        if keep {
+            break;
+        }
+        let _popped = stack.pop();
+    }
+    let mut current = stack.last().map_or(root, |handle| NodeIndex(handle.0));
     loop {
         let Some(node_kind) = arena::node_at(arena, current).map(|node| node.kind) else {
             return;
@@ -322,6 +340,7 @@ pub(in super::super) fn insert_leaf(
             }
         }
         if let Some(child_idx) = descend {
+            stack.push(SiblingHandle(child_idx.0));
             current = child_idx;
             continue;
         }
@@ -359,6 +378,7 @@ pub(in super::super) fn declaration_start(scoping: &Scoping, id: ReferenceId) ->
 pub(in super::super) fn gap(
     arena: &mut FlatArena,
     cursors: &mut [SiblingHandle],
+    stack: &mut Vec<SiblingHandle>,
     root: NodeIndex,
     text: NameText<'_>,
     start: Offset,
@@ -370,6 +390,25 @@ pub(in super::super) fn gap(
     ) else {
         return;
     };
+    if !source.is_empty()
+        && source
+            .as_bytes()
+            .iter()
+            .all(|byte| matches!(*byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0B_u8 | 0x0C_u8))
+    {
+        insert_leaf(
+            arena,
+            cursors,
+            stack,
+            root,
+            RawLeaf {
+                kind: Kind::Extra(Extra::Whitespace),
+                span: Span::new(start, end),
+                decoded: DecodedIndex(NO_INDEX),
+            },
+        );
+        return;
+    }
     let mut from = start;
     let mut previous = None;
     for (index, character) in source.char_indices() {
@@ -385,6 +424,7 @@ pub(in super::super) fn gap(
             insert_leaf(
                 arena,
                 cursors,
+                stack,
                 root,
                 RawLeaf {
                     kind: Kind::Extra(before),
@@ -400,6 +440,7 @@ pub(in super::super) fn gap(
         insert_leaf(
             arena,
             cursors,
+            stack,
             root,
             RawLeaf {
                 kind: Kind::Extra(kind),
@@ -463,6 +504,54 @@ pub(in super::super) trait LeafProjectionServicePort {
         buffers: &mut OxcBuffers,
     );
 }
+/// Builds a `RawLeaf` for one Oxc comment token.
+#[inline]
+fn comment_leaf(comment: &oxc_ast::Comment) -> RawLeaf {
+    RawLeaf {
+        kind: Kind::Token(if comment.is_line() {
+            Token::Line
+        } else {
+            Token::Block
+        }),
+        span: comment.span,
+        decoded: DecodedIndex(NO_INDEX),
+    }
+}
+
+/// Looks up the decoded entry matching `span` using a two-pointer cursor when tokens are non-decreasing,
+/// falling back to binary search on out-of-order spans.
+#[inline]
+fn find_decoded_entry<'d>(
+    decoded: &'d [OxcDecoded],
+    span: Span,
+    dec_idx: &mut usize,
+    prev_key: &mut (u32, u32),
+) -> Option<&'d OxcDecoded> {
+    if decoded.is_empty() {
+        return None;
+    }
+    let key = (span.start, span.end);
+    let found = if key >= *prev_key {
+        while let Some(entry) = decoded.get(*dec_idx) {
+            if (entry.span.start, entry.span.end) < key {
+                *dec_idx += 1_usize;
+            } else {
+                break;
+            }
+        }
+        decoded
+            .get(*dec_idx)
+            .filter(|entry| (entry.span.start, entry.span.end) == key)
+    } else {
+        match decoded.binary_search_by_key(&key, |entry| (entry.span.start, entry.span.end)) {
+            Ok(index) => decoded.get(index),
+            Err(_) => None,
+        }
+    };
+    *prev_key = key;
+    found
+}
+
 impl<I: Instruments, T, R, Tree: TreeRead, D> LeafProjectionServicePort
     for SyntaxOxcWriterReader<'_, I, T, R, D, Tree>
 {
@@ -480,58 +569,74 @@ impl<I: Instruments, T, R, Tree: TreeRead, D> LeafProjectionServicePort
         if leaves.capacity() < needed {
             leaves.reserve(needed);
         }
-        for token in &parsed.tokens {
-            if token.start() < token.end() {
-                let span = Span::new(token.start(), token.end());
-                let mapped = match schemas::token_kind(token.kind()) {
-                    Ok(token) => Kind::Token(token),
-                    Err(unrecognized) => {
-                        let message = format!("unrecognized parser token: {unrecognized:?}");
-                        self.diagnose(
-                            NameText::from(message.as_str()),
-                            Offset::from(span.start),
-                            Offset::from(span.end),
-                        );
-                        Kind::Extra(Extra::Error)
-                    }
-                };
-                let mut raw = RawLeaf {
-                    kind: mapped,
-                    span,
+        let mut prev_leaf_start = 0_u32;
+        let mut sorted = true;
+        let mut push_leaf = |out: &mut Vec<RawLeaf>, raw: RawLeaf| {
+            if !out.is_empty() && raw.span.start < prev_leaf_start {
+                sorted = false;
+            }
+            prev_leaf_start = raw.span.start;
+            out.push(raw);
+        };
+        if let Some(hashbang) = &parsed.program.hashbang {
+            push_leaf(
+                leaves,
+                RawLeaf {
+                    kind: Kind::Extra(Extra::Hashbang),
+                    span: hashbang.span,
                     decoded: DecodedIndex(NO_INDEX),
-                };
-                let found = match decoded.binary_search_by_key(&(span.start, span.end), |entry| {
-                    (entry.span.start, entry.span.end)
-                }) {
-                    Ok(index) => decoded.get(index),
-                    Err(_) => None,
-                };
-                if let Some(entry) = found {
-                    raw.kind = Kind::Token(entry.token_kind);
-                    raw.decoded = entry.range;
+                },
+            );
+        }
+        let comments = &parsed.program.comments;
+        let mut comment_idx = 0_usize;
+        let mut dec_idx = 0_usize;
+        let mut prev_token_key = (0_u32, 0_u32);
+        for token in &parsed.tokens {
+            if token.start() >= token.end() {
+                continue;
+            }
+            let span = Span::new(token.start(), token.end());
+            while let Some(comment) = comments.get(comment_idx) {
+                if comment.span.start > span.start {
+                    break;
                 }
-                leaves.push(raw);
+                push_leaf(leaves, comment_leaf(comment));
+                comment_idx += 1_usize;
+            }
+            let mapped = match schemas::token_kind(token.kind()) {
+                Ok(tok) => Kind::Token(tok),
+                Err(unrecognized) => {
+                    let message = format!("unrecognized parser token: {unrecognized:?}");
+                    self.diagnose(
+                        NameText::from(message.as_str()),
+                        Offset::from(span.start),
+                        Offset::from(span.end),
+                    );
+                    Kind::Extra(Extra::Error)
+                }
+            };
+            let mut raw = RawLeaf {
+                kind: mapped,
+                span,
+                decoded: DecodedIndex(NO_INDEX),
+            };
+            if let Some(entry) =
+                find_decoded_entry(decoded, span, &mut dec_idx, &mut prev_token_key)
+            {
+                raw.kind = Kind::Token(entry.token_kind);
+                raw.decoded = entry.range;
+            }
+            push_leaf(leaves, raw);
+        }
+        if let Some(remaining) = comments.get(comment_idx..) {
+            for comment in remaining {
+                push_leaf(leaves, comment_leaf(comment));
             }
         }
-        if let Some(hashbang) = &parsed.program.hashbang {
-            leaves.push(RawLeaf {
-                kind: Kind::Extra(Extra::Hashbang),
-                span: hashbang.span,
-                decoded: DecodedIndex(NO_INDEX),
-            });
+        if !sorted {
+            leaves.sort_unstable_by_key(|leaf| leaf.span.start);
         }
-        for comment in &parsed.program.comments {
-            leaves.push(RawLeaf {
-                kind: Kind::Token(if comment.is_line() {
-                    Token::Line
-                } else {
-                    Token::Block
-                }),
-                span: comment.span,
-                decoded: DecodedIndex(NO_INDEX),
-            });
-        }
-        leaves.sort_unstable_by_key(|leaf| leaf.span.start);
     }
     /// Merge the gathered tokens into the numbered projection.
     fn attach_leaves(
@@ -550,7 +655,7 @@ impl<I: Instruments, T, R, Tree: TreeRead, D> LeafProjectionServicePort
 
         self.collect_raw_leaves(parsed, &buffers.decoded, &mut buffers.raw_leaves);
         let arena = &mut buffers.arena;
-        let cursors = self.sibling_scratch();
+        let (cursors, stack) = self.leaf_scratches();
         cursors.clear();
         cursors.extend(
             arena
@@ -558,6 +663,8 @@ impl<I: Instruments, T, R, Tree: TreeRead, D> LeafProjectionServicePort
                 .iter()
                 .map(|node| SiblingHandle(node.first_child.0)),
         );
+        stack.clear();
+        stack.push(SiblingHandle(root.0));
         let needed_leaves = buffers.raw_leaves.len().saturating_mul(2_usize);
         if arena.leaves.capacity() < needed_leaves {
             arena.leaves.reserve(needed_leaves);
@@ -568,6 +675,7 @@ impl<I: Instruments, T, R, Tree: TreeRead, D> LeafProjectionServicePort
                 gap(
                     arena,
                     cursors,
+                    stack,
                     root,
                     source,
                     Offset::from(end),
@@ -575,13 +683,14 @@ impl<I: Instruments, T, R, Tree: TreeRead, D> LeafProjectionServicePort
                 );
             }
             end = token.span.end;
-            insert_leaf(arena, cursors, root, token);
+            insert_leaf(arena, cursors, stack, root, token);
         }
         let readable = u32::try_from(<&str>::from(source).len()).unwrap_or(u32::MAX);
         if end < readable {
             gap(
                 arena,
                 cursors,
+                stack,
                 root,
                 source,
                 Offset::from(end),
@@ -593,6 +702,7 @@ impl<I: Instruments, T, R, Tree: TreeRead, D> LeafProjectionServicePort
             insert_leaf(
                 arena,
                 cursors,
+                stack,
                 root,
                 RawLeaf {
                     kind: Kind::Extra(Extra::Error),
@@ -605,6 +715,11 @@ impl<I: Instruments, T, R, Tree: TreeRead, D> LeafProjectionServicePort
             *cursors = Vec::new();
         } else {
             cursors.clear();
+        }
+        if stack.capacity() > SCRATCH_RETAIN_LIMIT {
+            *stack = Vec::new();
+        } else {
+            stack.clear();
         }
 
         self.instruments.leave(mark, &[]);

@@ -7,6 +7,7 @@ use crate::domain::file_view::types::{SemanticFacts, SiblingHandle, WalkBuffers}
 use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
 use ryo_language::FileColumns;
+use ryo_language::NameText;
 pub(super) mod arena;
 pub(super) mod flow;
 pub(super) mod patterns;
@@ -40,6 +41,8 @@ pub(super) struct SyntaxOxcWriterReader<'a, I, T, R, D, Tree> {
 
 /// Dedicated Oxc AST visitor state while projecting an Oxc AST into `FlatArena`.
 pub(super) struct ArenaState<'buf> {
+    /// Source text being projected, used to skip redundant decoded entries for unescaped identifiers.
+    pub(super) source: NameText<'buf>,
     /// Flat arena receiving projected nodes, properties, and decoded strings.
     pub(super) arena: &'buf mut FlatArena,
     /// Stack of open AST nodes currently being visited, reused from `WalkBuffers`.
@@ -75,6 +78,7 @@ pub(super) trait VisitorSession {
     /// Borrowed visitor projecting an Oxc AST into `FlatArena`.
     type Arena<'buf>: for<'a> Visit<'a>
         + From<(
+            NameText<'buf>,
             TrackNodes,
             CollectDecoded,
             ArenaCapacity,
@@ -136,6 +140,7 @@ impl<'a, I, T, R, D, Tree>
 
 impl<'buf>
     From<(
+        NameText<'buf>,
         TrackNodes,
         CollectDecoded,
         ArenaCapacity,
@@ -146,7 +151,8 @@ impl<'buf>
     )> for ArenaState<'buf>
 {
     fn from(
-        (track_nodes, collect_decoded, capacity, arena, decoded, root, buffers): (
+        (source, track_nodes, collect_decoded, capacity, arena, decoded, root, buffers): (
+            NameText<'buf>,
             TrackNodes,
             CollectDecoded,
             ArenaCapacity,
@@ -157,8 +163,8 @@ impl<'buf>
         ),
     ) -> Self {
         let node_cap = usize::from(capacity.nodes);
-        let token_count = usize::from(capacity.tokens);
-        let source_bytes = usize::from(capacity.source_bytes);
+        let decoded_cap = usize::from(capacity.tokens) / 4_usize;
+        let text_cap = usize::from(capacity.source_bytes) / 4_usize;
         arena.nodes.clear();
         if arena.nodes.capacity() < node_cap {
             arena.nodes.reserve(node_cap);
@@ -169,23 +175,24 @@ impl<'buf>
             arena.properties.reserve(4_usize);
         }
         arena.text_pool.0.clear();
-        if collect_decoded == CollectDecoded::Yes && arena.text_pool.0.capacity() < source_bytes {
-            arena.text_pool.0.reserve(source_bytes);
+        if collect_decoded == CollectDecoded::Yes && arena.text_pool.0.capacity() < text_cap {
+            arena.text_pool.0.reserve(text_cap);
         }
         arena.decoded_ranges.clear();
-        if collect_decoded == CollectDecoded::Yes && arena.decoded_ranges.capacity() < token_count {
-            arena.decoded_ranges.reserve(token_count);
+        if collect_decoded == CollectDecoded::Yes && arena.decoded_ranges.capacity() < decoded_cap {
+            arena.decoded_ranges.reserve(decoded_cap);
         }
         arena.node_ids.clear();
         if track_nodes == TrackNodes::Yes && arena.node_ids.capacity() < node_cap {
             arena.node_ids.reserve(node_cap);
         }
         decoded.clear();
-        if collect_decoded == CollectDecoded::Yes && decoded.capacity() < token_count {
-            decoded.reserve(token_count);
+        if collect_decoded == CollectDecoded::Yes && decoded.capacity() < decoded_cap {
+            decoded.reserve(decoded_cap);
         }
         *root = None;
         Self {
+            source,
             arena,
             open: buffers.open,
             root,

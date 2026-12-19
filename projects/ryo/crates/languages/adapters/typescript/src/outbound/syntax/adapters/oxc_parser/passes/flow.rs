@@ -343,6 +343,36 @@ fn assign_flow_positions(
         *slot = WrittenNodePosition(current);
     }
     *next_node = Position::from(current.saturating_add(1_u32));
+    if node.first_child.0 == NO_INDEX {
+        return;
+    }
+    let second = arena::next_sibling(arena, node.first_child);
+    if second.0 == NO_INDEX {
+        assign_flow_positions(arena, node.first_child, sibling_buf, next_node, positions);
+        return;
+    }
+    let first_span = arena::span_of(arena, node.first_child);
+    let mut prev_key = (first_span.start, Reverse(first_span.end));
+    let mut cursor = second;
+    let mut sorted = true;
+    while cursor.0 != NO_INDEX {
+        let span = arena::span_of(arena, cursor);
+        let key = (span.start, Reverse(span.end));
+        if key < prev_key {
+            sorted = false;
+            break;
+        }
+        prev_key = key;
+        cursor = arena::next_sibling(arena, cursor);
+    }
+    if sorted {
+        let mut cur = node.first_child;
+        while cur.0 != NO_INDEX {
+            assign_flow_positions(arena, cur, sibling_buf, next_node, positions);
+            cur = arena::next_sibling(arena, cur);
+        }
+        return;
+    }
     let base = sibling_buf.len();
     let mut cur = node.first_child;
     while cur.0 != NO_INDEX {

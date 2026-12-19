@@ -443,6 +443,23 @@ fn sort_children(arena: &mut FlatArena, piece: NodeIndex, buffers: &mut Vec<Sibl
         }
         return;
     }
+    let first_span = span_of(arena, range.first);
+    let mut prev_key = (first_span.start, Reverse(first_span.end));
+    let mut cursor = second;
+    let mut sorted = true;
+    while cursor.0 != NO_INDEX {
+        let span = span_of(arena, cursor);
+        let key = (span.start, Reverse(span.end));
+        if key < prev_key {
+            sorted = false;
+            break;
+        }
+        prev_key = key;
+        cursor = next_sibling(arena, cursor);
+    }
+    if sorted {
+        return;
+    }
     buffers.clear();
     let mut cur = range.first;
     while cur.0 != NO_INDEX {
@@ -559,6 +576,7 @@ impl ArenaState<'_> {
     /// Records parser-decoded spellings for identifiers, private identifiers, templates, and strings.
     pub(in super::super) fn collect_decoded_for_node(&mut self, kind: AstKind<'_>) {
         if let Some(value) = kind.identifier_name() {
+            let span = kind.span();
             let import_options = value == IMPORT_OPTIONS_KEY
                 && self
                     .open
@@ -571,16 +589,25 @@ impl ArenaState<'_> {
                         Kind::Node(Node::ObjectExpression),
                         Kind::Node(Node::TSImportType),
                     ]);
-            let range = push_decoded(self.arena, NameText::from(value.as_str()));
-            self.decoded.push(OxcDecoded {
-                span: kind.span(),
-                range,
-                token_kind: if import_options {
-                    Token::Keyword
-                } else {
-                    Token::Identifier
-                },
-            });
+            let written = <&str>::from(self.source).get(
+                usize::try_from(span.start).unwrap_or(usize::MAX)
+                    ..usize::try_from(span.end).unwrap_or(usize::MAX),
+            );
+            if import_options
+                || written != Some(value.as_str())
+                || matches!(value.as_str(), "true" | "false" | "null")
+            {
+                let range = push_decoded(self.arena, NameText::from(value.as_str()));
+                self.decoded.push(OxcDecoded {
+                    span,
+                    range,
+                    token_kind: if import_options {
+                        Token::Keyword
+                    } else {
+                        Token::Identifier
+                    },
+                });
+            }
         }
         if let Some(value) = kind.as_private_identifier() {
             let range = push_decoded(self.arena, NameText::from(value.name.as_str()));
@@ -659,6 +686,7 @@ where
             .saturating_add(16_usize);
         let mut root = None;
         let mut visitor = <Self as VisitorSession>::Arena::from((
+            source,
             TrackNodes::No,
             CollectDecoded::Yes,
             ArenaCapacity {
@@ -696,6 +724,7 @@ where
         };
         let mut root = None;
         let mut visitor = <Self as VisitorSession>::Arena::from((
+            NameText::from(""),
             TrackNodes::Yes,
             CollectDecoded::No,
             ArenaCapacity {

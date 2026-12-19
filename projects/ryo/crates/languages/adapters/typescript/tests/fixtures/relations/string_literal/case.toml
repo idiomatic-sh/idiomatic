@@ -43,7 +43,7 @@ counts = {}
 operation = "worker.reset"
 point = "ryo_typescript::domain::buffers::service::BuffersService.reset_after_file"
 calls = 1
-counts = { decoded_spans = 6, remaining_decoded_spans = 0, remaining_decoded_bytes = 0 }
+counts = { decoded_spans = 3, remaining_decoded_spans = 0, remaining_decoded_bytes = 0 }
 
 [[points]]
 operation = "fill.string_literal"

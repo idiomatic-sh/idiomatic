@@ -38,14 +38,15 @@ fn resolve_ident_position(
 ) -> Option<Position> {
     let lo = sorted_idents.partition_point(|entry| entry.start < start);
     let rest = sorted_idents.get(lo..)?;
-    let count = rest.partition_point(|entry| entry.start == start);
-    if count == 0_usize {
+    let first = rest.first()?;
+    if first.start != start {
         return None;
     }
-    if count == 1_usize {
-        return rest.first().map(|entry| entry.at);
+    if rest.get(1_usize).is_none_or(|next| next.start != start) {
+        return Some(first.at);
     }
-    let first_pos = rest.first()?.at;
+    let count = rest.iter().take_while(|entry| entry.start == start).count();
+    let first_pos = first.at;
     let parent_kind =
         syntax_types::kind_of(Element::from((tree, Element::from((tree, first_pos)).parent)).kind);
     if parent_kind == Kind::Node(Node::ExportSpecifier) {
@@ -219,23 +220,72 @@ where
         if sorted_idents.capacity() < needed {
             sorted_idents.reserve(needed);
         }
+        let mut prev_start = Offset::from(0_u32);
+        let mut sorted = true;
         for &at in id_positions.iter().chain(jsx_positions.iter()) {
-            sorted_idents.push(IdentPlace {
-                start: Element::from((tree, at)).span.start,
-                at,
-            });
+            let start = Element::from((tree, at)).span.start;
+            if !sorted_idents.is_empty() && start < prev_start {
+                sorted = false;
+            }
+            prev_start = start;
+            sorted_idents.push(IdentPlace { start, at });
         }
         // Stable sort preserves exact preorder ties for shorthand properties and specifiers.
-        sorted_idents.sort_by_key(|entry| entry.start);
+        if !sorted {
+            sorted_idents.sort_by_key(|entry| entry.start);
+        }
         let scoping = semantic.semantic.scoping();
-        let mut visitor = <Self as VisitorSession>::Semantic::from((
-            tree,
-            sorted_idents.as_slice(),
-            scoping,
-            out,
-        ));
-        visitor.visit_program(program);
-        drop(visitor);
+        let nodes = semantic.semantic.nodes();
+        if nodes.is_empty() {
+            let mut visitor = <Self as VisitorSession>::Semantic::from((
+                tree,
+                sorted_idents.as_slice(),
+                scoping,
+                out,
+            ));
+            visitor.visit_program(program);
+        } else {
+            for node in nodes {
+                if let AstKind::IdentifierReference(identifier_ref) = node.kind() {
+                    if let Some(id) = identifier_ref.reference_id.get()
+                        && let Some(at) = resolve_ident_position(
+                            tree,
+                            sorted_idents,
+                            Offset::from(identifier_ref.span.start),
+                        )
+                    {
+                        let reference = scoping.get_reference(id);
+                        let flags =
+                            NameText::from(match (reference.is_read(), reference.is_write()) {
+                                (true, true) => READ_WRITE,
+                                (false, true) => WRITE,
+                                (true, false) => VALUE,
+                                (false, false) => TYPE,
+                            });
+                        out.references.push(ReferenceFact {
+                            at,
+                            declaration: projection::declaration_start(scoping, id),
+                            flags,
+                        });
+                    }
+                } else if let AstKind::BindingIdentifier(binding) = node.kind()
+                    && let Some(symbol) = binding.symbol_id.get()
+                    && scoping.symbol_span(symbol) != binding.span
+                    && let Some(at) = resolve_ident_position(
+                        tree,
+                        sorted_idents,
+                        Offset::from(binding.span.start),
+                    )
+                {
+                    out.redeclarations.push(RedeclarationFact {
+                        at,
+                        first: Offset::from(scoping.symbol_span(symbol).start),
+                    });
+                } else {
+                    // Other AST kinds carry neither reference nor redeclaration facts.
+                }
+            }
+        }
         out.references.sort_unstable_by_key(|entry| entry.at);
         out.redeclarations.sort_unstable_by_key(|entry| entry.at);
     }

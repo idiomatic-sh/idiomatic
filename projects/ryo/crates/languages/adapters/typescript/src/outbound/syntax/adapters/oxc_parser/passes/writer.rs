@@ -48,9 +48,14 @@ impl<I, T, R, D, Tree: TreeRead> SyntaxOxcWriterReader<'_, I, T, R, D, Tree> {
         self.builder.diagnose(start, end, message);
     }
 
-    /// Provides mutable access to the reusable sibling buffer for cursor tracking during leaf attachment.
-    pub(in super::super) fn sibling_scratch(&mut self) -> &mut Vec<SiblingHandle> {
-        &mut self.buffers.sibling_pieces
+    /// Provides mutable access to the reusable cursor and ancestor-stack buffers during leaf attachment.
+    pub(in super::super) fn leaf_scratches(
+        &mut self,
+    ) -> (&mut Vec<SiblingHandle>, &mut Vec<SiblingHandle>) {
+        (
+            &mut self.buffers.sibling_pieces,
+            &mut self.buffers.open_nodes,
+        )
     }
 
     /// Sets syntax acceptance on the file tree.
@@ -64,7 +69,6 @@ impl<I, T, R: NumberedFieldsServicePort, D: Decoded, Tree: TreeRead>
 {
     /// Writes all linked properties on a node directly into `builder`.
     fn write_properties(&mut self, arena: &FlatArena, mut prop_idx: PropIndex) {
-        let mut float_buf = FloatBuffer::default();
         while prop_idx.0 != NO_INDEX {
             let Some(&prop) = arena
                 .properties
@@ -77,6 +81,7 @@ impl<I, T, R: NumberedFieldsServicePort, D: Decoded, Tree: TreeRead>
                     self.builder.node_property(prop.id, text);
                 }
                 PropValue::Float(bits) => {
+                    let mut float_buf = FloatBuffer::default();
                     let text = self.decoder.binary64_text(bits, &mut float_buf);
                     self.builder.node_property(prop.id, text);
                 }
@@ -128,6 +133,48 @@ impl<I, T, R: NumberedFieldsServicePort, D: Decoded, Tree: TreeRead>
         }
     }
 
+    /// Collects `first_child` and its siblings into `sibling_pieces`, sorting only when out of
+    /// `(start, Reverse(end))` order, and populates the parallel kind/span stacks.
+    fn stage_children(&mut self, arena: &FlatArena, first_child: PieceHandle) -> (usize, usize) {
+        let piece_base = self.buffers.sibling_pieces.len();
+        let mut cur = first_child;
+        let mut prev_key = (0_u32, Reverse(u32::MAX));
+        let mut sorted = true;
+        while cur.0 != NO_INDEX {
+            let span = arena::span_of(arena, cur);
+            let key = (span.start, Reverse(span.end));
+            if self.buffers.sibling_pieces.len() > piece_base && key < prev_key {
+                sorted = false;
+            }
+            prev_key = key;
+            self.buffers.sibling_pieces.push(SiblingHandle(cur.0));
+            cur = arena::next_sibling(arena, cur);
+        }
+        let child_count = self.buffers.sibling_pieces.len().saturating_sub(piece_base);
+        if !sorted && let Some(slice) = self.buffers.sibling_pieces.get_mut(piece_base..) {
+            if child_count == 2_usize {
+                slice.swap(0_usize, 1_usize);
+            } else {
+                slice.sort_by_key(|&raw| {
+                    let span = arena::span_of(arena, PieceHandle(raw.0));
+                    (span.start, Reverse(span.end))
+                });
+            }
+        }
+        let kind_base = self.buffers.sibling_kinds.len();
+        for offset in 0..child_count {
+            if let Some(&raw) = self.buffers.sibling_pieces.get(piece_base + offset) {
+                let child = arena::kind_and_span_of(arena, PieceHandle(raw.0));
+                self.buffers.sibling_kinds.push(child.kind);
+                self.buffers
+                    .sibling_starts
+                    .push(Offset::from(child.span.start));
+                self.buffers.sibling_ends.push(Offset::from(child.span.end));
+            }
+        }
+        (piece_base, kind_base)
+    }
+
     /// Writes the standard tree into the numbered file tree, reusing flat sibling stacks so zero Vecs are allocated per node.
     fn write_numbered(
         &mut self,
@@ -157,32 +204,15 @@ impl<I, T, R: NumberedFieldsServicePort, D: Decoded, Tree: TreeRead>
         };
         self.builder
             .enter_node(syntax_types::kind_bits(node.kind), field, start);
-        self.write_properties(arena, node.first_prop);
-
-        let piece_base = self.buffers.sibling_pieces.len();
-        let mut cur = node.first_child;
-        while cur.0 != NO_INDEX {
-            self.buffers.sibling_pieces.push(SiblingHandle(cur.0));
-            cur = arena::next_sibling(arena, cur);
+        if node.first_prop.0 != NO_INDEX {
+            self.write_properties(arena, node.first_prop);
         }
-        if let Some(slice) = self.buffers.sibling_pieces.get_mut(piece_base..) {
-            slice.sort_by_key(|&raw| {
-                let span = arena::span_of(arena, PieceHandle(raw.0));
-                (span.start, Reverse(span.end))
-            });
+        if node.first_child.0 == NO_INDEX {
+            self.builder.leave_node(end);
+            return;
         }
+        let (piece_base, kind_base) = self.stage_children(arena, node.first_child);
         let child_count = self.buffers.sibling_pieces.len().saturating_sub(piece_base);
-        let kind_base = self.buffers.sibling_kinds.len();
-        for offset in 0..child_count {
-            if let Some(&raw) = self.buffers.sibling_pieces.get(piece_base + offset) {
-                let child = arena::kind_and_span_of(arena, PieceHandle(raw.0));
-                self.buffers.sibling_kinds.push(child.kind);
-                self.buffers
-                    .sibling_starts
-                    .push(Offset::from(child.span.start));
-                self.buffers.sibling_ends.push(Offset::from(child.span.end));
-            }
-        }
         for at in 0..child_count {
             let role = {
                 let family = ChildFamily {
@@ -207,7 +237,16 @@ impl<I, T, R: NumberedFieldsServicePort, D: Decoded, Tree: TreeRead>
                 FieldCode::from(self.roles.field_of_child(&family, ChildIndex(at)))
             };
             if let Some(&raw) = self.buffers.sibling_pieces.get(piece_base + at) {
-                self.write_numbered(arena, PieceHandle(raw.0), role, source, tokens);
+                let child_handle = PieceHandle(raw.0);
+                match arena::piece_ref(child_handle) {
+                    Some(PieceRef::Leaf(leaf_idx)) => {
+                        self.write_leaf(arena, leaf_idx, role, tokens);
+                    }
+                    Some(PieceRef::Node(_)) => {
+                        self.write_numbered(arena, child_handle, role, source, tokens);
+                    }
+                    None => {}
+                }
             }
         }
         self.buffers.sibling_kinds.truncate(kind_base);
