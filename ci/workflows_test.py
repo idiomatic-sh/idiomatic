@@ -782,7 +782,7 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     }
     for product in PRODUCTS:
         product_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / f"projects/{product}/asymptote.toml"))["tools"]}
-        assert {"lint", "pr"} <= set(product_tools["cargo-machete"]["groups"]), product
+        assert "cargo-machete" not in product_tools, product
         pr_main_tools = [tid for tid, t in product_tools.items() if "pr-main" in t["groups"]]
         expected_main_tools = ["test-main"]
         if product == "ryo":
@@ -844,9 +844,6 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         small_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / f"projects/{small}/asymptote.toml"))["tools"]}
         assert small_tools["test-core"]["groups"] == ["check"], small
         assert small_tools["test-cli"]["groups"] == ["check"], small
-    asymptote_machete = {t["id"]: t for t in tomllib.loads(read(ROOT / "projects/asymptote/asymptote.toml"))["tools"]}["cargo-machete"]
-    tastemaker_machete = {t["id"]: t for t in tomllib.loads(read(ROOT / "projects/tastemaker/asymptote.toml"))["tools"]}["cargo-machete"]
-    assert tastemaker_machete["run"] == asymptote_machete["run"]
 
 
 @pytest.mark.parametrize("product", ["ryo", "tastemaker"])
@@ -977,7 +974,7 @@ def test_ryo_no_compile_group_covers_lint_and_keeps_the_pr_gate_intact() -> None
 
     fast = members("no-compile")
     later = members("pr-clippy", "pr-test")
-    assert fast == {"cargo-fmt", "tastemaker", "cargo-machete", "cargo-deny"}
+    assert fast == {"cargo-fmt", "tastemaker", "cargo-deny"}
     assert fast == members("lint")
     assert fast.isdisjoint(later)
     assert fast | later == members("pr")

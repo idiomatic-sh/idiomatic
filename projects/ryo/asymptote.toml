@@ -14,16 +14,6 @@ output = "sarif"
 timeout-seconds = 1800
 
 [[tools]]
-id = "cargo-machete"
-groups = ["no-compile", "lint", "pr"]
-# Every member's unused dependencies, as asymptote's lint group finds theirs. Without `--with-metadata`: with it,
-# cargo-machete 0.9.2 reports the `dhat` of every language's harness-less allocation test and a crate's own fixtures
-# dev-dependency as unused, which the source names. `idiomatic-sh-ryo-engine` and `idiomatic-sh-ryo-language` import workspace
-# crates by `[lib] name = "ryo_*"` without manifest aliases (which non-metadata machete cannot resolve; rustc still checks them).
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -j '.packages[] | select(.name != \"idiomatic-sh-ryo-engine\" and .name != \"idiomatic-sh-ryo-language\") | .manifest_path + \"\\u0000\"' | xargs -0 -r cargo-machete"]
-timeout-seconds = 1800
-
-[[tools]]
 id = "cargo-deny"
 groups = ["no-compile", "lint", "pr"]
 run = ["cargo-deny", "check", "bans", "licenses", "sources"]

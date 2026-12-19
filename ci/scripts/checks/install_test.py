@@ -350,7 +350,7 @@ def test_profiles_install_only_their_declared_subsets() -> None:
 
     pr_rust = install.PROFILES["pr-rust"]
     assert pr_rust.crates == frozenset(
-        {"idiomatic-sh-asymptote", "idiomatic-sh-tastemaker", "cargo-nextest", "cargo-deny", "cargo-machete", "clippy-sarif"}
+        {"idiomatic-sh-asymptote", "idiomatic-sh-tastemaker", "cargo-nextest", "cargo-deny", "clippy-sarif"}
     )
     assert not pr_rust.archives and not pr_rust.python_tools and not pr_rust.node_tools and not pr_rust.gh_extensions and not pr_rust.nightly
     assert install.PROFILES["full"].nightly

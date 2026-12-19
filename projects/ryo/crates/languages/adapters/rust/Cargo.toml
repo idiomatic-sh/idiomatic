@@ -74,10 +74,6 @@ name = "provider"
 path = "benchmarks/provider/bench.rs"
 harness = false
 
-[package.metadata.cargo-machete]
-# The Unicode pins above are named by no source on purpose: they are the versions a consumer's fresh resolution inherits.
-ignored = ["unicode-ident", "unicode-properties"]
-
 [lints]
 workspace = true
 

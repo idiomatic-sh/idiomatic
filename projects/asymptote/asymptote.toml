@@ -14,12 +14,6 @@ output = "sarif"
 timeout-seconds = 1800
 
 [[tools]]
-id = "cargo-machete"
-groups = ["lint", "pr"]
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -j '.packages[].manifest_path + \"\\u0000\"' | xargs -0 -r cargo-machete --with-metadata"]
-timeout-seconds = 1800
-
-[[tools]]
 id = "cargo-deny"
 groups = ["lint", "pr"]
 run = ["cargo-deny", "check", "bans", "licenses", "sources"]

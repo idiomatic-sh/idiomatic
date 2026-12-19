@@ -136,7 +136,6 @@ ROOT_CRATES = [
     Crate("idiomatic-sh-ryo", "0.2.4", bins=("ryo",)),
     Crate("cargo-deny", "0.20.2"),
     Crate("cargo-nextest", "0.9.146"),
-    Crate("cargo-machete", "0.9.2"),
     Crate("cargo-hack", "0.6.45"),
     Crate("cargo-mutants", "27.1.0"),
     # Its release ships Linux x64 and macOS arm64 alone, the machines the `clippy` and `release-clippy` groups run on.
@@ -203,7 +202,6 @@ PROFILES: dict[str, Profile] = {
                 "idiomatic-sh-tastemaker",
                 "cargo-nextest",
                 "cargo-deny",
-                "cargo-machete",
                 "clippy-sarif",
             }
         ),

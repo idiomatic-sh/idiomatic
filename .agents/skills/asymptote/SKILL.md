@@ -92,6 +92,6 @@ run = ["cargo", "test", "--locked"]
 
 ## Adding a check
 
-Use Cargo directly for Rust checks. If a check needs custom code, write it in Rust.
+Put structural, layout, and crate-boundary checks in **Tastemaker**. Use Cargo and native Rust tests or binaries directly for compiled, runtime, contract, and replay checks. Never add ad-hoc Python or shell scripts that parse Rust code, crate manifests, `tm` output, or rustdoc JSON to enforce architecture or test invariants.
 
-When you use a local quality script, record its path, command, and purpose in the project tracker. Ask for approval before adding any check, script, or tool to `asymptote.toml`, and record the decision in the tracker.
+Ask for approval before adding any new tool to `asymptote.toml`, and record the decision in the tracker.
