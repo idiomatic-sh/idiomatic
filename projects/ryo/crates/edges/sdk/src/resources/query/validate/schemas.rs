@@ -3,8 +3,9 @@
 use super::errors::ValidateError;
 use super::types::{
     QueryBundleSchema, QueryCatalogSchema, QueryModuleCatalog, QueryModuleSchema,
-    QueryModuleSource, QueryTextSchema, RyoQlQuery, ValidateRequest,
+    QueryModuleSource, QueryTextSchema, ValidateRequest,
 };
+use crate::domain::query::types::RyoQlQuery;
 use ryo_ryoql::check::types::{RefusedKind, RefusedQuery};
 use ryo_ryoql::query_tokens::types::{
     Attribution, ByteOffset, QuerySpan, QueryView, RefusalMessage,

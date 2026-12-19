@@ -2,8 +2,8 @@
 
 //! Public SDK lint vocabulary, request/report types, and reusable `Linter` handle.
 
-use super::super::validate::types::RyoQlQuery;
 use super::constants::{COUNT_ROWS_IN, COUNT_ROWS_OUT, POINT_LINTER_LINT, POINT_LINTER_NEW};
+use crate::domain::query::types::{FlagState, RyoQlQuery, Slot};
 use core::fmt::{Debug, Display, Formatter, Result as FmtResult};
 use instrumentation::{self, CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_language::author::types::{FilePath, GivenProjectInventory, ProjectSearchScope};
@@ -11,17 +11,15 @@ use ryo_operators::operands::types::ParameterName;
 use ryo_plan::lower::schema::RuleId as CoreRuleId;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, DiskListing, ExecutableMode, FailedPort, InlineSource, ProjectInventory,
-    ProjectRepository, QueryCell, QueryColumn, QueryCorpus, QueryFlag, QueryGlob, QueryHostCell,
-    QueryHostRow, QueryHostTable, QueryLanguage, QueryNode, QueryNodeFile, QueryNumber,
-    QueryProjectAuthority, QueryProjectScope, QueryReport as CoreQueryReport, QueryRow, QueryRule,
-    QuerySkipReason, QuerySkipped, QuerySlot, QuerySourceBody, QueryUnknown, QueryValueText,
-    RuleApplicability, RuleObservation, RuleParameter, RuleParameterCell, RulePathFilter,
-    RuleProducers, UnreadFile,
+    ProjectRepository, QueryColumn, QueryCorpus, QueryFlag, QueryGlob, QueryHostCell, QueryHostRow,
+    QueryHostTable, QueryLanguage, QueryNumber, QueryProjectAuthority, QueryProjectScope,
+    QueryReport as CoreQueryReport, QueryRow, QueryRule, QuerySkipReason, QuerySkipped,
+    QuerySourceBody, QueryUnknown, QueryValueText, RuleApplicability, RuleObservation,
+    RuleParameter, RuleParameterCell, RulePathFilter, RuleProducers, UnreadFile,
 };
-use ryo_relations::cells::types::NodeId;
 use ryo_relations::description::types::{HostRelationName, HostedColumn, LanguageName};
 use ryo_ryoql::query_tokens::types::ObservationName;
-use ryo_table::table::types::{ByteSpan, ColumnName};
+use ryo_table::table::types::ColumnName;
 use ryo_tree::locate::types::Place;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -192,112 +190,6 @@ display_text_newtype!(
     /// Human-readable diagnostic text describing a corpus, memory, or cache read failure.
     ReadFailure
 );
-
-/// Boolean flag state carried in parameters and decoded cells.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum FlagState {
-    /// Raised (true).
-    Raised,
-    /// Lowered (false).
-    Lowered,
-}
-map_unit_enum!(FlagState => QueryFlag { Raised, Lowered });
-map_unit_enum!(QueryFlag => FlagState { Raised, Lowered });
-
-display_text_newtype!(
-    /// Decoded UTF-8 symbol or text payload carried inside [`Cell::Symbol`].
-    CellText
-);
-
-i64_newtype!(
-    /// Signed 64-bit integer value carried inside [`Cell::Number`].
-    CellNumber
-);
-
-/// Whether a decoded syntax node's originating file path was resolved from the answer vocabulary.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum NodeFile {
-    /// Resolved repository-relative file path.
-    Known(FilePath),
-    /// File path was absent from the answer word table.
-    Unknown,
-}
-
-impl From<QueryNodeFile> for NodeFile {
-    fn from(file: QueryNodeFile) -> Self {
-        match file {
-            QueryNodeFile::Known(path) => Self::Known(path),
-            QueryNodeFile::Unknown => Self::Unknown,
-        }
-    }
-}
-
-/// Decoded syntax node identity with its resolved originating file path state.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct CellNode {
-    /// Raw packed syntax node identity (`file_id << 32 | node_position`).
-    pub id: NodeId,
-    /// Resolved repository-relative file path when known.
-    pub file: NodeFile,
-}
-
-impl From<QueryNode> for CellNode {
-    fn from(node: QueryNode) -> Self {
-        Self {
-            id: node.id,
-            file: NodeFile::from(node.file),
-        }
-    }
-}
-
-/// One decoded non-null cell value inside an emitted or tabular row.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Cell {
-    /// Repository-relative file path.
-    File(FilePath),
-    /// Syntax node identity and originating file path.
-    Node(CellNode),
-    /// Byte span in a source file.
-    Span(ByteSpan),
-    /// Decoded UTF-8 symbol or text value.
-    Symbol(CellText),
-    /// Signed 64-bit integer.
-    Number(CellNumber),
-    /// Boolean flag state.
-    Flag(FlagState),
-}
-
-impl From<QueryCell> for Cell {
-    fn from(cell: QueryCell) -> Self {
-        match cell {
-            QueryCell::File(path) => Self::File(path),
-            QueryCell::Node(node) => Self::Node(CellNode::from(node)),
-            QueryCell::Span(span) => Self::Span(span),
-            QueryCell::Symbol(text) => Self::Symbol(CellText(text.0)),
-            QueryCell::Number(num) => Self::Number(CellNumber(num.0)),
-            QueryCell::Flag(flag) => Self::Flag(FlagState::from(flag)),
-        }
-    }
-}
-
-/// Decoded value slot: either a present [`Cell`] or absent (`Nothing`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Slot {
-    /// Present typed cell value.
-    Value(Cell),
-    /// Absent (null or unprojected) slot.
-    #[default]
-    Nothing,
-}
-
-impl From<QuerySlot> for Slot {
-    fn from(slot: QuerySlot) -> Self {
-        match slot {
-            QuerySlot::Value(cell) => Self::Value(Cell::from(cell)),
-            QuerySlot::Nothing => Self::Nothing,
-        }
-    }
-}
 
 /// One file path that could not be read or claimed during a run.
 #[derive(Clone, Debug, PartialEq, Eq)]

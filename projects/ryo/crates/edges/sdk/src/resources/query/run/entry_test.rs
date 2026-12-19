@@ -11,13 +11,14 @@ use super::super::lint::types::{
 };
 use super::super::report::types::ReportAdapter;
 use super::super::types::{self as query_types, DeclaredLanguage};
-use super::super::validate::types::{QueryTextSchema, RyoQlQuery};
+use super::super::validate::types::QueryTextSchema;
 use super::errors::{RegistrationError, RunError, SchedulerError};
 use super::types::{
     BasisPoints, LanguageRegistrations, MemoryBudget, RowLimit, RunRequest, Runner, WorkerCount,
     WorkerPool, Workers,
 };
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::query::types::RyoQlQuery;
 use crate::{cases, factory};
 use core::num::NonZeroUsize;
 use instrumentation::{

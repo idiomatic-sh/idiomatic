@@ -1,9 +1,9 @@
 //! Verify that the selected rows workflow receives the checked request.
-use super::super::validate::types::RyoQlQuery;
 use super::errors::RunError as RowsError;
 use super::interface::RunEntryServicePort as _;
 use super::types::{RowLimit, RunRequest};
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::query::types::RyoQlQuery;
 use instrumentation::recording::Recorder;
 use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;

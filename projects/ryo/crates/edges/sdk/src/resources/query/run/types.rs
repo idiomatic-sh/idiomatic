@@ -1,11 +1,10 @@
 //! Public SDK tabular run request, report, worker pool, language registrations, memory budget,
 //! and `Runner` handle.
 
-use super::super::lint::types::Slot;
-use super::super::validate::types::RyoQlQuery;
 use super::connections;
 use super::constants::{EMPTY_ROOT_MESSAGE, RUN_DISPATCH};
 use crate::domain::language::types::WorkerFactories;
+use crate::domain::query::types::{RyoQlQuery, Slot};
 use core::fmt::{Debug, Display, Formatter, Result as FmtResult};
 use core::num::NonZeroUsize;
 use instrumentation::PointName;

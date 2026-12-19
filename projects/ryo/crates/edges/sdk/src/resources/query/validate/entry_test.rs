@@ -4,10 +4,11 @@ use super::super::run::types::LanguageRegistrations;
 use super::errors::ValidateError;
 use super::types::{
     QueryBundleSchema, QueryCatalogSchema, QueryModuleCatalog, QueryModuleSchema,
-    QueryModuleSource, QueryTextSchema, RyoQlQuery, ValidateRequest, Validator,
+    QueryModuleSource, QueryTextSchema, ValidateRequest, Validator,
 };
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::query::types::RyoQlQuery;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_ryoql::check::types::RefusedKind;

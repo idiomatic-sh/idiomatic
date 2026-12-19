@@ -7,7 +7,7 @@ use super::super::lint::types::{
 };
 use super::super::report::types::{ReportAdapter, SessionReportBytes};
 use super::super::run::types::{LanguageRegistrations, WorkerPool};
-use super::super::validate::types::{QueryTextSchema, RyoQlQuery};
+use super::super::validate::types::QueryTextSchema;
 use super::connections;
 use super::errors::CacheError;
 use super::interface::CacheEntryServicePort as _;
@@ -16,6 +16,7 @@ use super::types::{
     KeptEntry, KeptKey, KeptScope, PackCachePolicy,
 };
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::query::types::RyoQlQuery;
 use instrumentation::recording::Recorder;
 use instrumentation::{
     Instruments, MeasurementCount, Off as InstrumentsOff, OutcomeName, PointName,

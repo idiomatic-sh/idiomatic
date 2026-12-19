@@ -1,18 +1,21 @@
 //! `query`: one module per entry, and the vocabulary types its callers construct and inspect.
 
+pub use crate::domain::query::types::{
+    Cell, CellNode, CellNumber, CellText, FlagState, NodeFile, RyoQlQuery, Slot,
+};
 pub use cache::errors::CacheError;
 pub use cache::interface::CacheEntryServicePort;
 pub use cache::types::CacheAdapter;
 pub use lint::errors::{LintError, LintError as QueryError, PathGlobsError};
 pub use lint::interface::LintEntryServicePort;
 pub use lint::types::{
-    CaseSource, Cell, CellNode, CellNumber, CellText, ClosedInventory, Corpus, CorpusListing,
-    EmittedColumn, EmittedRow, ExecutablePermission, FlagState, Glob, GlobSchema, HostCell,
-    HostNumber, HostRelation, HostRow, HostText, Linter, Message, NamedQuery, NodeFile,
-    ObservationBinding, ParameterCell, ParameterNumber, ParameterNumbers, ParameterTable,
-    ParameterText, ParameterValue, PathList, Port, ProducerSelection, ProjectAuthorityInputs,
-    QueryApplicability, QueryReport, QueryRequest, ReadFailure, RepositorySource, RowKey, RuleId,
-    RuleIdSchema, SkipReason, Skipped, Slot, SourceLanguage, SourceText, Unknown, Unread,
+    CaseSource, ClosedInventory, Corpus, CorpusListing, EmittedColumn, EmittedRow,
+    ExecutablePermission, Glob, GlobSchema, HostCell, HostNumber, HostRelation, HostRow, HostText,
+    Linter, Message, NamedQuery, ObservationBinding, ParameterCell, ParameterNumber,
+    ParameterNumbers, ParameterTable, ParameterText, ParameterValue, PathList, Port,
+    ProducerSelection, ProjectAuthorityInputs, QueryApplicability, QueryReport, QueryRequest,
+    ReadFailure, RepositorySource, RowKey, RuleId, RuleIdSchema, SkipReason, Skipped,
+    SourceLanguage, SourceText, Unknown, Unread,
 };
 pub use report::interface::ReportEntryServicePort;
 pub use report::types::ReportAdapter;
@@ -54,7 +57,7 @@ pub use validate::errors::ValidateError;
 pub use validate::interface::ValidateEntryServicePort;
 pub use validate::types::{
     QueryBundleSchema, QueryCatalogSchema, QueryModuleCatalog, QueryModuleSchema,
-    QueryModuleSource, QueryTextSchema, RyoQlQuery, ValidateReport, ValidateRequest, Validator,
+    QueryModuleSource, QueryTextSchema, ValidateReport, ValidateRequest, Validator,
 };
 
 pub mod cache;

@@ -1,8 +1,9 @@
 //! Schema tests for `query validate`.
-use super::super::types::{QueryTextSchema, RyoQlQuery, ValidateRequest};
+use super::super::types::{QueryTextSchema, ValidateRequest};
 use super::{ValidateRequestSchema, ValidateRequestSchemaError};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::query::types::RyoQlQuery;
 
 /// Input type alias matching the `schemas-test` template.
 type Input = ValidateRequest;

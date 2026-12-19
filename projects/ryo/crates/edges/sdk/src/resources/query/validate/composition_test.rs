@@ -1,8 +1,9 @@
 //! Substitute the validator without changing the SDK entry or the request.
 use super::errors::ValidateError;
 use super::interface::ValidateEntryServicePort as _;
-use super::types::{RyoQlQuery, ValidateRequest};
+use super::types::ValidateRequest;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::query::types::RyoQlQuery;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_operators::run::types::StepCount;
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery as CoreRyoQlQuery;

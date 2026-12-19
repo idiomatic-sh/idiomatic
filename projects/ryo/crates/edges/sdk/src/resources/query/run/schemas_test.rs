@@ -1,9 +1,10 @@
 //! Schema tests for `query run`.
-use super::super::super::validate::types::{QueryTextSchema, RyoQlQuery};
+use super::super::super::validate::types::QueryTextSchema;
 use super::super::types::{RowLimit, RunRequest};
 use super::{RunRequestSchema, RunRequestSchemaError};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::query::types::RyoQlQuery;
 use std::path::PathBuf;
 
 /// Input type alias matching the `schemas-test` template.

@@ -1,5 +1,6 @@
 //! Public SDK validation types, wire schemas, and `Validator` handle.
 
+use crate::domain::query::types::RyoQlQuery;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::PointName;
 use ryo_operators::operator_catalog::types::OperatorName;
@@ -9,7 +10,6 @@ use ryo_ryoql::check::types::{BoundObservationInput, NamedRelationSchema};
 use ryo_ryoql::query_tokens::types::QueryView;
 use ryo_ryoql::ryo_ql_syntax::schema::{
     QueryModuleCatalog as CoreQueryModuleCatalog, QueryModuleSource as CoreQueryModuleSource,
-    RyoQlQuery as CoreRyoQlQuery,
 };
 use ryo_validate::inbound::use_cases::validate::types::{
     ValidateReport as CoreValidateReport, ValidateRequest as CoreValidateRequest,
@@ -44,30 +44,6 @@ impl From<CoreQueryModuleCatalog> for QueryModuleCatalog {
 impl From<QueryModuleCatalog> for CoreQueryModuleCatalog {
     fn from(catalog: QueryModuleCatalog) -> Self {
         catalog.0
-    }
-}
-
-/// A nonblank RyoQL root query paired with its validated, shared module catalog.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RyoQlQuery(pub(crate) CoreRyoQlQuery);
-
-impl RyoQlQuery {
-    /// Returns the raw UTF-8 view of the root query document.
-    #[must_use = "inspect the root query text"]
-    pub fn root_text(&self) -> QueryView<'_> {
-        QueryView::from(&self.0)
-    }
-}
-
-impl From<CoreRyoQlQuery> for RyoQlQuery {
-    fn from(inner: CoreRyoQlQuery) -> Self {
-        Self(inner)
-    }
-}
-
-impl From<RyoQlQuery> for CoreRyoQlQuery {
-    fn from(query: RyoQlQuery) -> Self {
-        query.0
     }
 }
 
