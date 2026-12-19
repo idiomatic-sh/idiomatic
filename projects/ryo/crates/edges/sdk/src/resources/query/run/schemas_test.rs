@@ -1,9 +1,9 @@
 //! Schema tests for `query run`.
+use super::super::super::validate::types::{QueryTextSchema, RyoQlQuery};
+use super::super::types::{RowLimit, RunRequest};
 use super::{RunRequestSchema, RunRequestSchemaError};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use ryo_query::{RowLimit, RunRequest};
-use ryo_ryoql::{QueryText, RyoQlQuery};
 use std::path::PathBuf;
 
 /// Input type alias matching the `schemas-test` template.
@@ -20,15 +20,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || {
             RunRequest {
-            root: PathBuf::from("."),
-            queries: vec![
-                RyoQlQuery::try_from(QueryText::from(String::from(
-                    "let f = select path from \"filesystem.file\";\nemit f subject \"path\" key(\"path\");",
-                )))
-                .expect("valid query"),
-            ],
-            limit: RowLimit::default(),
-        }
+                root: PathBuf::from("."),
+                queries: vec![
+                    RyoQlQuery::try_from(QueryTextSchema::from(String::from(
+                        "let f = select path from \"filesystem.file\";\nemit f subject \"path\" key(\"path\");",
+                    )))
+                    .expect("valid query"),
+                ],
+                limit: RowLimit::default(),
+            }
         },
         expect: Expect::Value(1_usize),
     },

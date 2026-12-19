@@ -1,9 +1,9 @@
 //! A single given-corpus request without any external reads.
 #![cfg(test)]
-use ryo_language::{GivenProjectInventory, ProjectSearchScope};
-use ryo_query::{
+use super::types::{
     ClosedInventory, Corpus, ProjectAuthorityInputs, QueryRequest, RepositorySource, SourceLanguage,
 };
+use ryo_language::author::types::{GivenProjectInventory, ProjectSearchScope};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 

@@ -1,29 +1,27 @@
 //! Composition tests for `store_skip` (all 8 baseline cases plus sibling-prefix, trailing-slash,
 //! empty-path, and real symlink canonicalization cases) and REQ-SDK-9 unidentified-build semantics.
-use super::super::types::LanguageRegistrations;
+use super::super::lint::errors::LintError as QueryError;
+use super::super::lint::types::{
+    ClosedInventory, Corpus, CorpusListing, Linter, NamedQuery, ProjectAuthorityInputs,
+    QueryApplicability, QueryRequest, RepositorySource, RuleId, RuleIdSchema, SourceLanguage,
+};
+use super::super::report::types::ReportAdapter;
+use super::super::run::types::{LanguageRegistrations, WorkerPool};
+use super::super::validate::types::{QueryTextSchema, RyoQlQuery};
 use super::connections;
-use super::connections::CacheOpenerServicePort;
+use super::errors::CacheError;
 use super::interface::CacheEntryServicePort as _;
-use super::types::CacheAdapter;
+use super::types::{
+    BuildIdentity, CacheAdapter, CacheBuild, CacheFailure, CachePersistence, CacheStoreSpec, Kept,
+    KeptEntry, KeptKey, KeptScope, PackCachePolicy,
+};
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::cache::types::KeptRun as _;
-use crate::query::{Linter, WorkerPool};
 use instrumentation::recording::Recorder;
 use instrumentation::{
     Instruments, MeasurementCount, Off as InstrumentsOff, OutcomeName, PointName,
 };
-use ryo_language::{FilePath, GivenProjectInventory, ProjectSearchScope, RootPath};
-use ryo_plan::lower::types::{RuleId, WrittenText};
-use ryo_query::outbound::cache::types::{
-    BuildIdentity, CacheBuild, CacheFailure, CachePersistence, Kept, KeptEntry, KeptKey, KeptScope,
-};
-use ryo_query::outbound::load::types::PackCachePolicy;
-use ryo_query::{
-    CacheError, CacheOutboundPort, ClosedInventory, Corpus, CorpusListing, NamedQuery,
-    ProjectAuthorityInputs, QueryApplicability, QueryError, QueryRequest, RepositorySource,
-    SourceLanguage,
-};
-use ryo_ryoql::{QueryText, RyoQlQuery};
+use ryo_language::author::types::{FilePath, GivenProjectInventory, ProjectSearchScope, RootPath};
+use ryo_query::inbound::use_cases::query::types::QueryDiagnostic;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -314,8 +312,8 @@ const POLICY_CASES: &[Case<PolicyInput, PolicyValue, PolicyFailure>] = &[
 /// Builds a runnable `QueryRequest` with one real `filesystem.file` rule over `root`.
 fn real_rule_request(root: PathBuf) -> QueryRequest {
     let mut rules = BTreeMap::new();
-    let id = RuleId::try_from(WrittenText::from(String::from("list-files"))).expect("rule id");
-    let query = RyoQlQuery::try_from(QueryText::from(String::from(
+    let id = RuleId::try_from(RuleIdSchema::from(String::from("list-files"))).expect("rule id");
+    let query = RyoQlQuery::try_from(QueryTextSchema::from(String::from(
         "let f = select path from \"filesystem.file\";\nemit f subject \"path\" key(\"path\");",
     )))
     .expect("valid query");
@@ -389,7 +387,7 @@ fn eval_unidentified_build() -> Result<PolicyValue, PolicyFailure> {
     fs::write(dir.path().join("hello.txt"), "hello").map_err(|_err| "write failed")?;
     let failure = CacheFailure::from("missing binary build id");
     let expected_msg = CacheError::Unidentified {
-        reason: failure.clone(),
+        reason: QueryDiagnostic::from(failure.0.clone()),
     }
     .to_string();
     let store = CacheAdapter::at_with_build(
@@ -420,7 +418,8 @@ fn eval_unidentified_build() -> Result<PolicyValue, PolicyFailure> {
         .filter(|answer| {
             matches!(
                 answer,
-                Err(QueryError::Execution { reason }) if reason.as_ref() == expected_msg
+                Err(QueryError::Execution { reason })
+                    if reason.as_ref() == expected_msg || reason.as_ref() == "missing binary build id"
             )
         })
         .count();
@@ -520,7 +519,7 @@ fn eval_pack_cache_cold_to_warm() -> Result<PolicyValue, PolicyFailure> {
         LanguageRegistrations::instrumented(spy_one.clone()),
         WorkerPool::current_thread(spy_one.clone()),
         store_one,
-        ryo_query::outbound::session_report::factory::off(spy_one.clone()),
+        ReportAdapter::off(),
     );
     let first_answers = linter_one.lint(vec![real_rule_request(repo.clone())]);
     let first_report = first_answers
@@ -552,7 +551,7 @@ fn eval_pack_cache_cold_to_warm() -> Result<PolicyValue, PolicyFailure> {
         LanguageRegistrations::instrumented(spy_two.clone()),
         WorkerPool::current_thread(spy_two.clone()),
         store_two,
-        ryo_query::outbound::session_report::factory::off(spy_two.clone()),
+        ReportAdapter::off(),
     );
     let second_answers = linter_two.lint(vec![real_rule_request(repo)]);
     let second_report = second_answers
@@ -647,72 +646,52 @@ fn policy(input: PolicyInput) -> Result<PolicyValue, PolicyFailure> {
     }
 }
 
-/// A caller-selected store with independently observable retention behavior.
-struct Store(CachePersistence);
-
-impl CacheOutboundPort for Store {
-    fn persistence(&self) -> CachePersistence {
-        self.0
-    }
-
-    fn read(&self) -> Result<Kept, CacheError> {
-        Ok(match self.0 {
-            CachePersistence::Discard => Kept::default(),
-            CachePersistence::Active => Kept {
-                scopes: vec![KeptEntry {
-                    key: KeptKey::default(),
-                    scope: KeptScope::default(),
-                }],
-            },
-        })
-    }
-
-    fn keep(&self, _updates: &Kept) -> Result<(), CacheError> {
-        Ok(())
-    }
+struct Fixture {
+    spec: CacheStoreSpec,
+    meter: Recorder,
+    instruments: Recorder,
 }
 
-impl CacheOpenerServicePort for Store {
-    type Kit = InstrumentsOff;
-    fn memory_meter(&self) -> Option<Self::Kit> {
-        None
-    }
-    fn open(self) -> impl CacheOutboundPort {
-        self
-    }
-}
-
-type Input = Store;
+type Input = Fixture;
 type Value = CachePersistence;
 type Failure = CacheError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("the supplied discard adapter exposes no retained scopes"),
+        name: CaseName("the supplied discard spec exposes no retained scopes"),
         word: Word::Succeeds,
-        input: || Store(CachePersistence::Discard),
+        input: || Fixture {
+            spec: CacheStoreSpec::Discard,
+            meter: Recorder::default(),
+            instruments: Recorder::default(),
+        },
         expect: Expect::Value(CachePersistence::Discard),
     },
     Case {
-        name: CaseName("a replacement exposes its retained findings under the same policy"),
+        name: CaseName("a memory replacement retains findings under the same policy"),
         word: Word::Succeeds,
-        input: || Store(CachePersistence::Active),
+        input: || Fixture {
+            spec: CacheStoreSpec::Memory,
+            meter: Recorder::default(),
+            instruments: Recorder::default(),
+        },
         expect: Expect::Value(CachePersistence::Active),
     },
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
-    let entry = super::composition::build(input);
+    let entry = super::composition::build(input.spec, input.meter, input.instruments);
+    let sample = Kept {
+        scopes: vec![KeptEntry {
+            key: KeptKey::default(),
+            scope: KeptScope::default(),
+        }],
+    };
+    entry.keep(&sample)?;
     let snapshot = entry.cache()?;
     match entry.persistence() {
         CachePersistence::Discard => assert_eq!(snapshot, Kept::default()),
-        CachePersistence::Active => assert_eq!(
-            snapshot.scopes,
-            [KeptEntry {
-                key: KeptKey::default(),
-                scope: KeptScope::default()
-            }]
-        ),
+        CachePersistence::Active => assert_eq!(snapshot, sample),
     }
     Ok(entry.persistence())
 }

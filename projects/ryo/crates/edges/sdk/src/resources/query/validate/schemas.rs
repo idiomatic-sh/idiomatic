@@ -1,8 +1,20 @@
 //! Checked wire shapes for the `query validate` entry.
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{Attribution, ByteOffset, QuerySpan, RefusalMessage, RefusedKind, RefusedQuery};
-use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
-use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
+
+use super::errors::ValidateError;
+use super::types::{
+    QueryBundleSchema, QueryCatalogSchema, QueryModuleCatalog, QueryModuleSchema,
+    QueryModuleSource, QueryTextSchema, RyoQlQuery, ValidateRequest,
+};
+use ryo_ryoql::check::types::{RefusedKind, RefusedQuery};
+use ryo_ryoql::query_tokens::types::{
+    Attribution, ByteOffset, QuerySpan, QueryView, RefusalMessage,
+};
+use ryo_ryoql::ryo_ql_syntax::errors::QueryBundleError;
+use ryo_ryoql::ryo_ql_syntax::schema::{
+    QueryBundle as CoreQueryBundle, QueryModuleCatalog as CoreQueryModuleCatalog,
+    QueryModuleSource as CoreQueryModuleSource, RyoQlQuery as CoreRyoQlQuery,
+};
+use ryo_ryoql::ryo_ql_syntax::types::QueryModuleText;
 
 #[cfg(test)]
 #[path = "schemas_test.rs"]
@@ -10,6 +22,60 @@ mod tests;
 
 /// Refusal message emitted when a validation request supplies a blank root query document.
 const BLANK_QUERY_MESSAGE: &str = "query text is blank";
+
+impl TryFrom<&str> for RyoQlQuery {
+    type Error = QueryBundleError;
+
+    fn try_from(text: &str) -> Result<Self, Self::Error> {
+        CoreRyoQlQuery::try_from(QueryView::from(text)).map(Self::from)
+    }
+}
+
+impl TryFrom<QueryTextSchema> for RyoQlQuery {
+    type Error = QueryBundleError;
+
+    fn try_from(schema: QueryTextSchema) -> Result<Self, Self::Error> {
+        Self::try_from(schema.0.as_str())
+    }
+}
+
+impl TryFrom<QueryModuleSchema<'_>> for QueryModuleSource {
+    type Error = QueryBundleError;
+
+    fn try_from(schema: QueryModuleSchema<'_>) -> Result<Self, Self::Error> {
+        CoreQueryModuleSource::try_from(QueryModuleText {
+            id: schema.id,
+            text: schema.text,
+        })
+        .map(Self::from)
+    }
+}
+
+impl TryFrom<QueryCatalogSchema> for QueryModuleCatalog {
+    type Error = QueryBundleError;
+
+    fn try_from(schema: QueryCatalogSchema) -> Result<Self, Self::Error> {
+        let sources: Vec<CoreQueryModuleSource> = schema
+            .0
+            .into_iter()
+            .map(CoreQueryModuleSource::from)
+            .collect();
+        CoreQueryModuleCatalog::try_from(sources).map(Self::from)
+    }
+}
+
+impl TryFrom<QueryBundleSchema<'_>> for RyoQlQuery {
+    type Error = QueryBundleError;
+
+    fn try_from(schema: QueryBundleSchema<'_>) -> Result<Self, Self::Error> {
+        CoreRyoQlQuery::try_from(CoreQueryBundle {
+            id: schema.id,
+            text: schema.text,
+            catalog: &schema.catalog.0,
+        })
+        .map(Self::from)
+    }
+}
 
 /// Caller-supplied validation request checked to have a non-blank root document.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,7 +95,7 @@ impl TryFrom<ValidateRequestSchema> for ValidateRequest {
     type Error = ValidateRequestSchemaError;
 
     fn try_from(schema: ValidateRequestSchema) -> Result<Self, Self::Error> {
-        if <&str>::from(ryo_ql_syntax::root(&schema.request.text))
+        if <&str>::from(schema.request.text.root_text())
             .trim()
             .is_empty()
         {
@@ -45,7 +111,7 @@ impl TryFrom<ValidateRequestSchema> for ValidateRequest {
 ///
 /// Returns [`ValidateError::Refused`] when the root query text is blank.
 pub(super) fn read(request: ValidateRequest) -> Result<ValidateRequest, ValidateError> {
-    let root_len = <&str>::from(ryo_ql_syntax::root(&request.text)).len();
+    let root_len = <&str>::from(request.text.root_text()).len();
     match ValidateRequest::try_from(ValidateRequestSchema { request }) {
         Ok(valid) => Ok(valid),
         Err(ValidateRequestSchemaError::BlankRoot) => Err(ValidateError::Refused {

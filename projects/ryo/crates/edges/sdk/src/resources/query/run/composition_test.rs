@@ -1,20 +1,25 @@
 //! Verify that the selected rows workflow receives the checked request.
+use super::super::validate::types::RyoQlQuery;
+use super::errors::RunError as RowsError;
 use super::interface::RunEntryServicePort as _;
+use super::types::{RowLimit, RunRequest};
 use crate::cases::{Case, CaseName, Expect, Word};
 use instrumentation::recording::Recorder;
-use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
-use ryo_query::{RowLimit, RowsError, RunReport, RunRequest};
-use ryo_ryoql::{QueryView, RyoQlQuery};
+use ryo_engine::rule_budget::types::BudgetCheck;
+use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::{
+    BatchQueryRequest, QueryReport as CoreQueryReport, RunReport as CoreRunReport,
+    RunRequest as CoreRunRequest, SessionReportOutput,
+};
 use std::path::PathBuf;
 
 fn sample_request() -> RunRequest {
     RunRequest {
         root: PathBuf::from("repository"),
         queries: vec![
-            RyoQlQuery::try_from(QueryView::from(
-                "let f = source(); emit f subject file key(file);",
-            ))
-            .expect("valid query"),
+            RyoQlQuery::try_from("let f = source(); emit f subject file key(file);")
+                .expect("valid query"),
         ],
         limit: RowLimit::default(),
     }
@@ -22,12 +27,32 @@ fn sample_request() -> RunRequest {
 
 struct CountRows(usize);
 
-impl RowsUseCase for CountRows {
-    fn rows(&self, request: RunRequest) -> Result<RunReport, RowsError> {
-        assert_eq!(request, sample_request());
-        let mut answer = RunReport::default();
-        answer.total = self.0.into();
-        Ok(answer)
+impl QueryUseCase for CountRows {
+    fn query(&self, _: BatchQueryRequest) -> Result<CoreQueryReport, CoreQueryError> {
+        panic!("query unused by run composition test")
+    }
+
+    fn query_batch(
+        &self,
+        _: Vec<BatchQueryRequest>,
+    ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
+        panic!("query_batch unused by run composition test")
+    }
+
+    fn rows(&self, request: CoreRunRequest) -> Result<CoreRunReport, CoreQueryError> {
+        assert_eq!(request, CoreRunRequest::from(sample_request()));
+        Ok(CoreRunReport {
+            total: self.0.into(),
+            ..CoreRunReport::default()
+        })
+    }
+
+    fn check_budget(&self) -> Result<BudgetCheck, CoreQueryError> {
+        panic!("check_budget unused by run composition test")
+    }
+
+    fn session_report(&self) -> SessionReportOutput {
+        SessionReportOutput::Absent
     }
 }
 

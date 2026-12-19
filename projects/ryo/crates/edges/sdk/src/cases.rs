@@ -1,6 +1,7 @@
 //! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
 use instrumentation::recording::Recorder;
-use ryo_ryoql::{QuerySourceId, QueryView, Syntax};
+use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
+use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
 use std::fmt::Debug;
 use std::panic::AssertUnwindSafe;
 
@@ -104,7 +105,7 @@ where
 /// Check that a command's chosen grammar reports both paths to its supplied recorder.
 pub(crate) fn check_grammar<S>(build: impl FnOnce(Recorder) -> S)
 where
-    S: Syntax,
+    S: RyoQlSyntaxServicePort,
 {
     let kit = Recorder::default();
     let reader = build(kit.clone());

@@ -1,7 +1,9 @@
 //! Checked wire shapes for the `query run` entry.
 
 use super::constants::EMPTY_QUERIES_MESSAGE;
-use ryo_query::{Message, RowsError, RunRequest};
+use super::errors::RunError;
+use super::types::RunRequest;
+use ryo_query::inbound::use_cases::query::types::QueryDiagnostic;
 
 #[cfg(test)]
 #[path = "schemas_test.rs"]
@@ -36,15 +38,16 @@ impl TryFrom<RunRequestSchema> for RunRequest {
 ///
 /// # Errors
 ///
-/// Returns [`RowsError::Query`] when no queries were supplied.
-pub(super) fn read(request: RunRequest) -> Result<RunRequest, RowsError> {
+/// Returns [`RowsError::Query`] when no queries were supplied or [`RowsError::PathNotText`] when
+/// `request.root` is not valid UTF-8.
+pub(super) fn read(request: RunRequest) -> Result<RunRequest, RunError> {
     match RunRequest::try_from(RunRequestSchema { request }) {
         Ok(valid) if valid.root.to_str().is_none() => {
-            Err(RowsError::PathNotText { path: valid.root })
+            Err(RunError::PathNotText { path: valid.root })
         }
         Ok(valid) => Ok(valid),
-        Err(RunRequestSchemaError::EmptyQueries) => Err(RowsError::Query {
-            reason: Message::from(EMPTY_QUERIES_MESSAGE),
+        Err(RunRequestSchemaError::EmptyQueries) => Err(RunError::Query {
+            reason: QueryDiagnostic::from(EMPTY_QUERIES_MESSAGE),
         }),
     }
 }

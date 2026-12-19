@@ -1,60 +1,93 @@
-//! Unit tests for `query::run`, `Linter`, `WorkerPool`, `LintEntryService`, `SdkRefusal`, `SdkHeadings`,
-//! `LanguageRegistrations`, and single-probe memory enforcement.
-#[cfg(target_pointer_width = "64")]
-use super::super::types as query_types;
-use super::super::types::LanguageRegistrations;
-use super::connections;
-use super::headings::{SdkHeadings, SdkRefusal, collect_named_declarations};
-use super::types::{Runner, WorkerPool};
+//! Unit tests for `query::run`, `Linter`, `WorkerPool`, `LintEntryService`, refusal/headings
+//! callbacks, `LanguageRegistrations`, and memory budget enforcement.
+
+use super::super::cache::types::CacheAdapter;
+use super::super::lint::errors::LintError as QueryError;
+use super::super::lint::interface::LintEntryServicePort as _;
+use super::super::lint::types::{
+    ClosedInventory, Corpus, CorpusListing, Linter, NamedQuery, ProjectAuthorityInputs,
+    QueryApplicability, QueryReport, QueryRequest, RepositorySource, RuleId, RuleIdSchema,
+    SourceLanguage,
+};
+use super::super::report::types::ReportAdapter;
+use super::super::types::{self as query_types, DeclaredLanguage};
+use super::super::validate::types::{QueryTextSchema, RyoQlQuery};
+use super::errors::{RegistrationError, RunError, SchedulerError};
+use super::types::{
+    LanguageRegistrations, MemoryBudget, RowLimit, RunRequest, Runner, WorkerCount, WorkerPool,
+    Workers,
+};
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::capacity::types::Workers;
-use crate::domain::language::errors::RegistrationError;
-use crate::domain::wiring::types::{SharedCheck, SharedLower, SharedSyntax};
-use crate::query::{LintEntryServicePort as _, Linter};
-use crate::resources::query::{CacheAdapter, ReportAdapter};
 use crate::{cases, factory};
 use core::num::NonZeroUsize;
 use instrumentation::{
     Instruments, MeasurementCount, Off as InstrumentsOff, OutcomeName, PointName,
 };
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
-use ryo_language::{
-    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionaries, Dictionary,
-    Element, Expansions, FieldNames, FileColumn, FileColumns, FileCompleteness, FileNotes,
-    FileRelation, FileSummary, Fill, FillCompleteness, FillDispatch, FillItem, Fillers, FixedNames,
-    FixedNamesError, FixedWord, Function, FunctionRow, GivenProjectInventory, KindBits,
-    LanguageBuild, LanguageConnection, LanguageName, LanguageRegistration, ManifestName, NameText,
-    NamedFills, NoSyntaxRenderer, NumberedWalk, ObservedEntries, Offset, OptionalCapability,
-    OrdinaryRegistration, ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort,
-    PerFileSupport, Position, PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError,
-    ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse, Recognition,
-    RegistrationServicePort, Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords,
-    Symbol, SymbolTableService, Symbols, SyntaxCompleteness, TableFill, TextBytes, TextCarriage,
-    TreeRead, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+use ryo_engine::rule_budget::types::BudgetCheck;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::{
+    Bytes, FixedNames, FixedWord, GivenProjectInventory, ManifestName, ObservedEntries,
+    PrimaryFileRole, ProjectEntries, ProjectSearchScope, SourcePath, SyntaxCompleteness,
 };
-use ryo_operators::{CompareService, FunctionItems, StepCount};
-use ryo_plan::lower::types::{RuleId, WrittenText};
+use ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as FillDispatch;
+use ryo_language::connection::concepts::fillers::interface::{
+    FileNotes, FillersServicePort as Fillers, NamedFills,
+};
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::manifest::types::{
+    PerFileSupport, ProjectRequest, Resolved,
+};
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::{
+    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
+};
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::errors::{ProjectError, WalkError};
+use ryo_language::connection::types::{
+    Coverage, FileColumn, FileCompleteness, FileRelation, Fill, FillCompleteness, LanguageBuild,
+    ProjectUse, Recognition, WalkRequest,
+};
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::{
+    WalkProviderServicePort, WalkServicePort,
+};
+use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
+use ryo_language::{Function, FunctionRow};
+use ryo_operators::prepare::types::Demand;
+use ryo_operators::run::types::{StepCount, TextCarriage};
+use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
-use ryo_query::outbound::memory::errors::MemoryError;
-use ryo_query::outbound::memory::types::MemoryFailure;
-use ryo_query::outbound::scheduler::types::{JobNumber, Spread};
-use ryo_query::{
-    ClosedInventory, Corpus, CorpusListing, JobCount, MemoryBudget, MemoryBytes,
-    MemoryOutboundPort, Message, NamedQuery, Port, ProjectAuthorityInputs, QueryApplicability,
-    QueryError, QueryHeadingsOutboundPort as _, QueryReport, QueryRequest, Refusal,
-    RefusalOutboundPort as _, RepositorySource, RowLimit, RowsError, RunRequest, SchedulerError,
-    SchedulerOutboundPort, SourceLanguage, WorkerCount,
+use ryo_query::inbound::use_cases::query::types::{
+    BatchQueryRequest, FailedPort, MemorySelection, QueryDiagnostic, QueryMemoryBytes,
+    QueryReport as CoreQueryReport, RefusalAttribution, RunReport as CoreRunReport,
+    RunRequest as CoreRunRequest, SessionReportOutput,
 };
-use ryo_relations::DescriptionService;
-use ryo_relations::catalog::types::{NameRef, Provenance};
+use ryo_relations::catalog::types::{
+    Expansions, NameRef, OptionalCapability, Provenance, Relation,
+};
+use ryo_relations::cells::interface::CellsServicePort as _;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::description::interface::Description as _;
-use ryo_ryoql::{
-    Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryText, QueryTrace,
-    QueryTraceSite, QueryView, RefusalMessage, RefusedKind, RefusedQuery, RyoQlQuery,
+use ryo_relations::description::interface::DescriptionServicePort as _;
+use ryo_relations::description::types::LanguageName;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
+use ryo_relations::terms::types::{AbsenceCause, Symbol, UnknownName};
+use ryo_ryoql::check::types::{RefusedKind, RefusedQuery};
+use ryo_ryoql::query_tokens::types::{
+    Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryTraceSite,
+    QueryView, RefusalMessage,
 };
-use ryo_table::table::types::{CellKind, Count};
-use ryo_tree::tree_read::types::FieldCode;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery as CoreRyoQlQuery;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::table::types::{CellKind, Count, NameText, Offset, Position};
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
+use ryo_tree::tree_read::types::{Element, FieldCode, FileColumns, FileSummary, KindBits};
 use ryo_tree::trees::interface::TreesServicePort;
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
@@ -71,52 +104,6 @@ const fn assert_send_sync<T>(_: &T)
 where
     T: Send + Sync,
 {
-}
-
-/// Local counting scheduler recording every dispatched job and owner callback.
-#[derive(Clone, Default)]
-struct CountingScheduler {
-    /// Total jobs executed through `spread`.
-    jobs: Arc<AtomicUsize>,
-    /// Total owner-thread callbacks executed through `on_owner`.
-    owner_calls: Arc<AtomicUsize>,
-}
-
-impl SchedulerOutboundPort for CountingScheduler {
-    fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
-    where
-        J: Send,
-        T: Send,
-        F: Fn(JobNumber, J) -> T + Sync,
-    {
-        let mut values = Vec::with_capacity(jobs.len());
-        for (idx, job) in jobs.into_iter().enumerate() {
-            let _prev = self.jobs.fetch_add(1_usize, Ordering::Relaxed);
-            let num = JobNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
-            values.push(work(num, job));
-        }
-        Ok(Spread { values })
-    }
-
-    fn on_owner<T, F>(&self, work: F) -> Result<T, SchedulerError>
-    where
-        T: Send,
-        F: FnOnce() -> T + Send,
-    {
-        let _prev = self.owner_calls.fetch_add(1_usize, Ordering::Relaxed);
-        Ok(work())
-    }
-
-    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
-    where
-        T: Send,
-        F: Fn(JobNumber, JobCount) -> T + Sync,
-    {
-        let active = u32::from(limit).min(1_u32);
-        let share = JobCount::from(active);
-        let slots = vec![share; usize::try_from(active).unwrap_or(0_usize)];
-        self.spread(slots, work)
-    }
 }
 
 /// One completed instrumentation span captured by [`RecordingKit`].
@@ -166,26 +153,45 @@ impl Instruments for RecordingKit {
 
 /// Scripted `QueryUseCase` double counting invocations and returning one report then one refusal.
 struct ScriptedQueryUseCase {
-    /// Number of times `query()` was invoked.
+    /// Number of times `query_batch()` was invoked.
     calls: Arc<AtomicUsize>,
 }
 
 impl QueryUseCase for ScriptedQueryUseCase {
-    fn query(&self, requests: Vec<QueryRequest>) -> Vec<Result<QueryReport, QueryError>> {
+    fn query(&self, _request: BatchQueryRequest) -> Result<CoreQueryReport, CoreQueryError> {
+        panic!("LintEntryService dispatches through query_batch")
+    }
+
+    fn query_batch(
+        &self,
+        requests: Vec<BatchQueryRequest>,
+    ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
         let _prev = self.calls.fetch_add(1_usize, Ordering::Relaxed);
         requests
             .into_iter()
             .enumerate()
             .map(|(idx, _)| {
                 if idx == 0_usize {
-                    Ok(QueryReport::default())
+                    Ok(CoreQueryReport::default())
                 } else {
-                    Err(QueryError::Execution {
-                        reason: Message::from("scripted refusal"),
+                    Err(CoreQueryError::Execution {
+                        reason: String::from("scripted refusal"),
                     })
                 }
             })
             .collect()
+    }
+
+    fn rows(&self, _request: CoreRunRequest) -> Result<CoreRunReport, CoreQueryError> {
+        panic!("rows unused by scripted lint double")
+    }
+
+    fn check_budget(&self) -> Result<BudgetCheck, CoreQueryError> {
+        panic!("check_budget unused by scripted lint double")
+    }
+
+    fn session_report(&self) -> SessionReportOutput {
+        SessionReportOutput::Absent
     }
 }
 
@@ -193,8 +199,27 @@ impl QueryUseCase for ScriptedQueryUseCase {
 struct PanickingQueryUseCase;
 
 impl QueryUseCase for PanickingQueryUseCase {
-    fn query(&self, _requests: Vec<QueryRequest>) -> Vec<Result<QueryReport, QueryError>> {
+    fn query(&self, _request: BatchQueryRequest) -> Result<CoreQueryReport, CoreQueryError> {
         panic!("simulated inner query panic")
+    }
+
+    fn query_batch(
+        &self,
+        _requests: Vec<BatchQueryRequest>,
+    ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
+        panic!("simulated inner query panic")
+    }
+
+    fn rows(&self, _request: CoreRunRequest) -> Result<CoreRunReport, CoreQueryError> {
+        panic!("simulated inner query panic")
+    }
+
+    fn check_budget(&self) -> Result<BudgetCheck, CoreQueryError> {
+        panic!("simulated inner query panic")
+    }
+
+    fn session_report(&self) -> SessionReportOutput {
+        SessionReportOutput::Absent
     }
 }
 
@@ -210,86 +235,52 @@ impl ValidateUseCase for ScriptedValidator {
     }
 }
 
-/// Scripted `MemoryOutboundPort` counting `budget()` calls and returning configurable answers.
-struct ScriptedMemoryPort {
-    /// Number of times `budget()` has been invoked.
-    budget_calls: Arc<AtomicUsize>,
-    /// Whether `budget()` should return `Err(MemoryError::Unreadable)`.
-    fail_budget: bool,
-    /// First `budget()` return value in bytes.
-    first_budget: u64,
-    /// Subsequent `budget()` return value (used to prove second probe never happens).
-    second_budget: u64,
-    /// Resident bytes reported by `resident_bytes()`.
-    resident: u64,
-}
-
-impl MemoryOutboundPort for ScriptedMemoryPort {
-    fn budget(&self) -> Result<MemoryBytes, MemoryError> {
-        let call = self.budget_calls.fetch_add(1_usize, Ordering::Relaxed);
-        if self.fail_budget {
-            return Err(MemoryError::Unreadable {
-                reason: MemoryFailure::from(String::from("simulated sysinfo failure")),
-            });
-        }
-        if call == 0_usize {
-            Ok(MemoryBytes::from(self.first_budget))
-        } else {
-            Ok(MemoryBytes::from(self.second_budget))
-        }
-    }
-
-    fn resident_bytes(&self) -> Result<MemoryBytes, MemoryError> {
-        Ok(MemoryBytes::from(self.resident))
-    }
-}
-
 /// Scenario exercised by one `CASES` row.
 #[derive(Clone, Copy, Debug)]
 enum RunCase {
     /// Recorder coverage of the selected root and module grammars.
     Grammar,
-    /// `Linter` and `WorkerPool` are `Send + Sync`, `try_default` uses host parallelism,
+    /// `Linter` and `WorkerPool` are `Send + Sync`, `default_with` uses host parallelism,
     /// `From<Workers>` clamps to host CPU count, and empty `lint` returns empty without entering
     /// `sdk.linter.lint`.
     SendSyncPoolSizingAndEmptyLint,
-    /// `Linter::instrumented` with `WorkerPool::from(Workers(2))` re-binds the pool to `kit` so
-    /// scheduler points are emitted (M6).
+    /// `Linter::instrumented` with `WorkerPool::from(Workers(2))` binds the pool to `kit` so
+    /// scheduler points are emitted.
     InstrumentedRebindsWorkersPool,
     /// `LintEntryService::lint` skips empty input, forwards one ordered batch with counts, and leaves its
     /// span even if the inner use case panics.
     MeasuredForwardingAndPanicGuard,
-    /// `SdkRefusal` matches `fit.rs` for `Refused`, root vs external vs traced `Uncompilable`,
+    /// `SdkRefusal` matches spec for `Refused`, root vs external vs traced `Uncompilable`,
     /// root vs external `UnknownKind`, and `Ok`.
     RefusalMappingSpecParity,
-    /// `SdkHeadings` judges with an empty kind vocabulary and formats errors through `RefusedQuery`.
+    /// `SdkHeadings` judges with an empty kind vocabulary and refuses conflicting named schemas.
     HeadingsSpecParity,
-    /// `WorkerPool::over` and `WorkerPool::over_shared` dispatch work with exact call counts.
-    WorkerPoolOverRunsOnCallerScheduler,
-    /// `query::run` and `query::run_instrumented` execute over a real temporary disk repository.
+    /// `WorkerPool::current_thread`, `WorkerPool::from`, and `WorkerPool::unavailable` behave as contracted.
+    WorkerPoolVariants,
+    /// `Runner::new` and `Runner::instrumented` execute over a real temporary disk repository.
     RunSucceedsOverDiskRepo,
-    /// `query::run` refuses zero queries via `RunRequestSchema` (M5).
+    /// `Runner::run` refuses zero queries via `RunRequestSchema`.
     RunRefusesEmptyQueries,
-    /// `query::run` refuses a malformed query with `RowsError::Query`.
+    /// `Runner::run` refuses a malformed query with `RowsError::Query`.
     RunRefusesInvalidQuery,
     /// A load refusal is validated on the instrumented linter's kit.
     LintRefusesUnknownRelation,
-    /// `query::run` probes `memory.budget()` exactly once and enforces the captured limit.
-    RunSingleProbeEnforcesCapturedBudget,
-    /// `query::run` propagates a failing `memory.budget()` probe as `RowsError::Io { Memory }`.
+    /// `Runner::run` enforces the configured resident memory budget.
+    RunEnforcesFixedBudget,
+    /// `Runner::run` propagates a failing memory probe as `RowsError::Io { Memory }`.
     RunPropagatesMemoryProbeFailure,
-    /// `LanguageRegistrations` rejects duplicate language names and conflicting named relations.
+    /// `LanguageRegistrations` rejects invalid vocabularies, duplicate language names, and conflicting named relations.
     RejectsDuplicateAndConflictingRegistrations,
 }
 
-/// Structured observation returned by each succeeding scenario (never a bare `bool`).
+/// Structured observation returned by each succeeding scenario.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum RunVerdict {
     /// Recorder coverage of the selected root and module grammars.
     Grammar,
     /// Pool sizing, clamping, and empty-batch measurement check.
     PoolAndEmpty {
-        /// `try_default` worker count matches `host_parallelism()`.
+        /// `default_with` worker count matches `host_parallelism()`.
         default_matches_host: bool,
         /// `From<Workers(4096)>` clamped to `host_parallelism()`.
         clamped_matches_host: bool,
@@ -336,7 +327,7 @@ enum RunVerdict {
         unknown_kind_root_unlocated: bool,
         /// External-module `UnknownKind` preserved `Located` origin and span.
         unknown_kind_external_located: bool,
-        /// `Ok` mapped to `Refusal::Unspanned`.
+        /// `Ok` mapped to `RefusalAttribution::Unspanned`.
         ok_unspanned: bool,
     },
     /// `SdkHeadings` parity verdicts.
@@ -346,14 +337,16 @@ enum RunVerdict {
         /// Conflicting named relation refused.
         conflicting_named_refused: bool,
     },
-    /// Exact scheduler counters observed on `WorkerPool::over` and `WorkerPool::over_shared`.
-    SchedulerCounts {
-        /// Exact `on_owner` count for 1-request `over` lint.
-        over_owner_calls: usize,
-        /// Exact `on_owner` count for 1-request `over_shared` lint.
-        shared_owner_calls: usize,
+    /// Scheduler variant checks (`current_thread`, `Rayon`, `unavailable`).
+    PoolVariants {
+        /// `current_thread` emitted `scheduler.on_owner`.
+        sequential_saw_owner: bool,
+        /// `unavailable` failed `verify()` with the expected `SchedulerError`.
+        unavailable_verify_failed: bool,
+        /// `unavailable` returned `QueryError::Io { what: Port::Scheduler }` on runnable request.
+        unavailable_lint_refused: bool,
     },
-    /// Exact columns and row counts observed from `query::run` and `query::run_instrumented`.
+    /// Exact columns and row counts observed from `Runner::new` and `Runner::instrumented`.
     DiskRun {
         /// Exact projected column count matching `["name", "file", "span", "line", "column"]`.
         columns_match: bool,
@@ -361,7 +354,7 @@ enum RunVerdict {
         total: usize,
         /// Returned rows.
         returned: usize,
-        /// Whether `run_instrumented` emitted `rows` point on `kit`.
+        /// Whether `Runner::instrumented` emitted `query.rows` point on `kit`.
         instrumented_saw_rows: bool,
     },
 }
@@ -371,20 +364,17 @@ enum RunVerdict {
 enum RunCaseError {
     /// Query validation or schema refusal (`RowsError::Query`).
     Query,
-    /// Resident memory budget exceeded with exact single `budget()` probe.
+    /// Resident memory budget exceeded with exact enforced budget.
     MemoryBudgetExceeded {
-        /// Exact number of `budget()` probe invocations.
-        budget_calls: usize,
         /// Budget enforced in `RowsError::MemoryBudgetExceeded`.
         enforced_budget: u64,
     },
     /// Memory probe I/O failure propagated as `RowsError::Io { what: Port::Memory }`.
-    MemoryIoFailure {
-        /// Exact number of `budget()` probe invocations.
-        budget_calls: usize,
-    },
-    /// Registration bundle rejected duplicate language and conflicting named relation.
+    MemoryIoFailure,
+    /// Registration bundle rejected invalid fixed names, duplicate language, and conflicting named relation.
     RegistrationRejected {
+        /// Invalid empty fixed name rejected.
+        fixed_names_rejected: bool,
         /// Duplicate language rejected.
         duplicate_rejected: bool,
         /// Conflicting named relation rejected.
@@ -399,8 +389,8 @@ type Value = RunVerdict;
 /// Failure type alias matching the `entry-test` template.
 type Failure = RunCaseError;
 
-/// Rows proving `query::run`, `Linter`, `WorkerPool`, `LintEntryService`, `SdkRefusal`, `SdkHeadings`,
-/// single memory probe, and `LanguageRegistrations`.
+/// Rows proving `Runner`, `Linter`, `WorkerPool`, `LintEntryService`, `SdkRefusal`, `SdkHeadings`,
+/// fixed memory budgeting, and `LanguageRegistrations`.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("the_command_recorder_reaches_root_and_module_grammar_stages"),
@@ -410,7 +400,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
     Case {
         name: CaseName(
-            "Linter/WorkerPool Send+Sync, try_default host sizing, From<Workers> clamp, empty lint",
+            "Linter/WorkerPool Send+Sync, default_with host sizing, From<Workers> clamp, empty lint",
         ),
         word: Word::Succeeds,
         input: || RunCase::SendSyncPoolSizingAndEmptyLint,
@@ -423,7 +413,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         }),
     },
     Case {
-        name: CaseName("Linter::instrumented re-binds From<Workers> pool to session kit"),
+        name: CaseName("Linter::instrumented binds From<Workers> pool to session kit"),
         word: Word::Succeeds,
         input: || RunCase::InstrumentedRebindsWorkersPool,
         expect: Expect::Value(RunVerdict::ReboundScheduler { saw_on_owner: true }),
@@ -442,7 +432,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         }),
     },
     Case {
-        name: CaseName("SdkRefusal matches fit.rs for all ValidateError variants and origins"),
+        name: CaseName("SdkRefusal matches spec for all ValidateError variants and origins"),
         word: Word::Succeeds,
         input: || RunCase::RefusalMappingSpecParity,
         expect: Expect::Value(RunVerdict::RefusalParity {
@@ -468,16 +458,17 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         }),
     },
     Case {
-        name: CaseName("WorkerPool::over and over_shared dispatch exact owner calls"),
+        name: CaseName("WorkerPool sequential and unavailable variants enforce contracts"),
         word: Word::Succeeds,
-        input: || RunCase::WorkerPoolOverRunsOnCallerScheduler,
-        expect: Expect::Value(RunVerdict::SchedulerCounts {
-            over_owner_calls: 1_usize,
-            shared_owner_calls: 1_usize,
+        input: || RunCase::WorkerPoolVariants,
+        expect: Expect::Value(RunVerdict::PoolVariants {
+            sequential_saw_owner: true,
+            unavailable_verify_failed: true,
+            unavailable_lint_refused: true,
         }),
     },
     Case {
-        name: CaseName("query::run and run_instrumented return tabular rows over disk repo"),
+        name: CaseName("Runner::new and instrumented return tabular rows over disk repo"),
         word: Word::Succeeds,
         input: || RunCase::RunSucceedsOverDiskRepo,
         expect: Expect::Value(RunVerdict::DiskRun {
@@ -488,7 +479,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         }),
     },
     Case {
-        name: CaseName("query::run refuses empty queries via RunRequestSchema"),
+        name: CaseName("Runner::run refuses empty queries via RunRequestSchema"),
         word: Word::Refuses,
         input: || RunCase::RunRefusesEmptyQueries,
         expect: Expect::Error(RunCaseError::Query),
@@ -500,35 +491,33 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Error(RunCaseError::Query),
     },
     Case {
-        name: CaseName("query::run refuses an invalid query"),
+        name: CaseName("Runner::run refuses an invalid query"),
         word: Word::Refuses,
         input: || RunCase::RunRefusesInvalidQuery,
         expect: Expect::Error(RunCaseError::Query),
     },
     Case {
-        name: CaseName("query::run probes memory.budget() once and enforces exact captured limit"),
+        name: CaseName("Runner::run enforces fixed resident memory budget"),
         word: Word::Refuses,
-        input: || RunCase::RunSingleProbeEnforcesCapturedBudget,
+        input: || RunCase::RunEnforcesFixedBudget,
         expect: Expect::Error(RunCaseError::MemoryBudgetExceeded {
-            budget_calls: 1_usize,
             enforced_budget: 1_u64,
         }),
     },
     Case {
-        name: CaseName("query::run propagates failing memory.budget() probe as RowsError::Io"),
+        name: CaseName("Runner::run propagates failing memory probe as RowsError::Io"),
         word: Word::Fails,
         input: || RunCase::RunPropagatesMemoryProbeFailure,
-        expect: Expect::Error(RunCaseError::MemoryIoFailure {
-            budget_calls: 1_usize,
-        }),
+        expect: Expect::Error(RunCaseError::MemoryIoFailure),
     },
     Case {
         name: CaseName(
-            "LanguageRegistrations rejects duplicate languages and conflicting named relations",
+            "LanguageRegistrations rejects invalid vocabularies, duplicates, and conflicting named relations",
         ),
         word: Word::Rejects,
         input: || RunCase::RejectsDuplicateAndConflictingRegistrations,
         expect: Expect::Error(RunCaseError::RegistrationRejected {
+            fixed_names_rejected: true,
             duplicate_rejected: true,
             conflict_rejected: true,
         }),
@@ -554,9 +543,9 @@ fn empty_request(root: PathBuf, corpus: Corpus) -> QueryRequest {
     }
 }
 
-/// Checks `Send + Sync`, `try_default` host sizing, `From<Workers>` clamping, and empty lint.
+/// Checks `Send + Sync`, `default_with` host sizing, `From<Workers>` clamping, and empty lint.
 fn check_send_sync_pool_sizing_and_empty_lint() -> RunVerdict {
-    let host = WorkerCount::from(u32::from(connections::host_parallelism()));
+    let host = super::types::host_worker_count();
     let kit = RecordingKit::default();
     let pool = WorkerPool::default_with(kit.clone());
     pool.verify().expect("default rayon pool");
@@ -605,7 +594,7 @@ fn check_send_sync_pool_sizing_and_empty_lint() -> RunVerdict {
 }
 
 /// Checks that `WorkerPool::from(Workers(2))` passed to `Linter::instrumented` reports scheduler
-/// points on the caller's kit instead of dropping them via `InstrumentsOff`.
+/// points on the caller's kit.
 fn check_instrumented_rebinds_workers_pool() -> RunVerdict {
     let dir = tempfile::tempdir().expect("tempdir");
     fs::write(dir.path().join("a.txt"), "hello").expect("write");
@@ -647,10 +636,10 @@ fn check_lint_refuses_unknown_relation() -> Result<RunVerdict, RunCaseError> {
         dir.path().to_path_buf(),
         Corpus::Disk(CorpusListing::Walked),
     );
-    let id = RuleId::try_from(WrittenText::from(String::from("bad-rule"))).expect("rule id");
-    let query = RyoQlQuery::try_from(QueryView::from(
+    let id = RuleId::try_from(RuleIdSchema::from(String::from("bad-rule"))).expect("rule id");
+    let query = RyoQlQuery::try_from(
         "let x = select id from \"unknown-relation\";\nemit x subject \"id\" key(\"id\");",
-    ))
+    )
     .expect("non-blank query");
     let _previous = request.rules.insert(
         id.clone(),
@@ -752,9 +741,12 @@ fn check_measured_forwarding_and_panic_guard() -> RunVerdict {
     }
 }
 
-/// Evaluates `SdkRefusal` with one canned `ValidateUseCase` response.
-fn eval_refusal(query: &RyoQlQuery, response: Result<ValidateReport, ValidateError>) -> Refusal {
-    SdkRefusal::new(ScriptedValidator { response }).refusal(query, &[])
+/// Evaluates refusal attribution with one canned `ValidateUseCase` response.
+fn eval_refusal(
+    query: &CoreRyoQlQuery,
+    response: Result<ValidateReport, ValidateError>,
+) -> RefusalAttribution {
+    factory::make_refusal_fn(ScriptedValidator { response })(query, &[])
 }
 
 /// Builds a `QueryOrigin` for refusal-mapping tests.
@@ -768,11 +760,11 @@ fn make_origin(source: &'static str, span: QuerySpan, trace: Vec<QueryTraceSite>
 
 /// Evaluates `SdkRefusal` against a synthetic `ValidateError::Uncompilable`.
 fn eval_uncompilable(
-    query: &RyoQlQuery,
+    query: &CoreRyoQlQuery,
     message: &str,
     span: QuerySpan,
     origin: Attribution,
-) -> Refusal {
+) -> RefusalAttribution {
     eval_refusal(
         query,
         Err(ValidateError::Uncompilable {
@@ -787,7 +779,11 @@ fn eval_uncompilable(
 }
 
 /// Evaluates `SdkRefusal` against a synthetic `ValidateError::UnknownKind`.
-fn eval_unknown_kind(query: &RyoQlQuery, origin: QueryOrigin, span: QuerySpan) -> Refusal {
+fn eval_unknown_kind(
+    query: &CoreRyoQlQuery,
+    origin: QueryOrigin,
+    span: QuerySpan,
+) -> RefusalAttribution {
     eval_refusal(
         query,
         Err(ValidateError::UnknownKind {
@@ -798,20 +794,22 @@ fn eval_unknown_kind(query: &RyoQlQuery, origin: QueryOrigin, span: QuerySpan) -
     )
 }
 
-/// Checks whether a `Refusal` is `Spanned` with `RefusedKind::Invalid` and expected span/origin.
-fn is_invalid_refusal(res: &Refusal, span: QuerySpan, origin: &Attribution) -> bool {
+/// Checks whether a `RefusalAttribution` is `Spanned` with `RefusedKind::Invalid` and expected span/origin.
+fn is_invalid_refusal(res: &RefusalAttribution, span: QuerySpan, origin: &Attribution) -> bool {
     matches!(
         res,
-        Refusal::Spanned(err)
+        RefusalAttribution::Spanned(err)
             if err.kind == RefusedKind::Invalid && err.span == span && err.origin == *origin
     )
 }
 
-/// Checks `SdkRefusal` mapping parity with `fit.rs` across all `ValidateError` cases and origins.
+/// Checks `SdkRefusal` mapping parity across all `ValidateError` cases and origins.
 fn check_refusal_mapping_spec_parity() -> RunVerdict {
     let text =
         "let f = select path from \"filesystem.file\";\nemit f subject \"path\" key(\"path\");";
-    let query = RyoQlQuery::try_from(QueryText::from(String::from(text))).expect("valid query");
+    let query = CoreRyoQlQuery::from(
+        RyoQlQuery::try_from(QueryTextSchema::from(String::from(text))).expect("valid query"),
+    );
     let whole = QuerySpan {
         start: ByteOffset::from(0_usize),
         end: ByteOffset::from(text.len()),
@@ -857,7 +855,7 @@ fn check_refusal_mapping_spec_parity() -> RunVerdict {
     let traced_attr = Attribution::Located(traced);
 
     RunVerdict::RefusalParity {
-        refused_exact: from_refused == Refusal::Spanned(refused),
+        refused_exact: from_refused == RefusalAttribution::Spanned(refused),
         uncompilable_unlocated_whole: is_invalid_refusal(
             &eval_uncompilable(&query, "unloc", inner, unlocated.clone()),
             whole,
@@ -888,26 +886,25 @@ fn check_refusal_mapping_spec_parity() -> RunVerdict {
             inner,
             &ext_attr,
         ),
-        ok_unspanned: from_ok == Refusal::Unspanned,
+        ok_unspanned: from_ok == RefusalAttribution::Unspanned,
     }
 }
 
-/// Checks `SdkHeadings` judges with an empty kind vocabulary and refuses conflicting named schemas.
+/// Checks headings resolution judges with an empty kind vocabulary and refuses conflicting named schemas.
 fn check_headings_spec_parity() -> RunVerdict {
     let kit = InstrumentsOff;
-    let syntax = SharedSyntax(Arc::new(factory::syntax(kit)));
-    let operators = factory::operator_catalog(kit);
-    let check = SharedCheck(Arc::new(factory::checker(syntax, &operators, kit)));
-    let compare = CompareService::new(FunctionItems::all(), kit);
-    let lower = SharedLower(Arc::new(factory::lowering(&operators, compare, kit)));
-    let headings = SdkHeadings::new(check, lower, Vec::new());
-    let unknown_kind_query = RyoQlQuery::try_from(QueryText::from(String::from(
-        "let bad = select file, span from \"syntax-tree\" where kind = \"nonexistent-kind\";\nemit bad subject \"file\" key(\"span\");",
-    )))
-    .expect("query parses");
-    let resolved_headings: Vec<String> = headings
-        .headings(&unknown_kind_query)
-        .expect("SdkHeadings uses empty kind vocabulary so unknown kind passes headings")
+    let reader = factory::syntax(kit);
+    let check = factory::checker(reader, kit);
+    let lower = factory::lowering(kit);
+    let headings = factory::make_headings_fn(check, lower, Vec::new());
+    let unknown_kind_query = CoreRyoQlQuery::from(
+        RyoQlQuery::try_from(QueryTextSchema::from(String::from(
+            "let bad = select file, span from \"syntax-tree\" where kind = \"nonexistent-kind\";\nemit bad subject \"file\" key(\"span\");",
+        )))
+        .expect("query parses"),
+    );
+    let resolved_headings: Vec<String> = headings(&unknown_kind_query)
+        .expect("headings uses empty kind vocabulary so unknown kind passes headings")
         .into_iter()
         .map(|heading| heading.as_ref().to_owned())
         .collect();
@@ -917,37 +914,70 @@ fn check_headings_spec_parity() -> RunVerdict {
     };
 
     // Conflicting named declarations across two LanguageConnections must be refused.
-    let workers = LanguageRegistrations::instrumented(InstrumentsOff).workers;
-    let conn_a = LanguageConnection::new(
-        LanguageName::from(String::from("lang-a")),
-        LanguageBuild::from(String::from("1.0")),
-        NumberedWalk::try_from((
-            || NamedWalkA,
-            workers.dictionaries.clone(),
-            || SymbolTableService,
-            InstrumentsOff,
-            workers.trees.clone(),
-        ))
-        .expect("walk a"),
-        MiniProjectEngine,
+    let (bundle_a, _) = LanguageRegistrations::instrumented(InstrumentsOff)
+        .with_walk(
+            LanguageName::from(String::from("lang-a")),
+            LanguageBuild::from(String::from("1.0")),
+            |_, _| || NamedWalkA,
+            |_| MiniProjectEngine,
+        )
+        .expect("walk a");
+    let (bundle_b, _) = LanguageRegistrations::instrumented(InstrumentsOff)
+        .with_walk(
+            LanguageName::from(String::from("lang-b")),
+            LanguageBuild::from(String::from("1.0")),
+            |_, _| || NamedWalkB,
+            |_| MiniProjectEngine,
+        )
+        .expect("walk b");
+    let conn_a = bundle_a.connections.into_iter().next().expect("conn a");
+    let conn_b = bundle_b.connections.into_iter().next().expect("conn b");
+    let reg_a = conn_a.as_ref();
+    let reg_b = conn_b.as_ref();
+    let decl_a = DeclaredLanguage {
+        name: &reg_a.identity.name,
+        relations: reg_a.walk.named_declarations(),
+    };
+    let decl_b = DeclaredLanguage {
+        name: &reg_b.identity.name,
+        relations: reg_b.walk.named_declarations(),
+    };
+    let conflicting_named_refused = matches!(
+        query_types::collect_declared_relations(&[DeclaredLanguage {
+            name: decl_a.name,
+            relations: decl_a.relations,
+        }]),
+        Ok(decls) if decls.len() == 1
+    ) && matches!(
+        query_types::collect_declared_relations(&[DeclaredLanguage {
+            name: decl_b.name,
+            relations: decl_b.relations,
+        }]),
+        Ok(decls) if decls.len() == 1
+    ) && matches!(
+        query_types::collect_declared_relations(&[decl_a, decl_b]),
+        Err(msg) if msg.as_ref().contains("shared.rel")
     );
-    let conn_b = LanguageConnection::new(
+    // Also verify `with_walk` catches the conflict directly between A and B.
+    let (bundle_with_a, _) = LanguageRegistrations::instrumented(InstrumentsOff)
+        .with_walk(
+            LanguageName::from(String::from("lang-a")),
+            LanguageBuild::from(String::from("1.0")),
+            |_, _| || NamedWalkA,
+            |_| MiniProjectEngine,
+        )
+        .expect("walk a");
+    let conflict_err = bundle_with_a.with_walk(
         LanguageName::from(String::from("lang-b")),
         LanguageBuild::from(String::from("1.0")),
-        NumberedWalk::try_from((
-            || NamedWalkB,
-            workers.dictionaries,
-            || SymbolTableService,
-            InstrumentsOff,
-            workers.trees,
-        ))
-        .expect("walk b"),
-        MiniProjectEngine,
+        |_, _| || NamedWalkB,
+        |_| MiniProjectEngine,
     );
-    let conflicting_named_refused = matches!(
-        &collect_named_declarations(&[conn_a, conn_b]),
-        Err(reason) if !reason.as_ref().is_empty()
-    );
+    let conflicting_named_refused = conflicting_named_refused
+        && matches!(
+            conflict_err,
+            Err(RegistrationError::ConflictingNamedRelation { .. })
+        );
 
     RunVerdict::HeadingsParity {
         unknown_kind_headings,
@@ -955,47 +985,52 @@ fn check_headings_spec_parity() -> RunVerdict {
     }
 }
 
-/// Checks `WorkerPool::over` and `WorkerPool::over_shared` dispatch exact owner counts.
-fn check_worker_pool_over() -> RunVerdict {
+/// Checks `WorkerPool::current_thread` and `WorkerPool::unavailable` contracts.
+fn check_worker_pool_variants() -> RunVerdict {
     let dir = tempfile::tempdir().expect("tempdir");
     fs::write(dir.path().join("hello.txt"), "hello").expect("write file");
-    let sched_a = CountingScheduler::default();
-    let linter_a = Linter::new(
-        LanguageRegistrations::instrumented(InstrumentsOff),
-        WorkerPool::over(sched_a.clone(), WorkerCount::from(2_u32)),
+    let kit = RecordingKit::default();
+    let seq_linter = Linter::instrumented(
+        LanguageRegistrations::instrumented(kit.clone()),
+        WorkerPool::current_thread(kit.clone()),
         CacheAdapter::off(),
+        ReportAdapter::off(),
     );
     let request = empty_request(
         dir.path().to_path_buf(),
         Corpus::Disk(CorpusListing::Walked),
     );
-    let ans_a = linter_a.lint(vec![request.clone()]);
-    assert_eq!(ans_a, vec![Ok(QueryReport::default())]);
+    let ans = seq_linter.lint(vec![request.clone()]);
+    assert_eq!(ans, vec![Ok(QueryReport::default())]);
+    let sequential_saw_owner = kit
+        .log
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .any(|entry| entry.name == "scheduler.on_owner");
 
-    let sched_b = CountingScheduler::default();
-    let shared_pool = WorkerPool::over(sched_b.clone(), WorkerCount::from(2_u32));
-    let linter_b = Linter::new(
+    let unavail = WorkerPool::unavailable("pool init refused");
+    let unavailable_verify_failed = matches!(
+        unavail.verify(),
+        Err(SchedulerError { reason }) if reason.as_ref() == "pool init refused"
+    );
+    let unavail_linter = Linter::new(
         LanguageRegistrations::instrumented(InstrumentsOff),
-        shared_pool,
+        unavail,
         CacheAdapter::off(),
     );
-    let ans_b = linter_b.lint(vec![request]);
-    assert_eq!(ans_b, vec![Ok(QueryReport::default())]);
+    let unavail_ans = unavail_linter.lint(vec![request]);
+    let unavailable_lint_refused = matches!(
+        unavail_ans.as_slice(),
+        [Err(QueryError::Execution { reason })] if reason.as_ref().contains("pool init refused")
+    );
 
-    RunVerdict::SchedulerCounts {
-        over_owner_calls: sched_a.owner_calls.load(Ordering::Relaxed),
-        shared_owner_calls: sched_b.owner_calls.load(Ordering::Relaxed),
+    RunVerdict::PoolVariants {
+        sequential_saw_owner,
+        unavailable_verify_failed,
+        unavailable_lint_refused,
     }
 }
-
-/// Minimal real `WalkProviderServicePort` recognizing `.mini` files and emitting one `FunctionRow` per
-/// whitespace-delimited token.
-#[derive(Clone, Copy, Default)]
-struct MiniWalk<K, Words>(
-    /// Instrument type shared with the runner and worker dictionaries.
-    K,
-    Words,
-);
 
 /// Per-file state lent to `MiniWalk`'s fillers.
 struct MiniFileState<'f> {
@@ -1008,47 +1043,46 @@ struct MiniFileState<'f> {
 }
 
 /// Filler writing `FunctionRow`s from every token of kind `2`.
-struct MiniFunctionItem<'a, K, Words> {
-    instruments: &'a K,
-    dictionaries: &'a Words,
+#[derive(Clone)]
+struct MiniFunctionItem<I, Words> {
+    /// Measuring kit.
+    instruments: I,
+    /// Shared dictionary service.
+    dictionaries: Words,
 }
 
-impl<K: Instruments, Words: Dictionaries<Instruments = K>> FillItem
-    for MiniFunctionItem<'_, K, Words>
-{
-    type Instruments = K;
-    type Relation = Function;
-    type File<'f> = <MiniWalk<K, Words> as Fillers>::File<'f>;
-
-    ryo_language::fills! {
-        method MiniFunctionItem, self, instruments = self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<FunctionRow>,
-        ) {
-        // These fixtures publish one segment, with all tokens following the nodes.
+ryo_language::fills! {
+    MiniFunctionItem<I, Words: InternServicePort> => Function, file<'f>(MiniFileState<'f>) |file, words, rows, kit, worker| {
         let summary = FileSummary::from(file.tree);
+        let cells = ryo_relations::cells::factory::new(kit.clone());
         for idx in usize::from(summary.nodes)..usize::from(summary.elements) {
             let at = Position::from(u32::try_from(idx).unwrap_or(u32::MAX));
             let element = Element::from((file.tree, at));
-            if element.kind == KindBits::from(2_u16)
-            {
+            if element.kind == KindBits::from(2_u16) {
                 let span = element.span;
                 let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
                 let end = usize::try_from(u32::from(span.end)).unwrap_or(start);
                 let text = file.source.get(start..end).unwrap_or(&[]);
-                let sym = Symbol::from(u32::from(self.dictionaries.intern(words, TextBytes::from(text))));
+                let sym = Symbol::from(u32::from(worker.dictionaries.intern(words, TextBytes::from(text))));
                 rows.write(FunctionRow {
-                    id: CellsService.node_id(file.file, at),
+                    id: cells.node_id(file.file, at),
                     name: sym,
                     file: file.file,
                     span,
                 });
             }
         }
-        }
     }
+}
+
+/// Minimal real `WalkProviderServicePort` recognizing `.mini` files and emitting one `FunctionRow` per
+/// whitespace-delimited token.
+#[derive(Clone)]
+struct MiniWalk<K, Words> {
+    /// Measurement kit.
+    kit: K,
+    /// Function relation filler.
+    function: MiniFunctionItem<K, Words>,
 }
 
 macro_rules! all_but_mini_entry {
@@ -1064,14 +1098,14 @@ macro_rules! all_but_mini {
     };
 }
 
-impl<K: Instruments, Words: Dictionaries<Instruments = K>> Fillers for MiniWalk<K, Words> {
+impl<K: Instruments, Words: InternServicePort<Instruments = K>> Fillers for MiniWalk<K, Words> {
     type Instruments = K;
     fn instruments(&self) -> &Self::Instruments {
-        &self.0
+        &self.kit
     }
     type File<'f> = MiniFileState<'f>;
     type Renderer = NoSyntaxRenderer;
-    ryo_language::each_relation!(all_but_mini);
+    ryo_relations::each_relation!(all_but_mini);
 
     fn function(
         &self,
@@ -1081,18 +1115,14 @@ impl<K: Instruments, Words: Dictionaries<Instruments = K>> Fillers for MiniWalk<
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
         FillDispatch::filled(
-            &MiniFunctionItem {
-                dictionaries: &self.1,
-                instruments: &self.0,
-            },
+            &mut ryo_language::fills!(@bind &self.function, rows),
             file,
             words,
             demand,
-            rows,
         )
     }
 
-    fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -1101,7 +1131,8 @@ impl<K: Instruments, Words: Dictionaries<Instruments = K>> Fillers for MiniWalk<
 
     fn coverage(&self, relation: Relation) -> Coverage {
         if relation == Relation::Function
-            || DescriptionService.provenance_of(relation) == Provenance::Engine
+            || ryo_relations::description::factory::new(self.kit.clone()).provenance_of(relation)
+                == Provenance::Engine
         {
             Coverage::Answers
         } else {
@@ -1109,21 +1140,19 @@ impl<K: Instruments, Words: Dictionaries<Instruments = K>> Fillers for MiniWalk<
         }
     }
 
-    fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, _file: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
         NamedFills::Unsupported
     }
 
-    fn notes() -> FileNotes<Self> {
-        FileNotes::FromFile(|_, out| {
-            *out = Bytes::default();
-        })
+    fn notes(&self) -> FileNotes<Self> {
+        FileNotes::Absent
     }
 
     fn spells(&self, kind: KindBits) -> TextCarriage {
@@ -1159,10 +1188,13 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
     }
 }
 
-impl<K: Instruments, Words: Dictionaries<Instruments = K>> WalkProviderServicePort
+impl<K: Instruments, Words: InternServicePort<Instruments = K>> WalkProviderServicePort
     for MiniWalk<K, Words>
 {
-    type Scratch = ();
+    type Scratch = EmptyScratchReader;
+    fn parser_scratch(&self) -> Self::Scratch {
+        EmptyScratchReader
+    }
     type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
     const KIND_COUNT: Count = Count(3_usize);
@@ -1213,13 +1245,19 @@ impl<K: Instruments, Words: Dictionaries<Instruments = K>> WalkProviderServicePo
 
 impl<
     K: Instruments,
-    Words: Dictionaries<Instruments = K>,
+    Words: InternServicePort<Instruments = K>,
     Tree: TreeRead,
     V: ParsedVisitServicePort<MiniWalk<K, Words>>,
-> WalkUseCase for WalkUseCaseImpl<(&MiniWalk<K, Words>, &mut Tree, &mut (), &mut V)>
+> WalkServicePort
+    for WalkUseCaseImpl<(
+        &MiniWalk<K, Words>,
+        &mut Tree,
+        &mut EmptyScratchReader,
+        &mut V,
+    )>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
-        let (_, tree, (), visit) = &mut self.0;
+        let (_, tree, _, visit) = &mut self.0;
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
         tree.enter_node(
@@ -1295,18 +1333,22 @@ static NAMED_B: LazyLock<[FileRelation; 1]> = LazyLock::new(|| {
 struct NamedWalkA;
 /// Helper walk declaring `NAMED_B` (incompatible with `NAMED_A`).
 struct NamedWalkB;
+/// Helper walk declaring an empty fixed word to exercise `RegistrationError::EmptyFixedName`.
+struct BlankFixedWalk;
+/// Helper walk declaring duplicate fixed words to exercise `RegistrationError::DuplicateFixedName`.
+struct DuplicateFixedWalk;
 
 macro_rules! impl_named_stub_walk {
-    ($ty:ident, $named:ident) => {
+    ($ty:ident, $named:expr, $fixed:expr) => {
         impl Fillers for $ty {
             type Instruments = InstrumentsOff;
             fn instruments(&self) -> &Self::Instruments {
                 &InstrumentsOff
             }
             type File<'f> = ();
-            type Renderer = ryo_language::NoSyntaxRenderer;
-            ryo_language::each_relation!(ryo_language::no_fillers);
-            fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
+            type Renderer = NoSyntaxRenderer;
+            ryo_relations::each_relation!(ryo_language::no_fillers);
+            fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {
                 FileCompleteness {
                     syntax: SyntaxCompleteness::Complete,
                     lexical: SyntaxCompleteness::Complete,
@@ -1315,19 +1357,17 @@ macro_rules! impl_named_stub_walk {
             fn coverage(&self, _relation: Relation) -> Coverage {
                 Coverage::Absent(AbsenceCause::NoSuchConstruct)
             }
-            fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
+            fn fills_are_complete(&self, _file: &Self::File<'_>) -> FillCompleteness {
                 FillCompleteness::Complete
             }
-            fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+            fn named<Sink>(&self) -> NamedFills<Self, Sink>
             where
-                Sink: ryo_language::TableFill + ?Sized,
+                Sink: TableFill + ?Sized,
             {
-                ryo_language::NamedFills::Unsupported
+                NamedFills::Unsupported
             }
-            fn notes() -> ryo_language::FileNotes<Self> {
-                ryo_language::FileNotes::FromFile(|_, out| {
-                    *out = Bytes::default();
-                })
+            fn notes(&self) -> FileNotes<Self> {
+                FileNotes::Absent
             }
             fn spells(&self, _kind: KindBits) -> TextCarriage {
                 TextCarriage::Omitted
@@ -1336,13 +1376,16 @@ macro_rules! impl_named_stub_walk {
                 WalkVocabulary {
                     kinds: WalkKinds(vec![NameText::from("blank")]),
                     fields: FieldNames(vec![NameText::from("")]),
-                    fixed: FixedNames(Vec::new()),
+                    fixed: FixedNames($fixed),
                 }
             }
         }
         impl WalkProviderServicePort for $ty {
-            type Scratch = ();
-            type UseCase<'a, Tree: TreeRead, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
+            type Scratch = EmptyScratchReader;
+            fn parser_scratch(&self) -> Self::Scratch {
+                EmptyScratchReader
+            }
+            type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
                 WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
             const KIND_COUNT: Count = Count(1_usize);
             fn capabilities(&self) -> &'static [OptionalCapability] {
@@ -1355,7 +1398,7 @@ macro_rules! impl_named_stub_walk {
                 Expansions::Excluded
             }
             fn named_declarations(&self) -> &'static [FileRelation] {
-                &*$named
+                $named
             }
             fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
                 Recognition::Declines
@@ -1374,8 +1417,8 @@ macro_rules! impl_named_stub_walk {
             }
         }
 
-        impl<Tree: TreeRead, V: ryo_language::ParsedVisitServicePort<$ty>> WalkUseCase
-            for WalkUseCaseImpl<(&$ty, &mut Tree, &mut (), &mut V)>
+        impl<Tree: TreeRead, V: ParsedVisitServicePort<$ty>> WalkServicePort
+            for WalkUseCaseImpl<(&$ty, &mut Tree, &mut EmptyScratchReader, &mut V)>
         {
             fn walk(&mut self, _request: WalkRequest<'_>) -> Result<(), WalkError> {
                 Ok(())
@@ -1384,13 +1427,19 @@ macro_rules! impl_named_stub_walk {
     };
 }
 
-impl_named_stub_walk!(NamedWalkA, NAMED_A);
-impl_named_stub_walk!(NamedWalkB, NAMED_B);
+impl_named_stub_walk!(NamedWalkA, &*NAMED_A, Vec::new());
+impl_named_stub_walk!(NamedWalkB, &*NAMED_B, Vec::new());
+impl_named_stub_walk!(BlankFixedWalk, &[], vec![NameText::from("")]);
+impl_named_stub_walk!(
+    DuplicateFixedWalk,
+    &[],
+    vec![NameText::from("fn"), NameText::from("fn")]
+);
 
-/// No-op [`ProjectEngine`] paired with [`MiniWalk`].
+/// No-op [`LinkedServicePort`] paired with [`MiniWalk`].
 struct MiniProjectEngine;
 
-impl ProjectEngine for MiniProjectEngine {
+impl LinkedServicePort for MiniProjectEngine {
     fn coverage(&self, _relation: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
@@ -1447,49 +1496,88 @@ impl ProjectEngine for MiniProjectEngine {
 /// Registers the disk fixture with the caller's measurement kit.
 fn mini_languages<K>(
     kit: K,
-) -> LanguageRegistrations<K, impl Dictionaries<Instruments = K>, impl TreesServicePort>
+) -> LanguageRegistrations<
+    K,
+    impl InternServicePort<Instruments = K>,
+    impl TreesServicePort,
+    impl SymbolTableServicePort + Clone + Send + Sync + 'static,
+    impl WalkEngineServicePort + 'static,
+    impl LinkedServicePort + 'static,
+>
 where
     K: Instruments,
 {
-    let mut languages = LanguageRegistrations::instrumented(kit);
-    let _ordinal = languages
-        .register_provider(|worker, dictionaries, registrar| {
-            let numbered = NumberedWalk::try_from((
-                {
-                    let selected = worker.clone();
-                    let words = dictionaries.clone();
-                    move || MiniWalk(selected.clone(), words.clone())
-                },
-                dictionaries,
-                || LanguageRegistration::<K>::symbol_table(&*registrar),
-                worker,
-                LanguageRegistration::<K>::trees(&*registrar).clone(),
-            ))?;
-            Ok(RegistrationServicePort::register(<OrdinaryRegistration<
-                _,
-                _,
-            > as LanguageRegistration<
-                K,
-            >>::Pending::from(
-                (
-                registrar,
-                LanguageName::from(String::from("mini")),
-                LanguageBuild::from(String::from("mini-test")),
-                numbered,
-                MiniProjectEngine,
-            )
-            )))
-        })
+    let (languages, _ordinal) = LanguageRegistrations::instrumented(kit)
+        .with_walk(
+            LanguageName::from(String::from("mini")),
+            LanguageBuild::from(String::from("mini-test")),
+            |worker, dictionaries| {
+                let selected = worker.clone();
+                let words = dictionaries.clone();
+                move || MiniWalk {
+                    kit: selected.clone(),
+                    function: MiniFunctionItem {
+                        instruments: selected.clone(),
+                        dictionaries: words.clone(),
+                    },
+                }
+            },
+            |_| MiniProjectEngine,
+        )
         .expect("unique registration");
     languages
 }
 
-/// Checks `query::run` and `query::run_instrumented` over a real temporary disk repository.
+/// Verifies every `RunError` variant maps faithfully from `CoreQueryError`.
+fn verify_rows_error_mapping() {
+    assert!(matches!(
+        RunError::from(CoreQueryError::Execution {
+            reason: String::from("exec"),
+        }),
+        RunError::Execution { .. }
+    ));
+    assert!(matches!(
+        RunError::from(CoreQueryError::Io {
+            what: FailedPort::Memory,
+            reason: String::from("io"),
+        }),
+        RunError::Io { .. }
+    ));
+    assert!(matches!(
+        RunError::from(CoreQueryError::Language {
+            reason: String::from("lang"),
+        }),
+        RunError::Language { .. }
+    ));
+    assert!(matches!(
+        RunError::from(CoreQueryError::MemoryBudgetExceeded {
+            used: 2_u64,
+            budget: 1_u64,
+            plans: Vec::new(),
+        }),
+        RunError::MemoryBudgetExceeded { .. }
+    ));
+    assert!(matches!(
+        RunError::from(CoreQueryError::PathNotText {
+            path: PathBuf::from("non_utf8"),
+        }),
+        RunError::PathNotText { .. }
+    ));
+    assert!(matches!(
+        RunError::from(CoreQueryError::Query {
+            reason: String::from("bad query"),
+        }),
+        RunError::Query { .. }
+    ));
+}
+
+/// Checks `Runner::new` and `Runner::instrumented` over a real temporary disk repository.
 fn check_run_over_disk_repo() -> RunVerdict {
+    verify_rows_error_mapping();
     let dir = tempfile::tempdir().expect("tempdir");
     fs::write(dir.path().join("alpha.mini"), "fn_alpha").expect("write alpha");
     fs::write(dir.path().join("beta.mini"), "fn_beta").expect("write beta");
-    let query = RyoQlQuery::try_from(QueryText::from(String::from(
+    let query = RyoQlQuery::try_from(QueryTextSchema::from(String::from(
         "let fns = select name, file, span from \"function\";\nemit fns subject \"file\" key(\"span\");",
     )))
     .expect("valid query");
@@ -1522,12 +1610,7 @@ fn check_run_over_disk_repo() -> RunVerdict {
         .expect("Runner::instrumented succeeds");
     assert_eq!(inst_report.rows, report.rows);
     let events = kit.log.lock().unwrap_or_else(PoisonError::into_inner);
-    for point in [
-        "language.connection.register",
-        "language.walk",
-        "symbols.intern",
-        "tree.numbering.postings",
-    ] {
+    for point in ["language.walk", "symbols.intern", "tree.numbering.postings"] {
         assert!(
             events.iter().any(|entry| entry.name == point),
             "missing {point}"
@@ -1544,28 +1627,30 @@ fn check_run_over_disk_repo() -> RunVerdict {
     }
 }
 
-/// Exercises single-probe memory budget enforcement and probe-failure propagation.
+/// Exercises fixed memory budget enforcement and probe-failure propagation.
 fn check_memory_probe_case(fail_budget: bool) -> Result<RunVerdict, RunCaseError> {
     let dir = tempfile::tempdir().expect("tempdir");
     fs::write(dir.path().join("sample.txt"), "content").expect("write sample");
-    let query = RyoQlQuery::try_from(QueryText::from(String::from(
+    let query = RyoQlQuery::try_from(QueryTextSchema::from(String::from(
         "let files = select path from \"filesystem.file\";\nemit files subject \"path\" key(\"path\");",
     )))
     .expect("valid query");
-    let budget_calls = Arc::new(AtomicUsize::new(0_usize));
-    let memory_double = ScriptedMemoryPort {
-        budget_calls: Arc::clone(&budget_calls),
-        fail_budget,
-        first_budget: 1_u64,
-        second_budget: u64::MAX,
-        resident: 64_u64,
+    let memory = if fail_budget {
+        MemorySelection::Fixed {
+            budget: Err(QueryDiagnostic::from("simulated sysinfo failure")),
+            resident: Ok(QueryMemoryBytes(64_u64)),
+        }
+    } else {
+        MemorySelection::Fixed {
+            budget: Ok(QueryMemoryBytes(1_u64)),
+            resident: Ok(QueryMemoryBytes(64_u64)),
+        }
     };
     let pool = WorkerPool::current_thread(InstrumentsOff);
     let runner = factory::runner_with_memory(
-        connections::connect(),
         LanguageRegistrations::instrumented(InstrumentsOff),
         pool,
-        memory_double,
+        memory,
     );
     let result = runner.run(RunRequest {
         root: dir.path().to_path_buf(),
@@ -1573,17 +1658,15 @@ fn check_memory_probe_case(fail_budget: bool) -> Result<RunVerdict, RunCaseError
         limit: RowLimit::default(),
     });
     match result {
-        Err(RowsError::MemoryBudgetExceeded { budget, .. }) => {
+        Err(RunError::MemoryBudgetExceeded { budget, .. }) => {
             Err(RunCaseError::MemoryBudgetExceeded {
-                budget_calls: budget_calls.load(Ordering::Relaxed),
-                enforced_budget: u64::from(budget),
+                enforced_budget: budget,
             })
         }
-        Err(RowsError::Io {
-            what: Port::Memory, ..
-        }) => Err(RunCaseError::MemoryIoFailure {
-            budget_calls: budget_calls.load(Ordering::Relaxed),
-        }),
+        Err(RunError::Io {
+            what: FailedPort::Memory,
+            ..
+        }) => Err(RunCaseError::MemoryIoFailure),
         other => panic!("unexpected memory probe outcome: {other:?}"),
     }
 }
@@ -1593,39 +1676,55 @@ fn check_memory_probe_case(fail_budget: bool) -> Result<RunVerdict, RunCaseError
 fn check_registration_capacity() {
     let last = usize::try_from(u32::MAX).expect("a 64-bit host can represent every ordinal");
     assert_eq!(
-        query_types::registration_number(last).map(u32::from),
+        super::super::types::registration_number(Count::from(last)).map(u32::from),
         Ok(u32::MAX)
     );
     assert_eq!(
-        query_types::registration_number(last + 1),
+        super::super::types::registration_number(Count::from(last + 1)),
         Err(RegistrationError::CapacityExceeded)
     );
 }
 
-/// Checks duplicate language and conflicting named-relation rejection in `LanguageRegistrations`.
+/// Checks invalid vocabulary, duplicate language, and conflicting named-relation rejection.
 fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
     #[cfg(target_pointer_width = "64")]
     check_registration_capacity();
-    let mut bundle = LanguageRegistrations::instrumented(InstrumentsOff);
-    let invalid = FixedNamesError::Empty {
-        place: FixedWord::from(0_u32),
-    };
-    assert_eq!(
-        bundle.register_provider(|_, _, _| Err(invalid)),
-        Err(RegistrationError::FixedNames(invalid))
-    );
-    let first = bundle.register_walk(
-        LanguageName::from(String::from("lang-a")),
+    let fixed_err = LanguageRegistrations::instrumented(InstrumentsOff).with_walk(
+        LanguageName::from(String::from("bad-fixed")),
         LanguageBuild::from(String::from("1.0")),
-        |_, _| || NamedWalkA,
+        |_, _| || BlankFixedWalk,
         |_| MiniProjectEngine,
     );
-    assert!(
-        matches!(first, Ok(number) if u32::from(number) == 0_u32),
+    let dup_fixed_err = LanguageRegistrations::instrumented(InstrumentsOff).with_walk(
+        LanguageName::from(String::from("dup-fixed")),
+        LanguageBuild::from(String::from("1.0")),
+        |_, _| || DuplicateFixedWalk,
+        |_| MiniProjectEngine,
+    );
+    let fixed_names_rejected = matches!(
+        fixed_err,
+        Err(RegistrationError::EmptyFixedName { place }) if place == FixedWord::from(0_u32)
+    ) && matches!(
+        dup_fixed_err,
+        Err(RegistrationError::DuplicateFixedName { first, again })
+            if first == FixedWord::from(0_u32) && again == FixedWord::from(1_u32)
+    );
+
+    let (bundle, first_ordinal) = LanguageRegistrations::instrumented(InstrumentsOff)
+        .with_walk(
+            LanguageName::from(String::from("lang-a")),
+            LanguageBuild::from(String::from("1.0")),
+            |_, _| || NamedWalkA,
+            |_| MiniProjectEngine,
+        )
+        .expect("first registration succeeds");
+    assert_eq!(
+        u32::from(first_ordinal),
+        0_u32,
         "first registration must yield ordinal 0"
     );
 
-    let duplicate = bundle.register_walk(
+    let duplicate = bundle.clone().with_walk(
         LanguageName::from(String::from("lang-a")),
         LanguageBuild::from(String::from("2.0")),
         |_, _| || NamedWalkA,
@@ -1636,7 +1735,7 @@ fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
         Err(RegistrationError::DuplicateLanguage { name }) if name.as_ref() == "lang-a"
     );
 
-    let conflict = bundle.register_walk(
+    let conflict = bundle.with_walk(
         LanguageName::from(String::from("lang-b")),
         LanguageBuild::from(String::from("1.0")),
         |_, _| || NamedWalkB,
@@ -1649,6 +1748,7 @@ fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
     );
 
     Err(RunCaseError::RegistrationRejected {
+        fixed_names_rejected,
         duplicate_rejected,
         conflict_rejected,
     })
@@ -1666,7 +1766,7 @@ fn subject(case: RunCase) -> Result<RunVerdict, RunCaseError> {
         RunCase::MeasuredForwardingAndPanicGuard => Ok(check_measured_forwarding_and_panic_guard()),
         RunCase::RefusalMappingSpecParity => Ok(check_refusal_mapping_spec_parity()),
         RunCase::HeadingsSpecParity => Ok(check_headings_spec_parity()),
-        RunCase::WorkerPoolOverRunsOnCallerScheduler => Ok(check_worker_pool_over()),
+        RunCase::WorkerPoolVariants => Ok(check_worker_pool_variants()),
         RunCase::RunSucceedsOverDiskRepo => Ok(check_run_over_disk_repo()),
         RunCase::RunRefusesEmptyQueries => {
             let dir = tempfile::tempdir().expect("tempdir");
@@ -1681,14 +1781,14 @@ fn subject(case: RunCase) -> Result<RunVerdict, RunCaseError> {
                 queries: Vec::new(),
                 limit: RowLimit::default(),
             }) {
-                Err(RowsError::Query { .. }) => Err(RunCaseError::Query),
-                other => panic!("expected RowsError::Query for 0 queries, got {other:?}"),
+                Err(RunError::Query { .. }) => Err(RunCaseError::Query),
+                other => panic!("expected RunError::Query for 0 queries, got {other:?}"),
             }
         }
         RunCase::LintRefusesUnknownRelation => check_lint_refuses_unknown_relation(),
         RunCase::RunRefusesInvalidQuery => {
             let dir = tempfile::tempdir().expect("tempdir");
-            let query = RyoQlQuery::try_from(QueryText::from(String::from(
+            let query = RyoQlQuery::try_from(QueryTextSchema::from(String::from(
                 "let bad = select path from \"no-such-relation\";\nemit bad subject \"path\" key(\"path\");",
             )))
             .expect("non-blank");
@@ -1703,11 +1803,11 @@ fn subject(case: RunCase) -> Result<RunVerdict, RunCaseError> {
                 queries: vec![query],
                 limit: RowLimit::default(),
             }) {
-                Err(RowsError::Query { .. }) => Err(RunCaseError::Query),
-                other => panic!("expected RowsError::Query, got {other:?}"),
+                Err(RunError::Query { .. }) => Err(RunCaseError::Query),
+                other => panic!("expected RunError::Query, got {other:?}"),
             }
         }
-        RunCase::RunSingleProbeEnforcesCapturedBudget => check_memory_probe_case(false),
+        RunCase::RunEnforcesFixedBudget => check_memory_probe_case(false),
         RunCase::RunPropagatesMemoryProbeFailure => check_memory_probe_case(true),
         RunCase::RejectsDuplicateAndConflictingRegistrations => check_registration_rejections(),
     }

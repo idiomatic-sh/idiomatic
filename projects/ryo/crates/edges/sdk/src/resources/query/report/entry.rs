@@ -1,50 +1,58 @@
-//! Apply the selected round filter before forwarding each tally.
+//! Apply the selected round filter before recording or emitting each tally.
+
+use super::connections::{self, SessionHistory};
 use super::interface::{ReportDelivery, ReportEntryServicePort};
 use super::schemas;
-use super::types::{ReportPoint, RoundPolicy, SessionLineWriter};
-use instrumentation::Instruments;
-use ryo_query::outbound::session_report::interface::SessionReportOutboundPort;
-use ryo_query::outbound::session_report::types::RoundTally;
-use std::io::{Result as IoResult, Write};
+use super::types::{ReportPoint, ReportSinkSpec, RoundPolicy, RoundTally, SessionReportBytes};
+use instrumentation::{Instruments, OutcomeName, PointName};
+use std::sync::{Arc, Mutex, PoisonError};
 
-/// A bound sink and its policy for zero-call rounds.
-pub(super) struct ReportEntryService<R> {
-    /// Reporting adapter selected at construction.
-    sink: R,
+/// A bound reporting mode, round filter, retained history, and measurement kit.
+#[derive(Clone)]
+pub(super) struct ReportEntryService<I> {
+    /// Built-in sink behavior selected at construction.
+    spec: ReportSinkSpec,
     /// Determines whether empty rounds are meaningful for this sink.
     policy: RoundPolicy,
+    /// Retained history buffer for `CHECK_SESSION live` reporting.
+    history: Arc<Mutex<SessionHistory>>,
+    /// Measurement kit injected at construction.
+    instruments: I,
 }
 
-impl<R: SessionReportOutboundPort> ReportEntryService<R> {
-    /// Bind the selected sink and filter for this session.
-    pub(super) const fn new(sink: R, policy: RoundPolicy) -> Self {
-        Self { sink, policy }
+impl<I: Instruments> ReportEntryService<I> {
+    /// Bind the selected sink mode, filter policy, and measurement kit for this session.
+    pub(super) fn new(spec: ReportSinkSpec, policy: RoundPolicy, instruments: I) -> Self {
+        Self {
+            spec,
+            policy,
+            history: Arc::new(Mutex::new(SessionHistory::default())),
+            instruments,
+        }
     }
 }
 
-impl<R: SessionReportOutboundPort> ReportEntryServicePort for ReportEntryService<R> {
+impl<I: Instruments> ReportEntryServicePort for ReportEntryService<I> {
     fn report(&self, tally: &RoundTally) -> ReportDelivery {
         match schemas::read(self.policy, tally.calls) {
             Ok(_calls) => {
-                self.sink.round(tally);
+                let point = PointName::from(ReportPoint::Round);
+                let start = self.instruments.enter(point);
+                let mut guard = self.history.lock().unwrap_or_else(PoisonError::into_inner);
+                let outcome = connections::record_round(&self.spec, &mut guard, tally);
+                drop(guard);
+                self.instruments.outcome(point, OutcomeName::from(outcome));
+                self.instruments.leave(start, &[]);
                 ReportDelivery::Forwarded
             }
             Err(_empty) => ReportDelivery::Filtered,
         }
     }
-}
 
-impl<I: Instruments> SessionLineWriter<I> {
-    /// Formats the recorded `CHECK_SESSION live` summary lines into `writer`.
-    ///
-    /// # Errors
-    ///
-    /// Returns any I/O error raised by `writer`.
-    pub fn write<W>(&self, writer: &mut W) -> IoResult<()>
-    where
-        W: Write,
-    {
-        self.instruments
-            .measure(ReportPoint::Write.into(), || self.connection.write(writer))
+    fn render_lines(&self) -> SessionReportBytes {
+        self.instruments.measure(ReportPoint::Write.into(), || {
+            let guard = self.history.lock().unwrap_or_else(PoisonError::into_inner);
+            connections::format_session_lines(&guard)
+        })
     }
 }

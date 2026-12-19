@@ -1,23 +1,16 @@
 //! Lint dispatch and panic-safe batch measurements.
+
+use super::errors::LintError;
 use super::interface::LintEntryServicePort;
 use super::schemas;
-use super::types::{LintLeaveGuard, LintPoint, Linter};
+use super::types::{LintLeaveGuard, LintPoint, QueryReport, QueryRequest};
 use instrumentation::{CountAmount, Instruments};
-use ryo_query::application::pipeline::types::{CorpusQueryRequest as QueryRequest, QueryReport};
-use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::BatchQueryRequest;
 
-impl<U: LintEntryServicePort> Linter<U> {
-    /// Executes every request in one round and returns one report or refusal per request in
-    /// request order. An empty batch returns immediately without running any work or points.
-    #[must_use = "inspect the returned query reports or errors"]
-    pub fn lint(&self, requests: Vec<QueryRequest>) -> Vec<Result<QueryReport, QueryError>> {
-        self.inner.lint(requests)
-    }
-}
-
-/// Measuring wrapper implementing [`LintEntryServicePort`] for `Linter`: skips empty batches immediately
-/// and records `sdk.linter.lint` with `rows_in` and `rows_out` counts for every non-empty round.
+/// Measuring wrapper implementing [`LintEntryServicePort`] for `Linter`: skips empty batches
+/// immediately and records `sdk.linter.lint` with `rows_in` and `rows_out` counts for every
+/// non-empty round.
 #[derive(Debug)]
 pub(super) struct LintEntryService<U, K> {
     /// Inner query use case receiving each non-empty round once.
@@ -27,7 +20,7 @@ pub(super) struct LintEntryService<U, K> {
 }
 
 impl<U: QueryUseCase, K: Instruments> LintEntryServicePort for LintEntryService<U, K> {
-    fn lint(&self, requests: Vec<QueryRequest>) -> Vec<Result<QueryReport, QueryError>> {
+    fn lint(&self, requests: Vec<QueryRequest>) -> Vec<Result<QueryReport, LintError>> {
         schemas::read(requests).map_or_else(|_| Vec::new(), |batch| self.lint_round(batch))
     }
 }
@@ -39,7 +32,7 @@ impl<U: QueryUseCase, K: Instruments> LintEntryService<U, K> {
     }
 
     /// Time a nonempty round, including the inner dispatch. The guard balances unwinding.
-    fn lint_round(&self, requests: Vec<QueryRequest>) -> Vec<Result<QueryReport, QueryError>> {
+    fn lint_round(&self, requests: Vec<QueryRequest>) -> Vec<Result<QueryReport, LintError>> {
         let rows_in = CountAmount::from(u64::try_from(requests.len()).unwrap_or(u64::MAX));
         let start = self.kit.enter(LintPoint::Dispatch.into());
         let mut guard = LintLeaveGuard {
@@ -48,7 +41,14 @@ impl<U: QueryUseCase, K: Instruments> LintEntryService<U, K> {
             rows_in,
             rows_out: CountAmount::from(0_u64),
         };
-        let answers = self.inner.query(requests);
+        let core_requests: Vec<BatchQueryRequest> =
+            requests.into_iter().map(BatchQueryRequest::from).collect();
+        let answers: Vec<Result<QueryReport, LintError>> = self
+            .inner
+            .query_batch(core_requests)
+            .into_iter()
+            .map(|result| result.map(QueryReport::from).map_err(LintError::from))
+            .collect();
         guard.rows_out = CountAmount::from(u64::try_from(answers.len()).unwrap_or(u64::MAX));
         drop(guard);
         answers

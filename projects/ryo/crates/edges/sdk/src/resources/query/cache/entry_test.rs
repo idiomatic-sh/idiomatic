@@ -1,17 +1,15 @@
 //! Unit tests for `query cache` store selection, walk skips, and closed-worker limits.
-use super::types::CacheAdapter;
+use super::errors::CacheError;
+use super::interface::CacheEntryServicePort;
+use super::types::{
+    CacheAdapter, CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope, PackBuild,
+    PackCacheDirectory, PackCacheLocation, PackCachePolicy,
+};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::cache::types::{KeptRun, SharedKeptRun};
 use instrumentation::Off as InstrumentsOff;
-use ryo_language::RootPath;
-use ryo_query::outbound::cache::types::{
-    CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope,
-};
-use ryo_query::outbound::load::types::{
-    PackBuild, PackCacheDirectory, PackCacheLocation, PackCachePolicy,
-};
-use ryo_query::{CacheOutboundPort as _, WorkerCount};
+use ryo_language::author::types::RootPath;
+use ryo_query::inbound::use_cases::query::types::{QueryDiagnostic, QueryWorkers};
 use std::path::Path;
 
 /// Selector variant exercised by one `CASES` row.
@@ -116,13 +114,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Run the same cache contract directly and through the handle used by query composition.
-fn observe(
-    store: impl KeptRun,
+fn observe<C>(
+    store: &CacheAdapter<C>,
     root: &Path,
     policy: &PackCachePolicy,
-) -> Result<CacheBehavior, Failure> {
+) -> Result<CacheBehavior, Failure>
+where
+    C: CacheEntryServicePort,
+{
     let root = RootPath::from(root.to_string_lossy().into_owned());
-    let direct = behavior(&store, &root, policy)?;
+    let direct = behavior(store, &root, policy)?;
     if store.read().map_err(|_err| "initial read failed")? != Kept::default() {
         return Err("a new cache must be empty");
     }
@@ -135,26 +136,28 @@ fn observe(
         }],
     };
     store.keep(&updates).map_err(|_err| "direct write failed")?;
-    let shared = SharedKeptRun::new(store);
     let expected = match direct.persistence {
         CachePersistence::Active => updates,
         CachePersistence::Discard => Kept::default(),
     };
-    if shared.read().map_err(|_err| "shared read failed")? != expected {
-        return Err("shared handle did not honor cache persistence");
+    if store.read().map_err(|_err| "reread failed")? != expected {
+        return Err("store did not honor cache persistence");
     }
-    if behavior(&shared, &root, policy)? != direct {
-        return Err("shared handle changed cache behavior");
+    if behavior(store, &root, policy)? != direct {
+        return Err("store changed cache behavior after keep");
     }
     Ok(direct)
 }
 
 /// Check all three decisions on the same injected store.
-fn behavior(
-    store: &impl KeptRun,
+fn behavior<C>(
+    store: &CacheAdapter<C>,
     root: &RootPath,
     policy: &PackCachePolicy,
-) -> Result<CacheBehavior, Failure> {
+) -> Result<CacheBehavior, Failure>
+where
+    C: CacheEntryServicePort,
+{
     if &store.pack_cache() != policy {
         return Err("unexpected rule pack directory or build policy");
     }
@@ -171,23 +174,27 @@ fn behavior(
     Ok(CacheBehavior {
         persistence: store.persistence(),
         first_skip,
-        closed_workers: [4_u32, 9].map(|n| u32::from(store.closed_workers(WorkerCount::from(n)))),
+        closed_workers: [4_u32, 9].map(|n| u32::from(store.closed_workers(QueryWorkers::from(n)))),
     })
 }
 
 /// Evaluate one public cache selector against its promised storage policy.
 fn subject(choice: CacheChoice) -> Result<CacheBehavior, Failure> {
+    let err = CacheError::Io {
+        reason: QueryDiagnostic::from("disk read failed"),
+    };
+    assert!(matches!(err, CacheError::Io { .. }));
     let root = Path::new("/workspace/repo");
     match choice {
-        CacheChoice::Off => observe(CacheAdapter::off(), root, &PackCachePolicy::Disabled),
+        CacheChoice::Off => observe(&CacheAdapter::off(), root, &PackCachePolicy::Disabled),
         CacheChoice::OffWith => observe(
-            CacheAdapter::off_with(InstrumentsOff),
+            &CacheAdapter::off_with(InstrumentsOff),
             root,
             &PackCachePolicy::Disabled,
         ),
-        CacheChoice::Memory => observe(CacheAdapter::memory(), root, &PackCachePolicy::Disabled),
+        CacheChoice::Memory => observe(&CacheAdapter::memory(), root, &PackCachePolicy::Disabled),
         CacheChoice::MemoryWith => observe(
-            CacheAdapter::memory_with(InstrumentsOff),
+            &CacheAdapter::memory_with(InstrumentsOff),
             root,
             &PackCachePolicy::Disabled,
         ),
@@ -199,10 +206,10 @@ fn subject(choice: CacheChoice) -> Result<CacheBehavior, Failure> {
                 build: PackBuild::Running,
             });
             if matches!(choice, CacheChoice::AtBeneathRoot) {
-                observe(CacheAdapter::at(store_dir), dir.path(), &policy)
+                observe(&CacheAdapter::at(store_dir), dir.path(), &policy)
             } else {
                 observe(
-                    CacheAdapter::at_with(store_dir, InstrumentsOff),
+                    &CacheAdapter::at_with(store_dir, InstrumentsOff),
                     dir.path(),
                     &policy,
                 )

@@ -1,14 +1,17 @@
 //! Unit tests for `query::validate`, `query::validate_with`, `ValidateRequestSchema`, and
 //! `query::operator_word`.
-use super::super::types::LanguageRegistrations;
-use super::types::Validator;
+use super::super::run::types::LanguageRegistrations;
+use super::errors::ValidateError;
+use super::types::{
+    QueryBundleSchema, QueryCatalogSchema, QueryModuleCatalog, QueryModuleSchema,
+    QueryModuleSource, QueryTextSchema, RyoQlQuery, ValidateRequest, Validator,
+};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use ryo_operators::OperatorName;
-use ryo_ryoql::{QueryText, RefusedKind, RyoQlQuery};
-use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
-use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_ryoql::check::types::RefusedKind;
+use ryo_ryoql::query_tokens::types::QueryView;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Local kit verifying `validate_with` and language registration instrumentation forwarding.
@@ -160,24 +163,22 @@ fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
             Ok(ValidateVerdict::Grammar)
         }
         ValidateInput::OperatorWord => {
-            let word = super::super::operator_word(OperatorName::Select);
+            let word = Validator::operator_word(OperatorName::Select);
             Ok(ValidateVerdict::WordMatches(<&str>::from(word)))
         }
         ValidateInput::BundledModules => {
-            let source = crate::resources::query::query_module_source_try_new(
-                "helper/items".into(),
-                "output relation<file: file, span: span>;\nlet x = select file, span from \"syntax-tree\";\nreturn x;"
-                    .into(),
-            )
+            let source = QueryModuleSource::try_from(QueryModuleSchema {
+                id: QueryView::from("helper/items"),
+                text: QueryView::from("output relation<file: file, span: span>;\nlet x = select file, span from \"syntax-tree\";\nreturn x;"),
+            })
             .map_err(|_err| ValidateFailure::Refused(RefusedKind::Invalid))?;
-            let catalog = crate::resources::query::query_module_catalog_try_new([source])
+            let catalog = QueryModuleCatalog::try_from(QueryCatalogSchema(vec![source]))
                 .map_err(|_err| ValidateFailure::Refused(RefusedKind::Invalid))?;
-            let bundled = crate::resources::query::with_modules(
-                "root".into(),
-                "import helper from \"helper/items\";\nlet rows = helper();\nemit rows subject \"file\" key(\"span\");"
-                    .into(),
-                &catalog,
-            )
+            let bundled = RyoQlQuery::try_from(QueryBundleSchema {
+                id: QueryView::from("root"),
+                text: QueryView::from("import helper from \"helper/items\";\nlet rows = helper();\nemit rows subject \"file\" key(\"span\");"),
+                catalog: &catalog,
+            })
             .map_err(|_err| ValidateFailure::Refused(RefusedKind::Invalid))?;
             let validator = Validator::new(LanguageRegistrations::instrumented(Off));
             validator
@@ -194,8 +195,8 @@ fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
         }
         ValidateInput::Query(text) => {
             let languages = LanguageRegistrations::instrumented(Off);
-            let query =
-                RyoQlQuery::try_from(QueryText::from(String::from(text))).expect("non-blank query");
+            let query = RyoQlQuery::try_from(QueryTextSchema::from(String::from(text)))
+                .expect("non-blank query");
             let request = ValidateRequest {
                 text: query,
                 hosted: Vec::new(),
@@ -218,8 +219,8 @@ fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
         ValidateInput::InstrumentedQuery(text) => {
             let kit = ValidateKit::default();
             let languages = LanguageRegistrations::instrumented(kit.clone());
-            let query =
-                RyoQlQuery::try_from(QueryText::from(String::from(text))).expect("non-blank query");
+            let query = RyoQlQuery::try_from(QueryTextSchema::from(String::from(text)))
+                .expect("non-blank query");
             let request = ValidateRequest {
                 text: query,
                 hosted: Vec::new(),

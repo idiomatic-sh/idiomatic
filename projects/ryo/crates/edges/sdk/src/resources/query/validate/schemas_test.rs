@@ -1,9 +1,8 @@
 //! Schema tests for `query validate`.
+use super::super::types::{QueryTextSchema, RyoQlQuery, ValidateRequest};
 use super::{ValidateRequestSchema, ValidateRequestSchemaError};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use ryo_ryoql::{QueryText, RyoQlQuery};
-use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 
 /// Input type alias matching the `schemas-test` template.
 type Input = ValidateRequest;
@@ -17,7 +16,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
     name: CaseName("accepts a non-blank validation request"),
     word: Word::Succeeds,
     input: || ValidateRequest {
-        text: RyoQlQuery::try_from(QueryText::from(String::from(
+        text: RyoQlQuery::try_from(QueryTextSchema::from(String::from(
             "let f = select path from \"filesystem.file\";\nemit f subject \"path\" key(\"path\");",
         )))
         .expect("valid query"),

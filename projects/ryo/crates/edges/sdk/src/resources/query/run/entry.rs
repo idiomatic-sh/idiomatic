@@ -1,29 +1,14 @@
-//! Dispatch checked SDK run requests to the selected rows workflow.
+//! Dispatch checked SDK run requests to the selected query workflow.
+
+use super::errors::RunError;
 use super::interface::RunEntryServicePort;
 use super::schemas;
-use super::types::{RunPoint, Runner};
+use super::types::{RunPoint, RunReport, RunRequest};
 use instrumentation::Instruments;
-use ryo_language::RootPath;
-use ryo_query::inbound::use_cases::rows::errors::RowsError;
-use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
-use ryo_query::inbound::use_cases::rows::types::{RunReport, RunRequest};
-use ryo_query::{MemoryBytes, MemoryOutboundPort, Message, Port, ReadFailure};
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::RunRequest as CoreRunRequest;
 
-impl<U: RunEntryServicePort> Runner<U> {
-    /// Runs one or more RyoQL queries over a repository held to the configured memory budget and
-    /// returns the formatted tabular [`RunReport`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RowsError`] when the request has zero queries, the root path is non-UTF-8, any
-    /// query fails heading validation or execution, the memory budget is exceeded, or a
-    /// repository/memory port fails.
-    pub fn run(&self, request: RunRequest) -> Result<RunReport, RowsError> {
-        self.inner.run(request)
-    }
-}
-
-/// Validates the SDK wire request before contacting the supplied rows workflow.
+/// Validates the SDK wire request before contacting the supplied query workflow.
 pub(super) struct RunEntryService<W, I> {
     /// The operation selected at construction.
     workflow: W,
@@ -31,7 +16,7 @@ pub(super) struct RunEntryService<W, I> {
     instruments: I,
 }
 
-impl<W: RowsUseCase, I: Instruments> RunEntryService<W, I> {
+impl<W: QueryUseCase, I: Instruments> RunEntryService<W, I> {
     /// Retain the same workflow across all calls.
     pub(super) const fn new(workflow: W, instruments: I) -> Self {
         Self {
@@ -41,38 +26,14 @@ impl<W: RowsUseCase, I: Instruments> RunEntryService<W, I> {
     }
 }
 
-impl<W: RowsUseCase, I: Instruments> RunEntryServicePort for RunEntryService<W, I> {
-    fn run(&self, request: RunRequest) -> Result<RunReport, RowsError> {
+impl<W: QueryUseCase, I: Instruments> RunEntryServicePort for RunEntryService<W, I> {
+    fn run(&self, request: RunRequest) -> Result<RunReport, RunError> {
         let checked = schemas::read(request)?;
-        self.instruments
-            .measure(RunPoint::Dispatch.into(), || self.workflow.rows(checked))
-    }
-}
-
-/// A registered query plan opens a fresh corpus at the requested root under one captured budget.
-pub(crate) struct RepositoryRowsUseCaseImpl<M, B> {
-    /// The memory probe selected at registration.
-    pub(crate) memory: M,
-    /// Bind the runtime root and measured budget to the configured query graph.
-    pub(crate) bind: Result<B, Message>,
-}
-
-impl<M, B, U> RowsUseCase for RepositoryRowsUseCaseImpl<M, B>
-where
-    M: MemoryOutboundPort,
-    B: Fn(RootPath, MemoryBytes) -> U + Send + Sync,
-    U: RowsUseCase,
-{
-    fn rows(&self, request: RunRequest) -> Result<RunReport, RowsError> {
-        let bind = self.bind.as_ref().map_err(|reason| RowsError::Query {
-            reason: reason.clone(),
-        })?;
-        let budget = self.memory.budget().map_err(|err| RowsError::Io {
-            what: Port::Memory,
-            reason: ReadFailure::from(err.to_string()),
-        })?;
-        let root = super::connections::canonical_root_key(&request.root)
-            .unwrap_or_else(|| RootPath::from(request.root.to_string_lossy().into_owned()));
-        bind(root, budget).rows(request)
+        self.instruments.measure(RunPoint::Dispatch.into(), || {
+            self.workflow
+                .rows(CoreRunRequest::from(checked))
+                .map(RunReport::from)
+                .map_err(RunError::from)
+        })
     }
 }

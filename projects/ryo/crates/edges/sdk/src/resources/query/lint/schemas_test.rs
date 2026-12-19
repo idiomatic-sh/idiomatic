@@ -1,9 +1,9 @@
 //! Check which batches require dispatch.
 use super::super::fixtures::request;
+use super::super::types::QueryRequest;
 use super::{LintSchema, LintSchemaError};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use ryo_query::QueryRequest;
 
 type Input = Vec<QueryRequest>;
 type Value = usize;

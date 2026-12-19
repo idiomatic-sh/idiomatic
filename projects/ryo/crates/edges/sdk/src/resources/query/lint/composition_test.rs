@@ -1,10 +1,17 @@
 //! The two supplied query implementations answer the same lint request differently.
+use super::errors::LintError as QueryError;
 use super::fixtures::request;
 use super::interface::LintEntryServicePort as _;
+use super::types::{Message, QueryReport, QueryRequest};
 use crate::cases::{Case, CaseName, Expect, Word};
 use instrumentation::Off;
+use ryo_engine::rule_budget::types::BudgetCheck;
+use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
-use ryo_query::{Message, QueryError, QueryReport, QueryRequest};
+use ryo_query::inbound::use_cases::query::types::{
+    BatchQueryRequest, QueryReport as CoreQueryReport, RunReport as CoreRunReport,
+    RunRequest as CoreRunRequest, SessionReportOutput,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Answer {
@@ -25,14 +32,33 @@ impl From<Vec<Result<QueryReport, QueryError>>> for Answer {
 
 struct ScriptedQuery(Answer);
 impl QueryUseCase for ScriptedQuery {
-    fn query(&self, requests: Vec<QueryRequest>) -> Vec<Result<QueryReport, QueryError>> {
-        assert_eq!(requests, [request()]);
+    fn query(&self, _request: BatchQueryRequest) -> Result<CoreQueryReport, CoreQueryError> {
+        panic!("LintEntryService dispatches through query_batch")
+    }
+
+    fn query_batch(
+        &self,
+        requests: Vec<BatchQueryRequest>,
+    ) -> Vec<Result<CoreQueryReport, CoreQueryError>> {
+        assert_eq!(requests, [BatchQueryRequest::from(request())]);
         vec![match self.0 {
-            Answer::Clean => Ok(QueryReport::default()),
-            Answer::Refused => Err(QueryError::Execution {
-                reason: Message::from("replacement"),
+            Answer::Clean => Ok(CoreQueryReport::default()),
+            Answer::Refused => Err(CoreQueryError::Execution {
+                reason: String::from("replacement"),
             }),
         }]
+    }
+
+    fn rows(&self, _request: CoreRunRequest) -> Result<CoreRunReport, CoreQueryError> {
+        panic!("rows unused by lint composition test")
+    }
+
+    fn check_budget(&self) -> Result<BudgetCheck, CoreQueryError> {
+        panic!("check_budget unused by lint composition test")
+    }
+
+    fn session_report(&self) -> SessionReportOutput {
+        SessionReportOutput::Absent
     }
 }
 struct Fixture<W> {

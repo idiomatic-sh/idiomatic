@@ -7,19 +7,18 @@
 )]
 use divan::{self, Bencher};
 use instrumentation::Off;
-use ryo::query::report::{RoundTally, SessionLineWriter, SessionReportOutboundPort as _};
+use ryo::query::cache::{CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope};
+use ryo::query::report::{
+    ReportEntryServicePort, RoundTally, SessionLineWriter, SessionReportBytes,
+};
 use ryo::query::{
     CacheAdapter, CaseSource, Cell, ClosedInventory, ColumnName, Corpus, EmittedColumn, EmittedRow,
-    ExecutablePermission, FilePath, GivenProjectInventory, Heading, InstrumentsOff,
-    LanguageRegistrations, Linter, MemoryBudget, NamedQuery, Place, ProjectAuthorityInputs,
-    ProjectSearchScope, QueryApplicability, QueryError, QueryReport, QueryRequest, QueryText,
-    ReportAdapter, RepositorySource, RowKey, RowLimit, RuleId, RunEntryServicePort, RunReport,
+    ExecutablePermission, FilePath, GivenProjectInventory, Heading, LanguageRegistrations, Linter,
+    MemoryBudget, NamedQuery, Place, ProjectAuthorityInputs, ProjectSearchScope,
+    QueryApplicability, QueryError, QueryReport, QueryRequest, QueryTextSchema, ReportAdapter,
+    RepositorySource, RowKey, RowLimit, RuleId, RuleIdSchema, RunEntryServicePort, RunReport,
     RunRequest, Runner, RyoQlQuery, Slot, SourceLanguage, SourceText, TabularRow, ValidateReport,
-    ValidateRequest, Validator, WorkerPool, WrittenText,
-};
-use ryo_query::CacheOutboundPort as _;
-use ryo_query::outbound::cache::types::{
-    CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope,
+    ValidateRequest, Validator, WorkerPool,
 };
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
@@ -49,8 +48,9 @@ fn sample_request(file_count: usize) -> QueryRequest {
 
 /// Send supplied in-memory sources through the same public query as the Divan benches.
 fn request_from_sources(sources: Vec<CaseSource>) -> QueryRequest {
-    let query = RyoQlQuery::try_from(QueryText::from(String::from(FILES_QUERY))).expect("query");
-    let id = RuleId::try_from(WrittenText::from(String::from("list-files"))).expect("rule id");
+    let query =
+        RyoQlQuery::try_from(QueryTextSchema::from(String::from(FILES_QUERY))).expect("query");
+    let id = RuleId::try_from(RuleIdSchema::from(String::from("list-files"))).expect("rule id");
     let mut rules = BTreeMap::new();
     let _old = rules.insert(
         id,
@@ -86,7 +86,7 @@ fn linter_new_composition(bencher: Bencher<'_, '_>) {
     bencher.bench(|| {
         divan::black_box(Linter::new(
             LanguageRegistrations::instrumented(Off),
-            WorkerPool::current_thread(InstrumentsOff),
+            WorkerPool::current_thread(Off),
             CacheAdapter::off(),
         ))
     });
@@ -97,7 +97,7 @@ fn linter_new_composition(bencher: Bencher<'_, '_>) {
 fn linter_lint_cold_16_files(bencher: Bencher<'_, '_>) {
     let linter = Linter::new(
         LanguageRegistrations::instrumented(Off),
-        WorkerPool::current_thread(InstrumentsOff),
+        WorkerPool::current_thread(Off),
         CacheAdapter::off(),
     );
     let request = sample_request(16_usize);
@@ -110,7 +110,7 @@ fn linter_lint_cold_16_files(bencher: Bencher<'_, '_>) {
 fn linter_lint_warm_memory_16_files(bencher: Bencher<'_, '_>) {
     let linter = Linter::new(
         LanguageRegistrations::instrumented(Off),
-        WorkerPool::current_thread(InstrumentsOff),
+        WorkerPool::current_thread(Off),
         CacheAdapter::memory(),
     );
     let request = sample_request(16_usize);
@@ -122,7 +122,8 @@ fn linter_lint_warm_memory_16_files(bencher: Bencher<'_, '_>) {
 #[divan::bench]
 fn query_validate_files(bencher: Bencher<'_, '_>) {
     let validator = Validator::new(LanguageRegistrations::instrumented(Off));
-    let query = RyoQlQuery::try_from(QueryText::from(String::from(FILES_QUERY))).expect("query");
+    let query =
+        RyoQlQuery::try_from(QueryTextSchema::from(String::from(FILES_QUERY))).expect("query");
     bencher.bench_local(|| {
         divan::black_box(validator.validate(ValidateRequest {
             text: query.clone(),
@@ -136,17 +137,19 @@ fn query_validate_files(bencher: Bencher<'_, '_>) {
 /// Write a bounded session history that has already received two rounds.
 struct ReportReplay;
 
-impl ReplayCase<RecordingKit> for ReportReplay {
+impl<R: ReportEntryServicePort + 'static, W: ReportEntryServicePort + 'static>
+    ReplayCase<RecordingKit, ReportAdapter<R, SessionLineWriter<W>>> for ReportReplay
+{
     const OPERATION: OperationId = OperationId::new("sdk.report.write");
-    type Prepared = SessionLineWriter<ComponentKit>;
+    type Prepared = SessionLineWriter<W>;
     type Expected = Vec<u8>;
     type Output<'a> = IoResult<Vec<u8>>;
 
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: ReportAdapter<R, SessionLineWriter<W>>,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let report = ReportAdapter::check_session_line_with(kit.at_point("sdk.report.write"));
+        let report = kit;
         let data = str::from_utf8(capture.file("rounds.tsv")?)
             .map_err(|err| ReplayError::new(err.to_string()))?;
         for line in data.lines() {
@@ -174,9 +177,9 @@ impl ReplayCase<RecordingKit> for ReportReplay {
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let mut bytes = Vec::new();
+        let mut bytes = SessionReportBytes::default();
         state.write(&mut bytes)?;
-        Ok(bytes)
+        Ok(bytes.0)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -214,7 +217,9 @@ fn replay() -> Result<(), ReplayError> {
             MemoryBudget::Unbounded,
         )
     })?;
-    suite.run::<ReportReplay>(&Capture::manifest(&dir.join("report")))?;
+    suite.run_with::<ReportReplay, _>(Capture::manifest(&dir.join("report")), |kit| {
+        ReportAdapter::check_session_line_with(kit.at_point("sdk.report.write"))
+    })?;
     suite.finish()
 }
 
@@ -240,7 +245,7 @@ impl ReplayCase<RecordingKit> for ValidationReplay {
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let source = String::from_utf8(capture.file("query.ryoql")?.to_vec())
             .map_err(|error| ReplayError::new(error.to_string()))?;
-        let text = RyoQlQuery::try_from(QueryText::from(source))
+        let text = RyoQlQuery::try_from(QueryTextSchema::from(source))
             .map_err(|error| ReplayError::new(error.to_string()))?;
         Ok(Preparation {
             prepared: (
@@ -283,7 +288,7 @@ impl ReplayCase<RecordingKit> for ValidationReplay {
                 let operators = report
                     .operators
                     .iter()
-                    .map(|&name| <&str>::from(ryo::query::operator_word(name)))
+                    .map(|&name| <&str>::from(Validator::operator_word(name)))
                     .collect::<Vec<_>>()
                     .join(",");
                 let found = format!("{}\t{relations}\t{operators}\n", u64::from(report.steps));
@@ -423,7 +428,7 @@ impl ReplayCase<RecordingKit> for LintReplay {
         }
         let paths = std::str::from_utf8(capture.file("paths.expected")?)
             .map_err(|error| ReplayError::new(error.to_string()))?;
-        let rule = RuleId::try_from(WrittenText::from(String::from("list-files")))
+        let rule = RuleId::try_from(RuleIdSchema::from(String::from("list-files")))
             .map_err(|error| ReplayError::new(error.to_string()))?;
         let mut expected = QueryReport::default();
         for path in paths.lines() {
@@ -454,7 +459,7 @@ impl ReplayCase<RecordingKit> for LintReplay {
         // The replay uses the selected production point's inclusive clock, excluding construction.
         let linter = Linter::instrumented(
             LanguageRegistrations::instrumented(state.0.clone()),
-            WorkerPool::current_thread(InstrumentsOff),
+            WorkerPool::current_thread(Off),
             CacheAdapter::off(),
             ReportAdapter::off(),
         );
@@ -511,7 +516,7 @@ impl<R: RunEntryServicePort + 'static> ReplayCase<RecordingKit, Runner<R>> for R
         )?;
         let text = String::from_utf8(capture.file("query.ryoql")?.to_vec())
             .map_err(|error| ReplayError::new(error.to_string()))?;
-        let query = RyoQlQuery::try_from(QueryText::from(text))
+        let query = RyoQlQuery::try_from(QueryTextSchema::from(text))
             .map_err(|error| ReplayError::new(error.to_string()))?;
         let request = RunRequest {
             root: repository.path().to_path_buf(),
@@ -521,21 +526,23 @@ impl<R: RunEntryServicePort + 'static> ReplayCase<RecordingKit, Runner<R>> for R
         let path = std::str::from_utf8(capture.file("path.expected")?)
             .map_err(|error| ReplayError::new(error.to_string()))?
             .trim_end();
-        let mut expected = RunReport::default();
-        expected.columns = vec![
-            Heading::from("path"),
-            Heading::from("line"),
-            Heading::from("column"),
-        ];
-        expected.rows = vec![TabularRow {
-            cells: vec![
-                Slot::Value(Cell::File(FilePath::from(path.to_owned()))),
-                Slot::Nothing,
-                Slot::Nothing,
+        let expected = RunReport {
+            columns: vec![
+                Heading::from("path"),
+                Heading::from("line"),
+                Heading::from("column"),
             ],
-        }];
-        expected.total = 1_usize.into();
-        expected.shown = 1_usize.into();
+            rows: vec![TabularRow {
+                cells: vec![
+                    Slot::Value(Cell::File(FilePath::from(path.to_owned()))),
+                    Slot::Nothing,
+                    Slot::Nothing,
+                ],
+            }],
+            total: 1_usize.into(),
+            shown: 1_usize.into(),
+            ..RunReport::default()
+        };
         Ok(Preparation {
             prepared: (kit, repository, Some(request)),
             expected,

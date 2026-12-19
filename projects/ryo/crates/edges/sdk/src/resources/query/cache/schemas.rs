@@ -1,7 +1,6 @@
 //! Checked wire shapes for the `query cache` entry.
 
-use super::types::CacheSettingsSchema;
-use ryo_query::outbound::cache::types::{CacheBuild, CacheDirectory, CacheLocation};
+use super::types::{CacheBuild, CacheDirectory, CacheLocation, CacheSettingsSchema};
 use std::path::PathBuf;
 
 #[cfg(test)]

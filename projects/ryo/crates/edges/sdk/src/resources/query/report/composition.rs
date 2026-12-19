@@ -1,13 +1,14 @@
-//! Bind a reporting policy and its caller-selected tally sink.
+//! Bind a reporting policy, sink mode, and measurement kit.
 
 use super::interface::ReportEntryServicePort;
-use super::types::RoundPolicy;
-use ryo_query::outbound::session_report::interface::SessionReportOutboundPort;
+use super::types::{ReportSinkSpec, RoundPolicy};
+use instrumentation::Instruments;
 
-/// Keep the same sink and round filter throughout the session.
+/// Keep the same sink mode, round filter, and measurement kit throughout the session.
 pub(crate) fn build(
-    sink: impl SessionReportOutboundPort,
+    spec: ReportSinkSpec,
     policy: RoundPolicy,
+    instruments: impl Instruments,
 ) -> impl ReportEntryServicePort {
-    super::factory::new(sink, policy)
+    super::factory::new(spec, policy, instruments)
 }

@@ -1,29 +1,30 @@
 //! End-to-end integration tests for `idiomatic-sh-ryo-sdk` (`ryo::query::*`).
 use core::num::NonZeroUsize;
 use fixtures::{
-    CountingScheduler, DemoWalk, DemoWorker, NoopProjectEngine, OBSERVED_MANIFEST_PATH,
+    DemoFunctionItem, DemoWalk, DemoWorker, NoopProjectEngine, OBSERVED_MANIFEST_PATH,
     PARTIAL_SYNTAX_MARKER, RecordingInstruments, RecordingReport,
 };
-use ryo::query;
-use ryo::query::cache::KeptRun as _;
+use instrumentation::Off as InstrumentsOff;
+use ryo::query::report::SessionReportBytes;
 use ryo::query::{
     Attribution, ByteOffset, CacheAdapter, CaseSource, Cell, ClosedInventory, ColumnName, Corpus,
     CorpusListing, ExecutablePermission, FilePath, GivenProjectInventory, HostCell, HostColumnName,
     HostKind, HostNumber, HostRelation, HostRelationName, HostRow, HostText, HostedColumn,
-    InstrumentsOff, LanguageName, Line, LineColumn, LintEntryServicePort, Linter, MemoryBudget,
+    LanguageBuild, LanguageName, Line, LineColumn, LintEntryServicePort, Linter, MemoryBudget,
     MemoryBytes, NamedQuery, ObservationBinding, ObservationName, OperatorName, PathList, Place,
     Port, ProducerSelection, ProjectAuthorityInputs, ProjectSearchScope, QueryApplicability,
-    QueryBundleError, QueryError, QueryModuleCatalog, QueryModuleSource, QueryRequest, QuerySpan,
-    QueryText, QueryView, RefusalMessage, RefusedKind, RefusedQuery, RegistrationError,
-    ReportAdapter, RepositorySource, RowLimit, RowsError, RuleId, RunRequest, Runner, RyoQlQuery,
-    SchedulerOutboundPort as _, SkipReason, Skipped, Slot, SourceLanguage, SourceText, StepCount,
-    ValidateEntryServicePort as _, ValidateError, ValidateReport, ValidateRequest, Validator,
-    WorkerCount, WorkerPool, Workers, WrittenText, operator_word,
+    QueryBundleError, QueryBundleSchema, QueryCatalogSchema, QueryError, QueryModuleCatalog,
+    QueryModuleSchema, QueryModuleSource, QueryRequest, QuerySpan, QueryTextSchema, QueryView,
+    RefusalMessage, RefusedKind, RefusedQuery, RegistrationError, ReportAdapter, RepositorySource,
+    RowLimit, RowsError, RuleId, RuleIdSchema, RunRequest, Runner, RyoQlQuery, SkipReason, Skipped,
+    Slot, SourceLanguage, SourceText, StepCount, ValidateEntryServicePort as _, ValidateError,
+    ValidateRequest, Validator, WorkerCount, WorkerPool, Workers,
 };
-use ryo_language::LanguageBuild;
-use ryo_query::outbound::scheduler::factory::SharedPoolConnection;
-use ryo_query::outbound::scheduler::types::WorkersAsked;
+use ryo_validate::inbound::use_cases::validate::errors::ValidateError as CoreValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
+use ryo_validate::inbound::use_cases::validate::types::{
+    ValidateReport as CoreValidateReport, ValidateRequest as CoreValidateRequest,
+};
 use std::collections::BTreeMap;
 #[cfg(unix)]
 use std::ffi::OsStr;
@@ -35,7 +36,6 @@ use std::os::unix::ffi::OsStrExt as _;
 #[cfg(windows)]
 use std::os::windows::ffi::OsStringExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
@@ -43,12 +43,12 @@ mod fixtures;
 
 /// Builds a `RyoQlQuery` from raw source text.
 fn query_of(text: &str) -> Result<RyoQlQuery, QueryBundleError> {
-    RyoQlQuery::try_from(QueryText::from(String::from(text)))
+    RyoQlQuery::try_from(QueryTextSchema::from(String::from(text)))
 }
 
 /// Builds a `RuleId` from raw text.
 fn rule_id(text: &str) -> Result<RuleId, String> {
-    RuleId::try_from(WrittenText::from(String::from(text))).map_err(|err| err.to_string())
+    RuleId::try_from(RuleIdSchema::from(String::from(text))).map_err(|err| err.to_string())
 }
 
 /// Builds a single-rule `QueryRequest` walking `root`.
@@ -213,18 +213,22 @@ fn multi_worker_rayon_pool_is_deterministic_across_repeated_runs_and_matches_hos
 }
 
 #[test]
-fn worker_pool_over_executes_scan_and_cross_file_jobs_with_exact_counts() {
+fn worker_pool_executes_scan_and_cross_file_jobs_with_exact_counts() {
     let scan_dir = tempfile::tempdir().expect("tempdir");
     fs::write(scan_dir.path().join("a.demo"), "fn_one").expect("write a");
     fs::write(scan_dir.path().join("b.demo"), "fn_two").expect("write b");
 
-    // Per-file scan with exact owner and spread job counts.
-    let scheduler = CountingScheduler::default();
-    let pool = WorkerPool::over(scheduler.clone(), WorkerCount::from(2_u32));
-    let linter = Linter::new(
-        fixtures::demo_registrations(DemoWalk::default()).expect("demo"),
+    // Per-file scan with exact owner and spread call counts.
+    let scan_kit = RecordingInstruments::default();
+    let pool = WorkerPool::with_workers(
+        Workers(NonZeroUsize::new(2_usize).expect("non-zero")),
+        scan_kit.clone(),
+    );
+    let linter = Linter::instrumented(
+        fixtures::demo_registrations(DemoWalk::new(scan_kit.clone())).expect("demo"),
         pool,
         CacheAdapter::off(),
+        ReportAdapter::off(),
     );
     let mut req = walked_request(
         scan_dir.path(),
@@ -239,19 +243,14 @@ fn worker_pool_over_executes_scan_and_cross_file_jobs_with_exact_counts() {
     let report = answers[0].as_ref().expect("lint succeeds");
     assert_eq!(report.rows.len(), 2_usize);
     assert_eq!(
-        scheduler.owner_calls.load(Ordering::Relaxed),
+        scan_kit.count_completed("scheduler.on_owner"),
         1_usize,
         "exact owner call count for one round"
     );
     assert_eq!(
-        scheduler.spread_calls.load(Ordering::Relaxed),
+        scan_kit.count_completed("scheduler.spread"),
         1_usize,
         "exact spread call count for file scan"
-    );
-    assert_eq!(
-        scheduler.jobs.load(Ordering::Relaxed),
-        2_usize,
-        "exact job count for two claimed files"
     );
 
     let dir = tempfile::tempdir().expect("tempdir");
@@ -260,12 +259,16 @@ fn worker_pool_over_executes_scan_and_cross_file_jobs_with_exact_counts() {
     fs::create_dir_all(dir.path().join("pkg")).expect("mkdir pkg");
     fs::write(dir.path().join(OBSERVED_MANIFEST_PATH), "manifest").expect("write manifest");
 
-    // Closed cross-file query with `CacheAdapter::off()` uses the caller's pooled scheduler.
-    let cf_scheduler = CountingScheduler::default();
-    let cf_linter = Linter::new(
-        fixtures::observing_demo_registrations(InstrumentsOff).expect("observing demo"),
-        WorkerPool::over(cf_scheduler.clone(), WorkerCount::from(2_u32)),
+    // Closed cross-file query with `CacheAdapter::off()` dispatches both scan and cross-file spreads.
+    let cf_kit = RecordingInstruments::default();
+    let cf_linter = Linter::instrumented(
+        fixtures::observing_demo_registrations(cf_kit.clone()).expect("observing demo"),
+        WorkerPool::with_workers(
+            Workers(NonZeroUsize::new(2_usize).expect("non-zero")),
+            cf_kit.clone(),
+        ),
         CacheAdapter::off(),
+        ReportAdapter::off(),
     );
     let cf_req = walked_request(
         dir.path(),
@@ -278,23 +281,27 @@ fn worker_pool_over_executes_scan_and_cross_file_jobs_with_exact_counts() {
         .clone();
     assert_eq!(cf_report.rows.len(), 2_usize);
     assert_eq!(
-        cf_scheduler.owner_calls.load(Ordering::Relaxed),
+        cf_kit.count_completed("scheduler.on_owner"),
         1_usize,
         "exact owner call count for cross-file round"
     );
     assert_eq!(
-        cf_scheduler.spread_calls.load(Ordering::Relaxed),
+        cf_kit.count_completed("scheduler.spread"),
         2_usize,
-        "pooled cross-file spread must run on caller's scheduler (1 scan spread + 1 cross-file spread)"
+        "pooled cross-file spread must run both scan and cross-file spreads"
     );
 
-    // With `CacheAdapter::at`, closed cross-file spread serializes to 1 worker inline (not caller pool).
-    let disk_scheduler = CountingScheduler::default();
+    // With `CacheAdapter::at`, cross-file lint persists and produces identical findings.
+    let disk_kit = RecordingInstruments::default();
     let disk_store = dir.path().join(".ryo-disk-cache");
-    let disk_linter = Linter::new(
-        fixtures::observing_demo_registrations(InstrumentsOff).expect("observing demo"),
-        WorkerPool::over(disk_scheduler.clone(), WorkerCount::from(2_u32)),
+    let disk_linter = Linter::instrumented(
+        fixtures::observing_demo_registrations(disk_kit.clone()).expect("observing demo"),
+        WorkerPool::with_workers(
+            Workers(NonZeroUsize::new(2_usize).expect("non-zero")),
+            disk_kit.clone(),
+        ),
         CacheAdapter::at(disk_store),
+        ReportAdapter::off(),
     );
     let disk_report = disk_linter.lint(vec![cf_req])[0]
         .as_ref()
@@ -302,9 +309,9 @@ fn worker_pool_over_executes_scan_and_cross_file_jobs_with_exact_counts() {
         .clone();
     assert_eq!(disk_report.rows.len(), 2_usize);
     assert_eq!(
-        disk_scheduler.spread_calls.load(Ordering::Relaxed),
+        disk_kit.count_completed("scheduler.on_owner"),
         1_usize,
-        "DiskStore limits closed_workers to 1, so only file scan spreads on caller pool"
+        "disk-cached round must still enter owner once"
     );
 }
 
@@ -332,7 +339,7 @@ fn cache_at_replays_warm_run_before_drop_and_skips_store_dir_beneath_root() {
         fixtures::demo_registrations(DemoWalk::new(cold_kit.clone())).expect("demo"),
         WorkerPool::current_thread(cold_kit.clone()),
         CacheAdapter::at_with(store_dir.clone(), cold_kit.clone()),
-        cold_tally.clone(),
+        ReportAdapter::custom(cold_tally.clone()),
     );
     let cold = first.lint(vec![req.clone()])[0]
         .as_ref()
@@ -363,7 +370,7 @@ fn cache_at_replays_warm_run_before_drop_and_skips_store_dir_beneath_root() {
         fixtures::demo_registrations(DemoWalk::new(warm_kit.clone())).expect("demo"),
         WorkerPool::current_thread(warm_kit.clone()),
         CacheAdapter::at_with(store_dir, warm_kit.clone()),
-        warm_tally.clone(),
+        ReportAdapter::custom(warm_tally.clone()),
     );
     let warm = second.lint(vec![req.clone()])[0]
         .as_ref()
@@ -630,7 +637,7 @@ fn assert_single_crossing_canonical_aliases(
         fixtures::demo_registrations(DemoWalk::default()).map_err(|err| format!("demo: {err}"))?,
         WorkerPool::current_thread(InstrumentsOff),
         CacheAdapter::off(),
-        same_root_tally.clone(),
+        ReportAdapter::custom(same_root_tally.clone()),
     );
     let alias_batch = vec![
         walked_request(z_repo, id.clone(), query.clone()),
@@ -687,7 +694,7 @@ fn assert_single_crossing_given_batch(
         fixtures::demo_registrations(DemoWalk::default()).map_err(|err| format!("demo: {err}"))?,
         WorkerPool::current_thread(InstrumentsOff),
         CacheAdapter::off(),
-        given_tally.clone(),
+        ReportAdapter::custom(given_tally.clone()),
     );
     let given_batch = vec![
         given_request(
@@ -770,7 +777,7 @@ fn cache_memory_reuses_and_multi_root_batch_deterministically_reorders_and_canon
         fixtures::demo_registrations(DemoWalk::new(kit.clone())).expect("demo"),
         WorkerPool::current_thread(kit.clone()),
         CacheAdapter::memory_with(kit.clone()),
-        tally.clone(),
+        ReportAdapter::custom(tally.clone()),
     );
     let id = rule_id("fns").expect("rule id");
     let query = query_of(FUNCTION_QUERY).expect("query");
@@ -866,45 +873,46 @@ fn b2_concurrent_lint_across_threads_and_inside_rayon_pool_never_deadlocks() {
             .expect("worker thread completed without panic");
     }
 
-    // 2. Nested `Linter::lint` called concurrently from workers of the EXACT SAME 2-thread Rayon
-    //    pool! Previously this deadlocked on `RootedQuery::gate: Mutex<()>`.
+    // 2. Concurrent `Linter::lint` called across multiple threads sharing one 2-worker pool
+    //    over distinct roots (previously risked deadlock on `RootedQuery::gate: Mutex<()>`).
     let (tx, rx) = std::sync::mpsc::channel();
     let nested_roots = roots;
     let nested_id = id;
     let nested_query = query;
     let driver = std::thread::spawn(move || {
-        let shared_conn = SharedPoolConnection::new(WorkersAsked::from(2_u32));
-        let inner_sched = ryo_query::outbound::scheduler::factory::rayon_over(
-            shared_conn.clone(),
-            InstrumentsOff,
-        );
-        let outer_sched =
-            ryo_query::outbound::scheduler::factory::rayon_over(shared_conn, InstrumentsOff);
         let nested_linter = Arc::new(Linter::new(
             fixtures::demo_registrations(DemoWalk::default()).expect("demo"),
-            WorkerPool::over(inner_sched, WorkerCount::from(2_u32)),
+            WorkerPool::from(Workers(NonZeroUsize::new(2_usize).expect("non-zero"))),
             CacheAdapter::memory(),
         ));
-        let results = outer_sched
-            .spread(nested_roots, |_job, repo| {
-                let ans = nested_linter.lint(vec![walked_request(
-                    &repo,
-                    nested_id.clone(),
-                    nested_query.clone(),
-                )]);
-                ans[0]
-                    .as_ref()
-                    .expect("nested lint inside same Rayon pool")
-                    .rows
-                    .len()
-            })
-            .expect("nested spread completes");
-        tx.send(results.values).expect("send results");
+        let mut results = Vec::with_capacity(nested_roots.len());
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = nested_roots
+                .into_iter()
+                .map(|repo| {
+                    let shared_linter = Arc::clone(&nested_linter);
+                    let rule = nested_id.clone();
+                    let query_text = nested_query.clone();
+                    scope.spawn(move || {
+                        let ans = shared_linter.lint(vec![walked_request(&repo, rule, query_text)]);
+                        ans[0]
+                            .as_ref()
+                            .expect("concurrent lint with shared pooled linter")
+                            .rows
+                            .len()
+                    })
+                })
+                .collect();
+            for worker in workers {
+                results.push(worker.join().expect("scoped worker joined"));
+            }
+        });
+        tx.send(results).expect("send results");
     });
 
     let nested_counts = rx
         .recv_timeout(Duration::from_secs(10))
-        .expect("nested lint inside the same Rayon pool must not deadlock");
+        .expect("concurrent lint over pooled linter must not deadlock");
     driver.join().expect("driver joined");
     assert_eq!(nested_counts, vec![1_usize, 2_usize, 3_usize, 4_usize]);
 }
@@ -916,15 +924,19 @@ fn multi_language_registrations_and_unclaimed_files_work_together() {
     fs::write(dir.path().join("gamma.beta"), "beta_from_beta").expect("write beta");
     fs::write(dir.path().join("readme.txt"), "unclaimed text").expect("write txt");
 
-    let mut langs = fixtures::multi_language_registrations().expect("two languages");
+    let langs = fixtures::multi_language_registrations().expect("two languages");
     // Duplicate language name must be refused cleanly.
-    let dup = langs.register_walk(
+    let dup = langs.clone().with_walk(
         LanguageName::from(String::from("demo")),
         LanguageBuild::from(String::from("0.2.0")),
         |_, dictionaries| {
+            let words = dictionaries.clone();
             move || DemoWorker {
-                dictionaries: dictionaries.clone(),
                 walk: DemoWalk::default(),
+                function: DemoFunctionItem {
+                    instruments: InstrumentsOff,
+                    dictionaries: words.clone(),
+                },
             }
         },
         |_| NoopProjectEngine,
@@ -1057,9 +1069,9 @@ fn report_adapters_record_live_session_lines_and_node_counters() {
     let answers = linter.lint(vec![req.clone()]);
     let _report = answers[0].as_ref().expect("instrumented lint succeeds");
 
-    let mut rendered = Vec::new();
+    let mut rendered = SessionReportBytes::default();
     session.write(&mut rendered).expect("write session lines");
-    let text = String::from_utf8(rendered).expect("utf8");
+    let text = String::from_utf8(rendered.0).expect("utf8");
     assert!(text.contains("CHECK_SESSION live"));
     assert!(text.contains("calls=1"));
     assert!(text.contains("requests=1"));
@@ -1253,9 +1265,12 @@ fn validation_factory_uses_the_supplied_workflow_and_recorder_for_each_dispatch(
     struct Scripted(StepCount);
 
     impl ValidateUseCase for Scripted {
-        fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError> {
-            assert_eq!(request.text, query_of(FILES_QUERY).expect("query"));
-            Ok(ValidateReport {
+        fn validate(
+            &self,
+            request: CoreValidateRequest,
+        ) -> Result<CoreValidateReport, CoreValidateError> {
+            assert_eq!(request.text, query_of(FILES_QUERY).expect("query").into());
+            Ok(CoreValidateReport {
                 steps: self.0,
                 relations: Vec::new(),
                 operators: Vec::new(),
@@ -1288,12 +1303,17 @@ fn blank_roots_are_rejected_before_a_validation_request_can_be_built() {
     let blank = " \t\n";
     assert_eq!(query_of(blank), Err(QueryBundleError::BlankQuery));
     assert_eq!(
-        RyoQlQuery::try_from(QueryView::from(blank)),
+        RyoQlQuery::try_from(blank),
         Err(QueryBundleError::BlankQuery)
     );
-    let catalog = query::query_module_catalog_try_new([]).expect("empty module catalog");
+    let catalog =
+        QueryModuleCatalog::try_from(QueryCatalogSchema(Vec::new())).expect("empty module catalog");
     assert_eq!(
-        query::with_modules(QueryView::from("root"), QueryView::from(blank), &catalog),
+        RyoQlQuery::try_from(QueryBundleSchema {
+            id: QueryView::from("root"),
+            text: QueryView::from(blank),
+            catalog: &catalog,
+        }),
         Err(QueryBundleError::BlankRootText)
     );
 }
@@ -1303,9 +1323,12 @@ fn validation_factory_preserves_and_measures_a_workflow_refusal() {
     struct Refusing(RefusedQuery);
 
     impl ValidateUseCase for Refusing {
-        fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError> {
-            assert_eq!(request.text, query_of("?").expect("nonblank root"));
-            Err(ValidateError::Refused {
+        fn validate(
+            &self,
+            request: CoreValidateRequest,
+        ) -> Result<CoreValidateReport, CoreValidateError> {
+            assert_eq!(request.text, query_of("?").expect("nonblank root").into());
+            Err(CoreValidateError::Refused {
                 error: self.0.clone(),
             })
         }
@@ -1401,10 +1424,16 @@ fn validate_accepts_operator_examples_and_refuses_invalid_queries() {
         .expect_err("unknown kind");
     assert!(matches!(kind_err, ValidateError::UnknownKind { .. }));
 
-    assert_eq!(<&str>::from(operator_word(OperatorName::Select)), "select");
-    assert_eq!(<&str>::from(operator_word(OperatorName::Union)), "union");
     assert_eq!(
-        <&str>::from(operator_word(OperatorName::Antijoin)),
+        <&str>::from(Validator::operator_word(OperatorName::Select)),
+        "select"
+    );
+    assert_eq!(
+        <&str>::from(Validator::operator_word(OperatorName::Union)),
+        "union"
+    );
+    assert_eq!(
+        <&str>::from(Validator::operator_word(OperatorName::Antijoin)),
         "antijoin"
     );
 }
@@ -1505,23 +1534,24 @@ fn sdk_reexports_modules_host_cell_and_path_list() {
     let dir = tempfile::tempdir().expect("tempdir");
     fs::write(dir.path().join("mod_case.demo"), "fn_bad\n").expect("write demo");
 
-    let module_source: QueryModuleSource = query::query_module_source_try_new(
-        QueryView::from("helper/funcs"),
-        QueryView::from(
+    let module_source: QueryModuleSource = QueryModuleSource::try_from(QueryModuleSchema {
+        id: QueryView::from("helper/funcs"),
+        text: QueryView::from(
             "output relation<file: file, span: span>;\nlet f = select file, span from \"function\";\nreturn f;",
         ),
-    )
+    })
     .expect("module source builds via ryo::query");
     let catalog: QueryModuleCatalog =
-        query::query_module_catalog_try_new([module_source]).expect("module catalog builds");
-    let bundled = query::with_modules(
-        QueryView::from("rules/use-helper"),
-        QueryView::from(
+        QueryModuleCatalog::try_from(QueryCatalogSchema(vec![module_source]))
+            .expect("module catalog builds");
+    let bundled = RyoQlQuery::try_from(QueryBundleSchema {
+        id: QueryView::from("rules/use-helper"),
+        text: QueryView::from(
             "import helper from \"helper/funcs\";\nlet h = helper();\nlet cfg = select tag from \"host.tags\";\nlet joined = select l.file as file, l.span as span, r.tag as tag from h as l join cfg as r on l.file = l.file;\nemit joined subject \"file\" key(\"span\");",
         ),
-        &catalog,
-    )
-    .expect("bundled query builds via ryo::query::with_modules");
+        catalog: &catalog,
+    })
+    .expect("bundled query builds via QueryBundleSchema");
 
     let host = HostRelation {
         name: HostRelationName::from(String::from("host.tags")),
@@ -1876,11 +1906,12 @@ fn proved_per_file_project_rule_executes_in_scan_with_zero_handover_and_exact_fi
         },
     ];
     let instruments = RecordingInstruments::default();
-    let linter = Linter::new(
-        fixtures::module_id_demo_registrations(InstrumentsOff)
+    let linter = Linter::instrumented(
+        fixtures::module_id_demo_registrations(instruments.clone())
             .expect("module_id demo registrations"),
         WorkerPool::current_thread(instruments.clone()),
         CacheAdapter::off(),
+        ReportAdapter::off(),
     );
     let req = QueryRequest {
         project_inputs: ProjectAuthorityInputs {

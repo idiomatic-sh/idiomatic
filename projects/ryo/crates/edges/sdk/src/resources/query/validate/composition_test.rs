@@ -1,12 +1,16 @@
 //! Substitute the validator without changing the SDK entry or the request.
+use super::errors::ValidateError;
 use super::interface::ValidateEntryServicePort as _;
+use super::types::{RyoQlQuery, ValidateRequest};
 use crate::cases::{Case, CaseName, Expect, Word};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use ryo_operators::StepCount;
-use ryo_ryoql::{QueryView, RyoQlQuery};
-use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
+use ryo_operators::run::types::StepCount;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery as CoreRyoQlQuery;
+use ryo_validate::inbound::use_cases::validate::errors::ValidateError as CoreValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
-use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, ValidateRequest};
+use ryo_validate::inbound::use_cases::validate::types::{
+    ValidateReport as CoreValidateReport, ValidateRequest as CoreValidateRequest,
+};
 use std::sync::{Arc, Mutex, PoisonError};
 
 const QUERY: &str =
@@ -15,14 +19,17 @@ const QUERY: &str =
 struct ScriptedValidation(StepCount);
 
 impl ValidateUseCase for ScriptedValidation {
-    fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError> {
-        assert_eq!(request.text, query());
+    fn validate(
+        &self,
+        request: CoreValidateRequest,
+    ) -> Result<CoreValidateReport, CoreValidateError> {
+        assert_eq!(request.text, CoreRyoQlQuery::from(query()));
         assert!(
             request.hosted.is_empty()
                 && request.observations.is_empty()
                 && request.named.is_empty()
         );
-        Ok(ValidateReport {
+        Ok(CoreValidateReport {
             steps: self.0,
             relations: Vec::new(),
             operators: Vec::new(),
@@ -86,7 +93,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn query() -> RyoQlQuery {
-    RyoQlQuery::try_from(QueryView::from(QUERY)).expect("valid test query")
+    RyoQlQuery::try_from(QUERY).expect("valid test query")
 }
 
 fn subject(input: Input) -> Result<Value, Failure> {

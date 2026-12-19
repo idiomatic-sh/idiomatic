@@ -1,7 +1,9 @@
 //! Query lint dispatch.
+
 pub(crate) mod composition;
 pub(crate) mod constants;
 mod entry;
+pub(crate) mod errors;
 pub(crate) mod factory;
 pub(crate) mod interface;
 pub(crate) mod schemas;

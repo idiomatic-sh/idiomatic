@@ -1,24 +1,12 @@
 //! Dispatch requests through the workflow held by the SDK validator.
+
+use super::errors::ValidateError;
 use super::interface::ValidateEntryServicePort;
 use super::schemas;
-use super::types::{ValidationPoint, Validator};
+use super::types::{ValidateReport, ValidateRequest, ValidationPoint};
 use instrumentation::Instruments;
-use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
-use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, ValidateRequest};
-
-impl<U: ValidateEntryServicePort> Validator<U> {
-    /// Validates a RyoQL query against the registered languages without running it over a
-    /// repository.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ValidateError`] when syntax, typing, lowering, or kind checking refuses the
-    /// query.
-    pub fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError> {
-        self.inner.validate(request)
-    }
-}
+use ryo_validate::inbound::use_cases::validate::types::ValidateRequest as CoreValidateRequest;
 
 /// Bind one workflow to the SDK recorder for every dispatch.
 pub(super) struct ValidateEntryService<V, I> {
@@ -43,7 +31,10 @@ impl<V: ValidateUseCase, I: Instruments> ValidateEntryServicePort for ValidateEn
         let checked = schemas::read(request)?;
         self.instruments
             .measure(ValidationPoint::Dispatch.into(), || {
-                self.workflow.validate(checked)
+                self.workflow
+                    .validate(CoreValidateRequest::from(checked))
+                    .map(ValidateReport::from)
+                    .map_err(ValidateError::from)
             })
     }
 }

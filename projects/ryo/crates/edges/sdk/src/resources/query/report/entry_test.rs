@@ -1,10 +1,9 @@
 //! Unit tests for `query report` selectors, `RoundCountSchema` production filtering, and
 //! session history formatting.
-use super::types::ReportAdapter;
+use super::types::{ReportAdapter, RoundTally, SessionReportBytes};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use ryo_query::{RoundTally, SessionReportOutboundPort as _};
 use ryo_table::table::types::Count;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -150,9 +149,9 @@ fn subject(choice: ReportChoice) -> Result<ReportOutcome, &'static str> {
             let report = ReportAdapter::check_session_line();
             let sink = report.clone();
             sink.round(&one_call);
-            let mut out = Vec::new();
+            let mut out = SessionReportBytes::default();
             report.write(&mut out).map_err(|_err| "write failed")?;
-            let rendered = String::from_utf8(out).map_err(|_err| "utf8 failed")?;
+            let rendered = String::from_utf8(out.0).map_err(|_err| "utf8 failed")?;
             Ok(ReportOutcome::SessionLine {
                 has_live_header: rendered.contains("CHECK_SESSION live"),
                 has_expected_calls: rendered.contains("calls=1"),
@@ -162,9 +161,9 @@ fn subject(choice: ReportChoice) -> Result<ReportOutcome, &'static str> {
         ReportChoice::CheckSessionLineSkipsEmptyRound => {
             let report = ReportAdapter::check_session_line();
             report.round(&RoundTally::default());
-            let mut out = Vec::new();
+            let mut out = SessionReportBytes::default();
             report.write(&mut out).map_err(|_err| "write failed")?;
-            let rendered = String::from_utf8(out).map_err(|_err| "utf8 failed")?;
+            let rendered = String::from_utf8(out.0).map_err(|_err| "utf8 failed")?;
             Ok(ReportOutcome::SessionLine {
                 has_live_header: rendered.contains("CHECK_SESSION live"),
                 has_expected_calls: rendered.contains("calls=1"),
@@ -175,9 +174,12 @@ fn subject(choice: ReportChoice) -> Result<ReportOutcome, &'static str> {
             let kit = ReportKit::default();
             let report = ReportAdapter::check_session_line_with(kit.clone());
             report.round(&one_call);
-            let mut out = Vec::new();
-            report.write(&mut out).map_err(|_err| "write failed")?;
-            let rendered = String::from_utf8(out).map_err(|_err| "utf8 failed")?;
+            let mut out = SessionReportBytes::default();
+            report
+                .into_writer()
+                .write(&mut out)
+                .map_err(|_err| "write failed")?;
+            let rendered = String::from_utf8(out.0).map_err(|_err| "utf8 failed")?;
             let outcome = match kit
                 .outcomes
                 .lock()

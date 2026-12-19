@@ -6,43 +6,62 @@
     reason = "integration allocation test fails fast when SDK setup or query execution fails"
 )]
 use dhat::{Alloc, HeapStats, Profiler};
-use instrumentation::{Instruments as _, Off as InstrumentsOff};
+use instrumentation::Off as InstrumentsOff;
 use ryo::query::{
     CacheAdapter, CaseSource, ClosedInventory, Corpus, ExecutablePermission, FilePath,
     GivenProjectInventory, LanguageName, LanguageRegistrations, LintEntryServicePort, Linter,
     NamedQuery, ProjectAuthorityInputs, ProjectSearchScope, QueryApplicability, QueryRequest,
-    QueryText, RepositorySource, RuleId, RyoQlQuery, SourceLanguage, SourceText, ValidateRequest,
-    Validator, WorkerPool, WrittenText,
+    QueryTextSchema, RepositorySource, RuleId, RuleIdSchema, RyoQlQuery, SourceLanguage,
+    SourceText, ValidateRequest, Validator, WorkerPool,
 };
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::{
+    Bytes, FixedNames, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
+    SyntaxCompleteness,
+};
+use ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as FillDispatch;
+use ryo_language::connection::concepts::fillers::interface::{
+    FileNotes, FillersServicePort as Fillers, NamedFills,
+};
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::manifest::types::{
+    PerFileSupport, ProjectRequest, Resolved,
+};
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::{
+    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
+};
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::errors::{ProjectError, WalkError};
+use ryo_language::connection::types::{
+    Coverage, FileCompleteness, FileRelation, Fill, FillCompleteness, LanguageBuild, ProjectUse,
+    Recognition, WalkRequest,
+};
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::{
+    WalkProviderServicePort, WalkServicePort,
+};
+use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
 use ryo_language::{
-    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionaries, Dictionary,
-    Element, Expansions, FieldNames, FileColumns, FileCompleteness, FileNotes, FileRelation,
-    FileSummary, Fill, FillCompleteness, FillDispatch, FillItem, Fillers, FixedNames, Function,
-    FunctionRow, KindBits, LanguageBuild, ManifestName, NameText, NamedFills, NoSyntaxRenderer,
-    ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
-    ParsedVisitServicePort, PerFileSupport, Position, PrimaryFileRole, ProjectEngine,
-    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectUse, Recognition,
-    Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, Symbols,
-    SyntaxCompleteness, TableFill, TextBytes, TextCarriage, TreeRead, UnknownName, WalkError,
-    WalkKinds, WalkRequest, WalkVocabulary,
+    AbsenceCause, CellsServicePort as _, Demand, Dictionary, Element, Expansions, FileColumns,
+    FileSummary, Function, FunctionRow, InternServicePort, KindBits, NameText, Offset,
+    OptionalCapability, Position, Relation, RowsServicePort as Rows, Symbol, TableFillServicePort,
+    TextBytes, TextCarriage, TreeReadServicePort as TreeRead, TreesServicePort, UnknownName,
 };
-use ryo_relations::DescriptionService;
 use ryo_relations::catalog::types::Provenance;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::description::interface::Description as _;
+use ryo_relations::description::interface::DescriptionServicePort as _;
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::FieldCode;
-use ryo_tree::trees::interface::TreesServicePort;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[global_allocator]
 static ALLOCATOR: Alloc = Alloc;
-
-/// Minimal deterministic `WalkProviderServicePort` recognizing `.demo` files for SDK DHAT allocation tests.
-#[derive(Clone, Copy, Default)]
-struct AllocDemoWalk<Words>(Words);
 
 /// Per-file state lent to `AllocDemoWalk` fillers.
 struct AllocFileState<'f> {
@@ -55,45 +74,43 @@ struct AllocFileState<'f> {
 }
 
 /// Filler writing one `FunctionRow` per `fn_` token.
-struct AllocFunctionItem<'a, Words> {
-    instruments: &'a InstrumentsOff,
-    dictionaries: &'a Words,
+#[derive(Clone)]
+struct AllocFunctionItem<I, Words> {
+    /// Measuring kit.
+    instruments: I,
+    /// Shared dictionary service.
+    dictionaries: Words,
 }
 
-impl<Words: Dictionaries<Instruments = InstrumentsOff>> FillItem for AllocFunctionItem<'_, Words> {
-    type Instruments = InstrumentsOff;
-    type Relation = Function;
-    type File<'f> = <AllocDemoWalk<Words> as Fillers>::File<'f>;
-
-    ryo_language::fills! {
-        method AllocFunctionItem, self, instruments = self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<FunctionRow>,
-        ) {
-        // These fixtures publish one segment, with all tokens following the nodes.
+ryo_language::fills! {
+    AllocFunctionItem<I, Words: InternServicePort> => Function, file<'f>(AllocFileState<'f>) |file, words, rows, kit, worker| {
         let summary = FileSummary::from(file.tree);
+        let cells = ryo_relations::cells::factory::new(kit.clone());
         for idx in usize::from(summary.nodes)..usize::from(summary.elements) {
             let at = Position::from(u32::try_from(idx).unwrap_or(u32::MAX));
             let element = Element::from((file.tree, at));
-            if element.kind == KindBits::from(2_u16)
-            {
+            if element.kind == KindBits::from(2_u16) {
                 let span = element.span;
                 let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
                 let end = usize::try_from(u32::from(span.end)).unwrap_or(start);
                 let text = file.source.get(start..end).unwrap_or(&[]);
-                let sym = Symbol::from(u32::from(self.dictionaries.intern(words, TextBytes::from(text))));
+                let sym = Symbol::from(u32::from(worker.dictionaries.intern(words, TextBytes::from(text))));
                 rows.write(FunctionRow {
-                    id: CellsService.node_id(file.file, at),
+                    id: cells.node_id(file.file, at),
                     name: sym,
                     file: file.file,
                     span,
                 });
             }
         }
-        }
     }
+}
+
+/// Minimal deterministic `WalkProviderServicePort` recognizing `.demo` files for SDK DHAT allocation tests.
+#[derive(Clone)]
+struct AllocDemoWalk<Words> {
+    /// Function relation filler.
+    function: AllocFunctionItem<InstrumentsOff, Words>,
 }
 
 macro_rules! all_but_alloc_entry {
@@ -109,14 +126,14 @@ macro_rules! all_but_alloc {
     };
 }
 
-impl<Words: Dictionaries<Instruments = InstrumentsOff>> Fillers for AllocDemoWalk<Words> {
+impl<Words: InternServicePort<Instruments = InstrumentsOff>> Fillers for AllocDemoWalk<Words> {
     type Instruments = InstrumentsOff;
     fn instruments(&self) -> &Self::Instruments {
         &InstrumentsOff
     }
     type File<'f> = AllocFileState<'f>;
     type Renderer = NoSyntaxRenderer;
-    ryo_language::each_relation!(all_but_alloc);
+    ryo_relations::each_relation!(all_but_alloc);
 
     fn function(
         &self,
@@ -126,18 +143,14 @@ impl<Words: Dictionaries<Instruments = InstrumentsOff>> Fillers for AllocDemoWal
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
         FillDispatch::filled(
-            &AllocFunctionItem {
-                dictionaries: &self.0,
-                instruments: &InstrumentsOff,
-            },
+            &mut ryo_language::fills!(@bind &self.function, rows),
             file,
             words,
             demand,
-            rows,
         )
     }
 
-    fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -146,7 +159,8 @@ impl<Words: Dictionaries<Instruments = InstrumentsOff>> Fillers for AllocDemoWal
 
     fn coverage(&self, relation: Relation) -> Coverage {
         if relation == Relation::Function
-            || DescriptionService.provenance_of(relation) == Provenance::Engine
+            || ryo_relations::description::factory::new(InstrumentsOff).provenance_of(relation)
+                == Provenance::Engine
         {
             Coverage::Answers
         } else {
@@ -154,21 +168,19 @@ impl<Words: Dictionaries<Instruments = InstrumentsOff>> Fillers for AllocDemoWal
         }
     }
 
-    fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, _file: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
-        Sink: TableFill + ?Sized,
+        Sink: TableFillServicePort + ?Sized,
     {
         NamedFills::Unsupported
     }
 
-    fn notes() -> FileNotes<Self> {
-        FileNotes::FromFile(|_, out| {
-            *out = Bytes::default();
-        })
+    fn notes(&self) -> FileNotes<Self> {
+        FileNotes::Absent
     }
 
     fn spells(&self, kind: KindBits) -> TextCarriage {
@@ -204,10 +216,13 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
     }
 }
 
-impl<Words: Dictionaries<Instruments = InstrumentsOff>> WalkProviderServicePort
+impl<Words: InternServicePort<Instruments = InstrumentsOff>> WalkProviderServicePort
     for AllocDemoWalk<Words>
 {
-    type Scratch = ();
+    type Scratch = EmptyScratchReader;
+    fn parser_scratch(&self) -> Self::Scratch {
+        EmptyScratchReader
+    }
     type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
     const KIND_COUNT: Count = Count(3_usize);
@@ -257,13 +272,19 @@ impl<Words: Dictionaries<Instruments = InstrumentsOff>> WalkProviderServicePort
 }
 
 impl<
-    Words: Dictionaries<Instruments = InstrumentsOff>,
+    Words: InternServicePort<Instruments = InstrumentsOff>,
     Tree: TreeRead,
     V: ParsedVisitServicePort<AllocDemoWalk<Words>>,
-> WalkUseCase for WalkUseCaseImpl<(&AllocDemoWalk<Words>, &mut Tree, &mut (), &mut V)>
+> WalkServicePort
+    for WalkUseCaseImpl<(
+        &AllocDemoWalk<Words>,
+        &mut Tree,
+        &mut EmptyScratchReader,
+        &mut V,
+    )>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
-        let (_, tree, (), visit) = &mut self.0;
+        let (_, tree, _, visit) = &mut self.0;
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
         tree.enter_node(
@@ -307,10 +328,10 @@ impl<
     }
 }
 
-/// No-op `ProjectEngine` for allocation benchmarks.
+/// No-op `LinkedServicePort` for allocation benchmarks.
 struct AllocProject;
 
-impl ProjectEngine for AllocProject {
+impl LinkedServicePort for AllocProject {
     fn coverage(&self, _relation: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
@@ -360,15 +381,25 @@ impl ProjectEngine for AllocProject {
 /// Builds a `LanguageRegistrations` bundle with `AllocDemoWalk`.
 fn alloc_languages() -> LanguageRegistrations<
     InstrumentsOff,
-    impl Dictionaries<Instruments = InstrumentsOff>,
+    impl InternServicePort<Instruments = InstrumentsOff>,
     impl TreesServicePort,
+    impl SymbolTableServicePort + Clone + Send + Sync + 'static,
+    impl WalkEngineServicePort + 'static,
+    impl LinkedServicePort + 'static,
 > {
-    let mut bundle = LanguageRegistrations::instrumented(InstrumentsOff);
-    let _ord = bundle
-        .register_walk(
+    let (bundle, _ord) = LanguageRegistrations::instrumented(InstrumentsOff)
+        .with_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
-            |_, dictionaries| move || AllocDemoWalk(dictionaries.clone()),
+            |_, dictionaries| {
+                let words = dictionaries.clone();
+                move || AllocDemoWalk {
+                    function: AllocFunctionItem {
+                        instruments: InstrumentsOff,
+                        dictionaries: words.clone(),
+                    },
+                }
+            },
             |_| AllocProject,
         )
         .expect("unique registration");
@@ -397,10 +428,11 @@ const FUNC_QUERY: &str =
 
 /// Builds one in-memory `QueryRequest` with `rule_count` rules and `file_count` `.demo` files.
 fn build_request(rule_prefix: &str, rule_count: usize, file_count: usize) -> QueryRequest {
-    let query = RyoQlQuery::try_from(QueryText::from(String::from(FUNC_QUERY))).expect("query");
+    let query =
+        RyoQlQuery::try_from(QueryTextSchema::from(String::from(FUNC_QUERY))).expect("query");
     let mut rules = BTreeMap::new();
     for rule_idx in 0_usize..rule_count {
-        let id = RuleId::try_from(WrittenText::from(format!("{rule_prefix}_{rule_idx:02}")))
+        let id = RuleId::try_from(RuleIdSchema::from(format!("{rule_prefix}_{rule_idx:02}")))
             .expect("rule id");
         let _prev = rules.insert(
             id,
@@ -631,7 +663,8 @@ fn assert_warm_memory_and_validate_zero_leak() {
 
     // 5. Zero-leak proof across repeated `Validator::validate` calls.
     let validator = Validator::new(alloc_languages());
-    let query = RyoQlQuery::try_from(QueryText::from(String::from(FUNC_QUERY))).expect("query");
+    let query =
+        RyoQlQuery::try_from(QueryTextSchema::from(String::from(FUNC_QUERY))).expect("query");
     let _warm_val = validator
         .validate(ValidateRequest {
             text: query.clone(),

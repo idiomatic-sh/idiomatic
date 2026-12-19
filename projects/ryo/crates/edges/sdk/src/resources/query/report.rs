@@ -1,8 +1,6 @@
 //! `query report`: session report sinks and tally vocabulary.
-pub use interface::ReportDelivery;
-pub use ryo_query::RoundTally;
-pub use ryo_query::SessionReportOutboundPort;
-pub use types::SessionLineWriter;
+pub use interface::{ReportDelivery, ReportEntryServicePort};
+pub use types::{RoundTally, SessionFailureReason, SessionLineWriter, SessionReportBytes};
 
 pub(crate) mod composition;
 pub(crate) mod connections;
