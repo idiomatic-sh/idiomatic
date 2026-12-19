@@ -2153,3 +2153,64 @@ fn single_probe_budget_on_cross_file_runner_verify_and_strict_root_canonicalizat
         assert_eq!(sym_report.rows.len(), 2_usize);
     }
 }
+
+#[test]
+fn given_isolation_empty_listed_root_and_unidentified_session_tally() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("alpha.demo"), "fn_alpha").expect("write alpha");
+
+    // 1. `Corpus::Given` with `CacheAdapter::at(dir)` performs ZERO disk I/O in the cache dir.
+    let given_cache_dir = tempfile::tempdir().expect("given cache dir");
+    let given_linter = Linter::new(
+        fixtures::demo_registrations(DemoWalk::default()).expect("demo"),
+        WorkerPool::current_thread(InstrumentsOff),
+        CacheAdapter::at(given_cache_dir.path().to_path_buf()),
+    );
+    let given_answers = given_linter.lint(vec![given_request(
+        Path::new("virtual-root"),
+        rule_id("fns").expect("rule id"),
+        query_of(FUNCTION_QUERY).expect("query"),
+        vec![CaseSource {
+            path: FilePath::from(String::from("in_mem.demo")),
+            text: SourceText::from(String::from("fn_mem")),
+            executable: ExecutablePermission::default(),
+        }],
+    )]);
+    let given_report = given_answers[0]
+        .as_ref()
+        .expect("Corpus::Given succeeds with CacheAdapter::at");
+    assert_eq!(given_report.rows.len(), 1_usize);
+    assert_eq!(
+        fs::read_dir(given_cache_dir.path())
+            .expect("read cache dir")
+            .count(),
+        0_usize,
+        "Corpus::Given must write zero files into CacheAdapter::at directory"
+    );
+
+    // 2. Empty disk root `""` is rejected with `Io(Corpus)` even with `CorpusListing::Listed`.
+    let linter = Linter::new(
+        fixtures::demo_registrations(DemoWalk::default()).expect("demo"),
+        WorkerPool::current_thread(InstrumentsOff),
+        CacheAdapter::off(),
+    );
+    let mut empty_listed_req = walked_request(
+        Path::new(""),
+        rule_id("fns").expect("rule id"),
+        query_of(FUNCTION_QUERY).expect("query"),
+    );
+    empty_listed_req.corpus = Corpus::Disk(CorpusListing::Listed(PathList(vec![FilePath::from(
+        String::from("Cargo.toml"),
+    )])));
+    let empty_answers = linter.lint(vec![empty_listed_req]);
+    assert!(
+        matches!(
+            empty_answers.as_slice(),
+            [Err(QueryError::Io {
+                what: Port::Corpus,
+                ..
+            })]
+        ),
+        "empty root with CorpusListing::Listed must fail with Io(Corpus), got {empty_answers:?}"
+    );
+}

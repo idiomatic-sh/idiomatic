@@ -143,17 +143,21 @@ impl From<CoreQueryError> for RunError {
                 plans,
             },
             CoreQueryError::PathNotText { path } => Self::PathNotText { path },
-            CoreQueryError::Query { reason } => Self::Query {
-                reason: QueryDiagnostic::from(reason),
-            },
+            CoreQueryError::Query { reason } | CoreQueryError::Unrunnable { reason, .. } => {
+                Self::Query {
+                    reason: QueryDiagnostic::from(reason),
+                }
+            }
+            other @ (CoreQueryError::MissingParameter { .. } | CoreQueryError::Rule { .. }) => {
+                Self::Query {
+                    reason: QueryDiagnostic::from(other.to_string()),
+                }
+            }
             other @ (CoreQueryError::DuplicateHostRelation { .. }
             | CoreQueryError::HostCellKind { .. }
             | CoreQueryError::HostRowWidth { .. }
-            | CoreQueryError::MissingParameter { .. }
             | CoreQueryError::ObservationBindings { .. }
-            | CoreQueryError::Rule { .. }
-            | CoreQueryError::SourceLanguage { .. }
-            | CoreQueryError::Unrunnable { .. }) => Self::Language {
+            | CoreQueryError::SourceLanguage { .. }) => Self::Language {
                 reason: QueryDiagnostic::from(other.to_string()),
             },
         }

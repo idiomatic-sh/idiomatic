@@ -133,6 +133,46 @@ fn check_contained_relative(relative: &Path) -> PathContainment {
     state
 }
 
+/// Checks whether `full` (and its symlink targets or deepest existing ancestor) remains strictly
+/// beneath `canonical_root`.
+fn check_symlink_containment(canonical_root: &Path, full: &Path) -> PathContainment {
+    if let Ok(canon_full) = std::fs::canonicalize(full) {
+        return if canon_full.starts_with(canonical_root) {
+            PathContainment::Contained
+        } else {
+            PathContainment::Escapes
+        };
+    }
+    if let Ok(link_target) = std::fs::read_link(full) {
+        let resolved = if link_target.is_absolute() {
+            link_target
+        } else {
+            full.parent()
+                .map_or_else(|| link_target.clone(), |parent| parent.join(&link_target))
+        };
+        if let Some(normalized) = cache_types::resolve_absolute(None, &resolved)
+            && !normalized.starts_with(canonical_root)
+        {
+            return PathContainment::Escapes;
+        }
+        if !resolved.starts_with(canonical_root) {
+            return PathContainment::Escapes;
+        }
+    }
+    let mut ancestor = full.parent();
+    while let Some(dir) = ancestor {
+        if let Ok(canon_dir) = std::fs::canonicalize(dir) {
+            return if canon_dir.starts_with(canonical_root) {
+                PathContainment::Contained
+            } else {
+                PathContainment::Escapes
+            };
+        }
+        ancestor = dir.parent();
+    }
+    PathContainment::Escapes
+}
+
 impl MissingServicePort for MissingContributionService {
     fn missing_contribution(&self, root: &RootPath, path: &FilePath) -> ToolMessage {
         if self.mode == MissingProbeMode::GivenOnly {
@@ -143,7 +183,13 @@ impl MissingServicePort for MissingContributionService {
         if root_str.is_empty() || check_contained_relative(rel_path) == PathContainment::Escapes {
             return ToolMessage::from(PATH_ESCAPES_ROOT_MESSAGE.to_owned());
         }
-        let full = Path::new(root_str).join(rel_path);
+        let Ok(canonical_root) = std::fs::canonicalize(root_str) else {
+            return ToolMessage::from(PATH_ESCAPES_ROOT_MESSAGE.to_owned());
+        };
+        let full = canonical_root.join(rel_path);
+        if check_symlink_containment(&canonical_root, &full) == PathContainment::Escapes {
+            return ToolMessage::from(PATH_ESCAPES_ROOT_MESSAGE.to_owned());
+        }
         match File::open(&full) {
             Ok(_) => ToolMessage::from(CANNOT_READ_FILE_MESSAGE.to_owned()),
             Err(error) => ToolMessage::from(error.to_string()),

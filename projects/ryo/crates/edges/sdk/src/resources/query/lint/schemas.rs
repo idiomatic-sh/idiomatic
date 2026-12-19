@@ -19,8 +19,12 @@ const UNCLOSED_CLASS_MESSAGE: &str = "unclosed character class `[`";
 const EMPTY_CLASS_MESSAGE: &str = "empty character class `[]`";
 /// Refusal message emitted when a glob character range has start > end.
 const REVERSED_RANGE_MESSAGE: &str = "character class range start exceeds end";
+/// Refusal message emitted when a glob character class chains two ranges (`[a-z-A]`).
+const CHAINED_RANGE_MESSAGE: &str = "chained character class range is not valid";
 /// Refusal message emitted when a glob alternation brace is never closed.
 const UNCLOSED_ALT_MESSAGE: &str = "unclosed alternation `{`";
+/// Refusal message emitted when a glob alternation nests braces (`{a,{b}}`).
+const NESTED_ALT_MESSAGE: &str = "nested alternation `{` is not supported";
 /// Refusal message emitted when a closing alternation brace has no opener.
 const UNMATCHED_ALT_MESSAGE: &str = "unmatched closing brace `}`";
 /// Refusal message emitted when a glob ends with a dangling escape backslash.
@@ -41,13 +45,16 @@ fn validate_glob_syntax(pattern: &str) -> Result<(), &'static str> {
                 }
             }
             '{' => {
-                brace_depth = brace_depth.saturating_add(1_usize);
+                if brace_depth > 0_usize {
+                    return Err(NESTED_ALT_MESSAGE);
+                }
+                brace_depth = 1_usize;
             }
             '}' => {
                 if brace_depth == 0_usize {
                     return Err(UNMATCHED_ALT_MESSAGE);
                 }
-                brace_depth -= 1_usize;
+                brace_depth = 0_usize;
             }
             '[' => validate_char_class(&mut chars)?,
             _ => {}
@@ -59,43 +66,56 @@ fn validate_glob_syntax(pattern: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Validates a `[...]` character class starting just after `[`.
+/// Validates a `[...]` character class starting just after `[` (matching `globset`: a leading `]`
+/// after optional `!`/`^` is literal, reversed and chained ranges are rejected).
 fn validate_char_class(chars: &mut Peekable<Chars<'_>>) -> Result<(), &'static str> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum RangeState {
+        Start,
+        Literal(char),
+        AfterRange,
+    }
+
     if matches!(chars.peek(), Some('!' | '^')) {
         let _neg = chars.next();
     }
-    let mut prev: Option<char> = None;
-    let mut items = 0_usize;
+    let mut state = RangeState::Start;
+    if matches!(chars.peek(), Some(']')) {
+        let _literal_close = chars.next();
+        state = RangeState::Literal(']');
+    }
     while let Some(ch) = chars.next() {
-        if ch == ']' && items > 0_usize {
-            return Ok(());
-        }
         if ch == ']' {
-            return Err(EMPTY_CLASS_MESSAGE);
+            return match state {
+                RangeState::Start => Err(EMPTY_CLASS_MESSAGE),
+                RangeState::Literal(_) | RangeState::AfterRange => Ok(()),
+            };
         }
         let item = if ch == '\\' {
             chars.next().ok_or(DANGLING_ESCAPE_MESSAGE)?
         } else {
             ch
         };
-        if item == '-'
-            && let Some(start) = prev
-            && !matches!(chars.peek(), Some(']'))
-        {
-            let next_raw = chars.next().ok_or(UNCLOSED_CLASS_MESSAGE)?;
-            let end = if next_raw == '\\' {
-                chars.next().ok_or(DANGLING_ESCAPE_MESSAGE)?
-            } else {
-                next_raw
-            };
-            if start > end {
-                return Err(REVERSED_RANGE_MESSAGE);
+        if item == '-' && !matches!(chars.peek(), Some(']')) {
+            match state {
+                RangeState::Literal(start) => {
+                    let next_raw = chars.next().ok_or(UNCLOSED_CLASS_MESSAGE)?;
+                    let end = if next_raw == '\\' {
+                        chars.next().ok_or(DANGLING_ESCAPE_MESSAGE)?
+                    } else {
+                        next_raw
+                    };
+                    if start > end {
+                        return Err(REVERSED_RANGE_MESSAGE);
+                    }
+                    state = RangeState::AfterRange;
+                }
+                RangeState::AfterRange => return Err(CHAINED_RANGE_MESSAGE),
+                RangeState::Start => state = RangeState::Literal(item),
             }
-            prev = None;
         } else {
-            prev = Some(item);
+            state = RangeState::Literal(item);
         }
-        items = items.saturating_add(1_usize);
     }
     Err(UNCLOSED_CLASS_MESSAGE)
 }

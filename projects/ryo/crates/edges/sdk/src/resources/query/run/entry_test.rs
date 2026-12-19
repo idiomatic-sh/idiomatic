@@ -59,6 +59,7 @@ use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
 use ryo_language::{Function, FunctionRow};
 use ryo_operators::prepare::types::Demand;
 use ryo_operators::run::types::{StepCount, TextCarriage};
+use ryo_plan::lower::schema::RuleId as CoreRuleId;
 use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
@@ -1643,6 +1644,16 @@ fn verify_rows_error_mapping() {
             reason: String::from("bad query"),
         }),
         RunError::Query { .. }
+    ));
+    let unrunnable_rule = CoreRuleId::from(
+        RuleId::try_from(RuleIdSchema::from("unrunnable-rule")).expect("valid rule id"),
+    );
+    assert!(matches!(
+        RunError::from(CoreQueryError::Unrunnable {
+            id: unrunnable_rule,
+            reason: String::from("cannot execute"),
+        }),
+        RunError::Query { reason } if reason.as_ref() == "cannot execute"
     ));
 }
 

@@ -21,3 +21,6 @@ pub(super) const CANNOT_READ_FILE_MESSAGE: &str = "cannot read the file";
 
 /// Refusal message returned when a missing-contribution path escapes its repository root.
 pub(super) const PATH_ESCAPES_ROOT_MESSAGE: &str = "path escapes repository root";
+
+/// Diagnostic returned when a disk request supplies an empty repository root path.
+pub(crate) const EMPTY_ROOT_MESSAGE: &str = "repository root path must not be empty";

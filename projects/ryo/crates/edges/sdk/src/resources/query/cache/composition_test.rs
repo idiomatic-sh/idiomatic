@@ -5,7 +5,7 @@ use super::super::lint::types::{
     ClosedInventory, Corpus, CorpusListing, Linter, NamedQuery, ProjectAuthorityInputs,
     QueryApplicability, QueryRequest, RepositorySource, RuleId, RuleIdSchema, SourceLanguage,
 };
-use super::super::report::types::ReportAdapter;
+use super::super::report::types::{ReportAdapter, SessionReportBytes};
 use super::super::run::types::{LanguageRegistrations, WorkerPool};
 use super::super::validate::types::{QueryTextSchema, RyoQlQuery};
 use super::connections;
@@ -411,16 +411,28 @@ fn eval_unidentified_build() -> Result<PolicyValue, PolicyFailure> {
         store.keep(&Kept::default()),
         Err(CacheError::Unidentified { reason }) if reason.as_ref() == "missing binary build id"
     );
-    let linter = Linter::new(
+    let session = ReportAdapter::check_session_line();
+    let linter = Linter::instrumented(
         LanguageRegistrations::instrumented(InstrumentsOff),
         WorkerPool::current_thread(InstrumentsOff),
         store,
+        session.clone(),
     );
     let empty_len = linter.lint(Vec::new()).len();
     let answers = linter.lint(vec![
         real_rule_request(dir.path().to_path_buf()),
         real_rule_request(dir.path().to_path_buf()),
     ]);
+    let mut rendered_bytes = SessionReportBytes::default();
+    session
+        .write(&mut rendered_bytes)
+        .map_err(|_err| "write session report failed")?;
+    let rendered = String::from_utf8(rendered_bytes.0).map_err(|_err| "non-utf8 session report")?;
+    if !(rendered.contains("failed_calls=1") && rendered.contains("UNANSWERED")) {
+        return Err(
+            "unidentified build-ID refusal did not update session report failed_calls/reasons",
+        );
+    }
     let execution_refusals = answers
         .iter()
         .filter(|answer| {

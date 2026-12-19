@@ -1706,6 +1706,8 @@ dependencies = [
  "idiomatic-sh-ryo-validate",
  "tempfile",
  "thiserror 2.0.20",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

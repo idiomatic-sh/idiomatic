@@ -2463,17 +2463,26 @@ where
         )
     }
 
-    /// Builds a zero-disk-I/O `Corpus::Given` workflow.
+    /// Builds a zero-disk-I/O `Corpus::Given` workflow. Never inherits file-backed findings or
+    /// `.ryopack` caches so `Corpus::Given` performs zero physical disk I/O even when the caller
+    /// configured `CacheAdapter::at(dir)`.
     fn build_given(
         &self,
     ) -> impl QueryUseCase + use<Stores, Snap, Words, Tbl, Tr, Sy, Pf, W, P, K> {
+        let given_cache = match &self.cache {
+            CacheSelection::Memory => CacheSelection::Memory,
+            CacheSelection::Discard
+            | CacheSelection::FileRunning { .. }
+            | CacheSelection::FileExplicit { .. }
+            | CacheSelection::FileUnavailable { .. } => CacheSelection::Discard,
+        };
         let config = QueryConfig {
-            cache: self.cache.clone(),
+            cache: given_cache,
             corpus: CorpusSelection::Memory {
                 files: Vec::new(),
                 inventory: GivenProjectInventory::default(),
             },
-            pack_cache: self.pack_cache.clone(),
+            pack_cache: PackCacheSelection::Disabled,
             memory: MemorySelection::SysinfoUnbounded,
             scheduler: self.scheduler.clone(),
             closed_workers: self.closed_workers,

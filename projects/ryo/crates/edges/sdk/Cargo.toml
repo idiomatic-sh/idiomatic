@@ -48,12 +48,14 @@ ryo_table = { package = "idiomatic-sh-ryo-table", path = "../../kernel/table/int
 ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../../kernel/tree", version = "0.2.0" }
 ryo_validate = { package = "idiomatic-sh-ryo-validate", path = "../../workflows/validate", version = "0.2.0" }
 thiserror.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 dhat.workspace = true
 divan.workspace = true
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay" }
 tempfile.workspace = true
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

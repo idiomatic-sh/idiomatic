@@ -29,3 +29,6 @@ pub(super) const PREFIX_CHECK_SESSION_LIVE: &str = "CHECK_SESSION live";
 
 /// Placeholder zero timing string matching the canonical `CHECK_SESSION live` format.
 pub(super) const ZERO_TIME: &str = "0.000000";
+
+/// Event message field emitted on target `"ryo::node_counters"`.
+pub(super) const NODE_COUNTERS_EVENT_MESSAGE: &str = "run";

@@ -2,8 +2,8 @@
 //! edge boundary.
 
 use super::constants::{
-    PREFIX_ADMISSION_EPOCH, PREFIX_CHECK_SESSION_LIVE, PREFIX_TM_ROUND_COUNTS, PREFIX_UNANSWERED,
-    TALLY_BUFFER, ZERO_TIME,
+    NODE_COUNTERS_EVENT_MESSAGE, PREFIX_ADMISSION_EPOCH, PREFIX_CHECK_SESSION_LIVE,
+    PREFIX_TM_ROUND_COUNTS, PREFIX_UNANSWERED, TALLY_BUFFER, ZERO_TIME,
 };
 use super::types::{
     ReportSinkOutcome, ReportSinkSpec, RoundTally, SessionFailureReason, SessionReportBytes,
@@ -126,7 +126,17 @@ pub(super) fn record_round(
             push_tally(state, *capacity, tally);
             ReportSinkOutcome::Recorded
         }
-        ReportSinkSpec::NodeCounters => ReportSinkOutcome::Emitted,
+        ReportSinkSpec::NodeCounters => {
+            let runs = u64::try_from(usize::from(tally.step_runs)).unwrap_or(u64::MAX);
+            let nodes = u64::try_from(usize::from(tally.nodes_made)).unwrap_or(u64::MAX);
+            tracing::info!(
+                target: "ryo::node_counters",
+                runs = runs,
+                nodes = nodes,
+                message = NODE_COUNTERS_EVENT_MESSAGE,
+            );
+            ReportSinkOutcome::Emitted
+        }
     }
 }
 

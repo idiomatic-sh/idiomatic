@@ -66,13 +66,35 @@ fn subject(input: Input) -> Result<Value, Failure> {
         }
         RootCase::GivenOnlyAndContainment => {
             let dir = tempfile::tempdir().map_err(|_err| "tempdir failed")?;
+            let outside = tempfile::tempdir().map_err(|_err| "outside tempdir failed")?;
+            let secret = outside.path().join("secret.txt");
+            std::fs::write(&secret, "outside").map_err(|_err| "write secret failed")?;
             let root = RootPath::from(dir.path().to_string_lossy().into_owned());
             let given_msg = MissingContributionService::given_only()
                 .missing_contribution(&root, &FilePath::from(String::from("absent.rs")));
             let escape_msg = MissingContributionService::disk()
                 .missing_contribution(&root, &FilePath::from(String::from("../etc/passwd")));
+            #[cfg(unix)]
+            let symlink_escape_ok = {
+                let link_file = dir.path().join("escape_link.rs");
+                std::os::unix::fs::symlink(&secret, &link_file)
+                    .map_err(|_err| "symlink file failed")?;
+                let link_dir = dir.path().join("escape_dir");
+                std::os::unix::fs::symlink(outside.path(), &link_dir)
+                    .map_err(|_err| "symlink dir failed")?;
+                let file_msg = MissingContributionService::disk()
+                    .missing_contribution(&root, &FilePath::from(String::from("escape_link.rs")));
+                let dir_msg = MissingContributionService::disk().missing_contribution(
+                    &root,
+                    &FilePath::from(String::from("escape_dir/missing.rs")),
+                );
+                file_msg.as_ref().contains("escapes") && dir_msg.as_ref().contains("escapes")
+            };
+            #[cfg(not(unix))]
+            let symlink_escape_ok = true;
             Ok(given_msg.as_ref() == "cannot read the file"
-                && escape_msg.as_ref().contains("escapes"))
+                && escape_msg.as_ref().contains("escapes")
+                && symlink_escape_ok)
         }
     }
 }

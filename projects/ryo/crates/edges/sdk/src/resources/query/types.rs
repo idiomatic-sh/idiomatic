@@ -6,7 +6,7 @@ use super::cache::types::CacheBacking;
 use super::report::interface::ReportEntryServicePort;
 use super::report::types::{RoundTally, TallyDelivery};
 use super::run::connections;
-use super::run::constants::MISSING_ANSWER_MESSAGE;
+use super::run::constants::{EMPTY_ROOT_MESSAGE, MISSING_ANSWER_MESSAGE};
 use super::run::errors::RegistrationError;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use ryo_engine::rule_budget::types::BudgetCheck;
@@ -131,6 +131,8 @@ pub(crate) fn collect_declared_relations(
 enum DispatchLane {
     /// Zero-disk-I/O in-memory `Corpus::Given` workflow.
     Given,
+    /// Empty disk root rejected before reaching disk or listed-file resolution.
+    EmptyDiskRoot,
     /// Shared `CorpusSelection::DynamicDisk` workflow (no cache-directory skip needed).
     DefaultDisk,
     /// Dynamic-disk workflow excluding the exact root-relative cache directory path.
@@ -143,6 +145,26 @@ struct IndexedSlot {
     index: Count,
     /// Caller request.
     request: BatchQueryRequest,
+}
+
+/// Reflects build-identity refusal overrides inside `round_tally` before report delivery.
+fn record_unidentified_refusal(
+    round_tally: &mut QueryRoundTally,
+    reason: &QueryDiagnostic,
+    newly_failed: QueryNumber,
+) {
+    if newly_failed.0 <= 0_i64 {
+        return;
+    }
+    if round_tally.failed_calls.0 == 0_i64 {
+        round_tally.failed_calls = QueryNumber(1_i64);
+    }
+    round_tally.refused = QueryNumber(round_tally.refused.0.saturating_add(newly_failed.0));
+    let prev = round_tally.reasons.get(reason).copied().unwrap_or_default();
+    let _old = round_tally.reasons.insert(
+        reason.clone(),
+        QueryNumber(prev.0.saturating_add(newly_failed.0)),
+    );
 }
 
 /// Adds `rhs` into `lhs` for typed per-round tally aggregation across split dispatch lanes.
@@ -263,6 +285,9 @@ where
         if matches!(request.corpus, QueryCorpus::Given(_)) {
             return DispatchLane::Given;
         }
+        if request.root.as_os_str().is_empty() {
+            return DispatchLane::EmptyDiskRoot;
+        }
         let canonical_root = connections::canonical_root_key(&request.root);
         if let Some(canon) = &canonical_root {
             request.root = PathBuf::from(canon.as_ref());
@@ -291,6 +316,30 @@ where
     ) -> QueryBatchReport<QueryError> {
         match lane {
             DispatchLane::Given => self.given.query_batch_with_tally(batch),
+            DispatchLane::EmptyDiskRoot => {
+                let count = batch.len();
+                let count_num = QueryNumber(i64::try_from(count).unwrap_or(i64::MAX));
+                let mut reasons = BTreeMap::new();
+                let _old = reasons.insert(QueryDiagnostic::from(EMPTY_ROOT_MESSAGE), count_num);
+                QueryBatchReport {
+                    results: std::iter::repeat_with(|| {
+                        Err(QueryError::Io {
+                            what: FailedPort::Corpus,
+                            reason: String::from(EMPTY_ROOT_MESSAGE),
+                        })
+                    })
+                    .take(count)
+                    .collect(),
+                    round_tally: QueryRoundTally {
+                        calls: QueryNumber(1_i64),
+                        requests: count_num,
+                        failed_calls: QueryNumber(1_i64),
+                        refused: count_num,
+                        reasons,
+                        ..QueryRoundTally::default()
+                    },
+                }
+            }
             DispatchLane::DefaultDisk => self.default_disk.query_batch_with_tally(batch),
             DispatchLane::SkippedDisk(skip_path) => {
                 let entry = self.workflow_for_skip(skip_path);
@@ -347,7 +396,7 @@ where
             .filter(|first| lanes.iter().all(|lane| lane == *first))
             .cloned();
 
-        let (raw_answers, round_tally) = if let Some(lane) = uniform_lane {
+        let (raw_answers, mut round_tally) = if let Some(lane) = uniform_lane {
             let batch_report = self.dispatch_lane(&lane, requests);
             (batch_report.results, batch_report.round_tally)
         } else {
@@ -388,13 +437,9 @@ where
             (answers, merged_tally)
         };
 
-        if self.report.tally_delivery() == TallyDelivery::Deliver {
-            let tally = RoundTally::from(&round_tally);
-            let _delivery = self.report.report(&tally);
-        }
-
         let results = if let Some(reason) = self.unidentified_reason.as_ref() {
-            raw_answers
+            let mut newly_failed = 0_i64;
+            let overridden: Vec<Result<QueryReport, QueryError>> = raw_answers
                 .into_iter()
                 .map(|answer| match answer {
                     Err(
@@ -404,14 +449,27 @@ where
                             ..
                         }),
                     ) => Err(err),
-                    Ok(_) | Err(_) => Err(QueryError::Execution {
+                    Ok(_) => {
+                        newly_failed = newly_failed.saturating_add(1_i64);
+                        Err(QueryError::Execution {
+                            reason: reason.0.clone(),
+                        })
+                    }
+                    Err(_) => Err(QueryError::Execution {
                         reason: reason.0.clone(),
                     }),
                 })
-                .collect()
+                .collect();
+            record_unidentified_refusal(&mut round_tally, reason, QueryNumber(newly_failed));
+            overridden
         } else {
             raw_answers
         };
+
+        if self.report.tally_delivery() == TallyDelivery::Deliver {
+            let tally = RoundTally::from(&round_tally);
+            let _delivery = self.report.report(&tally);
+        }
 
         QueryBatchReport {
             results,
@@ -420,6 +478,12 @@ where
     }
 
     fn rows(&self, mut request: RunRequest) -> Result<RunReport, QueryError> {
+        if request.root.as_os_str().is_empty() {
+            return Err(QueryError::Io {
+                what: FailedPort::Corpus,
+                reason: String::from(EMPTY_ROOT_MESSAGE),
+            });
+        }
         if let Some(canonical) = connections::canonical_root_key(&request.root) {
             request.root = PathBuf::from(canonical.as_ref());
         }

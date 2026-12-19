@@ -4,7 +4,7 @@
 use super::super::lint::types::Slot;
 use super::super::validate::types::RyoQlQuery;
 use super::connections;
-use super::constants::RUN_DISPATCH;
+use super::constants::{EMPTY_ROOT_MESSAGE, RUN_DISPATCH};
 use crate::domain::language::types::WorkerFactories;
 use core::fmt::{Debug, Display, Formatter, Result as FmtResult};
 use core::num::NonZeroUsize;
@@ -14,7 +14,7 @@ use ryo_language::connection::types::LanguageConnection;
 use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
-    BatchQueryRequest, MaxRows, MemorySelection, QueryBasisPoints, QueryBatchReport,
+    BatchQueryRequest, FailedPort, MaxRows, MemorySelection, QueryBasisPoints, QueryBatchReport,
     QueryBuildIdentity, QueryCacheKeepOutcome, QueryCacheSnapshot, QueryDiagnostic, QueryKeptScope,
     QueryMemoryBytes, QueryReport as CoreQueryReport, QueryRoundTally, RunReport as CoreRunReport,
     RunRequest as CoreRunRequest, SchedulerSelection, SessionReportOutput, UnreadFile,
@@ -330,6 +330,12 @@ impl<U: QueryUseCase> QueryUseCase for RepositoryRowsUseCaseImpl<U> {
             .map_err(|reason| CoreQueryError::Language {
                 reason: reason.0.clone(),
             })?;
+        if request.root.as_os_str().is_empty() {
+            return Err(CoreQueryError::Io {
+                what: FailedPort::Corpus,
+                reason: String::from(EMPTY_ROOT_MESSAGE),
+            });
+        }
         if let Some(canonical) = connections::canonical_root_key(&request.root) {
             request.root = PathBuf::from(canonical.as_ref());
         }
@@ -376,6 +382,12 @@ impl<U: QueryUseCase> QueryUseCase for RepositoryRowsUseCaseImpl<U> {
             .map_err(|reason| CoreQueryError::Language {
                 reason: reason.0.clone(),
             })?;
+        if request.root.as_os_str().is_empty() {
+            return Err(CoreQueryError::Io {
+                what: FailedPort::Corpus,
+                reason: String::from(EMPTY_ROOT_MESSAGE),
+            });
+        }
         if let Some(canonical) = connections::canonical_root_key(&request.root) {
             request.root = PathBuf::from(canonical.as_ref());
         }

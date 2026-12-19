@@ -5,7 +5,84 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_table::table::types::Count;
+use std::io::{Result as IoResult, Write};
 use std::sync::{Arc, Mutex, PoisonError};
+use tracing_subscriber::fmt::MakeWriter;
+
+/// In-memory `MakeWriter` capturing formatted tracing events for assertions.
+#[derive(Clone, Default)]
+struct CapturedTracingLines(Arc<Mutex<Vec<u8>>>);
+
+impl Write for CapturedTracingLines {
+    fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> IoResult<()> {
+        Ok(())
+    }
+}
+
+impl<'a> MakeWriter<'a> for CapturedTracingLines {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// Runs `op` under a thread-local tracing subscriber and returns the captured UTF-8 log lines.
+fn capture_tracing_lines(op: impl FnOnce()) -> Result<String, &'static str> {
+    let captured = CapturedTracingLines::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(captured.clone())
+        .with_ansi(false)
+        .without_time()
+        .finish();
+    tracing::subscriber::with_default(subscriber, op);
+    let bytes = captured
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    String::from_utf8(bytes).map_err(|_err| "non-utf8 tracing output")
+}
+
+/// Evaluates `ReportAdapter::node_counters_event_with`, verifying both tracing payload and kit outcome.
+fn eval_node_counters_event_with() -> Result<ReportOutcome, &'static str> {
+    let tally = RoundTally {
+        calls: Count::from(1_usize),
+        step_runs: Count::from(7_usize),
+        nodes_made: Count::from(19_usize),
+        ..RoundTally::default()
+    };
+    let kit = ReportKit::default();
+    let text = capture_tracing_lines(|| {
+        ReportAdapter::node_counters_event_with(kit.clone()).round(&tally);
+    })?;
+    if !(text.contains("ryo::node_counters")
+        && text.contains("runs=7")
+        && text.contains("nodes=19"))
+    {
+        return Err("missing ryo::node_counters tracing event payload for instrumented sink");
+    }
+    let outcomes = kit
+        .outcomes
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let recorded = match outcomes.as_slice() {
+        [(pt, out)] if pt == "session_report.round" && out == "emitted" => {
+            Some(("session_report.round", "emitted"))
+        }
+        _ => None,
+    };
+    Ok(ReportOutcome::NodeEvent { recorded })
+}
 
 /// Local recording kit verifying session report points and outcomes.
 #[derive(Clone, Default)]
@@ -198,25 +275,25 @@ fn subject(choice: ReportChoice) -> Result<ReportOutcome, &'static str> {
             })
         }
         ReportChoice::NodeCountersEvent => {
-            ReportAdapter::node_counters_event().round(&one_call);
+            let tally = RoundTally {
+                calls: Count::from(1_usize),
+                step_runs: Count::from(10_usize),
+                nodes_made: Count::from(25_usize),
+                ..RoundTally::default()
+            };
+            let text = capture_tracing_lines(|| {
+                ReportAdapter::node_counters_event().round(&tally);
+            })?;
+            if !(text.contains("ryo::node_counters")
+                && text.contains("runs=10")
+                && text.contains("nodes=25")
+                && text.contains("run"))
+            {
+                return Err("missing ryo::node_counters tracing event payload");
+            }
             Ok(ReportOutcome::Accepted)
         }
-        ReportChoice::NodeCountersEventWith => {
-            let kit = ReportKit::default();
-            ReportAdapter::node_counters_event_with(kit.clone()).round(&one_call);
-            let outcomes = kit
-                .outcomes
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone();
-            let recorded = match outcomes.as_slice() {
-                [(pt, out)] if pt == "session_report.round" && out == "emitted" => {
-                    Some(("session_report.round", "emitted"))
-                }
-                _ => None,
-            };
-            Ok(ReportOutcome::NodeEvent { recorded })
-        }
+        ReportChoice::NodeCountersEventWith => eval_node_counters_event_with(),
     }
 }
 

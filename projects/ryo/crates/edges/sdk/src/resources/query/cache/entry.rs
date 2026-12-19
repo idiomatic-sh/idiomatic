@@ -40,6 +40,7 @@ impl<Q: QueryUseCase> CacheEntryServicePort for CacheEntryService<Q> {
     }
 
     fn cache(&self) -> Result<Kept, CacheError> {
+        self.check_build_identity()?;
         let status = self.spec.build_status();
         self.workflow
             .cache_read()
@@ -48,6 +49,7 @@ impl<Q: QueryUseCase> CacheEntryServicePort for CacheEntryService<Q> {
     }
 
     fn keep(&self, updates: &Kept) -> Result<(), CacheError> {
+        self.check_build_identity()?;
         let scopes = updates.to_query_scopes();
         let status = self.spec.build_status();
         self.workflow

@@ -27,7 +27,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(input: Input) -> Result<Value, Failure> {
     if input.is_empty() {
-        for bad in ["", "   ", "[", "[]", "[!]", "[z-a]", "{a,b", "a}b", "foo\\"] {
+        for bad in [
+            "", "   ", "[", "[]", "[!]", "[z-a]", "[a-z-A]", "{a,b", "a}b", "{a,{b}}", "foo\\",
+        ] {
             assert!(
                 matches!(
                     Glob::try_from(GlobSchema::from(bad)),
@@ -37,7 +39,16 @@ fn subject(input: Input) -> Result<Value, Failure> {
             );
         }
     } else {
-        for good in ["**/*.rs", "src/[a-z]*.{rs,toml}", "src/[!_]*.rs", "a\\]b"] {
+        for good in [
+            "**/*.rs",
+            "src/[a-z]*.{rs,toml}",
+            "src/[!_]*.rs",
+            "a\\]b",
+            "[]]",
+            "[!]]",
+            "[a-z-]",
+            "[a-z0-9]",
+        ] {
             let parsed = Glob::try_from(GlobSchema::from(good)).expect("valid glob");
             assert_eq!(parsed.as_ref(), good);
         }
