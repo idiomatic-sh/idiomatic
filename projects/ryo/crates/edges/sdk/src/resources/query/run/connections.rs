@@ -192,10 +192,10 @@ fn expand_symlink_target(
         return prepend_relative_steps(queue, rest);
     }
     if let Ok(canon_target) = std::fs::canonicalize(target)
-        && canon_target.starts_with(canonical_root)
+        && let Ok(rest) = canon_target.strip_prefix(canonical_root)
     {
-        *current = canon_target;
-        return PathContainment::Contained;
+        *current = canonical_root.to_path_buf();
+        return prepend_relative_steps(queue, rest);
     }
     PathContainment::Escapes
 }
