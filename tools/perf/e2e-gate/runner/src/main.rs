@@ -401,7 +401,6 @@ fn emit_profile_report(report: &ProfileReport, dest: &Path) -> Result<(), String
     Ok(())
 }
 
-#[cfg(any(test, not(any(feature = "profile-only", feature = "off-only"))))]
 #[derive(Clone, Default)]
 struct PackHitInstruments {
     hits: Arc<AtomicUsize>,

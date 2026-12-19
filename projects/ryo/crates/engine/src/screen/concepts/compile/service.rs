@@ -147,8 +147,12 @@ impl WitnessProgram {
                 | ScreenDomain::Children(_),
             ) => {}
         }
+        let mut seen_domains = FxHashSet::default();
         let mut stack = vec![domain];
         while let Some(current) = stack.pop() {
+            if !seen_domains.insert(current) {
+                continue;
+            }
             match self.domains.get(current.0) {
                 Some(
                     ScreenDomain::Fact { slot, .. }
@@ -209,20 +213,26 @@ impl WitnessProgram {
                 ScreenNeed::Both { .. } | ScreenNeed::Either { .. } | ScreenNeed::Terms { .. },
             ) => {}
         }
-        let mut stack = vec![need];
-        while let Some(current) = stack.pop() {
+        let mut seen_needs = FxHashSet::default();
+        let mut seen_domains = FxHashSet::default();
+        let mut need_stack = vec![need];
+        let mut domain_stack = Vec::new();
+        while let Some(current) = need_stack.pop() {
+            if !seen_needs.insert(current) {
+                continue;
+            }
             match self.needs.get(current.0) {
-                Some(ScreenNeed::Some(domain)) => self.collect_fact_slots(*domain, slots),
+                Some(ScreenNeed::Some(domain)) => domain_stack.push(*domain),
                 Some(
                     ScreenNeed::RowExists(slot)
                     | ScreenNeed::FactColumnMatches { slot, .. }
                     | ScreenNeed::FactColumnScalar { slot, .. },
                 ) => slots.push(*slot),
                 Some(ScreenNeed::Both { left, right } | ScreenNeed::Either { left, right }) => {
-                    stack.extend([*left, *right]);
+                    need_stack.extend([*left, *right]);
                 }
                 Some(ScreenNeed::Terms { terms, .. }) => {
-                    stack.extend(terms.iter().copied());
+                    need_stack.extend(terms.iter().copied());
                 }
                 Some(
                     ScreenNeed::Any
@@ -230,6 +240,35 @@ impl WitnessProgram {
                     | ScreenNeed::PathMatches { .. }
                     | ScreenNeed::SyntaxMatches { .. }
                     | ScreenNeed::InvalidPattern(_),
+                )
+                | None => {}
+            }
+        }
+        while let Some(current) = domain_stack.pop() {
+            if !seen_domains.insert(current) {
+                continue;
+            }
+            match self.domains.get(current.0) {
+                Some(
+                    ScreenDomain::Fact { slot, .. }
+                    | ScreenDomain::FactMatching { slot, .. }
+                    | ScreenDomain::FactScalar { slot, .. },
+                ) => slots.push(*slot),
+                Some(ScreenDomain::Both { left, right } | ScreenDomain::Either { left, right }) => {
+                    domain_stack.extend([*left, *right]);
+                }
+                Some(ScreenDomain::Parents(inner) | ScreenDomain::Children(inner)) => {
+                    domain_stack.push(*inner);
+                }
+                Some(
+                    ScreenDomain::Any
+                    | ScreenDomain::Empty
+                    | ScreenDomain::HasParent
+                    | ScreenDomain::Kind(_)
+                    | ScreenDomain::Field(_)
+                    | ScreenDomain::Text(_)
+                    | ScreenDomain::NonEmptyText
+                    | ScreenDomain::TextMatching { .. },
                 )
                 | None => {}
             }
@@ -4236,10 +4275,7 @@ where
         if program.facts.is_empty() {
             return Box::new([]);
         }
-        let mut root_slots: Vec<FactSlot> = Vec::new();
-        for &root_need in &program.roots {
-            program.collect_need_fact_slots(root_need, &mut root_slots);
-        }
+        let root_slots = collect_all_root_fact_slots(program);
         if root_slots.is_empty() {
             return Box::new([]);
         }
@@ -4300,6 +4336,80 @@ where
         asked_overflow.sort_unstable();
         asked_overflow.into_boxed_slice()
     }
+}
+
+/// Collects every deduplicated `FactSlot` reachable from `program.roots` in linear `O(V + E)` time.
+fn collect_all_root_fact_slots(program: &WitnessProgram) -> Vec<FactSlot> {
+    let mut root_slots: Vec<FactSlot> = Vec::new();
+    let mut seen_needs = vec![false; program.needs.len()];
+    let mut seen_domains = vec![false; program.domains.len()];
+    let mut need_stack: Vec<NeedId> = program.roots.clone();
+    let mut domain_stack: Vec<DomainId> = Vec::new();
+    while let Some(current) = need_stack.pop() {
+        if let Some(flag) = seen_needs.get_mut(current.0) {
+            if *flag {
+                continue;
+            }
+            *flag = true;
+        }
+        match program.needs.get(current.0) {
+            Some(ScreenNeed::Some(domain)) => domain_stack.push(*domain),
+            Some(
+                ScreenNeed::RowExists(slot)
+                | ScreenNeed::FactColumnMatches { slot, .. }
+                | ScreenNeed::FactColumnScalar { slot, .. },
+            ) => root_slots.push(*slot),
+            Some(ScreenNeed::Both { left, right } | ScreenNeed::Either { left, right }) => {
+                need_stack.extend([*left, *right]);
+            }
+            Some(ScreenNeed::Terms { terms, .. }) => {
+                need_stack.extend(terms.iter().copied());
+            }
+            Some(
+                ScreenNeed::Any
+                | ScreenNeed::Empty
+                | ScreenNeed::PathMatches { .. }
+                | ScreenNeed::SyntaxMatches { .. }
+                | ScreenNeed::InvalidPattern(_),
+            )
+            | None => {}
+        }
+    }
+    while let Some(current) = domain_stack.pop() {
+        if let Some(flag) = seen_domains.get_mut(current.0) {
+            if *flag {
+                continue;
+            }
+            *flag = true;
+        }
+        match program.domains.get(current.0) {
+            Some(
+                ScreenDomain::Fact { slot, .. }
+                | ScreenDomain::FactMatching { slot, .. }
+                | ScreenDomain::FactScalar { slot, .. },
+            ) => root_slots.push(*slot),
+            Some(ScreenDomain::Both { left, right } | ScreenDomain::Either { left, right }) => {
+                domain_stack.extend([*left, *right]);
+            }
+            Some(ScreenDomain::Parents(inner) | ScreenDomain::Children(inner)) => {
+                domain_stack.push(*inner);
+            }
+            Some(
+                ScreenDomain::Any
+                | ScreenDomain::Empty
+                | ScreenDomain::HasParent
+                | ScreenDomain::Kind(_)
+                | ScreenDomain::Field(_)
+                | ScreenDomain::Text(_)
+                | ScreenDomain::NonEmptyText
+                | ScreenDomain::TextMatching { .. },
+            )
+            | None => {}
+        }
+    }
+    root_slots.sort_unstable();
+    root_slots.dedup();
+    root_slots
 }
 
 /// Collects every `StepNumber` referenced by a [`NodeDemand`] tree.
