@@ -4,9 +4,10 @@
 //! unified `query` use case.
 
 use super::constants::{
-    COUNT_QUERIES_IN, COUNT_ROWS_OUT, DEFAULT_ROW_LIMIT, FLAG_LOWERED, FLAG_RAISED,
-    OUTCOME_COMPLETED, OUTCOME_OK, OUTCOME_REFUSED, POINT_QUERY_CALL, POINT_ROWS,
+    COUNT_QUERIES_IN, COUNT_ROWS_OUT, DEFAULT_ROW_LIMIT, EMPTY_HEADINGS_DISPLAY, FLAG_LOWERED,
+    FLAG_RAISED, OUTCOME_COMPLETED, OUTCOME_OK, OUTCOME_REFUSED, POINT_QUERY_CALL, POINT_ROWS,
     POINT_ROWS_MEMORY, POINT_ROWS_REPORT, POINT_ROWS_REQUEST, RULE_ID_SEPARATOR,
+    UNSPANNED_REFUSAL_DISPLAY,
 };
 use crate::application::pipeline::constants::{PORT_CORPUS, PORT_MEMORY};
 use crate::application::pipeline::types::{
@@ -35,13 +36,17 @@ use crate::outbound::refusal::types::Refusal;
 use core::fmt::{Debug, Display, Formatter, Result as FmtResult};
 use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_engine::answers::types::RowKeeping;
+use ryo_engine::completeness::types::CompletenessParts;
+use ryo_engine::cross_file::concepts::evaluate::types::EvaluationServices;
 use ryo_language::author::types::{
     Bytes, FilePath, GivenProjectInventory, ProjectSearchScope, RootPath,
 };
 use ryo_operators::operands::types::ParameterName;
 use ryo_plan::lower::schema::RuleId;
 use ryo_relations::cells::types::NodeId;
-use ryo_relations::description::types::{HostRelationName, HostedColumn, LanguageName};
+use ryo_relations::description::types::{
+    HostRelationName, HostedColumn, HostedRelation, LanguageName,
+};
 use ryo_ryoql::check::types::RefusedQuery;
 use ryo_ryoql::query_tokens::types::ObservationName;
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
@@ -79,6 +84,72 @@ impl<Visit, Lend, Openers, Population, Dictionaries, Language, Load, Snapshots> 
     }
 }
 
+/// Caller-supplied cross-file shard evaluator inputs wired to the workflow's single memory budget.
+pub struct QueryEvaluateWiring<
+    Stores,
+    Frame,
+    Validation,
+    Reuse,
+    Answers,
+    R,
+    Policy,
+    OpRef,
+    Locate,
+    Trees,
+> {
+    /// Worker stores, answers, framing, readiness, and repeat policies.
+    pub services: EvaluationServices<Stores, Frame, Validation, Reuse, Answers>,
+    /// Operator runner, catalog, and completeness classifier bundle.
+    pub completeness: CompletenessParts<R, Policy, OpRef>,
+    /// Line/column locator cloned per shard worker.
+    pub locate: Locate,
+    /// Syntax tree catalog for shard evaluation.
+    pub trees: Trees,
+}
+
+impl<Stores, Frame, Validation, Reuse, Answers, R, Policy, OpRef, Locate, Trees> Debug
+    for QueryEvaluateWiring<
+        Stores,
+        Frame,
+        Validation,
+        Reuse,
+        Answers,
+        R,
+        Policy,
+        OpRef,
+        Locate,
+        Trees,
+    >
+{
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(QueryEvaluateWiring))
+            .finish_non_exhaustive()
+    }
+}
+
+/// Caller-supplied cross-file worker collaborators bound inside [`crate::factory::new`].
+pub struct QueryCrossFileWiring<Stores, Transfer, Collect, Frame, Readers> {
+    /// Shared table store factory.
+    pub stores: Stores,
+    /// Handover join and transfer service.
+    pub carry: Transfer,
+    /// Closed project input collector.
+    pub project_collect: Collect,
+    /// Cross-file request framing service.
+    pub framing: Frame,
+    /// Last-reader release service.
+    pub last_reader: Readers,
+}
+
+impl<Stores, Transfer, Collect, Frame, Readers> Debug
+    for QueryCrossFileWiring<Stores, Transfer, Collect, Frame, Readers>
+{
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(QueryCrossFileWiring))
+            .finish_non_exhaustive()
+    }
+}
+
 /// Pure-data adapter and execution policy configuration passed to [`crate::factory::new`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueryConfig {
@@ -94,13 +165,9 @@ pub struct QueryConfig {
     pub scheduler: SchedulerSelection,
     /// Cumulative session report selection.
     pub session_report: SessionReportSelection,
-    /// Refused-rule attribution selection.
-    pub refusal: RefusalSelection,
-    /// Tabular query-heading resolution selection.
-    pub headings: QueryHeadingsSelection,
-    /// Per-rule duplicate-key retention policy.
+    /// Per-rule duplicate-key retention policy for `query()` / `query_batch()`.
     pub row_keeping: RowKeeping,
-    /// Whether unclaimed non-code files are surfaced in `QueryReport::unread`.
+    /// Whether unclaimed non-code files are surfaced in `QueryReport::unread` for `query()` / `query_batch()`.
     pub unclaimed: UnclaimedFiles,
 }
 
@@ -116,8 +183,6 @@ impl Default for QueryConfig {
             memory: MemorySelection::SysinfoUnbounded,
             scheduler: SchedulerSelection::Sequential,
             session_report: SessionReportSelection::Off,
-            refusal: RefusalSelection::Unspanned,
-            headings: QueryHeadingsSelection::Empty,
             row_keeping: RowKeeping::OnePerKey,
             unclaimed: UnclaimedFiles::Ignore,
         }
@@ -523,22 +588,54 @@ pub enum SessionReportOutput {
     Line(QuerySessionLine),
 }
 
+/// Marker selecting the built-in unspanned refusal adapter without specifying a callback type.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UnspannedRefusal;
+
+impl Display for UnspannedRefusal {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.write_str(UNSPANNED_REFUSAL_DISPLAY)
+    }
+}
+
 /// Refusal attribution policy selected at construction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RefusalSelection {
+pub enum RefusalSelection<Rf = fn(&RyoQlQuery, &[HostedRelation]) -> RefusalAttribution> {
     /// Use the built-in unspanned refusal adapter.
     Unspanned,
-    /// Delegate refused rules to the caller's `explain_refusal` closure.
-    Custom,
+    /// Delegate refused rules to the supplied attribution callback.
+    Custom(Rf),
+}
+
+impl From<UnspannedRefusal> for RefusalSelection {
+    fn from(_value: UnspannedRefusal) -> Self {
+        Self::Unspanned
+    }
+}
+
+/// Marker selecting the built-in empty query-headings adapter without specifying a callback type.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EmptyHeadings;
+
+impl Display for EmptyHeadings {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.write_str(EMPTY_HEADINGS_DISPLAY)
+    }
 }
 
 /// Query heading resolution policy selected at construction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum QueryHeadingsSelection {
+pub enum QueryHeadingsSelection<Hd = fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic>> {
     /// Use the built-in empty query-headings adapter.
     Empty,
-    /// Delegate heading resolution to the caller's `resolve_headings` closure.
-    Custom,
+    /// Delegate heading resolution to the supplied callback.
+    Custom(Hd),
+}
+
+impl From<EmptyHeadings> for QueryHeadingsSelection {
+    fn from(_value: EmptyHeadings) -> Self {
+        Self::Empty
+    }
 }
 
 /// Static dispatch between the default headings adapter and a caller-supplied closure.
@@ -1208,7 +1305,7 @@ impl From<DecodedCell> for QueryCell {
             DecodedCell::File(path) => Self::File(path),
             DecodedCell::Node(node) => Self::Node(QueryNode::from(node)),
             DecodedCell::Span(span) => Self::Span(span),
-            DecodedCell::Symbol(sym) => Self::Symbol(QueryValueText(sym.as_ref().to_owned())),
+            DecodedCell::Symbol(sym) => Self::Symbol(QueryValueText(sym.0.into_string())),
             DecodedCell::Number(num) => Self::Number(QueryNumber(i64::from(num))),
             DecodedCell::Flag(flag) => Self::Flag(QueryFlag::from(flag)),
         }
@@ -1545,6 +1642,8 @@ impl From<BatchQueryRequest> for CorpusQueryRequest {
                 .collect(),
             corpus: Corpus::from(value.corpus),
             beside: value.overlay.into_iter().map(CaseSource::from).collect(),
+            row_keeping: None,
+            unclaimed: None,
         }
     }
 }

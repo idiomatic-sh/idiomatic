@@ -12,7 +12,10 @@ use crate::domain::decode::types::{
     SkipReason, Skipped, Slot, Unknown, UnknownExplanation,
 };
 use instrumentation::Off;
-use ryo_language::author::types::{EntryObservation, FilePath, ObservedEntryState};
+use ryo_language::author::types::{
+    DependencyFingerprint, EntryObservation, FilePath, ObservedEntryState, ProjectDependency,
+    ProjectDependencyState,
+};
 use ryo_plan::lower::errors::WrittenText;
 use ryo_plan::lower::schema::RuleId;
 use ryo_relations::cells::types::NodeId;
@@ -24,9 +27,9 @@ fn rule_id(name: &str) -> RuleId {
     RuleId::try_from(WrittenText::from(name.to_owned())).expect("rule id must be valid")
 }
 
-/// Shared contract checker exercising payload framing and validation.
-fn check(codec: &impl AnswerCodecServicePort) {
-    let payload = ScopePayload {
+/// Builds a comprehensive [`ScopePayload`] covering every cell, skip, observation, and dependency variant.
+fn sample_payload() -> ScopePayload {
+    ScopePayload {
         emitted_rows: vec![EmittedRow {
             rule: rule_id("rule_a"),
             subject: Slot::Value(DecodedCell::File(FilePath::from("src/a.txt".to_owned()))),
@@ -91,7 +94,22 @@ fn check(codec: &impl AnswerCodecServicePort) {
                 state: ObservedEntryState::Missing,
             },
         ],
-    };
+        consulted_dependencies: vec![
+            ProjectDependency {
+                path: FilePath::from("project.marker".to_owned()),
+                state: ProjectDependencyState::Present(DependencyFingerprint::from(0x1234_u128)),
+            },
+            ProjectDependency {
+                path: FilePath::from("missing.marker".to_owned()),
+                state: ProjectDependencyState::Missing,
+            },
+        ],
+    }
+}
+
+/// Shared contract checker exercising payload framing and validation.
+fn check(codec: &impl AnswerCodecServicePort) {
+    let payload = sample_payload();
 
     let bytes = codec.encode_payload(&payload);
     let decoded = codec.decode_payload(EncodedSlice(&bytes.0));
@@ -241,7 +259,17 @@ fn scope_and_file_keys_change_on_single_byte_mode_state_hosted_or_project_edit()
         globs: vec![SeedText::from("**/*")],
         hosted: vec![codec.digest_bytes(EncodedSlice(b"owners:alice"))],
         project_digest: codec.digest_bytes(EncodedSlice(b"project-a")),
+        row_keeping: DiscriminantTag::from(0_u8),
+        unclaimed: DiscriminantTag::from(0_u8),
         files: vec![base_file],
+    };
+    let seed_every_row = ScopeKeySeed {
+        row_keeping: DiscriminantTag::from(1_u8),
+        ..seed_a.clone()
+    };
+    let seed_report_unclaimed = ScopeKeySeed {
+        unclaimed: DiscriminantTag::from(1_u8),
+        ..seed_a.clone()
     };
     let seed_b = ScopeKeySeed {
         files: vec![edited_file],
@@ -273,8 +301,8 @@ fn scope_and_file_keys_change_on_single_byte_mode_state_hosted_or_project_edit()
     assert_eq!(
         key_a.0,
         [
-            0xbe, 0x74, 0x94, 0x4c, 0xa3, 0x0a, 0x46, 0x2f, 0x30, 0x31, 0x6d, 0x98, 0xca, 0x20,
-            0xa6, 0x05,
+            0x8b, 0xbe, 0x6b, 0x82, 0x72, 0x59, 0x51, 0x6e, 0x41, 0x54, 0x71, 0x0b, 0xe1, 0x13,
+            0x05, 0x69,
         ],
         "golden scope key digest must stay stable across builds"
     );
@@ -292,5 +320,15 @@ fn scope_and_file_keys_change_on_single_byte_mode_state_hosted_or_project_edit()
         key_a,
         codec.derive_scope_key(&seed_project),
         "project authority edit invalidates scope key"
+    );
+    assert_ne!(
+        key_a,
+        codec.derive_scope_key(&seed_every_row),
+        "row_keeping policy change invalidates scope key"
+    );
+    assert_ne!(
+        key_a,
+        codec.derive_scope_key(&seed_report_unclaimed),
+        "unclaimed policy change invalidates scope key"
     );
 }

@@ -663,11 +663,6 @@ impl<W: NumberedServicePort> WholeFileOpeners for FullOpeners<W> {
     }
 }
 
-/// Constructs a production-compatible `BindServicePort` for `*.ext` full-stack tests.
-pub(crate) fn full_bind() -> impl BindServicePort {
-    FullBind(plan::prepare(catalog::dictionaries(Off), Off))
-}
-
 /// Constructs a production-compatible `WholeFileOpenersServicePort` for `*.ext` full-stack tests.
 pub(crate) fn full_openers() -> impl WholeFileOpeners<Instruments = Off> + Send + Sync {
     FullOpeners {
@@ -700,7 +695,7 @@ pub(crate) fn build_cross_file_service()
         Arc::new(FakeStore),
         Arc::new(ext_language_port()),
         NoopMissing,
-        super::cross_file_parts::budget(Off),
+        engine::budget(Off),
         engine::serial_spread(Off),
         Off,
     )

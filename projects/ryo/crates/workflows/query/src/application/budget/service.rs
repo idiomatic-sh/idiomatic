@@ -8,22 +8,37 @@ use instrumentation::{Instruments, OutcomeName, PointName};
 use ryo_engine::rule_budget::interface::RuleBudgetServicePort;
 use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_language::author::types::ToolMessage;
+use std::sync::Arc;
 
 /// Check resident memory without re-resolving the run's configured limit.
 #[derive(Debug)]
 pub(super) struct BudgetService<M, I> {
-    /// Probe supplied by the edge or deterministic fixed readings.
-    memory: SelectedMemory<M>,
+    /// Probe supplied by the edge or deterministic fixed readings, shared across clones.
+    memory: Arc<SelectedMemory<M>>,
     /// Maximum resident memory permitted for this run.
     limit: BudgetLimit,
     /// Recorder shared with the caller.
     kit: I,
 }
 
+impl<M, I: Clone> Clone for BudgetService<M, I> {
+    fn clone(&self) -> Self {
+        Self {
+            memory: Arc::clone(&self.memory),
+            limit: self.limit,
+            kit: self.kit.clone(),
+        }
+    }
+}
+
 impl<M: MemoryOutboundPort, I: Instruments> BudgetService<M, I> {
     /// Bind the selected probe and captured limit once.
-    pub(super) const fn new(memory: SelectedMemory<M>, limit: BudgetLimit, kit: I) -> Self {
-        Self { memory, limit, kit }
+    pub(super) fn new(memory: SelectedMemory<M>, limit: BudgetLimit, kit: I) -> Self {
+        Self {
+            memory: Arc::new(memory),
+            limit,
+            kit,
+        }
     }
 }
 
@@ -33,7 +48,7 @@ impl<M: MemoryOutboundPort, I: Instruments> BudgetServicePort for BudgetService<
         let start = self.kit.enter(point);
         let resolved_limit = match self.limit {
             BudgetLimit::Fixed(cap) => Ok(cap),
-            BudgetLimit::Probed => match &self.memory {
+            BudgetLimit::Probed => match self.memory.as_ref() {
                 SelectedMemory::Port(port) => port.budget(),
                 SelectedMemory::Fixed { budget, .. } => budget
                     .clone()
@@ -41,7 +56,7 @@ impl<M: MemoryOutboundPort, I: Instruments> BudgetServicePort for BudgetService<
             },
         };
         let result = resolved_limit.and_then(|limit| {
-            let reading = match &self.memory {
+            let reading = match self.memory.as_ref() {
                 SelectedMemory::Port(port) => port.resident_bytes(),
                 SelectedMemory::Fixed { resident, .. } => resident
                     .clone()

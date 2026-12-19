@@ -39,6 +39,12 @@ pub(super) const FLAG_RAISED: &str = "true";
 /// Display text for [`super::types::QueryFlag::Lowered`].
 pub(super) const FLAG_LOWERED: &str = "false";
 
+/// Display text for [`super::types::UnspannedRefusal`].
+pub(super) const UNSPANNED_REFUSAL_DISPLAY: &str = "unspanned";
+
+/// Display text for [`super::types::EmptyHeadings`].
+pub(super) const EMPTY_HEADINGS_DISPLAY: &str = "empty";
+
 /// Diagnostic wording for a missing query parameter on a single-query `rows` call.
 pub(super) const MISSING_PARAMETER_MESSAGE: &str = "missing parameter";
 

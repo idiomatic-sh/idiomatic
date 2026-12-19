@@ -55,6 +55,33 @@ fn sample_workload(iteration: u64) -> Result<(Vec<MemoryFile>, BatchQueryRequest
     Ok((files, request))
 }
 
+/// Runs a cold + warm query pair against `cache`, asserting both calls succeed.
+fn run_pair(
+    cache: CacheSelection,
+    files: Vec<MemoryFile>,
+    request: BatchQueryRequest,
+    label: &str,
+) -> usize {
+    let config = QueryConfig {
+        cache,
+        corpus: CorpusSelection::Memory {
+            files,
+            inventory: GivenProjectInventory::default(),
+        },
+        scheduler: SchedulerSelection::Sequential,
+        session_report: SessionReportSelection::Off,
+        ..QueryConfig::default()
+    };
+    let (uc, _scans) =
+        fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, InnerOff);
+    let cold = uc.query(request.clone());
+    assert!(cold.is_ok(), "{label} cold query must succeed: {cold:?}");
+    let warm = uc.query(request);
+    assert!(warm.is_ok(), "{label} warm query must succeed: {warm:?}");
+    cold.map_or(0_usize, |report| report.rows.len())
+        + warm.map_or(0_usize, |report| report.rows.len())
+}
+
 /// Runs a cold + warm query pair on each `cache` adapter variant through `ryo_query::factory::new`.
 #[divan::bench(args = Variant::ALL)]
 fn keep_and_read(bencher: Bencher<'_, '_>, variant: Variant) {
@@ -64,86 +91,51 @@ fn keep_and_read(bencher: Bencher<'_, '_>, variant: Variant) {
             bencher
                 .with_inputs(|| sample_workload(counter.fetch_add(1_u64, Ordering::Relaxed)))
                 .bench_local_values(|workload| {
-                    let Ok((files, request)) = workload else {
-                        return 0_usize;
-                    };
-                    let config = QueryConfig {
-                        cache: CacheSelection::Discard,
-                        corpus: CorpusSelection::Memory {
-                            files,
-                            inventory: GivenProjectInventory::default(),
-                        },
-                        scheduler: SchedulerSelection::Sequential,
-                        session_report: SessionReportSelection::Off,
-                        ..QueryConfig::default()
-                    };
-                    let (uc, _scans) = fixtures::build_replay_use_case(
-                        ReplayProgramsLoad::new(),
-                        config,
-                        None,
-                        InnerOff,
-                    );
-                    usize::from(uc.query(request).is_ok())
+                    assert!(workload.is_ok(), "discard workload setup failed");
+                    match workload {
+                        Ok((files, request)) => {
+                            run_pair(CacheSelection::Discard, files, request, "discard")
+                        }
+                        Err(_) => 0_usize,
+                    }
                 });
         }
         Variant::File => {
             bencher
                 .with_inputs(|| {
-                    let dir = tempfile::tempdir().ok()?;
+                    let tmp =
+                        tempfile::tempdir().map_err(|err| ReplayError::new(err.to_string()))?;
                     let (files, request) =
-                        sample_workload(counter.fetch_add(1_u64, Ordering::Relaxed)).ok()?;
-                    Some((dir, files, request))
+                        sample_workload(counter.fetch_add(1_u64, Ordering::Relaxed))?;
+                    Ok::<_, ReplayError>((tmp, files, request))
                 })
                 .bench_local_values(|workload| {
-                    let Some((dir, files, request)) = workload else {
-                        return 0_usize;
-                    };
-                    let config = QueryConfig {
-                        cache: CacheSelection::FileExplicit {
-                            directory: dir.path().to_path_buf(),
-                            build: QueryBuildTag("bench-cache-file".to_owned()),
-                        },
-                        corpus: CorpusSelection::Memory {
+                    assert!(workload.is_ok(), "file cache workload setup failed");
+                    match workload {
+                        Ok((dir, files, request)) => run_pair(
+                            CacheSelection::FileExplicit {
+                                directory: dir.path().to_path_buf(),
+                                build: QueryBuildTag("bench-cache-file".to_owned()),
+                            },
                             files,
-                            inventory: GivenProjectInventory::default(),
-                        },
-                        scheduler: SchedulerSelection::Sequential,
-                        session_report: SessionReportSelection::Off,
-                        ..QueryConfig::default()
-                    };
-                    let (uc, _scans) = fixtures::build_replay_use_case(
-                        ReplayProgramsLoad::new(),
-                        config,
-                        None,
-                        InnerOff,
-                    );
-                    usize::from(uc.query(request).is_ok())
+                            request,
+                            "file cache",
+                        ),
+                        Err(_) => 0_usize,
+                    }
                 });
         }
         Variant::Memory => {
             bencher
                 .with_inputs(|| sample_workload(counter.fetch_add(1_u64, Ordering::Relaxed)))
                 .bench_local_values(|workload| {
-                    let Ok((files, request)) = workload else {
-                        return 0_usize;
-                    };
-                    let config = QueryConfig {
-                        cache: CacheSelection::Memory,
-                        corpus: CorpusSelection::Memory {
-                            files,
-                            inventory: GivenProjectInventory::default(),
-                        },
-                        scheduler: SchedulerSelection::Sequential,
-                        session_report: SessionReportSelection::Off,
-                        ..QueryConfig::default()
-                    };
-                    let (uc, _scans) = fixtures::build_replay_use_case(
-                        ReplayProgramsLoad::new(),
-                        config,
-                        None,
-                        InnerOff,
-                    );
-                    usize::from(uc.query(request).is_ok())
+                    assert!(workload.is_ok(), "memory cache workload setup failed");
+                    match workload {
+                        Ok((files, request)) => {
+                            run_pair(CacheSelection::Memory, files, request, "memory cache")
+                        }
+                        Err(_) => 0_usize,
+                    }
                 });
         }
     }

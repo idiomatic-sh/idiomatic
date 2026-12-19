@@ -9,8 +9,7 @@ use ryo_plan::lower::schema::RuleId;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
 use ryo_query::inbound::use_cases::query::types::{
-    CacheSelection, CorpusSelection, QueryConfig, RefusalSelection, SchedulerSelection,
-    SessionReportSelection,
+    CacheSelection, CorpusSelection, QueryConfig, SchedulerSelection, SessionReportSelection,
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -58,7 +57,6 @@ impl ReplayCase<RecordingKit> for RefusalReplay {
                 files: Vec::new(),
                 inventory: GivenProjectInventory::default(),
             },
-            refusal: RefusalSelection::Unspanned,
             scheduler: SchedulerSelection::Sequential,
             session_report: SessionReportSelection::Off,
             ..QueryConfig::default()

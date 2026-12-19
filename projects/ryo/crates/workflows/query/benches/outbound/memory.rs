@@ -9,8 +9,7 @@ use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
 use ryo_query::inbound::use_cases::query::types::{
     CacheSelection, CorpusSelection, MaxRows, MemorySelection, QueryBasisPoints, QueryConfig,
-    QueryHeadingsSelection, QueryMemoryBytes, RunRequest, SchedulerSelection,
-    SessionReportSelection,
+    QueryMemoryBytes, RunRequest, SchedulerSelection, SessionReportSelection,
 };
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
@@ -64,7 +63,6 @@ impl ReplayCase<RecordingKit> for MemoryReplay {
                 inventory: GivenProjectInventory::default(),
             },
             memory: state.policy.clone(),
-            headings: QueryHeadingsSelection::Empty,
             scheduler: SchedulerSelection::Sequential,
             session_report: SessionReportSelection::Off,
             ..QueryConfig::default()
@@ -83,7 +81,6 @@ impl ReplayCase<RecordingKit> for MemoryReplay {
                 inventory: GivenProjectInventory::default(),
             },
             memory: MemorySelection::SysinfoBytes(QueryMemoryBytes(0_u64)),
-            headings: QueryHeadingsSelection::Empty,
             scheduler: SchedulerSelection::Sequential,
             session_report: SessionReportSelection::Off,
             ..QueryConfig::default()
@@ -172,7 +169,6 @@ impl<const UNBOUNDED: bool> ReplayCase<RecordingKit> for ExactBudgetReplay<UNBOU
                 inventory: GivenProjectInventory::default(),
             },
             memory: state.policy.clone(),
-            headings: QueryHeadingsSelection::Empty,
             scheduler: SchedulerSelection::Sequential,
             session_report: SessionReportSelection::Off,
             ..QueryConfig::default()

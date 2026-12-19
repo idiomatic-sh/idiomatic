@@ -174,7 +174,7 @@ where
             SelectedScheduler::<Arc<S>, Arc<S>>::Sequential(Arc::new(scheduler)),
             recorder,
         ),
-        crate::cases_test::cross_file_parts::budget(Off),
+        engine::budget(Off),
     )
 }
 

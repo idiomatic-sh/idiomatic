@@ -35,9 +35,9 @@ use crate::domain::route::interface::RouteServicePort;
 use crate::inbound::use_cases::query::factory as query_use_case_factory;
 use crate::inbound::use_cases::query::interface::QueryUseCase;
 use crate::inbound::use_cases::query::types::{
-    CacheSelection, CorpusSelection, MemorySelection, QueryConfig, QueryDiagnostic,
-    QueryHeadingsSelection, QueryWiring, RefusalAttribution, RefusalSelection, SchedulerSelection,
-    SelectedHeadings, SessionReportSelection,
+    CacheSelection, CorpusSelection, MemorySelection, QueryConfig, QueryCrossFileWiring,
+    QueryDiagnostic, QueryEvaluateWiring, QueryHeadingsSelection, QueryWiring, RefusalAttribution,
+    RefusalSelection, SchedulerSelection, SelectedHeadings, SessionReportSelection,
 };
 use crate::outbound::cache::adapters::{
     discard::factory as discard_cache, file::factory as file_cache, memory::factory as memory_cache,
@@ -77,18 +77,24 @@ use crate::outbound::session_report::adapters::{
 use crate::outbound::session_report::interface::SessionReportOutboundPort;
 use core::ops::Deref;
 use instrumentation::Instruments;
+use ryo_engine::answers::interface::AnswersServicePort;
+use ryo_engine::completeness::interface::CompletenessServicePort;
 use ryo_engine::cross_file::concepts::carry::interface::CarryServicePort;
-use ryo_engine::cross_file::concepts::evaluate::interface::EvaluateServicePort;
+use ryo_engine::cross_file::concepts::evaluate::factory as evaluate_factory;
 use ryo_engine::cross_file::concepts::framing::interface::FramingServicePort;
 use ryo_engine::cross_file::concepts::last_reader::interface::LastReaderServicePort;
 use ryo_engine::cross_file::concepts::population::interface::PopulationServicePort;
 use ryo_engine::cross_file::concepts::project_collect::interface::ProjectCollectServicePort;
+use ryo_engine::cross_file::concepts::readiness::interface::ReadinessServicePort;
+use ryo_engine::cross_file::concepts::repeats::interface::RepeatsServicePort;
 use ryo_engine::cross_file::types::CrossFileWorkers;
 use ryo_engine::file_lend::interface::FileLendServicePort;
 use ryo_engine::file_visit::interface::FileVisitServicePort;
 use ryo_engine::scan::concepts::catalog_snapshot::interface::CatalogSnapshotServicePort as _;
 use ryo_engine::whole_file_openers::interface::WholeFileOpenersServicePort;
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_programs::load::interface::LoadServicePort;
 use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort;
 use ryo_relations::catalog::interface::CatalogServicePort;
@@ -97,6 +103,8 @@ use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::types::ColumnName;
 use ryo_table::tables::interface::TablesServicePort;
+use ryo_tree::locate::interface::LocateServicePort;
+use ryo_tree::trees::interface::TreesServicePort;
 use std::sync::Arc;
 
 /// Build the unified query workflow bound to caller-selected engine, language, and loader
@@ -118,7 +126,17 @@ pub fn new<
     Transfer,
     Collect,
     Frame,
-    Shard,
+    EvalFrame,
+    Validation,
+    Reuse,
+    Answers,
+    R,
+    W,
+    Policy,
+    Op,
+    OpRef,
+    Locate,
+    Trees,
     Readers,
     Dictionaries,
     Language,
@@ -129,10 +147,22 @@ pub fn new<
     I,
 >(
     wiring: QueryWiring<Visit, Lend, Openers, Population, Dictionaries, Language, Load, Snapshots>,
-    cross_file_workers: CrossFileWorkers<A, Transfer, Collect, Frame, Shard, Readers>,
+    cross_file: QueryCrossFileWiring<A, Transfer, Collect, Frame, Readers>,
+    evaluate: QueryEvaluateWiring<
+        Stores,
+        EvalFrame,
+        Validation,
+        Reuse,
+        Answers,
+        R,
+        Policy,
+        OpRef,
+        Locate,
+        Trees,
+    >,
     config: QueryConfig,
-    explain_refusal: Rf,
-    resolve_headings: Hd,
+    refusal: RefusalSelection<Rf>,
+    headings: QueryHeadingsSelection<Hd>,
     kit: I,
 ) -> impl QueryUseCase
 where
@@ -144,9 +174,19 @@ where
     Transfer: CarryServicePort<Dictionaries>,
     Collect: ProjectCollectServicePort,
     Frame: FramingServicePort<I>,
-    Shard: EvaluateServicePort<Stores>,
+    EvalFrame: FramingServicePort<I>,
+    Validation: ReadinessServicePort,
+    Reuse: RepeatsServicePort,
+    Answers: AnswersServicePort + Send + Sync,
+    R: Fn(Stores::Store) -> W + Send + Sync,
+    W: RunServicePort<Stores::Store>,
+    Policy: CompletenessServicePort + Send + Sync,
+    Op: OperatorCatalogServicePort,
+    OpRef: Deref<Target = Op> + Send + Sync,
+    Locate: LocateServicePort + Clone + Send + Sync,
+    Trees: TreesServicePort,
     Readers: LastReaderServicePort,
-    Dictionaries: InternServicePort<Instruments = I>,
+    Dictionaries: InternServicePort<Instruments = I> + Clone,
     Visit: FileVisitServicePort<Stores>,
     Visit::Locate: Clone + Send + Sync,
     Lend: FileLendServicePort<Stores::Store, I>,
@@ -157,9 +197,28 @@ where
     Rf: Fn(&RyoQlQuery, &[HostedRelation]) -> RefusalAttribution + Send + Sync,
     Hd: Fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic> + Send + Sync,
 {
+    let memory_probes = build_memory_probes(config.memory, kit.clone());
+    let budget = budget_factory::new(memory_probes.budget, memory_probes.limit, kit.clone());
+    let evaluate_svc = evaluate_factory::new(
+        evaluate.services,
+        evaluate.completeness,
+        evaluate.locate,
+        budget.clone(),
+        kit.clone(),
+        wiring.dictionaries.clone(),
+        evaluate.trees,
+    );
+    let cross_file_workers = CrossFileWorkers {
+        stores: cross_file.stores,
+        carry: cross_file.carry,
+        project_collect: cross_file.project_collect,
+        framing: cross_file.framing,
+        evaluate: evaluate_svc,
+        last_reader: cross_file.last_reader,
+    };
     let scheduler = build_scheduler(config.scheduler, kit.clone());
     let spread = spread_factory::new(scheduler.clone(), kit.clone());
-    let cross_file = ryo_engine::cross_file::factory::new(
+    let cross_file_svc = ryo_engine::cross_file::factory::new(
         wiring.population,
         cross_file_workers,
         wiring.dictionaries,
@@ -183,23 +242,24 @@ where
         PackCachePolicy::from(config.pack_cache),
         kit.clone(),
     );
-    let refusal = match config.refusal {
+    let refusal = match refusal {
         RefusalSelection::Unspanned => SelectedRefusal::Port(unspanned_refusal::new(kit.clone())),
-        RefusalSelection::Custom => {
+        RefusalSelection::Custom(explain_refusal) => {
             SelectedRefusal::Custom(move |query: &RyoQlQuery, hosted: &[HostedRelation]| {
                 Refusal::from(explain_refusal(query, hosted))
             })
         }
     };
-    let memory_probes = build_memory_probes(config.memory, kit.clone());
-    let headings = match config.headings {
+    let headings = match headings {
         QueryHeadingsSelection::Empty => SelectedHeadings::Port(empty_headings::new(kit.clone())),
-        QueryHeadingsSelection::Custom => SelectedHeadings::Custom(resolve_headings),
+        QueryHeadingsSelection::Custom(resolve_headings) => {
+            SelectedHeadings::Custom(resolve_headings)
+        }
     };
     let domain = build_pipeline_domain(route, kit.clone());
     let core = CorePipelineParts {
         scan,
-        cross_file,
+        cross_file: cross_file_svc,
         language: wiring.language,
         load,
         path_globs: globset_globs::new(kit.clone()),
@@ -223,7 +283,6 @@ where
         kit.clone(),
     );
     let decode = decode_factory::new(ryo_engine::answers::factory::new(kit.clone()), kit.clone());
-    let budget = budget_factory::new(memory_probes.budget, memory_probes.limit, kit.clone());
     query_use_case_factory::new(
         pipeline,
         memory_probes.use_case,
@@ -278,12 +337,15 @@ where
             root,
             beside,
             skipped_directories,
-        } => SelectedCorpus::Disk(ignore_corpus::new(
+        } => SelectedCorpus::Disk(
+            ignore_corpus::new(
+                root.clone(),
+                beside.into_iter().map(CorpusFile::from).collect(),
+                SkippedDirectories(skipped_directories),
+                kit,
+            ),
             root,
-            beside.into_iter().map(CorpusFile::from).collect(),
-            SkippedDirectories(skipped_directories),
-            kit,
-        )),
+        ),
         CorpusSelection::Memory { files, inventory } => SelectedCorpus::Memory(memory_corpus::new(
             files.into_iter().map(CorpusFile::from).collect(),
             inventory,
@@ -386,11 +448,6 @@ where
             let out_resident = resident
                 .map(|bytes| MemoryBytes::from(bytes.0))
                 .map_err(|reason| MemoryFailure::from(reason.0));
-            let limit = BudgetLimit::Fixed(
-                out_budget
-                    .clone()
-                    .unwrap_or_else(|_| MemoryBytes::from(0_u64)),
-            );
             MemoryProbePair {
                 use_case: SelectedMemory::Fixed {
                     budget: out_budget.clone(),
@@ -400,7 +457,7 @@ where
                     budget: out_budget,
                     resident: out_resident,
                 },
-                limit,
+                limit: BudgetLimit::Probed,
             }
         }
     }

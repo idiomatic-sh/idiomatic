@@ -2,9 +2,10 @@
 use super::constants::{
     CODEC_HEADER, DIGEST_KEY_BYTES, FILE_KEY_DOMAIN, SCOPE_KEY_DOMAIN, SHA256_INIT, SHA256_K,
     TAG_CELL_FILE, TAG_CELL_FLAG, TAG_CELL_NODE, TAG_CELL_NUMBER, TAG_CELL_SPAN, TAG_CELL_SYMBOL,
-    TAG_OBSERVED_DIRECTORY, TAG_OBSERVED_FILE, TAG_OBSERVED_MISSING, TAG_OBSERVED_OTHER,
-    TAG_OBSERVED_UNKNOWN, TAG_PLACE_AT, TAG_PLACE_MISSING, TAG_SKIP_EXCLUDED, TAG_SKIP_OTHER,
-    TAG_SKIP_SYNTAX, TAG_SKIP_UNCLAIMED, TAG_SLOT_NOTHING,
+    TAG_DEP_MISSING, TAG_DEP_PRESENT, TAG_OBSERVED_DIRECTORY, TAG_OBSERVED_FILE,
+    TAG_OBSERVED_MISSING, TAG_OBSERVED_OTHER, TAG_OBSERVED_UNKNOWN, TAG_PLACE_AT,
+    TAG_PLACE_MISSING, TAG_SKIP_EXCLUDED, TAG_SKIP_OTHER, TAG_SKIP_SYNTAX, TAG_SKIP_UNCLAIMED,
+    TAG_SLOT_NOTHING,
 };
 use super::errors::AnswerCodecError;
 use super::interface::AnswerCodecServicePort;
@@ -18,7 +19,10 @@ use crate::domain::decode::types::{
     SkipDetail, SkipReason, Skipped, Slot, Unknown, UnknownExplanation,
 };
 use instrumentation::Instruments;
-use ryo_language::author::types::{EntryObservation, FilePath, ObservedEntryState};
+use ryo_language::author::types::{
+    DependencyFingerprint, EntryObservation, FilePath, ObservedEntryState, ProjectDependency,
+    ProjectDependencyState,
+};
 use ryo_plan::lower::errors::WrittenText;
 use ryo_plan::lower::schema::RuleId;
 use ryo_relations::cells::types::NodeId;
@@ -366,6 +370,23 @@ fn encode_payload_bytes(payload: &ScopePayload) -> EncodedPayload {
         writer.write_observed_state(obs.state);
     }
 
+    writer.write_count(RowCount::from(payload.consulted_dependencies.len()));
+    for dep in &payload.consulted_dependencies {
+        writer.write_bytes(EncodedSlice(dep.path.as_ref().as_bytes()));
+        match dep.state {
+            ProjectDependencyState::Missing => {
+                writer.write_tag(DiscriminantTag::from(TAG_DEP_MISSING));
+            }
+            ProjectDependencyState::Present(fp) => {
+                writer.write_tag(DiscriminantTag::from(TAG_DEP_PRESENT));
+                writer
+                    .buf
+                    .0
+                    .extend_from_slice(&u128::from(fp).to_le_bytes());
+            }
+        }
+    }
+
     writer.buf
 }
 
@@ -442,6 +463,28 @@ fn decode_payload_bytes(bytes: EncodedSlice<'_>) -> Result<ScopePayload, AnswerC
         observed_entries.push(EntryObservation { path, state });
     }
 
+    let dep_count = usize::from(cursor.read_count()?);
+    let mut consulted_dependencies = Vec::with_capacity(dep_count.min(1024_usize));
+    for _ in 0_usize..dep_count {
+        let path = FilePath::from(String::from(cursor.read_text()?));
+        let state_tag = cursor.read_tag()?;
+        let state = match state_tag.0 {
+            TAG_DEP_MISSING => ProjectDependencyState::Missing,
+            TAG_DEP_PRESENT => {
+                let raw = cursor.read_exact(RowCount::from(16_usize))?;
+                let fp_bytes: [u8; 16] = raw
+                    .0
+                    .try_into()
+                    .map_err(|_len| AnswerCodecError::Truncated)?;
+                ProjectDependencyState::Present(DependencyFingerprint::from(u128::from_le_bytes(
+                    fp_bytes,
+                )))
+            }
+            _ => return Err(AnswerCodecError::InvalidTag { tag: state_tag }),
+        };
+        consulted_dependencies.push(ProjectDependency { path, state });
+    }
+
     if !cursor.rest.0.is_empty() {
         return Err(AnswerCodecError::TrailingBytes);
     }
@@ -452,6 +495,7 @@ fn decode_payload_bytes(bytes: EncodedSlice<'_>) -> Result<ScopePayload, AnswerC
         partial_unknowns,
         unread_files,
         observed_entries,
+        consulted_dependencies,
     })
 }
 
@@ -665,6 +709,8 @@ fn hash_scope_seed_digest(seed: &ScopeKeySeed) -> DigestKey {
         globs,
         hosted,
         project_digest,
+        row_keeping,
+        unclaimed,
         files,
     } = seed;
 
@@ -697,22 +743,19 @@ fn hash_scope_seed_digest(seed: &ScopeKeySeed) -> DigestKey {
     for glob in globs {
         hasher.update_field(EncodedSlice(glob.as_ref().as_bytes()));
     }
-
     let hosted_count = u64::try_from(hosted.len()).unwrap_or(u64::MAX);
     hasher.update_field(EncodedSlice(&hosted_count.to_le_bytes()));
     for relation_digest in hosted {
         hasher.update_field(EncodedSlice(&relation_digest.0));
     }
-
     hasher.update_field(EncodedSlice(&project_digest.0));
-
+    hasher.update_field(EncodedSlice(&[row_keeping.0]));
+    hasher.update_field(EncodedSlice(&[unclaimed.0]));
     let file_count = u64::try_from(files.len()).unwrap_or(u64::MAX);
     hasher.update_field(EncodedSlice(&file_count.to_le_bytes()));
     for file in files {
-        let file_key = derive_file_key_digest(file);
-        hasher.update_field(EncodedSlice(&file_key.0));
+        hasher.update_field(EncodedSlice(&derive_file_key_digest(file).0));
     }
-
     hasher.finalize_key()
 }
 
@@ -723,41 +766,30 @@ pub(super) struct AnswerCodecService<I> {
     instruments: I,
 }
 
-impl<I> AnswerCodecService<I>
-where
-    I: Instruments,
-{
+impl<I: Instruments> AnswerCodecService<I> {
     /// Bind the recorder at construction.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I> AnswerCodecServicePort for AnswerCodecService<I>
-where
-    I: Instruments,
-{
+impl<I: Instruments> AnswerCodecServicePort for AnswerCodecService<I> {
     fn encode_payload(&self, payload: &ScopePayload) -> EncodedPayload {
         encode_payload_bytes(payload)
     }
-
     fn decode_payload(&self, bytes: EncodedSlice<'_>) -> Result<ScopePayload, AnswerCodecError> {
         decode_payload_bytes(bytes)
     }
-
     fn digest_bytes(&self, bytes: EncodedSlice<'_>) -> ContentDigest {
         digest_slice(bytes)
     }
-
     #[cfg(test)]
     fn derive_file_key(&self, seed: &FileKeySeed) -> DigestKey {
         derive_file_key_digest(seed)
     }
-
     fn hash_scope_seed(&self, seed: &ScopeKeySeed) -> DigestKey {
         hash_scope_seed_digest(seed)
     }
-
     fn derive_scope_key(&self, seed: &ScopeKeySeed) -> DigestKey {
         self.instruments
             .measure(KeyPoint::ScopeKey.into(), || hash_scope_seed_digest(seed))

@@ -3,6 +3,7 @@ use crate::fixtures;
 use crate::fixtures::ReplayProgramsLoad;
 use crate::outbound::corpus::memory as mem;
 use crate::outbound::corpus::memory::CorpusFixture;
+use instrumentation::Off;
 use ryo_language::author::types::GivenProjectInventory;
 use ryo_plan::lower::errors::WrittenText;
 use ryo_plan::lower::schema::RuleId;
@@ -66,7 +67,7 @@ impl ReplayCase<RecordingKit> for DiscardReplay {
         };
         let (uc, scans) = fixtures::build_replay_use_case(
             ReplayProgramsLoad::new(),
-            config,
+            config.clone(),
             None,
             state.kit.clone(),
         );
@@ -75,17 +76,37 @@ impl ReplayCase<RecordingKit> for DiscardReplay {
         let mut rules = BTreeMap::new();
         let _prev = rules.insert(id, mem::make_query_rule("filesystem.line-count")?);
         let request = mem::walked_request(PathBuf::from("discard"), rules);
-        let _report = uc
+        let timed_report = uc
+            .query(request.clone())
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let timed_scans = scans.load(Ordering::SeqCst);
+        // Verify on a single Discard owner that a second identical call misses rather than hits.
+        let (verify_uc, verify_scans) =
+            fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, Off);
+        let first_report = verify_uc
+            .query(request.clone())
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let first_scans = verify_scans.load(Ordering::SeqCst);
+        let second_report = verify_uc
             .query(request)
             .map_err(|err| ReplayError::new(err.to_string()))?;
-        let scanned = scans.load(Ordering::SeqCst);
+        let second_scans = verify_scans
+            .load(Ordering::SeqCst)
+            .saturating_sub(first_scans);
         let expected_files = state.fixture.files.len();
-        if scanned != expected_files {
+        if timed_report != first_report
+            || first_report != second_report
+            || timed_scans != expected_files
+            || first_scans != expected_files
+            || second_scans != expected_files
+        {
             return Err(ReplayError::new(format!(
-                "expected {expected_files} cold scans with discard cache, observed {scanned}"
+                "expected discard cache to miss on every run ({expected_files} each), observed timed={timed_scans}, first={first_scans}, second={second_scans}"
             )));
         }
-        Ok(vec!["query.cache.discard\tscopes=0".to_owned()])
+        Ok(vec![format!(
+            "query.cache.discard\tscopes=0\tfirst_scans={first_scans}\tsecond_scans={second_scans}"
+        )])
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

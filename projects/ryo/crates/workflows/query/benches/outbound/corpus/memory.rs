@@ -2,7 +2,7 @@
 //! fixture helpers.
 use crate::fixtures;
 use crate::fixtures::{ObservedFile, ReplayProgramsLoad};
-use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
+use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_language::author::types::{
     Bytes, FilePath, GivenProjectInventory, ObservedEntryState, ProjectSearchScope,
 };
@@ -329,6 +329,16 @@ pub(crate) struct MemoryCorpusState {
     kit: ComponentKit,
 }
 
+/// Evidence collected from one corpus replay run (walked listing + missing-path probe).
+pub(crate) struct CorpusRunEvidence {
+    /// Whether the walked root succeeded without unread failures.
+    pub(crate) root_usable: bool,
+    /// Observed files sorted in path order.
+    pub(crate) files: Vec<ObservedFile>,
+    /// Whether querying an absent path returned a non-empty unread diagnostic.
+    pub(crate) missing_nonempty: bool,
+}
+
 /// Replay case for the `corpus/memory` outbound adapter executed via `ryo_query::factory::new`.
 pub(crate) struct MemoryCorpusReplay;
 
@@ -337,7 +347,7 @@ impl ReplayCase<RecordingKit> for MemoryCorpusReplay {
     type Prepared = MemoryCorpusState;
     type Expected = ExpectedCorpus;
     type Output<'a>
-        = Result<Vec<ObservedFile>, ReplayError>
+        = Result<CorpusRunEvidence, ReplayError>
     where
         Self::Prepared: 'a;
 
@@ -382,7 +392,7 @@ impl ReplayCase<RecordingKit> for MemoryCorpusReplay {
         };
         let (uc, _scans) = fixtures::build_replay_use_case(
             ReplayProgramsLoad::new(),
-            config,
+            config.clone(),
             Some(Arc::clone(&observed)),
             state.kit.clone(),
         );
@@ -390,41 +400,64 @@ impl ReplayCase<RecordingKit> for MemoryCorpusReplay {
             .map_err(|err| ReplayError::new(format!("{err:?}")))?;
         let mut rules = BTreeMap::new();
         let _prev = rules.insert(id, make_query_rule("filesystem.line-count")?);
-        let request = walked_request(PathBuf::from("memory"), rules);
-        let _report = uc
+        let request = walked_request(PathBuf::from("memory"), rules.clone());
+        let walked_report = uc
             .query(request)
             .map_err(|err| ReplayError::new(err.to_string()))?;
+        let root_usable = walked_report.unread.is_empty();
+        let (missing_uc, _missing_scans) =
+            fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, Off);
+        let mut missing_request = walked_request(PathBuf::from("memory"), rules);
+        missing_request.corpus = QueryCorpus::Disk(DiskListing::Listed(vec![FilePath::from(
+            "missing.absent".to_owned(),
+        )]));
+        let missing_report = missing_uc
+            .query(missing_request)
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let missing_nonempty = missing_report
+            .unread
+            .iter()
+            .any(|unread| unread.path.as_ref() == "missing.absent" && !unread.reason.0.is_empty());
         let mut captured = observed
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         captured.sort_by(|left, right| left.path.cmp(&right.path));
-        Ok(captured)
+        Ok(CorpusRunEvidence {
+            root_usable,
+            files: captured,
+            missing_nonempty,
+        })
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        verify_corpus_observations("query.corpus.memory", expected, actual, checks);
+        verify_corpus_observations("query.corpus.memory", false, expected, actual, checks);
     }
 }
 
-/// Verifies every observed file path, byte payload, and project observation against `expected`.
+/// Verifies every observed file path, byte payload, executable flag, missing-path diagnostic, and
+/// project observation against `expected`.
 pub(crate) fn verify_corpus_observations(
     operation: &str,
+    include_expected_files: bool,
     expected: &ExpectedCorpus,
-    actual: Result<Vec<ObservedFile>, ReplayError>,
+    actual: Result<CorpusRunEvidence, ReplayError>,
     checks: &mut OracleChecks,
 ) {
-    let files = match actual {
-        Ok(files) => files,
+    let evidence = match actual {
+        Ok(evidence) => evidence,
         Err(error) => {
             checks.check("walked inventory", Err(error));
             return;
         }
     };
+    let files = &evidence.files;
     let total_bytes: usize = files.iter().map(|file| file.bytes.len()).sum();
+    let stats = files.len();
+    let exec = files.iter().filter(|file| file.executable).count();
     let present = files
         .iter()
         .filter(|file| {
@@ -433,18 +466,35 @@ pub(crate) fn verify_corpus_observations(
                 && file.scope_undeclared
         })
         .count();
-    let summary = format!(
-        "{operation}\tfiles={}\tbytes={total_bytes}\tpresent={present}",
-        files.len()
-    );
+    let observed = files
+        .iter()
+        .filter(|file| file.entry_state == ObservedEntryState::File)
+        .count();
+    let summary = if include_expected_files {
+        format!(
+            "{operation}\troot_ok={}\tfiles={}\tbytes={total_bytes}\tstats={stats}\texec={exec}\tpresent={present}\tobserved={observed}\tmissing_nonempty={}\texpected_files={}",
+            evidence.root_usable,
+            files.len(),
+            evidence.missing_nonempty,
+            expected.files.len()
+        )
+    } else {
+        format!(
+            "{operation}\troot_usable={}\tfiles={}\tbytes={total_bytes}\tstats={stats}\texec={exec}\tpresent={present}\tobserved={observed}\tmissing_nonempty={}",
+            evidence.root_usable,
+            files.len(),
+            evidence.missing_nonempty
+        )
+    };
     matches_rows(checks, "walked inventory", &expected.summary, &[summary]);
     for (index, reference) in expected.files.iter().enumerate() {
-        let matched = files.get(index).is_some_and(|observed| {
-            observed.path == reference.path
-                && observed.bytes == reference.bytes
-                && observed.entry_state == ObservedEntryState::File
-                && observed.batch_matched
-                && observed.scope_undeclared
+        let matched = files.get(index).is_some_and(|seen| {
+            seen.path == reference.path
+                && seen.bytes == reference.bytes
+                && !seen.executable
+                && seen.entry_state == ObservedEntryState::File
+                && seen.batch_matched
+                && seen.scope_undeclared
         });
         checks.check(
             &format!("file {index}"),

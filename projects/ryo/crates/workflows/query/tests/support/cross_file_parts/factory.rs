@@ -1,22 +1,22 @@
 //! Core worker, runner, budget, and cross-file collaborator factories shared by tests and replays.
 use super::{catalog, plan};
 use instrumentation::Instruments;
-use ryo_engine::completeness::types::CompletenessParts;
+use ryo_engine::answers::interface::AnswersServicePort;
+use ryo_engine::completeness::interface::CompletenessServicePort;
 use ryo_engine::cross_file::concepts::carry::interface::CarryServicePort;
-use ryo_engine::cross_file::concepts::evaluate::interface::EvaluateServicePort;
 use ryo_engine::cross_file::concepts::evaluate::types::EvaluationServices;
 use ryo_engine::cross_file::concepts::framing::interface::FramingServicePort;
 use ryo_engine::cross_file::concepts::last_reader::interface::LastReaderServicePort;
 use ryo_engine::cross_file::concepts::population::interface::PopulationServicePort;
 use ryo_engine::cross_file::concepts::population::types::{PopulationParts, ProjectSourceParts};
 use ryo_engine::cross_file::concepts::project_collect::interface::ProjectCollectServicePort;
+use ryo_engine::cross_file::concepts::readiness::interface::ReadinessServicePort;
+use ryo_engine::cross_file::concepts::repeats::interface::RepeatsServicePort;
 use ryo_engine::cross_file::concepts::{
-    carry, evaluate, framing, joined, last_reader, packing, population, project_collect,
-    project_writing, readiness, repeats,
+    carry, framing, joined, last_reader, packing, population, project_collect, project_writing,
+    readiness, repeats,
 };
-use ryo_engine::cross_file::types::CrossFileWorkers;
 use ryo_engine::missing::interface::MissingServicePort;
-use ryo_engine::rule_budget::interface::RuleBudgetServicePort;
 use ryo_engine::scan::concepts::file_relations;
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
 use ryo_operators as ops;
@@ -38,6 +38,7 @@ use ryo_operators::operator_catalog::collections::operators::union::types::Union
 use ryo_operators::operator_catalog::concepts::{
     capture_dictionary, capture_walk, occurrence_sink, operator_bindings,
 };
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::run::concepts::{
     node_publication, prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval,
@@ -49,8 +50,9 @@ use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::tables::interface::TablesServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+use ryo_tree::locate::interface::LocateServicePort;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
-use ryo_tree::trees::interface::TreesServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort;
 use std::sync::Arc;
 
 /// Assembles the operator worker service bound to `recorder` and `lookup`.
@@ -260,38 +262,79 @@ where
     )
 }
 
-/// Assembles the unbounded rule-budget service bound to `kit`.
-pub(crate) fn budget<I>(kit: I) -> impl RuleBudgetServicePort
-where
-    I: Instruments,
-{
-    ryo_engine::rule_budget::factory::new(kit)
+/// Unbound cross-file worker parts allowing `ryo_query::factory::new` to inject its single memory budget.
+pub(crate) struct UnboundCrossFile<
+    Pop,
+    A,
+    Transfer,
+    Collect,
+    Frame,
+    Services,
+    Prefix,
+    Classifier,
+    Op,
+    Locate,
+    Trees,
+    Readers,
+> {
+    /// Cross-file project population service.
+    pub(crate) population: Pop,
+    /// Shared table store factory.
+    pub(crate) stores: A,
+    /// Handover join and transfer service.
+    pub(crate) carry: Transfer,
+    /// Closed project input collector.
+    pub(crate) project_collect: Collect,
+    /// Cross-file request framing service.
+    pub(crate) framing: Frame,
+    /// Shard evaluation service policies.
+    pub(crate) evaluate_services: Services,
+    /// Shared prefix evaluator passed to [`runner_with_prefix`].
+    pub(crate) prefix: Prefix,
+    /// Completeness classifier for shard evaluation.
+    pub(crate) classifier: Classifier,
+    /// Shared operator catalog for shard evaluation.
+    pub(crate) operators: Arc<Op>,
+    /// Line/column locator cloned per shard worker.
+    pub(crate) locate: Locate,
+    /// Syntax tree catalog for shard evaluation.
+    pub(crate) trees: Trees,
+    /// Last-reader release service.
+    pub(crate) last_reader: Readers,
 }
 
-/// Assembles `Population` and `CrossFileWorkers` sharing `words` for wiring `ryo_query::factory::new`.
-pub(crate) fn cross_file_parts<F, L, M, B, D, I>(
+/// Assembles `Population` and unbound cross-file collaborators (no pre-bound budget) for
+/// `ryo_query::factory::new`.
+pub(crate) fn cross_file_wiring<F, L, M, D, I>(
     stores: Arc<F>,
     language: Arc<L>,
     missing: M,
-    budget_svc: B,
     words: &D,
     kit: I,
-) -> (
-    impl PopulationServicePort<Instruments = I> + Send + Sync + use<F, L, M, B, D, I>,
-    CrossFileWorkers<
-        Arc<F>,
-        impl CarryServicePort<D> + use<F, L, M, B, D, I>,
-        impl ProjectCollectServicePort + use<F, L, M, B, D, I>,
-        impl FramingServicePort<I> + use<F, L, M, B, D, I>,
-        impl EvaluateServicePort<F> + use<F, L, M, B, D, I>,
-        impl LastReaderServicePort + use<F, L, M, B, D, I>,
+) -> UnboundCrossFile<
+    impl PopulationServicePort<Instruments = I> + Send + Sync + use<F, L, M, D, I>,
+    Arc<F>,
+    impl CarryServicePort<D> + use<F, L, M, D, I>,
+    impl ProjectCollectServicePort + use<F, L, M, D, I>,
+    impl FramingServicePort<I> + use<F, L, M, D, I>,
+    EvaluationServices<
+        F,
+        impl FramingServicePort<I> + use<F, L, M, D, I>,
+        impl ReadinessServicePort + use<F, L, M, D, I>,
+        impl RepeatsServicePort + use<F, L, M, D, I>,
+        impl AnswersServicePort + use<F, L, M, D, I>,
     >,
-)
+    impl PrefixServicePort + use<F, L, M, D, I>,
+    impl CompletenessServicePort + Send + Sync + use<F, L, M, D, I>,
+    impl OperatorCatalogServicePort + use<F, L, M, D, I>,
+    impl LocateServicePort + use<F, L, M, D, I>,
+    impl TreesServicePort + use<F, L, M, D, I>,
+    impl LastReaderServicePort + use<F, L, M, D, I>,
+>
 where
     F: TablesServicePort + Send + Sync + 'static,
     L: LanguagePortServicePort<Instruments = I> + 'static,
     M: MissingServicePort + 'static,
-    B: RuleBudgetServicePort + 'static,
     D: InternServicePort<Instruments = I> + 'static,
     I: Instruments,
 {
@@ -345,28 +388,18 @@ where
             kit.clone(),
         )
     };
-    let worker_kit = kit.clone();
     let prefix = worker(kit.clone(), tree_svc.lookup().clone()).prefix();
-    let evaluate_svc = evaluate::factory::new(
-        EvaluationServices {
-            stores: Arc::clone(&stores),
-            answers: ryo_engine::answers::factory::new(kit.clone()),
-            framing: framing_build(),
-            readiness: readiness::factory::new(Arc::clone(&cat), Arc::clone(&ops), kit.clone()),
-            repeats: repeats::factory::new(Arc::clone(&cat), kit.clone()),
-        },
-        CompletenessParts {
-            runner: move |store| runner_with_prefix(store, prefix.clone(), worker_kit.clone()),
-            operators: Arc::clone(&ops),
-            classifier: ryo_engine::completeness::factory::new(kit.clone()),
-        },
-        tree_svc.locate(),
-        budget_svc,
-        kit.clone(),
-        words.clone(),
-        tree_svc,
-    );
-    let workers = CrossFileWorkers {
+    let locate = tree_svc.locate();
+    let evaluate_services = EvaluationServices {
+        stores: Arc::clone(&stores),
+        answers: ryo_engine::answers::factory::new(kit.clone()),
+        framing: framing_build(),
+        readiness: readiness::factory::new(Arc::clone(&cat), Arc::clone(&ops), kit.clone()),
+        repeats: repeats::factory::new(Arc::clone(&cat), kit.clone()),
+    };
+    let classifier = ryo_engine::completeness::factory::new(kit.clone());
+    UnboundCrossFile {
+        population: population_svc,
         stores,
         carry: carry::factory::new(
             kit.clone(),
@@ -375,8 +408,12 @@ where
         ),
         project_collect,
         framing: framing_build(),
-        evaluate: evaluate_svc,
+        evaluate_services,
+        prefix,
+        classifier,
+        operators: ops,
+        locate,
+        trees: tree_svc,
         last_reader: last_reader::factory::new(kit),
-    };
-    (population_svc, workers)
+    }
 }

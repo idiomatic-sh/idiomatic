@@ -26,6 +26,7 @@ use crate::outbound::scheduler::types::SelectedScheduler;
 use crate::outbound::session_report::types::SessionFailureReason;
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use instrumentation::{CountName, OutcomeName, PointName};
+use ryo_engine::answers::types::RowKeeping;
 use ryo_engine::cross_file::types::Handover;
 use ryo_engine::scan::concepts::file_relations::types::CatalogSnapshot;
 use ryo_engine::scan::types::{
@@ -33,8 +34,8 @@ use ryo_engine::scan::types::{
 };
 use ryo_engine::screen::types::ScreenRequirements;
 use ryo_language::author::types::{
-    EntryObservation, FilePath, GivenProjectInventory, ObservedEntryState, ProjectSearchScope,
-    RootPath,
+    EntryObservation, FilePath, GivenProjectInventory, ObservedEntryState, ProjectDependency,
+    ProjectSearchScope, RootPath,
 };
 use ryo_operators::operands::types::ParameterName;
 use ryo_plan::lower::schema::RuleId;
@@ -155,6 +156,10 @@ pub(crate) struct CorpusQueryRequest {
     pub corpus: Corpus,
     /// Additional in-memory overlay files applied beside `corpus`.
     pub beside: Vec<CaseSource>,
+    /// Per-request duplicate-key retention override (defaults to pipeline `row_keeping` when `None`).
+    pub row_keeping: Option<RowKeeping>,
+    /// Per-request unclaimed-file policy override (defaults to pipeline `unclaimed_policy` when `None`).
+    pub unclaimed: Option<UnclaimedPolicy>,
 }
 
 /// One query request's completed answer report.
@@ -565,6 +570,8 @@ pub(crate) struct ExecutedSlotReport {
     pub report: PipelineReport,
     /// Disk entry observations made during execution for hit-time re-validation.
     pub observed_entries: Vec<EntryObservation>,
+    /// Consulted project dependencies validated on cache hit.
+    pub consulted_dependencies: Vec<ProjectDependency>,
     /// Whether this report is sound to publish into the cross-run cache.
     pub eligibility: PublishEligibility,
 }
@@ -710,7 +717,6 @@ pub(crate) struct SelectedRuntime<OffSr, LineSr, NodeSr, Rf, RfFn, SeqSh, RaySh>
     /// Selected worker scheduler.
     pub(crate) scheduler: SelectedScheduler<SeqSh, RaySh>,
 }
-
 /// Core non-dispatched engine and port collaborators passed to [`super::factory::new`].
 pub(crate) struct CorePipelineParts<Cf, Sc, Lg, Ld, Pg> {
     /// Per-file scan engine.
@@ -724,7 +730,6 @@ pub(crate) struct CorePipelineParts<Cf, Sc, Lg, Ld, Pg> {
     /// Path glob matcher.
     pub(crate) path_globs: Pg,
 }
-
 /// Collaborator ports and engine services owned by one pipeline session.
 pub(crate) struct PipelineParts<Cf, Sc, Lg, Ld, Pg, Co, Ca, Sr, Rf, Sh> {
     /// Per-file scan engine.
@@ -748,7 +753,6 @@ pub(crate) struct PipelineParts<Cf, Sc, Lg, Ld, Pg, Co, Ca, Sr, Rf, Sh> {
     /// Worker scheduler.
     pub(crate) scheduler: Sh,
 }
-
 /// Synchronized concurrency state for giant-file admission bounding during parallel scan.
 #[derive(Default)]
 pub(super) struct GiantGateState {
@@ -757,7 +761,6 @@ pub(super) struct GiantGateState {
     /// Giant files deferred while all permits were occupied.
     pub(super) deferred: VecDeque<FileIndex>,
 }
-
 /// Static dispatch over the workflow's selected cache adapters without trait objects.
 #[derive(Debug)]
 pub(crate) enum SelectedCache<D, M, F> {
@@ -768,16 +771,14 @@ pub(crate) enum SelectedCache<D, M, F> {
     /// Persistent on-disk file cache adapter.
     File(F),
 }
-
 /// Static dispatch over the workflow's selected corpus adapters without trait objects.
 #[derive(Debug)]
 pub(crate) enum SelectedCorpus<I, M> {
-    /// On-disk ignore-walked corpus adapter.
-    Disk(I),
+    /// On-disk ignore-walked corpus adapter paired with its authoritative root path.
+    Disk(I, RootPath),
     /// In-memory corpus adapter.
     Memory(M),
 }
-
 /// Static dispatch over the workflow's selected session-report adapters without trait objects.
 #[derive(Debug)]
 pub(crate) enum SelectedSessionReport<O, C, N> {
@@ -788,7 +789,6 @@ pub(crate) enum SelectedSessionReport<O, C, N> {
     /// Tracing node-counters event reporter.
     NodeCountersEvent(N),
 }
-
 /// Static dispatch between the default refusal port adapter and a caller-supplied refusal hook.
 #[derive(Debug)]
 pub(crate) enum SelectedRefusal<U, F> {

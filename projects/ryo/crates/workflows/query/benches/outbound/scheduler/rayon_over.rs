@@ -18,6 +18,7 @@ use ryo_replay::{
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 
 /// Prepared state for [`RayonOverReplay`].
 pub(crate) struct RayonOverState {
@@ -66,7 +67,7 @@ impl ReplayCase<RecordingKit> for RayonOverReplay {
             session_report: SessionReportSelection::Off,
             ..QueryConfig::default()
         };
-        let (uc, _scans) = fixtures::build_replay_use_case(
+        let (uc, scans) = fixtures::build_replay_use_case(
             ReplayProgramsLoad::new(),
             config,
             None,
@@ -80,6 +81,7 @@ impl ReplayCase<RecordingKit> for RayonOverReplay {
         let report = uc
             .query(request)
             .map_err(|err| ReplayError::new(err.to_string()))?;
+        let owner_jobs = scans.load(Ordering::SeqCst);
         let mut ordered: Vec<String> = report
             .rows
             .iter()
@@ -87,8 +89,7 @@ impl ReplayCase<RecordingKit> for RayonOverReplay {
             .collect();
         ordered.sort();
         Ok(vec![format!(
-            "query.scheduler.rayon_over\tfiles={}\toutputs={}\tvalues={}",
-            state.fixture.files.len(),
+            "query.scheduler.rayon_over\towner_jobs={owner_jobs}\toutputs={}\tvalues={}",
             ordered.len(),
             ordered.join(",")
         )])

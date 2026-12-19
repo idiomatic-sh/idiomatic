@@ -692,30 +692,25 @@ impl<I: Instruments, C: Borrow<ObservedEntriesCache> + Send + Sync> CorpusOutbou
 
     fn observe_entry(&self, path: &Path) -> ObservedEntryState {
         let start = self.instruments.enter(CorpusPoint::ObserveEntry.into());
-        let cached = self.lock_observed_cache().entries.get(path).copied();
-        let state = if let Some(hit) = cached {
-            hit
-        } else {
-            // Probe filesystem outside the lock so cross-file workers do not serialize on metadata I/O.
-            let probed = probe_disk_entry(&self.root, path);
+        // Always probe live filesystem metadata so newly created or modified project markers
+        // invalidate warm cache hits on the same adapter owner; callers deduplicate per execution.
+        let probed = probe_disk_entry(&self.root, path);
+        {
             let mut guard = self.lock_observed_cache();
-            if let Some(&existing) = guard.entries.get(path) {
-                existing
+            if let Some(existing) = guard.entries.get_mut(path) {
+                *existing = probed;
+            } else if guard.entries.len() < self.observed_cache.borrow().limit.0 {
+                let _: Option<ObservedEntryState> =
+                    guard.entries.insert(path.to_path_buf(), probed);
             } else {
-                if guard.entries.len() < self.observed_cache.borrow().limit.0 {
-                    let _: Option<ObservedEntryState> =
-                        guard.entries.insert(path.to_path_buf(), probed);
-                } else {
-                    guard.status = ObservationStatus::Capped;
-                }
-                probed
+                guard.status = ObservationStatus::Capped;
             }
-        };
+        }
         self.instruments.outcome(
             CorpusPoint::ObserveEntry.into(),
-            observed_outcome(state).into(),
+            observed_outcome(probed).into(),
         );
         self.instruments.leave(start, &[]);
-        state
+        probed
     }
 }

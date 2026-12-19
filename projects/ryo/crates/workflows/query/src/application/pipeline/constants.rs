@@ -85,3 +85,8 @@ pub(super) const OUTCOME_MISSING: &[u8] = b"missing";
 pub(super) const OUTCOME_CORRUPT: &[u8] = b"corrupt";
 /// Outcome recorded when an admission, load, or keep step refuses a request.
 pub(super) const OUTCOME_REFUSED: &[u8] = b"refused";
+
+/// 128-bit FNV-1a offset basis matching language project dependency fingerprints.
+pub(super) const FNV1A_OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+/// 128-bit FNV-1a prime matching language project dependency fingerprints.
+pub(super) const FNV1A_PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;

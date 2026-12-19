@@ -8,10 +8,10 @@ use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
-    BatchQueryRequest, CacheSelection, CorpusSelection, MaxRows, MemorySelection, QueryBasisPoints,
-    QueryBuildTag, QueryConfig, QueryHeadingsSelection, QueryMemoryBytes, QueryReport, QueryRow,
-    QueryWorkers, RefusalAttribution, RefusalSelection, RunReport, RunRequest, SchedulerSelection,
-    SessionReportOutput, SessionReportSelection,
+    BatchQueryRequest, CacheSelection, CorpusSelection, EmptyHeadings, MaxRows, MemorySelection,
+    QueryBasisPoints, QueryBuildTag, QueryConfig, QueryHeadingsSelection, QueryMemoryBytes,
+    QueryReport, QueryRow, QueryWorkers, RefusalSelection, RunReport, RunRequest,
+    SchedulerSelection, SessionReportOutput, SessionReportSelection, UnspannedRefusal,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -213,8 +213,6 @@ fn build_query_use_case(
         memory,
         scheduler: SchedulerSelection::Rayon(QueryWorkers(2_u32)),
         session_report: SessionReportSelection::CheckSessionLine,
-        refusal: RefusalSelection::Unspanned,
-        headings: QueryHeadingsSelection::Empty,
         ..QueryConfig::default()
     };
     let (uc, _scans) = integration::build_scripted_use_case(
@@ -227,8 +225,8 @@ fn build_query_use_case(
             integration::byte_length_answer(path, len)
         },
         config,
-        |_, _| RefusalAttribution::Unspanned,
-        |_| Ok(Vec::new()),
+        RefusalSelection::from(UnspannedRefusal),
+        QueryHeadingsSelection::from(EmptyHeadings),
         kit.clone(),
     );
     Measured(uc)

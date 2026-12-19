@@ -96,7 +96,7 @@ workload = "Replay dagster warm-cache query execution across all 25 query workfl
 [[files]]
 path = "scope-key.capture"
 roles = ["expected"]
-sha256 = "24f6e0493c308c028b61836a6e4b232366a70ec440a1e77fe4af92836611070a"
+sha256 = "0657bcdcd84329dc7ba7041b310500a5dbd38ba30e9d5c9623a88255b559adf9"
 
 # Session counters from #193 (e4488232b), one cold worker and the selected source file.
 # Source file SHA-256 8dc3144162c304fe5db8d4aa73bc3568874dbd700289120c69b196ce23dcf179.
@@ -113,7 +113,7 @@ sha256 = "0ce7e438061a9427031290dad4eb399906fbd0d46b769a1e677a35fc3deb484a"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "771692a166c7b437e3e3ab1d8cc37dbf23e345d16436911d5d118fa4133c7b10"
+sha256 = "c0ea35bfa0997841c43dc75278d6202cd8ba53b0242566b568afdaa397448cdf"
 
 
 
@@ -155,14 +155,14 @@ outcomes = { empty = 1 }
 operation = "query.cache.file"
 point = "cache.keep"
 calls = 1
-counts = { scopes = 1 }
+counts = { scopes = 3 }
 outcomes = { written = 1 }
 
 [[points]]
 operation = "query.cache.memory"
 point = "cache.keep"
 calls = 1
-counts = { scopes = 1 }
+counts = { scopes = 3 }
 outcomes = { written = 1 }
 
 [[points]]

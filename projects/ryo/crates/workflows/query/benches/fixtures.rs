@@ -13,6 +13,7 @@ use crate::visit;
 use core::marker::PhantomData;
 use instrumentation::{Instruments, Off};
 use ryo_engine::answers::types::AnswerWords;
+use ryo_engine::completeness::types::CompletenessParts;
 use ryo_engine::file_lend::interface::{
     FileLendServicePort, NoLendServicePort, ReaderLendServicePort,
 };
@@ -21,7 +22,8 @@ use ryo_engine::missing::interface::MissingServicePort;
 use ryo_engine::project_tables::interface::ProjectTablesServicePort;
 use ryo_engine::scan::interface::CrossFileSinkServicePort;
 use ryo_engine::scan::types::{
-    FileAnswers, FileRead, RuleAnswer, RuleCount, RuleOutcome, ScanCounters, ScanFile, ScanResult,
+    ExecutablePermission, FileAnswers, FileRead, RuleAnswer, RuleCount, RuleOutcome, ScanCounters,
+    ScanFile, ScanResult,
 };
 use ryo_engine::whole_file_openers::interface::WholeFileOpenersServicePort;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
@@ -60,13 +62,20 @@ use ryo_language::connection::types::{
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::{StepCount, TextCarriage};
+use ryo_programs::load::errors::RuleRefusal;
 use ryo_programs::load::interface::LoadServicePort;
-use ryo_programs::load::types::{LoadRequest, LoadedRules, PackSource, RuleSource};
+use ryo_programs::load::types::{LoadRequest, LoadedRules, PackSource, RefusedRule, RuleSource};
+use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
-use ryo_query::inbound::use_cases::query::types::{QueryConfig, QueryWiring, RefusalAttribution};
+use ryo_query::inbound::use_cases::query::types::{
+    EmptyHeadings, QueryConfig, QueryCrossFileWiring, QueryEvaluateWiring, QueryHeadingsSelection,
+    QueryWiring, RefusalSelection, UnspannedRefusal,
+};
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells::types::FileId;
-use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
+use ryo_relations::description::types::{
+    KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName,
+};
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
 use ryo_ryoql::parse::types::RuleText;
 use ryo_ryoql::query_tokens::types::QueryText;
@@ -109,7 +118,6 @@ fn expand_descriptor(raw: &str) -> String {
             "let files = select path from \"filesystem.file\";\nemit files subject path key(path);"
                 .to_owned()
         }
-        "???" => "let bad = select x from \"broken\";\nemit bad subject x key(x);".to_owned(),
         other => other.to_owned(),
     }
 }
@@ -117,18 +125,29 @@ fn expand_descriptor(raw: &str) -> String {
 impl LoadServicePort for ReplayProgramsLoad {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
-        let translated_texts: Vec<Vec<RuleText>> = request
+        let mut synthetic_refused = Vec::new();
+        let translated_texts: Vec<Vec<(usize, RuleText)>> = request
             .packs
             .iter()
             .map(|pack| {
                 pack.rules
                     .iter()
-                    .map(|rule| match rule.text {
+                    .enumerate()
+                    .filter_map(|(ix, rule)| match rule.text {
+                        RuleText::Written(text) if text.as_ref() == "???" => {
+                            synthetic_refused.push(RefusedRule {
+                                rule: rule.ordinal,
+                                refusal: RuleRefusal::UnknownRelation {
+                                    name: RelationName::from("broken".to_owned()),
+                                },
+                            });
+                            None
+                        }
                         RuleText::Written(text) => {
                             let expanded = expand_descriptor(text.as_ref());
-                            RuleText::Written(QueryText::from(expanded))
+                            Some((ix, RuleText::Written(QueryText::from(expanded))))
                         }
-                        RuleText::Missing => RuleText::Missing,
+                        RuleText::Missing => Some((ix, RuleText::Missing)),
                     })
                     .collect()
             })
@@ -138,17 +157,18 @@ impl LoadServicePort for ReplayProgramsLoad {
             .iter()
             .zip(&translated_texts)
             .map(|(pack, texts)| {
-                pack.rules
+                texts
                     .iter()
-                    .zip(texts)
-                    .map(|(rule, text)| RuleSource {
-                        rule: rule.rule,
-                        role: rule.role,
-                        text,
-                        parameters: rule.parameters,
-                        observes: rule.observes,
-                        ordinal: rule.ordinal,
-                        tables: rule.tables,
+                    .filter_map(|(ix, text)| {
+                        pack.rules.get(*ix).map(|rule| RuleSource {
+                            rule: rule.rule,
+                            role: rule.role,
+                            text,
+                            parameters: rule.parameters,
+                            observes: rule.observes,
+                            ordinal: rule.ordinal,
+                            tables: rule.tables,
+                        })
                     })
                     .collect()
             })
@@ -163,11 +183,14 @@ impl LoadServicePort for ReplayProgramsLoad {
             })
             .collect();
         let real = real_loader();
-        real.load(LoadRequest {
+        let mut loaded = real.load(LoadRequest {
             packs: translated_packs.as_slice(),
             hosted: request.hosted,
             languages: request.languages,
-        })
+        });
+        loaded.refused.extend(synthetic_refused);
+        loaded.refused.sort_by_key(|entry| entry.rule);
+        loaded
     }
 }
 
@@ -237,6 +260,8 @@ pub(crate) struct ObservedFile {
     pub(crate) batch_matched: bool,
     /// Whether `search_scope()` matched `Undeclared`.
     pub(crate) scope_undeclared: bool,
+    /// Whether the scanned file carried executable permission bits.
+    pub(crate) executable: bool,
 }
 
 /// Session implementing [`NoLendServicePort`] and [`ReaderLendServicePort`] for [`ReplayFileLend`].
@@ -324,12 +349,14 @@ where
     fn run_file(&self, file: &ScanFile<'_>, findings: &mut FileAnswers<TestTable>) -> ScanResult {
         let prev = self.lend.scans.fetch_add(1_usize, Ordering::SeqCst);
         let entry_state = self.observe.entry(Path::new(file.path.as_ref()));
-        let raw_bytes: Vec<u8> = match file.read {
-            FileRead::Available { bytes, .. } => {
+        let (raw_bytes, executable): (Vec<u8>, bool) = match file.read {
+            FileRead::Available {
+                bytes, executable, ..
+            } => {
                 let raw: &[u8] = bytes.into();
-                raw.to_vec()
+                (raw.to_vec(), executable == ExecutablePermission::Executable)
             }
-            FileRead::Missing(_) | FileRead::Unreadable(_) => Vec::new(),
+            FileRead::Missing(_) | FileRead::Unreadable(_) => (Vec::new(), false),
         };
         if let Some(sink) = &self.lend.observed {
             let batch = self
@@ -348,6 +375,7 @@ where
                     entry_state,
                     batch_matched,
                     scope_undeclared,
+                    executable,
                 });
         }
         let lines = u64::try_from(
@@ -554,8 +582,12 @@ impl WalkEngineServicePort for SampleWalk {
     fn projections(&self) -> &'static [Relation] {
         &[Relation::SyntaxTree]
     }
-    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
-        Recognition::Declines
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        if path.as_ref().ends_with(".sample") {
+            Recognition::Reads
+        } else {
+            Recognition::Declines
+        }
     }
     fn render_support(&self) -> RenderSupport {
         RenderSupport::Unsupported
@@ -746,8 +778,8 @@ where
 {
     build_replay_use_case_inner(
         load,
-        EmptyLanguage(kit.clone()),
-        EmptyLanguage(kit.clone()),
+        (EmptyLanguage(kit.clone()), EmptyLanguage(kit.clone())),
+        snapshots::program_snapshots(kit.clone()),
         config,
         None,
         counters,
@@ -773,8 +805,36 @@ where
 {
     build_replay_use_case_inner(
         load,
-        population_language,
-        wiring_language,
+        (population_language, wiring_language),
+        snapshots::program_snapshots(kit.clone()),
+        config,
+        observed,
+        ReplayCounters::default(),
+        kit,
+    )
+}
+
+/// Builds a unified [`QueryUseCase`] via `ryo_query::factory::new` with caller-selected language
+/// ports and program snapshot service.
+pub(crate) fn build_replay_use_case_with_snapshots<Ld, LangPop, LangWire, Snap, I>(
+    load: Ld,
+    languages: (LangPop, LangWire),
+    snapshots_svc: Snap,
+    config: QueryConfig,
+    observed: Option<Arc<Mutex<Vec<ObservedFile>>>>,
+    kit: I,
+) -> (impl QueryUseCase, Arc<AtomicUsize>)
+where
+    Ld: LoadServicePort + Send + Sync,
+    LangPop: LanguagePortServicePort<Instruments = I> + 'static,
+    LangWire: LanguagePortServicePort<Instruments = I>,
+    Snap: ProgramSnapshotServicePort<Instruments = I> + Clone + Send + Sync,
+    I: Instruments,
+{
+    build_replay_use_case_inner(
+        load,
+        languages,
+        snapshots_svc,
         config,
         observed,
         ReplayCounters::default(),
@@ -783,10 +843,10 @@ where
 }
 
 /// Internal builder assembling [`QueryWiring`] and calling `ryo_query::factory::new`.
-fn build_replay_use_case_inner<Ld, LangPop, LangWire, I>(
+fn build_replay_use_case_inner<Ld, LangPop, LangWire, Snap, I>(
     load: Ld,
-    population_language: LangPop,
-    wiring_language: LangWire,
+    (population_language, wiring_language): (LangPop, LangWire),
+    snapshots_svc: Snap,
     config: QueryConfig,
     observed: Option<Arc<Mutex<Vec<ObservedFile>>>>,
     counters: ReplayCounters,
@@ -796,15 +856,15 @@ where
     Ld: LoadServicePort + Send + Sync,
     LangPop: LanguagePortServicePort<Instruments = I> + 'static,
     LangWire: LanguagePortServicePort<Instruments = I>,
+    Snap: ProgramSnapshotServicePort<Instruments = I> + Clone + Send + Sync,
     I: Instruments,
 {
     let scans = Arc::new(AtomicUsize::new(0_usize));
     let words = catalog::dictionaries(kit.clone());
-    let (population, workers) = cross_file_parts::cross_file_parts(
+    let cf = cross_file_parts::cross_file_wiring(
         Arc::new(Store),
         Arc::new(population_language),
         NoopMissing,
-        cross_file_parts::budget(kit.clone()),
         &words,
         kit.clone(),
     );
@@ -832,18 +892,40 @@ where
         visit: visit_svc,
         lend,
         openers: openers(kit.clone()),
-        population,
+        population: cf.population,
         dictionaries: words,
         language: wiring_language,
         load,
-        snapshots: snapshots::program_snapshots(kit.clone()),
+        snapshots: snapshots_svc,
+    };
+    let cross_file = QueryCrossFileWiring {
+        stores: cf.stores,
+        carry: cf.carry,
+        project_collect: cf.project_collect,
+        framing: cf.framing,
+        last_reader: cf.last_reader,
+    };
+    let prefix = cf.prefix;
+    let worker_kit = kit.clone();
+    let evaluate = QueryEvaluateWiring {
+        services: cf.evaluate_services,
+        completeness: CompletenessParts {
+            runner: move |store| {
+                cross_file_parts::runner_with_prefix(store, prefix.clone(), worker_kit.clone())
+            },
+            operators: cf.operators,
+            classifier: cf.classifier,
+        },
+        locate: cf.locate,
+        trees: cf.trees,
     };
     let use_case = ryo_query::factory::new(
         wiring,
-        workers,
+        cross_file,
+        evaluate,
         config,
-        |_, _| RefusalAttribution::Unspanned,
-        |_| Ok(Vec::new()),
+        RefusalSelection::from(UnspannedRefusal),
+        QueryHeadingsSelection::from(EmptyHeadings),
         kit,
     );
     (use_case, scans)

@@ -13,7 +13,9 @@ use crate::application::budget::interface::BudgetServicePort;
 use crate::application::pipeline::interface::{
     CheckedPipelineServicePort as _, PipelineServicePort,
 };
-use crate::application::pipeline::types::{Corpus, CorpusQueryRequest, NamedQuery, PipelineReport};
+use crate::application::pipeline::types::{
+    Corpus, CorpusQueryRequest, NamedQuery, PipelineReport, UnclaimedPolicy,
+};
 use crate::domain::admit::types::{QueryApplicability, SourceLanguage};
 use crate::domain::decode::interface::DecodeServicePort;
 use crate::domain::decode::types::{QueryPlurality, RowLimit};
@@ -27,6 +29,7 @@ use crate::outbound::query_headings::interface::QueryHeadingsOutboundPort;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
+use ryo_engine::answers::types::RowKeeping;
 use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_language::author::types::{GivenProjectInventory, ProjectSearchScope};
 use ryo_plan::lower::errors::WrittenText;
@@ -138,20 +141,21 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
                 for (idx, query) in request.queries.iter().enumerate() {
                     let ordinal = idx.saturating_add(1_usize);
                     let label = WrittenText::from(format!("{ordinal:0>width$}"));
-                    if let Ok(id) = RuleId::try_from(label) {
-                        rule_ids.push(id.clone());
-                        let _prev = rules.insert(
-                            id,
-                            NamedQuery {
-                                observations: Vec::new(),
-                                query: query.clone(),
-                                applicability: QueryApplicability::Always,
-                                parameters: BTreeMap::new(),
-                                include: Vec::new(),
-                                exclude: Vec::new(),
-                            },
-                        );
-                    }
+                    let id = RuleId::try_from(label).map_err(|err| QueryError::Query {
+                        reason: format!("invalid rule identifier for query `{ordinal}`: {err}"),
+                    })?;
+                    rule_ids.push(id.clone());
+                    let _prev = rules.insert(
+                        id,
+                        NamedQuery {
+                            observations: Vec::new(),
+                            query: query.clone(),
+                            applicability: QueryApplicability::Always,
+                            parameters: BTreeMap::new(),
+                            include: Vec::new(),
+                            exclude: Vec::new(),
+                        },
+                    );
                 }
 
                 let query_request = CorpusQueryRequest {
@@ -168,6 +172,8 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
                     hosted: Vec::new(),
                     corpus: Corpus::Disk(CorpusListing::Walked),
                     beside: Vec::new(),
+                    row_keeping: Some(RowKeeping::EveryRow),
+                    unclaimed: Some(UnclaimedPolicy::Report),
                 };
 
                 Ok(PlannedRowsRequest {

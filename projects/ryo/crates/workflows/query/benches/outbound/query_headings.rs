@@ -7,8 +7,8 @@ use crate::outbound::corpus::memory::CorpusFixture;
 use ryo_language::author::types::GivenProjectInventory;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
 use ryo_query::inbound::use_cases::query::types::{
-    CacheSelection, CorpusSelection, MaxRows, MemorySelection, QueryConfig, QueryHeadingsSelection,
-    RunRequest, SchedulerSelection, SessionReportSelection,
+    CacheSelection, CorpusSelection, MaxRows, MemorySelection, QueryConfig, RunRequest,
+    SchedulerSelection, SessionReportSelection,
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -60,7 +60,6 @@ impl ReplayCase<RecordingKit> for QueryHeadingsReplay {
                 inventory: GivenProjectInventory::default(),
             },
             memory: MemorySelection::SysinfoUnbounded,
-            headings: QueryHeadingsSelection::Empty,
             scheduler: SchedulerSelection::Sequential,
             session_report: SessionReportSelection::Off,
             ..QueryConfig::default()

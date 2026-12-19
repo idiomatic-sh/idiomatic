@@ -96,7 +96,7 @@ workload = "Replay vscode glob-filtered and cross-file query execution across al
 [[files]]
 path = "scope-key.capture"
 roles = ["expected"]
-sha256 = "f224a721b23206bb20d07e336b5afad15bbd26a9da8d70816ad89620f0a2e124"
+sha256 = "11ba16fbf8f55f43978beb0c4ee56e6d75a1086e6056ea9758fb291732191284"
 
 # Session counters from #193 (e4488232b), one cold worker and the selected source file.
 # Source file SHA-256 2165097d099dae5f395a31d7802a461480cae5a0d4adbd0633cc06505502641c.
@@ -113,7 +113,7 @@ sha256 = "6975e957fe43cf676cd95cc6b095af8f2f180da0916a546faac37265fe469303"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "716a33fabb5c38f0f87abb9ddd9d6ba5907c11e1246d40c9a549c2ee50675eca"
+sha256 = "93bc2733bf81bdc7535794ed668c34b90e353ccc48b2ad5318e227836d334aa2"
 
 
 
@@ -155,14 +155,14 @@ outcomes = { empty = 1 }
 operation = "query.cache.file"
 point = "cache.keep"
 calls = 1
-counts = { scopes = 1 }
+counts = { scopes = 3 }
 outcomes = { written = 1 }
 
 [[points]]
 operation = "query.cache.memory"
 point = "cache.keep"
 calls = 1
-counts = { scopes = 1 }
+counts = { scopes = 3 }
 outcomes = { written = 1 }
 
 [[points]]
@@ -319,7 +319,14 @@ outcomes = { usable = 1 }
 
 [[points]]
 operation = "query.query"
-point = "cross_file.budget.check"
+point = "memory.resident_bytes"
+calls = 1
+counts = {}
+outcomes = { ok = 1 }
+
+[[points]]
+operation = "query.query"
+point = "query.budget.check"
 calls = 1
 counts = {}
 outcomes = { fits = 1 }
@@ -962,7 +969,7 @@ outcomes = { usable = 1 }
 
 [[points]]
 operation = "query.rows"
-point = "cross_file.budget.check"
+point = "query.budget.check"
 calls = 1
 counts = {}
 outcomes = { fits = 1 }
@@ -1146,16 +1153,16 @@ outcomes = { loaded = 1 }
 [[points]]
 operation = "query.rows"
 point = "memory.budget"
-calls = 1
+calls = 2
 counts = {}
-outcomes = { ok = 1 }
+outcomes = { ok = 2 }
 
 [[points]]
 operation = "query.rows"
 point = "memory.resident_bytes"
-calls = 2
+calls = 3
 counts = {}
-outcomes = { ok = 2 }
+outcomes = { ok = 3 }
 
 [[points]]
 operation = "query.rows"

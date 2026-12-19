@@ -3,7 +3,7 @@ use super::constants::{CONTENT_DIGEST_BYTES, DIGEST_KEY_BYTES};
 use crate::domain::decode::types::{EmittedRow, Skipped, Unknown};
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use instrumentation::PointName;
-use ryo_language::author::types::{EntryObservation, FilePath};
+use ryo_language::author::types::{EntryObservation, FilePath, ProjectDependency};
 
 /// One-byte discriminant tag read or written in a framed answer payload.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -127,6 +127,8 @@ pub(crate) struct ScopePayload {
     pub unread_files: Vec<UnreadRecord>,
     /// Disk entry observations made outside the file inventory that must still hold on cache hit.
     pub observed_entries: Vec<EntryObservation>,
+    /// Consulted project dependencies (including unlisted files and fingerprints) validated on hit.
+    pub consulted_dependencies: Vec<ProjectDependency>,
 }
 
 /// One framed file entry included in a request scope key.
@@ -187,6 +189,10 @@ pub(crate) struct ScopeKeySeed {
     pub hosted: Vec<ContentDigest>,
     /// Digest of project authority, given project inventory, search scope, and corpus mode.
     pub project_digest: ContentDigest,
+    /// Per-rule duplicate-key retention policy tag (`0` = `OnePerKey`, `1` = `EveryRow`).
+    pub row_keeping: DiscriminantTag,
+    /// Unclaimed non-code file reporting policy tag (`0` = `Ignore`, `1` = `Report`).
+    pub unclaimed: DiscriminantTag,
     /// Ordered effective file versions participating in this scope.
     pub files: Vec<FileKeySeed>,
 }

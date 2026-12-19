@@ -95,7 +95,7 @@ workload = "Replay django edit-invalidation query execution across all 25 query 
 [[files]]
 path = "scope-key.capture"
 roles = ["expected"]
-sha256 = "d9585fada68172d552e2ec3dd432c5da3f1faeee8968e179e594b700b676c939"
+sha256 = "97dfd0999917b0c6e7e62b7af3ebfb07fb70f54bc1613c8ffac71382bac6309d"
 
 # Session counters from #193 (e4488232b), one cold worker and the selected source file.
 # Source file SHA-256 3a3a1b115c2ce3d5f9d0dd3fc9fe8c5d08ca68d061c9c7eefa6fee74b4120b0c.
@@ -112,7 +112,7 @@ sha256 = "439f78b19c29d68fd998ca5554a91d4a1cc78ace5deff6332e5e2f7d6c4832a3"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "c9433b69428b2f768d4a55b079f3a16f1bc3c50cfa70a7bbf7e2eca42454b1c1"
+sha256 = "cdeb21576770a03d13d111977fb891dc8864aff5d9931744c37dd8b1772d6025"
 
 
 
@@ -154,14 +154,14 @@ outcomes = { empty = 1 }
 operation = "query.cache.file"
 point = "cache.keep"
 calls = 1
-counts = { scopes = 1 }
+counts = { scopes = 3 }
 outcomes = { written = 1 }
 
 [[points]]
 operation = "query.cache.memory"
 point = "cache.keep"
 calls = 1
-counts = { scopes = 1 }
+counts = { scopes = 3 }
 outcomes = { written = 1 }
 
 [[points]]

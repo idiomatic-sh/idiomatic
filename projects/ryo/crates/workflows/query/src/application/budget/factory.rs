@@ -11,7 +11,7 @@ pub(crate) fn new<M>(
     memory: SelectedMemory<M>,
     limit: impl Into<BudgetLimit>,
     kit: impl Instruments,
-) -> impl BudgetServicePort
+) -> impl BudgetServicePort + Clone
 where
     M: MemoryOutboundPort,
 {

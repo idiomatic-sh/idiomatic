@@ -53,11 +53,24 @@ fn run_variant(bencher: Bencher<'_, '_>, variant: Variant) -> Result<(), ReplayE
                 session_report: SessionReportSelection::Off,
                 ..QueryConfig::default()
             };
-            let (uc, _scans) =
-                fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, InnerOff);
             bencher
-                .with_inputs(|| request.clone())
-                .bench_local_values(|req| usize::from(uc.query(req).is_ok()));
+                .with_inputs(|| {
+                    let (uc, _scans) = fixtures::build_replay_use_case(
+                        ReplayProgramsLoad::new(),
+                        config.clone(),
+                        None,
+                        InnerOff,
+                    );
+                    (uc, request.clone())
+                })
+                .bench_local_values(|(uc, req)| {
+                    let res = uc.query(req);
+                    assert!(
+                        res.is_ok(),
+                        "uncached load bench query must succeed: {res:?}"
+                    );
+                    res.map_or(0_usize, |report| report.rows.len())
+                });
         }
         Variant::ProgramsWithCache => {
             let dir = tempfile::tempdir().map_err(|err| ReplayError::new(err.to_string()))?;
@@ -75,12 +88,39 @@ fn run_variant(bencher: Bencher<'_, '_>, variant: Variant) -> Result<(), ReplayE
                 session_report: SessionReportSelection::Off,
                 ..QueryConfig::default()
             };
-            let (uc, _scans) =
-                fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, InnerOff);
-            let _warm = uc.query(request.clone());
+            let (warm_uc, _warm_scans) = fixtures::build_replay_use_case(
+                ReplayProgramsLoad::new(),
+                config.clone(),
+                None,
+                InnerOff,
+            );
+            let warm_report = warm_uc
+                .query(request.clone())
+                .map_err(|err| ReplayError::new(err.to_string()))?;
+            assert!(
+                warm_report.unread.is_empty(),
+                "pack cache warm-up must succeed cleanly"
+            );
+            // Fresh QueryUseCase per iteration isolates in-memory session cache so persistent
+            // `.ryopack` restoration is actually benchmarked.
             bencher
-                .with_inputs(|| request.clone())
-                .bench_local_values(|req| usize::from(uc.query(req).is_ok()));
+                .with_inputs(|| {
+                    let (uc, _iter_scans) = fixtures::build_replay_use_case(
+                        ReplayProgramsLoad::new(),
+                        config.clone(),
+                        None,
+                        InnerOff,
+                    );
+                    (uc, request.clone())
+                })
+                .bench_local_values(|(uc, req)| {
+                    let res = uc.query(req);
+                    assert!(
+                        res.is_ok(),
+                        "pack-cached load bench query must succeed: {res:?}"
+                    );
+                    res.map_or(0_usize, |report| report.rows.len())
+                });
         }
     }
     Ok(())

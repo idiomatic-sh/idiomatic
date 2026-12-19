@@ -364,7 +364,7 @@ pub(crate) fn fake_cross_file(
         Arc::new(FakeStore),
         Arc::new(EmptyLanguage::default()),
         DummyMissing,
-        crate::cases_test::cross_file_parts::budget(rec.clone()),
+        engine_factory::budget(rec.clone()),
         engine_factory::serial_spread(rec.clone()),
         rec,
     )

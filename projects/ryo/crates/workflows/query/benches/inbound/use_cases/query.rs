@@ -14,9 +14,8 @@ use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
     CacheSelection, CorpusSelection, ExecutableMode, InlineSource, MaxRows, MemorySelection,
-    QueryBasisPoints, QueryBuildTag, QueryConfig, QueryCorpus, QueryHeadingsSelection,
-    QueryLanguage, QueryReport, QuerySourceBody, RefusalSelection, RunRequest, SchedulerSelection,
-    SessionReportSelection,
+    QueryBasisPoints, QueryBuildTag, QueryConfig, QueryCorpus, QueryLanguage, QueryReport,
+    QuerySourceBody, RunRequest, SchedulerSelection, SessionReportSelection,
 };
 use ryo_relations::description::types::LanguageName;
 use ryo_replay::{
@@ -84,7 +83,6 @@ pub(crate) fn bind_query(
         },
         scheduler: SchedulerSelection::Sequential,
         session_report: SessionReportSelection::CheckSessionLine,
-        refusal: RefusalSelection::Unspanned,
         ..QueryConfig::default()
     };
     let (service, calls) =
@@ -109,10 +107,8 @@ where
             skipped_directories: Vec::new(),
         },
         memory: MemorySelection::SysinfoFractionBps(QueryBasisPoints(9999_u16)),
-        headings: QueryHeadingsSelection::Empty,
         scheduler: SchedulerSelection::Sequential,
         session_report: SessionReportSelection::CheckSessionLine,
-        refusal: RefusalSelection::Unspanned,
         ..QueryConfig::default()
     };
     let (service, _calls) =
@@ -514,7 +510,6 @@ pub(crate) fn rows_growth(bencher: Bencher<'_, '_>, size: u16) -> Result<(), Rep
             skipped_directories: Vec::new(),
         },
         memory: MemorySelection::SysinfoFractionBps(QueryBasisPoints(9999_u16)),
-        headings: QueryHeadingsSelection::Empty,
         scheduler: SchedulerSelection::Sequential,
         session_report: SessionReportSelection::CheckSessionLine,
         ..QueryConfig::default()

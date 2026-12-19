@@ -97,7 +97,7 @@ workload = "Replay ruff error and refusal query execution across all 25 query wo
 [[files]]
 path = "scope-key.capture"
 roles = ["expected"]
-sha256 = "659c419975600038428955f76daff374d7a7503ee211ccd36e83334e955dd086"
+sha256 = "b3d34178f4a007c76c23239858174e385d02fb779b68831ac6f4a8e0c20b61ae"
 
 # Session counters from #193 (e4488232b), one cold worker and the selected source file.
 # Source file SHA-256 823ccf2b485d0e2a41120b0781a773d6f9f3da2da6e3f0fb923a71b0293e40b7.
@@ -114,7 +114,7 @@ sha256 = "8ad7eaf752a10f64aed65cb2627aa2dbe335858f16979b8c4a40833173474950"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "2c49df3ab2751a1c714738281576f4d60ead37d0e5b18ac50cc56bcba566100a"
+sha256 = "ec163356416b290b7b3d87a3fb63745fcd33f1a079fc32992ce3a174b868a919"
 
 
 
@@ -156,14 +156,14 @@ outcomes = { empty = 1 }
 operation = "query.cache.file"
 point = "cache.keep"
 calls = 1
-counts = { scopes = 1 }
+counts = { scopes = 3 }
 outcomes = { written = 1 }
 
 [[points]]
 operation = "query.cache.memory"
 point = "cache.keep"
 calls = 1
-counts = { scopes = 1 }
+counts = { scopes = 3 }
 outcomes = { written = 1 }
 
 [[points]]

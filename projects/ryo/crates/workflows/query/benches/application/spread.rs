@@ -8,8 +8,8 @@ use ryo_plan::lower::errors::WrittenText;
 use ryo_plan::lower::schema::RuleId;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
 use ryo_query::inbound::use_cases::query::types::{
-    CacheSelection, CorpusSelection, MemoryFile, QueryConfig, QueryWorkers, SchedulerSelection,
-    SessionReportSelection,
+    CacheSelection, CorpusSelection, MemoryFile, QueryConfig, QueryGlob, QueryWorkers,
+    SchedulerSelection, SessionReportSelection,
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -30,6 +30,13 @@ impl SpreadState {
     /// Runs the two-slot cross-file spread workload through `ryo_query::factory::new`.
     fn spread(&mut self) -> Result<Vec<String>, ReplayError> {
         let file_count = self.files.len();
+        let first_path = self
+            .files
+            .first()
+            .ok_or_else(|| ReplayError::new("spread fixture requires at least one file"))?
+            .path
+            .as_ref()
+            .to_owned();
         let config = QueryConfig {
             cache: CacheSelection::Discard,
             corpus: CorpusSelection::Memory {
@@ -50,17 +57,36 @@ impl SpreadState {
             .map_err(|err| ReplayError::new(format!("{err:?}")))?;
         let id_b = RuleId::try_from(WrittenText::from("spread_b".to_owned()))
             .map_err(|err| ReplayError::new(format!("{err:?}")))?;
+        let mut rule_a = memory::make_query_rule("cross_file")?;
+        rule_a.path_filter.include = vec![QueryGlob(first_path)];
+        let rule_b = memory::make_query_rule("cross_file")?;
         let mut rules = BTreeMap::new();
-        let _p1 = rules.insert(id_a.clone(), memory::make_query_rule("cross_file")?);
-        let _p2 = rules.insert(id_b.clone(), memory::make_query_rule("cross_file")?);
+        let _p1 = rules.insert(id_a.clone(), rule_a);
+        let _p2 = rules.insert(id_b.clone(), rule_b);
         let request = memory::walked_request(PathBuf::from("/repo"), rules);
         let report = uc
             .query(request)
             .map_err(|err| ReplayError::new(err.to_string()))?;
-        let count_a = report.rows.iter().filter(|row| row.rule_id == id_a).count();
-        let count_b = report.rows.iter().filter(|row| row.rule_id == id_b).count();
+        // Preserve actual emitted rule order so reordering fails the oracle.
+        let mut seen_order: Vec<(RuleId, usize)> = Vec::new();
+        for row in &report.rows {
+            if let Some(last) = seen_order.last_mut()
+                && last.0 == row.rule_id
+            {
+                last.1 += 1_usize;
+            } else {
+                seen_order.push((row.rule_id.clone(), 1_usize));
+            }
+        }
+        let ordered: Vec<String> = seen_order
+            .iter()
+            .enumerate()
+            .map(|(ix, (id, count))| format!("{ix}:{id}:{count}"))
+            .collect();
         Ok(vec![format!(
-            "query.spread\tfiles={file_count}\tanswers=2\torder=0:{count_a},1:{count_b}"
+            "query.spread\tfiles={file_count}\tanswers={}\torder={}",
+            seen_order.len(),
+            ordered.join(",")
         )])
     }
 }

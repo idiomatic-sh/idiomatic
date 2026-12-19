@@ -13,15 +13,14 @@ use ryo_language::author::types::{Bytes, GivenProjectInventory};
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
 use ryo_query::inbound::use_cases::query::types::{
-    BatchQueryRequest, CacheSelection, CorpusSelection, ExecutableMode, MaxRows, MemoryFile,
-    MemorySelection, QueryBuildTag, QueryConfig, QueryDiagnostic, QueryHeadingsSelection,
-    QueryMemoryBytes, QueryReport, QueryRow, RefusalAttribution, RefusalSelection, RunReport,
-    RunRequest, SchedulerSelection,
+    BatchQueryRequest, CacheSelection, CorpusSelection, EmptyHeadings, ExecutableMode, MaxRows,
+    MemoryFile, MemorySelection, QueryBuildTag, QueryConfig, QueryDiagnostic,
+    QueryHeadingsSelection, QueryMemoryBytes, QueryReport, QueryRow, RefusalAttribution,
+    RefusalSelection, RunReport, RunRequest, SchedulerSelection, UnspannedRefusal,
 };
 use ryo_table::table::types::ColumnName;
-use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, PoisonError};
 use tempfile::TempDir;
 
 #[path = "support/bdd/fake.rs"]
@@ -126,19 +125,10 @@ fn bdd_query_run(world: &mut Behavior) -> Result<(), String> {
     } else {
         SchedulerSelection::Sequential
     };
-    let refusal_attr = world
-        .spanned_refusal
-        .clone()
-        .unwrap_or(RefusalAttribution::Unspanned);
-    let refusal = if world.spanned_refusal.is_some() {
-        RefusalSelection::Custom
-    } else {
-        RefusalSelection::Unspanned
-    };
+    let refusal = bdd::refusal_selection(world.spanned_refusal.clone());
     let config = QueryConfig {
         cache,
         scheduler,
-        refusal,
         ..QueryConfig::default()
     };
     let mode = world.scan_mode;
@@ -152,8 +142,8 @@ fn bdd_query_run(world: &mut Behavior) -> Result<(), String> {
             BddScanMode::SyntaxRejectedAndPartial => bdd::syntax_or_partial_answer(path, len),
         },
         config,
-        move |_, _| refusal_attr.clone(),
-        |_| Ok(Vec::new()),
+        refusal,
+        QueryHeadingsSelection::from(EmptyHeadings),
         rec,
     );
     world.query_results = uc.query_batch(world.query_requests.clone());
@@ -189,14 +179,6 @@ fn bdd_rows_run(world: &mut Behavior) -> Result<(), String> {
             .map(QueryMemoryBytes)
             .map_err(QueryDiagnostic),
     };
-    let headings = Mutex::new(VecDeque::from(
-        world
-            .rows_headings
-            .iter()
-            .cloned()
-            .map(|res| res.map_err(QueryDiagnostic))
-            .collect::<Vec<_>>(),
-    ));
     let config = QueryConfig {
         cache: CacheSelection::Memory,
         corpus: CorpusSelection::Memory {
@@ -204,7 +186,6 @@ fn bdd_rows_run(world: &mut Behavior) -> Result<(), String> {
             inventory: GivenProjectInventory::default(),
         },
         memory,
-        headings: QueryHeadingsSelection::Custom,
         ..QueryConfig::default()
     };
     let (uc, _scans) = integration::build_scripted_use_case(
@@ -212,14 +193,8 @@ fn bdd_rows_run(world: &mut Behavior) -> Result<(), String> {
         false,
         move |_path, _len| bdd::fixed_rows_answer(rows_per_file),
         config,
-        |_, _| RefusalAttribution::Unspanned,
-        move |_| {
-            headings
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .pop_front()
-                .unwrap_or(Ok(Vec::new()))
-        },
+        RefusalSelection::from(UnspannedRefusal),
+        bdd::headings_selection(world.rows_headings.clone()),
         rec.clone(),
     );
     let result = uc.rows(RunRequest {

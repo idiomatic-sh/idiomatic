@@ -6,7 +6,8 @@ use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use programs_load::IntegrationProgramsLoad;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
-    BatchQueryRequest, CacheSelection, QueryConfig, RefusalAttribution, SchedulerSelection,
+    BatchQueryRequest, CacheSelection, EmptyHeadings, QueryConfig, QueryHeadingsSelection,
+    RefusalSelection, SchedulerSelection, UnspannedRefusal,
 };
 
 #[path = "../support/allocations/fake.rs"]
@@ -173,8 +174,8 @@ fn query_allocations_scale_linearly_n_vs_4n_and_session_cache_stays_bounded() ->
         false,
         integration::byte_length_answer,
         config,
-        |_, _| RefusalAttribution::Unspanned,
-        |_| Ok(Vec::new()),
+        RefusalSelection::from(UnspannedRefusal),
+        QueryHeadingsSelection::from(EmptyHeadings),
         AllocOff,
     );
 
@@ -201,29 +202,29 @@ fn query_allocations_scale_linearly_n_vs_4n_and_session_cache_stays_bounded() ->
 
     assert!(
         small_files.bytes > 0_u64 && small_files.blocks > 0_u64,
-        "expected measurable allocations for 16 files"
+        "expected measurable allocations for 64 files"
     );
     assert!(
         quad_files.bytes >= small_files.bytes * 2_u64,
-        "file-count bytes scaled sublinearly: 16={}, 64={}",
+        "file-count bytes scaled sublinearly: 64={}, 256={}",
         small_files.bytes,
         quad_files.bytes
     );
     assert!(
         quad_files.bytes * 2_u64 <= small_files.bytes * 9_u64,
-        "file-count bytes grew superlinearly: 16={}, 64={}",
+        "file-count bytes grew superlinearly: 64={}, 256={}",
         small_files.bytes,
         quad_files.bytes
     );
     assert!(
         quad_files.blocks >= small_files.blocks * 2_u64,
-        "file-count blocks scaled sublinearly: 16={}, 64={}",
+        "file-count blocks scaled sublinearly: 64={}, 256={}",
         small_files.blocks,
         quad_files.blocks
     );
     assert!(
         quad_files.blocks * 2_u64 <= small_files.blocks * 9_u64,
-        "file-count blocks grew superlinearly: 16={}, 64={}",
+        "file-count blocks grew superlinearly: 64={}, 256={}",
         small_files.blocks,
         quad_files.blocks
     );

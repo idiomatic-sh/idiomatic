@@ -4,12 +4,13 @@ use crate::fixtures::ReplayProgramsLoad;
 use crate::outbound::corpus::memory;
 use crate::outbound::corpus::memory::CorpusFixture;
 use instrumentation::Off;
-use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::{FilePath, GivenProjectInventory};
 use ryo_plan::lower::errors::WrittenText;
 use ryo_plan::lower::schema::RuleId;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
 use ryo_query::inbound::use_cases::query::types::{
-    CacheSelection, CorpusSelection, QueryBuildTag, QueryConfig, SchedulerSelection,
+    BatchQueryRequest, CacheSelection, CorpusSelection, ExecutableMode, InlineSource,
+    QueryBuildTag, QueryConfig, QueryCorpus, QueryReport, QuerySourceBody, SchedulerSelection,
     SessionReportSelection,
 };
 use ryo_replay::{
@@ -84,18 +85,38 @@ impl ReplayCase<RecordingKit> for FileReplay {
             .map_err(|err| ReplayError::new(format!("{err:?}")))?;
         let mut rules = BTreeMap::new();
         let _prev = rules.insert(id, memory::make_query_rule("filesystem.line-count")?);
-        let request = memory::walked_request(PathBuf::from("file-cache"), rules);
-        let cold_report = cold_uc
-            .query(request.clone())
+        let requests: Vec<BatchQueryRequest> = state
+            .fixture
+            .files
+            .iter()
+            .map(|file| {
+                let mut req = memory::walked_request(PathBuf::from("file-cache"), rules.clone());
+                let body = String::from_utf8_lossy(&file.bytes()).into_owned();
+                req.corpus = QueryCorpus::Given(vec![InlineSource {
+                    path: FilePath::from(file.path.clone()),
+                    source: QuerySourceBody(body),
+                    permission: ExecutableMode::PosixNotExecutable,
+                }]);
+                req
+            })
+            .collect();
+        let cold_reports: Vec<QueryReport> = cold_uc
+            .query_batch(requests.clone())
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let (warm_uc, warm_scans) =
             fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, Off);
-        let warm_report = warm_uc
-            .query(request)
+        let warm_reports: Vec<QueryReport> = warm_uc
+            .query_batch(requests)
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
             .map_err(|err| ReplayError::new(err.to_string()))?;
-        let exact_match = cold_report == warm_report
+        let scope_count = cold_reports.len();
+        let exact_match = cold_reports == warm_reports
             && cold_scans.load(Ordering::SeqCst) == state.fixture.files.len()
-            && warm_scans.load(Ordering::SeqCst) == 0_usize;
+            && warm_scans.load(Ordering::SeqCst) == 0_usize
+            && state.cache_dir.path().join("findings.bin").exists();
         let total_bytes: usize = state
             .fixture
             .files
@@ -103,8 +124,7 @@ impl ReplayCase<RecordingKit> for FileReplay {
             .map(|file| file.bytes().len())
             .sum();
         Ok(vec![format!(
-            "query.cache.file\tscopes={}\tbytes={total_bytes}\tmatch={exact_match}",
-            state.fixture.files.len()
+            "query.cache.file\tscopes={scope_count}\tbytes={total_bytes}\tmatch={exact_match}"
         )])
     }
 

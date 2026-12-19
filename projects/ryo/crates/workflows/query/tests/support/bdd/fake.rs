@@ -7,22 +7,59 @@ use ryo_engine::scan::types::{PartialRead, PartialRelation, RuleAnswer};
 use ryo_language::author::types::FilePath;
 use ryo_plan::lower::schema::RuleId;
 use ryo_query::inbound::use_cases::query::types::{
-    BatchQueryRequest, ExecutableMode, InlineSource, QueryCorpus, QueryLanguage, QueryProjectScope,
-    QueryRule, QuerySourceBody,
+    BatchQueryRequest, ExecutableMode, InlineSource, QueryCorpus, QueryDiagnostic,
+    QueryHeadingsSelection, QueryLanguage, QueryProjectScope, QueryRule, QuerySourceBody,
+    RefusalAttribution, RefusalSelection,
 };
 use ryo_relations::catalog::types::Relation;
-use ryo_relations::description::types::LanguageName;
+use ryo_relations::description::types::{HostedRelation, LanguageName};
 use ryo_relations::row_writer::types::Missing;
 use ryo_ryoql::check::types::{RefusedKind, RefusedQuery};
 use ryo_ryoql::query_tokens::types::{Attribution, ByteOffset, QuerySpan, RefusalMessage};
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
-use ryo_table::table::types::{CellKind, CellWord, RowCount};
-use std::collections::BTreeMap;
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, RowCount};
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 
 /// Staged queries for BDD `rows` scenarios without exposing kernel query types to `tests/bdd.rs`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct BddRowsQueries(pub(crate) Vec<RyoQlQuery>);
+
+/// Builds a [`RefusalSelection`] returning `attr` when present or defaulting to unspanned.
+pub(crate) fn refusal_selection(
+    attr: Option<RefusalAttribution>,
+) -> RefusalSelection<impl Fn(&RyoQlQuery, &[HostedRelation]) -> RefusalAttribution + Send + Sync> {
+    match attr {
+        Some(attribution) => {
+            RefusalSelection::Custom(move |_: &RyoQlQuery, _: &[HostedRelation]| {
+                attribution.clone()
+            })
+        }
+        None => RefusalSelection::Unspanned,
+    }
+}
+
+/// Builds a [`QueryHeadingsSelection`] serving queued heading outcomes in FIFO order.
+pub(crate) fn headings_selection(
+    queue: Vec<Result<Vec<ColumnName>, String>>,
+) -> QueryHeadingsSelection<
+    impl Fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic> + Send + Sync,
+> {
+    let headings = Mutex::new(VecDeque::from(
+        queue
+            .into_iter()
+            .map(|res| res.map_err(QueryDiagnostic))
+            .collect::<Vec<_>>(),
+    ));
+    QueryHeadingsSelection::Custom(move |_: &RyoQlQuery| {
+        headings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front()
+            .unwrap_or(Ok(Vec::new()))
+    })
+}
 
 /// Canonical valid `line_count` query.
 pub(crate) fn line_count_query() -> Result<RyoQlQuery, String> {

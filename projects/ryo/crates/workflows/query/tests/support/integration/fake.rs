@@ -9,6 +9,7 @@ use super::{
 use core::marker::PhantomData;
 use instrumentation::{Instruments, Off};
 use ryo_engine::answers::types::AnswerWords;
+use ryo_engine::completeness::types::CompletenessParts;
 use ryo_engine::file_lend::interface::{
     FileLendServicePort, NoLendServicePort, ReaderLendServicePort,
 };
@@ -35,8 +36,9 @@ use ryo_plan::lower::schema::RuleId;
 use ryo_programs::load::interface::LoadServicePort;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
-    QueryConfig, QueryDiagnostic, QueryRule, QueryWiring, RefusalAttribution, RuleApplicability,
-    RulePathFilter,
+    QueryConfig, QueryCrossFileWiring, QueryDiagnostic, QueryEvaluateWiring,
+    QueryHeadingsSelection, QueryRule, QueryWiring, RefusalAttribution, RefusalSelection,
+    RuleApplicability, RulePathFilter,
 };
 use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::query_tokens::types::QueryView;
@@ -307,8 +309,8 @@ pub(crate) fn build_scripted_use_case<Ld, F, Rf, Hd, I>(
     observe_entries: bool,
     answer: F,
     config: QueryConfig,
-    explain_refusal: Rf,
-    resolve_headings: Hd,
+    refusal: RefusalSelection<Rf>,
+    headings: QueryHeadingsSelection<Hd>,
     kit: I,
 ) -> (impl QueryUseCase, Arc<AtomicUsize>)
 where
@@ -320,11 +322,10 @@ where
 {
     let scans = Arc::new(AtomicUsize::new(0_usize));
     let words = catalog::dictionaries(kit.clone());
-    let (population, workers) = cross_file_parts::cross_file_parts(
+    let cf = cross_file_parts::cross_file_wiring(
         Arc::new(Store),
         Arc::new(EmptyLanguage(kit.clone())),
         NoopMissing,
-        cross_file_parts::budget(kit.clone()),
         &words,
         kit.clone(),
     );
@@ -352,20 +353,35 @@ where
         visit: visit_svc,
         lend,
         openers: EmptyOpeners(kit.clone()),
-        population,
+        population: cf.population,
         dictionaries: words,
         language: EmptyLanguage(kit.clone()),
         load,
         snapshots: snapshots::program_snapshots(kit.clone()),
     };
-    let use_case = ryo_query::factory::new(
-        wiring,
-        workers,
-        config,
-        explain_refusal,
-        resolve_headings,
-        kit,
-    );
+    let cross_file = QueryCrossFileWiring {
+        stores: cf.stores,
+        carry: cf.carry,
+        project_collect: cf.project_collect,
+        framing: cf.framing,
+        last_reader: cf.last_reader,
+    };
+    let prefix = cf.prefix;
+    let worker_kit = kit.clone();
+    let evaluate = QueryEvaluateWiring {
+        services: cf.evaluate_services,
+        completeness: CompletenessParts {
+            runner: move |store| {
+                cross_file_parts::runner_with_prefix(store, prefix.clone(), worker_kit.clone())
+            },
+            operators: cf.operators,
+            classifier: cf.classifier,
+        },
+        locate: cf.locate,
+        trees: cf.trees,
+    };
+    let use_case =
+        ryo_query::factory::new(wiring, cross_file, evaluate, config, refusal, headings, kit);
     (use_case, scans)
 }
 

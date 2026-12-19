@@ -4,10 +4,10 @@
 //! disk-observation recording project bridges, and full scan/cross-file/cache orchestration.
 use super::constants::{
     CHANGED_WHILE_READING_MESSAGE, CROSS_FILE_FAILED_MESSAGE, DISK_OBSERVATION_LOG,
-    GIANT_FILE_BYTES, MAX_CONCURRENT_GIANT_FILES, MAX_SCAN_SHARDS, MISSING_PROGRAMS_MESSAGE,
-    MISSING_RESULT_MESSAGE, MISSING_SOURCE_MESSAGE, NOT_A_FILE_MESSAGE, RECOGNIZED_LANGUAGE_SEED,
-    ROOT_NOT_DIR_MESSAGE, SESSION_CACHE, STAMP_DIGEST_BUFFER_BYTES, STAMP_DIGEST_DOMAIN,
-    UNCLAIMED_LANGUAGE_REASON,
+    FNV1A_OFFSET_BASIS, FNV1A_PRIME, GIANT_FILE_BYTES, MAX_CONCURRENT_GIANT_FILES, MAX_SCAN_SHARDS,
+    MISSING_PROGRAMS_MESSAGE, MISSING_RESULT_MESSAGE, MISSING_SOURCE_MESSAGE, NOT_A_FILE_MESSAGE,
+    RECOGNIZED_LANGUAGE_SEED, ROOT_NOT_DIR_MESSAGE, SESSION_CACHE, STAMP_DIGEST_BUFFER_BYTES,
+    STAMP_DIGEST_DOMAIN, UNCLAIMED_LANGUAGE_REASON,
 };
 use super::errors::PipelineError;
 use super::interface::{CheckedPipelineServicePort, PipelineServicePort, SlotProjectServicePort};
@@ -35,9 +35,9 @@ use crate::domain::answer_codec::concepts::key_inputs::types::{
 };
 use crate::domain::answer_codec::interface::AnswerCodecServicePort;
 use crate::domain::answer_codec::types::{
-    ContentDigest, DigestKey, EncodedPayload, EncodedSlice, ExecutableFlagTag, FileKeySeed,
-    FileModeBits, ReadStateTag, ScopeKeySeed, ScopeLanguageSeed, ScopePayload, ScopeRuleSeed,
-    SeedText, UnreadRecord,
+    ContentDigest, DigestKey, DiscriminantTag, EncodedPayload, EncodedSlice, ExecutableFlagTag,
+    FileKeySeed, FileModeBits, ReadStateTag, ScopeKeySeed, ScopeLanguageSeed, ScopePayload,
+    ScopeRuleSeed, SeedText, UnreadRecord,
 };
 use crate::domain::decode::concepts::batch_decode::interface::{
     BatchDecodeServicePort, SlotDecodeServicePort as _,
@@ -93,9 +93,9 @@ use ryo_engine::cross_file::interface::{
     ProjectSessionServicePort as _,
 };
 use ryo_engine::cross_file::types::{
-    ClosedPopulations, ClosedRule, CrossFileAnswer, CrossFileRequest, CrossFileRun, Handover,
-    Handovers, ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot, RequestFile,
-    TransferVocabulary,
+    ClosedPopulations, ClosedRule, CrossFileAnswer, CrossFileAnswers, CrossFileRequest,
+    CrossFileRun, Handover, Handovers, ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot,
+    RequestFile, TransferVocabulary,
 };
 use ryo_engine::scan::errors::ScanError;
 use ryo_engine::scan::interface::{
@@ -112,8 +112,9 @@ use ryo_engine::screen::types::ScreenRequirements;
 use ryo_engine::source_read::interface::SourceReadServicePort as CrossFileSource;
 use ryo_engine::source_read::types::ProjectSource;
 use ryo_language::author::types::{
-    Bytes, EntryObservation, FilePath, GivenProjectInventory, ObservedEntries, ObservedEntryState,
-    PrimaryFileRole, ProjectInventoryCompleteness, ProjectSearchScope, RootPath, SourcePath,
+    Bytes, DependencyFingerprint, EntryObservation, FilePath, GivenProjectInventory,
+    ObservedEntries, ObservedEntryState, PrimaryFileRole, ProjectDependency,
+    ProjectDependencyState, ProjectInventoryCompleteness, ProjectSearchScope, RootPath, SourcePath,
     ToolMessage,
 };
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
@@ -623,14 +624,52 @@ fn record_scan_status<A>(
     }
 }
 
-/// Giant-file scheduling action returned by [`SlotProjectReader::claim_file_action`].
-enum GiantFileAction {
-    /// Giant file was deferred until a permit frees up.
-    Deferred,
-    /// Giant file acquired a concurrency permit; caller must release after scanning.
-    ScanGiant,
-    /// Regular file runs immediately, optionally followed by a claimed deferred giant file.
-    ScanRegular(Option<FileIndex>),
+/// Classification of a file relative to the giant-file concurrency threshold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FileSizeClass {
+    /// File is below the giant-file threshold and scans without acquiring a giant permit.
+    Regular,
+    /// File meets or exceeds the giant-file threshold and requires a concurrency permit.
+    Giant,
+}
+
+/// Classifies `file_index` in `slot` against the giant-file concurrency threshold.
+fn classify_file_size<G>(slot: &AdmittedSlot<G>, file_index: FileIndex) -> FileSizeClass {
+    let giant = slot
+        .files
+        .get(usize::from(file_index))
+        .is_some_and(|held| held_file_byte_length(held).0 >= GIANT_FILE_BYTES);
+    if giant {
+        FileSizeClass::Giant
+    } else {
+        FileSizeClass::Regular
+    }
+}
+
+/// Claimed deferred giant file paired with its RAII concurrency permit.
+pub(super) struct DeferredGiantClaim<'a> {
+    /// Slot file index to scan.
+    pub(super) file_index: FileIndex,
+    /// RAII permit released when scanning finishes or unwinds.
+    pub(super) permit: GiantFilePermit<'a>,
+}
+
+/// RAII concurrency permit releasing one active giant-file slot and waking a waiter on drop.
+pub(super) struct GiantFilePermit<'a> {
+    /// Owning giant-file concurrency gate.
+    gate: &'a MaxConcurrentGiantFiles,
+}
+
+impl Drop for GiantFilePermit<'_> {
+    fn drop(&mut self) {
+        let mut guard = self
+            .gate
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        giant_state_release(&mut guard);
+        self.gate.ready.notify_one();
+    }
 }
 
 /// Filters out empty per-file rule answers with no partial diagnostics into sparse [`FileOutcomes`].
@@ -701,6 +740,54 @@ pub(super) enum GiantPermit {
     Acquired,
     /// Concurrency limit reached; file was deferred for later drain.
     Deferred,
+}
+
+/// Whether consulted project dependencies agreed across all cross-file groups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DependencyConsistency {
+    /// Every consulted path had consistent states and validated against live state.
+    Consistent,
+    /// At least one consulted path disagreed or failed live validation.
+    Inconsistent,
+}
+
+/// Result of validating one consulted project dependency against overlays or live corpus state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DependencyMatch {
+    /// Live corpus or overlay state matches the consulted dependency fingerprint/absence.
+    Matches,
+    /// Consulted dependency is missing, altered, or unvalidatable.
+    Stale,
+}
+
+/// Completed cross-file execution output paired with extra listed inventory paths outside `slot.files`.
+struct CrossFileRunOutput<A> {
+    /// Cross-file answers, dependencies, and unread files returned by `CrossFileServicePort`.
+    answers: CrossFileAnswers<A>,
+    /// Extra `ClosedInventory::Listed` paths appended after `slot.files` for `FileId` decoding.
+    extra_paths: Vec<FilePath>,
+}
+
+/// Resolved explicit project inventory files paired with extra paths outside `slot.files`.
+struct ListedInventoryFiles<'r> {
+    /// Extra paths outside `slot.files` assigned sequential `FileId`s.
+    extra_paths: Vec<FilePath>,
+    /// Explicit `RequestFile` slice when `ClosedInventory::Listed` is active.
+    files: Option<Vec<RequestFile<'r>>>,
+}
+
+/// Aggregated cross-file rule answers, consulted dependencies, unread files, and extra inventory paths.
+struct CrossFileEvidence<A> {
+    /// Cross-file rule answers passed to batch decode.
+    rules: Vec<CrossFileAnswer<A>>,
+    /// Deduplicated consulted project dependencies validated on publish and warm hit.
+    consulted: Vec<ProjectDependency>,
+    /// Whether every consulted path had consistent states across all cross-file groups.
+    consistency: DependencyConsistency,
+    /// Project unread diagnostics emitted during closed cross-file collection.
+    unread: Vec<Unread>,
+    /// Extra `ClosedInventory::Listed` paths appended after `slot.files` for `FileId` decoding.
+    extra_paths: Vec<FilePath>,
 }
 
 /// Prepared per-file scan inputs after resolving selection, project notes, and deferred disk read.
@@ -805,6 +892,24 @@ impl<'a, E: PipelineEnv> From<(&'a PipelineService<E>, SlotProjectInit<'a>)>
 }
 
 impl<E: PipelineEnv> SlotProjectReader<'_, E> {
+    /// Looks up or probes one physical disk entry once per slot execution.
+    fn observe_disk_in_slot(&self, path: &Path) -> ObservedEntryState {
+        if let Some(raw) = path.to_str() {
+            let key = FilePath::from(raw.to_owned());
+            let guard = self
+                .observations
+                .inner
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(&cached) = guard.entries.get(&key) {
+                return cached;
+            }
+        }
+        let state = self.service.corpus_observe_entry(path);
+        self.record_observation(path, state);
+        state
+    }
+
     /// Records one physical disk observation into this slot's bounded observation log.
     fn record_observation(&self, path: &Path, state: ObservedEntryState) {
         let mut guard = self
@@ -891,7 +996,7 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
                 root: &slot.listed.root,
                 authority: project_authority,
                 root_check,
-                inventory: slot.listed.paths.as_ref(),
+                inventory: project_inventory_slice(slot),
                 scope: &slot.listed.request.project_search_scope,
                 given_inventory: &slot.listed.request.given_project_inventory,
             },
@@ -909,7 +1014,7 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
                 Count::from(rule_count),
                 &loaded.programs,
                 &project_reach,
-                self.service.row_keeping,
+                self.service.effective_row_keeping(&slot.listed.request),
             );
         let path_index: BTreeMap<FilePath, FileId> = slot
             .listed
@@ -1058,37 +1163,32 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
     }
 
     /// Attempts to enter the giant-file concurrency gate or defers `file_index`.
-    fn enter_or_defer_giant(&self, file_index: FileIndex, limit: Count) -> GiantPermit {
+    fn enter_or_defer_giant(
+        &self,
+        file_index: FileIndex,
+        limit: Count,
+    ) -> Option<GiantFilePermit<'_>> {
         let mut guard = self
             .giant_gate
             .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let permit = giant_state_try_enter(&mut guard, limit);
-        if permit == GiantPermit::Deferred {
-            giant_state_defer(&mut guard, file_index);
-            let _prev = self
-                .giant_gate
-                .deferred
-                .fetch_add(1_usize, Ordering::Release);
-            self.giant_gate.ready.notify_one();
+        if giant_state_try_enter(&mut guard, limit) == GiantPermit::Acquired {
+            return Some(GiantFilePermit {
+                gate: &self.giant_gate,
+            });
         }
-        permit
-    }
-
-    /// Releases one giant-file concurrency permit and wakes a waiting worker.
-    fn release_giant(&self) {
-        let mut guard = self
+        giant_state_defer(&mut guard, file_index);
+        let _prev = self
             .giant_gate
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        giant_state_release(&mut guard);
+            .deferred
+            .fetch_add(1_usize, Ordering::Release);
         self.giant_gate.ready.notify_one();
+        None
     }
 
     /// Non-blocking attempt to claim one deferred giant file when permits are available.
-    fn try_take_deferred_giant(&self, limit: Count) -> Option<FileIndex> {
+    fn try_take_deferred_giant(&self, limit: Count) -> Option<DeferredGiantClaim<'_>> {
         if self.giant_gate.deferred.load(Ordering::Acquire) == 0_usize {
             return None;
         }
@@ -1097,21 +1197,24 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
             .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let next = giant_state_try_take(&mut guard, limit);
-        if next.is_some() {
-            let _prev = self
-                .giant_gate
-                .deferred
-                .fetch_sub(1_usize, Ordering::AcqRel);
-            if guard.deferred.is_empty() {
-                self.giant_gate.ready.notify_all();
-            }
+        let next = giant_state_try_take(&mut guard, limit)?;
+        let _prev = self
+            .giant_gate
+            .deferred
+            .fetch_sub(1_usize, Ordering::AcqRel);
+        if guard.deferred.is_empty() {
+            self.giant_gate.ready.notify_all();
         }
-        next
+        Some(DeferredGiantClaim {
+            file_index: next,
+            permit: GiantFilePermit {
+                gate: &self.giant_gate,
+            },
+        })
     }
 
     /// Blocks until either a deferred giant file can be claimed or the deferred queue empties.
-    fn wait_take_deferred_giant(&self, limit: Count) -> Option<FileIndex> {
+    fn wait_take_deferred_giant(&self, limit: Count) -> Option<DeferredGiantClaim<'_>> {
         let mut guard = self
             .giant_gate
             .state
@@ -1129,7 +1232,12 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
                 if guard.deferred.is_empty() {
                     self.giant_gate.ready.notify_all();
                 }
-                return Some(file_index);
+                return Some(DeferredGiantClaim {
+                    file_index,
+                    permit: GiantFilePermit {
+                        gate: &self.giant_gate,
+                    },
+                });
             }
             guard = self
                 .giant_gate
@@ -1181,28 +1289,6 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
             reads: read.reads,
             digest: read.digest,
         })
-    }
-
-    /// Resolves giant-file concurrency gating for one shard file index.
-    fn claim_file_action<G>(
-        &self,
-        slot: &AdmittedSlot<G>,
-        file_index: FileIndex,
-        giant_limit: Count,
-    ) -> GiantFileAction {
-        let is_giant = slot
-            .files
-            .get(usize::from(file_index))
-            .is_some_and(|held| held_file_byte_length(held).0 >= GIANT_FILE_BYTES);
-        if is_giant {
-            if self.enter_or_defer_giant(file_index, giant_limit) == GiantPermit::Acquired {
-                GiantFileAction::ScanGiant
-            } else {
-                GiantFileAction::Deferred
-            }
-        } else {
-            GiantFileAction::ScanRegular(self.try_take_deferred_giant(giant_limit))
-        }
     }
 
     /// Opens a worker-local cross-file handover bound to `loaded`'s program symbols.
@@ -1289,30 +1375,27 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
                 let job_start = self.enter_job_span();
                 let mut shard_files = 0_usize;
                 for file_index in batch_shard.files {
-                    match self.claim_file_action(inputs.slot, file_index, giant_limit) {
-                        GiantFileAction::Deferred => {}
-                        GiantFileAction::ScanGiant => {
+                    if classify_file_size(inputs.slot, file_index) == FileSizeClass::Giant {
+                        if let Some(permit) = self.enter_or_defer_giant(file_index, giant_limit) {
                             shard_files =
                                 shard_files.saturating_add(usize::from(scan_one(file_index)));
-                            self.release_giant();
+                            drop(permit);
                         }
-                        GiantFileAction::ScanRegular(trailing) => {
+                    } else {
+                        shard_files = shard_files.saturating_add(usize::from(scan_one(file_index)));
+                        if let Some(claim) = self.try_take_deferred_giant(giant_limit) {
                             shard_files =
-                                shard_files.saturating_add(usize::from(scan_one(file_index)));
-                            if let Some(deferred_idx) = trailing {
-                                shard_files =
-                                    shard_files.saturating_add(usize::from(scan_one(deferred_idx)));
-                                self.release_giant();
-                            }
+                                shard_files.saturating_add(usize::from(scan_one(claim.file_index)));
+                            drop(claim.permit);
                         }
                     }
                 }
                 self.leave_job_span(job_start, Count::from(shard_files));
             }
-            while let Some(deferred_idx) = self.wait_take_deferred_giant(giant_limit) {
+            while let Some(claim) = self.wait_take_deferred_giant(giant_limit) {
                 let job_start = self.enter_job_span();
-                let drained = scan_one(deferred_idx);
-                self.release_giant();
+                let drained = scan_one(claim.file_index);
+                drop(claim.permit);
                 self.leave_job_span(job_start, drained);
             }
         }
@@ -1445,17 +1528,24 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
         );
     }
 
-    /// Evaluates cross-file rules across all worker handovers.
+    /// Evaluates cross-file rules across all worker handovers, retaining rules, dependencies,
+    /// unread project diagnostics, and any extra listed project-inventory paths outside `slot.files`.
     fn run_cross_file(
         &self,
         ctx: &CrossFileContext<'_, <E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
         handovers: Vec<Handover<<E::CrossFile as CrossFileServicePort>::Store>>,
-    ) -> Result<Vec<CrossFileAnswer<EnvCrossFileAnswers<E>>>, PipelineError> {
+    ) -> Result<CrossFileRunOutput<EnvCrossFileAnswers<E>>, PipelineError> {
         let cf_start = self
             .service
             .instruments
             .enter(PointName::from(QueryPoint::CrossFile));
         let req_files = build_request_files(&ctx.slot.files, ctx.read_failures);
+        let project_inventory = project_inventory_slice(ctx.slot);
+        let ListedInventoryFiles {
+            extra_paths,
+            files: listed_inv_files,
+        } = self.build_project_inventory_files(ctx.slot, &req_files);
+        let inv_files_slice = listed_inv_files.as_deref().unwrap_or(req_files.as_slice());
         let group_file_vecs: Vec<Vec<RequestFile<'_>>> = ctx
             .cf_groups
             .iter()
@@ -1480,14 +1570,14 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
                     root: &ctx.slot.listed.root,
                     authority: ctx.project_authority,
                     root_check: ctx.root_check.clone(),
-                    inventory: ctx.slot.listed.paths.as_ref(),
+                    inventory: project_inventory,
                     scope: &ctx.slot.listed.request.project_search_scope,
                     given_inventory: &ctx.slot.listed.request.given_project_inventory,
                 },
                 rules: group.rules.as_slice(),
                 programs: ctx.programs,
                 request: group.place,
-                inventory_files: req_files.as_slice(),
+                inventory_files: inv_files_slice,
                 files: files_vec.as_slice(),
                 hosted: hosts,
                 observe: self,
@@ -1506,7 +1596,10 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
         .cross_file(Handovers(handovers), &mut retained_populations);
         self.service.instruments.leave(cf_start, &[]);
         match cf_res {
-            Ok(cf_answers) => Ok(cf_answers.rules),
+            Ok(answers) => Ok(CrossFileRunOutput {
+                answers,
+                extra_paths,
+            }),
             Err(CrossFileError::MemoryRead(message)) => Err(PipelineError::Io {
                 what: Port::Memory,
                 reason: ReadFailure::from(String::from(message)),
@@ -1515,6 +1608,210 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
                 reason: Message::from(CROSS_FILE_FAILED_MESSAGE),
             }),
         }
+    }
+
+    /// Builds [`RequestFile`] entries matching `ClosedInventory::Listed` when explicitly supplied,
+    /// reusing existing `slot.files` `FileId`s and assigning non-colliding IDs to extra paths.
+    fn build_project_inventory_files<'r, G>(
+        &self,
+        slot: &'r AdmittedSlot<G>,
+        req_files: &[RequestFile<'r>],
+    ) -> ListedInventoryFiles<'r> {
+        let ClosedInventory::Listed(listed_paths) = &slot.listed.request.project_inputs.inventory
+        else {
+            return ListedInventoryFiles {
+                extra_paths: Vec::new(),
+                files: None,
+            };
+        };
+        let mut extra_paths = Vec::new();
+        let mut out = Vec::with_capacity(listed_paths.as_ref().len());
+        for path in listed_paths.as_ref() {
+            if let Ok(idx) = slot
+                .files
+                .binary_search_by(|held| held.path.as_ref().cmp(path.as_ref()))
+                && let Some(existing) = req_files.get(idx)
+            {
+                out.push(existing.clone());
+                continue;
+            }
+            let file_id = FileId::from(
+                u32::try_from(slot.files.len().saturating_add(extra_paths.len()))
+                    .unwrap_or(u32::MAX),
+            );
+            extra_paths.push(path.clone());
+            if let Some(overlay) = slot.listed.overlays.get(path) {
+                out.push(RequestFile::Read {
+                    file: file_id,
+                    path: SourcePath::from(path.as_ref()),
+                    bytes: EngineFileBytes::from(overlay.source.as_ref().as_bytes()),
+                });
+            } else if slot.listed.disk_access == DiskAccess::Permitted {
+                let entry = match self.service.corpus_stat(path) {
+                    Ok(FileStat::Found(_)) => RequestFile::OnDisk {
+                        file: file_id,
+                        path: SourcePath::from(path.as_ref()),
+                    },
+                    Ok(FileStat::Missing) => RequestFile::Absent {
+                        file: file_id,
+                        path: SourcePath::from(path.as_ref()),
+                    },
+                    Ok(FileStat::NotAFile(_)) => RequestFile::Unread {
+                        file: file_id,
+                        refused: Refused {
+                            path: path.clone(),
+                            reason: ToolMessage::from(NOT_A_FILE_MESSAGE.to_owned()),
+                        },
+                    },
+                    Err(err) => RequestFile::Unread {
+                        file: file_id,
+                        refused: Refused {
+                            path: path.clone(),
+                            reason: ToolMessage::from(err.to_string()),
+                        },
+                    },
+                };
+                out.push(entry);
+            } else {
+                out.push(RequestFile::Absent {
+                    file: file_id,
+                    path: SourcePath::from(path.as_ref()),
+                });
+            }
+        }
+        ListedInventoryFiles {
+            extra_paths,
+            files: Some(out),
+        }
+    }
+
+    /// Merges cross-file observations, consulted dependencies, and unread files into slot outputs.
+    fn collect_cross_file_evidence<A>(
+        &self,
+        cf_output: Option<CrossFileRunOutput<A>>,
+    ) -> CrossFileEvidence<A> {
+        let Some(CrossFileRunOutput {
+            answers: cf_answers,
+            extra_paths,
+        }) = cf_output
+        else {
+            return CrossFileEvidence {
+                rules: Vec::new(),
+                consulted: Vec::new(),
+                consistency: DependencyConsistency::Consistent,
+                unread: Vec::new(),
+                extra_paths: Vec::new(),
+            };
+        };
+        let mut consulted_map: BTreeMap<FilePath, ProjectDependencyState> = BTreeMap::new();
+        let mut consistency = DependencyConsistency::Consistent;
+        for dep_group in cf_answers.dependencies {
+            for obs in dep_group.observed {
+                self.record_observation(Path::new(obs.path.as_ref()), obs.state);
+            }
+            for dep in dep_group.consulted {
+                if let Some(&prev) = consulted_map.get(&dep.path) {
+                    if prev != dep.state {
+                        consistency = DependencyConsistency::Inconsistent;
+                    }
+                } else {
+                    let _prev = consulted_map.insert(dep.path, dep.state);
+                }
+            }
+        }
+        let mut unread = Vec::new();
+        for req_unread in cf_answers.unread {
+            for refused in req_unread.files {
+                unread.push(Unread {
+                    path: refused.path,
+                    reason: ReadFailure::from(String::from(refused.reason)),
+                });
+            }
+        }
+        let consulted = consulted_map
+            .into_iter()
+            .map(|(path, state)| ProjectDependency { path, state })
+            .collect();
+        CrossFileEvidence {
+            rules: cf_answers.rules,
+            consulted,
+            consistency,
+            unread,
+            extra_paths,
+        }
+    }
+
+    /// Decodes scan and cross-file answers and builds the finalized [`ExecutedSlotReport`].
+    fn decode_and_finalize_slot(
+        &self,
+        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
+        loaded: &LoadedGroupState,
+        file_languages: &[FileLanguage],
+        file_outcomes: &[FileOutcomes<EnvCrossFileAnswers<E>>],
+        read_failures: &mut BTreeMap<FileIndex, HeldReadFailure>,
+        evidence: CrossFileEvidence<EnvCrossFileAnswers<E>>,
+    ) -> Result<ExecutedSlotReport, PipelineError> {
+        let finished_obs = self.finish_observations(read_failures);
+        let decode_start = self
+            .service
+            .instruments
+            .enter(PointName::from(QueryPoint::Decode));
+        let decode_session = <E::BatchDecode as BatchDecodeServicePort>::Session::from((
+            &self.service.domain.batch_decode,
+            file_outcomes,
+            evidence.rules.as_slice(),
+        ));
+        let extended_paths: Vec<FilePath> = if evidence.extra_paths.is_empty() {
+            Vec::new()
+        } else {
+            let mut combined = slot.listed.paths.as_ref().to_vec();
+            combined.extend(evidence.extra_paths);
+            combined
+        };
+        let decode_paths = if extended_paths.is_empty() {
+            slot.listed.paths.as_ref()
+        } else {
+            extended_paths.as_slice()
+        };
+        let decoded =
+            match decode_session.decode_slot_answers(decode_paths, &slot.specs, &loaded.programs) {
+                Ok(ans) => ans,
+                Err(refusal) => {
+                    self.service.instruments.leave(decode_start, &[]);
+                    return Err(PipelineError::Execution {
+                        reason: Message::from(refusal.0),
+                    });
+                }
+            };
+        let unread =
+            self.service
+                .collect_slot_unread(slot, &loaded.programs, file_languages, read_failures);
+        let row_count = Count::from(decoded.rows.len());
+        let mut report = PipelineReport { decoded, unread };
+        merge_walk_unread(&mut report, &evidence.unread);
+        self.leave_decode_span(decode_start, row_count);
+        let consulted_consistency = if evidence.consistency == DependencyConsistency::Consistent
+            && evidence.consulted.iter().all(|dep| {
+                self.service
+                    .validate_consulted_dependency(dep, &slot.listed)
+                    == DependencyMatch::Matches
+            }) {
+            DependencyConsistency::Consistent
+        } else {
+            DependencyConsistency::Inconsistent
+        };
+        let eligibility = slot_publish_eligibility(
+            &slot.files,
+            read_failures,
+            finished_obs.completeness,
+            consulted_consistency,
+        );
+        Ok(ExecutedSlotReport {
+            report,
+            observed_entries: finished_obs.entries,
+            consulted_dependencies: evidence.consulted,
+            eligibility,
+        })
     }
 }
 
@@ -1564,13 +1861,13 @@ impl<E: PipelineEnv> SlotProjectServicePort<<E::PathGlobs as PathGlobsOutboundPo
             routed,
             counters,
         )?;
-        let closed_answers_list = if cf_groups.is_empty() {
-            drop(shard_outputs.handovers);
-            Vec::new()
+        let cf_output = if cf_groups.is_empty() {
+            shard_outputs.handovers.clear();
+            None
         } else {
             self.phase = SlotProjectPhase::Physical;
             self.scanned_digests = std::mem::take(&mut shard_outputs.file_digests);
-            self.run_cross_file(
+            Some(self.run_cross_file(
                 &CrossFileContext {
                     slot,
                     programs: &loaded.programs,
@@ -1580,52 +1877,19 @@ impl<E: PipelineEnv> SlotProjectServicePort<<E::PathGlobs as PathGlobsOutboundPo
                     cf_groups: &cf_groups,
                     read_failures: &shard_outputs.read_failures,
                 },
-                shard_outputs.handovers,
-            )?
+                std::mem::take(&mut shard_outputs.handovers),
+            )?)
         };
         shard_outputs.file_digests.clear();
-        let finished_obs = self.finish_observations(&mut shard_outputs.read_failures);
-        let decode_start = self
-            .service
-            .instruments
-            .enter(PointName::from(QueryPoint::Decode));
-        let decode_session = <E::BatchDecode as BatchDecodeServicePort>::Session::from((
-            &self.service.domain.batch_decode,
-            shard_outputs.file_outcomes.as_slice(),
-            closed_answers_list.as_slice(),
-        ));
-        let decoded = match decode_session.decode_slot_answers(
-            slot.listed.paths.as_ref(),
-            &slot.specs,
-            &loaded.programs,
-        ) {
-            Ok(ans) => ans,
-            Err(refusal) => {
-                self.service.instruments.leave(decode_start, &[]);
-                return Err(PipelineError::Execution {
-                    reason: Message::from(refusal.0),
-                });
-            }
-        };
-        let unread = self.service.collect_slot_unread(
+        let evidence = self.collect_cross_file_evidence(cf_output);
+        self.decode_and_finalize_slot(
             slot,
-            &loaded.programs,
+            loaded,
             &file_languages,
-            &shard_outputs.read_failures,
-        );
-        let row_count = Count::from(decoded.rows.len());
-        let report = PipelineReport { decoded, unread };
-        self.leave_decode_span(decode_start, row_count);
-        let eligibility = slot_publish_eligibility(
-            &slot.files,
-            &shard_outputs.read_failures,
-            finished_obs.completeness,
-        );
-        Ok(ExecutedSlotReport {
-            report,
-            observed_entries: finished_obs.entries,
-            eligibility,
-        })
+            shard_outputs.file_outcomes.as_slice(),
+            &mut shard_outputs.read_failures,
+            evidence,
+        )
     }
 }
 
@@ -1655,9 +1919,7 @@ impl<E: PipelineEnv> FileProject for SlotProjectReader<'_, E> {
                 }
             }
             if self.disk_access == DiskAccess::Permitted {
-                let state = self.service.corpus_observe_entry(path);
-                self.record_observation(path, state);
-                state
+                self.observe_disk_in_slot(path)
             } else if self.given_inventory.completeness
                 == ProjectInventoryCompleteness::CompleteWithinDeclaredScope
             {
@@ -1666,9 +1928,7 @@ impl<E: PipelineEnv> FileProject for SlotProjectReader<'_, E> {
                 ObservedEntryState::Unknown
             }
         } else {
-            let state = self.service.corpus_observe_entry(path);
-            self.record_observation(path, state);
-            state
+            self.observe_disk_in_slot(path)
         }
     }
 
@@ -1889,26 +2149,75 @@ pub(super) fn test_session_state_put(
 }
 
 #[cfg(test)]
-pub(super) fn test_giant_state_try_enter(state: &mut GiantGateState, limit: Count) -> GiantPermit {
-    giant_state_try_enter(state, limit)
+pub(super) fn test_giant_gate() -> MaxConcurrentGiantFiles {
+    MaxConcurrentGiantFiles {
+        state: Mutex::new(GiantGateState::default()),
+        ready: Condvar::new(),
+        deferred: AtomicUsize::new(0_usize),
+    }
 }
 
 #[cfg(test)]
-pub(super) fn test_giant_state_defer(state: &mut GiantGateState, file_index: FileIndex) {
-    giant_state_defer(state, file_index);
-}
-
-#[cfg(test)]
-pub(super) fn test_giant_state_try_take(
-    state: &mut GiantGateState,
+pub(super) fn test_giant_enter_or_defer(
+    gate: &MaxConcurrentGiantFiles,
+    file_index: FileIndex,
     limit: Count,
-) -> Option<FileIndex> {
-    giant_state_try_take(state, limit)
+) -> Option<GiantFilePermit<'_>> {
+    let mut guard = gate.state.lock().unwrap_or_else(PoisonError::into_inner);
+    if giant_state_try_enter(&mut guard, limit) == GiantPermit::Acquired {
+        return Some(GiantFilePermit { gate });
+    }
+    giant_state_defer(&mut guard, file_index);
+    let _prev = gate.deferred.fetch_add(1_usize, Ordering::Release);
+    gate.ready.notify_one();
+    None
 }
 
 #[cfg(test)]
-pub(super) fn test_giant_state_release(state: &mut GiantGateState) {
-    giant_state_release(state);
+pub(super) fn test_giant_try_take_deferred(
+    gate: &MaxConcurrentGiantFiles,
+    limit: Count,
+) -> Option<DeferredGiantClaim<'_>> {
+    if gate.deferred.load(Ordering::Acquire) == 0_usize {
+        return None;
+    }
+    let mut guard = gate.state.lock().unwrap_or_else(PoisonError::into_inner);
+    let next = giant_state_try_take(&mut guard, limit)?;
+    let _prev = gate.deferred.fetch_sub(1_usize, Ordering::AcqRel);
+    if guard.deferred.is_empty() {
+        gate.ready.notify_all();
+    }
+    Some(DeferredGiantClaim {
+        file_index: next,
+        permit: GiantFilePermit { gate },
+    })
+}
+
+#[cfg(test)]
+pub(super) fn test_giant_wait_take_deferred(
+    gate: &MaxConcurrentGiantFiles,
+    limit: Count,
+) -> Option<DeferredGiantClaim<'_>> {
+    let mut guard = gate.state.lock().unwrap_or_else(PoisonError::into_inner);
+    loop {
+        if guard.deferred.is_empty() {
+            return None;
+        }
+        if let Some(file_index) = giant_state_try_take(&mut guard, limit) {
+            let _prev = gate.deferred.fetch_sub(1_usize, Ordering::AcqRel);
+            if guard.deferred.is_empty() {
+                gate.ready.notify_all();
+            }
+            return Some(DeferredGiantClaim {
+                file_index,
+                permit: GiantFilePermit { gate },
+            });
+        }
+        guard = gate
+            .ready
+            .wait(guard)
+            .unwrap_or_else(PoisonError::into_inner);
+    }
 }
 
 /// Maps an outbound [`FileExecutable`] to its engine flag and cache tag.
@@ -2180,18 +2489,20 @@ fn build_admitted_specs(request: &CorpusQueryRequest) -> Vec<AdmittedRuleSpec> {
         .collect()
 }
 
-/// Orders missing admission entries in compatible-group first-occurrence order.
+/// Orders missing admission entries in compatible-group first-occurrence order in `O(n)`.
 fn order_missing_by_groups(
     groups: &[CompatibleGroup],
     missing_indices: &[PendingAdmission],
 ) -> Vec<PendingAdmission> {
+    let by_pending: BTreeMap<SlotIndex, PendingAdmission> = missing_indices
+        .iter()
+        .copied()
+        .map(|entry| (entry.pending_index, entry))
+        .collect();
     let mut ordered = Vec::with_capacity(missing_indices.len());
     for group in groups {
         for &pending_idx in &group.slots {
-            if let Some(&entry) = missing_indices
-                .iter()
-                .find(|candidate| candidate.pending_index == pending_idx)
-            {
+            if let Some(&entry) = by_pending.get(&pending_idx) {
                 ordered.push(entry);
             }
         }
@@ -2649,7 +2960,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     /// Lists files from the selected corpus adapter.
     fn corpus_inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError> {
         match &self.parts.corpus {
-            SelectedCorpus::Disk(port) => port.inventory(listing),
+            SelectedCorpus::Disk(port, _) => port.inventory(listing),
             SelectedCorpus::Memory(port) => port.inventory(listing),
         }
     }
@@ -2657,7 +2968,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     /// Reads one file version from the selected corpus adapter.
     fn corpus_read(&self, entry: CorpusEntry<'_>) -> Result<FileVersion, CorpusError> {
         match &self.parts.corpus {
-            SelectedCorpus::Disk(port) => port.read(entry),
+            SelectedCorpus::Disk(port, _) => port.read(entry),
             SelectedCorpus::Memory(port) => port.read(entry),
         }
     }
@@ -2665,7 +2976,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     /// Checks root usability on the selected corpus adapter.
     fn corpus_root(&self) -> RootState {
         match &self.parts.corpus {
-            SelectedCorpus::Disk(port) => port.root(),
+            SelectedCorpus::Disk(port, _) => port.root(),
             SelectedCorpus::Memory(port) => port.root(),
         }
     }
@@ -2673,7 +2984,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     /// Stats one path on the selected corpus adapter.
     fn corpus_stat(&self, path: &FilePath) -> Result<FileStat, CorpusError> {
         match &self.parts.corpus {
-            SelectedCorpus::Disk(port) => port.stat(path),
+            SelectedCorpus::Disk(port, _) => port.stat(path),
             SelectedCorpus::Memory(port) => port.stat(path),
         }
     }
@@ -2681,7 +2992,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     /// Observes one filesystem entry on the selected corpus adapter.
     fn corpus_observe_entry(&self, path: &Path) -> ObservedEntryState {
         match &self.parts.corpus {
-            SelectedCorpus::Disk(port) => port.observe_entry(path),
+            SelectedCorpus::Disk(port, _) => port.observe_entry(path),
             SelectedCorpus::Memory(port) => port.observe_entry(path),
         }
     }
@@ -2801,12 +3112,76 @@ impl<E: PipelineEnv> PipelineService<E> {
             .collect()
     }
 
+    /// Validates one consulted project dependency against overlays or live corpus state.
+    fn validate_consulted_dependency(
+        &self,
+        dep: &ProjectDependency,
+        listed: &ListedSlot,
+    ) -> DependencyMatch {
+        if let Some(overlay) = listed.overlays.get(&dep.path) {
+            let matches = matches!(
+                dep.state,
+                ProjectDependencyState::Present(expected)
+                    if dependency_fingerprint_bytes(EncodedSlice(
+                        overlay.source.as_ref().as_bytes()
+                    )) == expected
+            );
+            return if matches {
+                DependencyMatch::Matches
+            } else {
+                DependencyMatch::Stale
+            };
+        }
+        if listed.disk_access != DiskAccess::Permitted {
+            let matches = match dep.state {
+                ProjectDependencyState::Missing => listed
+                    .request
+                    .given_project_inventory
+                    .entries
+                    .iter()
+                    .find(|entry| entry.path == dep.path)
+                    .map_or(
+                        listed.request.given_project_inventory.completeness
+                            == ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
+                        |entry| entry.state == ObservedEntryState::Missing,
+                    ),
+                ProjectDependencyState::Present(_) => false,
+            };
+            return if matches {
+                DependencyMatch::Matches
+            } else {
+                DependencyMatch::Stale
+            };
+        }
+        let matches = match dep.state {
+            ProjectDependencyState::Missing => {
+                self.corpus_observe_entry(Path::new(dep.path.as_ref()))
+                    == ObservedEntryState::Missing
+            }
+            ProjectDependencyState::Present(expected) => {
+                let Ok(FileStat::Found(stamped)) = self.corpus_stat(&dep.path) else {
+                    return DependencyMatch::Stale;
+                };
+                self.corpus_read(CorpusEntry::Stamped(&stamped))
+                    .is_ok_and(|ver| {
+                        dependency_fingerprint_bytes(EncodedSlice(ver.bytes.as_ref())) == expected
+                    })
+            }
+        };
+        if matches {
+            DependencyMatch::Matches
+        } else {
+            DependencyMatch::Stale
+        }
+    }
+
     /// Encodes one completed report into a [`KeptEntry`] queued for `CacheOutboundPort::keep`.
     fn push_kept_entry(
         &self,
         slot: &AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
         report: &PipelineReport,
         observed_entries: Vec<EntryObservation>,
+        consulted_dependencies: Vec<ProjectDependency>,
         entries: &mut Vec<KeptEntry>,
     ) {
         let payload = ScopePayload {
@@ -2822,6 +3197,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 })
                 .collect(),
             observed_entries,
+            consulted_dependencies,
         };
         entries.push(KeptEntry {
             key: slot.scope_key,
@@ -2997,6 +3373,22 @@ impl<E: PipelineEnv> PipelineService<E> {
         }
     }
 
+    /// Resolves the effective duplicate-key retention policy for `request`.
+    const fn effective_row_keeping(&self, request: &CorpusQueryRequest) -> RowKeeping {
+        match request.row_keeping {
+            Some(override_policy) => override_policy,
+            None => self.row_keeping,
+        }
+    }
+
+    /// Resolves the effective unclaimed-file reporting policy for `request`.
+    const fn effective_unclaimed(&self, request: &CorpusQueryRequest) -> UnclaimedPolicy {
+        match request.unclaimed {
+            Some(override_policy) => override_policy,
+            None => self.unclaimed_policy,
+        }
+    }
+
     /// Derives the deterministic [`KeptKey`] for one admitted slot, destructuring
     /// [`CorpusQueryRequest`] exhaustively so adding any field forces explicit keying review.
     fn compute_scope_key(
@@ -3017,7 +3409,19 @@ impl<E: PipelineEnv> PipelineService<E> {
             hosted,
             corpus,
             beside: _beside,
+            row_keeping,
+            unclaimed,
         } = &listed.request;
+        let effective_row_keeping = row_keeping.unwrap_or(self.row_keeping);
+        let effective_unclaimed = unclaimed.unwrap_or(self.unclaimed_policy);
+        let row_keeping_tag = match effective_row_keeping {
+            RowKeeping::OnePerKey => DiscriminantTag::from(0_u8),
+            RowKeeping::EveryRow => DiscriminantTag::from(1_u8),
+        };
+        let unclaimed_tag = match effective_unclaimed {
+            UnclaimedPolicy::Ignore => DiscriminantTag::from(0_u8),
+            UnclaimedPolicy::Report => DiscriminantTag::from(1_u8),
+        };
 
         let project_key = ProjectKeyInputs {
             repository: match &project_inputs.repository {
@@ -3056,6 +3460,8 @@ impl<E: PipelineEnv> PipelineService<E> {
                 .map(|rel| self.domain.key_inputs.host_relation_digest(rel))
                 .collect(),
             project_digest: self.domain.key_inputs.digest_project_inputs(&project_key),
+            row_keeping: row_keeping_tag,
+            unclaimed: unclaimed_tag,
             files: file_seeds,
         };
         KeptKey::from(self.domain.answer_codec.derive_scope_key(&scope_seed).0)
@@ -3098,34 +3504,51 @@ impl<E: PipelineEnv> PipelineService<E> {
                         walk_entries: BTreeMap::new(),
                     });
                 }
-                Corpus::Disk(listing) => match self.corpus_inventory(listing.clone()) {
-                    Ok(inventory) => {
-                        let extracted = extract_inventory(inventory);
-                        let merged = self.domain.route.merge_overlays(
-                            &extracted.paths,
-                            &[],
-                            &beside_entries,
-                        );
-                        listed_slots.push(ListedSlot {
-                            slot: ScopeIndex::from(slot),
-                            request,
-                            root,
-                            paths: SortedPaths::from(merged.paths),
-                            overlays: merged.effective,
-                            disk_access: DiskAccess::Permitted,
-                            walk_unread: extracted.unread,
-                            walk_entries: extracted.entries,
-                        });
-                    }
-                    Err(err) => {
+                Corpus::Disk(listing) => {
+                    if let SelectedCorpus::Disk(_, configured_root) = &self.parts.corpus
+                        && Path::new(root.as_ref()) != Path::new(configured_root.as_ref())
+                    {
                         if let Some(cell) = results.get_mut(slot) {
                             *cell = Some(Err(PipelineError::Io {
                                 what: Port::Corpus,
-                                reason: ReadFailure::from(err.to_string()),
+                                reason: ReadFailure::from(format!(
+                                    "request root `{}` does not match configured disk corpus root `{}`",
+                                    root.as_ref(),
+                                    configured_root.as_ref()
+                                )),
                             }));
                         }
+                        continue;
                     }
-                },
+                    match self.corpus_inventory(listing.clone()) {
+                        Ok(inventory) => {
+                            let extracted = extract_inventory(inventory);
+                            let merged = self.domain.route.merge_overlays(
+                                &extracted.paths,
+                                &[],
+                                &beside_entries,
+                            );
+                            listed_slots.push(ListedSlot {
+                                slot: ScopeIndex::from(slot),
+                                request,
+                                root,
+                                paths: SortedPaths::from(merged.paths),
+                                overlays: merged.effective,
+                                disk_access: DiskAccess::Permitted,
+                                walk_unread: extracted.unread,
+                                walk_entries: extracted.entries,
+                            });
+                        }
+                        Err(err) => {
+                            if let Some(cell) = results.get_mut(slot) {
+                                *cell = Some(Err(PipelineError::Io {
+                                    what: Port::Corpus,
+                                    reason: ReadFailure::from(err.to_string()),
+                                }));
+                            }
+                        }
+                    }
+                }
             }
         }
         listed_slots
@@ -3187,7 +3610,10 @@ impl<E: PipelineEnv> PipelineService<E> {
                     && payload.observed_entries.iter().all(|obs| {
                         self.corpus_observe_entry(Path::new(obs.path.as_ref())) == obs.state
                     }));
-            if !obs_valid {
+            let deps_valid = payload.consulted_dependencies.iter().all(|dep| {
+                self.validate_consulted_dependency(dep, &item.listed) == DependencyMatch::Matches
+            });
+            if !obs_valid || !deps_valid {
                 self.instruments
                     .outcome(kept_point, OutcomeName::from(QueryOutcome::Missing));
                 pending.push(item);
@@ -3538,7 +3964,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                         .is_some_and(|failure| failure.kind == ReadFailureKind::Unstable)
                 });
                 if !has_unstable && self.cache_persistence() == CachePersistence::Active {
-                    self.push_kept_entry(slot, &report, Vec::new(), entries);
+                    self.push_kept_entry(slot, &report, Vec::new(), Vec::new(), entries);
                 }
                 merge_walk_unread(&mut report, &slot.listed.walk_unread);
                 results.push(SlotAnswer {
@@ -3569,6 +3995,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                             slot,
                             &executed.report,
                             executed.observed_entries,
+                            executed.consulted_dependencies,
                             entries,
                         );
                     }
@@ -3820,7 +4247,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             scan_bindings,
             &RoutingPolicy {
                 shard_budget: ShardBudget::from(MAX_SCAN_SHARDS),
-                rows: self.row_keeping,
+                rows: self.effective_row_keeping(&slot.listed.request),
                 rule_requests,
             },
         );
@@ -3876,34 +4303,34 @@ impl<E: PipelineEnv> PipelineService<E> {
     ) -> Vec<Unread> {
         let description = self.domain.catalog.description();
         let connections = self.parts.language.connections();
-        let needs_language = self.unclaimed_policy == UnclaimedPolicy::Report
-            && (0_usize..slot.specs.len()).any(|rule_idx| {
-                let ordinal = RuleOrdinal::from(u32::try_from(rule_idx).unwrap_or(u32::MAX));
-                ProgramBasesView::from((loaded_programs, ordinal))
-                    .0
-                    .unwrap_or(&[])
-                    .iter()
-                    .any(|base| {
-                        match self
-                            .domain
-                            .catalog
-                            .relation_named(NameRef::from(base.name.as_ref()))
-                        {
-                            RelationLookup::Found(relation) => matches!(
-                                description.provenance_of(relation),
-                                Provenance::Trees | Provenance::Manifests
-                            ),
-                            RelationLookup::NotARelation => connections.iter().any(|connection| {
-                                connection
-                                    .as_ref()
-                                    .walk
-                                    .named_declarations()
-                                    .iter()
-                                    .any(|decl| <&str>::from(decl.name) == base.name.as_ref())
-                            }),
-                        }
-                    })
-            });
+        let needs_language =
+            self.effective_unclaimed(&slot.listed.request) == UnclaimedPolicy::Report
+                && (0_usize..slot.specs.len()).any(|rule_idx| {
+                    let ordinal = RuleOrdinal::from(u32::try_from(rule_idx).unwrap_or(u32::MAX));
+                    ProgramBasesView::from((loaded_programs, ordinal))
+                        .0
+                        .unwrap_or(&[])
+                        .iter()
+                        .any(|base| {
+                            match self
+                                .domain
+                                .catalog
+                                .relation_named(NameRef::from(base.name.as_ref()))
+                            {
+                                RelationLookup::Found(relation) => matches!(
+                                    description.provenance_of(relation),
+                                    Provenance::Trees | Provenance::Manifests
+                                ),
+                                RelationLookup::NotARelation => {
+                                    connections.iter().any(|connection| {
+                                        connection.as_ref().walk.named_declarations().iter().any(
+                                            |decl| <&str>::from(decl.name) == base.name.as_ref(),
+                                        )
+                                    })
+                                }
+                            }
+                        })
+                });
         let mut unread: Vec<Unread> = slot
             .files
             .iter()
@@ -4081,11 +4508,30 @@ fn add_open_counters(counters: &mut BatchCounters, open: OpenCounters) {
     );
 }
 
+/// Returns the project inventory slice honoring explicit [`ClosedInventory::Listed`] overrides.
+fn project_inventory_slice<G>(slot: &AdmittedSlot<G>) -> &[FilePath] {
+    match &slot.listed.request.project_inputs.inventory {
+        ClosedInventory::FromCorpus => slot.listed.paths.as_ref(),
+        ClosedInventory::Listed(paths) => paths.as_ref(),
+    }
+}
+
+/// Computes a deterministic 128-bit FNV-1a fingerprint matching language project dependency digests.
+fn dependency_fingerprint_bytes(bytes: EncodedSlice<'_>) -> DependencyFingerprint {
+    let mut hash = FNV1A_OFFSET_BASIS;
+    for byte in bytes.0 {
+        hash ^= u128::from(*byte);
+        hash = hash.wrapping_mul(FNV1A_PRIME);
+    }
+    DependencyFingerprint::from(hash)
+}
+
 /// Computes whether a completed slot report is deterministic and eligible for cache publication.
 fn slot_publish_eligibility(
     files: &[HeldFile],
     worker_failures: &BTreeMap<FileIndex, HeldReadFailure>,
     completeness: ObservationCompleteness,
+    consulted_consistency: DependencyConsistency,
 ) -> PublishEligibility {
     let has_unstable_read = !worker_failures.is_empty()
         || files.iter().any(|held| {
@@ -4093,7 +4539,10 @@ fn slot_publish_eligibility(
                 .as_ref()
                 .is_some_and(|failure| failure.kind == ReadFailureKind::Unstable)
         });
-    if has_unstable_read || completeness == ObservationCompleteness::UnrecordableSeen {
+    if has_unstable_read
+        || completeness == ObservationCompleteness::UnrecordableSeen
+        || consulted_consistency == DependencyConsistency::Inconsistent
+    {
         PublishEligibility::SkipPublish
     } else {
         PublishEligibility::Publishable

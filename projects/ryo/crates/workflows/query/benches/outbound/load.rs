@@ -6,7 +6,7 @@ use crate::outbound::corpus::memory as mem;
 use crate::outbound::corpus::memory::CorpusFixture;
 use crate::snapshots;
 use instrumentation::{Instruments, Off};
-use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::{Bytes, FilePath, GivenProjectInventory};
 use ryo_operators::compare::types::Comparator;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::prepare::types::RuleOrdinal;
@@ -21,14 +21,18 @@ use ryo_plan::partition::types::RuleCut;
 use ryo_programs::load::errors::RuleRefusal;
 use ryo_programs::load::interface::LoadServicePort;
 use ryo_programs::load::types::{
-    LoadRequest, LoadedRules, ProgramBasesView, ProgramCutView, ProgramEmitView, ProgramSymbolsView,
+    LoadRequest, LoadedRules, ProgramBasesView, ProgramCutView, ProgramEmitView,
+    ProgramSymbolsView, Programs,
 };
-use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort as _;
-use ryo_programs::program_snapshot::types::ProgramsSnapshotFault;
+use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort;
+use ryo_programs::program_snapshot::types::{
+    ProgramsRestoreFault, ProgramsSnapshot, ProgramsSnapshotFault,
+};
+use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
-    CacheSelection, CorpusSelection, PackCacheSelection, QueryBuildTag, QueryConfig,
-    SchedulerSelection, SessionReportSelection,
+    CacheSelection, CorpusSelection, ExecutableMode, MemoryFile, PackCacheSelection, QueryBuildTag,
+    QueryConfig, SchedulerSelection, SessionReportSelection,
 };
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
@@ -61,37 +65,34 @@ impl<Owner: ?Sized> Counterexample<Owner> for LoadExpected {
     }
 }
 
-/// Recording wrapper around [`LoadServicePort`] capturing real compiled [`LoadedRules`].
+/// Recording wrapper around [`LoadServicePort`] verifying real compiled [`LoadedRules`] on the
+/// single production invocation without ever calling the loader twice.
 struct InspectingLoader<L> {
     /// Underlying real program loader.
     inner: L,
-    /// Captured loaded groups observed during replay.
-    captured: Arc<Mutex<Vec<LoadedRules>>>,
+    /// Expected rule descriptors in sorted ordinal order.
+    expected_queries: Vec<String>,
+    /// Per-group verification summaries recorded from each single `load` invocation.
+    captured: Arc<Mutex<Vec<Result<String, ReplayError>>>>,
 }
 
 impl<L: LoadServicePort> LoadServicePort for InspectingLoader<L> {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
         let loaded = self.inner.load(request);
-        let cloned = self.inner.load(request);
+        let verified = verify_loaded_group(&self.expected_queries, &loaded);
         self.captured
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(cloned);
+            .push(verified);
         loaded
     }
 }
 
-/// Inspect the returned programs before reporting the number of admissions.
-fn verify_programs(expected: &LoadExpected, loaded: &[LoadedRules]) -> Result<String, ReplayError> {
-    let [group] = loaded else {
-        return Err(ReplayError::new(format!(
-            "expected one loaded group, got {}",
-            loaded.len()
-        )));
-    };
+/// Inspect one compiled [`LoadedRules`] group and return its verified summary line.
+fn verify_loaded_group(queries: &[String], group: &LoadedRules) -> Result<String, ReplayError> {
     let mut refused = group.refused.iter();
     let mut admitted = Vec::new();
-    for (index, query) in expected.queries.iter().enumerate() {
+    for (index, query) in queries.iter().enumerate() {
         let ordinal = RuleOrdinal::from(
             u32::try_from(index).map_err(|err| ReplayError::new(err.to_string()))?,
         );
@@ -163,8 +164,7 @@ fn verify_programs(expected: &LoadExpected, loaded: &[LoadedRules]) -> Result<St
         }
     }
     Ok(format!(
-        "query.load\tgroups={}\tadmitted={}\trefused={}",
-        loaded.len(),
+        "query.load\tgroups=1\tadmitted={}\trefused={}",
         admitted.len(),
         group.refused.len()
     ))
@@ -174,6 +174,8 @@ fn verify_programs(expected: &LoadExpected, loaded: &[LoadedRules]) -> Result<St
 pub(crate) struct LoadState {
     /// Decoded corpus fixture.
     fixture: CorpusFixture,
+    /// Expected rule descriptors in sorted rule-id order.
+    queries: Vec<String>,
     /// Component-selected kit observing `load.groups`.
     kit: ComponentKit,
 }
@@ -186,7 +188,7 @@ impl ReplayCase<RecordingKit> for LoadReplay {
     type Prepared = LoadState;
     type Expected = LoadExpected;
     type Output<'a>
-        = Result<Vec<LoadedRules>, ReplayError>
+        = Result<String, ReplayError>
     where
         Self::Prepared: 'a;
 
@@ -198,13 +200,15 @@ impl ReplayCase<RecordingKit> for LoadReplay {
         let expected = mem::expected_lines(capture, "query.load\t")?;
         let mut sorted_specs = fixture.rules.clone();
         sorted_specs.sort_by(|left, right| left.id.cmp(&right.id));
+        let queries: Vec<String> = sorted_specs.iter().map(|spec| spec.query.clone()).collect();
         let expected = LoadExpected {
-            queries: sorted_specs.iter().map(|spec| spec.query.clone()).collect(),
+            queries: queries.clone(),
             summary: expected,
         };
         Ok(Preparation {
             prepared: LoadState {
                 fixture,
+                queries,
                 kit: kit.at_point("load.groups"),
             },
             expected,
@@ -215,6 +219,7 @@ impl ReplayCase<RecordingKit> for LoadReplay {
         let captured = Arc::new(Mutex::new(Vec::new()));
         let loader = InspectingLoader {
             inner: fixtures::real_loader(),
+            expected_queries: state.queries.clone(),
             captured: Arc::clone(&captured),
         };
         let config = QueryConfig {
@@ -237,17 +242,39 @@ impl ReplayCase<RecordingKit> for LoadReplay {
                 .ok_or_else(|| ReplayError::new(format!("unknown fixture query {}", spec.query)))?;
             let _prev = rules.insert(id, mem::make_query_rule(source)?);
         }
+        let has_broken = state.queries.iter().any(|query| query == "???");
         let request = mem::walked_request(PathBuf::from("load"), rules);
-        let _results = uc.query(request);
-        let groups = std::mem::take(&mut *captured.lock().unwrap_or_else(PoisonError::into_inner));
-        Ok(groups)
+        match uc.query(request) {
+            Ok(report) if !has_broken => {
+                if !report.unread.is_empty() || !report.unknowns.is_empty() {
+                    return Err(ReplayError::new(format!(
+                        "unexpected load query partial report: {report:?}"
+                    )));
+                }
+            }
+            Err(QueryError::Unrunnable { .. }) if has_broken => {}
+            other => {
+                return Err(ReplayError::new(format!(
+                    "unexpected query.load execution outcome (has_broken={has_broken}): {other:?}"
+                )));
+            }
+        }
+        let mut groups =
+            std::mem::take(&mut *captured.lock().unwrap_or_else(PoisonError::into_inner));
+        if groups.len() != 1_usize {
+            return Err(ReplayError::new(format!(
+                "expected one loaded group, got {}",
+                groups.len()
+            )));
+        }
+        groups.remove(0_usize)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        match actual.and_then(|groups| verify_programs(expected, &groups)) {
+        match actual {
             Ok(row) => mem::matches_rows(checks, "query.load summary", &expected.summary, &[row]),
             Err(err) => checks.check("query.load summary", Err(err)),
         }
@@ -390,52 +417,64 @@ const OWNERS: &[(&str, &str, Start)] = &[
     ),
 ];
 
-/// Measure `query.pack.key`.
-type GroupKey = Selected<0>;
-/// Measure `query.pack.payload`.
-type ProgramPayload = Selected<1>;
-/// Measure `query.pack.plan`.
-type PreparedPlan = Selected<2>;
-/// Measure `query.pack.pool`.
-type BytePool = Selected<3>;
-/// Measure `query.pack.prefix`.
-type SyntaxPrefix = Selected<4>;
-/// Measure `query.pack.filter`.
-type NodeFilter = Selected<5>;
-/// Measure `query.pack.shapes`.
-type ShapePool = Selected<6>;
-/// Measure `query.pack.selection`.
-type BoundSelection = Selected<7>;
-/// Measure `query.pack.prepared-calls`.
-type PreparedCalls = Selected<8>;
-/// Measure `query.pack.prepared-select`.
-type PreparedSelect = Selected<9>;
-/// Measure `query.pack.catalog-calls`.
-type CatalogCalls = Selected<10>;
-/// Measure `query.pack.catalog-select`.
-type CatalogSelect = Selected<11>;
-/// Measure the complete conversion from programs into a checksummed frame.
-type FrameWrite = Selected<12>;
-/// Measure the complete conversion from frame into restored programs, excluding disk I/O.
-type FrameRead = Selected<13>;
+/// Shared shape verification result populated by either cold compilation or warm pack restoration.
+type ShapeCheck = Arc<Mutex<Option<Result<(), ReplayError>>>>;
 
-/// Count real compilations independently of reported cache outcomes and capture cold outputs.
+/// Count real compilations independently of reported cache outcomes and verify cold shapes on the
+/// single real invocation without calling the loader twice.
 struct Counted<L> {
     /// Real parser, lowerer, and planner.
     loader: L,
     /// Calls observed by the verifier.
     calls: Arc<AtomicUsize>,
-    /// Captured cold compilation output (if invoked).
-    captured: Arc<Mutex<Option<LoadedRules>>>,
+    /// Shape verification outcome recorded during cold compilation (if invoked).
+    shapes_check: ShapeCheck,
 }
 
 impl<L: LoadServicePort> LoadServicePort for Counted<L> {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
         let _previous = self.calls.fetch_add(1_usize, Ordering::Relaxed);
         let loaded = self.loader.load(request);
-        let cloned = self.loader.load(request);
-        *self.captured.lock().unwrap_or_else(PoisonError::into_inner) = Some(cloned);
+        let check = shapes(&loaded.programs, loaded.refused.is_empty());
+        *self
+            .shapes_check
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(check);
         loaded
+    }
+}
+
+/// Recording wrapper around [`ProgramSnapshotServicePort`] verifying restored program shapes on
+/// warm `.ryopack` cache hits.
+#[derive(Clone)]
+struct InspectingSnapshots<S> {
+    /// Underlying real program snapshot service.
+    inner: S,
+    /// Shape verification outcome recorded during warm pack restoration (if invoked).
+    shapes_check: ShapeCheck,
+}
+
+impl<S: ProgramSnapshotServicePort> ProgramSnapshotServicePort for InspectingSnapshots<S> {
+    type Instruments = S::Instruments;
+
+    fn snapshot_programs(
+        &self,
+        programs: &Programs,
+    ) -> Result<ProgramsSnapshot, ProgramsSnapshotFault> {
+        self.inner.snapshot_programs(programs)
+    }
+
+    fn restore_programs(
+        &self,
+        snapshot: ProgramsSnapshot,
+    ) -> Result<Programs, ProgramsRestoreFault> {
+        let restored = self.inner.restore_programs(snapshot)?;
+        let check = shapes(&restored, true);
+        *self
+            .shapes_check
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(check);
+        Ok(restored)
     }
 }
 
@@ -447,10 +486,10 @@ struct PackRequest<U> {
     root: TempDir,
     /// Captured query text.
     source: String,
-    /// Number of compilations.
+    /// Number of real compilations invoked.
     calls: Arc<AtomicUsize>,
-    /// Captured cold compiled program (for miss verification).
-    captured: Arc<Mutex<Option<LoadedRules>>>,
+    /// Shape verification outcome recorded on cold compile or warm restore.
+    shapes_check: ShapeCheck,
 }
 
 /// Independent reference retained across the measured load.
@@ -528,22 +567,22 @@ fn expected_selection() -> BoundOperationSnapshot {
     })
 }
 
-/// Verifies the compiled syntax selection shapes and plan nodes for `input.ryoql`.
-fn shapes(group: &LoadedRules) -> Result<(), ReplayError> {
+/// Verifies the compiled or restored syntax selection shapes and plan nodes for `input.ryoql`.
+fn shapes(programs: &Programs, no_refusals: bool) -> Result<(), ReplayError> {
     let snapshot = snapshots::program_snapshots(Off)
-        .snapshot_programs(&group.programs)
+        .snapshot_programs(programs)
         .map_err(|err| ReplayError::new(format!("{err:?}")))?;
     let ordinal = RuleOrdinal::from(0_u32);
-    if !group.refused.is_empty()
+    if !no_refusals
         || !matches!(snapshot.admitted_index.as_slice(), [entry] if entry.rule == ordinal && usize::from(entry.index) == 0_usize)
         || !matches!(snapshot.emit_index.as_slice(), [entry] if entry.rule == ordinal && usize::from(entry.index) == 0_usize)
     {
         return Err(ReplayError::new("wrong pack admissions"));
     }
-    let emit = ProgramEmitView::from((&group.programs, ordinal))
+    let emit = ProgramEmitView::from((programs, ordinal))
         .0
         .map_err(|err| ReplayError::new(format!("missing pack emit: {err:?}")))?;
-    let bases = ProgramBasesView::from((&group.programs, ordinal))
+    let bases = ProgramBasesView::from((programs, ordinal))
         .0
         .map_err(|err| ReplayError::new(format!("missing pack bases: {err:?}")))?;
     if emit.subject.as_ref() != "file"
@@ -566,7 +605,7 @@ fn shapes(group: &LoadedRules) -> Result<(), ReplayError> {
         needs_span: Presence::Absent,
     };
     let spelling: &[u8] = <&[u8]>::from(TextBytes::from((
-        DictionaryView::from(ProgramSymbolsView::from(&group.programs).0),
+        DictionaryView::from(ProgramSymbolsView::from(programs).0),
         TextId::from(ENTRY),
     )));
     if spelling != b"entry"
@@ -583,7 +622,7 @@ fn shapes(group: &LoadedRules) -> Result<(), ReplayError> {
     Ok(())
 }
 
-/// Runs the persisted pack query through `QueryUseCase::query`.
+/// Runs the persisted pack query through `QueryUseCase::query` against a non-empty corpus.
 fn run_pack_query<U>(state: &PackRequest<U>) -> Result<(), ReplayError>
 where
     U: QueryUseCase,
@@ -597,9 +636,9 @@ where
         .use_case
         .query(request)
         .map_err(|err| ReplayError::new(err.to_string()))?;
-    if !report.unread.is_empty() || !report.unknowns.is_empty() {
+    if report.rows.len() != 1_usize || !report.unread.is_empty() || !report.unknowns.is_empty() {
         return Err(ReplayError::new(format!(
-            "unexpected pack query failure: {report:?}"
+            "unexpected pack query output (expected 1 row from non-empty corpus): {report:?}"
         )));
     }
     Ok(())
@@ -611,7 +650,7 @@ struct PackReplay<T, U>(PhantomData<(T, U)>);
 impl<T, U, F> ReplayCase<RecordingKit, F> for PackReplay<T, U>
 where
     T: Target,
-    F: FnOnce(PathBuf, Arc<AtomicUsize>, Arc<Mutex<Option<LoadedRules>>>) -> U,
+    F: FnOnce(PathBuf, Arc<AtomicUsize>, ShapeCheck) -> U,
     U: QueryUseCase + 'static,
 {
     const OPERATION: OperationId = T::OPERATION;
@@ -641,11 +680,11 @@ where
             std::fs::write(packs.join(&filename), &frame)?;
         }
         let calls = Arc::new(AtomicUsize::new(0_usize));
-        let captured = Arc::new(Mutex::new(None));
+        let shapes_check = Arc::new(Mutex::new(None));
         let use_case = kit(
             root.path().to_path_buf(),
             Arc::clone(&calls),
-            Arc::clone(&captured),
+            Arc::clone(&shapes_check),
         );
         Ok(Preparation {
             prepared: PackRequest {
@@ -653,7 +692,7 @@ where
                 root,
                 source,
                 calls,
-                captured,
+                shapes_check,
             },
             expected: Expected { filename, frame },
         })
@@ -671,19 +710,14 @@ where
             "persisted frame and compiler calls",
             expected.persisted(T::START, actual.1),
         );
-        let program_check = actual.0.and_then(|()| match T::START {
-            Start::Cold => {
-                let guard = actual
-                    .1
-                    .captured
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                let loaded = guard
-                    .as_ref()
-                    .ok_or_else(|| ReplayError::new("cold pack run did not compile"))?;
-                shapes(loaded)
-            }
-            Start::Warm => Ok(()),
+        let program_check = actual.0.and_then(|()| {
+            actual
+                .1
+                .shapes_check
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+                .ok_or_else(|| ReplayError::new("pack run did not verify program shapes"))?
         });
         checks.check("prepared syntax selection", program_check);
     }
@@ -697,7 +731,7 @@ where
 {
     suite.run_with::<PackReplay<T, _>, _>(persisted, |root| {
         let kit = T::kit(root);
-        move |directory, calls, captured| {
+        move |directory, calls, shapes_check| {
             let config = QueryConfig {
                 cache: CacheSelection::Discard,
                 pack_cache: PackCacheSelection::Explicit {
@@ -705,21 +739,28 @@ where
                     build: QueryBuildTag("build-v1".to_owned()),
                 },
                 corpus: CorpusSelection::Memory {
-                    files: Vec::new(),
+                    files: vec![MemoryFile {
+                        path: FilePath::from("sample.sample".to_owned()),
+                        data: Bytes::from(b"entry\n".to_vec()),
+                        permission: ExecutableMode::PosixNotExecutable,
+                    }],
                     inventory: GivenProjectInventory::default(),
                 },
                 scheduler: SchedulerSelection::Sequential,
                 session_report: SessionReportSelection::Off,
                 ..QueryConfig::default()
             };
-            let (uc, _scans) = fixtures::build_replay_use_case_with_language(
+            let (uc, _scans) = fixtures::build_replay_use_case_with_snapshots(
                 Counted {
                     loader: fixtures::real_loader(),
                     calls,
-                    captured,
+                    shapes_check: Arc::clone(&shapes_check),
                 },
-                SampleLanguage::new(),
-                SampleLanguage::new(),
+                (SampleLanguage::new(), SampleLanguage::new()),
+                InspectingSnapshots {
+                    inner: snapshots::program_snapshots(kit.clone()),
+                    shapes_check,
+                },
                 config,
                 None,
                 kit,
@@ -736,19 +777,19 @@ pub(crate) fn run_persisted(suite: &mut Suite<impl Write>) -> Result<(), ReplayE
     );
     register::<LoadMiss>(suite, &persisted)?;
     register::<LoadHit>(suite, &persisted)?;
-    register::<FrameWrite>(suite, &persisted)?;
-    register::<FrameRead>(suite, &persisted)?;
-    register::<GroupKey>(suite, &persisted)?;
-    register::<ProgramPayload>(suite, &persisted)?;
-    register::<PreparedPlan>(suite, &persisted)?;
-    register::<BytePool>(suite, &persisted)?;
-    register::<SyntaxPrefix>(suite, &persisted)?;
-    register::<NodeFilter>(suite, &persisted)?;
-    register::<ShapePool>(suite, &persisted)?;
-    register::<BoundSelection>(suite, &persisted)?;
-    register::<PreparedCalls>(suite, &persisted)?;
-    register::<PreparedSelect>(suite, &persisted)?;
-    register::<CatalogCalls>(suite, &persisted)?;
-    register::<CatalogSelect>(suite, &persisted)?;
+    register::<Selected<12>>(suite, &persisted)?;
+    register::<Selected<13>>(suite, &persisted)?;
+    register::<Selected<0>>(suite, &persisted)?;
+    register::<Selected<1>>(suite, &persisted)?;
+    register::<Selected<2>>(suite, &persisted)?;
+    register::<Selected<3>>(suite, &persisted)?;
+    register::<Selected<4>>(suite, &persisted)?;
+    register::<Selected<5>>(suite, &persisted)?;
+    register::<Selected<6>>(suite, &persisted)?;
+    register::<Selected<7>>(suite, &persisted)?;
+    register::<Selected<8>>(suite, &persisted)?;
+    register::<Selected<9>>(suite, &persisted)?;
+    register::<Selected<10>>(suite, &persisted)?;
+    register::<Selected<11>>(suite, &persisted)?;
     Ok(())
 }

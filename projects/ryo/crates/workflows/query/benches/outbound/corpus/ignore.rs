@@ -1,14 +1,16 @@
 //! Replay the `corpus/ignore` outbound adapter across all four corpora via `ryo_query::factory::new`.
 use crate::fixtures;
-use crate::fixtures::{ObservedFile, ReplayProgramsLoad};
+use crate::fixtures::ReplayProgramsLoad;
 use crate::outbound::corpus::memory;
-use crate::outbound::corpus::memory::{ExpectedCorpus, ExpectedCorpusFile};
-use ryo_language::author::types::RootPath;
+use crate::outbound::corpus::memory::{CorpusRunEvidence, ExpectedCorpus, ExpectedCorpusFile};
+use instrumentation::Off;
+use ryo_language::author::types::{FilePath, RootPath};
 use ryo_plan::lower::errors::WrittenText;
 use ryo_plan::lower::schema::RuleId;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
 use ryo_query::inbound::use_cases::query::types::{
-    CacheSelection, CorpusSelection, QueryConfig, SchedulerSelection, SessionReportSelection,
+    CacheSelection, CorpusSelection, DiskListing, QueryConfig, QueryCorpus, SchedulerSelection,
+    SessionReportSelection,
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -45,7 +47,7 @@ impl ReplayCase<RecordingKit> for IgnoreReplay {
     type Prepared = IgnoreState;
     type Expected = ExpectedCorpus;
     type Output<'a>
-        = Result<Vec<ObservedFile>, ReplayError>
+        = Result<CorpusRunEvidence, ReplayError>
     where
         Self::Prepared: 'a;
 
@@ -94,7 +96,7 @@ impl ReplayCase<RecordingKit> for IgnoreReplay {
         };
         let (uc, _scans) = fixtures::build_replay_use_case(
             ReplayProgramsLoad::new(),
-            config,
+            config.clone(),
             Some(Arc::clone(&observed)),
             state.kit.clone(),
         );
@@ -102,22 +104,41 @@ impl ReplayCase<RecordingKit> for IgnoreReplay {
             .map_err(|err| ReplayError::new(format!("{err:?}")))?;
         let mut rules = BTreeMap::new();
         let _prev = rules.insert(id, memory::make_query_rule("filesystem.line-count")?);
-        let request = memory::walked_request(state.repo_dir.path().to_path_buf(), rules);
-        let _report = uc
+        let request = memory::walked_request(state.repo_dir.path().to_path_buf(), rules.clone());
+        let walked_report = uc
             .query(request)
             .map_err(|err| ReplayError::new(err.to_string()))?;
+        let root_usable = walked_report.unread.is_empty();
+        let (missing_uc, _missing_scans) =
+            fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, Off);
+        let mut missing_request =
+            memory::walked_request(state.repo_dir.path().to_path_buf(), rules);
+        missing_request.corpus = QueryCorpus::Disk(DiskListing::Listed(vec![FilePath::from(
+            "missing.absent".to_owned(),
+        )]));
+        let missing_report = missing_uc
+            .query(missing_request)
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let missing_nonempty = missing_report
+            .unread
+            .iter()
+            .any(|unread| unread.path.as_ref() == "missing.absent" && !unread.reason.0.is_empty());
         let mut captured = observed
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         captured.sort_by(|left, right| left.path.cmp(&right.path));
-        Ok(captured)
+        Ok(CorpusRunEvidence {
+            root_usable,
+            files: captured,
+            missing_nonempty,
+        })
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        memory::verify_corpus_observations("query.corpus.ignore", expected, actual, checks);
+        memory::verify_corpus_observations("query.corpus.ignore", true, expected, actual, checks);
     }
 }

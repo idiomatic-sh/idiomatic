@@ -1,19 +1,18 @@
 //! Behavioral proofs for [`super::service::PipelineService`], bounded
 //! [`super::types::SessionCacheState`], and all [`super::errors::PipelineError`] variants.
 use super::constants::{
-    DISK_OBSERVATION_LOG, MAX_CONCURRENT_GIANT_FILES, MAX_SCAN_SHARDS, SESSION_CACHE,
+    DISK_OBSERVATION_LOG, FNV1A_OFFSET_BASIS, FNV1A_PRIME, MAX_CONCURRENT_GIANT_FILES,
+    MAX_SCAN_SHARDS, SESSION_CACHE,
 };
 use super::errors::PipelineError;
 use super::interface::{CheckedPipelineServicePort as _, PipelineServicePort};
 use super::service;
-use super::service::GiantPermit;
 use super::types::{
-    CaseSource, CheckedBatchResult, CorePipelineParts, Corpus, CorpusQueryRequest, DiskAccess,
-    DiskObservationLog, GiantGateState, HeldFile, HeldSource, MaxConcurrentGiantFiles,
-    MaxScanShards, NamedQuery, PipelineDomain, PipelineParts, PipelineReport, Port,
-    RecordedObservations, SelectedCache, SelectedCorpus, SelectedRefusal, SelectedRuntime,
-    SelectedSessionReport, SelectedStorage, SessionCache, SessionCacheState, SlotProjectInit,
-    UnclaimedPolicy, Unread,
+    CaseSource, CheckedBatchResult, CorePipelineParts, Corpus, CorpusQueryRequest,
+    DiskObservationLog, GiantGateState, MaxConcurrentGiantFiles, MaxScanShards, NamedQuery,
+    PipelineDomain, PipelineParts, PipelineReport, Port, RecordedObservations, SelectedCache,
+    SelectedCorpus, SelectedRefusal, SelectedRuntime, SelectedSessionReport, SelectedStorage,
+    SessionCache, SessionCacheState, UnclaimedPolicy, Unread,
 };
 use crate::cases_test::full_stack::FullProgramsLoad;
 use crate::cases_test::language::{EmptyLinkedProject, EmptyWalk};
@@ -27,10 +26,7 @@ use crate::domain::admit::types::{
 };
 use crate::domain::answer_codec::concepts::key_inputs::factory as key_inputs_factory;
 use crate::domain::answer_codec::factory as answer_codec_factory;
-use crate::domain::answer_codec::interface::AnswerCodecServicePort as _;
-use crate::domain::answer_codec::types::{
-    DigestKey, EncodedSlice, ExecutableFlagTag, FileModeBits,
-};
+use crate::domain::answer_codec::types::DigestKey;
 use crate::domain::decode::concepts::batch_decode::factory as batch_decode_factory;
 use crate::domain::decode::factory as decode_factory;
 use crate::domain::decode::types::{
@@ -38,7 +34,7 @@ use crate::domain::decode::types::{
 };
 use crate::domain::route::concepts::engine_plan::factory as engine_plan_factory;
 use crate::domain::route::interface::RouteServicePort;
-use crate::domain::route::types::{ByteLength, FileIndex, SourceText};
+use crate::domain::route::types::{FileIndex, SourceText};
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::fixtures::fake::CacheFake;
 use crate::outbound::cache::interface::CacheOutboundPort;
@@ -85,7 +81,7 @@ use ryo_engine::cross_file::interface::{
 };
 use ryo_engine::cross_file::types::{
     ClosedPopulations, CrossFileAnswers, CrossFileRun, Handover, Handovers, ProjectInputs,
-    TransferVocabulary,
+    RequestDependencies, RequestFile, RequestUnread, TransferVocabulary,
 };
 use ryo_engine::host_tables::interface::HostTablesServicePort;
 use ryo_engine::missing::interface::MissingServicePort as MissingContribution;
@@ -98,7 +94,7 @@ use ryo_engine::scan::interface::{
     WorkerStateServicePort as WorkerState,
 };
 use ryo_engine::scan::types::{
-    ExecutablePermission, FileAnswers, FileRead, JobRules, OpenCounters, RuleAnswer, RuleOutcome,
+    FileAnswers, FileRead, JobRules, OpenCounters, RequestPlace, RuleAnswer, RuleOutcome,
     ScanCounters, ScanFile, ScanInputs, ScanResult,
 };
 use ryo_engine::screen::types::ScreenRequirements;
@@ -106,8 +102,9 @@ use ryo_engine::source_read::interface::SourceReadServicePort as CrossFileSource
 use ryo_engine::source_read::types::ProjectSource;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::{
-    EntryObservation, FilePath, GivenProjectInventory, ObservedEntryState, ProjectEntries,
-    ProjectInventoryCompleteness, ProjectSearchScope, RootPath, SourcePath, ToolMessage,
+    DependencyFingerprint, EntryObservation, FilePath, GivenProjectInventory, ObservedEntryState,
+    ProjectDependency, ProjectDependencyState, ProjectEntries, ProjectInventoryCompleteness,
+    ProjectSearchScope, RootPath, SourcePath, ToolMessage,
 };
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::connection::concepts::language_port::errors::LanguageError;
@@ -115,6 +112,7 @@ use ryo_language::connection::concepts::language_port::interface::LanguagePortSe
 use ryo_language::connection::concepts::language_port::types::{
     ManifestReading, ProjectAnswer, ProjectToRead,
 };
+use ryo_language::connection::concepts::manifest::types::Refused;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
@@ -138,6 +136,7 @@ use ryo_programs::load::types::{
     LoadedRules, ProgramParts, Programs, RuleCoverage,
 };
 use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::{
     HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindVocabularies,
     RelationName,
@@ -151,12 +150,12 @@ use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, ShapeColumn
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use ryo_tree::locate::types::{Line, LineColumn, Place};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Barrier, Condvar, Mutex};
 use tempfile::TempDir;
 
 /// Builds a distinct 16-byte digest key from a counter.
@@ -536,7 +535,7 @@ fn matrix_cross_file(
         Arc::new(FakeStore),
         Arc::new(MatrixLanguage),
         MatrixMissing,
-        crate::cases_test::cross_file_parts::budget(rec.clone()),
+        engine::budget(rec.clone()),
         engine::serial_spread(rec.clone()),
         rec,
     );
@@ -646,12 +645,14 @@ where
 #[derive(Clone, Default)]
 struct MatrixLoad {
     calls: Arc<AtomicUsize>,
+    second_rule_project_only: bool,
 }
 
 fn load_matrix_group(
     group: &LoadGroup<'_>,
     lower: &impl LowerServicePort,
     prepare: &impl Prepare,
+    second_rule_project_only: bool,
 ) -> LoadedRules {
     let dict_service = catalog::dictionaries(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
@@ -660,6 +661,11 @@ fn load_matrix_group(
     let mut planned = Vec::new();
     for pack in group.packs {
         for rule in pack.rules {
+            let cut = if second_rule_project_only && rule.ordinal == RuleOrdinal::from(1_u32) {
+                RuleCut::ProjectOnly
+            } else {
+                RuleCut::FileLocal
+            };
             planned.push(PlannedRule {
                 rule: rule.ordinal,
                 steps: vec![OperatorCall::Base(RelationInput::from(0_u32))],
@@ -669,7 +675,7 @@ fn load_matrix_group(
                     key: vec![ColumnName::from("lines".to_owned())],
                     subject_column: ColumnNumber::from(0_u32),
                 }),
-                cut: RuleCut::FileLocal,
+                cut,
                 slice: RuleSlice::Unsliced,
                 scopes: vec![StepScope::PerFile],
             });
@@ -754,7 +760,7 @@ impl LoadOutboundPort for MatrixLoad {
         groups
             .groups
             .iter()
-            .map(|group| load_matrix_group(group, &lower, &prepare))
+            .map(|group| load_matrix_group(group, &lower, &prepare, self.second_rule_project_only))
             .collect()
     }
 }
@@ -860,7 +866,7 @@ where
         path_globs: parts.path_globs,
     };
     let storage = SelectedStorage {
-        corpus: SelectedCorpus::<Co, Co>::Disk(parts.corpus),
+        corpus: SelectedCorpus::<Co, Co>::Memory(parts.corpus),
         cache: SelectedCache::<Ca, Ca, Ca>::Discard(parts.cache),
     };
     let runtime = SelectedRuntime {
@@ -1099,6 +1105,8 @@ fn matrix_request(sources: Vec<(&str, &str)>) -> CorpusQueryRequest {
                 .collect(),
         ),
         beside: Vec::new(),
+        row_keeping: None,
+        unclaimed: None,
     }
 }
 
@@ -1121,6 +1129,7 @@ fn run_invalidation_pair(first: CorpusQueryRequest, second: CorpusQueryRequest) 
                 language: MatrixLanguage,
                 load: MatrixLoad {
                     calls: Arc::clone(&loads),
+                    second_rule_project_only: false,
                 },
                 corpus: CorpusFake::from_files(vec![CorpusFile {
                     executable: FileExecutable::PosixNotExecutable,
@@ -1505,6 +1514,8 @@ fn full_disk_request(repo: &Path, rule_name: &str, query: RyoQlQuery) -> CorpusQ
         hosted: Vec::new(),
         corpus: Corpus::Disk(CorpusListing::Walked),
         beside: Vec::new(),
+        row_keeping: None,
+        unclaimed: None,
     }
 }
 
@@ -2081,6 +2092,8 @@ fn split_cut_cross_file_rules_with_distinct_include_globs_isolate_frontiers() {
         hosted: Vec::new(),
         corpus: Corpus::Disk(CorpusListing::Walked),
         beside: Vec::new(),
+        row_keeping: None,
+        unclaimed: None,
     };
 
     let svc = test_pipeline(
@@ -2299,6 +2312,8 @@ fn on_disk_worker_unstable_read_surfaces_unread_and_skips_cache_publish() {
 enum SecondReadDivergence {
     Deleted,
     Mutated,
+    LazyDeleted,
+    LazySameSizeMutated,
 }
 
 fn synthetic_disk_origin() -> FileOrigin {
@@ -2338,20 +2353,25 @@ impl CorpusOutboundPort for SecondReadDivergingCorpus {
             CorpusEntry::Listed(path) => path.clone(),
             CorpusEntry::Stamped(stamped) => stamped.path.clone(),
         };
+        let identical_stamp = Stamp {
+            origin: synthetic_disk_origin(),
+            size: FileSize::from(4_u64),
+            executable: FileExecutable::PosixNotExecutable,
+        };
         if call >= 1_usize {
             return match self.mode {
-                SecondReadDivergence::Deleted => Err(CorpusError::Missing {
-                    path,
-                    reason: ReadFailure::from("deleted after admission".to_owned()),
-                }),
-                SecondReadDivergence::Mutated => Ok(FileVersion {
-                    bytes: OwnedFileBytes::from(&b"DIFF"[..]),
-                    stamp: Stamp {
-                        origin: synthetic_disk_origin(),
-                        size: FileSize::from(4_u64),
-                        executable: FileExecutable::PosixNotExecutable,
-                    },
-                }),
+                SecondReadDivergence::Deleted | SecondReadDivergence::LazyDeleted => {
+                    Err(CorpusError::Missing {
+                        path,
+                        reason: ReadFailure::from("deleted after admission".to_owned()),
+                    })
+                }
+                SecondReadDivergence::Mutated | SecondReadDivergence::LazySameSizeMutated => {
+                    Ok(FileVersion {
+                        bytes: OwnedFileBytes::from(&b"DIFF"[..]),
+                        stamp: identical_stamp,
+                    })
+                }
             };
         }
         match self.mode {
@@ -2367,6 +2387,12 @@ impl CorpusOutboundPort for SecondReadDivergingCorpus {
                     executable: FileExecutable::PosixNotExecutable,
                 },
             }),
+            SecondReadDivergence::LazyDeleted | SecondReadDivergence::LazySameSizeMutated => {
+                Ok(FileVersion {
+                    bytes: OwnedFileBytes::from(&b"ORIG"[..]),
+                    stamp: identical_stamp,
+                })
+            }
         }
     }
 
@@ -2569,17 +2595,248 @@ fn check_given_corpus_edits() {
     assert_eq!(given_diff.decoded.rows.len(), 1_usize);
 }
 
+type RecordedFileIds = Arc<Mutex<Vec<Vec<(FilePath, FileId)>>>>;
+
+#[derive(Clone, Default)]
+struct ScriptedCrossFileState {
+    observe_marker: Option<String>,
+    lazy_read_path: Option<String>,
+    lazy_read_outcomes: Arc<Mutex<Vec<ProjectSource>>>,
+    emitted_dependencies: Arc<Mutex<Vec<RequestDependencies>>>,
+    emitted_unread: Arc<Mutex<Vec<RequestUnread>>>,
+    population_inventories: Arc<Mutex<Vec<Vec<FilePath>>>>,
+    cross_file_inventories: RecordedFileIds,
+    cross_file_subjects: RecordedFileIds,
+}
+
+struct ScriptedCrossFile<Backend> {
+    backend: Backend,
+    state: ScriptedCrossFileState,
+}
+
+fn scripted_cross_file(
+    rec: Recorder,
+    state: ScriptedCrossFileState,
+) -> ScriptedCrossFile<
+    impl CrossFileServicePort<Instruments = Recorder, Stores = FakeStore, Store = FakeStore>,
+> {
+    let backend = engine::cross_file(
+        Arc::new(FakeStore),
+        Arc::new(MatrixLanguage),
+        MatrixMissing,
+        engine::budget(rec.clone()),
+        engine::serial_spread(rec.clone()),
+        rec,
+    );
+    ScriptedCrossFile { backend, state }
+}
+
+struct ScriptedProjectSession<'a, Backend, O> {
+    backend: &'a Backend,
+    observe: &'a O,
+    state: &'a ScriptedCrossFileState,
+}
+
+impl<'a, Backend, O> From<(&'a ScriptedCrossFile<Backend>, &'a O)>
+    for ScriptedProjectSession<'a, Backend, O>
+{
+    fn from((cf, observe): (&'a ScriptedCrossFile<Backend>, &'a O)) -> Self {
+        Self {
+            backend: &cf.backend,
+            observe,
+            state: &cf.state,
+        }
+    }
+}
+
+impl<'a, Backend, O> ProjectSessionServicePort<Backend::Population>
+    for ScriptedProjectSession<'a, Backend, O>
+where
+    Backend: CrossFileServicePort<Instruments = Recorder, Stores = FakeStore, Store = FakeStore>,
+    O: FileProject + 'a,
+{
+    fn project_population(
+        self,
+        _programs: &Programs,
+        _selected: &[RuleOrdinal],
+        inputs: ProjectInputs<'_>,
+    ) -> Backend::Population {
+        self.state
+            .population_inventories
+            .lock()
+            .expect("lock population_inventories")
+            .push(inputs.inventory.to_vec());
+        if let Some(marker) = &self.state.observe_marker {
+            let _obs = self.observe.entry(Path::new(marker.as_str()));
+        }
+        Backend::Project::from((self.backend, self.observe)).project_population(
+            &empty_programs(),
+            &[],
+            inputs,
+        )
+    }
+}
+
+struct ScriptedCrossFileSession<'a, H, O> {
+    run: CrossFileRun<'a, H, O>,
+    state: &'a ScriptedCrossFileState,
+}
+
+impl<'a, Backend, H, O> From<(&'a ScriptedCrossFile<Backend>, CrossFileRun<'a, H, O>)>
+    for ScriptedCrossFileSession<'a, H, O>
+{
+    fn from((cf, run): (&'a ScriptedCrossFile<Backend>, CrossFileRun<'a, H, O>)) -> Self {
+        Self {
+            run,
+            state: &cf.state,
+        }
+    }
+}
+
+impl<H: HostTablesServicePort, O: FileProject + CrossFileSource>
+    CrossFileSessionServicePort<FakeStore> for ScriptedCrossFileSession<'_, H, O>
+{
+    fn cross_file(
+        self,
+        _handovers: Handovers<FakeStore>,
+        _ret: &mut ClosedPopulations<FakeAnswers>,
+    ) -> Result<CrossFileAnswers<FakeAnswers>, CrossFileError> {
+        for req in self.run.requests {
+            let inv: Vec<(FilePath, FileId)> = req
+                .inventory_files
+                .iter()
+                .map(|file| match file {
+                    RequestFile::Read { file, path, .. }
+                    | RequestFile::OnDisk { file, path }
+                    | RequestFile::Absent { file, path } => {
+                        (FilePath::from(path.as_ref().to_owned()), *file)
+                    }
+                    RequestFile::Unread { file, refused } => (refused.path.clone(), *file),
+                })
+                .collect();
+            self.state
+                .cross_file_inventories
+                .lock()
+                .expect("lock cross_file_inventories")
+                .push(inv);
+            let sub: Vec<(FilePath, FileId)> = req
+                .files
+                .iter()
+                .map(|file| match file {
+                    RequestFile::Read { file, path, .. }
+                    | RequestFile::OnDisk { file, path }
+                    | RequestFile::Absent { file, path } => {
+                        (FilePath::from(path.as_ref().to_owned()), *file)
+                    }
+                    RequestFile::Unread { file, refused } => (refused.path.clone(), *file),
+                })
+                .collect();
+            self.state
+                .cross_file_subjects
+                .lock()
+                .expect("lock cross_file_subjects")
+                .push(sub);
+            if let Some(path) = &self.state.lazy_read_path {
+                let got = req.observe.read_bytes(SourcePath::from(path.as_str()));
+                self.state
+                    .lazy_read_outcomes
+                    .lock()
+                    .expect("lock lazy_read_outcomes")
+                    .push(got);
+            }
+        }
+        let dependencies = self
+            .state
+            .emitted_dependencies
+            .lock()
+            .expect("lock emitted_dependencies")
+            .clone();
+        let unread = self
+            .state
+            .emitted_unread
+            .lock()
+            .expect("lock emitted_unread")
+            .clone()
+            .into_boxed_slice();
+        Ok(CrossFileAnswers {
+            rules: Vec::new(),
+            unread,
+            dependencies,
+        })
+    }
+}
+
+impl<Backend> CrossFileServicePort for ScriptedCrossFile<Backend>
+where
+    Backend: CrossFileServicePort<Instruments = Recorder, Stores = FakeStore, Store = FakeStore>,
+{
+    type Population = Backend::Population;
+    type Stores = FakeStore;
+    type Dictionaries = Backend::Dictionaries;
+    type Store = FakeStore;
+    type Instruments = Recorder;
+    type Project<'a, O>
+        = ScriptedProjectSession<'a, Backend, O>
+    where
+        Self: 'a,
+        O: FileProject + 'a;
+    type Session<'a, H, O>
+        = ScriptedCrossFileSession<'a, H, O>
+    where
+        Self: 'a,
+        H: HostTablesServicePort + 'a,
+        O: FileProject + CrossFileSource + 'a;
+
+    fn handover(
+        &self,
+        prefix: &FrozenDictionary,
+        absent: AbsentWord,
+        vocabularies: &[TransferVocabulary<'_>],
+    ) -> Handover<Self::Store> {
+        self.backend.handover(prefix, absent, vocabularies)
+    }
+
+    fn file<'a>(
+        &'a self,
+        handover: &'a mut Handover<Self::Store>,
+    ) -> impl CrossFileSink<Self::Store, Self::Instruments> + 'a {
+        self.backend.file(handover)
+    }
+
+    fn receive(&self, _h: &mut Handover<Self::Store>) {}
+}
+
+fn two_rule_cross_file_request(corpus: Corpus, root: PathBuf) -> CorpusQueryRequest {
+    let mut req = matrix_request(Vec::new());
+    req.corpus = corpus;
+    req.root = root;
+    let second_id = RuleId::try_from(WrittenText::from("r2".to_owned())).expect("valid rule id");
+    let _prev = req.rules.insert(second_id, matrix_named_query());
+    req
+}
+
+fn fnv1a_fingerprint(bytes: &[u8]) -> DependencyFingerprint {
+    let mut hash = FNV1A_OFFSET_BASIS;
+    for &byte in bytes {
+        hash ^= u128::from(byte);
+        hash = hash.wrapping_mul(FNV1A_PRIME);
+    }
+    DependencyFingerprint::from(hash)
+}
+
 #[test]
 fn physical_project_cross_file_lazy_read_records_failures_and_digest_mismatches() {
-    fn check_lazy_read<P>(svc: &P, init: SlotProjectInit<'_>) -> ProjectSource
-    where
-        P: PipelineServicePort,
-    {
-        P::SlotProject::from((svc, init)).read_bytes(SourcePath::from("src.txt"))
-    }
-    for mode in [SecondReadDivergence::Deleted, SecondReadDivergence::Mutated] {
+    for mode in [
+        SecondReadDivergence::LazyDeleted,
+        SecondReadDivergence::LazySameSizeMutated,
+    ] {
         let reads = Arc::new(AtomicUsize::new(0_usize));
+        let cache = CacheFake::new();
         let rec = Recorder::default();
+        let state = ScriptedCrossFileState {
+            lazy_read_path: Some("src.txt".to_owned()),
+            ..ScriptedCrossFileState::default()
+        };
         let svc = test_pipeline(
             route_factory::new(rec.clone()),
             PipelineParts {
@@ -2589,15 +2846,18 @@ fn physical_project_cross_file_lazy_read_records_failures_and_digest_mismatches(
                     scans: Arc::new(AtomicUsize::new(0_usize)),
                     action: MatrixScanAction::Deliver,
                 },
-                cross_file: matrix_cross_file(rec.clone()),
+                cross_file: scripted_cross_file(rec.clone(), state.clone()),
                 language: MatrixLanguage,
-                load: MatrixLoad::default(),
+                load: MatrixLoad {
+                    calls: Arc::new(AtomicUsize::new(0_usize)),
+                    second_rule_project_only: true,
+                },
                 corpus: SecondReadDivergingCorpus {
                     reads: Arc::clone(&reads),
                     mode,
                 },
                 path_globs: globset_globs::new(rec.clone()),
-                cache: CacheFake::new(),
+                cache: cache.clone(),
                 session_report: SessionReportFake::default(),
                 refusal: RefusalFake::unspanned(),
                 scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
@@ -2606,52 +2866,381 @@ fn physical_project_cross_file_lazy_read_records_failures_and_digest_mismatches(
             UnclaimedPolicy::Ignore,
             rec,
         );
-        let path = FilePath::from("src.txt".to_owned());
-        let held_files = vec![HeldFile {
-            path: path.clone(),
-            source: HeldSource::OnDisk {
-                entry: OwnedCorpusEntry::Stamped(StampedEntry {
-                    path: path.clone(),
-                    stamp: Stamp {
-                        origin: synthetic_disk_origin(),
-                        size: FileSize::from(4_u64),
-                        executable: FileExecutable::PosixNotExecutable,
-                    },
-                }),
-                length: ByteLength::from(4_u64),
-            },
-            failure: None,
-            executable: ExecutablePermission::NotExecutable,
-            mode_bits: FileModeBits(0_u32),
-            executable_tag: ExecutableFlagTag(2_u8),
-            content: answer_codec_factory::new(Off).digest_bytes(EncodedSlice(b"body")),
-        }];
-        let overlay_paths = BTreeSet::new();
-        let given_inventory = GivenProjectInventory::default();
-        let scope = ProjectSearchScope::default();
-        let got = check_lazy_read(
-            &svc,
-            SlotProjectInit {
-                overlay_paths: &overlay_paths,
-                given_inventory: &given_inventory,
-                search_scope: &scope,
-                disk_access: DiskAccess::Permitted,
-                slot_files: &held_files,
-            },
+        let req = two_rule_cross_file_request(
+            Corpus::Disk(CorpusListing::Walked),
+            PathBuf::from("/repo"),
         );
+        let report = svc
+            .execute(vec![req])
+            .remove(0_usize)
+            .expect("pipeline succeeds with recorded unread failure");
         assert_eq!(
-            got,
-            ProjectSource::Unavailable,
+            reads.load(Ordering::SeqCst),
+            2_usize,
+            "scan reads once (b\"ORIG\") and cross-file lazy read reads second time"
+        );
+        let outcomes = state.lazy_read_outcomes.lock().expect("lock outcomes");
+        assert_eq!(
+            outcomes.as_slice(),
+            &[ProjectSource::Unavailable],
             "cross-file lazy read divergence must return Unavailable"
         );
-        assert_eq!(reads.load(Ordering::SeqCst), 1_usize);
+        assert_eq!(
+            report.unread.len(),
+            1_usize,
+            "lazy read divergence must be recorded in report.unread"
+        );
+        assert_eq!(report.unread[0_usize].path.as_ref(), "src.txt");
+        if matches!(mode, SecondReadDivergence::LazySameSizeMutated) {
+            assert!(
+                report.unread[0_usize]
+                    .reason
+                    .as_ref()
+                    .contains("changed while reading"),
+                "same-size same-stamp content mutation must record unstable read failure, got {:?}",
+                report.unread[0_usize].reason
+            );
+            assert!(
+                cache.read().expect("cache read").scopes.is_empty(),
+                "unstable cross-file lazy read must suppress cache publication"
+            );
+        }
     }
+}
+
+#[test]
+fn newly_created_project_marker_invalidates_warm_cache_hit_on_same_owner() {
+    let dir = TempDir::new().expect("tempdir");
+    fs::write(dir.path().join("src.txt"), b"hello\n").expect("write src.txt");
+    let root = RootPath::from(dir.path().to_string_lossy().into_owned());
+    let scans = Arc::new(AtomicUsize::new(0_usize));
+    let cache = CacheFake::new();
+    let rec = Recorder::default();
+    let state = ScriptedCrossFileState {
+        observe_marker: Some("project.marker".to_owned()),
+        ..ScriptedCrossFileState::default()
+    };
+    let svc = test_pipeline(
+        route_factory::new(rec.clone()),
+        PipelineParts {
+            scan: MatrixScan {
+                project: PhantomData,
+                instruments: rec.clone(),
+                scans: Arc::clone(&scans),
+                action: MatrixScanAction::Deliver,
+            },
+            cross_file: scripted_cross_file(rec.clone(), state),
+            language: MatrixLanguage,
+            load: MatrixLoad {
+                calls: Arc::new(AtomicUsize::new(0_usize)),
+                second_rule_project_only: true,
+            },
+            corpus: ignore_corpus::new(root, Vec::new(), SkippedDirs::default(), rec.clone()),
+            path_globs: globset_globs::new(rec.clone()),
+            cache,
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+        },
+        RowKeeping::OnePerKey,
+        UnclaimedPolicy::Ignore,
+        rec,
+    );
+    let req = two_rule_cross_file_request(
+        Corpus::Disk(CorpusListing::Listed(PathList::from(vec![FilePath::from(
+            "src.txt".to_owned(),
+        )]))),
+        dir.path().to_path_buf(),
+    );
+    let _cold = svc
+        .execute(vec![req.clone()])
+        .remove(0_usize)
+        .expect("cold ok");
+    assert_eq!(scans.load(Ordering::SeqCst), 1_usize);
+    let _warm = svc
+        .execute(vec![req.clone()])
+        .remove(0_usize)
+        .expect("warm ok");
+    assert_eq!(
+        scans.load(Ordering::SeqCst),
+        1_usize,
+        "unchanged project marker must hit warm cache on same owner"
+    );
+
+    fs::write(dir.path().join("project.marker"), b"marker-v1\n").expect("create project.marker");
+    let _after_marker = svc
+        .execute(vec![req])
+        .remove(0_usize)
+        .expect("post-marker ok");
+    assert_eq!(
+        scans.load(Ordering::SeqCst),
+        2_usize,
+        "newly created project marker must invalidate warm cache hit on the SAME owner"
+    );
+}
+
+fn seed_consulted_dependency_state(state: &ScriptedCrossFileState, bytes: &[u8]) {
+    *state.emitted_dependencies.lock().expect("lock deps") = vec![RequestDependencies {
+        request: RequestPlace::from(0_u32),
+        consulted: vec![ProjectDependency {
+            path: FilePath::from("dep.lock".to_owned()),
+            state: ProjectDependencyState::Present(fnv1a_fingerprint(bytes)),
+        }],
+        observed: Vec::new(),
+    }];
+}
+
+#[test]
+fn cross_file_consulted_dependency_edit_invalidates_cache_and_preserves_unread() {
+    let dir = TempDir::new().expect("tempdir");
+    fs::write(dir.path().join("src.txt"), b"hello\n").expect("write src.txt");
+    let dep_path = dir.path().join("dep.lock");
+    fs::write(&dep_path, b"v1").expect("write dep.lock v1");
+    let root = RootPath::from(dir.path().to_string_lossy().into_owned());
+    let scans = Arc::new(AtomicUsize::new(0_usize));
+    let cache = CacheFake::new();
+    let rec = Recorder::default();
+    let state = ScriptedCrossFileState::default();
+    seed_consulted_dependency_state(&state, b"v1");
+    *state.emitted_unread.lock().expect("lock unread") = vec![RequestUnread {
+        request: RequestPlace::from(0_u32),
+        files: Box::new([Refused {
+            path: FilePath::from("dep.lock".to_owned()),
+            reason: ToolMessage::from("partial project note".to_owned()),
+        }]),
+    }];
+    let svc = test_pipeline(
+        route_factory::new(rec.clone()),
+        PipelineParts {
+            scan: MatrixScan {
+                project: PhantomData,
+                instruments: rec.clone(),
+                scans: Arc::clone(&scans),
+                action: MatrixScanAction::Deliver,
+            },
+            cross_file: scripted_cross_file(rec.clone(), state.clone()),
+            language: MatrixLanguage,
+            load: MatrixLoad {
+                calls: Arc::new(AtomicUsize::new(0_usize)),
+                second_rule_project_only: true,
+            },
+            corpus: ignore_corpus::new(
+                root.clone(),
+                Vec::new(),
+                SkippedDirs::default(),
+                rec.clone(),
+            ),
+            path_globs: globset_globs::new(rec.clone()),
+            cache: cache.clone(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+        },
+        RowKeeping::OnePerKey,
+        UnclaimedPolicy::Ignore,
+        rec.clone(),
+    );
+    let req = two_rule_cross_file_request(
+        Corpus::Disk(CorpusListing::Listed(PathList::from(vec![FilePath::from(
+            "src.txt".to_owned(),
+        )]))),
+        dir.path().to_path_buf(),
+    );
+    let cold = svc
+        .execute(vec![req.clone()])
+        .remove(0_usize)
+        .expect("cold ok");
+    assert_eq!(scans.load(Ordering::SeqCst), 1_usize);
+    assert!(cold.unread.iter().any(|unread| {
+        unread.path.as_ref() == "dep.lock" && unread.reason.as_ref() == "partial project note"
+    }));
+    assert_eq!(cache.read().expect("cache read").scopes.len(), 1_usize);
+
+    let warm = svc
+        .execute(vec![req.clone()])
+        .remove(0_usize)
+        .expect("warm ok");
+    assert_eq!(scans.load(Ordering::SeqCst), 1_usize);
+    assert!(warm.unread.iter().any(|unread| {
+        unread.path.as_ref() == "dep.lock" && unread.reason.as_ref() == "partial project note"
+    }));
+
+    fs::write(&dep_path, b"v2").expect("write dep.lock v2");
+    seed_consulted_dependency_state(&state, b"v2");
+    let _after_edit = svc
+        .execute(vec![req.clone()])
+        .remove(0_usize)
+        .expect("after edit ok");
+    assert_eq!(scans.load(Ordering::SeqCst), 2_usize);
+    check_unvalidatable_consulted_dependency_skips_publish(root, req, rec);
+}
+
+fn check_unvalidatable_consulted_dependency_skips_publish(
+    root: RootPath,
+    req: CorpusQueryRequest,
+    rec: Recorder,
+) {
+    let unvalidatable_cache = CacheFake::new();
+    let bad_state = ScriptedCrossFileState::default();
+    bad_state
+        .emitted_dependencies
+        .lock()
+        .expect("lock deps")
+        .push(RequestDependencies {
+            request: RequestPlace::from(0_u32),
+            consulted: vec![ProjectDependency {
+                path: FilePath::from("dep.lock".to_owned()),
+                state: ProjectDependencyState::Present(DependencyFingerprint::from(
+                    0xdead_beef_u128,
+                )),
+            }],
+            observed: Vec::new(),
+        });
+    let svc_bad = test_pipeline(
+        route_factory::new(rec.clone()),
+        PipelineParts {
+            scan: MatrixScan {
+                project: PhantomData,
+                instruments: rec.clone(),
+                scans: Arc::new(AtomicUsize::new(0_usize)),
+                action: MatrixScanAction::Deliver,
+            },
+            cross_file: scripted_cross_file(rec.clone(), bad_state),
+            language: MatrixLanguage,
+            load: MatrixLoad {
+                calls: Arc::new(AtomicUsize::new(0_usize)),
+                second_rule_project_only: true,
+            },
+            corpus: ignore_corpus::new(root, Vec::new(), SkippedDirs::default(), rec.clone()),
+            path_globs: globset_globs::new(rec.clone()),
+            cache: unvalidatable_cache.clone(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+        },
+        RowKeeping::OnePerKey,
+        UnclaimedPolicy::Ignore,
+        rec,
+    );
+    let _unvalidatable = svc_bad.execute(vec![req]).remove(0_usize).expect("ok");
+    assert!(
+        unvalidatable_cache
+            .read()
+            .expect("cache read")
+            .scopes
+            .is_empty(),
+        "unvalidatable consulted dependency must decline cache publication"
+    );
+}
+
+#[test]
+fn closed_inventory_listed_is_honored_including_empty_and_extra_paths() {
+    let rec = Recorder::default();
+    let state = ScriptedCrossFileState::default();
+    let svc = test_pipeline(
+        route_factory::new(rec.clone()),
+        PipelineParts {
+            scan: MatrixScan {
+                project: PhantomData,
+                instruments: rec.clone(),
+                scans: Arc::new(AtomicUsize::new(0_usize)),
+                action: MatrixScanAction::Deliver,
+            },
+            cross_file: scripted_cross_file(rec.clone(), state.clone()),
+            language: MatrixLanguage,
+            load: MatrixLoad {
+                calls: Arc::new(AtomicUsize::new(0_usize)),
+                second_rule_project_only: true,
+            },
+            corpus: CorpusFake::from_files(vec![CorpusFile {
+                executable: FileExecutable::PosixNotExecutable,
+                path: FilePath::from("a.txt".to_owned()),
+                bytes: OwnedFileBytes::from(&b"hello"[..]),
+            }]),
+            path_globs: globset_globs::new(rec.clone()),
+            cache: CacheFake::new(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+        },
+        RowKeeping::OnePerKey,
+        UnclaimedPolicy::Ignore,
+        rec,
+    );
+
+    // Case A: explicitly empty ProjectInventory::Listed([]) must NOT fall back to slot.files.
+    let mut empty_req =
+        two_rule_cross_file_request(Corpus::Disk(CorpusListing::Walked), PathBuf::from("/repo"));
+    empty_req.project_inputs.inventory = ClosedInventory::Listed(PathList::from(Vec::new()));
+    let _empty_report = svc
+        .execute(vec![empty_req])
+        .remove(0_usize)
+        .expect("empty ok");
+    assert_eq!(
+        state
+            .population_inventories
+            .lock()
+            .expect("lock")
+            .last()
+            .cloned(),
+        Some(Vec::new()),
+        "project_population must receive empty inventory when ClosedInventory::Listed([]) is set"
+    );
+    assert_eq!(
+        state
+            .cross_file_inventories
+            .lock()
+            .expect("lock")
+            .last()
+            .cloned(),
+        Some(Vec::new()),
+        "cross_file must receive empty inventory_files when ClosedInventory::Listed([]) is set"
+    );
+
+    // Case B: explicit inventory containing an extra path outside slot.files + existing a.txt.
+    let mut listed_req =
+        two_rule_cross_file_request(Corpus::Disk(CorpusListing::Walked), PathBuf::from("/repo"));
+    listed_req.project_inputs.inventory = ClosedInventory::Listed(PathList::from(vec![
+        FilePath::from("extra.txt".to_owned()),
+        FilePath::from("a.txt".to_owned()),
+    ]));
+    let _listed_report = svc
+        .execute(vec![listed_req])
+        .remove(0_usize)
+        .expect("listed ok");
+    let inv = state
+        .cross_file_inventories
+        .lock()
+        .expect("lock")
+        .last()
+        .cloned()
+        .expect("recorded inventory");
+    let subjects = state
+        .cross_file_subjects
+        .lock()
+        .expect("lock")
+        .last()
+        .cloned()
+        .expect("recorded subjects");
+    assert_eq!(inv.len(), 2_usize);
+    assert_eq!(inv[0_usize].0.as_ref(), "extra.txt");
+    assert_eq!(inv[1_usize].0.as_ref(), "a.txt");
+    assert_eq!(subjects.len(), 1_usize);
+    assert_eq!(subjects[0_usize].0.as_ref(), "a.txt");
+    assert_eq!(
+        inv[1_usize].1, subjects[0_usize].1,
+        "existing subject path must preserve its slot FileId inside inventory_files"
+    );
+    assert_ne!(
+        inv[0_usize].1, inv[1_usize].1,
+        "extra inventory path must receive a non-colliding FileId"
+    );
 }
 
 fn run_giant_gate_worker(
     worker: usize,
     limit: Count,
-    gate: &(Mutex<GiantGateState>, Condvar),
+    gate: &MaxConcurrentGiantFiles,
     in_flight: &AtomicUsize,
     peak: &AtomicUsize,
     seen: &Mutex<Vec<FileIndex>>,
@@ -2667,64 +3256,25 @@ fn run_giant_gate_worker(
     };
     for round in 0_usize..3_usize {
         let file_index = FileIndex::from(worker * 3_usize + round);
-        let entered = {
-            let mut guard = gate.0.lock().expect("gate lock");
-            match service::test_giant_state_try_enter(&mut guard, limit) {
-                GiantPermit::Acquired => true,
-                GiantPermit::Deferred => {
-                    service::test_giant_state_defer(&mut guard, file_index);
-                    false
-                }
-            }
-        };
-        if entered {
+        if let Some(permit) = service::test_giant_enter_or_defer(gate, file_index, limit) {
             record(file_index);
-            let mut guard = gate.0.lock().expect("gate lock");
-            service::test_giant_state_release(&mut guard);
-            gate.1.notify_one();
+            drop(permit);
         }
-        let next = {
-            let mut guard = gate.0.lock().expect("gate lock");
-            service::test_giant_state_try_take(&mut guard, limit)
-        };
-        if let Some(deferred_idx) = next {
-            record(deferred_idx);
-            let mut guard = gate.0.lock().expect("gate lock");
-            service::test_giant_state_release(&mut guard);
-            gate.1.notify_one();
+        if let Some(claim) = service::test_giant_try_take_deferred(gate, limit) {
+            record(claim.file_index);
+            drop(claim.permit);
         }
     }
-    loop {
-        let next = {
-            let mut guard = gate.0.lock().expect("gate lock");
-            loop {
-                if let Some(deferred_idx) = service::test_giant_state_try_take(&mut guard, limit) {
-                    if guard.deferred.is_empty() {
-                        gate.1.notify_all();
-                    }
-                    break Some(deferred_idx);
-                }
-                if guard.deferred.is_empty() {
-                    gate.1.notify_all();
-                    break None;
-                }
-                guard = gate.1.wait(guard).expect("gate wait");
-            }
-        };
-        let Some(deferred_idx) = next else {
-            break;
-        };
-        record(deferred_idx);
-        let mut guard = gate.0.lock().expect("gate lock");
-        service::test_giant_state_release(&mut guard);
-        gate.1.notify_all();
+    while let Some(claim) = service::test_giant_wait_take_deferred(gate, limit) {
+        record(claim.file_index);
+        drop(claim.permit);
     }
 }
 
 #[test]
 fn giant_file_gate_caps_concurrency_drains_deferred_and_recovers_on_panic() {
     let limit = Count::from(2_usize);
-    let gate = Arc::new((Mutex::new(GiantGateState::default()), Condvar::new()));
+    let gate = Arc::new(service::test_giant_gate());
     let in_flight = Arc::new(AtomicUsize::new(0_usize));
     let peak = Arc::new(AtomicUsize::new(0_usize));
     let seen = Arc::new(Mutex::new(Vec::<FileIndex>::new()));
@@ -2763,42 +3313,67 @@ fn giant_file_gate_caps_concurrency_drains_deferred_and_recovers_on_panic() {
         "every giant file must run exactly once"
     );
 
-    // Verify catch_unwind + release recovers cleanly even after a worker panic.
+    // Prove the real production RAII GiantFilePermit releases and wakes a blocked waiter on unwind
+    // with zero manual release calls.
     let single_limit = Count::from(1_usize);
-    let single_gate = Mutex::new(GiantGateState::default());
-    let panic_res = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        assert_eq!(
-            service::test_giant_state_try_enter(
-                &mut single_gate.lock().expect("lock"),
+    let single_gate = Arc::new(service::test_giant_gate());
+    let waiter_started = Arc::new(Barrier::new(2_usize));
+    let completed = Arc::new(Mutex::new(Vec::<FileIndex>::new()));
+    std::thread::scope(|scope| {
+        let permit = service::test_giant_enter_or_defer(
+            &single_gate,
+            FileIndex::from(0_usize),
+            single_limit,
+        )
+        .expect("first giant file acquires sole permit");
+        assert!(
+            service::test_giant_enter_or_defer(
+                &single_gate,
+                FileIndex::from(1_usize),
                 single_limit
-            ),
-            GiantPermit::Acquired
+            )
+            .is_none(),
+            "second giant file defers while sole permit is held"
         );
+        let waiter_gate = Arc::clone(&single_gate);
+        let waiter_barrier = Arc::clone(&waiter_started);
+        let waiter_completed = Arc::clone(&completed);
+        let waiter = scope.spawn(move || {
+            let _sync = waiter_barrier.wait();
+            let Some(claim) = service::test_giant_wait_take_deferred(&waiter_gate, single_limit)
+            else {
+                panic!("waiter must receive deferred giant file after holder unwinds");
+            };
+            waiter_completed
+                .lock()
+                .expect("completed lock")
+                .push(claim.file_index);
+            drop(claim.permit);
+        });
+        let _sync = waiter_started.wait();
+        let panic_res = std::panic::catch_unwind(AssertUnwindSafe(move || {
+            let _held = permit;
+            panic!("simulated worker panic");
+        }));
+        let Err(payload) = panic_res;
         assert_eq!(
-            service::test_giant_state_try_enter(
-                &mut single_gate.lock().expect("lock"),
-                single_limit
-            ),
-            GiantPermit::Deferred,
-            "second permit blocked"
+            payload.downcast_ref::<&str>(),
+            Some(&"simulated worker panic")
         );
-        panic!("simulated worker panic");
-    }));
-    let Err(payload) = panic_res;
+        waiter
+            .join()
+            .expect("waiting worker must wake on permit Drop and complete without deadlock");
+    });
     assert_eq!(
-        payload.downcast_ref::<&str>(),
-        Some(&"simulated worker panic")
+        *completed.lock().expect("completed lock"),
+        vec![FileIndex::from(1_usize)],
+        "waiting worker must complete the deferred giant file after RAII Drop on unwind"
     );
-    service::test_giant_state_release(
-        &mut single_gate.lock().unwrap_or_else(PoisonError::into_inner),
-    );
-    assert_eq!(
-        service::test_giant_state_try_enter(
-            &mut single_gate.lock().unwrap_or_else(PoisonError::into_inner),
-            single_limit
-        ),
-        GiantPermit::Acquired,
-        "permit must be re-acquirable after release on panic"
+    let reacquired =
+        service::test_giant_enter_or_defer(&single_gate, FileIndex::from(2_usize), single_limit);
+    assert!(
+        reacquired.is_some(),
+        "sole permit must remain acquirable after holder unwind and waiter drain"
     );
 }
 

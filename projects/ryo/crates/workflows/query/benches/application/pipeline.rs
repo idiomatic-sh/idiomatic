@@ -7,8 +7,8 @@ use instrumentation::Instruments;
 use ryo_language::author::types::{GivenProjectInventory, RootPath};
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
-    CacheSelection, CorpusSelection, QueryBuildTag, QueryConfig, QueryLanguage, RefusalSelection,
-    SchedulerSelection, SessionReportSelection,
+    CacheSelection, CorpusSelection, QueryBuildTag, QueryConfig, QueryLanguage, SchedulerSelection,
+    SessionReportSelection,
 };
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
@@ -44,7 +44,6 @@ where
         },
         scheduler: SchedulerSelection::Sequential,
         session_report: SessionReportSelection::Off,
-        refusal: RefusalSelection::Unspanned,
         ..QueryConfig::default()
     };
     let (uc, _scans) =
@@ -137,7 +136,6 @@ where
         },
         scheduler: SchedulerSelection::Sequential,
         session_report: SessionReportSelection::Off,
-        refusal: RefusalSelection::Unspanned,
         ..QueryConfig::default()
     };
     let (uc, _scans) =

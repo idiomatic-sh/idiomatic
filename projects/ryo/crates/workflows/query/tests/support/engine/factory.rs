@@ -1,7 +1,10 @@
 //! Full cross-file service factory for unit tests (`lib`) and replays (`benches`).
 use super::{catalog, cross_file_parts};
 use instrumentation::Instruments;
+use ryo_engine::completeness::types::CompletenessParts;
+use ryo_engine::cross_file::concepts::evaluate;
 use ryo_engine::cross_file::interface::CrossFileServicePort;
+use ryo_engine::cross_file::types::CrossFileWorkers;
 use ryo_engine::missing::interface::MissingServicePort;
 use ryo_engine::rule_budget::interface::RuleBudgetServicePort;
 use ryo_engine::shard_spread::interface::ShardSpreadServicePort;
@@ -9,6 +12,14 @@ use ryo_language::connection::concepts::language_port::interface::LanguagePortSe
 use ryo_table::tables::interface::TablesServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::sync::Arc;
+
+/// Assembles the unbounded rule-budget service bound to `kit`.
+pub(crate) fn budget<I>(kit: I) -> impl RuleBudgetServicePort
+where
+    I: Instruments,
+{
+    ryo_engine::rule_budget::factory::new(kit)
+}
 
 /// Assembles the serial cross-file shard-spread service bound to `kit`.
 pub(crate) fn serial_spread<S, I>(kit: I) -> impl ShardSpreadServicePort<S> + Clone
@@ -37,13 +48,31 @@ where
     I: Instruments,
 {
     let words = catalog::dictionaries(kit.clone());
-    let (population_svc, workers) = cross_file_parts::cross_file_parts(
-        stores,
-        language,
-        missing,
+    let cf = cross_file_parts::cross_file_wiring(stores, language, missing, &words, kit.clone());
+    let prefix = cf.prefix;
+    let worker_kit = kit.clone();
+    let evaluate_svc = evaluate::factory::new(
+        cf.evaluate_services,
+        CompletenessParts {
+            runner: move |store| {
+                cross_file_parts::runner_with_prefix(store, prefix.clone(), worker_kit.clone())
+            },
+            operators: cf.operators,
+            classifier: cf.classifier,
+        },
+        cf.locate,
         budget_svc,
-        &words,
         kit.clone(),
+        words.clone(),
+        cf.trees,
     );
-    ryo_engine::cross_file::factory::new(population_svc, workers, words, spread_svc, kit)
+    let workers = CrossFileWorkers {
+        stores: cf.stores,
+        carry: cf.carry,
+        project_collect: cf.project_collect,
+        framing: cf.framing,
+        evaluate: evaluate_svc,
+        last_reader: cf.last_reader,
+    };
+    ryo_engine::cross_file::factory::new(cf.population, workers, words, spread_svc, kit)
 }
