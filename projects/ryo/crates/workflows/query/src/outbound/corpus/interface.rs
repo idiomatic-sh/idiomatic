@@ -2,7 +2,8 @@
 
 use super::errors::CorpusError;
 use super::types::{
-    CorpusEntry, CorpusInventory, CorpusListing, FileStat, FileVersion, RequestRoot, RootState,
+    ConsultedAncestor, CorpusEntry, CorpusInventory, CorpusListing, FileStat, FileVersion,
+    RequestRoot, RootState,
 };
 use ryo_language::author::types::{FilePath, ObservedEntryState};
 use std::path::Path;
@@ -40,6 +41,11 @@ pub(crate) trait CorpusOutboundPort: Send + Sync {
     /// Observes whether `path` is a file, directory, other entry, missing, or unknown for project
     /// lookups.
     fn observe_entry(&self, path: &Path) -> ObservedEntryState;
+
+    /// Validates one pure parent-ancestor consulted dependency (e.g. `../.cargo/config.toml`)
+    /// outside the repository root for cache publication and invalidation without widening
+    /// `inventory`, `read`, `stat`, or `observe_entry` containment.
+    fn consulted_ancestor(&self, path: &FilePath) -> ConsultedAncestor;
 
     /// Returns a handle to this corpus re-rooted at `root` for dynamic per-request disk roots.
     fn for_root(&self, root: RequestRoot) -> Self

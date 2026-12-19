@@ -1,7 +1,7 @@
 //! Disk I/O, advisory file locking, atomic persistence, and build identification for the file cache.
 use super::constants::{
-    FINDINGS_FILE, LOCK_FILE, NOT_A_DIRECTORY_MESSAGE, SHARED_CACHE_FILE_MODE, TEMP_FILE_PREFIX,
-    TEMP_FILE_SUFFIX,
+    BUILD_HASH_BUFFER_BYTES, FINDINGS_FILE, LOCK_FILE, NOT_A_DIRECTORY_MESSAGE,
+    SHARED_CACHE_FILE_MODE, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX,
 };
 use super::types::RawReadOutcome;
 use crate::outbound::cache::constants::MAX_KEPT_SCOPES;
@@ -9,12 +9,12 @@ use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::types::{
     BuildIdentity, CacheBuild, CacheDirectory, CacheFailure, Kept, KeptRecord, RecordBytes,
 };
-use object::{File as ObjectFile, Object as _};
+use object::{File as ObjectFile, Object as _, ReadCache};
 use std::fs;
 #[cfg(unix)]
 use std::fs::Permissions;
 use std::fs::{File, OpenOptions};
-use std::io::{ErrorKind, Write as _};
+use std::io::{ErrorKind, Read as _, Seek as _, Write as _};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
@@ -66,7 +66,8 @@ pub(super) fn resolve_build(build: &CacheBuild) -> Result<BuildIdentity, CacheEr
     }
 }
 
-/// Identifies the running executable via its ELF/Mach-O build id, falling back to its full digest.
+/// Identifies the running executable via its ELF/Mach-O build id without buffering the whole binary
+/// in memory, falling back to a streaming BLAKE3 digest when no embedded build id is present.
 ///
 /// # Errors
 ///
@@ -75,15 +76,41 @@ pub(super) fn running_build() -> Result<BuildIdentity, CacheError> {
     let exe_path = std::env::current_exe().map_err(|err| CacheError::Unidentified {
         reason: CacheFailure::from(err.to_string()),
     })?;
-    let exe_bytes = fs::read(&exe_path).map_err(|err| CacheError::Unidentified {
+    let file = File::open(&exe_path).map_err(|err| CacheError::Unidentified {
         reason: CacheFailure::from(err.to_string()),
     })?;
-    let digest = match ObjectFile::parse(exe_bytes.as_slice()) {
+    let cache = ReadCache::new(file);
+    let build_id_digest = match ObjectFile::parse(&cache) {
         Ok(parsed) => match parsed.build_id() {
-            Ok(Some(build_id)) => blake3::hash(build_id),
-            Ok(None) | Err(_) => blake3::hash(&exe_bytes),
+            Ok(Some(build_id)) => Some(blake3::hash(build_id)),
+            Ok(None) | Err(_) => None,
         },
-        Err(_) => blake3::hash(&exe_bytes),
+        Err(_) => None,
+    };
+    let digest = if let Some(digest) = build_id_digest {
+        digest
+    } else {
+        let mut reader = cache.into_inner();
+        reader.rewind().map_err(|err| CacheError::Unidentified {
+            reason: CacheFailure::from(err.to_string()),
+        })?;
+        let mut hasher = blake3::Hasher::new();
+        let mut buf = [0_u8; BUILD_HASH_BUFFER_BYTES];
+        loop {
+            let n = reader
+                .read(&mut buf)
+                .map_err(|err| CacheError::Unidentified {
+                    reason: CacheFailure::from(err.to_string()),
+                })?;
+            let Some(chunk) = buf.get(..n) else {
+                break;
+            };
+            if chunk.is_empty() {
+                break;
+            }
+            let _hasher = hasher.update(chunk);
+        }
+        hasher.finalize()
     };
     Ok(BuildIdentity::from(digest.to_hex().to_string()))
 }

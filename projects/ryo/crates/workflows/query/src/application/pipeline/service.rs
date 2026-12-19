@@ -65,8 +65,8 @@ use crate::outbound::corpus::constants::MAX_READ_FILE_BYTES;
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::interface::CorpusOutboundPort;
 use crate::outbound::corpus::types::{
-    ClosedInventory, CorpusEntry, CorpusInput, CorpusInventory, CorpusListing, DiskMode,
-    FileExecutable, FileOrigin, FileStat, FileVersion, OwnedCorpusEntry, ReadFailure,
+    ClosedInventory, ConsultedAncestor, CorpusEntry, CorpusInput, CorpusInventory, CorpusListing,
+    DiskMode, FileExecutable, FileOrigin, FileStat, FileVersion, OwnedCorpusEntry, ReadFailure,
     RepositorySource, RequestRoot, RootState, Stamp, StampedEntry,
 };
 use crate::outbound::load::interface::LoadOutboundPort;
@@ -147,7 +147,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Component, Path};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::vec::{Drain, IntoIter};
@@ -3002,6 +3002,17 @@ impl<E: PipelineEnv> PipelineService<E> {
         self.observer_host.observe_entry(root, path)
     }
 
+    /// Validates one pure parent-ancestor consulted dependency on the selected corpus adapter.
+    fn corpus_consulted_ancestor(&self, root: &RootPath, path: &FilePath) -> ConsultedAncestor {
+        match self.parts.corpus.as_ref() {
+            SelectedCorpus::Disk(port, _) => port.consulted_ancestor(path),
+            SelectedCorpus::DynamicDisk(port) => port
+                .for_root(RequestRoot::from(root.clone()))
+                .consulted_ancestor(path),
+            SelectedCorpus::Memory(port) => port.consulted_ancestor(path),
+        }
+    }
+
     /// Delivers a completed round tally to the selected session reporter.
     fn session_round(&self, tally: &RoundTally) {
         match &self.parts.session_report {
@@ -3166,6 +3177,29 @@ impl<E: PipelineEnv> PipelineService<E> {
                 ProjectDependencyState::Present(_) => false,
             };
             return if matches {
+                DependencyMatch::Matches
+            } else {
+                DependencyMatch::Stale
+            };
+        }
+        if Path::new(dep.path.as_ref()).components().next() == Some(Component::ParentDir) {
+            let matched = match (
+                dep.state,
+                self.corpus_consulted_ancestor(&listed.root, &dep.path),
+            ) {
+                (ProjectDependencyState::Missing, ConsultedAncestor::Missing) => true,
+                (
+                    ProjectDependencyState::Present(expected),
+                    ConsultedAncestor::Present(observed),
+                ) => observed == expected,
+                (
+                    ProjectDependencyState::Missing | ProjectDependencyState::Present(_),
+                    ConsultedAncestor::Missing
+                    | ConsultedAncestor::Present(_)
+                    | ConsultedAncestor::Unverifiable,
+                ) => false,
+            };
+            return if matched {
                 DependencyMatch::Matches
             } else {
                 DependencyMatch::Stale

@@ -45,3 +45,6 @@ pub(super) const CORRUPT_TRUNCATED_MESSAGE: &str = "corrupt cache store: truncat
 
 /// Diagnostic message when an existing findings file has a non-UTF-8 build identity.
 pub(super) const CORRUPT_UTF8_MESSAGE: &str = "corrupt cache store: invalid UTF-8 build identity";
+
+/// Stack buffer size used when streaming-hashing an executable without an embedded build id.
+pub(super) const BUILD_HASH_BUFFER_BYTES: usize = 16_384_usize;

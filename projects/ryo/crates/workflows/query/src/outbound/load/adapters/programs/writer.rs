@@ -1,19 +1,19 @@
 //! Disk I/O, binary build identification, atomic `.ryopack` writes, and bounded mtime eviction.
 
 use super::constants::{
-    MAX_CACHED_PACKS, MAX_PACK_FILE_BYTES, PACK_FILE_EXTENSION, PACK_TEMP_PREFIX, PACK_TEMP_SUFFIX,
-    PACKS_SUBDIR, SHARED_PACK_FILE_MODE,
+    BUILD_HASH_BUFFER_BYTES, MAX_CACHED_PACKS, MAX_PACK_FILE_BYTES, PACK_FILE_EXTENSION,
+    PACK_TEMP_PREFIX, PACK_TEMP_SUFFIX, PACKS_SUBDIR, SHARED_PACK_FILE_MODE,
 };
 use super::types::{PackFileName, PackFrameBytes};
 use crate::outbound::load::types::{
     LoadBuildIdentity, LoadGroupKey, LoadPackBytes, PackBuild, PackCacheDirectory,
 };
-use object::{File as ObjectFile, Object as _};
+use object::{File as ObjectFile, Object as _, ReadCache};
 use std::fs;
 use std::fs::File;
 #[cfg(unix)]
 use std::fs::Permissions;
-use std::io::{Error, ErrorKind, Read as _, Result as IoResult, Write as _};
+use std::io::{Error, ErrorKind, Read as _, Result as IoResult, Seek as _, Write as _};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -60,22 +60,48 @@ pub(super) fn resolve_pack_build(build: &PackBuild) -> Option<LoadBuildIdentity>
     }
 }
 
-/// Identifies the running executable via its ELF/Mach-O build id, falling back to its full digest.
+/// Identifies the running executable via its ELF/Mach-O build id without buffering the whole binary
+/// in memory, falling back to a streaming BLAKE3 digest when no embedded build id is present.
 fn running_pack_build() -> Option<LoadBuildIdentity> {
     let exe_path = match std::env::current_exe() {
         Ok(path) => path,
         Err(_err) => return None,
     };
-    let exe_bytes = match fs::read(&exe_path) {
-        Ok(bytes) => bytes,
+    let file = match File::open(&exe_path) {
+        Ok(file) => file,
         Err(_err) => return None,
     };
-    let digest = match ObjectFile::parse(exe_bytes.as_slice()) {
+    let cache = ReadCache::new(file);
+    let build_id_digest = match ObjectFile::parse(&cache) {
         Ok(parsed) => match parsed.build_id() {
-            Ok(Some(build_id)) => blake3::hash(build_id),
-            Ok(None) | Err(_) => blake3::hash(&exe_bytes),
+            Ok(Some(build_id)) => Some(blake3::hash(build_id)),
+            Ok(None) | Err(_) => None,
         },
-        Err(_) => blake3::hash(&exe_bytes),
+        Err(_) => None,
+    };
+    let digest = if let Some(digest) = build_id_digest {
+        digest
+    } else {
+        let mut reader = cache.into_inner();
+        if reader.rewind().is_err() {
+            return None;
+        }
+        let mut hasher = blake3::Hasher::new();
+        let mut buf = [0_u8; BUILD_HASH_BUFFER_BYTES];
+        loop {
+            let n = match reader.read(&mut buf) {
+                Ok(n) => n,
+                Err(_err) => return None,
+            };
+            let Some(chunk) = buf.get(..n) else {
+                break;
+            };
+            if chunk.is_empty() {
+                break;
+            }
+            let _hasher = hasher.update(chunk);
+        }
+        hasher.finalize()
     };
     Some(LoadBuildIdentity::from(digest.to_hex().to_string()))
 }

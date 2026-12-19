@@ -4,9 +4,9 @@ use super::super::constants::{FILE_NOT_IN_CORPUS, MAX_READ_FILE_BYTES};
 use super::super::errors::CorpusError;
 use super::super::interface::CorpusOutboundPort;
 use super::super::types::{
-    CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, FileExecutable,
-    FileOrigin, FileSize, FileStat, FileVersion, OwnedCorpusEntry, OwnedFileBytes, ReadFailure,
-    RequestRoot, RootState, Stamp, StampedEntry,
+    ConsultedAncestor, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
+    FileExecutable, FileOrigin, FileSize, FileStat, FileVersion, OwnedCorpusEntry, OwnedFileBytes,
+    ReadFailure, RequestRoot, RootState, Stamp, StampedEntry,
 };
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_language::author::types::{FilePath, ObservedEntryState};
@@ -176,6 +176,10 @@ impl CorpusOutboundPort for CorpusFake {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(path.to_path_buf(), state);
         state
+    }
+
+    fn consulted_ancestor(&self, _path: &FilePath) -> ConsultedAncestor {
+        ConsultedAncestor::Unverifiable
     }
 
     fn for_root(&self, root: RequestRoot) -> Self {

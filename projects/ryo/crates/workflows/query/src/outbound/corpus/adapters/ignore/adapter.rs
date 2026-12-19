@@ -1,8 +1,8 @@
 //! Disk-backed `CorpusOutboundPort` adapter using `ignore::WalkBuilder` and single-`fstat` reads.
 use super::constants::{
-    CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR, EXACT_SKIP_PREFIX, GIT_DIRECTORY,
-    NANOS_PER_SECOND, NON_UTF8_PATH_MESSAGE, NOT_REGULAR_FILE_MESSAGE, PATH_ESCAPES_ROOT_MESSAGE,
-    POSIX_EXEC_MASK,
+    ANCESTOR_HASH_BUFFER_BYTES, CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR, EXACT_SKIP_PREFIX,
+    FNV1A_OFFSET_BASIS, FNV1A_PRIME, GIT_DIRECTORY, NANOS_PER_SECOND, NON_UTF8_PATH_MESSAGE,
+    NOT_REGULAR_FILE_MESSAGE, PATH_ESCAPES_ROOT_MESSAGE, POSIX_EXEC_MASK,
 };
 use super::types::{
     DescentDecision, IgnoreCorpusShared, ReadStability, UnreadableWalkEntry, WalkItem, WalkedRoot,
@@ -13,16 +13,16 @@ use crate::outbound::corpus::interface::CorpusOutboundPort;
 #[cfg(unix)]
 use crate::outbound::corpus::types::PermissionBits;
 use crate::outbound::corpus::types::{
-    CorpusCount, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
-    CorpusOutcome, CorpusPoint, DeviceNumber, DiskMode, EntryIndex, FileExecutable, FileIdentity,
-    FileOrigin, FileSize, FileStat, FileVersion, InodeNumber, Nanoseconds, OwnedCorpusEntry,
-    OwnedFileBytes, ReadFailure, ReadOutcome, RequestRoot, RootState, SkippedDirectories, Stamp,
-    StampedEntry, StatOutcome,
+    ConsultedAncestor, CorpusCount, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory,
+    CorpusListing, CorpusOutcome, CorpusPoint, DeviceNumber, DiskMode, EntryIndex, FileExecutable,
+    FileIdentity, FileOrigin, FileSize, FileStat, FileVersion, InodeNumber, Nanoseconds,
+    OwnedCorpusEntry, OwnedFileBytes, ReadFailure, ReadOutcome, RequestRoot, RootState,
+    SkippedDirectories, Stamp, StampedEntry, StatOutcome,
 };
 use ignore::{DirEntry, Error, WalkBuilder, WalkState};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use ryo_language::author::types::{FilePath, ObservedEntryState, RootPath};
+use ryo_language::author::types::{DependencyFingerprint, FilePath, ObservedEntryState, RootPath};
 use std::fs::{File, Metadata};
 use std::io::{Error as IoError, ErrorKind, Read};
 #[cfg(unix)]
@@ -439,6 +439,79 @@ fn probe_disk_entry(root: &RootPath, path: &Path) -> ObservedEntryState {
     }
 }
 
+/// Resolves a pure parent-ancestor path (`../...`) relative to canonical `root`, rejecting
+/// absolute paths, embedded `..` after normal components, empty tails, and climbs past `/`.
+fn resolve_ancestor_path(root: &Path, relative: &Path) -> Option<PathBuf> {
+    let mut parents = 0_usize;
+    let mut tail = PathBuf::new();
+    let mut saw_normal = false;
+    for component in relative.components() {
+        match component {
+            Component::ParentDir if !saw_normal => parents = parents.saturating_add(1_usize),
+            Component::Normal(part) => {
+                saw_normal = true;
+                tail.push(part);
+            }
+            Component::CurDir => {}
+            Component::Prefix(_) | Component::RootDir | Component::ParentDir => return None,
+        }
+    }
+    if parents == 0_usize || !saw_normal {
+        return None;
+    }
+    let canonical = match std::fs::canonicalize(root) {
+        Ok(path) => path,
+        Err(_err) => return None,
+    };
+    let mut base = canonical.as_path();
+    for _ in 0_usize..parents {
+        base = base.parent()?;
+    }
+    Some(base.join(tail))
+}
+
+/// Validates one ancestor dependency on disk using bounded streaming FNV-1a fingerprinting.
+fn probe_ancestor_consulted(root: &RootPath, path: &FilePath) -> ConsultedAncestor {
+    let Some(full) = resolve_ancestor_path(Path::new(root.as_ref()), Path::new(path.as_ref()))
+    else {
+        return ConsultedAncestor::Unverifiable;
+    };
+    let meta = match std::fs::metadata(&full) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == ErrorKind::NotFound => return ConsultedAncestor::Missing,
+        Err(_err) => return ConsultedAncestor::Unverifiable,
+    };
+    if !meta.is_file() || meta.len() > MAX_READ_FILE_BYTES {
+        return ConsultedAncestor::Unverifiable;
+    }
+    let Ok(mut file) = File::open(&full) else {
+        return ConsultedAncestor::Unverifiable;
+    };
+    let mut hash = FNV1A_OFFSET_BASIS;
+    let mut total = 0_u64;
+    let mut buf = [0_u8; ANCESTOR_HASH_BUFFER_BYTES];
+    loop {
+        let Ok(n) = file.read(&mut buf) else {
+            return ConsultedAncestor::Unverifiable;
+        };
+        let Some(chunk) = buf.get(..n) else {
+            return ConsultedAncestor::Unverifiable;
+        };
+        if chunk.is_empty() {
+            break;
+        }
+        total = total.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
+        if total > MAX_READ_FILE_BYTES {
+            return ConsultedAncestor::Unverifiable;
+        }
+        for &byte in chunk {
+            hash ^= u128::from(byte);
+            hash = hash.wrapping_mul(FNV1A_PRIME);
+        }
+    }
+    ConsultedAncestor::Present(DependencyFingerprint::from(hash))
+}
+
 /// Maps a filesystem `io::Error` on `path` into [`CorpusError::Missing`] or `Unreadable`.
 fn io_path_error(path: &FilePath, error: &IoError) -> CorpusError {
     let reason = ReadFailure::from(error.to_string());
@@ -681,6 +754,10 @@ impl<I: Instruments> CorpusOutboundPort for CorpusIgnoreAdapter<I> {
         );
         self.instruments.leave(start, &[]);
         probed
+    }
+
+    fn consulted_ancestor(&self, path: &FilePath) -> ConsultedAncestor {
+        probe_ancestor_consulted(&self.root, path)
     }
 
     fn for_root(&self, root: RequestRoot) -> Self {

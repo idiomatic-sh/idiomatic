@@ -6,10 +6,10 @@ use crate::outbound::corpus::constants::{FILE_NOT_IN_CORPUS, MAX_READ_FILE_BYTES
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::interface::CorpusOutboundPort;
 use crate::outbound::corpus::types::{
-    CorpusCount, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
-    CorpusOutcome, CorpusPoint, EntryIndex, FileOrigin, FileSize, FileStat, FileVersion,
-    ObservationStatus, OwnedCorpusEntry, ReadFailure, ReadOutcome, RequestRoot, RootState, Stamp,
-    StampedEntry, StatOutcome,
+    ConsultedAncestor, CorpusCount, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory,
+    CorpusListing, CorpusOutcome, CorpusPoint, EntryIndex, FileOrigin, FileSize, FileStat,
+    FileVersion, ObservationStatus, OwnedCorpusEntry, ReadFailure, ReadOutcome, RequestRoot,
+    RootState, Stamp, StampedEntry, StatOutcome,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
@@ -355,6 +355,10 @@ impl<I: Instruments, C: Borrow<UnknownObservations> + Clone + Send + Sync> Corpu
         );
         self.instruments.leave(start, &[]);
         state
+    }
+
+    fn consulted_ancestor(&self, _path: &FilePath) -> ConsultedAncestor {
+        ConsultedAncestor::Unverifiable
     }
 
     fn for_root(&self, root: RequestRoot) -> Self {

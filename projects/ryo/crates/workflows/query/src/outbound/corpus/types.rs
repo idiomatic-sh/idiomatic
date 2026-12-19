@@ -9,7 +9,7 @@ use super::constants::{
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_engine::scan::types::InputReadFailure;
-use ryo_language::author::types::{Bytes, FilePath, RootPath};
+use ryo_language::author::types::{Bytes, DependencyFingerprint, FilePath, RootPath};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -606,6 +606,17 @@ impl From<StatOutcome> for OutcomeName {
             StatOutcome::Error => const { instrumentation::outcome_literal(OUTCOME_ERROR) },
         }
     }
+}
+
+/// Result of validating one parent-ancestor consulted project dependency (such as `../.cargo/config.toml`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConsultedAncestor {
+    /// The ancestor entry does not exist on disk.
+    Missing,
+    /// The ancestor entry is a regular file with this 128-bit FNV-1a content fingerprint.
+    Present(DependencyFingerprint),
+    /// The path is not a valid ancestor dependency, is not a regular file, or cannot be verified.
+    Unverifiable,
 }
 
 /// Closed vocabulary of `corpus` inventory, root, observation, and reopen outcomes.

@@ -980,6 +980,12 @@ impl CorpusOutboundPort for ScriptedCorpus {
     fn observe_entry(&self, _path: &Path) -> ObservedEntryState {
         ObservedEntryState::Missing
     }
+    fn consulted_ancestor(
+        &self,
+        _path: &FilePath,
+    ) -> crate::outbound::corpus::types::ConsultedAncestor {
+        crate::outbound::corpus::types::ConsultedAncestor::Unverifiable
+    }
     fn for_root(&self, _root: RequestRoot) -> Self {
         self.clone()
     }
@@ -2246,6 +2252,13 @@ impl CorpusOutboundPort for SecondReadUnstableCorpus {
         ObservedEntryState::Missing
     }
 
+    fn consulted_ancestor(
+        &self,
+        _path: &FilePath,
+    ) -> crate::outbound::corpus::types::ConsultedAncestor {
+        crate::outbound::corpus::types::ConsultedAncestor::Unverifiable
+    }
+
     fn for_root(&self, _root: RequestRoot) -> Self {
         self.clone()
     }
@@ -2461,6 +2474,13 @@ impl CorpusOutboundPort for SecondReadDivergingCorpus {
 
     fn observe_entry(&self, _path: &Path) -> ObservedEntryState {
         ObservedEntryState::Missing
+    }
+
+    fn consulted_ancestor(
+        &self,
+        _path: &FilePath,
+    ) -> crate::outbound::corpus::types::ConsultedAncestor {
+        crate::outbound::corpus::types::ConsultedAncestor::Unverifiable
     }
 
     fn for_root(&self, _root: RequestRoot) -> Self {
@@ -3225,6 +3245,108 @@ fn check_unvalidatable_consulted_dependency_skips_publish(
             .is_empty(),
         "unvalidatable consulted dependency must decline cache publication"
     );
+}
+
+fn seed_ancestor_dep(
+    state: &ScriptedCrossFileState,
+    path: &FilePath,
+    dep_state: ProjectDependencyState,
+) {
+    *state.emitted_dependencies.lock().expect("lock deps") = vec![RequestDependencies {
+        request: RequestPlace::from(0_u32),
+        consulted: vec![ProjectDependency {
+            path: path.clone(),
+            state: dep_state,
+        }],
+        observed: Vec::new(),
+    }];
+}
+
+#[test]
+fn cross_file_ancestor_consulted_dependency_caches_and_invalidates_on_change() {
+    let outer = TempDir::new().expect("outer tempdir");
+    let repo = outer.path().join("repo");
+    fs::create_dir_all(&repo).expect("create repo dir");
+    fs::write(repo.join("src.txt"), b"hello\n").expect("write src.txt");
+    let root = RootPath::from(repo.to_string_lossy().into_owned());
+    let scans = Arc::new(AtomicUsize::new(0_usize));
+    let cache = CacheFake::new();
+    let rec = Recorder::default();
+    let state = ScriptedCrossFileState::default();
+    let ancestor = FilePath::from("../.cargo/config.toml".to_owned());
+    seed_ancestor_dep(&state, &ancestor, ProjectDependencyState::Missing);
+    let svc = test_pipeline(
+        route_factory::new(rec.clone()),
+        PipelineParts {
+            scan: MatrixScan {
+                project: PhantomData,
+                instruments: rec.clone(),
+                scans: Arc::clone(&scans),
+                action: MatrixScanAction::Deliver,
+            },
+            cross_file: scripted_cross_file(rec.clone(), state.clone()),
+            language: MatrixLanguage,
+            load: MatrixLoad {
+                calls: Arc::new(AtomicUsize::new(0_usize)),
+                second_rule_project_only: true,
+            },
+            corpus: ignore_corpus::new(root, Vec::new(), SkippedDirs::default(), rec.clone()),
+            path_globs: globset_globs::new(rec.clone()),
+            cache: cache.clone(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+        },
+        RowKeeping::OnePerKey,
+        UnclaimedPolicy::Ignore,
+        rec,
+    );
+    let req = two_rule_cross_file_request(
+        Corpus::Disk(CorpusListing::Listed(PathList::from(vec![FilePath::from(
+            "src.txt".to_owned(),
+        )]))),
+        repo,
+    );
+
+    let _cold = svc
+        .execute(vec![req.clone()])
+        .remove(0_usize)
+        .expect("cold");
+    assert_eq!(scans.load(Ordering::SeqCst), 1_usize);
+    assert_eq!(cache.read().expect("cache read").scopes.len(), 1_usize);
+    let _warm = svc
+        .execute(vec![req.clone()])
+        .remove(0_usize)
+        .expect("warm");
+    assert_eq!(scans.load(Ordering::SeqCst), 1_usize);
+
+    let cargo_dir = outer.path().join(".cargo");
+    fs::create_dir_all(&cargo_dir).expect("create outer/.cargo");
+    let config_path = cargo_dir.join("config.toml");
+    let v1 = b"[build]\ntarget-dir = \"out\"\n";
+    fs::write(&config_path, v1).expect("create ancestor config");
+    seed_ancestor_dep(
+        &state,
+        &ancestor,
+        ProjectDependencyState::Present(fnv1a_fingerprint(v1)),
+    );
+    let _after_create = svc.execute(vec![req.clone()]).remove(0_usize).expect("v1");
+    assert_eq!(scans.load(Ordering::SeqCst), 2_usize);
+    let _warm_present = svc
+        .execute(vec![req.clone()])
+        .remove(0_usize)
+        .expect("v1 warm");
+    assert_eq!(scans.load(Ordering::SeqCst), 2_usize);
+
+    let v2 = b"[build]\ntarget-dir = \"out2\"\n";
+    fs::write(&config_path, v2).expect("edit ancestor config");
+    seed_ancestor_dep(
+        &state,
+        &ancestor,
+        ProjectDependencyState::Present(fnv1a_fingerprint(v2)),
+    );
+    let _after_edit = svc.execute(vec![req]).remove(0_usize).expect("v2");
+    assert_eq!(scans.load(Ordering::SeqCst), 3_usize);
 }
 
 #[test]

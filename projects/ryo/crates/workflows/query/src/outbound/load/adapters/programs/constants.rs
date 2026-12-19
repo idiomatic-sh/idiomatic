@@ -21,3 +21,6 @@ pub(super) const MAX_PACK_FILE_BYTES: u64 = 256 * 1024 * 1024;
 /// Shared-readable POSIX file mode applied when persisting `.ryopack` files on Unix.
 #[cfg(unix)]
 pub(super) const SHARED_PACK_FILE_MODE: u32 = 0o644;
+
+/// Stack buffer size used when streaming-hashing an executable without an embedded build id.
+pub(super) const BUILD_HASH_BUFFER_BYTES: usize = 16_384_usize;

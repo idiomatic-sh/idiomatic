@@ -18,9 +18,9 @@ use crate::run::concepts::native_rows::interface::NativeRowsServicePort as _;
 use crate::run::concepts::native_tables::interface::{NativeReadPolicy, NativeTablesServicePort};
 use crate::run::concepts::native_tables::schema::NativeProjection;
 use crate::run::concepts::writers::interface::{WriterSessionServicePort as _, WritersServicePort};
-use crate::run::types::{
-    FactRows, FrameColoring, HeldRows, NativeExtent, NodeTable, RunPhase, WriterSlot,
-};
+#[cfg(debug_assertions)]
+use crate::run::types::FrameColoring;
+use crate::run::types::{FactRows, HeldRows, NativeExtent, NodeTable, RunPhase, WriterSlot};
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use instrumentation::Instruments;

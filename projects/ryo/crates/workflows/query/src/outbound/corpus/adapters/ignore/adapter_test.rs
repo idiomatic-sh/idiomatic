@@ -455,3 +455,78 @@ fn check_unix_non_utf8_and_fifo() {}
 fn non_utf8_paths_and_non_regular_files_fail_cleanly() {
     check_unix_non_utf8_and_fifo();
 }
+
+#[test]
+fn consulted_ancestor_validates_parent_cargo_config_without_widening_containment() {
+    use crate::outbound::corpus::types::ConsultedAncestor;
+
+    let outer = TempDir::new().expect("create outer temp dir");
+    let repo = outer.path().join("repo");
+    fs::create_dir_all(&repo).expect("create repo dir");
+    fs::write(repo.join("lib.rs"), b"pub fn ok() {}\n").expect("write lib.rs");
+
+    let root = RootPath::from(repo.to_string_lossy().into_owned());
+    let adapter = super::factory::new(
+        root,
+        Vec::new(),
+        SkippedDirectories::default(),
+        NoopInstruments,
+    );
+    let ancestor = FilePath::from(String::from("../.cargo/config.toml"));
+
+    // Containment on observe_entry / stat / read stays strictly closed.
+    assert_eq!(
+        adapter.observe_entry(Path::new(ancestor.as_ref())),
+        ObservedEntryState::Unknown
+    );
+    drop(
+        adapter
+            .stat(&ancestor)
+            .expect_err("stat must reject ancestor path"),
+    );
+    drop(
+        adapter
+            .read(CorpusEntry::Listed(&ancestor))
+            .expect_err("read must reject ancestor path"),
+    );
+
+    // Missing ancestor file validates as Missing.
+    assert_eq!(
+        adapter.consulted_ancestor(&ancestor),
+        ConsultedAncestor::Missing
+    );
+
+    // Present ancestor file validates with exact 128-bit FNV-1a fingerprint and changes on edit.
+    let cargo_dir = outer.path().join(".cargo");
+    fs::create_dir_all(&cargo_dir).expect("create outer/.cargo");
+    let config_path = cargo_dir.join("config.toml");
+    fs::write(&config_path, b"[build]\ntarget-dir = \"out\"\n").expect("write config v1");
+    let first = adapter.consulted_ancestor(&ancestor);
+    let ConsultedAncestor::Present(fp_v1) = first else {
+        panic!("expected Present for existing ancestor file, got {first:?}");
+    };
+    fs::write(&config_path, b"[build]\ntarget-dir = \"out2\"\n").expect("write config v2");
+    let second = adapter.consulted_ancestor(&ancestor);
+    let ConsultedAncestor::Present(fp_v2) = second else {
+        panic!("expected Present after edit, got {second:?}");
+    };
+    assert_ne!(fp_v1, fp_v2);
+
+    // Non-file ancestor (directory), in-root path, absolute path, and embedded `..` are Unverifiable.
+    assert_eq!(
+        adapter.consulted_ancestor(&FilePath::from(String::from("../.cargo"))),
+        ConsultedAncestor::Unverifiable
+    );
+    assert_eq!(
+        adapter.consulted_ancestor(&FilePath::from(String::from("lib.rs"))),
+        ConsultedAncestor::Unverifiable
+    );
+    assert_eq!(
+        adapter.consulted_ancestor(&FilePath::from(String::from("../a/../.cargo/config.toml"))),
+        ConsultedAncestor::Unverifiable
+    );
+    assert_eq!(
+        adapter.consulted_ancestor(&FilePath::from(String::from("/etc/passwd"))),
+        ConsultedAncestor::Unverifiable
+    );
+}

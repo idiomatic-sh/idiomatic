@@ -3,8 +3,8 @@
 use super::super::errors::CorpusError;
 use super::super::interface::CorpusOutboundPort;
 use super::super::types::{
-    CorpusEntry, CorpusInput, CorpusInventory, CorpusListing, FileExecutable, FileSize, FileStat,
-    OwnedCorpusEntry, PathList, RequestRoot, RootState, Stamp, StampedEntry,
+    ConsultedAncestor, CorpusEntry, CorpusInput, CorpusInventory, CorpusListing, FileExecutable,
+    FileSize, FileStat, OwnedCorpusEntry, PathList, RequestRoot, RootState, Stamp, StampedEntry,
 };
 use ryo_language::author::types::{FilePath, ObservedEntryState, RootPath};
 use std::path::Path;
@@ -147,6 +147,16 @@ fn check_metadata_and_observations(adapter: &impl CorpusOutboundPort) {
         adapter.observe_entry(Path::new("a")),
         ObservedEntryState::Directory,
         "observe_entry must report Directory for parent directory"
+    );
+    assert_eq!(
+        adapter.consulted_ancestor(&one_path),
+        ConsultedAncestor::Unverifiable,
+        "consulted_ancestor must reject in-root paths without leading parent segments"
+    );
+    assert_eq!(
+        adapter.consulted_ancestor(&FilePath::from(String::from("../a/../b"))),
+        ConsultedAncestor::Unverifiable,
+        "consulted_ancestor must reject embedded parent traversal after normal segments"
     );
     let empty_root = adapter.for_root(RequestRoot::from(RootPath::from(String::new())));
     assert!(

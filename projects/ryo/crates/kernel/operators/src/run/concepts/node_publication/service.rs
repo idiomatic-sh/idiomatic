@@ -9,10 +9,12 @@ use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::schema::SlotReplacement;
+use crate::run::types::FileBuffers;
+#[cfg(debug_assertions)]
+use crate::run::types::FrameColoring;
 use crate::run::types::Materialization::{Counted, Unseen};
 use crate::run::types::Publication;
 use crate::run::types::StopEpoch;
-use crate::run::types::{FileBuffers, FrameColoring};
 use crate::run::types::{FrameSlot, OperatorsPoint};
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
