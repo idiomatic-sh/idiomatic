@@ -417,6 +417,13 @@ outcomes = { loaded = 1 }
 
 [[points]]
 operation = "query.query"
+point = "memory.resident_bytes"
+calls = 4
+counts = {}
+outcomes = { ok = 4 }
+
+[[points]]
+operation = "query.query"
 point = "operators.stop.policy"
 calls = 2
 counts = {}

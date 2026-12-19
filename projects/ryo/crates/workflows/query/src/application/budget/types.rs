@@ -2,6 +2,18 @@
 use super::constants::{OUTCOME_EXCEEDS, OUTCOME_FITS, OUTCOME_READ_ERROR, POINT_BUDGET_CHECK};
 use crate::outbound::memory::types::MemoryBytes;
 use instrumentation::{OutcomeName, PointName};
+use ryo_engine::rule_budget::types::BudgetCheck;
+
+/// Detailed reading returned by [`super::interface::BudgetServicePort`] probes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BudgetProbe {
+    /// Current resident memory observed in bytes.
+    pub(crate) used: MemoryBytes,
+    /// Effective resident-memory cap in bytes.
+    pub(crate) limit: MemoryBytes,
+    /// Verdict comparing `used` against `limit`.
+    pub(crate) check: BudgetCheck,
+}
 
 /// How the resident-memory cap is determined for a [`super::service::BudgetService`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

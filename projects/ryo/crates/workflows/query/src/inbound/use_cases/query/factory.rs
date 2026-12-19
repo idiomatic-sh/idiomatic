@@ -1,5 +1,5 @@
-//! Bind the unified `query` use case to its application pipeline, memory, headings, decode, and
-//! budget collaborators.
+//! Bind the unified `query` use case to its application pipeline, headings, decode, and
+//! unified budget collaborators.
 
 use super::interface::QueryUseCase;
 use super::types::{QueryDiagnostic, SelectedHeadings};
@@ -7,8 +7,6 @@ use super::use_case::{QueryEnv, QueryUseCaseImpl};
 use crate::application::budget::interface::BudgetServicePort;
 use crate::application::pipeline::interface::PipelineServicePort;
 use crate::domain::decode::interface::DecodeServicePort;
-use crate::outbound::memory::interface::MemoryOutboundPort;
-use crate::outbound::memory::types::SelectedMemory;
 use crate::outbound::query_headings::interface::QueryHeadingsOutboundPort;
 use core::marker::PhantomData;
 use instrumentation::Instruments;
@@ -16,9 +14,8 @@ use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 use ryo_table::table::types::ColumnName;
 
 /// Type-level witness binding concrete collaborator ports to [`QueryEnv`].
-struct QueryPorts<P, M, H, F, D, B, I>(
+struct QueryPorts<P, H, F, D, B, I>(
     PhantomData<P>,
-    PhantomData<M>,
     PhantomData<H>,
     PhantomData<F>,
     PhantomData<D>,
@@ -26,10 +23,9 @@ struct QueryPorts<P, M, H, F, D, B, I>(
     PhantomData<I>,
 );
 
-impl<P, M, H, F, D, B, I> QueryEnv for QueryPorts<P, M, H, F, D, B, I>
+impl<P, H, F, D, B, I> QueryEnv for QueryPorts<P, H, F, D, B, I>
 where
     P: PipelineServicePort,
-    M: MemoryOutboundPort,
     H: QueryHeadingsOutboundPort,
     F: Fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic> + Send + Sync,
     D: DecodeServicePort,
@@ -37,7 +33,6 @@ where
     I: Instruments,
 {
     type Pipeline = P;
-    type Memory = M;
     type Headings = H;
     type CustomHeadings = F;
     type Decode = D;
@@ -45,11 +40,10 @@ where
     type Instruments = I;
 }
 
-/// Retain the session pipeline, memory guard, headings resolver, decoder, and recorder.
+/// Retain the session pipeline, headings resolver, decoder, unified budget guard, and recorder.
 #[must_use = "invoke the query use case"]
-pub(crate) fn new<P, M, H, F, D, B, I>(
+pub(crate) fn new<P, H, F, D, B, I>(
     pipeline: P,
-    memory: SelectedMemory<M>,
     headings: SelectedHeadings<H, F>,
     decode: D,
     budget: B,
@@ -57,16 +51,14 @@ pub(crate) fn new<P, M, H, F, D, B, I>(
 ) -> impl QueryUseCase
 where
     P: PipelineServicePort,
-    M: MemoryOutboundPort,
     H: QueryHeadingsOutboundPort,
     F: Fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic> + Send + Sync,
     D: DecodeServicePort,
     B: BudgetServicePort,
     I: Instruments,
 {
-    QueryUseCaseImpl::<QueryPorts<P, M, H, F, D, B, I>>::new(
+    QueryUseCaseImpl::<QueryPorts<P, H, F, D, B, I>>::new(
         pipeline,
-        memory,
         headings,
         decode,
         budget,

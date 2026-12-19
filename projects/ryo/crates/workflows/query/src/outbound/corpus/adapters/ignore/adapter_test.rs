@@ -1,16 +1,15 @@
-//! Contract, gitignore, skipped-directory, stability, and cache-bound tests for `CorpusIgnoreAdapter`.
+//! Contract, gitignore, skipped-directory, stability, and live observation tests for `CorpusIgnoreAdapter`.
 use super::adapter;
 use super::adapter::{CorpusIgnoreAdapter, read_is_stable_for_test};
-use super::constants::OBSERVED_ENTRIES_CACHE;
-use super::types::{ObservedEntriesCache, ReadStability};
+use super::types::ReadStability;
 use crate::outbound::corpus::constants::MAX_READ_FILE_BYTES;
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::fixtures::fake::NoopInstruments;
 use crate::outbound::corpus::interface::CorpusOutboundPort as _;
 use crate::outbound::corpus::types::{
     CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, FileExecutable,
-    FileOrigin, FileSize, FileStat, ObservationLimit, ObservationStatus, OwnedCorpusEntry,
-    OwnedFileBytes, PathList, RootState, SkippedDirectories, Stamp, StampedEntry,
+    FileOrigin, FileSize, FileStat, OwnedCorpusEntry, OwnedFileBytes, PathList, RootState,
+    SkippedDirectories, Stamp, StampedEntry,
 };
 use instrumentation::recording::Recorder;
 use ryo_language::author::types::{FilePath, ObservedEntryState, RootPath};
@@ -211,23 +210,7 @@ fn stability_check_directory_stat_root_states_and_recorder_points() {
 }
 
 #[test]
-fn observed_entries_cache_respects_bound_constant() {
-    const {
-        assert!(OBSERVED_ENTRIES_CACHE > 65_536_usize);
-    }
-    let cache = ObservedEntriesCache::default();
-    assert!(
-        cache
-            .state
-            .lock()
-            .expect("lock observed cache")
-            .entries
-            .is_empty()
-    );
-}
-
-#[test]
-fn ignore_tracks_observation_cap_and_beside_stamp_stability() {
+fn ignore_observes_live_filesystem_changes_and_enforces_beside_stamp_stability() {
     let dir = contract_dir();
     let root = RootPath::from(dir.path().to_string_lossy().into_owned());
     let overlay_path = FilePath::from(String::from("overlay/file.rs"));
@@ -236,17 +219,8 @@ fn ignore_tracks_observation_cap_and_beside_stamp_stability() {
         path: overlay_path.clone(),
         bytes: OwnedFileBytes::from(b"fn overlay() {}\n".as_slice()),
     }];
-    let observations = ObservedEntriesCache {
-        limit: ObservationLimit(2_usize),
-        ..ObservedEntriesCache::default()
-    };
-    let capped = CorpusIgnoreAdapter::new(
-        root,
-        beside,
-        SkippedDirectories::default(),
-        &observations,
-        NoopInstruments,
-    );
+    let adapter =
+        CorpusIgnoreAdapter::new(root, beside, SkippedDirectories::default(), NoopInstruments);
     let stale_overlay = StampedEntry {
         path: overlay_path.clone(),
         stamp: Stamp {
@@ -256,84 +230,30 @@ fn ignore_tracks_observation_cap_and_beside_stamp_stability() {
         },
     };
     assert_eq!(
-        capped.read(CorpusEntry::Stamped(&stale_overlay)),
+        adapter.read(CorpusEntry::Stamped(&stale_overlay)),
         Err(CorpusError::Unstable { path: overlay_path }),
         "beside overlay read must enforce expected_stamp identically to disk and memory"
     );
 
     assert_eq!(
-        observations.state.lock().expect("observation state").status,
-        ObservationStatus::Complete
-    );
-    assert_eq!(
-        capped.observe_entry(Path::new("a/one.rs")),
+        adapter.observe_entry(Path::new("a/one.rs")),
         ObservedEntryState::File
     );
     assert_eq!(
-        capped.observe_entry(Path::new("b/two.rs")),
-        ObservedEntryState::File
-    );
-    assert_eq!(
-        observations.state.lock().expect("observation state").status,
-        ObservationStatus::Complete
-    );
-    assert_eq!(
-        capped.observe_entry(Path::new("missing/three.rs")),
+        adapter.observe_entry(Path::new("marker.txt")),
         ObservedEntryState::Missing
     );
+    fs::write(dir.path().join("marker.txt"), b"created\n").expect("create marker.txt");
     assert_eq!(
-        observations.state.lock().expect("observation state").status,
-        ObservationStatus::Capped,
-        "exceeding observation cap must mark status Capped rather than truncating silently"
+        adapter.observe_entry(Path::new("marker.txt")),
+        ObservedEntryState::File,
+        "newly created file must be observed immediately on the same adapter"
     );
+    fs::remove_file(dir.path().join("marker.txt")).expect("remove marker.txt");
     assert_eq!(
-        observations
-            .state
-            .lock()
-            .expect("observation state")
-            .entries
-            .len(),
-        2_usize
-    );
-}
-
-#[test]
-fn default_cache_retains_more_than_65536_observations() {
-    let dir = contract_dir();
-    let root = RootPath::from(dir.path().to_string_lossy().into_owned());
-    let large_observations = ObservedEntriesCache::default();
-    let large = CorpusIgnoreAdapter::new(
-        root,
-        Vec::new(),
-        SkippedDirectories::default(),
-        &large_observations,
-        NoopInstruments,
-    );
-    let count = 66_000_usize;
-    for idx in 0_usize..count {
-        let candidate = format!("nonexistent/p{idx}.rs");
-        assert_eq!(
-            large.observe_entry(Path::new(&candidate)),
-            ObservedEntryState::Missing
-        );
-    }
-    assert_eq!(
-        large_observations
-            .state
-            .lock()
-            .expect("observation state")
-            .status,
-        ObservationStatus::Complete
-    );
-    let observed_count = large_observations
-        .state
-        .lock()
-        .expect("observation state")
-        .entries
-        .len();
-    assert_eq!(
-        observed_count, count,
-        "large disk corpus must not silently truncate at 65,536 observations"
+        adapter.observe_entry(Path::new("marker.txt")),
+        ObservedEntryState::Missing,
+        "deleted file must be observed as Missing immediately on the same adapter"
     );
 }
 

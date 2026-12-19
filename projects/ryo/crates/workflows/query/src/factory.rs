@@ -197,8 +197,8 @@ where
     Rf: Fn(&RyoQlQuery, &[HostedRelation]) -> RefusalAttribution + Send + Sync,
     Hd: Fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic> + Send + Sync,
 {
-    let memory_probes = build_memory_probes(config.memory, kit.clone());
-    let budget = budget_factory::new(memory_probes.budget, memory_probes.limit, kit.clone());
+    let memory_probe = build_memory_probe(config.memory, kit.clone());
+    let budget = budget_factory::new(memory_probe.memory, memory_probe.limit, kit.clone());
     let evaluate_svc = evaluate_factory::new(
         evaluate.services,
         evaluate.completeness,
@@ -283,22 +283,13 @@ where
         kit.clone(),
     );
     let decode = decode_factory::new(ryo_engine::answers::factory::new(kit.clone()), kit.clone());
-    query_use_case_factory::new(
-        pipeline,
-        memory_probes.use_case,
-        headings,
-        decode,
-        budget,
-        kit,
-    )
+    query_use_case_factory::new(pipeline, headings, decode, budget, kit)
 }
 
-/// Matched memory probes and initial cap produced for the use case and budget guard.
-struct MemoryProbePair<U, B> {
-    /// Memory probe owned by the use case for `rows` pre/post checks.
-    use_case: SelectedMemory<U>,
-    /// Memory probe owned by the per-rule budget guard.
-    budget: SelectedMemory<B>,
+/// Single memory probe and effective cap shared across the entire query session.
+struct ConfiguredMemory<M> {
+    /// Memory probe or deterministic fixed readings wrapped once inside `BudgetService`.
+    memory: SelectedMemory<M>,
     /// Fixed or probe-resolved resident-memory cap.
     limit: BudgetLimit,
 }
@@ -414,70 +405,48 @@ where
     }
 }
 
-/// Builds matched memory probes for the use case and budget guard alongside the initial limit.
-fn build_memory_probes<I>(
+/// Builds the single memory probe and effective limit shared across all query operations.
+fn build_memory_probe<I>(
     selection: MemorySelection,
     kit: I,
-) -> MemoryProbePair<impl MemoryOutboundPort, impl MemoryOutboundPort>
+) -> ConfiguredMemory<impl MemoryOutboundPort>
 where
     I: Instruments,
 {
     match selection {
-        MemorySelection::SysinfoUnbounded => build_sysinfo_pair(
-            MemoryBudget::Unbounded,
-            BudgetLimit::Fixed(MemoryBytes::from(u64::MAX)),
-            kit,
-        ),
-        MemorySelection::SysinfoMachine => {
-            build_sysinfo_pair(MemoryBudget::Machine, BudgetLimit::Probed, kit)
-        }
-        MemorySelection::SysinfoBytes(bytes) => build_sysinfo_pair(
-            MemoryBudget::Bytes(MemoryBytes::from(bytes.0)),
-            BudgetLimit::Fixed(MemoryBytes::from(bytes.0)),
-            kit,
-        ),
-        MemorySelection::SysinfoFractionBps(bps) => build_sysinfo_pair(
-            MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(bps.0)),
-            BudgetLimit::Probed,
-            kit,
-        ),
-        MemorySelection::Fixed { budget, resident } => {
-            let out_budget = budget
-                .map(|bytes| MemoryBytes::from(bytes.0))
-                .map_err(|reason| MemoryFailure::from(reason.0));
-            let out_resident = resident
-                .map(|bytes| MemoryBytes::from(bytes.0))
-                .map_err(|reason| MemoryFailure::from(reason.0));
-            MemoryProbePair {
-                use_case: SelectedMemory::Fixed {
-                    budget: out_budget.clone(),
-                    resident: out_resident.clone(),
-                },
-                budget: SelectedMemory::Fixed {
-                    budget: out_budget,
-                    resident: out_resident,
-                },
-                limit: BudgetLimit::Probed,
-            }
-        }
-    }
-}
-
-/// Builds a matched pair of `sysinfo` memory probes for the use case and budget guard.
-fn build_sysinfo_pair<I>(
-    budget_policy: MemoryBudget,
-    limit: BudgetLimit,
-    kit: I,
-) -> MemoryProbePair<impl MemoryOutboundPort, impl MemoryOutboundPort>
-where
-    I: Instruments,
-{
-    let probe_uc = sysinfo_memory::new(budget_policy, kit.clone());
-    let probe_budget = sysinfo_memory::new(budget_policy, kit);
-    MemoryProbePair {
-        use_case: SelectedMemory::Port(probe_uc),
-        budget: SelectedMemory::Port(probe_budget),
-        limit,
+        MemorySelection::SysinfoUnbounded => ConfiguredMemory {
+            memory: SelectedMemory::Port(sysinfo_memory::new(MemoryBudget::Unbounded, kit)),
+            limit: BudgetLimit::Fixed(MemoryBytes::from(u64::MAX)),
+        },
+        MemorySelection::SysinfoMachine => ConfiguredMemory {
+            memory: SelectedMemory::Port(sysinfo_memory::new(MemoryBudget::Machine, kit)),
+            limit: BudgetLimit::Probed,
+        },
+        MemorySelection::SysinfoBytes(bytes) => ConfiguredMemory {
+            memory: SelectedMemory::Port(sysinfo_memory::new(
+                MemoryBudget::Bytes(MemoryBytes::from(bytes.0)),
+                kit,
+            )),
+            limit: BudgetLimit::Fixed(MemoryBytes::from(bytes.0)),
+        },
+        MemorySelection::SysinfoFractionBps(bps) => ConfiguredMemory {
+            memory: SelectedMemory::Port(sysinfo_memory::new(
+                MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(bps.0)),
+                kit,
+            )),
+            limit: BudgetLimit::Probed,
+        },
+        MemorySelection::Fixed { budget, resident } => ConfiguredMemory {
+            memory: SelectedMemory::Fixed {
+                budget: budget
+                    .map(|bytes| MemoryBytes::from(bytes.0))
+                    .map_err(|reason| MemoryFailure::from(reason.0)),
+                resident: resident
+                    .map(|bytes| MemoryBytes::from(bytes.0))
+                    .map_err(|reason| MemoryFailure::from(reason.0)),
+            },
+            limit: BudgetLimit::Probed,
+        },
     }
 }
 

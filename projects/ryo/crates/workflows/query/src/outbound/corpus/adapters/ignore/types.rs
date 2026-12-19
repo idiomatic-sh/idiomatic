@@ -1,40 +1,7 @@
 //! Adapter-local types for the `ignore` corpus adapter.
 
-use super::constants::OBSERVED_ENTRIES_CACHE;
-use crate::outbound::corpus::types::{
-    CorpusInput, ObservationLimit, ObservationStatus, OwnedCorpusEntry, ReadFailure, StampedEntry,
-};
-use rustc_hash::FxHashMap;
-use ryo_language::author::types::{FilePath, ObservedEntryState};
-use std::path::PathBuf;
-use std::sync::Mutex;
-
-/// Synchronized state inside [`ObservedEntriesCache`].
-#[derive(Debug, Default)]
-pub(super) struct ObservedEntriesState {
-    /// Cached physical entry states, bounded by `ObservedEntriesCache::limit`.
-    pub(super) entries: FxHashMap<PathBuf, ObservedEntryState>,
-    /// Explicit completeness marker so hitting the bound is never silent.
-    pub(super) status: ObservationStatus,
-}
-
-/// Bounded per-corpus memo of physical entry observations keyed by native path.
-#[derive(Debug)]
-pub(super) struct ObservedEntriesCache {
-    /// Synchronized physical entry map and overflow marker.
-    pub(super) state: Mutex<ObservedEntriesState>,
-    /// Maximum number of distinct observed entries retained.
-    pub(super) limit: ObservationLimit,
-}
-
-impl Default for ObservedEntriesCache {
-    fn default() -> Self {
-        Self {
-            state: Mutex::new(ObservedEntriesState::default()),
-            limit: ObservationLimit(OBSERVED_ENTRIES_CACHE),
-        }
-    }
-}
+use crate::outbound::corpus::types::{CorpusInput, OwnedCorpusEntry, ReadFailure, StampedEntry};
+use ryo_language::author::types::FilePath;
 
 /// Whether the directory walker descends into an entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

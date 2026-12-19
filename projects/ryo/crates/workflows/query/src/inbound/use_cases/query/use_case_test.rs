@@ -8,15 +8,16 @@ use super::fixtures::{CountingKernelLoad, DummyMissing, FakeScan, HarnessOptions
 use super::interface::QueryUseCase;
 use super::types::{
     BatchQueryRequest, CacheSelection, CorpusSelection, DiskListing, ExecutableMode, FailedPort,
-    InlineSource, MaxRows, MemorySelection, PackCacheSelection, QueryCell, QueryConfig,
-    QueryCorpus, QueryCrossFileWiring, QueryDiagnostic, QueryEvaluateWiring,
-    QueryHeadingsSelection, QueryLanguage, QueryMemoryBytes, QueryNumber, QueryProjectScope,
-    QueryReport, QuerySlot, QuerySourceBody, QueryValueText, QueryWiring, RefusalAttribution,
-    RefusalSelection, RuleObservation, RuleProducers, RunRequest, SchedulerSelection,
-    SelectedHeadings, SessionReportOutput, SessionReportSelection, UnclaimedFiles,
-    UnspannedRefusal,
+    InlineSource, MaxRows, MemorySelection, PackCacheSelection, ProjectInventory,
+    ProjectRepository, QueryCell, QueryConfig, QueryCorpus, QueryCrossFileWiring, QueryDiagnostic,
+    QueryEvaluateWiring, QueryHeadingsSelection, QueryLanguage, QueryMemoryBytes, QueryNumber,
+    QueryProjectAuthority, QueryProjectScope, QueryReport, QuerySlot, QuerySourceBody,
+    QueryValueText, QueryWiring, RefusalAttribution, RefusalSelection, RuleObservation,
+    RuleProducers, RunRequest, SchedulerSelection, SelectedHeadings, SessionReportOutput,
+    SessionReportSelection, UnclaimedFiles, UnspannedRefusal,
 };
 use crate::application::budget::factory as budget_factory;
+use crate::application::budget::types::BudgetLimit;
 use crate::application::pipeline::errors::PipelineError;
 use crate::application::pipeline::factory as pipeline_factory;
 use crate::application::pipeline::types::{
@@ -246,13 +247,12 @@ fn build_full_disk_use_case(repo: &Path) -> impl QueryUseCase {
     let memory = MemoryFake::with_bytes(MemoryBytes::from(u64::MAX), MemoryBytes::from(0_u64));
     let decode = decode_factory::new(ryo_engine::answers::factory::new(Off), Off);
     let budget = budget_factory::new(
-        SelectedMemory::Port(memory.clone()),
+        SelectedMemory::Port(memory),
         MemoryBytes::from(u64::MAX),
         Off,
     );
     super::factory::new(
         pipeline,
-        SelectedMemory::Port(memory),
         SelectedHeadings::<_, fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic>>::Port(
             empty_headings::new(Off),
         ),
@@ -472,13 +472,12 @@ fn run_rayon_workers(files: &[(String, String)], workers: u32) -> Result<QueryRe
     let memory = MemoryFake::with_bytes(MemoryBytes::from(u64::MAX), MemoryBytes::from(0_u64));
     let decode = decode_factory::new(ryo_engine::answers::factory::new(rec.clone()), rec.clone());
     let budget = budget_factory::new(
-        SelectedMemory::Port(memory.clone()),
+        SelectedMemory::Port(memory),
         MemoryBytes::from(u64::MAX),
         rec.clone(),
     );
     let uc = super::factory::new(
         pipeline,
-        SelectedMemory::Port(memory),
         SelectedHeadings::<_, fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic>>::Port(
             empty_headings::new(rec.clone()),
         ),
@@ -688,13 +687,12 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
     let memory = MemoryFake::with_bytes(MemoryBytes::from(u64::MAX), MemoryBytes::from(0_u64));
     let decode = decode_factory::new(ryo_engine::answers::factory::new(kit.clone()), kit.clone());
     let budget = budget_factory::new(
-        SelectedMemory::Port(memory.clone()),
+        SelectedMemory::Port(memory),
         MemoryBytes::from(u64::MAX),
         kit.clone(),
     );
     let uc = super::factory::new(
         pipeline,
-        SelectedMemory::Port(memory),
         SelectedHeadings::<_, fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic>>::Port(
             empty_headings::new(kit.clone()),
         ),
@@ -987,13 +985,12 @@ where
     );
     let decode = decode_factory::new(ryo_engine::answers::factory::new(rec.clone()), rec.clone());
     let budget = budget_factory::new(
-        SelectedMemory::Port(memory.clone()),
-        MemoryBytes::from(500_u64),
+        SelectedMemory::Port(memory),
+        BudgetLimit::Probed,
         rec.clone(),
     );
     super::factory::new(
         pipeline,
-        SelectedMemory::Port(memory),
         SelectedHeadings::<QueryHeadingsFake, _>::Custom(headings_fn),
         decode,
         budget,
@@ -1494,7 +1491,6 @@ fn subject(request: BatchQueryRequest) -> Result<QueryReport, QueryError> {
     let parts = fixtures::default_use_case_parts();
     let operation = super::factory::new(
         parts.pipeline,
-        parts.memory,
         parts.headings,
         parts.decode,
         parts.budget,
@@ -1611,62 +1607,105 @@ fn run_crate_factory_end_to_end_scenario() -> Result<OutcomeSummary, QueryError>
     })
 }
 
-fn run_fixed_budget_probe_error_scenario() -> OutcomeSummary {
-    let repo = TempDir::new().expect("temp repo");
-    std::fs::write(repo.path().join("a.ext"), "fn_alpha\n").expect("write a.ext");
-    let config = QueryConfig {
-        cache: CacheSelection::Discard,
+fn disk_query_config(root: &Path, cache_dir: &Path, memory: MemorySelection) -> QueryConfig {
+    QueryConfig {
+        cache: CacheSelection::FileRunning {
+            directory: cache_dir.to_path_buf(),
+        },
         corpus: CorpusSelection::Disk {
-            root: RootPath::from(repo.path().to_string_lossy().into_owned()),
+            root: RootPath::from(root.to_string_lossy().into_owned()),
             beside: Vec::new(),
             skipped_directories: Vec::new(),
         },
         pack_cache: PackCacheSelection::Disabled,
-        memory: MemorySelection::Fixed {
-            budget: Err(QueryDiagnostic("fixed budget probe broken".to_owned())),
-            resident: Ok(QueryMemoryBytes(100_u64)),
-        },
+        memory,
         scheduler: SchedulerSelection::Sequential,
         session_report: SessionReportSelection::Off,
         row_keeping: RowKeeping::OnePerKey,
         unclaimed: UnclaimedFiles::Ignore,
+    }
+}
+
+fn run_fixed_budget_probe_error_scenario() -> OutcomeSummary {
+    let repo = TempDir::new().expect("temp repo");
+    let cache_dir = TempDir::new().expect("temp cache");
+    std::fs::write(repo.path().join("a.ext"), "fn_alpha\n").expect("write a.ext");
+    let mut rules = BTreeMap::new();
+    let _prev = rules.insert(
+        fixtures::rule_id(WrittenText::from("r1".to_owned())),
+        fixtures::named_query(fixtures::line_count_query()),
+    );
+    let query_req = BatchQueryRequest {
+        root: repo.path().to_path_buf(),
+        corpus: QueryCorpus::Disk(DiskListing::Walked),
+        overlay: Vec::new(),
+        rules,
+        file_globs: Vec::new(),
+        host_tables: Vec::new(),
+        language: QueryLanguage::Recognized,
+        project: QueryProjectScope::default(),
     };
-    let uc = build_factory_use_case(
-        config,
+    let headings = || -> QueryHeadingsSelection {
         QueryHeadingsSelection::Custom(|_: &RyoQlQuery| {
             Ok(vec![ColumnName::from("lines".to_owned())])
-        }),
+        })
+    };
+    // Prime warm cache first so we also prove warm query hits fail closed on broken memory probes.
+    let healthy_uc = build_factory_use_case(
+        disk_query_config(
+            repo.path(),
+            cache_dir.path(),
+            MemorySelection::Fixed {
+                budget: Ok(QueryMemoryBytes(10_000_u64)),
+                resident: Ok(QueryMemoryBytes(100_u64)),
+            },
+        ),
+        headings(),
     );
-    let check_err = uc
-        .check_budget()
-        .expect_err("failed fixed budget probe must fail check_budget");
-    assert!(
+    let warmed = healthy_uc
+        .query(query_req.clone())
+        .expect("healthy warm-up must succeed");
+    assert_eq!(warmed.rows.len(), 1_usize);
+
+    let broken_uc = build_factory_use_case(
+        disk_query_config(
+            repo.path(),
+            cache_dir.path(),
+            MemorySelection::Fixed {
+                budget: Err(QueryDiagnostic("fixed budget probe broken".to_owned())),
+                resident: Ok(QueryMemoryBytes(100_u64)),
+            },
+        ),
+        headings(),
+    );
+    let is_mem_io = |err: &QueryError| {
         matches!(
-            check_err,
+            err,
             QueryError::Io {
                 what: FailedPort::Memory,
                 ..
             }
-        ),
-        "expected Io(Memory) from check_budget, got {check_err:?}"
-    );
-    let rows_err = uc
+        )
+    };
+    assert!(is_mem_io(
+        &broken_uc.check_budget().expect_err("check_budget fails")
+    ));
+    let rows_err = broken_uc
         .rows(RunRequest {
             root: repo.path().to_path_buf(),
             queries: vec![fixtures::line_count_query()],
             limit: MaxRows::from(10_usize),
         })
-        .expect_err("failed fixed budget probe must fail rows");
-    assert!(
-        matches!(
-            rows_err,
-            QueryError::Io {
-                what: FailedPort::Memory,
-                ..
-            }
-        ),
-        "expected Io(Memory) from rows, got {rows_err:?}"
-    );
+        .expect_err("rows fails");
+    assert!(is_mem_io(&rows_err));
+    assert!(is_mem_io(
+        &broken_uc
+            .query(query_req.clone())
+            .expect_err("query fails even on warm cache")
+    ));
+    let batch = broken_uc.query_batch(vec![query_req]);
+    assert_eq!(batch.len(), 1_usize);
+    assert!(matches!(batch.first(), Some(Err(err)) if is_mem_io(err)));
     OutcomeSummary {
         numbers: vec![2_i64],
         load_calls: 0_usize,
@@ -1678,27 +1717,15 @@ fn run_mid_execution_cross_file_budget_scenario() -> OutcomeSummary {
     let repo = TempDir::new().expect("temp repo");
     let cache_dir = TempDir::new().expect("temp cache");
     std::fs::write(repo.path().join("a.ext"), "fn_alpha\n").expect("write a.ext");
-    let config = QueryConfig {
-        cache: CacheSelection::FileRunning {
-            directory: cache_dir.path().to_path_buf(),
-        },
-        corpus: CorpusSelection::Disk {
-            root: RootPath::from(repo.path().to_string_lossy().into_owned()),
-            beside: Vec::new(),
-            skipped_directories: Vec::new(),
-        },
-        pack_cache: PackCacheSelection::Disabled,
-        memory: MemorySelection::Fixed {
-            budget: Ok(QueryMemoryBytes(100_u64)),
-            resident: Ok(QueryMemoryBytes(500_u64)),
-        },
-        scheduler: SchedulerSelection::Sequential,
-        session_report: SessionReportSelection::Off,
-        row_keeping: RowKeeping::OnePerKey,
-        unclaimed: UnclaimedFiles::Ignore,
-    };
     let uc = build_factory_use_case(
-        config,
+        disk_query_config(
+            repo.path(),
+            cache_dir.path(),
+            MemorySelection::Fixed {
+                budget: Ok(QueryMemoryBytes(100_u64)),
+                resident: Ok(QueryMemoryBytes(500_u64)),
+            },
+        ),
         QueryHeadingsSelection::Custom(|_: &RyoQlQuery| {
             Ok(vec![ColumnName::from("path".to_owned())])
         }),
@@ -1723,15 +1750,46 @@ fn run_mid_execution_cross_file_budget_scenario() -> OutcomeSummary {
             language: QueryLanguage::Recognized,
             project: QueryProjectScope::default(),
         })
-        .expect_err("wired cross-file budget violation must abort query");
+        .expect_err("over-budget query must abort and suppress publication");
     assert!(
-        matches!(err, QueryError::Execution { .. }),
-        "expected execution failure from cross-file budget check, got {err:?}"
+        matches!(
+            err,
+            QueryError::MemoryBudgetExceeded {
+                used: 500_u64,
+                budget: 100_u64,
+                ..
+            } | QueryError::Execution { .. }
+        ),
+        "expected budget failure, got {err:?}"
     );
     assert!(
         !cache_dir.path().join("findings.bin").exists(),
-        "budget-aborted cross-file query must not publish findings cache"
+        "budget-aborted query must not publish findings cache"
     );
+
+    let seq_memory = SequencedMemory {
+        budget: Ok(MemoryBytes::from(500_u64)),
+        residents: vec![
+            Ok(MemoryBytes::from(100_u64)),
+            Ok(MemoryBytes::from(900_u64)),
+        ],
+        budget_calls: Arc::new(AtomicUsize::new(0_usize)),
+        resident_calls: Arc::new(AtomicUsize::new(0_usize)),
+    };
+    let seq_uc = build_sequenced_memory_use_case(seq_memory, |_: &RyoQlQuery| {
+        Ok(vec![ColumnName::from("lines".to_owned())])
+    });
+    let seq_err = seq_uc
+        .query(fixtures::single_rule_request(vec![("a.txt", "hello")]))
+        .expect_err("mid-run resident spike must fail query() at publish gate");
+    assert!(matches!(
+        seq_err,
+        QueryError::MemoryBudgetExceeded {
+            used: 900_u64,
+            budget: 500_u64,
+            ..
+        }
+    ));
     OutcomeSummary {
         numbers: vec![1_i64],
         load_calls: 0_usize,
@@ -1875,23 +1933,48 @@ fn run_mismatched_disk_root_scenario() -> OutcomeSummary {
             root: dir_b.path().to_path_buf(),
             corpus: QueryCorpus::Disk(DiskListing::Walked),
             overlay: Vec::new(),
-            rules,
+            rules: rules.clone(),
             file_globs: Vec::new(),
             host_tables: Vec::new(),
             language: QueryLanguage::Recognized,
             project: QueryProjectScope::default(),
         })
         .expect_err("mismatched disk root must fail query()");
-    assert!(
-        matches!(
-            query_err,
-            QueryError::Io {
-                what: FailedPort::Corpus,
-                ..
-            }
-        ),
-        "expected Io(Corpus) for mismatched query root, got {query_err:?}"
-    );
+    assert!(matches!(
+        query_err,
+        QueryError::Io {
+            what: FailedPort::Corpus,
+            ..
+        }
+    ));
+
+    let repo_err = uc
+        .query(BatchQueryRequest {
+            root: dir_a.path().to_path_buf(),
+            corpus: QueryCorpus::Disk(DiskListing::Walked),
+            overlay: Vec::new(),
+            rules,
+            file_globs: Vec::new(),
+            host_tables: Vec::new(),
+            language: QueryLanguage::Recognized,
+            project: QueryProjectScope {
+                authority: QueryProjectAuthority {
+                    repository: ProjectRepository::Disk(dir_b.path().to_path_buf()),
+                    inventory: ProjectInventory::FromCorpus,
+                },
+                ..QueryProjectScope::default()
+            },
+        })
+        .expect_err("mismatched ProjectRepository::Disk must fail query()");
+    assert!(matches!(
+        repo_err,
+        QueryError::Io {
+            what: FailedPort::Corpus,
+            ..
+        }
+    ));
+
+    check_unsorted_listed_inventory(&uc, dir_a.path());
 
     let rows_err = uc
         .rows(RunRequest {
@@ -1915,6 +1998,41 @@ fn run_mismatched_disk_root_scenario() -> OutcomeSummary {
         load_calls: 0_usize,
         scan_calls: 0_usize,
     }
+}
+
+fn check_unsorted_listed_inventory(uc: &impl QueryUseCase, root: &Path) {
+    let cf_query = RyoQlQuery::try_from(QueryView::from(
+        "let rows = select path from \"filesystem.file\";\nemit rows subject path key(path);",
+    ))
+    .expect("valid cross-file query");
+    let mut cf_rules = BTreeMap::new();
+    let _prev_cf = cf_rules.insert(
+        fixtures::rule_id(WrittenText::from("cf".to_owned())),
+        fixtures::named_query(cf_query),
+    );
+    let unsorted_report = uc
+        .query(BatchQueryRequest {
+            root: root.to_path_buf(),
+            corpus: QueryCorpus::Disk(DiskListing::Walked),
+            overlay: Vec::new(),
+            rules: cf_rules,
+            file_globs: Vec::new(),
+            host_tables: Vec::new(),
+            language: QueryLanguage::Recognized,
+            project: QueryProjectScope {
+                authority: QueryProjectAuthority {
+                    repository: ProjectRepository::FromCorpus,
+                    inventory: ProjectInventory::Listed(vec![
+                        FilePath::from("z.ext".to_owned()),
+                        FilePath::from("a.ext".to_owned()),
+                        FilePath::from("z.ext".to_owned()),
+                    ]),
+                },
+                ..QueryProjectScope::default()
+            },
+        })
+        .expect("unsorted ProjectInventory::Listed must canonicalize before engine binary search");
+    assert_eq!(unsorted_report.rows.len(), 1_usize);
 }
 
 #[test]

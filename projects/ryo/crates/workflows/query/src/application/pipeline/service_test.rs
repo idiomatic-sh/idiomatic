@@ -158,6 +158,24 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Condvar, Mutex};
 use tempfile::TempDir;
 
+trait TestExecute {
+    fn execute(
+        &self,
+        requests: Vec<CorpusQueryRequest>,
+    ) -> Vec<Result<PipelineReport, PipelineError>>;
+}
+
+impl<P: PipelineServicePort> TestExecute for P {
+    fn execute(
+        &self,
+        requests: Vec<CorpusQueryRequest>,
+    ) -> Vec<Result<PipelineReport, PipelineError>> {
+        P::Checked::from((self, || Ok::<(), ()>(())))
+            .execute_checked(requests)
+            .results
+    }
+}
+
 /// Builds a distinct 16-byte digest key from a counter.
 fn key_for(ordinal: usize) -> DigestKey {
     let mut bytes = [0_u8; 16];
@@ -3197,17 +3215,44 @@ fn closed_inventory_listed_is_honored_including_empty_and_extra_paths() {
         "cross_file must receive empty inventory_files when ClosedInventory::Listed([]) is set"
     );
 
-    // Case B: explicit inventory containing an extra path outside slot.files + existing a.txt.
+    assert_eq!(
+        state
+            .cross_file_subjects
+            .lock()
+            .expect("lock")
+            .last()
+            .cloned(),
+        Some(Vec::new()),
+        "cross_file subjects must be restricted to empty inventory when ClosedInventory::Listed([]) is set"
+    );
+    check_unsorted_listed_inventory(&svc, &state);
+}
+
+fn check_unsorted_listed_inventory(svc: &impl PipelineServicePort, state: &ScriptedCrossFileState) {
     let mut listed_req =
         two_rule_cross_file_request(Corpus::Disk(CorpusListing::Walked), PathBuf::from("/repo"));
     listed_req.project_inputs.inventory = ClosedInventory::Listed(PathList::from(vec![
-        FilePath::from("extra.txt".to_owned()),
+        FilePath::from("z_extra.txt".to_owned()),
         FilePath::from("a.txt".to_owned()),
+        FilePath::from("z_extra.txt".to_owned()),
     ]));
     let _listed_report = svc
         .execute(vec![listed_req])
         .remove(0_usize)
         .expect("listed ok");
+    assert_eq!(
+        state
+            .population_inventories
+            .lock()
+            .expect("lock")
+            .last()
+            .cloned(),
+        Some(vec![
+            FilePath::from("a.txt".to_owned()),
+            FilePath::from("z_extra.txt".to_owned()),
+        ]),
+        "project_population must receive sorted, deduplicated inventory"
+    );
     let inv = state
         .cross_file_inventories
         .lock()
@@ -3223,17 +3268,219 @@ fn closed_inventory_listed_is_honored_including_empty_and_extra_paths() {
         .cloned()
         .expect("recorded subjects");
     assert_eq!(inv.len(), 2_usize);
-    assert_eq!(inv[0_usize].0.as_ref(), "extra.txt");
-    assert_eq!(inv[1_usize].0.as_ref(), "a.txt");
+    assert_eq!(inv[0_usize].0.as_ref(), "a.txt");
+    assert_eq!(inv[1_usize].0.as_ref(), "z_extra.txt");
     assert_eq!(subjects.len(), 1_usize);
     assert_eq!(subjects[0_usize].0.as_ref(), "a.txt");
-    assert_eq!(
-        inv[1_usize].1, subjects[0_usize].1,
-        "existing subject path must preserve its slot FileId inside inventory_files"
+    assert_eq!(inv[0_usize].1, subjects[0_usize].1);
+    assert_ne!(inv[0_usize].1, inv[1_usize].1);
+}
+
+#[test]
+fn extra_listed_inventory_path_creation_and_deletion_invalidates_warm_cache() {
+    let dir = TempDir::new().expect("tempdir");
+    fs::write(dir.path().join("a.txt"), b"hello\n").expect("write a.txt");
+    let root = RootPath::from(dir.path().to_string_lossy().into_owned());
+    let scans = Arc::new(AtomicUsize::new(0_usize));
+    let cache = CacheFake::new();
+    let rec = Recorder::default();
+    let svc = test_pipeline(
+        route_factory::new(rec.clone()),
+        PipelineParts {
+            scan: MatrixScan {
+                project: PhantomData,
+                instruments: rec.clone(),
+                scans: Arc::clone(&scans),
+                action: MatrixScanAction::Deliver,
+            },
+            cross_file: scripted_cross_file(rec.clone(), ScriptedCrossFileState::default()),
+            language: MatrixLanguage,
+            load: MatrixLoad {
+                calls: Arc::new(AtomicUsize::new(0_usize)),
+                second_rule_project_only: true,
+            },
+            corpus: ignore_corpus::new(root, Vec::new(), SkippedDirs::default(), rec.clone()),
+            path_globs: globset_globs::new(rec.clone()),
+            cache,
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+        },
+        RowKeeping::OnePerKey,
+        UnclaimedPolicy::Ignore,
+        rec,
     );
-    assert_ne!(
-        inv[0_usize].1, inv[1_usize].1,
-        "extra inventory path must receive a non-colliding FileId"
+    let mut req = two_rule_cross_file_request(
+        Corpus::Disk(CorpusListing::Listed(PathList::from(vec![FilePath::from(
+            "a.txt".to_owned(),
+        )]))),
+        dir.path().to_path_buf(),
+    );
+    req.project_inputs.inventory = ClosedInventory::Listed(PathList::from(vec![
+        FilePath::from("extra.txt".to_owned()),
+        FilePath::from("a.txt".to_owned()),
+    ]));
+    let _cold = svc
+        .execute(vec![req.clone()])
+        .remove(0_usize)
+        .expect("cold");
+    assert_eq!(scans.load(Ordering::SeqCst), 1_usize);
+    let _warm = svc
+        .execute(vec![req.clone()])
+        .remove(0_usize)
+        .expect("warm");
+    assert_eq!(scans.load(Ordering::SeqCst), 1_usize);
+
+    fs::write(dir.path().join("extra.txt"), b"added\n").expect("create extra.txt");
+    let _after_create = svc
+        .execute(vec![req.clone()])
+        .remove(0_usize)
+        .expect("after create");
+    assert_eq!(
+        scans.load(Ordering::SeqCst),
+        2_usize,
+        "creating extra listed inventory path must invalidate warm cache"
+    );
+
+    fs::remove_file(dir.path().join("extra.txt")).expect("remove extra.txt");
+    let _after_delete = svc
+        .execute(vec![req])
+        .remove(0_usize)
+        .expect("after delete");
+    assert_eq!(
+        scans.load(Ordering::SeqCst),
+        3_usize,
+        "deleting extra listed inventory path must invalidate warm cache"
+    );
+}
+
+#[test]
+fn given_only_disk_access_never_probes_physical_disk() {
+    let dir = TempDir::new().expect("tempdir");
+    fs::write(dir.path().join("disk_marker.txt"), b"disk\n").expect("write disk_marker.txt");
+    let root = RootPath::from(dir.path().to_string_lossy().into_owned());
+    let rec = Recorder::default();
+    let state = ScriptedCrossFileState {
+        observe_marker: Some("disk_marker.txt".to_owned()),
+        lazy_read_path: Some("a.txt".to_owned()),
+        ..ScriptedCrossFileState::default()
+    };
+    let svc = test_pipeline(
+        route_factory::new(rec.clone()),
+        PipelineParts {
+            scan: MatrixScan {
+                project: PhantomData,
+                instruments: rec.clone(),
+                scans: Arc::new(AtomicUsize::new(0_usize)),
+                action: MatrixScanAction::Deliver,
+            },
+            cross_file: scripted_cross_file(rec.clone(), state),
+            language: MatrixLanguage,
+            load: MatrixLoad {
+                calls: Arc::new(AtomicUsize::new(0_usize)),
+                second_rule_project_only: true,
+            },
+            corpus: ignore_corpus::new(root, Vec::new(), SkippedDirs::default(), rec.clone()),
+            path_globs: globset_globs::new(rec.clone()),
+            cache: CacheFake::new(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+        },
+        RowKeeping::OnePerKey,
+        UnclaimedPolicy::Ignore,
+        rec.clone(),
+    );
+    let mut req = two_rule_cross_file_request(
+        Corpus::Given(vec![CaseSource {
+            path: FilePath::from("a.txt".to_owned()),
+            text: SourceText::from("inline"),
+            executable: FileExecutable::PosixNotExecutable,
+        }]),
+        dir.path().to_path_buf(),
+    );
+    req.project_inputs.inventory = ClosedInventory::Listed(PathList::from(vec![
+        FilePath::from("a.txt".to_owned()),
+        FilePath::from("disk_marker.txt".to_owned()),
+    ]));
+    let _report = svc.execute(vec![req]).remove(0_usize).expect("given ok");
+    let snap = rec.snapshot().expect("balanced spans");
+    let disk_probes: u64 = snap
+        .threads
+        .values()
+        .flat_map(|thread| {
+            ["corpus.observe_entry", "corpus.stat", "corpus.read"]
+                .into_iter()
+                .filter_map(|pt| thread.points.get(pt))
+                .map(|point| point.calls)
+        })
+        .sum();
+    assert_eq!(
+        disk_probes, 0_u64,
+        "DiskAccess::GivenOnly must perform zero physical disk probes"
+    );
+}
+
+#[test]
+fn conflicting_entry_observations_suppress_cache_publish() {
+    let dir = TempDir::new().expect("tempdir");
+    fs::write(dir.path().join("src.txt"), b"hello\n").expect("write src.txt");
+    let root = RootPath::from(dir.path().to_string_lossy().into_owned());
+    let cache = CacheFake::new();
+    let rec = Recorder::default();
+    let state = ScriptedCrossFileState::default();
+    *state.emitted_dependencies.lock().expect("lock deps") = vec![
+        RequestDependencies {
+            request: RequestPlace::from(0_u32),
+            consulted: Vec::new(),
+            observed: vec![EntryObservation {
+                path: FilePath::from("project.marker".to_owned()),
+                state: ObservedEntryState::Missing,
+            }],
+        },
+        RequestDependencies {
+            request: RequestPlace::from(0_u32),
+            consulted: Vec::new(),
+            observed: vec![EntryObservation {
+                path: FilePath::from("project.marker".to_owned()),
+                state: ObservedEntryState::File,
+            }],
+        },
+    ];
+    let svc = test_pipeline(
+        route_factory::new(rec.clone()),
+        PipelineParts {
+            scan: MatrixScan {
+                project: PhantomData,
+                instruments: rec.clone(),
+                scans: Arc::new(AtomicUsize::new(0_usize)),
+                action: MatrixScanAction::Deliver,
+            },
+            cross_file: scripted_cross_file(rec.clone(), state),
+            language: MatrixLanguage,
+            load: MatrixLoad {
+                calls: Arc::new(AtomicUsize::new(0_usize)),
+                second_rule_project_only: true,
+            },
+            corpus: ignore_corpus::new(root, Vec::new(), SkippedDirs::default(), rec.clone()),
+            path_globs: globset_globs::new(rec.clone()),
+            cache: cache.clone(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+        },
+        RowKeeping::OnePerKey,
+        UnclaimedPolicy::Ignore,
+        rec,
+    );
+    let req = two_rule_cross_file_request(
+        Corpus::Disk(CorpusListing::Walked),
+        dir.path().to_path_buf(),
+    );
+    let _report = svc.execute(vec![req]).remove(0_usize).expect("ok");
+    assert!(
+        cache.read().expect("cache read").scopes.is_empty(),
+        "conflicting entry observations within a slot must suppress cache publication"
     );
 }
 

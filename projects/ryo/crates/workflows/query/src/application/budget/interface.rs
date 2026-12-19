@@ -1,5 +1,7 @@
 //! Evaluate process memory pressure while retaining typed probe errors.
+use super::types::BudgetProbe;
 use crate::outbound::memory::errors::MemoryError;
+use crate::outbound::memory::types::MemoryBytes;
 use ryo_engine::rule_budget::interface::RuleBudgetServicePort;
 use ryo_engine::rule_budget::types::BudgetCheck;
 
@@ -11,4 +13,25 @@ pub(crate) trait BudgetServicePort: RuleBudgetServicePort {
     ///
     /// Returns the memory probe's failure before the engine translates it to a diagnostic.
     fn budget(&self) -> Result<BudgetCheck, MemoryError>;
+
+    /// Reads the configured memory budget ceiling directly from the bound memory probe.
+    ///
+    /// # Errors
+    ///
+    /// Returns the memory probe's failure if the ceiling cannot be read.
+    fn read_limit(&self) -> Result<MemoryBytes, MemoryError>;
+
+    /// Probes current resident memory against an explicit `limit`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the memory probe's failure if resident memory cannot be read.
+    fn check_within(&self, limit: MemoryBytes) -> Result<BudgetProbe, MemoryError>;
+
+    /// Resolves the effective cap (fixed or probed) and compares current resident memory against it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the memory probe's failure if either the cap or resident memory cannot be read.
+    fn measure(&self) -> Result<BudgetProbe, MemoryError>;
 }

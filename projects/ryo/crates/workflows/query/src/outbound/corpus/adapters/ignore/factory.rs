@@ -1,6 +1,5 @@
 //! Construct the ignore adapter behind the corpus port.
 use super::adapter::CorpusIgnoreAdapter;
-use super::types::ObservedEntriesCache;
 use crate::outbound::corpus::interface::CorpusOutboundPort;
 use crate::outbound::corpus::types::{CorpusFile, SkippedDirectories};
 use instrumentation::Instruments;
@@ -17,11 +16,5 @@ pub(crate) fn new<I>(
 where
     I: Instruments,
 {
-    CorpusIgnoreAdapter::new(
-        root,
-        beside,
-        skipped,
-        ObservedEntriesCache::default(),
-        instruments,
-    )
+    CorpusIgnoreAdapter::new(root, beside, skipped, instruments)
 }

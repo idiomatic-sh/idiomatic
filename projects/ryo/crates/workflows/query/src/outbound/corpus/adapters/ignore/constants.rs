@@ -1,7 +1,4 @@
-//! Constants and cache bounds for the `ignore` corpus adapter.
-
-/// Maximum number of physical entry observations retained in [`super::types::ObservedEntriesCache`].
-pub(super) const OBSERVED_ENTRIES_CACHE: usize = 1_048_576_usize;
+//! Constants for the `ignore` corpus adapter.
 
 /// Git metadata directory excluded from walked inventories.
 pub(super) const GIT_DIRECTORY: &str = ".git";

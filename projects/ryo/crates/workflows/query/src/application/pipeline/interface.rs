@@ -3,7 +3,7 @@
 use super::errors::PipelineError;
 use super::types::{
     AdmittedSlot, BatchCounters, CheckedBatchResult, CorpusQueryRequest, ExecutedSlotReport,
-    LoadedGroupState, PipelineReport, SlotProjectInit,
+    LoadedGroupState, SlotProjectInit,
 };
 use crate::domain::route::concepts::engine_plan::types::PreparedLanguage;
 use crate::outbound::session_report::types::SessionReportText;
@@ -34,12 +34,6 @@ pub(crate) trait PipelineServicePort: Send + Sync {
 
     /// Source-word classifier reader bound to a linked language or fallback classifier.
     type SourceWords: SourceWordsServicePort + Send + Sync;
-
-    /// Executes one batch of [`CorpusQueryRequest`]s through the nine-step pipeline.
-    fn execute(
-        &self,
-        requests: Vec<CorpusQueryRequest>,
-    ) -> Vec<Result<PipelineReport, PipelineError>>;
 
     /// Builds a source-word classifier reader for the given linked language index, or the default fallback.
     fn build_source_words(&self, language: Option<LanguageNumber>) -> Self::SourceWords;

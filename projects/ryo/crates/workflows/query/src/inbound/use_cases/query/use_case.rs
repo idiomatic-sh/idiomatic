@@ -22,9 +22,7 @@ use crate::domain::decode::types::{QueryPlurality, RowLimit};
 use crate::outbound::corpus::types::{
     ClosedInventory, CorpusListing, ProjectAuthorityInputs, RepositorySource,
 };
-use crate::outbound::memory::errors::MemoryError;
-use crate::outbound::memory::interface::MemoryOutboundPort;
-use crate::outbound::memory::types::{MemoryBytes, SelectedMemory};
+use crate::outbound::memory::types::MemoryBytes;
 use crate::outbound::query_headings::interface::QueryHeadingsOutboundPort;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
@@ -42,15 +40,14 @@ use std::collections::BTreeMap;
 pub(super) trait QueryEnv: Send + Sync {
     /// Query execution pipeline shared across batches and rows projections.
     type Pipeline: PipelineServicePort;
-    /// Memory probe port for `rows` budget and resident checks.
-    type Memory: MemoryOutboundPort;
     /// Default query headings port.
     type Headings: QueryHeadingsOutboundPort;
     /// Caller-supplied heading resolution hook.
     type CustomHeadings: Fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic> + Send + Sync;
     /// Union-heading tabular row decoder.
     type Decode: DecodeServicePort;
-    /// Per-rule resident-memory budget guard.
+    /// Unified resident-memory budget guard shared across `query`, `rows`, `check_budget`, and
+    /// cross-file evaluation.
     type Budget: BudgetServicePort;
     /// Caller-selected measurement recorder.
     type Instruments: Instruments;
@@ -60,13 +57,11 @@ pub(super) trait QueryEnv: Send + Sync {
 pub(super) struct QueryUseCaseImpl<E: QueryEnv> {
     /// Pipeline shared across batches and rows projections.
     pipeline: E::Pipeline,
-    /// Memory probe or deterministic fixed readings for rows budget checks.
-    memory: SelectedMemory<E::Memory>,
     /// Query headings resolver (empty adapter or caller-supplied hook).
     headings: SelectedHeadings<E::Headings, E::CustomHeadings>,
     /// Union-heading row projection domain service.
     decode: E::Decode,
-    /// Per-rule resident-memory budget guard.
+    /// Unified resident-memory budget guard.
     budget: E::Budget,
     /// Caller-selected measurement recorder.
     instruments: E::Instruments,
@@ -77,7 +72,6 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
     #[must_use = "invoke the constructed query use case"]
     pub(super) const fn new(
         pipeline: E::Pipeline,
-        memory: SelectedMemory<E::Memory>,
         headings: SelectedHeadings<E::Headings, E::CustomHeadings>,
         decode: E::Decode,
         budget: E::Budget,
@@ -85,7 +79,6 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
     ) -> Self {
         Self {
             pipeline,
-            memory,
             headings,
             decode,
             budget,
@@ -214,16 +207,11 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
             })
     }
 
-    /// Reads the configured memory budget ceiling through the selected memory probe.
+    /// Reads the configured memory budget ceiling through the unified budget service.
     fn read_memory_budget(&self) -> Result<MemoryBytes, QueryError> {
         let mem_point = PointName::from(QueryUseCasePoint::RowsMemory);
         let mem_start = self.instruments.enter(mem_point);
-        let reading = match &self.memory {
-            SelectedMemory::Port(port) => port.budget(),
-            SelectedMemory::Fixed { budget, .. } => budget
-                .clone()
-                .map_err(|reason| MemoryError::Unreadable { reason }),
-        };
+        let reading = self.budget.read_limit();
         self.instruments.leave(mem_start, &[]);
         reading.map_err(|err| QueryError::Io {
             what: FailedPort::Memory,
@@ -236,21 +224,32 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
     fn check_memory_within(&self, budget: MemoryBytes, plans: &[RuleId]) -> Result<(), QueryError> {
         let mem_point = PointName::from(QueryUseCasePoint::RowsMemory);
         let mem_start = self.instruments.enter(mem_point);
-        let probe = match &self.memory {
-            SelectedMemory::Port(port) => port.resident_bytes(),
-            SelectedMemory::Fixed { resident, .. } => resident
-                .clone()
-                .map_err(|reason| MemoryError::Unreadable { reason }),
-        };
+        let probe = self.budget.check_within(budget);
         self.instruments.leave(mem_start, &[]);
-        let used = probe.map_err(|err| QueryError::Io {
+        let reading = probe.map_err(|err| QueryError::Io {
             what: FailedPort::Memory,
             reason: err.to_string(),
         })?;
-        if used > budget {
+        if reading.check == BudgetCheck::Exceeds {
             return Err(QueryError::MemoryBudgetExceeded {
-                used: u64::from(used),
-                budget: u64::from(budget),
+                used: u64::from(reading.used),
+                budget: u64::from(reading.limit),
+                plans: plans.to_vec(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Checks resident memory against the unified budget service for `query` / `query_batch`.
+    fn check_batch_budget(&self, plans: &[RuleId]) -> Result<(), QueryError> {
+        let reading = self.budget.measure().map_err(|err| QueryError::Io {
+            what: FailedPort::Memory,
+            reason: err.to_string(),
+        })?;
+        if reading.check == BudgetCheck::Exceeds {
+            return Err(QueryError::MemoryBudgetExceeded {
+                used: u64::from(reading.used),
+                budget: u64::from(reading.limit),
                 plans: plans.to_vec(),
             });
         }
@@ -308,13 +307,33 @@ impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
     ) -> Vec<Result<QueryReport, QueryError>> {
         let point = PointName::from(QueryUseCasePoint::Call);
         let start = self.instruments.enter(point);
-        let internal_requests = requests.into_iter().map(CorpusQueryRequest::from).collect();
-        let answers = self
-            .pipeline
-            .execute(internal_requests)
-            .into_iter()
-            .map(|result| result.map(QueryReport::from).map_err(QueryError::from))
+        let batch_len = requests.len();
+        let plans: Vec<RuleId> = requests
+            .iter()
+            .flat_map(|req| req.rules.keys().cloned())
             .collect();
+        let answers = if let Err(budget_err) = self.check_batch_budget(&plans) {
+            vec![Err(budget_err); batch_len]
+        } else {
+            let internal_requests = requests.into_iter().map(CorpusQueryRequest::from).collect();
+            let checked =
+                <E::Pipeline as PipelineServicePort>::Checked::from((&self.pipeline, || {
+                    self.check_batch_budget(&plans)
+                }))
+                .execute_checked(internal_requests);
+            let gate_err = checked.publish_gate.err();
+            checked
+                .results
+                .into_iter()
+                .map(|result| match result {
+                    Ok(report) => match &gate_err {
+                        Some(err) => Err(err.clone()),
+                        None => Ok(QueryReport::from(report)),
+                    },
+                    Err(err) => Err(QueryError::from(err)),
+                })
+                .collect()
+        };
         self.instruments
             .outcome(point, OutcomeName::from(QueryUseCaseOutcome::Completed));
         self.instruments.leave(start, &[]);

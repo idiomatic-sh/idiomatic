@@ -114,7 +114,7 @@ sha256 = "8ad7eaf752a10f64aed65cb2627aa2dbe335858f16979b8c4a40833173474950"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "ec163356416b290b7b3d87a3fb63745fcd33f1a079fc32992ce3a174b868a919"
+sha256 = "0e11f34c1fc2357fd7e1b81874d48d46120155785f04f3f30dd3f99ceab9b0ec"
 
 
 
@@ -290,6 +290,13 @@ point = "load.groups"
 calls = 1
 counts = { groups = 1 }
 outcomes = { loaded = 1 }
+
+[[points]]
+operation = "query.query"
+point = "memory.resident_bytes"
+calls = 2
+counts = {}
+outcomes = { ok = 2 }
 
 [[points]]
 operation = "query.query"

@@ -14,6 +14,7 @@ use super::types::{
 };
 use crate::application::budget::factory as budget_factory;
 use crate::application::budget::interface::BudgetServicePort;
+use crate::application::budget::types::BudgetLimit;
 use crate::application::pipeline::factory as pipeline_factory;
 use crate::application::pipeline::interface::PipelineServicePort;
 use crate::application::pipeline::types::{
@@ -689,13 +690,11 @@ pub(crate) type DefaultHeadingsHook = fn(&RyoQlQuery) -> Result<Vec<ColumnName>,
 pub(crate) struct UseCaseParts<P, H, F, D, B> {
     /// Bound pipeline service.
     pub(crate) pipeline: P,
-    /// Selected memory probe.
-    pub(crate) memory: SelectedMemory<MemoryFake>,
     /// Selected query headings resolver.
     pub(crate) headings: SelectedHeadings<H, F>,
     /// Row decoder service.
     pub(crate) decode: D,
-    /// Resident-memory budget guard.
+    /// Unified resident-memory budget guard.
     pub(crate) budget: B,
     /// Measurement recorder.
     pub(crate) instruments: Recorder,
@@ -772,8 +771,8 @@ where
     );
     let decode = decode_factory::new(ryo_engine::answers::factory::new(rec.clone()), rec.clone());
     let budget = budget_factory::new(
-        SelectedMemory::Port(options.memory.clone()),
-        MemoryBytes::from(1000_u64),
+        SelectedMemory::Port(options.memory),
+        BudgetLimit::Probed,
         rec.clone(),
     );
     let headings = match headings_fn {
@@ -782,7 +781,6 @@ where
     };
     UseCaseParts {
         pipeline,
-        memory: SelectedMemory::Port(options.memory),
         headings,
         decode,
         budget,
@@ -831,7 +829,6 @@ where
     let parts = build_use_case_parts(options, headings_fn);
     let use_case = super::factory::new(
         parts.pipeline,
-        parts.memory,
         parts.headings,
         parts.decode,
         parts.budget,

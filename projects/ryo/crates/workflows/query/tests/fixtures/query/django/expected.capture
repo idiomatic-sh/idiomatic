@@ -20,8 +20,8 @@ query.cache.file	scopes=3	bytes=270	match=true
 query.cache.memory	scopes=3	bytes=270	match=true
 query.corpus.ignore	root_ok=true	files=3	bytes=270	stats=3	exec=0	present=3	observed=3	missing_nonempty=true	expected_files=3
 query.corpus.memory	root_usable=true	files=3	bytes=270	stats=3	exec=0	present=3	observed=3	missing_nonempty=true
-query.scheduler.rayon_over	owner_jobs=3	outputs=3	values=Value(Number(2)),Value(Number(4)),Value(Number(6))
-query.scheduler.sequential	owner_jobs=3	outputs=3	values=Value(Number(2)),Value(Number(4)),Value(Number(6))
+query.scheduler.rayon_over	owner_jobs=3	outputs=3	values=Value(Number(2)),Value(Number(6)),Value(Number(4))
+query.scheduler.sequential	owner_jobs=3	outputs=3	values=Value(Number(2)),Value(Number(6)),Value(Number(4))
 query.session_report.check_session_line	ADMISSION_EPOCH reused_binding_entries=0
 query.session_report.check_session_line	CHECK_SESSION live calls=1 requests=1 failed_calls=0 programs=1 bindings=1 sources=3 reads=0 parses=3 distinct_pairs=0 skipped=0 evaluated=3 productive=0 empty=0 refused=0 prep=0.000000 read_parse=0.000000 first=0.000000 second=0.000000 project=0.000000 assembly=0.000000 admission=0.000000 bound_proofs=0 literal_positions=0 certified_pairs=0 requirement_programs=1 requirement_bindings=1 visit_projects=0
 query.session_report.node_counters_event	INFO	ryo::node_counters	message="run"	nodes=4484	runs=4484

@@ -82,12 +82,11 @@ impl ReplayCase<RecordingKit> for RayonOverReplay {
             .query(request)
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let owner_jobs = scans.load(Ordering::SeqCst);
-        let mut ordered: Vec<String> = report
+        let ordered: Vec<String> = report
             .rows
             .iter()
             .map(|row| format!("{:?}", row.subject))
             .collect();
-        ordered.sort();
         Ok(vec![format!(
             "query.scheduler.rayon_over\towner_jobs={owner_jobs}\toutputs={}\tvalues={}",
             ordered.len(),

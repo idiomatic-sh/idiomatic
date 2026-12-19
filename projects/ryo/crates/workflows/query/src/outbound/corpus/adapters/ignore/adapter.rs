@@ -4,10 +4,7 @@ use super::constants::{
     NANOS_PER_SECOND, NON_UTF8_PATH_MESSAGE, NOT_REGULAR_FILE_MESSAGE, PATH_ESCAPES_ROOT_MESSAGE,
     POSIX_EXEC_MASK,
 };
-use super::types::{
-    DescentDecision, ObservedEntriesCache, ObservedEntriesState, ReadStability,
-    UnreadableWalkEntry, WalkItem, WalkedRoot,
-};
+use super::types::{DescentDecision, ReadStability, UnreadableWalkEntry, WalkItem, WalkedRoot};
 use crate::outbound::corpus::constants::{MAX_READ_FILE_BYTES, ROOT_NOT_DIRECTORY};
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::interface::CorpusOutboundPort;
@@ -16,27 +13,25 @@ use crate::outbound::corpus::types::PermissionBits;
 use crate::outbound::corpus::types::{
     CorpusCount, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
     CorpusOutcome, CorpusPoint, DeviceNumber, DiskMode, EntryIndex, FileExecutable, FileIdentity,
-    FileOrigin, FileSize, FileStat, FileVersion, InodeNumber, Nanoseconds, ObservationStatus,
-    OwnedCorpusEntry, OwnedFileBytes, ReadFailure, ReadOutcome, RootState, SkippedDirectories,
-    Stamp, StampedEntry, StatOutcome,
+    FileOrigin, FileSize, FileStat, FileVersion, InodeNumber, Nanoseconds, OwnedCorpusEntry,
+    OwnedFileBytes, ReadFailure, ReadOutcome, RootState, SkippedDirectories, Stamp, StampedEntry,
+    StatOutcome,
 };
 use ignore::{DirEntry, Error, WalkBuilder, WalkState};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::author::types::{FilePath, ObservedEntryState, RootPath};
-use std::borrow::Borrow;
 use std::fs::{File, Metadata};
 use std::io::{Error as IoError, ErrorKind, Read};
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Component, MAIN_SEPARATOR, Path, PathBuf};
-use std::sync::mpsc::Sender;
-use std::sync::{MutexGuard, PoisonError, mpsc};
+use std::sync::mpsc::{self, Sender};
 use std::time::UNIX_EPOCH;
 
 /// Disk-backed corpus adapter over one root, optional overlay files, and directory exclusions.
 #[derive(Debug)]
-pub(super) struct CorpusIgnoreAdapter<I, C> {
+pub(super) struct CorpusIgnoreAdapter<I> {
     /// Repository root directory.
     root: RootPath,
     /// Overlay files served ahead of disk for reads, stats, and executable checks.
@@ -46,20 +41,17 @@ pub(super) struct CorpusIgnoreAdapter<I, C> {
     beside_by_path: FxHashMap<FilePath, EntryIndex>,
     /// Directories skipped during walked discovery.
     skipped: SkippedDirectories,
-    /// Bounded per-corpus memo of physical `observe_entry` disk probes.
-    observed_cache: C,
     /// Measuring kit injected at construction.
     instruments: I,
 }
 
-impl<I, C: Borrow<ObservedEntriesCache>> CorpusIgnoreAdapter<I, C> {
+impl<I> CorpusIgnoreAdapter<I> {
     /// Builds a disk corpus adapter over `root`, `beside`, `skipped`, and `instruments`.
     #[must_use = "use the constructed disk corpus adapter as a CorpusOutboundPort"]
     pub(super) fn new(
         root: RootPath,
         beside: Vec<CorpusFile>,
         skipped: SkippedDirectories,
-        observed_cache: C,
         instruments: I,
     ) -> Self {
         let mut beside_by_path = FxHashMap::with_capacity_and_hasher(beside.len(), FxBuildHasher);
@@ -71,18 +63,8 @@ impl<I, C: Borrow<ObservedEntriesCache>> CorpusIgnoreAdapter<I, C> {
             beside,
             beside_by_path,
             skipped,
-            observed_cache,
             instruments,
         }
-    }
-
-    /// Acquires the observed-entries mutex, recovering cleanly from poison.
-    fn lock_observed_cache(&self) -> MutexGuard<'_, ObservedEntriesState> {
-        self.observed_cache
-            .borrow()
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Looks up the active overlay file matching `path` in O(1) time.
@@ -549,9 +531,7 @@ fn read_disk_file(
     })
 }
 
-impl<I: Instruments, C: Borrow<ObservedEntriesCache> + Send + Sync> CorpusOutboundPort
-    for CorpusIgnoreAdapter<I, C>
-{
+impl<I: Instruments> CorpusOutboundPort for CorpusIgnoreAdapter<I> {
     fn inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError> {
         let start = self.instruments.enter(CorpusPoint::Inventory.into());
         let result = match listing {
@@ -695,17 +675,6 @@ impl<I: Instruments, C: Borrow<ObservedEntriesCache> + Send + Sync> CorpusOutbou
         // Always probe live filesystem metadata so newly created or modified project markers
         // invalidate warm cache hits on the same adapter owner; callers deduplicate per execution.
         let probed = probe_disk_entry(&self.root, path);
-        {
-            let mut guard = self.lock_observed_cache();
-            if let Some(existing) = guard.entries.get_mut(path) {
-                *existing = probed;
-            } else if guard.entries.len() < self.observed_cache.borrow().limit.0 {
-                let _: Option<ObservedEntryState> =
-                    guard.entries.insert(path.to_path_buf(), probed);
-            } else {
-                guard.status = ObservationStatus::Capped;
-            }
-        }
         self.instruments.outcome(
             CorpusPoint::ObserveEntry.into(),
             observed_outcome(probed).into(),

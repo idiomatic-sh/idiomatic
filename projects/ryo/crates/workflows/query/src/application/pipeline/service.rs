@@ -146,6 +146,7 @@ use ryo_ryoql::ryo_ql_syntax::schema::{CatalogIdentity, QueryModuleCatalog, RyoQ
 use ryo_table::table::types::{Count, NameText};
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsStr;
 use std::path::Path;
@@ -892,8 +893,34 @@ impl<'a, E: PipelineEnv> From<(&'a PipelineService<E>, SlotProjectInit<'a>)>
 }
 
 impl<E: PipelineEnv> SlotProjectReader<'_, E> {
-    /// Looks up or probes one physical disk entry once per slot execution.
+    /// Resolves one path strictly from the in-memory `given_inventory` without probing disk.
+    fn observe_given_only(&self, path: &Path) -> ObservedEntryState {
+        if let Some(raw) = path.to_str() {
+            let file_path = FilePath::from(raw.to_owned());
+            if let Some(found) = self
+                .given_inventory
+                .entries
+                .iter()
+                .find(|entry| entry.path == file_path)
+            {
+                return found.state;
+            }
+        }
+        if self.given_inventory.completeness
+            == ProjectInventoryCompleteness::CompleteWithinDeclaredScope
+        {
+            ObservedEntryState::Missing
+        } else {
+            ObservedEntryState::Unknown
+        }
+    }
+
+    /// Looks up or probes one physical disk entry once per slot execution, never probing disk when
+    /// `disk_access` is [`DiskAccess::GivenOnly`].
     fn observe_disk_in_slot(&self, path: &Path) -> ObservedEntryState {
+        if self.disk_access == DiskAccess::GivenOnly {
+            return self.observe_given_only(path);
+        }
         if let Some(raw) = path.to_str() {
             let key = FilePath::from(raw.to_owned());
             let guard = self
@@ -910,7 +937,8 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
         state
     }
 
-    /// Records one physical disk observation into this slot's bounded observation log.
+    /// Records one physical disk observation into this slot's bounded observation log, marking the
+    /// slot unpublishable if two observations for the same path disagree.
     fn record_observation(&self, path: &Path, state: ObservedEntryState) {
         let mut guard = self
             .observations
@@ -919,7 +947,11 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
             .unwrap_or_else(PoisonError::into_inner);
         if let Some(raw) = path.to_str() {
             let key = FilePath::from(raw.to_owned());
-            if guard.entries.contains_key(&key) || guard.entries.len() < DISK_OBSERVATION_LOG {
+            if let Some(&existing) = guard.entries.get(&key) {
+                if existing != state {
+                    guard.completeness = ObservationCompleteness::UnrecordableSeen;
+                }
+            } else if guard.entries.len() < DISK_OBSERVATION_LOG {
                 let _prev = guard.entries.insert(key, state);
             } else {
                 guard.completeness = ObservationCompleteness::UnrecordableSeen;
@@ -985,6 +1017,7 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
             .domain
             .engine_plan
             .slice_candidate_ordinals(Count::from(rule_count), &loaded.programs);
+        let project_inventory = canonical_project_inventory(slot);
         let population = <E::CrossFile as CrossFileServicePort>::Project::from((
             &self.service.parts.cross_file,
             &*self,
@@ -996,7 +1029,7 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
                 root: &slot.listed.root,
                 authority: project_authority,
                 root_check,
-                inventory: project_inventory_slice(slot),
+                inventory: project_inventory.as_ref(),
                 scope: &slot.listed.request.project_search_scope,
                 given_inventory: &slot.listed.request.given_project_inventory,
             },
@@ -1540,12 +1573,16 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
             .instruments
             .enter(PointName::from(QueryPoint::CrossFile));
         let req_files = build_request_files(&ctx.slot.files, ctx.read_failures);
-        let project_inventory = project_inventory_slice(ctx.slot);
+        let project_inventory = canonical_project_inventory(ctx.slot);
         let ListedInventoryFiles {
             extra_paths,
             files: listed_inv_files,
-        } = self.build_project_inventory_files(ctx.slot, &req_files);
+        } = self.build_project_inventory_files(ctx.slot, &req_files, project_inventory.as_ref());
         let inv_files_slice = listed_inv_files.as_deref().unwrap_or(req_files.as_slice());
+        let restrict_to_listed = matches!(
+            ctx.slot.listed.request.project_inputs.inventory,
+            ClosedInventory::Listed(_)
+        );
         let group_file_vecs: Vec<Vec<RequestFile<'_>>> = ctx
             .cf_groups
             .iter()
@@ -1553,6 +1590,12 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
                 group
                     .files
                     .iter()
+                    .filter(|&&idx| {
+                        !restrict_to_listed
+                            || ctx.slot.files.get(usize::from(idx)).is_some_and(|held| {
+                                project_inventory.as_ref().binary_search(&held.path).is_ok()
+                            })
+                    })
                     .filter_map(|&idx| req_files.get(usize::from(idx)).cloned())
                     .collect()
             })
@@ -1570,7 +1613,7 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
                     root: &ctx.slot.listed.root,
                     authority: ctx.project_authority,
                     root_check: ctx.root_check.clone(),
-                    inventory: project_inventory,
+                    inventory: project_inventory.as_ref(),
                     scope: &ctx.slot.listed.request.project_search_scope,
                     given_inventory: &ctx.slot.listed.request.given_project_inventory,
                 },
@@ -1610,23 +1653,24 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
         }
     }
 
-    /// Builds [`RequestFile`] entries matching `ClosedInventory::Listed` when explicitly supplied,
-    /// reusing existing `slot.files` `FileId`s and assigning non-colliding IDs to extra paths.
+    /// Builds [`RequestFile`] entries matching `ClosedInventory::Listed` in canonical sorted
+    /// order, reusing existing `slot.files` `FileId`s, assigning non-colliding IDs to extra paths,
+    /// and recording disk observations for extra paths so warm-cache validation rechecks them.
     fn build_project_inventory_files<'r, G>(
         &self,
         slot: &'r AdmittedSlot<G>,
         req_files: &[RequestFile<'r>],
+        canonical_inventory: &'r [FilePath],
     ) -> ListedInventoryFiles<'r> {
-        let ClosedInventory::Listed(listed_paths) = &slot.listed.request.project_inputs.inventory
-        else {
+        let ClosedInventory::Listed(_) = &slot.listed.request.project_inputs.inventory else {
             return ListedInventoryFiles {
                 extra_paths: Vec::new(),
                 files: None,
             };
         };
         let mut extra_paths = Vec::new();
-        let mut out = Vec::with_capacity(listed_paths.as_ref().len());
-        for path in listed_paths.as_ref() {
+        let mut out = Vec::with_capacity(canonical_inventory.len());
+        for path in canonical_inventory {
             if let Ok(idx) = slot
                 .files
                 .binary_search_by(|held| held.path.as_ref().cmp(path.as_ref()))
@@ -1647,6 +1691,7 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
                     bytes: EngineFileBytes::from(overlay.source.as_ref().as_bytes()),
                 });
             } else if slot.listed.disk_access == DiskAccess::Permitted {
+                let _observed = self.observe_disk_in_slot(Path::new(path.as_ref()));
                 let entry = match self.service.corpus_stat(path) {
                     Ok(FileStat::Found(_)) => RequestFile::OnDisk {
                         file: file_id,
@@ -1920,12 +1965,8 @@ impl<E: PipelineEnv> FileProject for SlotProjectReader<'_, E> {
             }
             if self.disk_access == DiskAccess::Permitted {
                 self.observe_disk_in_slot(path)
-            } else if self.given_inventory.completeness
-                == ProjectInventoryCompleteness::CompleteWithinDeclaredScope
-            {
-                ObservedEntryState::Missing
             } else {
-                ObservedEntryState::Unknown
+                self.observe_given_only(path)
             }
         } else {
             self.observe_disk_in_slot(path)
@@ -2641,18 +2682,16 @@ fn build_request_files<'a>(
         .collect()
 }
 
-/// Resolves [`ProjectAuthority`] from the slot's declared repository source.
+/// Resolves [`ProjectAuthority`] from the slot's declared repository source while honoring
+/// [`DiskAccess::GivenOnly`].
 fn resolve_project_authority(listed: &ListedSlot) -> ProjectAuthority<'_> {
+    if listed.disk_access == DiskAccess::GivenOnly {
+        return ProjectAuthority::Given;
+    }
     match &listed.request.project_inputs.repository {
         RepositorySource::Given => ProjectAuthority::Given,
         RepositorySource::Disk(dir) => ProjectAuthority::Disk(dir.as_path()),
-        RepositorySource::FromCorpus => {
-            if listed.disk_access == DiskAccess::Permitted {
-                ProjectAuthority::Disk(listed.request.root.as_path())
-            } else {
-                ProjectAuthority::Given
-            }
-        }
+        RepositorySource::FromCorpus => ProjectAuthority::Disk(listed.request.root.as_path()),
     }
 }
 
@@ -2888,16 +2927,6 @@ impl<E: PipelineEnv> PipelineServicePort for PipelineService<E> {
         Self: 'a;
 
     type SourceWords = SourceWordsReader;
-
-    /// Executes one batch of [`CorpusQueryRequest`]s through the nine-step pipeline.
-    fn execute(
-        &self,
-        requests: Vec<CorpusQueryRequest>,
-    ) -> Vec<Result<PipelineReport, PipelineError>> {
-        Self::Checked::from((self, || Ok::<(), ()>(())))
-            .execute_checked(requests)
-            .results
-    }
 
     fn build_source_words(&self, language: Option<LanguageNumber>) -> Self::SourceWords {
         let classifier = language.and_then(|lang| {
@@ -3483,6 +3512,22 @@ impl<E: PipelineEnv> PipelineService<E> {
                 continue;
             };
             let root = RootPath::from(root_str.to_owned());
+            if let SelectedCorpus::Disk(_, configured_root) = &self.parts.corpus
+                && let RepositorySource::Disk(repo_root) = &request.project_inputs.repository
+                && repo_root.as_path() != Path::new(configured_root.as_ref())
+            {
+                if let Some(cell) = results.get_mut(slot) {
+                    *cell = Some(Err(PipelineError::Io {
+                        what: Port::Corpus,
+                        reason: ReadFailure::from(format!(
+                            "project repository root `{}` does not match configured disk corpus root `{}`",
+                            repo_root.display(),
+                            configured_root.as_ref()
+                        )),
+                    }));
+                }
+                continue;
+            }
             let beside_entries: Vec<OverlayEntry> =
                 request.beside.iter().map(case_to_overlay).collect();
             match &request.corpus {
@@ -4508,11 +4553,17 @@ fn add_open_counters(counters: &mut BatchCounters, open: OpenCounters) {
     );
 }
 
-/// Returns the project inventory slice honoring explicit [`ClosedInventory::Listed`] overrides.
-fn project_inventory_slice<G>(slot: &AdmittedSlot<G>) -> &[FilePath] {
+/// Returns the sorted, deduplicated project inventory honoring [`ClosedInventory::Listed`]
+/// overrides so downstream binary searches over the inventory always succeed.
+fn canonical_project_inventory<G>(slot: &AdmittedSlot<G>) -> Cow<'_, [FilePath]> {
     match &slot.listed.request.project_inputs.inventory {
-        ClosedInventory::FromCorpus => slot.listed.paths.as_ref(),
-        ClosedInventory::Listed(paths) => paths.as_ref(),
+        ClosedInventory::FromCorpus => Cow::Borrowed(slot.listed.paths.as_ref()),
+        ClosedInventory::Listed(paths) => {
+            let mut sorted = paths.as_ref().to_vec();
+            sorted.sort();
+            sorted.dedup();
+            Cow::Owned(sorted)
+        }
     }
 }
 
