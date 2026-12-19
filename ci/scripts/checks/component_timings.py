@@ -11,7 +11,7 @@ import sys
 import tempfile
 from collections import Counter, defaultdict
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 from hashlib import file_digest, sha256
 from pathlib import Path
@@ -19,25 +19,258 @@ from uuid import uuid4
 
 import tomllib
 
-if __package__:
-    from .component_replays import (
-        TIMING_PROTOCOL,
-        build_binary,
-        captures,
-        checked_output,
-        packages,
-    )
-else:
-    from component_replays import (
-        TIMING_PROTOCOL,
-        build_binary,
-        captures,
-        checked_output,
-        packages,
-    )
-
+# Increment when the measured clock boundaries or the timing receipt format change.
+TIMING_PROTOCOL = 1
 CLOCKS = ("wall_ns", "thread_cpu_ns")
 PAIRS = 5
+REPO_ROOT = Path(__file__).resolve().parents[3]
+_VERIFIER_BINARIES: dict[tuple[Path, Path | None], str] = {}
+
+
+@dataclass(frozen=True)
+class Contract:
+    """Minimal manifest fingerprint retained for scope matching and ownership-move equality."""
+
+    outputs: frozenset[str] = frozenset()
+    points: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = ()
+    batch_clock: str | None = None
+
+
+@dataclass(frozen=True)
+class ComponentCapture:
+    digest: str
+    workload: str
+    source: str
+    single_point: str | None
+    keyed: bool
+    point_calls: tuple
+    contract: Contract
+    entry_clock: str | None = None
+    stored_workload: str | None = None
+
+
+def build_verifier_binary(repo_root: Path, target_dir: Path | None = None) -> str:
+    """Build and cache the native Rust `ryo-replay` verifier binary for `repo_root`."""
+    key = (repo_root.resolve(), target_dir.resolve() if target_dir else None)
+    if key in _VERIFIER_BINARIES:
+        return _VERIFIER_BINARIES[key]
+    env = dict(os.environ)
+    if target_dir is not None:
+        env["CARGO_TARGET_DIR"] = str(target_dir)
+    compiled = subprocess.check_output(
+        [
+            "cargo",
+            "build",
+            "--locked",
+            "--package",
+            "idiomatic-sh-ryo-replay",
+            "--bin",
+            "ryo-replay",
+            "--message-format=json-render-diagnostics",
+        ],
+        cwd=repo_root / "projects/ryo",
+        env=env,
+        text=True,
+    )
+    binaries = [
+        artifact["executable"]
+        for line in compiled.splitlines()
+        if (artifact := json.loads(line)).get("reason") == "compiler-artifact"
+        and artifact["target"]["name"] == "ryo-replay"
+        and "bin" in artifact["target"]["kind"]
+        and artifact["executable"]
+    ]
+    (binary,) = binaries
+    _VERIFIER_BINARIES[key] = binary
+    return binary
+
+
+def rust_verifier(repo_root: Path, target_dir: Path | None = None):
+    """Return a verifier callable backed by `repo_root`'s native Rust `ryo-replay verify-report`."""
+
+    def verify(directory, operation, transcript):
+        binary = build_verifier_binary(repo_root, target_dir)
+        completed = subprocess.run(
+            [
+                binary,
+                "verify-report",
+                "--directory",
+                str(directory),
+                "--operation",
+                operation,
+            ],
+            input=transcript,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if completed.returncode != 0:
+            raise ValueError(
+                completed.stderr.strip()
+                or f"ryo-replay verify-report failed ({completed.returncode})"
+            )
+        return json.loads(completed.stdout.strip() or "null")
+
+    return verify
+
+
+def default_verifier(target_dir: Path | None = None):
+    """Default candidate-arm transcript verifier (native Rust `ryo-replay`)."""
+    return rust_verifier(REPO_ROOT, target_dir)
+
+
+def rust_inventory(repo_root: Path, target_dir: Path | None = None):
+    """Load component capture inventory via native Rust `ryo-replay inventory --json`."""
+
+    def load(directory, selected=None):
+        binary = build_verifier_binary(repo_root, target_dir)
+        command = [binary, "inventory", "--directory", str(directory), "--json"]
+        if selected is not None:
+            command.extend(["--case", selected])
+        completed = subprocess.run(
+            command,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if completed.returncode != 0:
+            raise ValueError(
+                completed.stderr.strip()
+                or f"ryo-replay inventory failed ({completed.returncode})"
+            )
+        raw = json.loads(completed.stdout)
+        operations = {}
+        for operation, fixtures in raw.items():
+            operations[operation] = {
+                rel: ComponentCapture(
+                    item["digest"],
+                    item["workload"],
+                    item["source"],
+                    item["single_point"],
+                    item["keyed"],
+                    tuple((pt, calls) for pt, calls in item["point_calls"]),
+                    Contract(
+                        outputs=frozenset(item["outputs"]),
+                        points=tuple(
+                            (pt, tuple((k, v) for k, v in counts))
+                            for pt, counts in item["points"]
+                        ),
+                        batch_clock=item["batch_clock"],
+                    ),
+                    item["entry_clock"],
+                    item["stored_workload"],
+                )
+                for rel, item in fixtures.items()
+            }
+        return operations
+
+    return load
+
+
+def default_inventory_loader(target_dir: Path | None = None):
+    """Default component capture inventory loader (native Rust `ryo-replay inventory --json`)."""
+    return rust_inventory(REPO_ROOT, target_dir)
+
+
+def packages(root, selected):
+    metadata = subprocess.check_output(
+        ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
+        cwd=root,
+        text=True,
+    )
+    for package in json.loads(metadata)["packages"]:
+        directory = Path(package["manifest_path"]).parent
+        if directory.is_relative_to(root / "crates") and (
+            selected is None or selected == package["name"]
+        ):
+            yield package, directory
+
+
+def captures(directory, selected=None):
+    """Only components have production ownership and a timing comparison."""
+    return default_inventory_loader()(directory, selected)
+
+
+def build_binary(root, package, profile=(), environment=None):
+    package_metadata = package["metadata"] or {}
+    target = (
+        package_metadata.get("ryo", {})
+        .get("performance", {})
+        .get("component-replay", {"kind": "bench", "name": "performance"})
+    )
+    kind, name = target["kind"], target["name"]
+    if kind not in {"bench", "test"} or not any(
+        declared["name"] == name and kind in declared["kind"]
+        for declared in package["targets"]
+    ):
+        raise ValueError(f"{package['name']}: undeclared {kind} replay target {name!r}")
+    compiled = subprocess.check_output(
+        [
+            "cargo",
+            "build",
+            *profile,
+            "--locked",
+            f"--{kind}",
+            name,
+            "--package",
+            package["name"],
+            "--message-format=json-render-diagnostics",
+        ],
+        cwd=root,
+        env=environment,
+        text=True,
+    )
+    binaries = [
+        artifact["executable"]
+        for line in compiled.splitlines()
+        if (artifact := json.loads(line)).get("reason") == "compiler-artifact"
+        and artifact["target"]["name"] == name
+        and kind in artifact["target"]["kind"]
+        and artifact["package_id"] == package["id"]
+        and artifact["executable"]
+    ]
+    (binary,) = binaries
+    return binary
+
+
+def run_case(binary, directory, operation, echo):
+    """Each operation starts a fresh benchmark process."""
+    result = subprocess.check_output(
+        [binary, "--case", operation, "--samples", "1"],
+        cwd=directory,
+        env=dict(os.environ, RYO_REPLAY_FORMAT="text"),
+        text=True,
+    )
+    if echo:
+        print(result, end="", flush=True)
+    return result
+
+
+def checked_output(
+    binary,
+    directory,
+    operation,
+    fixtures,
+    *,
+    echo=False,
+    checks=None,
+):
+    result = run_case(binary, directory, operation, echo)
+    verifier = default_verifier() if checks is None else checks
+    if isinstance(verifier, tuple):
+        verify, dispatch = verifier
+        enclosed = {f.digest for f in fixtures.values() if f.entry_clock}
+        verify(
+            operation,
+            {f.digest: f.contract for f in fixtures.values()},
+            result,
+            {f.digest: f.single_point for f in fixtures.values() if f.single_point},
+            **({"required_enclosures": enclosed} if enclosed else {}),
+        )
+        key = dispatch(result, required=any(f.keyed for f in fixtures.values()))
+        return result, key
+    key = verifier(directory, operation, result)
+    return result, key
 
 
 def read_clocks(operation, fixtures, output):
@@ -269,8 +502,10 @@ def inventory(root, package_name, operation):
     return found
 
 
-def reference_verifier(reference):
-    """Use the baseline checkout's verification rules and keyed dispatch contract."""
+def reference_verifier(reference, target_dir=None):
+    """Use the baseline checkout's native Rust verifier or legacy Python verification rules."""
+    if (reference / "tools/perf/runners/replay/src/bin/ryo_replay.rs").is_file():
+        return rust_verifier(reference, target_dir)
     path = reference / "ci/scripts/checks/component_replays.py"
     if not path.is_file():
         return None
@@ -300,6 +535,29 @@ def reference_verifier(reference):
     ):
         return None
     if "contracts" in inspect.signature(module.verify_report).parameters:
+        if hasattr(module, "captures"):
+            def verify_legacy_dir(directory, operation, transcript):
+                legacy_fixtures = module.captures(directory, operation)[operation]
+                enclosed = {
+                    f.digest for f in legacy_fixtures.values() if f.entry_clock
+                }
+                module.verify_report(
+                    operation,
+                    {f.digest: f.contract for f in legacy_fixtures.values()},
+                    transcript,
+                    {
+                        f.digest: f.single_point
+                        for f in legacy_fixtures.values()
+                        if f.single_point
+                    },
+                    **({"required_enclosures": enclosed} if enclosed else {}),
+                )
+                return module.dispatched_key(
+                    transcript,
+                    required=any(f.keyed for f in legacy_fixtures.values()),
+                )
+
+            return verify_legacy_dir
         return module.verify_report, module.dispatched_key
 
     # Older checkouts verify a digest multiset. Keep their clock comparisons

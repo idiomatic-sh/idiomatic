@@ -31,6 +31,9 @@ mod rows_test;
 mod suite;
 #[cfg(test)]
 mod suite_test;
+pub mod verify;
+#[cfg(test)]
+mod verify_test;
 
 pub use allocations::run_allocations;
 pub use arguments::{list_conformance, selected_from_args};

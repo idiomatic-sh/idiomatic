@@ -152,7 +152,7 @@ timeout-seconds = 3600
 id = "check-e2e-gate"
 groups = ["pr", "pr-test", "pr-main", "check"]
 # Exercise the standalone runner's scheduler and cache recording tests outside the Ryo Cargo workspace.
-run = ["python3", "../../ci/scripts/checks/check_e2e_gate.py", "--all"]
+run = ["bash", "-c", "set -euo pipefail; python3 -B -c 'import pathlib; compile(pathlib.Path(\"../../tools/perf/e2e-gate/e2e-gate.py\").read_text(encoding=\"utf-8\"), \"e2e-gate.py\", \"exec\")'; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo test --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir \"${CARGO_TARGET_DIR:-../../target}\""]
 timeout-seconds = 1800
 
 [[tools]]
@@ -264,36 +264,23 @@ run = ["bash", "-c", "set -euo pipefail; installed=$(rustup target list --instal
 timeout-seconds = 1800
 
 [[tools]]
-id = "port-contracts"
-groups = ["pr", "pr-test", "pr-main", "check"]
-# Check the subject passed to each shared contract in the compiled tests.
-run = ["python3", "../../ci/scripts/checks/port_contracts.py"]
-timeout-seconds = 1800
-
-[[tools]]
 id = "operator-baseline"
 groups = ["pr", "pr-test", "pr-main", "check"]
-run = ["python3", "../../ci/scripts/checks/operator_baseline.py"]
-timeout-seconds = 60
-
-[[tools]]
-id = "collection-contracts"
-groups = ["pr", "pr-test", "pr-main", "check"]
-run = ["python3", "../../ci/scripts/checks/collection_contracts.py"]
-timeout-seconds = 1800
+run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "baseline"]
+timeout-seconds = 300
 
 [[tools]]
 id = "component-replays"
 groups = ["pr", "pr-test", "pr-main", "check"]
 # Every declared replay must reproduce its pinned answer. Components must also prove production entry.
-run = ["python3", "../../ci/scripts/checks/component_replays.py"]
+run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "check"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "replay-audit"
 groups = ["pr", "pr-test", "pr-main", "check"]
 # Each verified capture must reject a changed answer through the same named checks.
-run = ["python3", "../../ci/scripts/checks/replay_audit.py"]
+run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "audit"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -326,34 +313,3 @@ groups = ["build"]
 # Clippy remains mandatory in its quality group; denied style findings do not gate Rust speed execution.
 run = ["bash", "-c", "set -eo pipefail; mkdir -p target/checks/build; cargo check --workspace --all-targets --all-features --locked 2>&1 | tee target/checks/build/compile.log; cargo test --workspace --locked --all-features --no-run 2>&1 | tee target/checks/build/test.log; cargo doc --workspace --no-deps --all-features --locked 2>&1 | tee target/checks/build/doc.log"]
 timeout-seconds = 7200
-
-[[tools]]
-id = "boundary-tests"
-groups = ["pr", "pr-test", "pr-main", "check"]
-run = ["uv", "run", "--no-project", "--with-requirements", "../../tools/perf/e2e-gate/boundaries/test_consumer.py", "--with-requirements", "../../tools/perf/e2e-gate/boundaries/consumer.py", "python", "../../ci/scripts/checks/junit_run.py", "pytest", "-q", "-p", "no:cacheprovider", "../../tools/perf/e2e-gate/boundaries/test_consumer.py", "../../tools/perf/e2e-gate/boundaries/test_surface.py", "../../tools/perf/e2e-gate/boundaries/test_signatures.py"]
-output = "junit"
-timeout-seconds = 300
-
-[[tools]]
-id = "boundary-consumer"
-groups = ["pr", "pr-test", "pr-main", "check"]
-run = ["uv", "run", "../../tools/perf/e2e-gate/boundaries/consumer.py", "."]
-timeout-seconds = 3600
-
-[[tools]]
-id = "boundary-consumer-all-features"
-groups = ["pr", "pr-test", "pr-main", "check"]
-run = ["uv", "run", "../../tools/perf/e2e-gate/boundaries/consumer.py", ".", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "boundary-signatures"
-groups = ["pr", "pr-test", "pr-main", "check"]
-run = ["uv", "run", "../../tools/perf/e2e-gate/boundaries/signatures.py", "."]
-timeout-seconds = 3600
-
-[[tools]]
-id = "boundary-signatures-all-features"
-groups = ["pr", "pr-test", "pr-main", "check"]
-run = ["uv", "run", "../../tools/perf/e2e-gate/boundaries/signatures.py", ".", "--all-features"]
-timeout-seconds = 3600

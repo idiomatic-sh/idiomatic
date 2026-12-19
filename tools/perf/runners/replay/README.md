@@ -70,7 +70,7 @@ A whole fill on either recorder fails the check.
 
 ## Challenge the verifier
 
-Run `python3 ci/scripts/checks/replay_audit.py` from the repository root. Use
+Run `cargo run --locked --manifest-path projects/ryo/Cargo.toml -p idiomatic-sh-ryo-replay --bin ryo-replay -- audit` from the repository root. Use
 `--package idiomatic-sh-ryo-ryoql --case ryoql.check` for a focused run.
 
 Each operation and capture must first pass every declared comparison and point check.

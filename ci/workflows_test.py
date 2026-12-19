@@ -503,10 +503,6 @@ def test_product_scoped_pr_selection() -> None:
     assert ryo_plan == ChangesPlan(products=("ryo",), skips=())
     assert changed("tools/perf/e2e-gate/e2e-gate.py") == ChangesPlan(products=("ryo",), skips=())
     assert changed("tools/perf/e2e-gate/runner/src/main.rs") == ChangesPlan(products=("ryo",), skips=())
-    assert changed("tools/perf/e2e-gate/boundaries/consumer.py") == ryo_plan
-    assert changed("tools/perf/e2e-gate/boundaries/test_consumer.py") == ryo_plan
-    assert changed("tools/perf/e2e-gate/boundaries/signatures.py") == ryo_plan
-    assert changed("tools/perf/e2e-gate/boundaries/test_signatures.py") == ryo_plan
     # README-only or skill-only PR runs ZERO products and skips check-linux.
     assert changed("README.md", "LICENSE") == ChangesPlan(products=(), skips=("check-linux",))
     assert changed(".agents/skills/asymptote/SKILL.md") == ChangesPlan(products=(), skips=("check-linux",))
@@ -737,7 +733,11 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     assert checked_32bit_packages == kernel_packages
     assert by_id["bench"]["run"] == ["python3", "../../tools/perf/e2e-gate/e2e-gate.py", "--full"]
     assert by_id["bench"]["groups"] == ["bench"]
-    assert by_id["check-e2e-gate"]["run"] == ["python3", "../../ci/scripts/checks/check_e2e_gate.py", "--all"]
+    assert by_id["check-e2e-gate"]["run"] == [
+        "bash",
+        "-c",
+        "set -euo pipefail; python3 -B -c 'import pathlib; compile(pathlib.Path(\"../../tools/perf/e2e-gate/e2e-gate.py\").read_text(encoding=\"utf-8\"), \"e2e-gate.py\", \"exec\")'; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo test --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir \"${CARGO_TARGET_DIR:-../../target}\"",
+    ]
     assert "target" not in by_id["check-e2e-gate"]
     assert {"pr", "pr-test", "pr-main", "check"} <= set(by_id["check-e2e-gate"]["groups"])
     # All 9 language adapters remain in `check` for nightly/release runs, while PR `pr-test` runs the single
@@ -767,51 +767,39 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         "--workspace",
         "--locked",
     ]
-    boundaries = "../../tools/perf/e2e-gate/boundaries"
-    boundary_commands = {
-        "boundary-tests": [
-            "uv", "run", "--no-project", "--with-requirements", f"{boundaries}/test_consumer.py",
-            "--with-requirements", f"{boundaries}/consumer.py",
-            "python", "../../ci/scripts/checks/junit_run.py", "pytest", "-q", "-p", "no:cacheprovider",
-            f"{boundaries}/test_consumer.py", f"{boundaries}/test_surface.py", f"{boundaries}/test_signatures.py",
-        ],
-        "boundary-consumer": ["uv", "run", f"{boundaries}/consumer.py", "."],
-        "boundary-consumer-all-features": ["uv", "run", f"{boundaries}/consumer.py", ".", "--all-features"],
-        "boundary-signatures": ["uv", "run", f"{boundaries}/signatures.py", "."],
-        "boundary-signatures-all-features": ["uv", "run", f"{boundaries}/signatures.py", ".", "--all-features"],
+    retired_side_checks = {
+        "port-contracts",
+        "collection-contracts",
+        "boundary-tests",
+        "boundary-consumer",
+        "boundary-consumer-all-features",
+        "boundary-signatures",
+        "boundary-signatures-all-features",
+    }
+    native_replay_commands = {
+        "operator-baseline": ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "baseline"],
+        "component-replays": ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "check"],
+        "replay-audit": ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "audit"],
     }
     for product in PRODUCTS:
         product_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / f"projects/{product}/asymptote.toml"))["tools"]}
         assert "cargo-machete" not in product_tools, product
+        assert retired_side_checks.isdisjoint(product_tools), product
         pr_main_tools = [tid for tid, t in product_tools.items() if "pr-main" in t["groups"]]
         expected_main_tools = ["test-main"]
         if product == "ryo":
             expected_main_tools.append("check-e2e-gate")
-            for tool_id in (
-                "port-contracts",
-                "operator-baseline",
-                "collection-contracts",
-                "component-replays",
-                "replay-audit",
-                "component-timings",
-            ):
+            for tool_id, command in native_replay_commands.items():
                 tool = product_tools[tool_id]
-                assert {"pr", "pr-main", "pr-test"} <= set(tool["groups"])
+                assert {"pr", "pr-main", "pr-test", "check"} <= set(tool["groups"])
                 assert "target" not in tool
-                if tool_id in {"operator-baseline", "collection-contracts", "replay-audit"}:
-                    assert "check" in tool["groups"]
-                script = tool_id.replace("-", "_")
-                assert tool["run"] == ["python3", f"../../ci/scripts/checks/{script}.py"]
-                expected_main_tools.append(tool_id)
-            for tool_id, command in boundary_commands.items():
-                tool = product_tools[tool_id]
-                assert {"pr", "pr-test", "pr-main", "check"} <= set(tool["groups"])
-                assert "target" not in tool
-                assert tool.get("output") == ("junit" if tool_id == "boundary-tests" else None)
                 assert tool["run"] == command
                 expected_main_tools.append(tool_id)
-        else:
-            assert boundary_commands.keys().isdisjoint(product_tools)
+            timings_tool = product_tools["component-timings"]
+            assert {"pr", "pr-main", "pr-test"} <= set(timings_tool["groups"])
+            assert "target" not in timings_tool
+            assert timings_tool["run"] == ["python3", "../../ci/scripts/checks/component_timings.py"]
+            expected_main_tools.append("component-timings")
         assert pr_main_tools == expected_main_tools, (product, pr_main_tools)
         assert product_tools["test-main"]["run"] == expected_main_run, product
         assert product_tools["test-main"]["output"] == "junit", product

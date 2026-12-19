@@ -1,18 +1,140 @@
+import json
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import replace
 from hashlib import sha256
 
 import pytest
+import tomllib
 
 from ci.scripts.checks import component_timings as timings
-from ci.scripts.checks.component_replays import (
+from ci.scripts.checks.component_timings import (
     ComponentCapture,
+    Contract,
     captures,
-    dispatched_key,
-    verify_report,
 )
-from ci.scripts.checks.component_replays_test import COMPONENT, finished, sample
+
+COMPONENT = Contract()
+
+
+def stub_verifier(directory, operation, transcript):
+    """Lightweight unit-test verifier double; real verification lives in Rust `ryo-replay`."""
+    if "\toracle.value\t" not in transcript:
+        raise ValueError("incomplete named output checks")
+    return None
+
+
+def stub_inventory_loader(directory, selected=None):
+    """Lightweight unit-test inventory double so root CI pytest needs no Rust toolchain build."""
+    fixture_dir = directory / "tests/fixtures"
+    operations = defaultdict(dict)
+    for manifest in sorted(fixture_dir.rglob("case.toml")):
+        raw = manifest.read_bytes()
+        digest = sha256(raw).hexdigest()
+        capture = tomllib.loads(raw.decode())
+        for operation, source in capture.get("components", {}).items():
+            if selected and operation != selected:
+                continue
+            points = [
+                p for p in capture.get("points", []) if p["operation"] == operation
+            ]
+            entry = capture.get("entry_clocks", {}).get(operation)
+            single = entry or (
+                points[0]["point"]
+                if len(points) == 1 and points[0]["calls"] == 1
+                else None
+            )
+            artifacts = []
+            seen = set()
+            for file in capture["files"]:
+                path = file["path"]
+                logical = file.get("literal_path", path)
+                if "literal_path" in file and (
+                    not isinstance(logical, str)
+                    or not logical
+                    or logical.endswith(("/", ".capture"))
+                    or path != logical + ".capture"
+                ):
+                    raise ValueError(f"{manifest}: invalid literal_path for {path}")
+                if logical in seen:
+                    raise ValueError(f"{manifest}: ambiguous workload artifact {logical}")
+                seen.add(logical)
+                artifacts.append((logical, file["sha256"], sorted(file["roles"])))
+            scoped = {
+                "format": capture.get("format", 1),
+                "operations": capture["operations"][operation],
+                "files": sorted(artifacts),
+            }
+            workload = sha256(
+                json.dumps(scoped, sort_keys=True, default=str).encode()
+            ).hexdigest()
+            stored_workload = None
+            if any("literal_path" in f for f in capture["files"]):
+                scoped["files"] = sorted(
+                    (f["path"], f["sha256"], sorted(f["roles"]))
+                    for f in capture["files"]
+                )
+                stored_workload = sha256(
+                    json.dumps(scoped, sort_keys=True, default=str).encode()
+                ).hexdigest()
+            point_summary = tuple(
+                (
+                    p["point"],
+                    tuple(sorted((k, str(v)) for k, v in p.get("counts", {}).items())),
+                )
+                for p in points
+            )
+            operations[operation][manifest.relative_to(fixture_dir).as_posix()] = (
+                ComponentCapture(
+                    digest,
+                    workload,
+                    source,
+                    single,
+                    any(p["point"].endswith(".fill_key") for p in points),
+                    tuple((p["point"], p["calls"]) for p in points if p["calls"] > 0),
+                    Contract(
+                        outputs=frozenset(
+                            capture.get("expected_outputs", {}).get(operation, ())
+                        ),
+                        points=point_summary,
+                        batch_clock=capture.get("batch_clocks", {}).get(operation),
+                    ),
+                    entry,
+                    stored_workload,
+                )
+            )
+    return operations
+
+
+@pytest.fixture(autouse=True)
+def _mock_rust_verifier(monkeypatch):
+    monkeypatch.setattr(timings, "default_verifier", lambda target_dir=None: stub_verifier)
+    monkeypatch.setattr(
+        timings, "default_inventory_loader", lambda target_dir=None: stub_inventory_loader
+    )
+
+
+def sample(digest, name, answer=True):
+    prefix = "CHECK\tPASS\tprobe\t"
+    rows = [prefix + f"capture\tcase corpus={name} digest={digest}"]
+    rows.extend(
+        prefix + f"{stage}\tcorpus={name} sample=1 completed"
+        for stage in ("prepare", "run")
+    )
+    if answer:
+        rows.append(prefix + f"oracle.value\tcorpus={name} sample=1 matched")
+    rows += [
+        prefix + f"component-dispatch-count\tcorpus={name} sample=1 matched",
+        prefix + f"component-entry\tcorpus={name} sample=1 matched",
+        "OPERATIONS\tprobe\tcount=1",
+        f"REPLAY\tprobe\tsample=1\tcorpus={name}\tcapture={digest}\twall_ns=5\tthread_cpu_ns=4",
+    ]
+    return rows
+
+
+def finished(rows):
+    checks = sum(line.startswith("CHECK\t") for line in rows)
+    return "\n".join([*rows, f"CHECK-SUMMARY\tpassed={checks}\tfailed=0"])
 
 FIXTURE = "group/corpus/case.toml"
 KEY = (FIXTURE, "operation", "wall_ns")
@@ -240,6 +362,43 @@ def test_baseline_without_compatible_verifier_is_unpriced(tmp_path):
     assert timings.reference_verifier(tmp_path) is None
 
 
+def test_rust_backed_baseline_uses_native_verifier(tmp_path):
+    cli = tmp_path / "tools/perf/runners/replay/src/bin/ryo_replay.rs"
+    cli.parent.mkdir(parents=True)
+    cli.write_text("fn main() {}\n")
+    verifier = timings.reference_verifier(tmp_path)
+    assert callable(verifier) and not isinstance(verifier, tuple)
+
+
+def test_legacy_baseline_with_captures_uses_its_own_full_contracts(tmp_path):
+    checks = tmp_path / "ci/scripts/checks"
+    checks.mkdir(parents=True)
+    (checks / "component_replays.py").write_text(
+        "from dataclasses import dataclass\n"
+        "@dataclass(frozen=True)\n"
+        "class LegacyContract:\n"
+        "    receipts: dict\n"
+        "    operations: int\n"
+        "@dataclass(frozen=True)\n"
+        "class LegacyCapture:\n"
+        "    digest: str\n"
+        "    contract: LegacyContract\n"
+        "    single_point: str | None = None\n"
+        "    entry_clock: str | None = None\n"
+        "    keyed: bool = False\n"
+        "def captures(directory, selected=None):\n"
+        "    return {'probe': {'case.toml': LegacyCapture('d'*64, LegacyContract({'component-entry': 'matched'}, 1))}}\n"
+        "def verify_report(operation, contracts, stdout, single_points=None, *, required_enclosures=()):\n"
+        "    c = contracts['d'*64]\n"
+        "    assert c.receipts == {'component-entry': 'matched'} and c.operations == 1\n"
+        "def dispatched_key(text, *, required=False):\n"
+        "    return 'legacy-key'\n"
+    )
+    verifier = timings.reference_verifier(tmp_path)
+    assert callable(verifier) and not isinstance(verifier, tuple)
+    assert verifier(tmp_path, "probe", "transcript") == "legacy-key"
+
+
 def test_pr_base_and_push_before_are_taken_from_ci_event(tmp_path, monkeypatch):
     path = tmp_path / "event.json"
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(path))
@@ -273,11 +432,7 @@ def test_gate_exit_for_stable_and_slower_verified_processes(
         }
 
     monkeypatch.setattr(timings, "inventory", inventory)
-    monkeypatch.setattr(
-        timings,
-        "reference_verifier",
-        lambda _: (verify_report, dispatched_key),
-    )
+    monkeypatch.setattr(timings, "reference_verifier", lambda _: stub_verifier)
 
     builds = Counter()
 
@@ -371,7 +526,7 @@ def test_a_priceable_sibling_cannot_mask_loss_of_an_existing_workload(
     monkeypatch.setattr(
         timings,
         "reference_verifier",
-        lambda *_: None if loss == "protocol" else (verify_report, dispatched_key),
+        lambda *_: None if loss == "protocol" else stub_verifier,
     )
     monkeypatch.setattr(timings, "compare", lambda *_: False)
     assert timings.run(tmp_path / "base", tmp_path / "head", tmp_path, None, None) != 0
@@ -632,9 +787,7 @@ def test_moved_component_compares_the_original_and_extracted_binaries(
         ]
 
     monkeypatch.setattr(timings, "packages", packages)
-    monkeypatch.setattr(
-        timings, "reference_verifier", lambda _: (verify_report, dispatched_key)
-    )
+    monkeypatch.setattr(timings, "reference_verifier", lambda _: stub_verifier)
     builds = Counter()
 
     def build(root, package, *_):
@@ -882,9 +1035,7 @@ def test_extended_answers_price_both_original_receipts(
         "packages",
         lambda root, _: [({"name": "library"}, root / "crates/library")],
     )
-    monkeypatch.setattr(
-        timings, "reference_verifier", lambda _: (verify_report, dispatched_key)
-    )
+    monkeypatch.setattr(timings, "reference_verifier", lambda _: stub_verifier)
     monkeypatch.setattr(
         timings, "build_binary", lambda root, *_: root / "crates/library"
     )

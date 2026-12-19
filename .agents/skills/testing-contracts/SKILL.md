@@ -22,17 +22,17 @@ Write the test strategy in the owning Tastemaker spec when defining a role. Give
 
 **Wiring.** [Prove a swap](../interface-ownership/SKILL.md#prove-a-swap) at the promised scope. Run two implementations through the same constructor from a separate caller crate for public DI. Repeat at the component boundary for private DI. Inject a distinctive recorder and verify the expected children ran. Disconnecting a child or substituting a default must fail. Keep behavior, wiring and timing assertions separate.
 
-**Expected outputs.** Pin reference values or effects in a SHA-256 checked artifact with the `expected` role. Derive them independently of the candidate. In `case.toml`, give each `[operations]` key its complete list of comparison names under `[expected_outputs]`. Check actual values, order and errors where applicable. Implement `Counterexample` on the decoded reference. Run `python3 ci/scripts/checks/replay_audit.py` to verify every capture rejects a wrong answer. Preserve counts where possible.
+**Expected outputs.** Pin reference values or effects in a SHA-256 checked artifact with the `expected` role. Derive them independently of the candidate. In `case.toml`, give each `[operations]` key its complete list of comparison names under `[expected_outputs]`. Check actual values, order and errors where applicable. Implement `Counterexample` on the decoded reference. Run `cargo run --locked --manifest-path projects/ryo/Cargo.toml -p idiomatic-sh-ryo-replay --bin ryo-replay -- audit` to verify every capture rejects a wrong answer. Preserve counts where possible.
 
 **Replay clocks.** A component dispatch requires a production source under `[components]`. Verify the first entry against it. Use ordinary recording for a workflow point owned by a benchmark. A matching point name alone cannot establish component entry.
 
 **Focused replay.** From the repository root, run both checks on the same selector. Omit `--case` to check the package, then both filters to verify the corpus.
 
 ```sh
-python3 ci/scripts/checks/component_replays.py --package idiomatic-sh-ryo-operators --case worker.pack
-python3 ci/scripts/checks/replay_audit.py --package idiomatic-sh-ryo-operators --case worker.pack
+cargo run --locked --manifest-path projects/ryo/Cargo.toml -p idiomatic-sh-ryo-replay --bin ryo-replay -- check --package idiomatic-sh-ryo-operators --case worker.pack
+cargo run --locked --manifest-path projects/ryo/Cargo.toml -p idiomatic-sh-ryo-replay --bin ryo-replay -- audit --package idiomatic-sh-ryo-operators --case worker.pack
 ```
 
-**Enforcement.** Tastemaker discovers production roles and checks each manifest. The runner rejects missing comparisons before reporting timings. CI compares output coverage to the PR base. A name alone cannot establish that a comparison is meaningful.
+**Enforcement.** Tastemaker discovers production roles, enforces port and collection contract test structure (rejecting ignored, `#[cfg]`-gated, dead-branch, fake-substituted, or sibling-substituted contract tests), and checks each replay manifest. Native Rust `ryo-replay` executes replays, wrong-answer audits, and operator baselines while rejecting missing comparisons before reporting timings; `component_timings.py` compares replay output coverage and timings against the PR base. A name alone cannot establish that a comparison is meaningful.
 
 **Local and CI.** Use the same commands, fixtures, oracles and thresholds. Filter locally while iterating. To reproduce a PR run, use its actual base with `asymptote check --root projects/ryo --groups pr-test --diff <base-ref>`. Compare timing runs on matched hardware.

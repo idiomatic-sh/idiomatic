@@ -12,6 +12,10 @@ description = "Ryo development tool for sampling and verifying captured producti
 [lib]
 name = "ryo_replay"
 
+[[bin]]
+name = "ryo-replay"
+path = "src/bin/ryo_replay.rs"
+
 [features]
 paired-inputs = ["dep:divan"]
 

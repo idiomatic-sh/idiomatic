@@ -55,6 +55,14 @@ run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^=
 timeout-seconds = 300
 
 [[tools]]
+id = "snapshot-machine-paths"
+groups = ["repository"]
+target = "**"
+# No checked-in compile-fail stderr or insta snapshot leaks an absolute machine path (`/Users/`, `/home/`, `/workspaces/`, `/tmp/`, `C:\`).
+run = ["bash", "-c", "git grep -n -I --untracked -E '/(Users|home|workspaces|tmp)/|[A-Za-z]:\\\\' -- '*.stderr' '*.snap'; [ $? -eq 1 ]"]
+timeout-seconds = 300
+
+[[tools]]
 id = "typos"
 groups = ["repository"]
 target = "**"
@@ -132,7 +140,8 @@ timeout-seconds = 1800
 [[tools]]
 id = "global-tool-dependencies"
 groups = ["repository-nightly"]
-run = ["python3", "ci/scripts/checks/global_tool_dependencies.py", "--fetch"]
+# Native Rust transitive dependency, Cargo.lock checksum, 40-char Git rev, .cargo/config override, and symlink audit for tools/.
+run = ["cargo", "run", "--locked", "--manifest-path", "projects/ryo/Cargo.toml", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "tool-deps", "--fetch"]
 timeout-seconds = 1800
 
 [[tools]]
