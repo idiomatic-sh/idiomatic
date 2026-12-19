@@ -135,6 +135,15 @@ where
     pub stack: Vec<PendingPairFrame<'a, S>>,
 }
 
+/// Whether a two-source `Select` has latched its partner ordinal across `NeedNode` suspensions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PairPartnerChoice {
+    /// Partner not yet chosen.
+    Pending,
+    /// Partner ordinal fixed for the remainder of this `Select` step.
+    Latched(SourceOrdinal),
+}
+
 /// Resumable state held across `NeedNode` suspensions of one `KernelsServicePort::kernel` call.
 pub(crate) struct KernelState<'a, S, Span>
 where
@@ -146,6 +155,8 @@ where
     pub primary_counted: PrimaryCount,
     /// Logical column already bucket-filtered on `run.primary_reader` when opened via `select_bucket`.
     pub primary_bucket: Option<ColumnNumber>,
+    /// Chosen partner ordinal latched across `NeedNode` suspensions in `step_select_pair`.
+    pub pair_partner: PairPartnerChoice,
     /// Active `ANTI_PROBE` instrumentation span when probing an antijoin's right side.
     pub probe_span: Option<Span>,
     /// Active antijoin probe stage once the left input is confirmed non-empty.

@@ -9,7 +9,8 @@ use crate::kernels::concepts::execute::interface::{
     ExecuteServicePort, ExecuteSessionServicePort as _,
 };
 use crate::kernels::concepts::execute::schema::{
-    AntiPhase, KernelDispatch, KernelProgress, KernelState, PairPartner, PrimaryCount, PullRequest,
+    AntiPhase, KernelDispatch, KernelProgress, KernelState, PairPartner, PairPartnerChoice,
+    PrimaryCount, PullRequest,
 };
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
@@ -158,6 +159,49 @@ where
         .run_standard(axis_plan, node, step)?;
         Ok(KernelProgress::Done)
     }
+
+    /// Choose and latch the two-source `Select` partner ordinal across `NeedNode` suspensions.
+    fn pair_partner(
+        &self,
+        node: &'r BoundNode,
+        select: &Selection,
+        args: &SelectArguments,
+        state: &mut KernelState<'r, Store, I::Start>,
+    ) -> SourceOrdinal {
+        if let PairPartnerChoice::Latched(saved) = state.pair_partner {
+            return saved;
+        }
+        let mut chosen = self.0.order.choose_pair_partner(
+            self.0.run.program,
+            node,
+            &self.0.run.buffers.scratch.fills,
+            select.into(),
+            &args.probe,
+        );
+        if self.0.run.primary_reader.is_none()
+            && node.profile.subgraph_may_fault == FaultRisk::Clean
+        {
+            let kept_cand = self.0.order.kept_ordinal(chosen);
+            let kept_absent = matches!(
+                node.producers.get(usize::from(kept_cand)),
+                Some(Producer::Node(id))
+                    if matches!(NodeRows::from((&*self.0.run.buffers, *id)), NodeRows::Absent)
+            );
+            let partner_tiny_ready = matches!(
+                node.producers.get(usize::from(chosen)),
+                Some(Producer::Node(id))
+                    if matches!(
+                        NodeRows::from((&*self.0.run.buffers, *id)),
+                        NodeRows::Materialized(reader) if usize::from(reader.rows()) <= 32
+                    )
+            );
+            if kept_absent && partner_tiny_ready {
+                chosen = kept_cand;
+            }
+        }
+        state.pair_partner = PairPartnerChoice::Latched(chosen);
+        chosen
+    }
 }
 
 impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
@@ -204,34 +248,7 @@ where
             self.0.run.output = NodeTable::Empty;
             return Ok(KernelProgress::Done);
         }
-        let mut partner = self.0.order.choose_pair_partner(
-            self.0.run.program,
-            node,
-            &self.0.run.buffers.scratch.fills,
-            select.into(),
-            &args.probe,
-        );
-        if self.0.run.primary_reader.is_none()
-            && node.profile.subgraph_may_fault == FaultRisk::Clean
-        {
-            let kept_cand = self.0.order.kept_ordinal(partner);
-            let kept_absent = matches!(
-                node.producers.get(usize::from(kept_cand)),
-                Some(Producer::Node(id))
-                    if matches!(NodeRows::from((&*self.0.run.buffers, *id)), NodeRows::Absent)
-            );
-            let partner_tiny_ready = matches!(
-                node.producers.get(usize::from(partner)),
-                Some(Producer::Node(id))
-                    if matches!(
-                        NodeRows::from((&*self.0.run.buffers, *id)),
-                        NodeRows::Materialized(reader) if usize::from(reader.rows()) <= 32
-                    )
-            );
-            if kept_absent && partner_tiny_ready {
-                partner = kept_cand;
-            }
-        }
+        let partner = self.pair_partner(node, select, args, state);
         let kept_ord = self.0.order.kept_ordinal(partner);
         if self.0.run.primary_reader.is_none() {
             let primary_slot = &self.0.run.frame_slots[0];

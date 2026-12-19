@@ -2,7 +2,7 @@
 use super::interface::KernelExecutionServicePort;
 use super::service::KernelExecutionService;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::kernels::concepts::execute::schema::{KernelState, PrimaryCount};
+use crate::kernels::concepts::execute::schema::{KernelState, PairPartnerChoice, PrimaryCount};
 use crate::kernels::constants::ANTI_PROBE;
 use crate::kernels::service_test;
 use crate::kernels::types::Evaluation;
@@ -121,6 +121,7 @@ fn pending<'a, Span>() -> KernelState<'a, Store, Span> {
         axis_plan: None,
         primary_counted: PrimaryCount::Pending,
         primary_bucket: None,
+        pair_partner: PairPartnerChoice::Pending,
         probe_span: None,
         anti_phase: None,
         union_next: 0,

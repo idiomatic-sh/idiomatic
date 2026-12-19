@@ -6,7 +6,9 @@ use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::concepts::execute::interface::{
     ExecuteServicePort, ExecuteSessionServicePort as _,
 };
-use crate::kernels::concepts::execute::schema::{KernelProgress, KernelState, PrimaryCount};
+use crate::kernels::concepts::execute::schema::{
+    KernelProgress, KernelState, PairPartnerChoice, PrimaryCount,
+};
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort as _;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
@@ -373,6 +375,7 @@ where
                     axis_plan: None,
                     primary_counted: PrimaryCount::Pending,
                     primary_bucket: None,
+                    pair_partner: PairPartnerChoice::Pending,
                     probe_span: None,
                     anti_phase: None,
                     union_next: 0,
