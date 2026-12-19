@@ -110,6 +110,15 @@ pub(crate) struct Spread<T> {
     pub values: Vec<T>,
 }
 
+/// One numbered job result buffered on a worker thread before deterministic index-order assembly.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct IndexedOutcome<T> {
+    /// Zero-based job index preserving input ordering.
+    pub job: JobNumber,
+    /// Value returned by the worker for `job`.
+    pub value: T,
+}
+
 /// Static dispatch over the workflow's selected scheduler adapters without trait objects.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SelectedScheduler<S, R> {

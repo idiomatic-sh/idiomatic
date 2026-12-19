@@ -18,6 +18,7 @@ use super::types::{
 };
 use crate::application::budget::factory as budget_factory;
 use crate::application::budget::types::BudgetLimit;
+use crate::application::pipeline::concepts::slot_observer::factory as slot_observer_factory;
 use crate::application::pipeline::errors::PipelineError;
 use crate::application::pipeline::factory as pipeline_factory;
 use crate::application::pipeline::types::{
@@ -209,16 +210,20 @@ fn build_full_disk_use_case(repo: &Path) -> impl QueryUseCase {
         load: uncached_full_load(),
         path_globs: globset_globs::new(Off),
     };
-    let storage = SelectedStorage {
-        corpus: SelectedCorpus::<_, CorpusFake>::Disk(
-            ignore_corpus::new(
-                RootPath::from(repo.to_string_lossy().into_owned()),
-                Vec::new(),
-                SkippedDirectories::default(),
-                Off,
-            ),
+    let corpus = Arc::new(SelectedCorpus::<_, CorpusFake>::Disk(
+        ignore_corpus::new(
             RootPath::from(repo.to_string_lossy().into_owned()),
+            Vec::new(),
+            SkippedDirectories::default(),
+            Off,
         ),
+        RootPath::from(repo.to_string_lossy().into_owned()),
+    ));
+    let observer_host =
+        slot_observer_factory::new(Arc::clone(&corpus), Arc::clone(&domain.answer_codec), Off);
+    let storage = SelectedStorage {
+        corpus,
+        observer_host,
         cache: SelectedCache::<CacheFake, CacheFake, CacheFake>::Memory(CacheFake::new()),
     };
     let runtime = SelectedRuntime {
@@ -440,10 +445,17 @@ fn run_rayon_workers(files: &[(String, String)], workers: u32) -> Result<QueryRe
         load: CountingKernelLoad::new(),
         path_globs: globset_globs::new(rec.clone()),
     };
+    let corpus = Arc::new(SelectedCorpus::<CorpusFake, CorpusFake>::Memory(
+        CorpusFake::from_files(Vec::new()),
+    ));
+    let observer_host = slot_observer_factory::new(
+        Arc::clone(&corpus),
+        Arc::clone(&domain.answer_codec),
+        rec.clone(),
+    );
     let storage = SelectedStorage {
-        corpus: SelectedCorpus::<CorpusFake, CorpusFake>::Memory(
-            CorpusFake::from_files(Vec::new()),
-        ),
+        corpus,
+        observer_host,
         cache: SelectedCache::<CacheFake, CacheFake, CacheFake>::Memory(CacheFake::new()),
     };
     let runtime = SelectedRuntime {
@@ -649,16 +661,23 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
         load: CountingKernelLoad::new(),
         path_globs: globset_globs::new(kit.clone()),
     };
-    let storage = SelectedStorage {
-        corpus: SelectedCorpus::<_, CorpusFake>::Disk(
-            ignore_corpus::new(
-                RootPath::from(root.to_string_lossy().into_owned()),
-                Vec::new(),
-                SkippedDirectories::default(),
-                kit.clone(),
-            ),
+    let corpus = Arc::new(SelectedCorpus::<_, CorpusFake>::Disk(
+        ignore_corpus::new(
             RootPath::from(root.to_string_lossy().into_owned()),
+            Vec::new(),
+            SkippedDirectories::default(),
+            kit.clone(),
         ),
+        RootPath::from(root.to_string_lossy().into_owned()),
+    ));
+    let observer_host = slot_observer_factory::new(
+        Arc::clone(&corpus),
+        Arc::clone(&domain.answer_codec),
+        kit.clone(),
+    );
+    let storage = SelectedStorage {
+        corpus,
+        observer_host,
         cache: SelectedCache::<CacheFake, CacheFake, CacheFake>::Memory(CacheFake::new()),
     };
     let runtime = SelectedRuntime {
@@ -954,10 +973,17 @@ where
         load: CountingKernelLoad::new(),
         path_globs: globset_globs::new(rec.clone()),
     };
+    let corpus = Arc::new(SelectedCorpus::<CorpusFake, CorpusFake>::Memory(
+        CorpusFake::from_files(vec![corpus_file("a.txt", b"hello")]),
+    ));
+    let observer_host = slot_observer_factory::new(
+        Arc::clone(&corpus),
+        Arc::clone(&domain.answer_codec),
+        rec.clone(),
+    );
     let storage = SelectedStorage {
-        corpus: SelectedCorpus::<CorpusFake, CorpusFake>::Memory(CorpusFake::from_files(vec![
-            corpus_file("a.txt", b"hello"),
-        ])),
+        corpus,
+        observer_host,
         cache: SelectedCache::<CacheFake, CacheFake, CacheFake>::Memory(CacheFake::new()),
     };
     let runtime = SelectedRuntime {

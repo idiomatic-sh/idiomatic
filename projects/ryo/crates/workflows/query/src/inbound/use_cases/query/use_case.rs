@@ -10,6 +10,7 @@ use super::types::{
     RunRequest, SelectedHeadings, SessionReportOutput, UnreadFile,
 };
 use crate::application::budget::interface::BudgetServicePort;
+use crate::application::budget::types::{BudgetGateFailure, BudgetGateMode};
 use crate::application::pipeline::interface::{
     CheckedPipelineServicePort as _, PipelineServicePort,
 };
@@ -92,15 +93,16 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
         query: &RyoQlQuery,
     ) -> Result<Vec<ColumnName>, QueryDiagnostic> {
         match &self.headings {
-            SelectedHeadings::Port(port) => port
-                .headings(query)
-                .map(|items| {
-                    items
-                        .into_iter()
-                        .map(|heading| ColumnName::from(heading.as_ref().to_owned()))
-                        .collect()
-                })
-                .map_err(|err| QueryDiagnostic::from(err.to_string())),
+            SelectedHeadings::Port(port) => match port.headings(query) {
+                Ok(items) => {
+                    let mut columns = Vec::with_capacity(items.len());
+                    for heading in items {
+                        columns.push(ColumnName::from(heading.as_ref().to_owned()));
+                    }
+                    Ok(columns)
+                }
+                Err(err) => Err(QueryDiagnostic::from(err.to_string())),
+            },
             SelectedHeadings::Custom(callback) => callback(query),
         }
     }
@@ -134,9 +136,16 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
                 for (idx, query) in request.queries.iter().enumerate() {
                     let ordinal = idx.saturating_add(1_usize);
                     let label = WrittenText::from(format!("{ordinal:0>width$}"));
-                    let id = RuleId::try_from(label).map_err(|err| QueryError::Query {
-                        reason: format!("invalid rule identifier for query `{ordinal}`: {err}"),
-                    })?;
+                    let id = match RuleId::try_from(label) {
+                        Ok(id) => id,
+                        Err(err) => {
+                            return Err(QueryError::Query {
+                                reason: format!(
+                                    "invalid rule identifier for query `{ordinal}`: {err}"
+                                ),
+                            });
+                        }
+                    };
                     rule_ids.push(id.clone());
                     let _prev = rules.insert(
                         id,
@@ -185,26 +194,31 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
         limit: MaxRows,
         plurality: QueryPlurality,
     ) -> RunReport {
-        self.instruments
-            .measure(QueryUseCasePoint::RowsReport.into(), || {
-                let projected = self.decode.project_rows(
-                    heading_names,
-                    &report.decoded.rows,
-                    RowLimit::from(limit),
-                    plurality,
-                );
-                RunReport {
-                    columns: projected.columns,
-                    rows: projected
-                        .rows
-                        .into_iter()
-                        .map(QueryTableRow::from)
-                        .collect(),
-                    unread: report.unread.into_iter().map(UnreadFile::from).collect(),
-                    total: projected.total,
-                    shown: projected.shown,
-                }
-            })
+        let point = PointName::from(QueryUseCasePoint::RowsReport);
+        let start = self.instruments.enter(point);
+        let projected = self.decode.project_rows(
+            heading_names,
+            &report.decoded.rows,
+            RowLimit::from(limit),
+            plurality,
+        );
+        let mut rows = Vec::with_capacity(projected.rows.len());
+        for row in projected.rows {
+            rows.push(QueryTableRow::from(row));
+        }
+        let mut unread = Vec::with_capacity(report.unread.len());
+        for item in report.unread {
+            unread.push(UnreadFile::from(item));
+        }
+        let finished = RunReport {
+            columns: projected.columns,
+            rows,
+            unread,
+            total: projected.total,
+            shown: projected.shown,
+        };
+        self.instruments.leave(start, &[]);
+        finished
     }
 
     /// Reads the configured memory budget ceiling through the unified budget service.
@@ -213,47 +227,13 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
         let mem_start = self.instruments.enter(mem_point);
         let reading = self.budget.read_limit();
         self.instruments.leave(mem_start, &[]);
-        reading.map_err(|err| QueryError::Io {
-            what: FailedPort::Memory,
-            reason: err.to_string(),
-        })
-    }
-
-    /// Probes resident memory against `budget`, returning [`QueryError::MemoryBudgetExceeded`] if
-    /// over budget or [`QueryError::Io`] on a memory probe failure.
-    fn check_memory_within(&self, budget: MemoryBytes, plans: &[RuleId]) -> Result<(), QueryError> {
-        let mem_point = PointName::from(QueryUseCasePoint::RowsMemory);
-        let mem_start = self.instruments.enter(mem_point);
-        let probe = self.budget.check_within(budget);
-        self.instruments.leave(mem_start, &[]);
-        let reading = probe.map_err(|err| QueryError::Io {
-            what: FailedPort::Memory,
-            reason: err.to_string(),
-        })?;
-        if reading.check == BudgetCheck::Exceeds {
-            return Err(QueryError::MemoryBudgetExceeded {
-                used: u64::from(reading.used),
-                budget: u64::from(reading.limit),
-                plans: plans.to_vec(),
-            });
+        match reading {
+            Ok(bytes) => Ok(bytes),
+            Err(err) => Err(QueryError::Io {
+                what: FailedPort::Memory,
+                reason: err.to_string(),
+            }),
         }
-        Ok(())
-    }
-
-    /// Checks resident memory against the unified budget service for `query` / `query_batch`.
-    fn check_batch_budget(&self, plans: &[RuleId]) -> Result<(), QueryError> {
-        let reading = self.budget.measure().map_err(|err| QueryError::Io {
-            what: FailedPort::Memory,
-            reason: err.to_string(),
-        })?;
-        if reading.check == BudgetCheck::Exceeds {
-            return Err(QueryError::MemoryBudgetExceeded {
-                used: u64::from(reading.used),
-                budget: u64::from(reading.limit),
-                plans: plans.to_vec(),
-            });
-        }
-        Ok(())
     }
 
     /// Executes the full validated `rows` flow and returns the finished table or refusal.
@@ -269,21 +249,50 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
         };
         let planned = self.prepare_request(&request, plurality)?;
         let budget = self.read_memory_budget()?;
+        let gate_mode = BudgetGateMode::Within {
+            limit: budget,
+            point: PointName::from(QueryUseCasePoint::RowsMemory),
+        };
+        if let Err(failure) = self.budget.publish_gate(gate_mode)() {
+            return Err(match failure {
+                BudgetGateFailure::Unreadable(err) => QueryError::Io {
+                    what: FailedPort::Memory,
+                    reason: err.to_string(),
+                },
+                BudgetGateFailure::Exceeded { used, limit } => QueryError::MemoryBudgetExceeded {
+                    used: u64::from(used),
+                    budget: u64::from(limit),
+                    plans: planned.rule_ids,
+                },
+            });
+        }
 
-        self.check_memory_within(budget, &planned.rule_ids)?;
-
-        let checked = <E::Pipeline as PipelineServicePort>::Checked::from((&self.pipeline, || {
-            self.check_memory_within(budget, &planned.rule_ids)
-        }))
-        .execute_checked(vec![planned.query_request]);
+        let gate = self.budget.publish_gate(gate_mode);
+        let checked = <E::Pipeline as PipelineServicePort>::Checked::from((&self.pipeline, gate))
+            .execute_checked(vec![planned.query_request]);
         let mut answers = checked.results;
         let Some(first) = answers.pop() else {
             return Err(QueryError::Execution {
                 reason: EMPTY_PIPELINE_RESULT_MESSAGE.to_owned(),
             });
         };
-        let report = first.map_err(|err| QueryError::from_rows_pipeline(err, plurality))?;
-        checked.publish_gate?;
+        let report = match first {
+            Ok(report) => report,
+            Err(err) => return Err(QueryError::from_rows_pipeline(err, plurality)),
+        };
+        if let Err(failure) = checked.publish_gate {
+            return Err(match failure {
+                BudgetGateFailure::Unreadable(err) => QueryError::Io {
+                    what: FailedPort::Memory,
+                    reason: err.to_string(),
+                },
+                BudgetGateFailure::Exceeded { used, limit } => QueryError::MemoryBudgetExceeded {
+                    used: u64::from(used),
+                    budget: u64::from(limit),
+                    plans: planned.rule_ids,
+                },
+            });
+        }
 
         Ok(self.finish_report(&planned.heading_names, report, request.limit, plurality))
     }
@@ -291,14 +300,12 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
 
 impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
     fn query(&self, request: BatchQueryRequest) -> Result<QueryReport, QueryError> {
-        self.query_batch(vec![request])
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| {
-                Err(QueryError::Execution {
-                    reason: EMPTY_PIPELINE_RESULT_MESSAGE.to_owned(),
-                })
-            })
+        match self.query_batch(vec![request]).into_iter().next() {
+            Some(result) => result,
+            None => Err(QueryError::Execution {
+                reason: EMPTY_PIPELINE_RESULT_MESSAGE.to_owned(),
+            }),
+        }
     }
 
     fn query_batch(
@@ -308,31 +315,60 @@ impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
         let point = PointName::from(QueryUseCasePoint::Call);
         let start = self.instruments.enter(point);
         let batch_len = requests.len();
-        let plans: Vec<RuleId> = requests
-            .iter()
-            .flat_map(|req| req.rules.keys().cloned())
-            .collect();
-        let answers = if let Err(budget_err) = self.check_batch_budget(&plans) {
+        let mut plans = Vec::new();
+        for req in &requests {
+            for key in req.rules.keys() {
+                plans.push(key.clone());
+            }
+        }
+        let answers = if let Err(failure) = self.budget.publish_gate(BudgetGateMode::Effective)() {
+            let budget_err = match failure {
+                BudgetGateFailure::Unreadable(err) => QueryError::Io {
+                    what: FailedPort::Memory,
+                    reason: err.to_string(),
+                },
+                BudgetGateFailure::Exceeded { used, limit } => QueryError::MemoryBudgetExceeded {
+                    used: u64::from(used),
+                    budget: u64::from(limit),
+                    plans,
+                },
+            };
             vec![Err(budget_err); batch_len]
         } else {
-            let internal_requests = requests.into_iter().map(CorpusQueryRequest::from).collect();
+            let mut internal_requests = Vec::with_capacity(batch_len);
+            for req in requests {
+                internal_requests.push(CorpusQueryRequest::from(req));
+            }
+            let gate = self.budget.publish_gate(BudgetGateMode::Effective);
             let checked =
-                <E::Pipeline as PipelineServicePort>::Checked::from((&self.pipeline, || {
-                    self.check_batch_budget(&plans)
-                }))
-                .execute_checked(internal_requests);
-            let gate_err = checked.publish_gate.err();
-            checked
-                .results
-                .into_iter()
-                .map(|result| match result {
+                <E::Pipeline as PipelineServicePort>::Checked::from((&self.pipeline, gate))
+                    .execute_checked(internal_requests);
+            let gate_err = match checked.publish_gate {
+                Ok(()) => None,
+                Err(BudgetGateFailure::Unreadable(err)) => Some(QueryError::Io {
+                    what: FailedPort::Memory,
+                    reason: err.to_string(),
+                }),
+                Err(BudgetGateFailure::Exceeded { used, limit }) => {
+                    Some(QueryError::MemoryBudgetExceeded {
+                        used: u64::from(used),
+                        budget: u64::from(limit),
+                        plans,
+                    })
+                }
+            };
+            let mut mapped = Vec::with_capacity(checked.results.len());
+            for result in checked.results {
+                let entry = match result {
                     Ok(report) => match &gate_err {
                         Some(err) => Err(err.clone()),
                         None => Ok(QueryReport::from(report)),
                     },
                     Err(err) => Err(QueryError::from(err)),
-                })
-                .collect()
+                };
+                mapped.push(entry);
+            }
+            mapped
         };
         self.instruments
             .outcome(point, OutcomeName::from(QueryUseCaseOutcome::Completed));

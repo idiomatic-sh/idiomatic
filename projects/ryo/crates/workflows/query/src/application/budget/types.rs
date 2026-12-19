@@ -1,5 +1,6 @@
 //! Closed instrumentation vocabulary for the `budget` application service.
 use super::constants::{OUTCOME_EXCEEDS, OUTCOME_FITS, OUTCOME_READ_ERROR, POINT_BUDGET_CHECK};
+use crate::outbound::memory::errors::MemoryError;
 use crate::outbound::memory::types::MemoryBytes;
 use instrumentation::{OutcomeName, PointName};
 use ryo_engine::rule_budget::types::BudgetCheck;
@@ -13,6 +14,34 @@ pub(crate) struct BudgetProbe {
     pub(crate) limit: MemoryBytes,
     /// Verdict comparing `used` against `limit`.
     pub(crate) check: BudgetCheck,
+}
+
+/// Selects how a pre-publish budget gate checks resident memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BudgetGateMode {
+    /// Enforce a pre-read ceiling and record the check under `point`.
+    Within {
+        /// Resident-memory ceiling in bytes.
+        limit: MemoryBytes,
+        /// Measuring point timed around the resident-memory probe.
+        point: PointName,
+    },
+    /// Enforce the configured effective cap without opening an extra span.
+    Effective,
+}
+
+/// Typed failure reported by a pre-publish resident-memory gate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum BudgetGateFailure {
+    /// Reading the ceiling or resident memory failed.
+    Unreadable(MemoryError),
+    /// Resident memory exceeded the configured budget ceiling.
+    Exceeded {
+        /// Observed resident bytes.
+        used: MemoryBytes,
+        /// Configured ceiling in bytes.
+        limit: MemoryBytes,
+    },
 }
 
 /// How the resident-memory cap is determined for a [`super::service::BudgetService`].

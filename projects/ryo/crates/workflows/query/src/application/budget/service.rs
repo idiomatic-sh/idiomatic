@@ -1,6 +1,8 @@
 //! Enforce the caller's fixed limit with a fresh memory reading before each rule.
 use super::interface::BudgetServicePort;
-use super::types::{BudgetLimit, BudgetOutcome, BudgetPoint, BudgetProbe};
+use super::types::{
+    BudgetGateFailure, BudgetGateMode, BudgetLimit, BudgetOutcome, BudgetPoint, BudgetProbe,
+};
 use crate::outbound::memory::errors::MemoryError;
 use crate::outbound::memory::interface::MemoryOutboundPort;
 use crate::outbound::memory::types::{MemoryBytes, SelectedMemory};
@@ -102,6 +104,33 @@ impl<M: MemoryOutboundPort, I: Instruments> BudgetServicePort for BudgetService<
     fn measure(&self) -> Result<BudgetProbe, MemoryError> {
         let limit = self.resolve_effective_limit()?;
         self.check_within(limit)
+    }
+
+    fn publish_gate(
+        &self,
+        mode: BudgetGateMode,
+    ) -> impl FnOnce() -> Result<(), BudgetGateFailure> + Send + '_ {
+        move || {
+            let probe = match mode {
+                BudgetGateMode::Within { limit, point } => {
+                    let start = self.kit.enter(point);
+                    let reading = self.check_within(limit);
+                    self.kit.leave(start, &[]);
+                    reading
+                }
+                BudgetGateMode::Effective => self.measure(),
+            };
+            match probe {
+                Ok(reading) if reading.check == BudgetCheck::Exceeds => {
+                    Err(BudgetGateFailure::Exceeded {
+                        used: reading.used,
+                        limit: reading.limit,
+                    })
+                }
+                Ok(_) => Ok(()),
+                Err(err) => Err(BudgetGateFailure::Unreadable(err)),
+            }
+        }
     }
 }
 

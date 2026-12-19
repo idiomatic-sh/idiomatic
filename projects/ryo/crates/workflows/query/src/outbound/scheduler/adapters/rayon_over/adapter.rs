@@ -6,7 +6,7 @@ use crate::outbound::scheduler::interface::{
     OwnerRunServicePort, SchedulerOutboundPort, SpreadRunServicePort, WorkersRunServicePort,
 };
 use crate::outbound::scheduler::types::{
-    JobCount, JobNumber, SchedulerCount, SchedulerOutcome, SchedulerPoint, Spread,
+    IndexedOutcome, JobCount, JobNumber, SchedulerCount, SchedulerOutcome, SchedulerPoint, Spread,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rayon::ThreadPool;
@@ -54,6 +54,21 @@ impl Drop for AbortOnUnwind<'_> {
             self.aborted.store(true, Ordering::Release);
         }
     }
+}
+
+/// Flattens worker buckets back into deterministic job-index order without inheriting outer closure generics.
+fn collect_indexed_outcomes<T>(buckets: Vec<Vec<IndexedOutcome<T>>>, total: JobCount) -> Vec<T> {
+    let mut ordered: Vec<IndexedOutcome<T>> =
+        Vec::with_capacity(usize::try_from(u32::from(total)).unwrap_or(0_usize));
+    for mut bucket in buckets {
+        ordered.append(&mut bucket);
+    }
+    ordered.sort_unstable_by_key(|entry| entry.job);
+    let mut values = Vec::with_capacity(ordered.len());
+    for entry in ordered {
+        values.push(entry.value);
+    }
+    values
 }
 
 /// Scheduler adapter dispatching work over an owned Rayon [`OwnedPoolConnection`].
@@ -125,7 +140,7 @@ impl<I: Instruments, F> RayonSpreadWriter<'_, I, F> {
         let caller_thread = thread::current().id();
         let queue = Mutex::new(jobs.into_iter().enumerate());
         let aborted = AtomicBool::new(false);
-        let mut buckets: Vec<Vec<(usize, T)>> =
+        let mut buckets: Vec<Vec<IndexedOutcome<T>>> =
             std::iter::repeat_with(Vec::new).take(active).collect();
         let instruments = &self.adapter.instruments;
         let work_ref = &self.work;
@@ -147,23 +162,24 @@ impl<I: Instruments, F> RayonSpreadWriter<'_, I, F> {
                         };
                         let number = JobNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
                         let _job_guard = instruments.span(SchedulerPoint::Job.into());
-                        let _off_owner_guard = (thread::current().id() != caller_thread)
-                            .then(|| instruments.span(SchedulerPoint::OffOwnerJob.into()));
+                        let _off_owner_guard = if thread::current().id() == caller_thread {
+                            None
+                        } else {
+                            Some(instruments.span(SchedulerPoint::OffOwnerJob.into()))
+                        };
                         let mut abort_guard = AbortOnUnwind::arm(aborted_ref);
                         let value = work_ref(number, job);
                         abort_guard.disarm();
-                        bucket.push((index, value));
+                        bucket.push(IndexedOutcome { job: number, value });
                     }
                 });
             }
         });
 
-        let mut ordered: Vec<(usize, T)> = Vec::with_capacity(total);
-        for mut bucket in buckets {
-            ordered.append(&mut bucket);
-        }
-        ordered.sort_unstable_by_key(|(index, _)| *index);
-        let values = ordered.into_iter().map(|(_, value)| value).collect();
+        let values = collect_indexed_outcomes(
+            buckets,
+            JobCount::from(u32::try_from(total).unwrap_or(u32::MAX)),
+        );
         Spread { values }
     }
 }
@@ -241,14 +257,17 @@ impl<I, F> RayonOwnerWriter<'_, I, F> {
         }
         let task = Mutex::new(Some(self.work));
         let output: Mutex<Option<T>> = Mutex::new(None);
-        drop(pool.broadcast(|worker| {
-            if worker.index() == 0_usize
-                && let Some(callable) = task.lock().unwrap_or_else(PoisonError::into_inner).take()
-            {
-                let value = callable();
-                *output.lock().unwrap_or_else(PoisonError::into_inner) = Some(value);
-            }
-        }));
+        pool.scope(|scope| {
+            scope.spawn_broadcast(|_scope, worker| {
+                if worker.index() == 0_usize
+                    && let Some(callable) =
+                        task.lock().unwrap_or_else(PoisonError::into_inner).take()
+                {
+                    let value = callable();
+                    *output.lock().unwrap_or_else(PoisonError::into_inner) = Some(value);
+                }
+            });
+        });
         output
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -364,7 +383,7 @@ where
         let caller_thread = thread::current().id();
         let queue = Mutex::new(0_usize..total);
         let aborted = AtomicBool::new(false);
-        let mut buckets: Vec<Vec<(usize, T)>> =
+        let mut buckets: Vec<Vec<IndexedOutcome<T>>> =
             std::iter::repeat_with(Vec::new).take(total).collect();
         let instruments = &self.adapter.instruments;
         let work_ref = &self.work;
@@ -386,22 +405,20 @@ where
                         };
                         let number = JobNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
                         let _job_guard = instruments.span(SchedulerPoint::Job.into());
-                        let _off_owner_guard = (thread::current().id() != caller_thread)
-                            .then(|| instruments.span(SchedulerPoint::OffOwnerJob.into()));
+                        let _off_owner_guard = if thread::current().id() == caller_thread {
+                            None
+                        } else {
+                            Some(instruments.span(SchedulerPoint::OffOwnerJob.into()))
+                        };
                         let mut abort_guard = AbortOnUnwind::arm(aborted_ref);
                         let value = work_ref(number, share);
                         abort_guard.disarm();
-                        bucket.push((index, value));
+                        bucket.push(IndexedOutcome { job: number, value });
                     }
                 });
             }
         });
-        let mut ordered: Vec<(usize, T)> = Vec::with_capacity(total);
-        for mut bucket in buckets {
-            ordered.append(&mut bucket);
-        }
-        ordered.sort_unstable_by_key(|(index, _)| *index);
-        let values = ordered.into_iter().map(|(_, value)| value).collect();
+        let values = collect_indexed_outcomes(buckets, share);
         self.adapter
             .instruments
             .outcome(SchedulerPoint::Spread.into(), SchedulerOutcome::Ran.into());

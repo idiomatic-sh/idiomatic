@@ -15,6 +15,7 @@ use super::types::{
 use crate::application::budget::factory as budget_factory;
 use crate::application::budget::interface::BudgetServicePort;
 use crate::application::budget::types::BudgetLimit;
+use crate::application::pipeline::concepts::slot_observer::factory as slot_observer_factory;
 use crate::application::pipeline::factory as pipeline_factory;
 use crate::application::pipeline::interface::PipelineServicePort;
 use crate::application::pipeline::types::{
@@ -605,7 +606,7 @@ pub(crate) fn test_domain<Rt, I>(
     kit: I,
 ) -> PipelineDomain<
     impl AdmitServicePort,
-    impl AnswerCodecServicePort,
+    Arc<impl AnswerCodecServicePort>,
     impl KeyInputsServicePort,
     impl BatchDecodeServicePort<Kit = I>,
     Rt,
@@ -618,7 +619,7 @@ where
 {
     let cat = catalog_factory::catalog(kit.clone());
     let admit = admit_factory::new(kit.clone());
-    let answer_codec = answer_codec_factory::new(kit.clone());
+    let answer_codec = Arc::new(answer_codec_factory::new(kit.clone()));
     let key_inputs = key_inputs_factory::new(answer_codec_factory::new(kit.clone()), kit.clone());
     let batch_decode = batch_decode_factory::new(
         decode_factory::new(ryo_engine::answers::factory::new(kit.clone()), kit.clone()),
@@ -733,10 +734,17 @@ where
         load,
         path_globs: globset_globs::new(rec.clone()),
     };
+    let corpus = Arc::new(SelectedCorpus::<CorpusFake, CorpusFake>::Memory(
+        CorpusFake::from_files(options.corpus_files),
+    ));
+    let observer_host = slot_observer_factory::new(
+        Arc::clone(&corpus),
+        Arc::clone(&domain.answer_codec),
+        rec.clone(),
+    );
     let storage = SelectedStorage {
-        corpus: SelectedCorpus::<CorpusFake, CorpusFake>::Memory(CorpusFake::from_files(
-            options.corpus_files,
-        )),
+        corpus,
+        observer_host,
         cache: SelectedCache::<CacheFake, CacheFake, CacheFake>::Memory(options.cache),
     };
     let scheduler = if options.fail_scheduler {

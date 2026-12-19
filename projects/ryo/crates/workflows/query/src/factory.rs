@@ -3,6 +3,7 @@
 
 use crate::application::budget::factory as budget_factory;
 use crate::application::budget::types::BudgetLimit;
+use crate::application::pipeline::concepts::slot_observer::factory as slot_observer_factory;
 use crate::application::pipeline::factory as pipeline_factory;
 use crate::application::pipeline::types::{
     CorePipelineParts, PipelineDomain, SelectedCache, SelectedCorpus, SelectedRefusal,
@@ -36,8 +37,9 @@ use crate::inbound::use_cases::query::factory as query_use_case_factory;
 use crate::inbound::use_cases::query::interface::QueryUseCase;
 use crate::inbound::use_cases::query::types::{
     CacheSelection, CorpusSelection, MemorySelection, QueryConfig, QueryCrossFileWiring,
-    QueryDiagnostic, QueryEvaluateWiring, QueryHeadingsSelection, QueryWiring, RefusalAttribution,
-    RefusalSelection, SchedulerSelection, SelectedHeadings, SessionReportSelection,
+    QueryDiagnostic, QueryEvaluateWiring, QueryHeadingsSelection, QueryMemoryBytes, QueryWiring,
+    RefusalAttribution, RefusalSelection, SchedulerSelection, SelectedHeadings,
+    SessionReportSelection,
 };
 use crate::outbound::cache::adapters::{
     discard::factory as discard_cache, file::factory as file_cache, memory::factory as memory_cache,
@@ -54,7 +56,8 @@ use crate::outbound::corpus::types::{CorpusFile, SkippedDirectories};
 use crate::outbound::load::adapters::programs::factory as programs_load;
 use crate::outbound::load::interface::LoadOutboundPort;
 use crate::outbound::load::types::{
-    LoadBuildIdentity, LoadGroup, LoadPackBytes, LoadPackFault, PackCachePolicy, PackKeyBytes,
+    LoadBuildIdentity, LoadGroup, LoadGroupKey, LoadPackBytes, LoadPackFault, PackCachePolicy,
+    PackKeyBytes,
 };
 use crate::outbound::memory::adapters::sysinfo::factory as sysinfo_memory;
 use crate::outbound::memory::interface::MemoryOutboundPort;
@@ -96,7 +99,9 @@ use ryo_language::connection::concepts::language_port::interface::LanguagePortSe
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_programs::load::interface::LoadServicePort;
+use ryo_programs::load::types::{LoadRequest, LoadedRules, Programs};
 use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort;
+use ryo_programs::program_snapshot::types::{ProgramsRestoreFault, ProgramsSnapshot};
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
@@ -245,9 +250,7 @@ where
     let refusal = match refusal {
         RefusalSelection::Unspanned => SelectedRefusal::Port(unspanned_refusal::new(kit.clone())),
         RefusalSelection::Custom(explain_refusal) => {
-            SelectedRefusal::Custom(move |query: &RyoQlQuery, hosted: &[HostedRelation]| {
-                Refusal::from(explain_refusal(query, hosted))
-            })
+            SelectedRefusal::Custom(wrap_custom_refusal(explain_refusal))
         }
     };
     let headings = match headings {
@@ -264,8 +267,15 @@ where
         load,
         path_globs: globset_globs::new(kit.clone()),
     };
+    let corpus = Arc::new(build_corpus(config.corpus, kit.clone()));
+    let observer_host = slot_observer_factory::new(
+        Arc::clone(&corpus),
+        Arc::clone(&domain.answer_codec),
+        kit.clone(),
+    );
     let storage = SelectedStorage {
-        corpus: build_corpus(config.corpus, kit.clone()),
+        corpus,
+        observer_host,
         cache: build_cache(config.cache, kit.clone()),
     };
     let runtime = SelectedRuntime {
@@ -438,12 +448,8 @@ where
         },
         MemorySelection::Fixed { budget, resident } => ConfiguredMemory {
             memory: SelectedMemory::Fixed {
-                budget: budget
-                    .map(|bytes| MemoryBytes::from(bytes.0))
-                    .map_err(|reason| MemoryFailure::from(reason.0)),
-                resident: resident
-                    .map(|bytes| MemoryBytes::from(bytes.0))
-                    .map_err(|reason| MemoryFailure::from(reason.0)),
+                budget: map_memory_reading(budget),
+                resident: map_memory_reading(resident),
             },
             limit: BudgetLimit::Probed,
         },
@@ -456,7 +462,7 @@ fn build_pipeline_domain<Rt, I>(
     kit: I,
 ) -> PipelineDomain<
     impl AdmitServicePort,
-    impl AnswerCodecServicePort,
+    Arc<impl AnswerCodecServicePort>,
     impl KeyInputsServicePort,
     impl BatchDecodeServicePort<Kit = I>,
     Rt,
@@ -469,7 +475,7 @@ where
 {
     let cat = build_catalog(kit.clone());
     let admit = admit_factory::new(kit.clone());
-    let answer_codec = answer_codec_factory::new(kit.clone());
+    let answer_codec = Arc::new(answer_codec_factory::new(kit.clone()));
     let key_inputs = key_inputs_factory::new(answer_codec_factory::new(kit.clone()), kit.clone());
     let batch_decode = batch_decode_factory::new(
         decode_factory::new(ryo_engine::answers::factory::new(kit.clone()), kit.clone()),
@@ -534,44 +540,123 @@ where
     Snap: ProgramSnapshotServicePort<Instruments = I> + Clone + Send + Sync,
     I: Instruments,
 {
-    let frame_codec = Arc::new(build_pack_frame_codec(
-        build_catalog(kit.clone()),
-        snapshots,
-        kit.clone(),
-    ));
-    let pack_version = frame_codec_version(frame_codec.as_ref());
-    let pack_keys = pack_key::factory::new(
-        build_catalog(kit.clone()),
-        build_catalog(kit.clone()),
-        kit.clone(),
-    );
-    let encoder = Arc::clone(&frame_codec);
-    let decoder = frame_codec;
+    let pack_version = pack_frame_version(&snapshots, &kit);
     programs_load::new(
-        move |req| loader.load(req),
+        wrap_programs_loader(loader),
         policy,
-        move |build, group| compute_outbound_group_key(&pack_keys, pack_version, build, group),
-        move |build, key, programs| {
-            encoder
-                .encode_pack(
-                    &PackBuildIdentity(build.0.clone()),
-                    PackGroupKey(key.0),
-                    programs,
-                )
-                .map(|encoded| LoadPackBytes(encoded.0))
-                .map_err(map_pack_frame_fault)
-        },
-        move |bytes, build, key| {
-            decoder
-                .decode_pack(
-                    EncodedPack(bytes.0),
-                    &PackBuildIdentity(build.0.clone()),
-                    PackGroupKey(key.0),
-                )
-                .map_err(map_pack_frame_fault)
-        },
+        build_pack_key_fn(pack_version, kit.clone()),
+        build_pack_encode_fn(snapshots.clone(), kit.clone()),
+        build_pack_decode_fn(snapshots, kit.clone()),
         kit,
     )
+}
+
+/// Builds the `.ryopack` key closure locally so its mangled type carries only `<I>`.
+fn build_pack_key_fn<I>(
+    pack_version: PackVersion,
+    kit: I,
+) -> impl Fn(&LoadBuildIdentity, &LoadGroup<'_>) -> PackKeyBytes + Send + Sync
+where
+    I: Instruments,
+{
+    let pack_keys =
+        pack_key::factory::new(build_catalog(kit.clone()), build_catalog(kit.clone()), kit);
+    move |build, group| compute_outbound_group_key(&pack_keys, pack_version, build, group)
+}
+
+/// Builds the `.ryopack` encoder closure locally so its mangled type carries only `<Snap, I>`.
+fn build_pack_encode_fn<Snap, I>(
+    snapshots: Snap,
+    kit: I,
+) -> impl Fn(&LoadBuildIdentity, LoadGroupKey, &Programs) -> Result<LoadPackBytes, LoadPackFault>
++ Send
++ Sync
+where
+    Snap: ProgramSnapshotServicePort<Instruments = I> + Clone + Send + Sync,
+    I: Instruments,
+{
+    let encoder = build_pack_frame_codec(snapshots, kit);
+    move |build, key, programs| match encoder.encode_pack(
+        &PackBuildIdentity(build.0.clone()),
+        PackGroupKey(key.0),
+        programs,
+    ) {
+        Ok(pack) => Ok(LoadPackBytes(pack.0)),
+        Err(fault) => Err(map_pack_frame_fault(fault)),
+    }
+}
+
+/// Builds the `.ryopack` decoder closure locally so its mangled type carries only `<Snap, I>`.
+fn build_pack_decode_fn<Snap, I>(
+    snapshots: Snap,
+    kit: I,
+) -> impl Fn(LoadPackBytes, &LoadBuildIdentity, LoadGroupKey) -> Result<Programs, LoadPackFault>
++ Send
++ Sync
+where
+    Snap: ProgramSnapshotServicePort<Instruments = I> + Clone + Send + Sync,
+    I: Instruments,
+{
+    let decoder = build_pack_frame_codec(snapshots, kit);
+    move |bytes, build, key| match decoder.decode_pack(
+        EncodedPack(bytes.0),
+        &PackBuildIdentity(build.0.clone()),
+        PackGroupKey(key.0),
+    ) {
+        Ok(loaded) => Ok(loaded),
+        Err(fault) => Err(map_pack_frame_fault(fault)),
+    }
+}
+
+/// Resolves the active `.ryopack` schema version without expanding `FrameCodecService` into callers.
+fn pack_frame_version<Snap, I>(snapshots: &Snap, kit: &I) -> PackVersion
+where
+    Snap: ProgramSnapshotServicePort<Instruments = I> + Clone + Send + Sync,
+    I: Instruments,
+{
+    let codec = build_pack_frame_codec(snapshots.clone(), kit.clone());
+    frame_codec_version(&codec)
+}
+
+/// Wraps a caller-supplied refusal callback without capturing outer factory type parameters.
+fn wrap_custom_refusal<Rf>(
+    explain_refusal: Rf,
+) -> impl Fn(&RyoQlQuery, &[HostedRelation]) -> Refusal + Send + Sync
+where
+    Rf: Fn(&RyoQlQuery, &[HostedRelation]) -> RefusalAttribution + Send + Sync,
+{
+    move |query: &RyoQlQuery, hosted: &[HostedRelation]| {
+        Refusal::from(explain_refusal(query, hosted))
+    }
+}
+
+/// Converts one fixed memory reading from public boundary DTOs into outbound memory types.
+fn map_memory_reading(
+    reading: Result<QueryMemoryBytes, QueryDiagnostic>,
+) -> Result<MemoryBytes, MemoryFailure> {
+    match reading {
+        Ok(bytes) => Ok(MemoryBytes::from(bytes.0)),
+        Err(reason) => Err(MemoryFailure::from(reason.0)),
+    }
+}
+
+/// Wraps a `LoadServicePort` into a 1-generic closure so `LoadProgramsAdapter` stays compact.
+fn wrap_programs_loader<Load>(loader: Load) -> impl Fn(LoadRequest<'_>) -> LoadedRules + Send + Sync
+where
+    Load: LoadServicePort + Send + Sync,
+{
+    move |req| loader.load(req)
+}
+
+/// Wraps a `ProgramSnapshotServicePort` into a minimal-generic snapshot restorer.
+fn wrap_restore_programs<Snap, I>(
+    snapshots: Snap,
+) -> impl Fn(ProgramsSnapshot) -> Result<Programs, ProgramsRestoreFault> + Send + Sync
+where
+    Snap: ProgramSnapshotServicePort<Instruments = I> + Send + Sync,
+    I: Instruments,
+{
+    move |snapshot| snapshots.restore_programs(snapshot)
 }
 
 /// Maps a domain `.ryopack` framing fault into its outbound load equivalent.
@@ -590,16 +675,15 @@ const fn map_pack_frame_fault(fault: PackFrameFault) -> LoadPackFault {
 }
 
 /// Assembles the full domain `.ryopack` frame codec wired to program snapshots.
-fn build_pack_frame_codec<Cat, Snap, I>(
-    catalog: Cat,
+fn build_pack_frame_codec<Snap, I>(
     snapshots: Snap,
     instruments: I,
 ) -> impl FrameCodecServicePort<Instruments = I>
 where
-    Cat: CatalogServicePort + Send + Sync,
     Snap: ProgramSnapshotServicePort<Instruments = I> + Clone + Send + Sync,
     I: Instruments,
 {
+    let catalog = build_catalog(instruments.clone());
     let wire = pack_wire::factory::new(instruments.clone());
     let ops = operator_codec::factory::new(wire.clone(), catalog, instruments.clone());
     let args = call_args_codec::factory::new(wire.clone(), ops.clone(), instruments.clone());
@@ -625,11 +709,7 @@ where
         snapshots.clone(),
         instruments.clone(),
     );
-    frame_codec::factory::new(
-        payload,
-        move |snapshot| snapshots.restore_programs(snapshot),
-        instruments,
-    )
+    frame_codec::factory::new(payload, wrap_restore_programs(snapshots), instruments)
 }
 
 /// Computes the outbound `.ryopack` canonical key bytes for one [`LoadGroup`].

@@ -5,7 +5,7 @@
     reason = "hex-replays places bench case modules directly under benches/inbound/use_cases and benches/outbound/<port>"
 )]
 use application::budget::{BudgetCheckReplay, BudgetReadErrorReplay, BudgetReplay, bind_budget};
-use application::pipeline::{PipelineReplay, bind_pipeline, bind_scope};
+use application::pipeline::{PipelineReplay, SlotObserverReplay, bind_pipeline, bind_scope};
 use application::spread::SpreadReplay;
 use divan::{Bencher, Divan};
 use domain::admit::AdmissionGroupsReplay;
@@ -133,6 +133,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<OverlayMergerReplay, _>(&dir, pipeline_component)?;
     suite.run_corpus_matrix_with::<ShardPlannerReplay, _>(&dir, pipeline_component)?;
     suite.run_corpus_matrix_with::<SlotDecoderReplay, _>(&dir, pipeline_component)?;
+    suite.run_corpus_matrix_with::<SlotObserverReplay, _>(&dir, pipeline_component)?;
     suite.run_corpus_matrix_with::<RowProjectorReplay, _>(&dir, rows_component)?;
     suite.run_corpus_matrix_with::<ScopeReplay<true>, _>(&dir, |kit| {
         (kit, bind_scope::<ComponentKit>)

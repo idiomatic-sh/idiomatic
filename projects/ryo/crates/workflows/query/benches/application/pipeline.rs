@@ -11,7 +11,8 @@ use ryo_query::inbound::use_cases::query::types::{
     SessionReportSelection,
 };
 use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
 };
 use std::path::Path;
 use tempfile::TempDir;
@@ -141,4 +142,67 @@ where
     let (uc, _scans) =
         fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, kit);
     uc
+}
+
+/// One production call of `query.query.read` (`application/pipeline/concepts/slot_observer`)
+/// executing a single materialized corpus file through the real pipeline and observer service.
+pub(crate) struct SlotObserverReplay;
+
+impl<U, Bind> ReplayCase<RecordingKit, (RecordingKit, Bind)> for SlotObserverReplay
+where
+    U: QueryUseCase + 'static,
+    Bind: FnOnce(&Path, ComponentKit) -> U,
+{
+    const OPERATION: OperationId = OperationId::new("query.query.read");
+    type Prepared = PipelineState<U>;
+    type Expected = Vec<String>;
+    type Output<'a>
+        = Result<Vec<String>, ReplayError>
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        (kit, bind): (RecordingKit, Bind),
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let mut fixture = memory::load_corpus(capture)?;
+        fixture.files.truncate(1);
+        fixture.rules.truncate(1);
+        let first_file = fixture
+            .files
+            .first()
+            .ok_or_else(|| ReplayError::new("corpus fixture requires at least one file"))?;
+        let first_rule = fixture
+            .rules
+            .first()
+            .ok_or_else(|| ReplayError::new("corpus fixture requires at least one rule"))?;
+        let expected = vec![format!(
+            "query.pipeline\tok\trows=1\titems={}:Value(Number({})):1",
+            first_rule.id, first_file.lines,
+        )];
+        let repo_dir = memory::materialize_corpus(&fixture)?;
+        let service = bind(repo_dir.path(), kit.at_point("query.query.read"));
+        Ok(Preparation {
+            prepared: PipelineState {
+                fixture,
+                repo_dir,
+                service,
+            },
+            expected,
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        execute_pipeline(&state.service, &state.fixture, state.repo_dir.path())
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        match actual {
+            Ok(rows) => memory::matches_rows(checks, "query.pipeline summary", expected, &rows),
+            Err(err) => checks.check("query.pipeline summary", Err(err)),
+        }
+    }
 }

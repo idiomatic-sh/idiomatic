@@ -2,6 +2,7 @@
 //! routing, worker scanning, cross-file evaluation, decoding, session reporting, and bounded
 //! in-session caching.
 
+pub(crate) mod concepts;
 pub(crate) mod constants;
 pub(crate) mod errors;
 pub(crate) mod factory;

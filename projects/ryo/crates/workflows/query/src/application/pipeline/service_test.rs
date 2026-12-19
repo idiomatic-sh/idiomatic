@@ -1,5 +1,6 @@
 //! Behavioral proofs for [`super::service::PipelineService`], bounded
 //! [`super::types::SessionCacheState`], and all [`super::errors::PipelineError`] variants.
+use super::concepts::slot_observer::factory as slot_observer_factory;
 use super::constants::{
     DISK_OBSERVATION_LOG, FNV1A_OFFSET_BASIS, FNV1A_PRIME, MAX_CONCURRENT_GIANT_FILES,
     MAX_SCAN_SHARDS, SESSION_CACHE,
@@ -874,9 +875,10 @@ where
         instruments.clone(),
     )
     .capture();
+    let answer_codec = Arc::new(answer_codec);
     let domain = PipelineDomain {
         admit,
-        answer_codec,
+        answer_codec: Arc::clone(&answer_codec),
         key_inputs,
         batch_decode,
         route,
@@ -891,8 +893,12 @@ where
         load: parts.load,
         path_globs: parts.path_globs,
     };
+    let corpus = Arc::new(SelectedCorpus::<Co, Co>::Memory(parts.corpus));
+    let observer_host =
+        slot_observer_factory::new(Arc::clone(&corpus), answer_codec, instruments.clone());
     let storage = SelectedStorage {
-        corpus: SelectedCorpus::<Co, Co>::Memory(parts.corpus),
+        corpus,
+        observer_host,
         cache: SelectedCache::<Ca, Ca, Ca>::Discard(parts.cache),
     };
     let runtime = SelectedRuntime {

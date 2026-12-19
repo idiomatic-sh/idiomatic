@@ -2,26 +2,30 @@
 
 //! Nine-step query execution pipeline (`PipelineService<E>`) owning bounded `SessionCache`,
 //! disk-observation recording project bridges, and full scan/cross-file/cache orchestration.
+use super::concepts::slot_observer::interface::{
+    SlotObserverServicePort, SlotObserverSessionServicePort,
+};
+use super::concepts::slot_observer::types::ReadMeasurement;
 use super::constants::{
-    CHANGED_WHILE_READING_MESSAGE, CROSS_FILE_FAILED_MESSAGE, DISK_OBSERVATION_LOG,
-    FNV1A_OFFSET_BASIS, FNV1A_PRIME, GIANT_FILE_BYTES, MAX_CONCURRENT_GIANT_FILES, MAX_SCAN_SHARDS,
-    MISSING_PROGRAMS_MESSAGE, MISSING_RESULT_MESSAGE, MISSING_SOURCE_MESSAGE, NOT_A_FILE_MESSAGE,
-    RECOGNIZED_LANGUAGE_SEED, ROOT_NOT_DIR_MESSAGE, SESSION_CACHE, STAMP_DIGEST_BUFFER_BYTES,
-    STAMP_DIGEST_DOMAIN, UNCLAIMED_LANGUAGE_REASON, UNREADABLE_ENTRY_MESSAGE,
+    CHANGED_WHILE_READING_MESSAGE, CROSS_FILE_FAILED_MESSAGE, FNV1A_OFFSET_BASIS, FNV1A_PRIME,
+    GIANT_FILE_BYTES, MAX_CONCURRENT_GIANT_FILES, MAX_SCAN_SHARDS, MISSING_PROGRAMS_MESSAGE,
+    MISSING_RESULT_MESSAGE, MISSING_SOURCE_MESSAGE, NOT_A_FILE_MESSAGE, RECOGNIZED_LANGUAGE_SEED,
+    ROOT_NOT_DIR_MESSAGE, SESSION_CACHE, STAMP_DIGEST_BUFFER_BYTES, STAMP_DIGEST_DOMAIN,
+    UNCLAIMED_LANGUAGE_REASON, UNREADABLE_ENTRY_MESSAGE,
 };
 use super::errors::PipelineError;
 use super::interface::{CheckedPipelineServicePort, PipelineServicePort, SlotProjectServicePort};
 use super::types::{
     AdmittedSlot, BatchCounters, CachedAdmission, CachedCatalogDigest, CachedProgramGroup,
     CaseSource, CheckedBatchResult, CompiledSlotGlobs, Corpus, CorpusQueryRequest, DigestRecording,
-    DiskAccess, DiskObservationLog, ExecutedSlotReport, ExtractedInventory, FinishedObservations,
-    GiantGateState, HeldBytes, HeldFile, HeldReadFailure, HeldSource, ListedSlot, LoadedGroupState,
-    MaxConcurrentGiantFiles, MaxScanShards, ObservationCompleteness, PendingAdmission,
-    PipelineDomain, PipelineParts, PipelineReport, Port, PublishEligibility, QueryCount,
-    QueryOutcome, QueryPoint, ReadFailureKind, RecordedObservations, RuleGlobs, ScanShardOutputs,
-    SelectedCache, SelectedCorpus, SelectedRefusal, SelectedSessionReport, SessionCache,
-    SessionCacheState, ShardWorkerResult, SlotProjectInit, SlotProjectPhase, StampMatch,
-    UnclaimedPolicy, Unread, WorkerFileDigest, WorkerReadFailure, WorkerScanFailure,
+    DiskAccess, ExecutedSlotReport, ExtractedInventory, GiantGateState, HeldBytes, HeldFile,
+    HeldReadFailure, HeldSource, ListedSlot, LoadedGroupState, MaxConcurrentGiantFiles,
+    MaxScanShards, ObservationCompleteness, PendingAdmission, PipelineDomain, PipelineParts,
+    PipelineReport, Port, PublishEligibility, QueryCount, QueryOutcome, QueryPoint,
+    ReadFailureKind, RuleGlobs, ScanShardOutputs, SelectedCache, SelectedCorpus, SelectedRefusal,
+    SelectedSessionReport, SessionCache, SessionCacheState, ShardWorkerResult, SlotProjectInit,
+    SlotProjectPhase, StampMatch, UnclaimedPolicy, Unread, WorkerFileDigest, WorkerReadFailure,
+    WorkerScanFailure,
 };
 use crate::domain::admit::errors::AdmitError;
 use crate::domain::admit::interface::AdmitServicePort;
@@ -94,8 +98,8 @@ use ryo_engine::cross_file::interface::{
 };
 use ryo_engine::cross_file::types::{
     ClosedPopulations, ClosedRule, CrossFileAnswer, CrossFileAnswers, CrossFileRequest,
-    CrossFileRun, Handover, Handovers, ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot,
-    RequestFile, TransferVocabulary,
+    CrossFileRun, Handover, Handovers, ProjectAuthority, ProjectInputs, ProjectRoot, RequestFile,
+    TransferVocabulary,
 };
 use ryo_engine::scan::errors::ScanError;
 use ryo_engine::scan::interface::{
@@ -109,15 +113,11 @@ use ryo_engine::scan::types::{
     ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanTarget, ScanVocabulary, SelectionNumber,
 };
 use ryo_engine::screen::types::ScreenRequirements;
-use ryo_engine::source_read::interface::SourceReadServicePort as CrossFileSource;
-use ryo_engine::source_read::types::ProjectSource;
 use ryo_language::author::types::{
-    Bytes, DependencyFingerprint, EntryObservation, FilePath, GivenProjectInventory,
-    ObservedEntries, ObservedEntryState, PrimaryFileRole, ProjectDependency,
-    ProjectDependencyState, ProjectInventoryCompleteness, ProjectSearchScope, RootPath, SourcePath,
+    DependencyFingerprint, EntryObservation, FilePath, ObservedEntryState, PrimaryFileRole,
+    ProjectDependency, ProjectDependencyState, ProjectInventoryCompleteness, RootPath, SourcePath,
     ToolMessage,
 };
-use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
 use ryo_language::connection::concepts::language_port::types::{LanguageNumber, ManifestReading};
 use ryo_language::connection::concepts::manifest::types::Refused;
@@ -141,7 +141,7 @@ use ryo_relations::catalog::types::{
 };
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::interface::DescriptionServicePort as _;
-use ryo_relations::description::types::{HostedRelation, LanguageName};
+use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::ryo_ql_syntax::schema::{CatalogIdentity, QueryModuleCatalog, RyoQlQuery};
 use ryo_table::table::types::{Count, NameText};
 use ryo_table::tables::types::WorkerShare;
@@ -152,7 +152,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::vec::Drain;
+use std::vec::{Drain, IntoIter};
 
 /// Collaborator environment binding all static ports, domain services, engine services, and
 /// measurement kit for [`PipelineService`].
@@ -213,6 +213,8 @@ pub(super) trait PipelineEnv: Send + Sync {
     type EnginePlan: EnginePlanServicePort;
     /// Relation catalog service for project scope and provenance queries.
     type Catalog: CatalogServicePort + Send + Sync;
+    /// Narrow per-slot project observer host bound only to corpus and answer-codec ports.
+    type ObserverHost: SlotObserverServicePort;
 }
 
 /// Cross-file answer table type alias for a pipeline environment `E`.
@@ -245,6 +247,7 @@ pub(super) struct BoundPipelineEnv<
     Rt,
     Ep,
     Cat,
+    ObsHost,
 > {
     /// Cross-file collaborator type marker.
     cross_file: PhantomData<fn() -> Cf>,
@@ -296,6 +299,8 @@ pub(super) struct BoundPipelineEnv<
     engine_plan: PhantomData<fn() -> Ep>,
     /// Catalog collaborator type marker.
     catalog: PhantomData<fn() -> Cat>,
+    /// Per-slot observer host type marker.
+    observer_host: PhantomData<fn() -> ObsHost>,
 }
 
 impl<
@@ -324,6 +329,7 @@ impl<
     Rt,
     Ep,
     Cat,
+    ObsHost,
 > PipelineEnv
     for BoundPipelineEnv<
         Cf,
@@ -351,6 +357,7 @@ impl<
         Rt,
         Ep,
         Cat,
+        ObsHost,
     >
 where
     Cf: CrossFileServicePort<Instruments = I>,
@@ -383,6 +390,7 @@ where
     Rt: RouteServicePort,
     Ep: EnginePlanServicePort,
     Cat: CatalogServicePort + Send + Sync,
+    ObsHost: SlotObserverServicePort,
 {
     type CrossFile = Cf;
     type Scan = Sc;
@@ -409,6 +417,7 @@ where
     type Route = Rt;
     type EnginePlan = Ep;
     type Catalog = Cat;
+    type ObserverHost = ObsHost;
 }
 
 /// Type alias for the bound outbound/engine parts struct of a [`PipelineEnv`].
@@ -418,7 +427,7 @@ type EnvParts<E> = PipelineParts<
     <E as PipelineEnv>::Language,
     <E as PipelineEnv>::Load,
     <E as PipelineEnv>::PathGlobs,
-    SelectedCorpus<<E as PipelineEnv>::DiskCorpus, <E as PipelineEnv>::MemoryCorpus>,
+    Arc<SelectedCorpus<<E as PipelineEnv>::DiskCorpus, <E as PipelineEnv>::MemoryCorpus>>,
     SelectedCache<
         <E as PipelineEnv>::DiscardCache,
         <E as PipelineEnv>::MemoryCache,
@@ -436,7 +445,7 @@ type EnvParts<E> = PipelineParts<
 /// Type alias for the bound domain services struct of a [`PipelineEnv`].
 type EnvDomain<E> = PipelineDomain<
     <E as PipelineEnv>::Admit,
-    <E as PipelineEnv>::AnswerCodec,
+    Arc<<E as PipelineEnv>::AnswerCodec>,
     <E as PipelineEnv>::KeyInputs,
     <E as PipelineEnv>::BatchDecode,
     <E as PipelineEnv>::Route,
@@ -823,6 +832,8 @@ pub(super) struct PipelineService<E: PipelineEnv> {
     row_keeping: RowKeeping,
     /// Whether unclaimed non-code files are surfaced in `PipelineReport::unread`.
     unclaimed_policy: UnclaimedPolicy,
+    /// Narrow per-slot observer host bound only to corpus and answer-codec ports.
+    observer_host: E::ObserverHost,
 }
 
 impl<E: PipelineEnv> Debug for PipelineService<E> {
@@ -832,54 +843,120 @@ impl<E: PipelineEnv> Debug for PipelineService<E> {
     }
 }
 
-/// Unified per-slot project and source reader switching cleanly between physical and overlay phases.
-pub(super) struct SlotProjectReader<'a, E: PipelineEnv> {
-    /// Owning pipeline service supplying corpus and answer-codec ports.
+/// Binary-searches sorted `slot_files` for `target` without creating a closure inside a generic impl.
+fn find_held_file_index(slot_files: &[HeldFile], target: SourcePath<'_>) -> Option<FileIndex> {
+    match slot_files.binary_search_by(|held| held.path.as_ref().cmp(target.as_ref())) {
+        Ok(idx) => Some(FileIndex::from(idx)),
+        Err(_) => None,
+    }
+}
+
+/// Builds a `FilePath -> FileId` index for host relation table resolution.
+fn build_path_index(paths: &[FilePath]) -> BTreeMap<FilePath, FileId> {
+    let mut path_index = BTreeMap::new();
+    for (idx, path) in paths.iter().enumerate() {
+        let _prev = path_index.insert(
+            path.clone(),
+            FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+        );
+    }
+    path_index
+}
+
+/// Sorts per-file scan outcomes by [`FileIndex`] without inheriting outer `PipelineEnv` generics.
+fn sort_file_outcomes_by_index<A>(outcomes: &mut [FileOutcomes<A>]) {
+    outcomes.sort_by_key(|entry| entry.file_index);
+}
+
+/// Builds per-group cross-file [`RequestFile`] slices respecting any `ClosedInventory::Listed` filter.
+fn build_cross_file_group_files<'r>(
+    cf_groups: &[CrossFileGroup],
+    slot_files: &[HeldFile],
+    req_files: &[RequestFile<'r>],
+    project_inventory: &[FilePath],
+    inventory: &ClosedInventory,
+) -> Vec<Vec<RequestFile<'r>>> {
+    let restrict_to_listed = matches!(inventory, ClosedInventory::Listed(_));
+    let mut group_file_vecs = Vec::with_capacity(cf_groups.len());
+    for group in cf_groups {
+        let mut files = Vec::with_capacity(group.files.len());
+        for &idx in &group.files {
+            let file_idx = usize::from(idx);
+            if restrict_to_listed {
+                let Some(held) = slot_files.get(file_idx) else {
+                    continue;
+                };
+                if project_inventory.binary_search(&held.path).is_err() {
+                    continue;
+                }
+            }
+            if let Some(req_file) = req_files.get(file_idx) {
+                files.push(req_file.clone());
+            }
+        }
+        group_file_vecs.push(files);
+    }
+    group_file_vecs
+}
+
+/// Whether the worker should attempt a non-blocking deferred giant claim after finishing a regular file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DeferredCheck {
+    /// Do not probe the deferred queue before advancing the current shard.
+    Idle,
+    /// Attempt one non-blocking deferred giant claim before pulling the next regular file.
+    AfterRegular,
+}
+
+/// Mutable shard-drain and active-job cursor owned by one worker inside [`SlotProjectReader::run_single_worker`].
+struct WorkerJobCursor<Start> {
+    /// Active shard iterator currently being drained.
+    current_shard: Option<IntoIter<FileIndex>>,
+    /// Active job span and scanned-file counter for the current shard or drained giant file.
+    active_job: Option<ActiveJobSpan<Start>>,
+    /// Whether the previous regular file scan should be followed by one non-blocking deferred probe.
+    deferred_check: DeferredCheck,
+}
+
+/// Active `query.query.job` span token and processed file count.
+struct ActiveJobSpan<Start> {
+    /// Span token returned by `Instruments::enter`.
+    start: Start,
+    /// Number of files scanned within this span.
+    files: Count,
+}
+
+/// One scheduled file scan paired with any RAII giant-file concurrency permit guarding it.
+struct ScheduledFileScan<'a> {
+    /// Target file index within the admitted slot.
+    file_index: FileIndex,
+    /// Giant-file permit dropped explicitly once the scan finishes or automatically on unwind.
+    permit: Option<GiantFilePermit<'a>>,
+}
+
+/// Unified per-slot execution reader owning the narrow project observer and worker queues.
+pub(super) struct SlotProjectReader<'a, E: PipelineEnv, O> {
+    /// Owning pipeline service supplying scan, cross-file, routing, and decoding ports.
     service: &'a PipelineService<E>,
-    /// Paths supplied via `given_sources` or `beside` overlays.
-    overlay_paths: &'a BTreeSet<FilePath>,
-    /// Supplied entry inventory in input order.
-    given_inventory: &'a GivenProjectInventory,
-    /// Search scope declared on the request.
-    search_scope: &'a ProjectSearchScope,
-    /// Whether physical disk observation is permitted after overlay checks.
-    disk_access: DiskAccess,
-    /// Admitted slot files sorted by path for stamped lazy reads and digest checks.
-    slot_files: &'a [HeldFile],
-    /// Active phase (`Physical` or `Overlay`).
-    phase: SlotProjectPhase,
+    /// Narrow `FileProject` + `CrossFileSource` observer passed into `ryo_engine`.
+    observer: O,
     /// Populated per-file project tables for this slot.
     population: Option<[SlotPopulation<E>; 1]>,
     /// Single-element host table slice bound to this slot's validated host relations.
     hosts: Option<[<E::Route as RouteServicePort>::Host; 1]>,
-    /// Per-file content digests computed during parallel scan for cross-file read verification.
-    scanned_digests: BTreeMap<FileIndex, ContentDigest>,
-    /// Thread-safe recorder capturing physical disk observations and lazy read failures.
-    observations: DiskObservationLog,
     /// Shared shard work queue drained across parallel scan workers.
     shards: MaxScanShards,
     /// Synchronized concurrency gate for bounded giant-file admission.
     giant_gate: MaxConcurrentGiantFiles,
 }
 
-impl<'a, E: PipelineEnv> From<(&'a PipelineService<E>, SlotProjectInit<'a>)>
-    for SlotProjectReader<'a, E>
-{
-    fn from((service, init): (&'a PipelineService<E>, SlotProjectInit<'a>)) -> Self {
+impl<'a, E: PipelineEnv, O> From<(&'a PipelineService<E>, O)> for SlotProjectReader<'a, E, O> {
+    fn from((service, observer): (&'a PipelineService<E>, O)) -> Self {
         Self {
             service,
-            overlay_paths: init.overlay_paths,
-            given_inventory: init.given_inventory,
-            search_scope: init.search_scope,
-            disk_access: init.disk_access,
-            slot_files: init.slot_files,
-            phase: SlotProjectPhase::Physical,
+            observer,
             population: None,
             hosts: None,
-            scanned_digests: BTreeMap::new(),
-            observations: DiskObservationLog {
-                inner: Mutex::new(RecordedObservations::default()),
-            },
             shards: MaxScanShards {
                 queue: Mutex::new(VecDeque::new()),
             },
@@ -892,117 +969,7 @@ impl<'a, E: PipelineEnv> From<(&'a PipelineService<E>, SlotProjectInit<'a>)>
     }
 }
 
-impl<E: PipelineEnv> SlotProjectReader<'_, E> {
-    /// Resolves one path strictly from the in-memory `given_inventory` without probing disk.
-    fn observe_given_only(&self, path: &Path) -> ObservedEntryState {
-        if let Some(raw) = path.to_str() {
-            let file_path = FilePath::from(raw.to_owned());
-            if let Some(found) = self
-                .given_inventory
-                .entries
-                .iter()
-                .find(|entry| entry.path == file_path)
-            {
-                return found.state;
-            }
-        }
-        if self.given_inventory.completeness
-            == ProjectInventoryCompleteness::CompleteWithinDeclaredScope
-        {
-            ObservedEntryState::Missing
-        } else {
-            ObservedEntryState::Unknown
-        }
-    }
-
-    /// Looks up or probes one physical disk entry once per slot execution, never probing disk when
-    /// `disk_access` is [`DiskAccess::GivenOnly`].
-    fn observe_disk_in_slot(&self, path: &Path) -> ObservedEntryState {
-        if self.disk_access == DiskAccess::GivenOnly {
-            return self.observe_given_only(path);
-        }
-        if let Some(raw) = path.to_str() {
-            let key = FilePath::from(raw.to_owned());
-            let guard = self
-                .observations
-                .inner
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if let Some(&cached) = guard.entries.get(&key) {
-                return cached;
-            }
-        }
-        let state = self.service.corpus_observe_entry(path);
-        self.record_observation(path, state);
-        state
-    }
-
-    /// Records one physical disk observation into this slot's bounded observation log, marking the
-    /// slot unpublishable if two observations for the same path disagree.
-    fn record_observation(&self, path: &Path, state: ObservedEntryState) {
-        let mut guard = self
-            .observations
-            .inner
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let Some(raw) = path.to_str() {
-            let key = FilePath::from(raw.to_owned());
-            if let Some(&existing) = guard.entries.get(&key) {
-                if existing != state {
-                    guard.completeness = ObservationCompleteness::UnrecordableSeen;
-                }
-            } else if guard.entries.len() < DISK_OBSERVATION_LOG {
-                let _prev = guard.entries.insert(key, state);
-            } else {
-                guard.completeness = ObservationCompleteness::UnrecordableSeen;
-            }
-        } else {
-            guard.completeness = ObservationCompleteness::UnrecordableSeen;
-        }
-    }
-
-    /// Records one cross-file lazy on-disk read failure or digest mismatch under the bounded cap.
-    fn record_read_failure(&self, file_index: FileIndex, failure: HeldReadFailure) {
-        let mut guard = self
-            .observations
-            .inner
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if guard.read_failures.contains_key(&file_index)
-            || guard.read_failures.len() < DISK_OBSERVATION_LOG
-        {
-            let _inserted = guard.read_failures.entry(file_index).or_insert(failure);
-        } else {
-            guard.completeness = ObservationCompleteness::UnrecordableSeen;
-        }
-    }
-
-    /// Drains lazy disk read failures into `worker_failures` and extracts recorded disk observations.
-    fn finish_observations(
-        &self,
-        worker_failures: &mut BTreeMap<FileIndex, HeldReadFailure>,
-    ) -> FinishedObservations {
-        let mut guard = self
-            .observations
-            .inner
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        for (file_index, failure) in std::mem::take(&mut guard.read_failures) {
-            let _inserted = worker_failures.entry(file_index).or_insert(failure);
-        }
-        FinishedObservations {
-            entries: guard
-                .entries
-                .iter()
-                .map(|(path, &state)| EntryObservation {
-                    path: path.clone(),
-                    state,
-                })
-                .collect(),
-            completeness: guard.completeness,
-        }
-    }
-
+impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E, O> {
     /// Prepares per-file project tables, host tables, and the slot execution plan.
     fn plan_slot(
         &mut self,
@@ -1020,7 +987,7 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
         let project_inventory = canonical_project_inventory(slot);
         let population = <E::CrossFile as CrossFileServicePort>::Project::from((
             &self.service.parts.cross_file,
-            &*self,
+            &self.observer,
         ))
         .project_population(
             &loaded.programs,
@@ -1034,11 +1001,12 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
                 given_inventory: &slot.listed.request.given_project_inventory,
             },
         );
-        let project_reach: Vec<ProjectReach> = (0_usize..rule_count)
-            .map(|idx| {
-                population.per_file(RuleOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX)))
-            })
-            .collect();
+        let mut project_reach = Vec::with_capacity(rule_count);
+        for idx in 0_usize..rule_count {
+            project_reach.push(
+                population.per_file(RuleOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX))),
+            );
+        }
         let plan = self
             .service
             .domain
@@ -1049,19 +1017,7 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
                 &project_reach,
                 self.service.effective_row_keeping(&slot.listed.request),
             );
-        let path_index: BTreeMap<FilePath, FileId> = slot
-            .listed
-            .paths
-            .as_ref()
-            .iter()
-            .enumerate()
-            .map(|(idx, path)| {
-                (
-                    path.clone(),
-                    FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
-                )
-            })
-            .collect();
+        let path_index = build_path_index(slot.listed.paths.as_ref());
         self.hosts = Some([self
             .service
             .domain
@@ -1073,35 +1029,30 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
 
     /// Collects per-language scan vocabularies once per slot.
     fn collect_scan_vocabs(&self) -> Vec<ScanVocabulary> {
-        self.service
-            .parts
-            .language
-            .connections()
-            .iter()
-            .map(|conn| {
-                let reg = conn.as_ref();
-                ScanVocabulary::from((
-                    &reg.identity.name,
-                    reg.walk.as_ref(),
-                    &self.service.domain.catalog_snapshot,
-                ))
-            })
-            .collect()
+        let connections = self.service.parts.language.connections();
+        let mut vocabs = Vec::with_capacity(connections.len());
+        for conn in connections {
+            let reg = conn.as_ref();
+            vocabs.push(ScanVocabulary::from((
+                &reg.identity.name,
+                reg.walk.as_ref(),
+                &self.service.domain.catalog_snapshot,
+            )));
+        }
+        vocabs
     }
 
     /// Collects cross-file unknown-reason transfer vocabularies for all linked languages.
     fn collect_transfer_vocab(&self) -> Vec<TransferVocabulary<'_>> {
-        self.service
-            .parts
-            .language
-            .connections()
-            .iter()
-            .enumerate()
-            .map(|(idx, conn)| TransferVocabulary {
+        let connections = self.service.parts.language.connections();
+        let mut vocabs = Vec::with_capacity(connections.len());
+        for (idx, conn) in connections.iter().enumerate() {
+            vocabs.push(TransferVocabulary {
                 language: LanguageNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)),
                 reasons: conn.as_ref().walk.unknown_reasons(),
-            })
-            .collect()
+            });
+        }
+        vocabs
     }
 
     /// Fans routed scan shards across workers with bounded giant-file concurrency.
@@ -1118,24 +1069,25 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
         ));
         let screen_langs = lang_plan.build_screen_languages(inputs.prepared_languages);
         let scan_vocabs = self.collect_scan_vocabs();
-        let source_words: Vec<_> = (0_usize..scan_vocabs.len())
-            .map(|idx| {
-                self.service.build_source_words(Some(LanguageNumber::from(
-                    u32::try_from(idx).unwrap_or(u32::MAX),
-                )))
-            })
-            .collect();
+        let mut source_words = Vec::with_capacity(scan_vocabs.len());
+        for idx in 0_usize..scan_vocabs.len() {
+            source_words.push(self.service.build_source_words(Some(LanguageNumber::from(
+                u32::try_from(idx).unwrap_or(u32::MAX),
+            ))));
+        }
         let fallback_words = self.service.build_source_words(None);
-        let scan_languages: Vec<ScanLanguage<'_>> = scan_vocabs
+        let mut scan_languages = Vec::with_capacity(scan_vocabs.len());
+        for ((vocabulary, prep), screen) in scan_vocabs
             .iter()
             .zip(inputs.prepared_languages.iter())
             .zip(screen_langs.iter())
-            .map(|((vocabulary, prep), screen)| ScanLanguage {
+        {
+            scan_languages.push(ScanLanguage {
                 vocabulary,
                 linked: &prep.linked,
                 screen,
-            })
-            .collect();
+            });
+        }
         let notes_req = if inputs.closed_project_needs.notes_languages.is_empty()
             && inputs.closed_project_needs.manifest_languages.is_empty()
         {
@@ -1149,27 +1101,25 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
             &routed.selections,
             notes_req,
         );
-        let targets: Vec<ScanTarget<'_>> = owned_targets
-            .iter()
-            .map(|target| ScanTarget {
+        let mut targets = Vec::with_capacity(owned_targets.len());
+        for target in &owned_targets {
+            targets.push(ScanTarget {
                 language: target.language,
                 bindings: target.bindings.as_slice(),
-            })
-            .collect();
-        let source_paths: Vec<SourcePath<'_>> = inputs
-            .slot
-            .files
-            .iter()
-            .map(|file| SourcePath::from(file.path.as_ref()))
-            .collect();
+            });
+        }
+        let mut source_paths = Vec::with_capacity(inputs.slot.files.len());
+        for file in &inputs.slot.files {
+            source_paths.push(SourcePath::from(file.path.as_ref()));
+        }
         let loads = [ScanLoad {
             programs: &inputs.loaded.programs,
             requirements: &inputs.loaded.requirements,
         }];
-        let hosts = self
-            .hosts
-            .as_ref()
-            .map_or(&[][..], |items| items.as_slice());
+        let hosts = match self.hosts.as_ref() {
+            Some(items) => items.as_slice(),
+            None => &[][..],
+        };
         let shared = <E::Scan as ScanWorkers>::Preparation::from((
             &self.service.parts.scan,
             hosts,
@@ -1295,15 +1245,17 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
             .get(file_idx)
             .copied()
             .unwrap_or(FileLanguage::Unclaimed);
-        let selection = routed
-            .selection_per_file
-            .get(file_idx)
-            .copied()
-            .unwrap_or_else(|| SelectionNumber::from(0_u32));
-        let enabled = routed
+        let selection = match routed.selection_per_file.get(file_idx) {
+            Some(&selected) => selected,
+            None => SelectionNumber::from(0_u32),
+        };
+        let enabled = match routed
             .selections
             .get(usize::try_from(u32::from(selection)).unwrap_or(usize::MAX))
-            .map_or(&[][..], Vec::as_slice);
+        {
+            Some(items) => items.as_slice(),
+            None => &[][..],
+        };
         let notes =
             self.service
                 .project_notes_for_file(file_lang, &held.path, inputs.closed_project_needs);
@@ -1337,7 +1289,67 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
         )
     }
 
-    /// Runs one worker's shard queue and deferred giant-file drain loops.
+    /// Polls the next scheduled file scan from the shard queue or deferred giant-file queue.
+    fn next_scheduled_scan<'a>(
+        &'a self,
+        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
+        giant_limit: Count,
+        cursor: &mut WorkerJobCursor<<E::Instruments as Instruments>::Start>,
+    ) -> Option<ScheduledFileScan<'a>> {
+        loop {
+            if cursor.deferred_check == DeferredCheck::AfterRegular {
+                cursor.deferred_check = DeferredCheck::Idle;
+                if let Some(claim) = self.try_take_deferred_giant(giant_limit) {
+                    return Some(ScheduledFileScan {
+                        file_index: claim.file_index,
+                        permit: Some(claim.permit),
+                    });
+                }
+            }
+            if let Some(iter) = cursor.current_shard.as_mut() {
+                for file_index in iter.by_ref() {
+                    if classify_file_size(slot, file_index) == FileSizeClass::Giant {
+                        if let Some(permit) = self.enter_or_defer_giant(file_index, giant_limit) {
+                            return Some(ScheduledFileScan {
+                                file_index,
+                                permit: Some(permit),
+                            });
+                        }
+                    } else {
+                        cursor.deferred_check = DeferredCheck::AfterRegular;
+                        return Some(ScheduledFileScan {
+                            file_index,
+                            permit: None,
+                        });
+                    }
+                }
+                cursor.current_shard = None;
+                if let Some(job) = cursor.active_job.take() {
+                    self.leave_job_span(job.start, job.files);
+                }
+                continue;
+            }
+            if let Some(batch_shard) = self.pop_next_shard() {
+                cursor.active_job = Some(ActiveJobSpan {
+                    start: self.enter_job_span(),
+                    files: Count::from(0_usize),
+                });
+                cursor.current_shard = Some(batch_shard.files.into_iter());
+                continue;
+            }
+            let claim = self.wait_take_deferred_giant(giant_limit)?;
+            cursor.active_job = Some(ActiveJobSpan {
+                start: self.enter_job_span(),
+                files: Count::from(0_usize),
+            });
+            return Some(ScheduledFileScan {
+                file_index: claim.file_index,
+                permit: Some(claim.permit),
+            });
+        }
+    }
+
+    /// Runs one worker's shard queue and deferred giant-file drain loops without inner closures.
     fn run_single_worker<'p>(
         &self,
         inputs: &ScanShardContext<'_, <E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
@@ -1349,10 +1361,10 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
     where
         E: 'p,
     {
-        let project_tables = self
-            .population
-            .as_ref()
-            .map_or(&[][..], |items| items.as_slice());
+        let project_tables = match self.population.as_ref() {
+            Some(items) => items.as_slice(),
+            None => &[][..],
+        };
         let giant_limit = Count::from(MAX_CONCURRENT_GIANT_FILES);
         let record_digest = digest_recording_for(inputs.plan);
         let mut scratch = self.service.parts.scan.open(
@@ -1362,18 +1374,21 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
         );
         let open_counters = scratch.open_counters();
         let mut handover = self.open_worker_handover(inputs.loaded, transfer_vocab);
-        let (mut file_answers, mut state, mut per_file_outcomes) = (
-            FileAnswers::default(),
-            WorkerBatchState::default(),
-            Vec::new(),
-        );
+        let mut file_answers = FileAnswers::default();
+        let mut state = WorkerBatchState::default();
+        let mut per_file_outcomes = Vec::new();
+        let mut cursor = WorkerJobCursor {
+            current_shard: None,
+            active_job: None,
+            deferred_check: DeferredCheck::Idle,
+        };
+
+        while let Some(scheduled) = self.next_scheduled_scan(inputs.slot, giant_limit, &mut cursor)
         {
-            let mut scan_one = |file_index: FileIndex| -> Count {
-                let Some(mut prepared) =
-                    self.prepare_scan_file(inputs, routed, file_index, record_digest)
-                else {
-                    return Count::from(0_usize);
-                };
+            let file_index = scheduled.file_index;
+            if let Some(mut prepared) =
+                self.prepare_scan_file(inputs, routed, file_index, record_digest)
+            {
                 record_prepared_read(&mut state, &mut prepared);
                 let scan_file = build_scan_file(file_index, &prepared, inputs.slot);
                 file_answers.rules.clear();
@@ -1381,7 +1396,7 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
                 let scan_res = <E::Scan as ScanServicePort>::Session::from((
                     &self.service.parts.scan,
                     project_tables,
-                    self,
+                    &self.observer,
                     &mut file_handover,
                     &mut scratch,
                 ))
@@ -1402,34 +1417,16 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
                     &prepared.held.path,
                     scan_res.status,
                 );
-                Count::from(1_usize)
-            };
-            while let Some(batch_shard) = self.pop_next_shard() {
-                let job_start = self.enter_job_span();
-                let mut shard_files = 0_usize;
-                for file_index in batch_shard.files {
-                    if classify_file_size(inputs.slot, file_index) == FileSizeClass::Giant {
-                        if let Some(permit) = self.enter_or_defer_giant(file_index, giant_limit) {
-                            shard_files =
-                                shard_files.saturating_add(usize::from(scan_one(file_index)));
-                            drop(permit);
-                        }
-                    } else {
-                        shard_files = shard_files.saturating_add(usize::from(scan_one(file_index)));
-                        if let Some(claim) = self.try_take_deferred_giant(giant_limit) {
-                            shard_files =
-                                shard_files.saturating_add(usize::from(scan_one(claim.file_index)));
-                            drop(claim.permit);
-                        }
-                    }
+                if let Some(job) = cursor.active_job.as_mut() {
+                    job.files = Count::from(usize::from(job.files).saturating_add(1_usize));
                 }
-                self.leave_job_span(job_start, Count::from(shard_files));
             }
-            while let Some(claim) = self.wait_take_deferred_giant(giant_limit) {
-                let job_start = self.enter_job_span();
-                let drained = scan_one(claim.file_index);
-                drop(claim.permit);
-                self.leave_job_span(job_start, drained);
+            drop(scheduled.permit);
+            if cursor.current_shard.is_none()
+                && cursor.deferred_check == DeferredCheck::Idle
+                && let Some(job) = cursor.active_job.take()
+            {
+                self.leave_job_span(job.start, job.files);
             }
         }
         scratch.close();
@@ -1468,7 +1465,7 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
         let run_worker = |_worker_num, active_workers| {
             self.run_single_worker(inputs, &routed, shared, &transfer_vocab, active_workers)
         };
-        let mut worker_results = match &self.service.parts.scheduler {
+        let spread_result = match &self.service.parts.scheduler {
             SelectedScheduler::Sequential(sched) => {
                 <<E::SeqScheduler as Deref>::Target as SchedulerOutboundPort>::WorkersSession::from(
                     (&**sched, run_worker),
@@ -1484,18 +1481,30 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
             SelectedScheduler::Unavailable(reason) => Err(SchedulerError::Unavailable {
                 reason: reason.clone(),
             }),
-        }
-        .map(|spread| spread.values)
-        .map_err(|err| PipelineError::Execution {
-            reason: Message::from(err.to_string()),
-        })?;
+        };
+        let mut worker_results = match spread_result {
+            Ok(spread) => spread.values,
+            Err(err) => {
+                return Err(PipelineError::Execution {
+                    reason: Message::from(err.to_string()),
+                });
+            }
+        };
         if let Some(first) = worker_results.first() {
             add_open_counters(counters, first.open_counters);
         }
-        let failure = worker_results
-            .iter_mut()
-            .filter_map(|worker| worker.scan_failure.take())
-            .min_by_key(|fail| fail.file_index);
+        let mut failure: Option<WorkerScanFailure> = None;
+        for worker in &mut worker_results {
+            if let Some(candidate) = worker.scan_failure.take() {
+                let replace = match &failure {
+                    Some(prev) => candidate.file_index < prev.file_index,
+                    None => true,
+                };
+                if replace {
+                    failure = Some(candidate);
+                }
+            }
+        }
         let (mut all_file_outcomes, mut handovers, mut read_failures, mut file_digests) = (
             Vec::new(),
             Vec::with_capacity(worker_results.len()),
@@ -1523,7 +1532,7 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
                 reason: failure.reason,
             });
         }
-        all_file_outcomes.sort_by_key(|entry| entry.file_index);
+        sort_file_outcomes_by_index(&mut all_file_outcomes);
         Ok(ScanShardOutputs {
             file_outcomes: all_file_outcomes,
             handovers,
@@ -1579,36 +1588,22 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
             files: listed_inv_files,
         } = self.build_project_inventory_files(ctx.slot, &req_files, project_inventory.as_ref());
         let inv_files_slice = listed_inv_files.as_deref().unwrap_or(req_files.as_slice());
-        let restrict_to_listed = matches!(
-            ctx.slot.listed.request.project_inputs.inventory,
-            ClosedInventory::Listed(_)
+        let group_file_vecs = build_cross_file_group_files(
+            ctx.cf_groups,
+            &ctx.slot.files,
+            &req_files,
+            project_inventory.as_ref(),
+            &ctx.slot.listed.request.project_inputs.inventory,
         );
-        let group_file_vecs: Vec<Vec<RequestFile<'_>>> = ctx
-            .cf_groups
-            .iter()
-            .map(|group| {
-                group
-                    .files
-                    .iter()
-                    .filter(|&&idx| {
-                        !restrict_to_listed
-                            || ctx.slot.files.get(usize::from(idx)).is_some_and(|held| {
-                                project_inventory.as_ref().binary_search(&held.path).is_ok()
-                            })
-                    })
-                    .filter_map(|&idx| req_files.get(usize::from(idx)).cloned())
-                    .collect()
-            })
-            .collect();
-        let hosts = self
-            .hosts
-            .as_ref()
-            .map_or(&[][..], |items| items.as_slice());
-        let cf_requests: Vec<CrossFileRequest<'_, _, _>> = ctx
-            .cf_groups
-            .iter()
-            .zip(group_file_vecs.iter())
-            .map(|(group, files_vec)| CrossFileRequest {
+        let hosts = match self.hosts.as_ref() {
+            Some(items) => items.as_slice(),
+            None => &[][..],
+        };
+        let mut cf_requests = Vec::with_capacity(ctx.cf_groups.len());
+        let mut total_rules = 0_usize;
+        for (group, files_vec) in ctx.cf_groups.iter().zip(group_file_vecs.iter()) {
+            total_rules = total_rules.saturating_add(group.rules.len());
+            cf_requests.push(CrossFileRequest {
                 inputs: ProjectInputs {
                     root: &ctx.slot.listed.root,
                     authority: ctx.project_authority,
@@ -1623,10 +1618,9 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
                 inventory_files: inv_files_slice,
                 files: files_vec.as_slice(),
                 hosted: hosts,
-                observe: self,
-            })
-            .collect();
-        let total_rules: usize = ctx.cf_groups.iter().map(|group| group.rules.len()).sum();
+                observe: &self.observer,
+            });
+        }
         let mut retained_populations = ClosedPopulations::default();
         let cf_res = <E::CrossFile as CrossFileServicePort>::Session::from((
             &self.service.parts.cross_file,
@@ -1671,10 +1665,8 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
         let mut extra_paths = Vec::new();
         let mut out = Vec::with_capacity(canonical_inventory.len());
         for path in canonical_inventory {
-            if let Ok(idx) = slot
-                .files
-                .binary_search_by(|held| held.path.as_ref().cmp(path.as_ref()))
-                && let Some(existing) = req_files.get(idx)
+            if let Some(idx) = find_held_file_index(&slot.files, SourcePath::from(path.as_ref()))
+                && let Some(existing) = req_files.get(usize::from(idx))
             {
                 out.push(existing.clone());
                 continue;
@@ -1693,7 +1685,7 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
             } else if slot.listed.disk_access == DiskAccess::Permitted {
                 let path_ref = Path::new(path.as_ref());
                 let observed = self.service.corpus_observe_entry(path_ref);
-                self.record_observation(path_ref, observed);
+                self.observer.record_entry(path_ref, observed);
                 let entry = match observed {
                     ObservedEntryState::File => RequestFile::OnDisk {
                         file: file_id,
@@ -1756,7 +1748,8 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
         let mut consistency = DependencyConsistency::Consistent;
         for dep_group in cf_answers.dependencies {
             for obs in dep_group.observed {
-                self.record_observation(Path::new(obs.path.as_ref()), obs.state);
+                self.observer
+                    .record_entry(Path::new(obs.path.as_ref()), obs.state);
             }
             for dep in dep_group.consulted {
                 if let Some(&prev) = consulted_map.get(&dep.path) {
@@ -1777,10 +1770,10 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
                 });
             }
         }
-        let consulted = consulted_map
-            .into_iter()
-            .map(|(path, state)| ProjectDependency { path, state })
-            .collect();
+        let mut consulted = Vec::with_capacity(consulted_map.len());
+        for (path, state) in consulted_map {
+            consulted.push(ProjectDependency { path, state });
+        }
         CrossFileEvidence {
             rules: cf_answers.rules,
             consulted,
@@ -1800,7 +1793,7 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
         read_failures: &mut BTreeMap<FileIndex, HeldReadFailure>,
         evidence: CrossFileEvidence<EnvCrossFileAnswers<E>>,
     ) -> Result<ExecutedSlotReport, PipelineError> {
-        let finished_obs = self.finish_observations(read_failures);
+        let finished_obs = self.observer.finish_entries(read_failures);
         let decode_start = self
             .service
             .instruments
@@ -1839,16 +1832,19 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
         let mut report = PipelineReport { decoded, unread };
         merge_walk_unread(&mut report, &evidence.unread);
         self.leave_decode_span(decode_start, row_count);
-        let consulted_consistency = if evidence.consistency == DependencyConsistency::Consistent
-            && evidence.consulted.iter().all(|dep| {
-                self.service
+        let mut consulted_consistency = evidence.consistency;
+        if consulted_consistency == DependencyConsistency::Consistent {
+            for dep in &evidence.consulted {
+                if self
+                    .service
                     .validate_consulted_dependency(dep, &slot.listed)
-                    == DependencyMatch::Matches
-            }) {
-            DependencyConsistency::Consistent
-        } else {
-            DependencyConsistency::Inconsistent
-        };
+                    != DependencyMatch::Matches
+                {
+                    consulted_consistency = DependencyConsistency::Inconsistent;
+                    break;
+                }
+            }
+        }
         let eligibility = slot_publish_eligibility(
             &slot.files,
             read_failures,
@@ -1864,8 +1860,9 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
     }
 }
 
-impl<E: PipelineEnv> SlotProjectServicePort<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>
-    for SlotProjectReader<'_, E>
+impl<E: PipelineEnv, O: SlotObserverSessionServicePort>
+    SlotProjectServicePort<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>
+    for SlotProjectReader<'_, E, O>
 {
     fn execute_slot(
         &mut self,
@@ -1897,7 +1894,7 @@ impl<E: PipelineEnv> SlotProjectServicePort<<E::PathGlobs as PathGlobsOutboundPo
         let closed_project_needs = self
             .service
             .compute_closed_project_needs(&plan.closed_rules, &loaded.programs);
-        self.phase = SlotProjectPhase::Overlay;
+        self.observer.set_phase(SlotProjectPhase::Overlay);
         let mut shard_outputs = self.run_scan_shards(
             &ScanShardContext {
                 slot,
@@ -1914,8 +1911,9 @@ impl<E: PipelineEnv> SlotProjectServicePort<<E::PathGlobs as PathGlobsOutboundPo
             shard_outputs.handovers.clear();
             None
         } else {
-            self.phase = SlotProjectPhase::Physical;
-            self.scanned_digests = std::mem::take(&mut shard_outputs.file_digests);
+            self.observer.set_phase(SlotProjectPhase::Physical);
+            self.observer
+                .set_scanned_digests(std::mem::take(&mut shard_outputs.file_digests));
             Some(self.run_cross_file(
                 &CrossFileContext {
                     slot,
@@ -1939,115 +1937,6 @@ impl<E: PipelineEnv> SlotProjectServicePort<<E::PathGlobs as PathGlobsOutboundPo
             &mut shard_outputs.read_failures,
             evidence,
         )
-    }
-}
-
-impl<E: PipelineEnv> FileProject for SlotProjectReader<'_, E> {
-    fn entry(&self, path: &Path) -> ObservedEntryState {
-        if self.phase == SlotProjectPhase::Overlay {
-            if let Some(raw) = path.to_str() {
-                let file_path = FilePath::from(raw.to_owned());
-                if self.overlay_paths.contains(&file_path) {
-                    return ObservedEntryState::File;
-                }
-                let prefix = format!("{raw}/");
-                if self
-                    .overlay_paths
-                    .iter()
-                    .any(|candidate| candidate.as_ref().starts_with(prefix.as_str()))
-                {
-                    return ObservedEntryState::Directory;
-                }
-                if let Some(found) = self
-                    .given_inventory
-                    .entries
-                    .iter()
-                    .find(|entry| entry.path == file_path)
-                {
-                    return found.state;
-                }
-            }
-            if self.disk_access == DiskAccess::Permitted {
-                self.observe_disk_in_slot(path)
-            } else {
-                self.observe_given_only(path)
-            }
-        } else {
-            self.observe_disk_in_slot(path)
-        }
-    }
-
-    fn entries(&self, paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::from(
-            paths
-                .iter()
-                .map(|path| EntryObservation {
-                    path: path.clone(),
-                    state: self.entry(Path::new(path.as_ref())),
-                })
-                .collect::<Vec<_>>(),
-        )
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        self.search_scope
-    }
-}
-
-impl<E: PipelineEnv> CrossFileSource for SlotProjectReader<'_, E> {
-    fn read_bytes(&self, path: SourcePath<'_>) -> ProjectSource {
-        if self.disk_access == DiskAccess::GivenOnly {
-            return ProjectSource::Unavailable;
-        }
-        let Ok(file_idx) = self
-            .slot_files
-            .binary_search_by(|held| held.path.as_ref().cmp(path.as_ref()))
-        else {
-            return ProjectSource::Unavailable;
-        };
-        let Some(held) = self.slot_files.get(file_idx) else {
-            return ProjectSource::Unavailable;
-        };
-        let (entry_ref, expected_entry) = match &held.source {
-            HeldSource::Resident(bytes) => {
-                return ProjectSource::Bytes(Bytes::from(bytes.0.clone()));
-            }
-            HeldSource::OnDisk { entry, .. } => (CorpusEntry::from(entry), entry),
-            HeldSource::Unavailable => return ProjectSource::Unavailable,
-        };
-        match self.service.corpus_read(entry_ref) {
-            Ok(version) => {
-                let file_key = FileIndex::from(file_idx);
-                let stamp_changed =
-                    stamp_matches(expected_entry, &version.stamp) == StampMatch::Changed;
-                let digest_changed = self
-                    .scanned_digests
-                    .get(&file_key)
-                    .is_some_and(|&expected| {
-                        self.service
-                            .domain
-                            .answer_codec
-                            .digest_bytes(EncodedSlice(version.bytes.as_ref()))
-                            != expected
-                    });
-                if stamp_changed || digest_changed {
-                    let failure = HeldReadFailure {
-                        kind: ReadFailureKind::Unstable,
-                        reason: InputReadFailure::from(CHANGED_WHILE_READING_MESSAGE.to_owned()),
-                    };
-                    self.record_read_failure(file_key, failure);
-                    return ProjectSource::Unavailable;
-                }
-                ProjectSource::Bytes(Bytes::from(version.bytes))
-            }
-            Err(err) => {
-                self.record_read_failure(
-                    FileIndex::from(file_idx),
-                    corpus_error_to_held_failure(err),
-                );
-                ProjectSource::Unavailable
-            }
-        }
     }
 }
 
@@ -2834,11 +2723,13 @@ where
         let batch_point = PointName::from(QueryPoint::Query);
         let batch_start = service.instruments.enter(batch_point);
         let total_requests = requests.len();
-        let total_input_rules: usize = requests.iter().map(|req| req.rules.len()).sum();
+        let mut total_input_rules = 0_usize;
+        for req in &requests {
+            total_input_rules = total_input_rules.saturating_add(req.rules.len());
+        }
         let mut results: Vec<Option<Result<PipelineReport, PipelineError>>> =
-            core::iter::repeat_with(|| None)
-                .take(total_requests)
-                .collect();
+            Vec::with_capacity(total_requests);
+        results.resize_with(total_requests, Option::default);
         let listed_slots = service.collect_listed_slots(requests, &mut results);
         let mut tally = RoundTally {
             calls: Count::from(total_requests),
@@ -2849,16 +2740,17 @@ where
         if listed_slots.is_empty() {
             gate_result = Some((self.before_publish)());
         } else {
+            let run = move || self.run_runnable_batch(listed_slots);
             let owner_res = match &service.parts.scheduler {
                 SelectedScheduler::Sequential(sched) => {
                     <<E::SeqScheduler as Deref>::Target as SchedulerOutboundPort>::OwnerSession::from(
-                        (&**sched, || self.run_runnable_batch(listed_slots)),
+                        (&**sched, run),
                     )
                     .on_owner()
                 }
                 SelectedScheduler::Rayon(sched) => {
                     <<E::RayonScheduler as Deref>::Target as SchedulerOutboundPort>::OwnerSession::from(
-                        (&**sched, || self.run_runnable_batch(listed_slots)),
+                        (&**sched, run),
                     )
                     .on_owner()
                 }
@@ -2925,31 +2817,28 @@ impl<E: PipelineEnv> PipelineServicePort for PipelineService<E> {
         G: FnOnce() -> Result<(), E2> + Send + 'a,
         E2: Send + 'a;
 
-    type SlotProject<'a>
-        = SlotProjectReader<'a, E>
+    type SlotProject<'a, O>
+        = SlotProjectReader<'a, E, O>
     where
-        Self: 'a;
+        Self: 'a,
+        O: SlotObserverSessionServicePort + 'a;
 
     type SourceWords = SourceWordsReader;
 
     fn build_source_words(&self, language: Option<LanguageNumber>) -> Self::SourceWords {
-        let classifier = language.and_then(|lang| {
-            let Ok(idx) = usize::try_from(u32::from(lang)) else {
-                return None;
-            };
-            match self
-                .parts
-                .language
-                .connections()
-                .get(idx)?
-                .as_ref()
-                .walk
-                .source_words()
-            {
-                SourceWords::Declared { identifier, .. } => Some(identifier),
-                SourceWords::Undeclared => None,
-            }
-        });
+        let classifier = match language {
+            Some(lang) => match usize::try_from(u32::from(lang)) {
+                Ok(idx) => match self.parts.language.connections().get(idx) {
+                    Some(conn) => match conn.as_ref().walk.source_words() {
+                        SourceWords::Declared { identifier, .. } => Some(identifier),
+                        SourceWords::Undeclared => None,
+                    },
+                    None => None,
+                },
+                Err(_) => None,
+            },
+            None => None,
+        };
         Self::SourceWords::from(classifier)
     }
 
@@ -2992,23 +2881,21 @@ impl<E: PipelineEnv> PipelineService<E> {
 
     /// Lists files from the selected corpus adapter.
     fn corpus_inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError> {
-        match &self.parts.corpus {
+        match self.parts.corpus.as_ref() {
             SelectedCorpus::Disk(port, _) => port.inventory(listing),
             SelectedCorpus::Memory(port) => port.inventory(listing),
         }
     }
 
-    /// Reads one file version from the selected corpus adapter.
+    /// Reads one file version via the bound narrow observer host.
     fn corpus_read(&self, entry: CorpusEntry<'_>) -> Result<FileVersion, CorpusError> {
-        match &self.parts.corpus {
-            SelectedCorpus::Disk(port, _) => port.read(entry),
-            SelectedCorpus::Memory(port) => port.read(entry),
-        }
+        self.observer_host
+            .read_entry(entry, ReadMeasurement::Unmeasured)
     }
 
     /// Checks root usability on the selected corpus adapter.
     fn corpus_root(&self) -> RootState {
-        match &self.parts.corpus {
+        match self.parts.corpus.as_ref() {
             SelectedCorpus::Disk(port, _) => port.root(),
             SelectedCorpus::Memory(port) => port.root(),
         }
@@ -3016,18 +2903,15 @@ impl<E: PipelineEnv> PipelineService<E> {
 
     /// Stats one path on the selected corpus adapter.
     fn corpus_stat(&self, path: &FilePath) -> Result<FileStat, CorpusError> {
-        match &self.parts.corpus {
+        match self.parts.corpus.as_ref() {
             SelectedCorpus::Disk(port, _) => port.stat(path),
             SelectedCorpus::Memory(port) => port.stat(path),
         }
     }
 
-    /// Observes one filesystem entry on the selected corpus adapter.
+    /// Observes one filesystem entry via the bound narrow observer host.
     fn corpus_observe_entry(&self, path: &Path) -> ObservedEntryState {
-        match &self.parts.corpus {
-            SelectedCorpus::Disk(port, _) => port.observe_entry(path),
-            SelectedCorpus::Memory(port) => port.observe_entry(path),
-        }
+        self.observer_host.observe_entry(path)
     }
 
     /// Delivers a completed round tally to the selected session reporter.
@@ -3051,6 +2935,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     pub(super) fn new(
         parts: EnvParts<E>,
         domain: EnvDomain<E>,
+        observer_host: E::ObserverHost,
         row_keeping: RowKeeping,
         unclaimed_policy: UnclaimedPolicy,
         instruments: E::Instruments,
@@ -3064,6 +2949,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             },
             row_keeping,
             unclaimed_policy,
+            observer_host,
         }
     }
 
@@ -3101,10 +2987,14 @@ impl<E: PipelineEnv> PipelineService<E> {
                 .entries
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            if let Some(pos) = guard
-                .catalog_digests
-                .iter()
-                .position(|entry| entry.identity == identity)
+            let mut hit_pos = None;
+            for (pos, entry) in guard.catalog_digests.iter().enumerate() {
+                if entry.identity == identity {
+                    hit_pos = Some(pos);
+                    break;
+                }
+            }
+            if let Some(pos) = hit_pos
                 && let Some(entry) = guard.catalog_digests.remove(pos)
             {
                 let digest = entry.digest;
@@ -3118,11 +3008,14 @@ impl<E: PipelineEnv> PipelineService<E> {
             .entries
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if !guard
-            .catalog_digests
-            .iter()
-            .any(|entry| entry.identity == identity)
-        {
+        let mut already_cached = false;
+        for entry in &guard.catalog_digests {
+            if entry.identity == identity {
+                already_cached = true;
+                break;
+            }
+        }
+        if !already_cached {
             if guard.catalog_digests.len() >= SESSION_CACHE {
                 let _evicted = guard.catalog_digests.pop_front();
             }
@@ -3135,14 +3028,13 @@ impl<E: PipelineEnv> PipelineService<E> {
 
     /// Builds ordered [`ScopeRuleSeed`] entries for `specs`, caching each distinct catalog digest.
     fn build_cached_scope_rules(&self, specs: &[AdmittedRuleSpec]) -> Vec<ScopeRuleSeed> {
-        specs
-            .iter()
-            .map(|spec| {
-                let module_digest =
-                    self.session_catalog_digest(<&QueryModuleCatalog>::from(&spec.query));
-                self.domain.key_inputs.build_scope_rule(spec, module_digest)
-            })
-            .collect()
+        let mut seeds = Vec::with_capacity(specs.len());
+        for spec in specs {
+            let module_digest =
+                self.session_catalog_digest(<&QueryModuleCatalog>::from(&spec.query));
+            seeds.push(self.domain.key_inputs.build_scope_rule(spec, module_digest));
+        }
+        seeds
     }
 
     /// Validates one consulted project dependency against overlays or live corpus state.
@@ -3167,17 +3059,22 @@ impl<E: PipelineEnv> PipelineService<E> {
         }
         if listed.disk_access != DiskAccess::Permitted {
             let matches = match dep.state {
-                ProjectDependencyState::Missing => listed
-                    .request
-                    .given_project_inventory
-                    .entries
-                    .iter()
-                    .find(|entry| entry.path == dep.path)
-                    .map_or(
-                        listed.request.given_project_inventory.completeness
-                            == ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
-                        |entry| entry.state == ObservedEntryState::Missing,
-                    ),
+                ProjectDependencyState::Missing => {
+                    let mut found_state = None;
+                    for entry in &listed.request.given_project_inventory.entries {
+                        if entry.path == dep.path {
+                            found_state = Some(entry.state);
+                            break;
+                        }
+                    }
+                    match found_state {
+                        Some(state) => state == ObservedEntryState::Missing,
+                        None => {
+                            listed.request.given_project_inventory.completeness
+                                == ProjectInventoryCompleteness::CompleteWithinDeclaredScope
+                        }
+                    }
+                }
                 ProjectDependencyState::Present(_) => false,
             };
             return if matches {
@@ -3195,10 +3092,12 @@ impl<E: PipelineEnv> PipelineService<E> {
                 let Ok(FileStat::Found(stamped)) = self.corpus_stat(&dep.path) else {
                     return DependencyMatch::Stale;
                 };
-                self.corpus_read(CorpusEntry::Stamped(&stamped))
-                    .is_ok_and(|ver| {
+                match self.corpus_read(CorpusEntry::Stamped(&stamped)) {
+                    Ok(ver) => {
                         dependency_fingerprint_bytes(EncodedSlice(ver.bytes.as_ref())) == expected
-                    })
+                    }
+                    Err(_) => false,
+                }
             }
         };
         if matches {
@@ -3217,18 +3116,18 @@ impl<E: PipelineEnv> PipelineService<E> {
         consulted_dependencies: Vec<ProjectDependency>,
         entries: &mut Vec<KeptEntry>,
     ) {
+        let mut unread_files = Vec::with_capacity(report.unread.len());
+        for entry in &report.unread {
+            unread_files.push(UnreadRecord {
+                path: entry.path.clone(),
+                failure: SeedText::from(entry.reason.as_ref()),
+            });
+        }
         let payload = ScopePayload {
             emitted_rows: report.decoded.rows.clone(),
             skipped_rules: report.decoded.skipped.clone(),
             partial_unknowns: report.decoded.unknowns.clone(),
-            unread_files: report
-                .unread
-                .iter()
-                .map(|entry| UnreadRecord {
-                    path: entry.path.clone(),
-                    failure: SeedText::from(entry.reason.as_ref()),
-                })
-                .collect(),
+            unread_files,
             observed_entries,
             consulted_dependencies,
         };
@@ -3242,16 +3141,8 @@ impl<E: PipelineEnv> PipelineService<E> {
 
     /// Computes a deterministic domain-separated digest of a file's observed [`Stamp`].
     fn digest_stamp(&self, stamp: &Stamp) -> ContentDigest {
-        let mut buf = [0_u8; STAMP_DIGEST_BUFFER_BYTES];
-        let mut pos = 0_usize;
-        let mut push = |slice: EncodedSlice<'_>| {
-            let end = pos.saturating_add(slice.0.len());
-            if let Some(slot) = buf.get_mut(pos..end) {
-                slot.copy_from_slice(slice.0);
-                pos = end;
-            }
-        };
-        push(EncodedSlice(STAMP_DIGEST_DOMAIN));
+        let mut buf = Vec::with_capacity(STAMP_DIGEST_BUFFER_BYTES);
+        buf.extend_from_slice(STAMP_DIGEST_DOMAIN);
         match stamp.origin {
             FileOrigin::Disk {
                 identity,
@@ -3259,33 +3150,31 @@ impl<E: PipelineEnv> PipelineService<E> {
                 changed,
                 mode,
             } => {
-                push(EncodedSlice(&[0_u8]));
-                push(EncodedSlice(&u64::from(identity.device).to_le_bytes()));
-                push(EncodedSlice(&u64::from(identity.inode).to_le_bytes()));
-                push(EncodedSlice(&u64::from(modified).to_le_bytes()));
-                push(EncodedSlice(&u64::from(changed).to_le_bytes()));
+                buf.push(0_u8);
+                buf.extend_from_slice(&u64::from(identity.device).to_le_bytes());
+                buf.extend_from_slice(&u64::from(identity.inode).to_le_bytes());
+                buf.extend_from_slice(&u64::from(modified).to_le_bytes());
+                buf.extend_from_slice(&u64::from(changed).to_le_bytes());
                 match mode {
                     DiskMode::Posix(bits) => {
-                        push(EncodedSlice(&[0_u8]));
-                        push(EncodedSlice(&u32::from(bits).to_le_bytes()));
+                        buf.push(0_u8);
+                        buf.extend_from_slice(&u32::from(bits).to_le_bytes());
                     }
                     #[cfg(not(unix))]
-                    DiskMode::Unsupported => push(EncodedSlice(&[1_u8])),
+                    DiskMode::Unsupported => buf.push(1_u8),
                 }
             }
-            FileOrigin::Given => push(EncodedSlice(&[1_u8])),
+            FileOrigin::Given => buf.push(1_u8),
         }
-        push(EncodedSlice(&u64::from(stamp.size).to_le_bytes()));
+        buf.extend_from_slice(&u64::from(stamp.size).to_le_bytes());
         let exec_byte = match stamp.executable {
             FileExecutable::PosixNotExecutable => 0_u8,
             FileExecutable::PosixExecutable => 1_u8,
             FileExecutable::Unknown => 2_u8,
             FileExecutable::Unsupported => 3_u8,
         };
-        push(EncodedSlice(&[exec_byte]));
-        self.domain
-            .answer_codec
-            .digest_bytes(EncodedSlice(buf.get(..pos).unwrap_or(&buf)))
+        buf.push(exec_byte);
+        self.observer_host.digest_bytes(EncodedSlice(&buf))
     }
 
     /// Classifies every admitted slot file's language in slot order.
@@ -3298,12 +3187,13 @@ impl<E: PipelineEnv> PipelineService<E> {
             &self.domain.engine_plan,
             &self.parts.language,
         ));
-        files
-            .iter()
-            .map(|held| {
-                lang_plan.file_language_for(SourcePath::from(held.path.as_ref()), source_language)
-            })
-            .collect()
+        let mut classified = Vec::with_capacity(files.len());
+        for held in files {
+            classified.push(
+                lang_plan.file_language_for(SourcePath::from(held.path.as_ref()), source_language),
+            );
+        }
+        classified
     }
 
     /// Computes which languages need per-file notes and which need manifests from `closed_rules`.
@@ -3367,22 +3257,17 @@ impl<E: PipelineEnv> PipelineService<E> {
             .and_then(OsStr::to_str)
             .unwrap_or(spelling);
         let basename = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
-        let reads = manifest_languages.iter().any(|&lang_num| {
-            connections
-                .get(usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX))
-                .is_some_and(|conn| {
-                    conn.as_ref()
-                        .project
-                        .manifest_names()
-                        .iter()
-                        .any(|manifest| <&str>::from(*manifest) == basename)
-                })
-        });
-        if reads {
-            ManifestRole::Manifest
-        } else {
-            ManifestRole::NotManifest
+        for &lang_num in manifest_languages {
+            let idx = usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX);
+            if let Some(conn) = connections.get(idx) {
+                for manifest in conn.as_ref().project.manifest_names() {
+                    if <&str>::from(*manifest) == basename {
+                        return ManifestRole::Manifest;
+                    }
+                }
+            }
         }
+        ManifestRole::NotManifest
     }
 
     /// Computes whether a scanned file needs project notes or manifest capture under `needs`.
@@ -3476,6 +3361,14 @@ impl<E: PipelineEnv> PipelineService<E> {
                 Corpus::Disk(CorpusListing::Listed(_)) => CorpusModeKey::DiskListed,
             },
         };
+        let mut glob_seeds = Vec::with_capacity(files.len());
+        for glob in files {
+            glob_seeds.push(SeedText::from(glob.as_ref()));
+        }
+        let mut hosted_digests = Vec::with_capacity(hosted.len());
+        for rel in hosted {
+            hosted_digests.push(self.domain.key_inputs.host_relation_digest(rel));
+        }
         let scope_seed = ScopeKeySeed {
             languages: language_seeds_from(prepared_languages),
             source_language: match source_language {
@@ -3484,14 +3377,8 @@ impl<E: PipelineEnv> PipelineService<E> {
             },
             root: SeedText::from(listed.root.as_ref()),
             rules: rule_seeds,
-            globs: files
-                .iter()
-                .map(|glob| SeedText::from(glob.as_ref()))
-                .collect(),
-            hosted: hosted
-                .iter()
-                .map(|rel| self.domain.key_inputs.host_relation_digest(rel))
-                .collect(),
+            globs: glob_seeds,
+            hosted: hosted_digests,
             project_digest: self.domain.key_inputs.digest_project_inputs(&project_key),
             row_keeping: row_keeping_tag,
             unclaimed: unclaimed_tag,
@@ -3516,7 +3403,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 continue;
             };
             let root = RootPath::from(root_str.to_owned());
-            if let SelectedCorpus::Disk(_, configured_root) = &self.parts.corpus
+            if let SelectedCorpus::Disk(_, configured_root) = self.parts.corpus.as_ref()
                 && let RepositorySource::Disk(repo_root) = &request.project_inputs.repository
                 && repo_root.as_path() != Path::new(configured_root.as_ref())
             {
@@ -3554,7 +3441,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                     });
                 }
                 Corpus::Disk(listing) => {
-                    if let SelectedCorpus::Disk(_, configured_root) = &self.parts.corpus
+                    if let SelectedCorpus::Disk(_, configured_root) = self.parts.corpus.as_ref()
                         && Path::new(root.as_ref()) != Path::new(configured_root.as_ref())
                     {
                         if let Some(cell) = results.get_mut(slot) {
@@ -3633,12 +3520,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         let mut pending = Vec::new();
         let mut cache_hits = 0_usize;
         for item in admitted {
-            let Some(entry) = snapshot
-                .scopes
-                .iter()
-                .rev()
-                .find(|entry| entry.key == item.scope_key)
-            else {
+            let Some(entry) = find_kept_scope_entry(&snapshot.scopes, item.scope_key) else {
                 self.instruments
                     .outcome(kept_point, OutcomeName::from(QueryOutcome::Missing));
                 pending.push(item);
@@ -3654,14 +3536,27 @@ impl<E: PipelineEnv> PipelineService<E> {
                 pending.push(item);
                 continue;
             };
-            let obs_valid = payload.observed_entries.is_empty()
-                || (item.listed.disk_access == DiskAccess::Permitted
-                    && payload.observed_entries.iter().all(|obs| {
-                        self.corpus_observe_entry(Path::new(obs.path.as_ref())) == obs.state
-                    }));
-            let deps_valid = payload.consulted_dependencies.iter().all(|dep| {
-                self.validate_consulted_dependency(dep, &item.listed) == DependencyMatch::Matches
-            });
+            let mut obs_valid = payload.observed_entries.is_empty();
+            if !obs_valid && item.listed.disk_access == DiskAccess::Permitted {
+                obs_valid = true;
+                for obs in &payload.observed_entries {
+                    if self.corpus_observe_entry(Path::new(obs.path.as_ref())) != obs.state {
+                        obs_valid = false;
+                        break;
+                    }
+                }
+            }
+            let mut deps_valid = true;
+            if obs_valid {
+                for dep in &payload.consulted_dependencies {
+                    if self.validate_consulted_dependency(dep, &item.listed)
+                        != DependencyMatch::Matches
+                    {
+                        deps_valid = false;
+                        break;
+                    }
+                }
+            }
             if !obs_valid || !deps_valid {
                 self.instruments
                     .outcome(kept_point, OutcomeName::from(QueryOutcome::Missing));
@@ -3671,20 +3566,20 @@ impl<E: PipelineEnv> PipelineService<E> {
             cache_hits = cache_hits.saturating_add(1_usize);
             self.instruments
                 .outcome(kept_point, OutcomeName::from(QueryOutcome::Found));
+            let mut unread = Vec::with_capacity(payload.unread_files.len());
+            for record in payload.unread_files {
+                unread.push(Unread {
+                    path: record.path,
+                    reason: ReadFailure::from(String::from(record.failure)),
+                });
+            }
             let mut report = PipelineReport {
                 decoded: DecodedAnswer {
                     rows: payload.emitted_rows,
                     skipped: payload.skipped_rules,
                     unknowns: payload.partial_unknowns,
                 },
-                unread: payload
-                    .unread_files
-                    .into_iter()
-                    .map(|record| Unread {
-                        path: record.path,
-                        reason: ReadFailure::from(String::from(record.failure)),
-                    })
-                    .collect(),
+                unread,
             };
             merge_walk_unread(&mut report, &item.listed.walk_unread);
             answers.push(SlotAnswer {
@@ -3711,10 +3606,10 @@ impl<E: PipelineEnv> PipelineService<E> {
     {
         let admit_point = PointName::from(QueryPoint::Admit);
         let admit_start = self.instruments.enter(admit_point);
-        let linked_names: Vec<LanguageName> = prepared_languages
-            .iter()
-            .map(|lang| lang.name.clone())
-            .collect();
+        let mut linked_names = Vec::with_capacity(prepared_languages.len());
+        for lang in prepared_languages {
+            linked_names.push(lang.name.clone());
+        }
         let source_language = match self
             .domain
             .admit
@@ -3809,6 +3704,26 @@ impl<E: PipelineEnv> PipelineService<E> {
         })
     }
 
+    /// Parses and compiles one glob slice via `PathGlobsOutboundPort`.
+    fn compile_one_glob_list(
+        &self,
+        globs: &[Glob],
+    ) -> Result<<E::PathGlobs as PathGlobsOutboundPort>::Compiled, PipelineError> {
+        for glob in globs {
+            if let Err(err) = self.parts.path_globs.parse(glob) {
+                return Err(PipelineError::Execution {
+                    reason: Message::from(err.to_string()),
+                });
+            }
+        }
+        match self.parts.path_globs.compile(globs) {
+            Ok(compiled) => Ok(compiled),
+            Err(err) => Err(PipelineError::Execution {
+                reason: Message::from(err.to_string()),
+            }),
+        }
+    }
+
     /// Compiles request-level and per-rule include/exclude globs via `PathGlobsOutboundPort`.
     fn compile_slot_globs(
         &self,
@@ -3816,38 +3731,36 @@ impl<E: PipelineEnv> PipelineService<E> {
     ) -> Result<CompiledSlotGlobs<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>, PipelineError>
     {
         let globs_start = self.instruments.enter(PointName::from(QueryPoint::Globs));
-        let compile_one = |globs: &[Glob]| {
-            for glob in globs {
-                self.parts
-                    .path_globs
-                    .parse(glob)
-                    .map_err(|err| PipelineError::Execution {
-                        reason: Message::from(err.to_string()),
-                    })?;
+        let request_globs = match self.compile_one_glob_list(&request.files) {
+            Ok(compiled) => compiled,
+            Err(err) => {
+                self.instruments.leave(globs_start, &[]);
+                return Err(err);
             }
-            self.parts
-                .path_globs
-                .compile(globs)
-                .map_err(|err| PipelineError::Execution {
-                    reason: Message::from(err.to_string()),
-                })
         };
-        let res = (|| {
-            let request_globs = compile_one(&request.files)?;
-            let mut rules = Vec::with_capacity(request.rules.len());
-            for named in request.rules.values() {
-                rules.push(RuleGlobs {
-                    include: compile_one(&named.include)?,
-                    exclude: compile_one(&named.exclude)?,
-                });
-            }
-            Ok(CompiledSlotGlobs {
-                request: request_globs,
-                rules,
-            })
-        })();
+        let mut rules = Vec::with_capacity(request.rules.len());
+        for named in request.rules.values() {
+            let include = match self.compile_one_glob_list(&named.include) {
+                Ok(compiled) => compiled,
+                Err(err) => {
+                    self.instruments.leave(globs_start, &[]);
+                    return Err(err);
+                }
+            };
+            let exclude = match self.compile_one_glob_list(&named.exclude) {
+                Ok(compiled) => compiled,
+                Err(err) => {
+                    self.instruments.leave(globs_start, &[]);
+                    return Err(err);
+                }
+            };
+            rules.push(RuleGlobs { include, exclude });
+        }
         self.instruments.leave(globs_start, &[]);
-        res
+        Ok(CompiledSlotGlobs {
+            request: request_globs,
+            rules,
+        })
     }
 
     /// Admits one statted or walked [`StampedEntry`]: rejects files exceeding
@@ -4007,11 +3920,15 @@ impl<E: PipelineEnv> PipelineService<E> {
             }
             if slot.specs.is_empty() {
                 let mut report = PipelineReport::default();
-                let has_unstable = slot.files.iter().any(|held| {
-                    held.failure
-                        .as_ref()
-                        .is_some_and(|failure| failure.kind == ReadFailureKind::Unstable)
-                });
+                let mut has_unstable = false;
+                for held in &slot.files {
+                    if let Some(failure) = held.failure.as_ref()
+                        && failure.kind == ReadFailureKind::Unstable
+                    {
+                        has_unstable = true;
+                        break;
+                    }
+                }
                 if !has_unstable && self.cache_persistence() == CachePersistence::Active {
                     self.push_kept_entry(slot, &report, Vec::new(), Vec::new(), entries);
                 }
@@ -4069,24 +3986,22 @@ impl<E: PipelineEnv> PipelineService<E> {
         pending: &[AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>],
         prepared_languages: &[PreparedLanguage],
     ) -> LoadedPendingGroups {
-        let slot_hosted: Vec<SlotHosted> = pending
-            .iter()
-            .enumerate()
-            .map(|(idx, slot)| SlotHosted {
+        let mut slot_hosted = Vec::with_capacity(pending.len());
+        for (idx, slot) in pending.iter().enumerate() {
+            slot_hosted.push(SlotHosted {
                 slot: SlotIndex::from(idx),
                 hosted: slot.hosted.clone(),
-            })
-            .collect();
+            });
+        }
         let groups = self.domain.admit.partition_compatible_groups(&slot_hosted);
-        let linked_languages: Vec<LinkedLanguage> = prepared_languages
-            .iter()
-            .map(|lang| lang.linked.clone())
-            .collect();
+        let mut linked_languages = Vec::with_capacity(prepared_languages.len());
+        for lang in prepared_languages {
+            linked_languages.push(lang.linked.clone());
+        }
         let lang_seeds = language_seeds_from(prepared_languages);
         let mut loaded_per_pending: Vec<Option<LoadedGroupState>> =
-            core::iter::repeat_with(|| None)
-                .take(pending.len())
-                .collect();
+            Vec::with_capacity(pending.len());
+        loaded_per_pending.resize_with(pending.len(), Option::default);
         let mut missing_indices = Vec::new();
         for (pending_idx, slot) in pending.iter().enumerate() {
             if slot.specs.is_empty() {
@@ -4165,65 +4080,21 @@ impl<E: PipelineEnv> PipelineService<E> {
         ordered_missing: &[PendingAdmission],
         linked_languages: &[LinkedLanguage],
     ) -> Vec<LoadedRules> {
-        let owned_groups: Vec<OwnedRuleGroup<'_>> = ordered_missing
-            .iter()
-            .filter_map(|admission| pending.get(usize::from(admission.pending_index)))
-            .map(|slot| OwnedRuleGroup {
-                packs: self
-                    .domain
-                    .engine_plan
-                    .build_rule_packs(&slot.specs, &slot.observations),
-                hosted: slot.hosted.as_slice(),
-            })
-            .collect();
-        let per_group_pack_rules: Vec<Vec<Vec<LoadRule<'_>>>> = owned_groups
-            .iter()
-            .map(|group| {
-                group
-                    .packs
-                    .iter()
-                    .map(|pack| {
-                        (0_usize..pack.ids.len())
-                            .filter_map(|idx| {
-                                Some(LoadRule {
-                                    rule: pack.ids.get(idx)?,
-                                    role: RuleRole::Emits,
-                                    text: pack.texts.get(idx)?,
-                                    parameters: pack.params.get(idx)?.as_slice(),
-                                    observes: pack.observes.get(idx)?.as_slice(),
-                                    ordinal: *pack.ordinals.get(idx)?,
-                                    tables: &[],
-                                })
-                            })
-                            .collect()
-                    })
-                    .collect()
-            })
-            .collect();
-        let per_group_packs: Vec<Vec<LoadPack<'_>>> = owned_groups
-            .iter()
-            .zip(per_group_pack_rules.iter())
-            .map(|(group, rules_by_pack)| {
-                group
-                    .packs
-                    .iter()
-                    .zip(rules_by_pack.iter())
-                    .map(|(pack, rules)| LoadPack {
-                        modules: &pack.modules,
-                        rules: rules.as_slice(),
-                    })
-                    .collect()
-            })
-            .collect();
-        let groups: Vec<LoadGroup<'_>> = owned_groups
-            .iter()
-            .zip(per_group_packs.iter())
-            .map(|(group, packs)| LoadGroup {
-                packs: packs.as_slice(),
-                hosted: group.hosted,
-                languages: linked_languages,
-            })
-            .collect();
+        let mut owned_groups = Vec::with_capacity(ordered_missing.len());
+        for admission in ordered_missing {
+            if let Some(slot) = pending.get(usize::from(admission.pending_index)) {
+                owned_groups.push(OwnedRuleGroup {
+                    packs: self
+                        .domain
+                        .engine_plan
+                        .build_rule_packs(&slot.specs, &slot.observations),
+                    hosted: slot.hosted.as_slice(),
+                });
+            }
+        }
+        let per_group_pack_rules = collect_load_rules(&owned_groups);
+        let per_group_packs = collect_load_packs(&owned_groups, &per_group_pack_rules);
+        let groups = collect_load_groups(&owned_groups, &per_group_packs, linked_languages);
         self.parts.load.load(LoadGroups {
             groups: groups.as_slice(),
         })
@@ -4274,20 +4145,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         rule_requests: &[RequestPlace],
     ) -> RoutedShards {
         let route_start = self.instruments.enter(PointName::from(QueryPoint::Route));
-        let lengths: Vec<RouteFileLength> = slot
-            .files
-            .iter()
-            .map(|file| {
-                let len = match &file.source {
-                    HeldSource::Resident(buf) => {
-                        ByteLength::from(u64::try_from(buf.0.len()).unwrap_or(u64::MAX))
-                    }
-                    HeldSource::OnDisk { length, .. } => *length,
-                    HeldSource::Unavailable => ByteLength::from(0_u64),
-                };
-                RouteFileLength(len)
-            })
-            .collect();
+        let lengths = collect_route_file_lengths(&slot.files);
         let routed = self.domain.engine_plan.build_routed_shards_with_keeping(
             &lengths,
             &slot.specs,
@@ -4327,8 +4185,8 @@ impl<E: PipelineEnv> PipelineService<E> {
         counters: &mut BatchCounters,
     ) -> Result<ExecutedSlotReport, PipelineError> {
         let overlay_path_set: BTreeSet<FilePath> = slot.listed.overlays.keys().cloned().collect();
-        let mut slot_project = <Self as PipelineServicePort>::SlotProject::from((
-            self,
+        let observer = <E::ObserverHost as SlotObserverServicePort>::Observer::from((
+            &self.observer_host,
             SlotProjectInit {
                 overlay_paths: &overlay_path_set,
                 given_inventory: &slot.listed.request.given_project_inventory,
@@ -4337,7 +4195,59 @@ impl<E: PipelineEnv> PipelineService<E> {
                 slot_files: &slot.files,
             },
         ));
+        let mut slot_project = <Self as PipelineServicePort>::SlotProject::from((self, observer));
         slot_project.execute_slot(slot, loaded, prepared_languages, counters)
+    }
+
+    /// Reports whether any linked language walk declares a named relation matching `name`.
+    fn any_connection_declares(&self, name: NameRef<'_>) -> UnclaimedPolicy {
+        let target = <&str>::from(name);
+        for connection in self.parts.language.connections() {
+            for decl in connection.as_ref().walk.named_declarations() {
+                if <&str>::from(decl.name) == target {
+                    return UnclaimedPolicy::Report;
+                }
+            }
+        }
+        UnclaimedPolicy::Ignore
+    }
+
+    /// Reports whether any active rule in `slot` reads a language or project relation requiring
+    /// unclaimed-file diagnostics under [`UnclaimedPolicy::Report`].
+    fn slot_needs_language(
+        &self,
+        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
+        loaded_programs: &Programs,
+    ) -> UnclaimedPolicy {
+        if self.effective_unclaimed(&slot.listed.request) != UnclaimedPolicy::Report {
+            return UnclaimedPolicy::Ignore;
+        }
+        let description = self.domain.catalog.description();
+        for rule_idx in 0_usize..slot.specs.len() {
+            let ordinal = RuleOrdinal::from(u32::try_from(rule_idx).unwrap_or(u32::MAX));
+            for base in ProgramBasesView::from((loaded_programs, ordinal))
+                .0
+                .unwrap_or(&[])
+            {
+                let base_name = NameRef::from(base.name.as_ref());
+                match self.domain.catalog.relation_named(base_name) {
+                    RelationLookup::Found(relation) => {
+                        if matches!(
+                            description.provenance_of(relation),
+                            Provenance::Trees | Provenance::Manifests
+                        ) {
+                            return UnclaimedPolicy::Report;
+                        }
+                    }
+                    RelationLookup::NotARelation => {
+                        if self.any_connection_declares(base_name) == UnclaimedPolicy::Report {
+                            return UnclaimedPolicy::Report;
+                        }
+                    }
+                }
+            }
+        }
+        UnclaimedPolicy::Ignore
     }
 
     /// Collects sorted, deduplicated [`Unread`] records for `slot`, reporting unclaimed non-code
@@ -4350,74 +4260,50 @@ impl<E: PipelineEnv> PipelineService<E> {
         file_languages: &[FileLanguage],
         worker_failures: &BTreeMap<FileIndex, HeldReadFailure>,
     ) -> Vec<Unread> {
-        let description = self.domain.catalog.description();
         let connections = self.parts.language.connections();
         let needs_language =
-            self.effective_unclaimed(&slot.listed.request) == UnclaimedPolicy::Report
-                && (0_usize..slot.specs.len()).any(|rule_idx| {
-                    let ordinal = RuleOrdinal::from(u32::try_from(rule_idx).unwrap_or(u32::MAX));
-                    ProgramBasesView::from((loaded_programs, ordinal))
-                        .0
-                        .unwrap_or(&[])
-                        .iter()
-                        .any(|base| {
-                            match self
-                                .domain
-                                .catalog
-                                .relation_named(NameRef::from(base.name.as_ref()))
-                            {
-                                RelationLookup::Found(relation) => matches!(
-                                    description.provenance_of(relation),
-                                    Provenance::Trees | Provenance::Manifests
-                                ),
-                                RelationLookup::NotARelation => {
-                                    connections.iter().any(|connection| {
-                                        connection.as_ref().walk.named_declarations().iter().any(
-                                            |decl| <&str>::from(decl.name) == base.name.as_ref(),
-                                        )
-                                    })
-                                }
-                            }
-                        })
+            self.slot_needs_language(slot, loaded_programs) == UnclaimedPolicy::Report;
+        let mut unread = Vec::new();
+        for ((file_idx, held), file_lang) in
+            slot.files.iter().enumerate().zip(file_languages.iter())
+        {
+            let effective_failure = match held.failure.as_ref() {
+                Some(failure) => Some(failure),
+                None => worker_failures.get(&FileIndex::from(file_idx)),
+            };
+            if let Some(failure) = effective_failure {
+                unread.push(Unread {
+                    path: held.path.clone(),
+                    reason: ReadFailure::from(failure.reason.clone()),
                 });
-        let mut unread: Vec<Unread> = slot
-            .files
-            .iter()
-            .enumerate()
-            .zip(file_languages.iter())
-            .filter_map(|((file_idx, held), file_lang)| {
-                let effective_failure = held
-                    .failure
-                    .as_ref()
-                    .or_else(|| worker_failures.get(&FileIndex::from(file_idx)));
-                if let Some(failure) = effective_failure {
-                    Some(Unread {
-                        path: held.path.clone(),
-                        reason: ReadFailure::from(failure.reason.clone()),
-                    })
-                } else if needs_language
-                    && slot.listed.request.source_language == SourceLanguage::Recognized
-                    && *file_lang == FileLanguage::Unclaimed
-                    && self.parts.language.reads_manifest(&held.path) != ManifestReading::Read
-                    && !connections.iter().any(|connection| {
-                        connection
-                            .as_ref()
-                            .project
-                            .primary_role(SourcePath::from(held.path.as_ref()))
-                            == PrimaryFileRole::Configuration
-                    })
-                {
-                    Some(Unread {
+            } else if needs_language
+                && slot.listed.request.source_language == SourceLanguage::Recognized
+                && *file_lang == FileLanguage::Unclaimed
+                && self.parts.language.reads_manifest(&held.path) != ManifestReading::Read
+            {
+                let mut is_config = false;
+                for connection in connections {
+                    if connection
+                        .as_ref()
+                        .project
+                        .primary_role(SourcePath::from(held.path.as_ref()))
+                        == PrimaryFileRole::Configuration
+                    {
+                        is_config = true;
+                        break;
+                    }
+                }
+                if !is_config {
+                    unread.push(Unread {
                         path: held.path.clone(),
                         reason: ReadFailure::from(UNCLAIMED_LANGUAGE_REASON.to_owned()),
-                    })
-                } else {
-                    None
+                    });
                 }
-            })
-            .collect();
-        unread.sort_by(|left, right| left.path.cmp(&right.path));
-        unread.dedup();
+            } else {
+                // Claimed or ignored file produces no unread entry.
+            }
+        }
+        sort_and_dedup_unread(&mut unread);
         unread
     }
 
@@ -4474,22 +4360,24 @@ impl<E: PipelineEnv> PipelineService<E> {
     ) -> DiskShardRead {
         match (&held.source, &held.failure) {
             (HeldSource::OnDisk { entry, .. }, None) => {
-                let read_start = self.instruments.enter(PointName::from(QueryPoint::Read));
-                let read_res = self.corpus_read(CorpusEntry::from(entry));
-                self.instruments.leave(read_start, &[]);
+                let read_res = self
+                    .observer_host
+                    .read_entry(CorpusEntry::from(entry), ReadMeasurement::Measured);
                 let (outcome, digest) = match read_res {
                     Ok(version) => match stamp_matches(entry, &version.stamp) {
                         StampMatch::Matched => {
-                            let digest = (record_digest == DigestRecording::Record).then(|| {
-                                let content = self
-                                    .domain
-                                    .answer_codec
-                                    .digest_bytes(EncodedSlice(version.bytes.as_ref()));
-                                WorkerFileDigest {
-                                    file_index,
-                                    content,
+                            let digest = match record_digest {
+                                DigestRecording::Record => {
+                                    let content = self
+                                        .observer_host
+                                        .digest_bytes(EncodedSlice(version.bytes.as_ref()));
+                                    Some(WorkerFileDigest {
+                                        file_index,
+                                        content,
+                                    })
                                 }
-                            });
+                                DigestRecording::Skip => None,
+                            };
                             (OnDiskReadOutcome::Read(version), digest)
                         }
                         StampMatch::Changed => (
@@ -4661,4 +4549,93 @@ fn held_file_byte_length(held: &HeldFile) -> ByteLength {
         }
         HeldSource::Unavailable => ByteLength::from(0_u64),
     }
+}
+
+/// Finds the most recently kept cache entry matching `scope_key`.
+fn find_kept_scope_entry(scopes: &[KeptEntry], scope_key: KeptKey) -> Option<&KeptEntry> {
+    scopes.iter().rev().find(|entry| entry.key == scope_key)
+}
+
+/// Builds per-group, per-pack borrowed [`LoadRule`] slices from owned rule groups.
+fn collect_load_rules<'a>(owned_groups: &'a [OwnedRuleGroup<'a>]) -> Vec<Vec<Vec<LoadRule<'a>>>> {
+    let mut per_group = Vec::with_capacity(owned_groups.len());
+    for group in owned_groups {
+        let mut per_pack = Vec::with_capacity(group.packs.len());
+        for pack in &group.packs {
+            let mut rules = Vec::with_capacity(pack.ids.len());
+            for idx in 0_usize..pack.ids.len() {
+                if let (Some(rule), Some(text), Some(params), Some(observes), Some(&ordinal)) = (
+                    pack.ids.get(idx),
+                    pack.texts.get(idx),
+                    pack.params.get(idx),
+                    pack.observes.get(idx),
+                    pack.ordinals.get(idx),
+                ) {
+                    rules.push(LoadRule {
+                        rule,
+                        role: RuleRole::Emits,
+                        text,
+                        parameters: params.as_slice(),
+                        observes: observes.as_slice(),
+                        ordinal,
+                        tables: &[],
+                    });
+                }
+            }
+            per_pack.push(rules);
+        }
+        per_group.push(per_pack);
+    }
+    per_group
+}
+
+/// Builds per-group borrowed [`LoadPack`] slices referencing `per_group_pack_rules`.
+fn collect_load_packs<'a>(
+    owned_groups: &'a [OwnedRuleGroup<'a>],
+    per_group_pack_rules: &'a [Vec<Vec<LoadRule<'a>>>],
+) -> Vec<Vec<LoadPack<'a>>> {
+    let mut per_group = Vec::with_capacity(owned_groups.len());
+    for (group, rules_by_pack) in owned_groups.iter().zip(per_group_pack_rules.iter()) {
+        let mut packs = Vec::with_capacity(group.packs.len());
+        for (pack, rules) in group.packs.iter().zip(rules_by_pack.iter()) {
+            packs.push(LoadPack {
+                modules: &pack.modules,
+                rules: rules.as_slice(),
+            });
+        }
+        per_group.push(packs);
+    }
+    per_group
+}
+
+/// Builds top-level borrowed [`LoadGroup`] slices referencing `per_group_packs`.
+fn collect_load_groups<'a>(
+    owned_groups: &'a [OwnedRuleGroup<'a>],
+    per_group_packs: &'a [Vec<LoadPack<'a>>],
+    linked_languages: &'a [LinkedLanguage],
+) -> Vec<LoadGroup<'a>> {
+    let mut groups = Vec::with_capacity(owned_groups.len());
+    for (group, packs) in owned_groups.iter().zip(per_group_packs.iter()) {
+        groups.push(LoadGroup {
+            packs: packs.as_slice(),
+            hosted: group.hosted,
+            languages: linked_languages,
+        });
+    }
+    groups
+}
+
+/// Collects routing byte lengths for every admitted slot file.
+fn collect_route_file_lengths(files: &[HeldFile]) -> Vec<RouteFileLength> {
+    let mut lengths = Vec::with_capacity(files.len());
+    for file in files {
+        lengths.push(RouteFileLength(held_file_byte_length(file)));
+    }
+    lengths
+}
+
+/// Sorts and deduplicates unread entries deterministically by path.
+fn sort_and_dedup_unread(unread: &mut Vec<Unread>) {
+    unread.sort_by(|left, right| left.path.cmp(&right.path));
+    unread.dedup();
 }

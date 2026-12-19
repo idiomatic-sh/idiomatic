@@ -331,7 +331,7 @@ pub(crate) enum ReadFailureKind {
 
 /// Whether every physical disk observation made during a slot run was UTF-8 recordable.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum ObservationCompleteness {
+pub(crate) enum ObservationCompleteness {
     /// Every observed disk path was UTF-8 and recorded for hit-time re-validation.
     #[default]
     AllRecorded,
@@ -471,11 +471,11 @@ pub(crate) struct SlotProjectInit<'a> {
 }
 
 /// Finalized observation snapshot extracted after a slot finishes executing.
-pub(super) struct FinishedObservations {
+pub(crate) struct FinishedObservations {
     /// Deterministic sorted list of observed `(path, state)` pairs.
-    pub(super) entries: Vec<EntryObservation>,
+    pub entries: Vec<EntryObservation>,
     /// Whether all disk observations were recordable.
-    pub(super) completeness: ObservationCompleteness,
+    pub completeness: ObservationCompleteness,
 }
 
 /// Per-request state collected during step 1 (inventory and canonical path ordering).
@@ -699,15 +699,15 @@ pub(crate) struct PipelineDomain<Ad, Ac, Ki, Bd, Rt, Ep, Cat> {
     /// Pre-captured catalog metadata snapshot for scan vocabulary construction.
     pub(crate) catalog_snapshot: CatalogSnapshot,
 }
-
-/// Selected storage adapters (corpus and cache) bundled for static-dispatch pipeline wiring.
-pub(crate) struct SelectedStorage<DiskCo, MemCo, DiscCa, MemCa, FileCa> {
-    /// Selected repository file corpus adapter.
-    pub(crate) corpus: SelectedCorpus<DiskCo, MemCo>,
+/// Selected storage adapters (corpus, narrow slot-observer host, and cache) for static-dispatch wiring.
+pub(crate) struct SelectedStorage<DiskCo, MemCo, DiscCa, MemCa, FileCa, ObsHost> {
+    /// Selected repository file corpus adapter shared with `observer_host`.
+    pub(crate) corpus: Arc<SelectedCorpus<DiskCo, MemCo>>,
+    /// Narrow per-slot observer host bound only to `corpus` and `answer_codec`.
+    pub(crate) observer_host: ObsHost,
     /// Selected cross-run cache adapter.
     pub(crate) cache: SelectedCache<DiscCa, MemCa, FileCa>,
 }
-
 /// Selected runtime adapters (session report, refusal, and scheduler) bundled for static-dispatch wiring.
 pub(crate) struct SelectedRuntime<OffSr, LineSr, NodeSr, Rf, RfFn, SeqSh, RaySh> {
     /// Selected per-round tally reporter.

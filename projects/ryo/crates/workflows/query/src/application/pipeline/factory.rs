@@ -1,5 +1,6 @@
 //! Bind one query pipeline to the caller's graph and execution policies.
 
+use super::concepts::slot_observer::interface::SlotObserverServicePort;
 use super::interface::PipelineServicePort;
 use super::service::{BoundPipelineEnv, PipelineService};
 use super::types::{
@@ -29,6 +30,7 @@ use ryo_language::connection::concepts::language_port::interface::LanguagePortSe
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
+use std::sync::Arc;
 
 /// Allocate the bounded admission cache once for this session.
 #[must_use = "use the bound pipeline to execute a batch"]
@@ -58,11 +60,12 @@ pub(crate) fn new<
     Rt,
     Ep,
     Cat,
+    ObsHost,
 >(
     core: CorePipelineParts<Cf, Sc, Lg, Ld, Pg>,
-    storage: SelectedStorage<DiskCo, MemCo, DiscCa, MemCa, FileCa>,
+    storage: SelectedStorage<DiskCo, MemCo, DiscCa, MemCa, FileCa, ObsHost>,
     runtime: SelectedRuntime<OffSr, LineSr, NodeSr, Rf, RfFn, SeqSh, RaySh>,
-    domain: PipelineDomain<Ad, Ac, Ki, Bd, Rt, Ep, Cat>,
+    domain: PipelineDomain<Ad, Arc<Ac>, Ki, Bd, Rt, Ep, Cat>,
     row_keeping: RowKeeping,
     unclaimed_policy: UnclaimedPolicy,
     instruments: I,
@@ -98,6 +101,7 @@ where
     Rt: RouteServicePort,
     Ep: EnginePlanServicePort,
     Cat: CatalogServicePort + Send + Sync,
+    ObsHost: SlotObserverServicePort,
 {
     let parts = PipelineParts {
         scan: core.scan,
@@ -138,6 +142,14 @@ where
             Rt,
             Ep,
             Cat,
+            ObsHost,
         >,
-    >::new(parts, domain, row_keeping, unclaimed_policy, instruments)
+    >::new(
+        parts,
+        domain,
+        storage.observer_host,
+        row_keeping,
+        unclaimed_policy,
+        instruments,
+    )
 }

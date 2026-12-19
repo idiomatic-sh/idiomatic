@@ -1,5 +1,5 @@
 //! Evaluate process memory pressure while retaining typed probe errors.
-use super::types::BudgetProbe;
+use super::types::{BudgetGateFailure, BudgetGateMode, BudgetProbe};
 use crate::outbound::memory::errors::MemoryError;
 use crate::outbound::memory::types::MemoryBytes;
 use ryo_engine::rule_budget::interface::RuleBudgetServicePort;
@@ -34,4 +34,10 @@ pub(crate) trait BudgetServicePort: RuleBudgetServicePort {
     ///
     /// Returns the memory probe's failure if either the cap or resident memory cannot be read.
     fn measure(&self) -> Result<BudgetProbe, MemoryError>;
+
+    /// Builds a narrow pre-publish gate closure carrying only this budget service and `mode`.
+    fn publish_gate(
+        &self,
+        mode: BudgetGateMode,
+    ) -> impl FnOnce() -> Result<(), BudgetGateFailure> + Send + '_;
 }

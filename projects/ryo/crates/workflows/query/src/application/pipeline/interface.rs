@@ -1,14 +1,13 @@
 //! The query pipeline contract.
 
+use super::concepts::slot_observer::interface::SlotObserverSessionServicePort;
 use super::errors::PipelineError;
 use super::types::{
     AdmittedSlot, BatchCounters, CheckedBatchResult, CorpusQueryRequest, ExecutedSlotReport,
-    LoadedGroupState, SlotProjectInit,
+    LoadedGroupState,
 };
 use crate::domain::route::concepts::engine_plan::types::PreparedLanguage;
 use crate::outbound::session_report::types::SessionReportText;
-use ryo_engine::source_read::interface::SourceReadServicePort;
-use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 
@@ -24,13 +23,11 @@ pub(crate) trait PipelineServicePort: Send + Sync {
         G: FnOnce() -> Result<(), E2> + Send + 'a,
         E2: Send + 'a;
 
-    /// Per-slot project and source reader bound to this pipeline's corpus and answer codec.
-    type SlotProject<'a>: From<(&'a Self, SlotProjectInit<'a>)>
-        + FileProjectServicePort
-        + SourceReadServicePort
-        + SlotProjectServicePort<Self::Globs>
+    /// Per-slot execution reader coordinating population, scan, cross-file evaluation, and decoding.
+    type SlotProject<'a, O>: From<(&'a Self, O)> + SlotProjectServicePort<Self::Globs>
     where
-        Self: 'a;
+        Self: 'a,
+        O: SlotObserverSessionServicePort + 'a;
 
     /// Source-word classifier reader bound to a linked language or fallback classifier.
     type SourceWords: SourceWordsServicePort + Send + Sync;

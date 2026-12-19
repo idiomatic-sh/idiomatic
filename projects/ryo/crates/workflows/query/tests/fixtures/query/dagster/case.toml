@@ -41,6 +41,7 @@ workload = "Replay dagster warm-cache query execution across all 25 query workfl
 "query.query" = "src/inbound/use_cases/query/use_case.rs"
 "query.rows" = "src/inbound/use_cases/query/use_case.rs"
 "query.pipeline" = "src/application/pipeline/service.rs"
+"query.query.read" = "src/application/pipeline/concepts/slot_observer/service.rs"
 "query.spread" = "src/application/spread/service.rs"
 "query.cache.discard" = "src/outbound/cache/adapters/discard/adapter.rs"
 "query.cache.memory" = "src/outbound/cache/adapters/memory/adapter.rs"
@@ -75,6 +76,7 @@ workload = "Replay dagster warm-cache query execution across all 25 query workfl
 "query.budget.fits" = 1
 "query.budget.exceeds" = 1
 "query.pipeline" = 1
+"query.query.read" = 1
 "query.spread" = 1
 "query.load" = 1
 "query.memory" = 1
@@ -182,6 +184,12 @@ outcomes = { ok = 1 }
 [[points]]
 operation = "query.decode_slot_answers"
 point = "query.decode_slot_answers"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.query.read"
+point = "query.query.read"
 calls = 1
 counts = {}
 
@@ -1200,6 +1208,7 @@ outcomes = { completed = 1 }
 "query.budget.fits" = ["budget verdict"]
 "query.budget.exceeds" = ["budget verdict"]
 "query.pipeline" = ["query.pipeline summary"]
+"query.query.read" = ["query.pipeline summary"]
 "query.spread" = ["query.spread summary"]
 "query.load" = ["query.load summary"]
 "query.memory" = ["query.memory summary"]
