@@ -1,7 +1,9 @@
 //! Disk I/O, advisory file locking, atomic persistence, and build identification for the file cache.
+#[cfg(unix)]
+use super::constants::SHARED_CACHE_FILE_MODE;
 use super::constants::{
-    BUILD_HASH_BUFFER_BYTES, FINDINGS_FILE, LOCK_FILE, NOT_A_DIRECTORY_MESSAGE,
-    SHARED_CACHE_FILE_MODE, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX,
+    BUILD_HASH_BUFFER_BYTES, FINDINGS_FILE, LOCK_FILE, NOT_A_DIRECTORY_MESSAGE, TEMP_FILE_PREFIX,
+    TEMP_FILE_SUFFIX,
 };
 use super::types::RawReadOutcome;
 use crate::outbound::cache::constants::MAX_KEPT_SCOPES;
@@ -97,11 +99,15 @@ pub(super) fn running_build() -> Result<BuildIdentity, CacheError> {
         let mut hasher = blake3::Hasher::new();
         let mut buf = [0_u8; BUILD_HASH_BUFFER_BYTES];
         loop {
-            let n = reader
-                .read(&mut buf)
-                .map_err(|err| CacheError::Unidentified {
-                    reason: CacheFailure::from(err.to_string()),
-                })?;
+            let n = match reader.read(&mut buf) {
+                Ok(n) => n,
+                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                Err(err) => {
+                    return Err(CacheError::Unidentified {
+                        reason: CacheFailure::from(err.to_string()),
+                    });
+                }
+            };
             let Some(chunk) = buf.get(..n) else {
                 break;
             };

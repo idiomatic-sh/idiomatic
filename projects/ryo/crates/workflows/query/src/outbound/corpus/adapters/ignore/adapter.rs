@@ -1,9 +1,11 @@
 //! Disk-backed `CorpusOutboundPort` adapter using `ignore::WalkBuilder` and single-`fstat` reads.
 use super::constants::{
     ANCESTOR_HASH_BUFFER_BYTES, CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR, EXACT_SKIP_PREFIX,
-    FNV1A_OFFSET_BASIS, FNV1A_PRIME, GIT_DIRECTORY, NANOS_PER_SECOND, NON_UTF8_PATH_MESSAGE,
-    NOT_REGULAR_FILE_MESSAGE, PATH_ESCAPES_ROOT_MESSAGE, POSIX_EXEC_MASK,
+    FNV1A_OFFSET_BASIS, FNV1A_PRIME, GIT_DIRECTORY, NON_UTF8_PATH_MESSAGE,
+    NOT_REGULAR_FILE_MESSAGE, PATH_ESCAPES_ROOT_MESSAGE,
 };
+#[cfg(unix)]
+use super::constants::{NANOS_PER_SECOND, POSIX_EXEC_MASK};
 use super::types::{
     DescentDecision, IgnoreCorpusShared, ReadStability, UnreadableWalkEntry, WalkItem, WalkedRoot,
 };
@@ -439,51 +441,60 @@ fn probe_disk_entry(root: &RootPath, path: &Path) -> ObservedEntryState {
     }
 }
 
-/// Resolves a pure parent-ancestor path (`../...`) relative to canonical `root`, rejecting
-/// absolute paths, embedded `..` after normal components, empty tails, and climbs past `/`.
-fn resolve_ancestor_path(root: &Path, relative: &Path) -> Option<PathBuf> {
+/// Resolves a pure parent-ancestor Cargo config path (`../.cargo/config` or
+/// `../.cargo/config.toml`) relative to canonical `root`, returning `(cargo_dir, config_file)`.
+fn resolve_ancestor_cargo_config(root: &Path, raw: &str) -> Option<(PathBuf, PathBuf)> {
+    let mut parts = raw.split('/');
     let mut parents = 0_usize;
-    let mut tail = PathBuf::new();
-    let mut saw_normal = false;
-    for component in relative.components() {
-        match component {
-            Component::ParentDir if !saw_normal => parents = parents.saturating_add(1_usize),
-            Component::Normal(part) => {
-                saw_normal = true;
-                tail.push(part);
-            }
-            Component::CurDir => {}
-            Component::Prefix(_) | Component::RootDir | Component::ParentDir => return None,
+    let first_non_parent = loop {
+        match parts.next()? {
+            ".." => parents = parents.saturating_add(1_usize),
+            seg => break seg,
         }
-    }
-    if parents == 0_usize || !saw_normal {
+    };
+    if parents == 0_usize || first_non_parent != ".cargo" {
         return None;
     }
-    let canonical = match std::fs::canonicalize(root) {
-        Ok(path) => path,
-        Err(_err) => return None,
+    let name = parts.next()?;
+    if parts.next().is_some() || (name != "config" && name != "config.toml") {
+        return None;
+    }
+    let Ok(canonical) = std::fs::canonicalize(root) else {
+        return None;
     };
     let mut base = canonical.as_path();
     for _ in 0_usize..parents {
         base = base.parent()?;
     }
-    Some(base.join(tail))
+    let cargo_dir = base.join(".cargo");
+    let config_file = cargo_dir.join(name);
+    Some((cargo_dir, config_file))
 }
 
-/// Validates one ancestor dependency on disk using bounded streaming FNV-1a fingerprinting.
+/// Validates one ancestor Cargo config dependency on disk, rejecting symlinks and non-regular
+/// files and verifying `fstat` stability across the bounded streaming FNV-1a read.
 fn probe_ancestor_consulted(root: &RootPath, path: &FilePath) -> ConsultedAncestor {
-    let Some(full) = resolve_ancestor_path(Path::new(root.as_ref()), Path::new(path.as_ref()))
+    let Some((cargo_dir, full)) =
+        resolve_ancestor_cargo_config(Path::new(root.as_ref()), path.as_ref())
     else {
         return ConsultedAncestor::Unverifiable;
     };
-    let meta = match std::fs::metadata(&full) {
-        Ok(meta) => meta,
+    match std::fs::symlink_metadata(&cargo_dir) {
+        Ok(meta) if meta.file_type().is_dir() => {}
         Err(err) if err.kind() == ErrorKind::NotFound => return ConsultedAncestor::Missing,
-        Err(_err) => return ConsultedAncestor::Unverifiable,
-    };
-    if !meta.is_file() || meta.len() > MAX_READ_FILE_BYTES {
-        return ConsultedAncestor::Unverifiable;
+        Ok(_) | Err(_) => return ConsultedAncestor::Unverifiable,
     }
+    let lstat_stamp = match std::fs::symlink_metadata(&full) {
+        Ok(meta)
+            if !meta.file_type().is_symlink()
+                && meta.is_file()
+                && meta.len() <= MAX_READ_FILE_BYTES =>
+        {
+            disk_stamp(&meta)
+        }
+        Err(err) if err.kind() == ErrorKind::NotFound => return ConsultedAncestor::Missing,
+        Ok(_) | Err(_) => return ConsultedAncestor::Unverifiable,
+    };
     let Ok(mut file) = File::open(&full) else {
         return ConsultedAncestor::Unverifiable;
     };
@@ -491,8 +502,10 @@ fn probe_ancestor_consulted(root: &RootPath, path: &FilePath) -> ConsultedAncest
     let mut total = 0_u64;
     let mut buf = [0_u8; ANCESTOR_HASH_BUFFER_BYTES];
     loop {
-        let Ok(n) = file.read(&mut buf) else {
-            return ConsultedAncestor::Unverifiable;
+        let n = match file.read(&mut buf) {
+            Ok(n) => n,
+            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            Err(_err) => return ConsultedAncestor::Unverifiable,
         };
         let Some(chunk) = buf.get(..n) else {
             return ConsultedAncestor::Unverifiable;
@@ -508,6 +521,18 @@ fn probe_ancestor_consulted(root: &RootPath, path: &FilePath) -> ConsultedAncest
             hash ^= u128::from(byte);
             hash = hash.wrapping_mul(FNV1A_PRIME);
         }
+    }
+    let Ok(after_meta) = file.metadata() else {
+        return ConsultedAncestor::Unverifiable;
+    };
+    if !after_meta.is_file()
+        || read_is_stable(
+            FileSize::from(total),
+            &disk_stamp(&after_meta),
+            Some(&lstat_stamp),
+        ) != ReadStability::Stable
+    {
+        return ConsultedAncestor::Unverifiable;
     }
     ConsultedAncestor::Present(DependencyFingerprint::from(hash))
 }

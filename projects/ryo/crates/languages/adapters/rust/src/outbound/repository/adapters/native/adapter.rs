@@ -153,9 +153,10 @@ impl<I: Instruments> RepositoryOutboundPort for RepositoryNativeAdapter<I> {
                 stringify!(RepositoryNativeAdapter.above)
             )),
             || {
+                let start = self.absolute().join(&*directory.0);
+                let base = normalize_lexical(&start).unwrap_or(start);
                 Looks(
-                    self.start(directory)
-                        .ancestors()
+                    base.ancestors()
                         .zip(0_u32..)
                         .map(|(each, height)| Look {
                             height: Height(height),

@@ -529,4 +529,17 @@ fn consulted_ancestor_validates_parent_cargo_config_without_widening_containment
         adapter.consulted_ancestor(&FilePath::from(String::from("/etc/passwd"))),
         ConsultedAncestor::Unverifiable
     );
+    assert_eq!(
+        adapter.consulted_ancestor(&FilePath::from(String::from("../secret.txt"))),
+        ConsultedAncestor::Unverifiable
+    );
+    #[cfg(unix)]
+    {
+        let link = cargo_dir.join("config");
+        std::os::unix::fs::symlink(&config_path, &link).expect("create ancestor symlink");
+        assert_eq!(
+            adapter.consulted_ancestor(&FilePath::from(String::from("../.cargo/config"))),
+            ConsultedAncestor::Unverifiable
+        );
+    }
 }

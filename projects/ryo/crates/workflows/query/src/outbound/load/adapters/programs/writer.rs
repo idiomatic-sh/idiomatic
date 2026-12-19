@@ -1,8 +1,10 @@
 //! Disk I/O, binary build identification, atomic `.ryopack` writes, and bounded mtime eviction.
 
+#[cfg(unix)]
+use super::constants::SHARED_PACK_FILE_MODE;
 use super::constants::{
     BUILD_HASH_BUFFER_BYTES, MAX_CACHED_PACKS, MAX_PACK_FILE_BYTES, PACK_FILE_EXTENSION,
-    PACK_TEMP_PREFIX, PACK_TEMP_SUFFIX, PACKS_SUBDIR, SHARED_PACK_FILE_MODE,
+    PACK_TEMP_PREFIX, PACK_TEMP_SUFFIX, PACKS_SUBDIR,
 };
 use super::types::{PackFileName, PackFrameBytes};
 use crate::outbound::load::types::{
@@ -91,6 +93,7 @@ fn running_pack_build() -> Option<LoadBuildIdentity> {
         loop {
             let n = match reader.read(&mut buf) {
                 Ok(n) => n,
+                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
                 Err(_err) => return None,
             };
             let Some(chunk) = buf.get(..n) else {
