@@ -1,0 +1,301 @@
+description = "Public contract signatures, fields, error variants and reexports keep implementation types inside the crate."
+why = "Callers should depend on the contract even when the implementation changes. A conversion may read internal values in a body or implement From, but a public type must not expose those values. Check Rust type paths under public declarations, following explicit imports by their first segment and same-file type aliases through resolves. For inherent methods require a public owner resolved in this file. Local layer and implementation module names identify internal paths. Provider linking and settings keep inbound private. Edge entry points and resources hide output handling. This syntax check does not expand macros, infer glob bindings or trace reexports and aliases through other files."
+
+query = '''
+let nodes = select id, kind from "syntax-tree" where text = "";
+let edges = select parent, child, field from "syntax-child";
+let visible = select l.declaration as id, r.kind as kind from "visibility" as l join nodes as r on l.declaration = r.id where l.text = "pub";
+let candidates = select id from visible where not glob_any(kind, "{record-field,tuple-field}");
+let associated = select r.child as id, l.id as list from nodes as l join edges as r on l.id = r.parent where l.kind = "assoc-item-list";
+let standalone = antijoin(left=candidates, right=associated, left-on=["id"], right-on=["id"]);
+let named-types = select l.occurrence as ty from "resolves" as l join visible as r on l.definition = r.id where glob_any(r.kind, "{struct,enum,union,type-alias}");
+let owners-of-types = select l.parent as id from edges as l join named-types as r on l.child = r.ty;
+let impls = select l.id as id from nodes as l join owners-of-types as r on l.id = r.id where l.kind = "impl";
+let implementations = select r.child as list from impls as l join edges as r on l.id = r.parent where r.field = "assoc-item-list";
+let methods = select l.id as id from associated as l join implementations as r on l.list = r.list;
+let exported-methods = select l.id as id from methods as l join candidates as r on l.id = r.id;
+let items = union(left=standalone, right=exported-methods);
+let lists = select l.id as id, r.parent as list from visible as l join edges as r on l.id = r.child where glob_any(l.kind, "{record-field,tuple-field}");
+let owners = select l.id as id, r.parent as owner from lists as l join edges as r on l.list = r.child;
+let fields = select l.id as id from owners as l join items as r on l.owner = r.id;
+let traits = select l.id as id, r.child as list from visible as l join edges as r on l.id = r.parent where l.kind = "trait" and r.field = "assoc-item-list";
+let members = select r.child as id from traits as l join edges as r on l.list = r.parent where r.field = "items";
+let public = union(left=items, right=fields);
+let declarations = union(left=public, right=members);
+let signatures = select r.child as id from declarations as l join edges as r on l.id = r.parent where glob_any(r.field, "{param-list,ret-type,generic-param-list,where-clause,ty,variant-list}");
+let annotated = select r.child as id from declarations as l join edges as r on l.id = r.parent;
+let bounds = select l.id as id from annotated as l join nodes as r on l.id = r.id where r.kind = "type-bound-list";
+let roots = union(left=signatures, right=bounds);
+let descendants = axis(from=roots, relation="syntax-child", direction=descendant, domain=nodes);
+let nested = select related as id from descendants;
+let surface = union(left=roots, right=nested);
+
+let aliases = select l.occurrence as src, l.definition as dst from "resolves" as l join nodes as r on l.definition = r.id where r.kind = "type-alias";
+let links = select l.owner as src, r.dst as dst from "resolves" as l join aliases as r on l.occurrence = r.src;
+let graph = union(left=aliases, right=links);
+let reach = closure(edges=graph, source="src", destination="dst");
+let exposed = select r.dst as id from surface as l join reach as r on l.id = r.src;
+let expanded = axis(from=exposed, relation="syntax-child", direction=descendant, domain=nodes);
+let targets = select related as id from expanded;
+let checked = union(left=surface, right=targets);
+
+let types = select l.id as id from checked as l join nodes as r on l.id = r.id where r.kind = "path-type";
+let paths = select r.child as id from types as l join edges as r on l.id = r.parent where r.field = "path";
+let written = select r.file as file, r.span as span, r.target as target from paths as l join "reference" as r on l.id = r.occurrence;
+let top = select r.child as id from nodes as l join edges as r on l.id = r.parent where l.kind = "source-file";
+let bindings = select occurrence as id from "static-import";
+let uses = select l.id as id from top as l join nodes as r on l.id = r.id where r.kind = "use";
+let leaves = axis(from=uses, relation="syntax-child", direction=descendant, domain=bindings);
+let imports = select r.occurrence as id, r.file as file, r.span as span, r.binding as binding, r.target as target from leaves as l join "static-import" as r on l.related = r.occurrence;
+let exports = select r.file as file, r.span as span, r.target as target from items as l join imports as r on l.id = r.id;
+let names = union(left=written, right=exports);
+let heads = replace(from=names, text="target", pattern="::.*$", replacement="", output="head");
+let parts = replace(from=heads, text="target", pattern="^[^:]+", replacement="", output="tail");
+let imported = select l.file as file, l.span as span, l.target as target, r.target as prefix, l.tail as tail from parts as l join imports as r on l.file = r.file and l.head = r.binding;
+let direct = select file, span, target, head as prefix, tail from parts;
+let boundary = union(left=direct, right=imported);
+let declared = select l.id as id, r.name as name, r.file as file from nodes as l join "defines" as r on l.id = r.id where l.kind = "module";
+let modules = select l.id as id, l.file as file, l.name as name from declared as l join top as r on l.id = r.id;
+let qualified = select * from boundary where matches(concat(prefix,tail), "^(crate|super|self)::");
+let relative = select l.file as file, l.span as span, l.target as target, l.prefix as prefix, l.tail as tail from boundary as l join modules as r on l.file = r.file where l.prefix = r.name or starts_with(l.prefix,concat(r.name,"::"));
+let local = union(left=qualified, right=relative);
+let placed = replace(from=local, text="file", pattern="^(.*/)?src/", replacement="", output="path");
+let public-inbound = select l.file as file from modules as l join visible as r on l.id = r.id where l.name = "inbound";
+let provider-api = select * from placed where glob_any(path,"{lib.rs,settings.rs,settings/**}") or (path = "factory.rs" and glob_any(file,"{adapters/*/src/factory.rs,**/adapters/*/src/factory.rs}"));
+let provider = antijoin(left=provider-api, right=public-inbound, left-on=["file"], right-on=["file"]);
+let private-inbound = select file, span, target from provider where matches(concat(prefix,tail), "(^|::)inbound(::|$)");
+let internal-other = select file, span, target from placed where
+  matches(concat(prefix,tail), "(^|::)(application|outbound|service|use_case|concepts|adapters|collections|fixtures|cases)(::|$)") or
+  (glob_any(path,"{lib.rs,main.rs,factory.rs,resources.rs,resources/**}") and matches(concat(prefix,tail), "(^|::)(edge|outcome|output)(::|$)"));
+let internal-domain-all = select file, span, target, path, prefix, tail from placed where
+  matches(concat(prefix,tail), "(^|::)domain(::|$)");
+let sdk-domain-vocab = select file, span, target from internal-domain-all where
+  glob_any(path,"{resources.rs,resources/**}") and
+  matches(concat(prefix,tail), "^crate::domain::[^:]+::(types|errors)(::|$)");
+let internal-domain-proj = select file, span, target from internal-domain-all;
+let internal-domain = antijoin(left=internal-domain-proj, right=sdk-domain-vocab, left-on=["file","span","target"], right-on=["file","span","target"]);
+let internal = union(left=internal-other, right=internal-domain);
+let leaks = union(left=internal, right=private-inbound);
+emit leaks subject file key(span, target);
+'''
+
+[diagnostic]
+primary = "span"
+message = "public contract exposes internal type `{target}`"
+help = "Declare the caller's vocabulary in the contract and translate internal values, including failures, at the boundary."
+
+[given]
+include = ["src/**"]
+files."Cargo.toml" = '''
+[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+'''
+
+[[scenarios]]
+id = "owned"
+scenario = "Use internal types in private data, conversion implementations and bodies while exposing contract and external types."
+given.files."src/inbound/types.rs" = '''
+use crate::domain::Depth;
+use super::errors::Failure;
+use crate::domain::Read as ReadDepth;
+use other::domain::Amount;
+pub struct Request { pub amount: Amount, depth: Depth }
+pub(crate) struct Local(pub Depth);
+type Cache = Depth;
+fn adapt<T: ReadDepth>(value: T) -> Cache { value.depth() }
+impl From<Depth> for Request {
+    fn from(depth: Depth) -> Self { Self { amount: Amount::default(), depth } }
+}
+pub fn run(request: Request) -> Result<(), Failure> {
+    use crate::application::Job;
+    use crate::outbound::Failure;
+    let job: Job = Job::from(request);
+    let result: Result<(), Failure> = job.run();
+    result.map_err(Into::into)
+}
+'''
+
+[[scenarios]]
+id = "inbound"
+scenario = "Check imports, renamed modules, qualified paths, nested results, associated bounds and both shapes of error payload."
+given.files."src/inbound/interface.rs" = '''
+use crate::domain::{Sample, Detail as Note};
+use crate::application::lab as backend;
+use super::super::outbound::store::Fault;
+pub trait AnalyzeUseCase {
+    type Output: backend::Read;
+    fn run(&self, data: &[Sample]) -> Result<Vec<Note>, Fault>;
+    fn load<T>(&self, value: T) where T: crate::domain::Inspect;
+}
+pub enum Failure {
+    Missing(Fault),
+    Invalid { notes: Vec<Note> },
+}
+pub struct Request(pub crate::domain::Sample);
+pub type Response = Vec<backend::Report>;
+pub struct Input<T = Sample> { pub value: T }
+pub trait Supply { type Stream: Iterator<Item = Fault>; }
+'''
+then.findings = [
+  { path = "src/inbound/interface.rs", line = 5 },
+  { path = "src/inbound/interface.rs", line = 6 },
+  { path = "src/inbound/interface.rs", line = 6 },
+  { path = "src/inbound/interface.rs", line = 6 },
+  { path = "src/inbound/interface.rs", line = 7 },
+  { path = "src/inbound/interface.rs", line = 10 },
+  { path = "src/inbound/interface.rs", line = 11 },
+  { path = "src/inbound/interface.rs", line = 13 },
+  { path = "src/inbound/interface.rs", line = 14 },
+  { path = "src/inbound/interface.rs", line = 15 },
+  { path = "src/inbound/interface.rs", line = 16 },
+]
+
+[[scenarios]]
+id = "concept"
+scenario = "Follow a chain of aliases used by a public field and check nested concepts, services and adapter exports."
+given.files."src/harvest/types.rs" = '''
+use super::concepts::grain::types::Kernel;
+type Storage = Vec<Kernel>;
+type Batch = Storage;
+pub struct Collection { pub batch: Batch }
+pub trait Gather: super::service::Harvest {}
+pub use crate::harvest::adapters::Map;
+'''
+then.findings = [
+  { path = "src/harvest/types.rs", line = 2 },
+  { path = "src/harvest/types.rs", line = 5 },
+  { path = "src/harvest/types.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "constructor"
+scenario = "A constructor may build the service in its body and return a contract. Returning the service exposes the implementation."
+given.files."src/factory.rs" = '''
+use crate::harvest::{interface::Gather, service::Harvester};
+pub fn gather() -> impl Gather { Harvester::new() }
+pub fn leak() -> Harvester { Harvester::new() }
+'''
+then.findings = [{ path = "src/factory.rs", line = 3 }]
+
+[[scenarios]]
+id = "method-visibility"
+scenario = "An inherent method only exposes its types when its owner and the method are both public."
+given.files."src/harvest/types.rs" = '''
+use crate::domain::Batch;
+pub(crate) struct Internal<T>(T);
+impl<T> Internal<T> { pub fn collect(&self, batch: Batch) {} }
+struct Hidden;
+impl Hidden { pub fn build() -> Batch { todo!() } }
+pub struct Exposed<T>(T);
+impl<T> Exposed<T> {
+    pub(crate) fn prepare(&self, batch: Batch) {}
+    pub fn collect(&self, batch: Batch) {}
+}
+'''
+then.findings = [{ path = "src/harvest/types.rs", line = 9 }]
+
+[[scenarios]]
+id = "private-roles"
+scenario = "Public contracts cannot expose collections, fixtures or shared cases. Workflow constructors can return an inbound contract."
+given.files."src/lib.rs" = "pub mod inbound; pub use crate::inbound::Request;"
+given.files."src/factory.rs" = '''
+use crate::inbound::use_cases::sync::interface::SyncUseCase;
+pub fn sync() -> impl SyncUseCase { todo!() }
+pub fn example() -> crate::cases::Example { todo!() }
+'''
+given.files."src/harvest/schema.rs" = '''
+pub struct Seed(pub super::collections::grain::Kernel);
+pub struct Plot(pub crate::fixtures::Field);
+'''
+then.findings = [
+  { path = "src/factory.rs", line = 3 },
+  { path = "src/harvest/schema.rs", line = 1 },
+  { path = "src/harvest/schema.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "provider"
+scenario = "Provider linking and public settings cannot depend on the private inbound layer."
+given.files."src/lib.rs" = '''
+mod inbound;
+use crate::inbound::use_cases::discover::errors::Failure;
+pub fn linked() -> Result<(), Failure> { Ok(()) }
+pub fn model() -> inbound::Model { todo!() }
+'''
+given.files."src/settings.rs" = '''
+pub struct Options(pub crate::inbound::Config);
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/lib.rs", line = 4 },
+  { path = "src/settings.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "edge"
+scenario = "Edge contracts hide dispatch, outcomes and rendering without banning external output contracts."
+given.files."src/resources/review/types.rs" = '''
+use crate::outcome::Status as ResultCode;
+pub struct Report(pub ResultCode, pub external::output::Row);
+pub enum Failure { Dispatch(crate::edge::Reason), Display(crate::output::Error) }
+'''
+then.findings = [
+  { path = "src/resources/review/types.rs", line = 2 },
+  { path = "src/resources/review/types.rs", line = 3 },
+  { path = "src/resources/review/types.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "provider-inbound"
+scenario = "A provider under adapters keeps inbound private even outside the crate root. The same workflow contract remains usable."
+given.include = ["**/src/**"]
+given.files."adapters/widget/src/factory.rs" = 'pub fn build() -> impl crate::inbound::ProcessUseCase { todo!() }'
+given.files."adapters/widget/src/inbound/use_cases/read/interface.rs" = 'pub trait ReadUseCase { fn read(&self) -> crate::inbound::types::Row; }'
+given.files."workflows/widget/src/factory.rs" = 'pub fn build() -> impl crate::inbound::ProcessUseCase { todo!() }'
+then.findings = [{ path = "adapters/widget/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "sdk-resource-shared-domain-vocabulary"
+scenario = "SDK resources may reexport and reference the SDK's own shared `crate::domain::<concept>::{types,errors}` edge vocabulary."
+given.files."src/resources/query.rs" = '''
+pub use crate::domain::relation::types::RelationName;
+pub use crate::domain::relation::errors::RelationError;
+'''
+given.files."src/resources/query/run/interface.rs" = '''
+use crate::domain::relation::types::RelationName;
+use crate::domain::relation::errors::RelationError;
+pub trait RunEntryServicePort {
+    fn run(&self, name: RelationName) -> Result<(), RelationError>;
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "sdk-resource-rejects-non-vocabulary-domain-and-nu-hex-rejects-domain"
+scenario = "SDK resources still reject non-{types,errors} domain paths, and non-resource contracts (such as nu-hex inbound) still reject `crate::domain::<concept>::{types,errors}`."
+given.files."src/resources/query/run/interface.rs" = '''
+use crate::domain::relation::service::Helper;
+use crate::domain::relation::internal::Secret;
+use crate::domain::Bare;
+pub trait RunEntryServicePort {
+    fn a(&self, h: Helper);
+    fn b(&self, s: Secret);
+    fn c(&self, b: Bare);
+}
+'''
+given.files."src/inbound/use_cases/run/interface.rs" = '''
+use crate::domain::relation::types::RelationName;
+use crate::domain::relation::errors::RelationError;
+pub trait RunUseCase {
+    fn run(&self, name: RelationName) -> Result<(), RelationError>;
+}
+'''
+then.findings = [
+  { path = "src/resources/query/run/interface.rs", line = 5 },
+  { path = "src/resources/query/run/interface.rs", line = 6 },
+  { path = "src/resources/query/run/interface.rs", line = 7 },
+  { path = "src/inbound/use_cases/run/interface.rs", line = 4 },
+  { path = "src/inbound/use_cases/run/interface.rs", line = 4 },
+]

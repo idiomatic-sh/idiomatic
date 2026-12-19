@@ -1,3 +1,7 @@
+## 0.3.55
+
+- Bump `idiomatic-rust` to `0.3.20` (`no-operation-dependency-params@0.1.9` consuming wiring builder methods in `src/factory.rs`).
+
 ## 0.3.54
 
 - Bump `idiomatic-rust` to `0.3.19` (`{cli}/src/languages.rs` edge wiring consistency) and `role-construction-at-root` to `0.3.16` (closed edge `cli`/`sdk` root and render factories).

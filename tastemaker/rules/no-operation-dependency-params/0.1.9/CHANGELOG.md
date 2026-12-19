@@ -1,3 +1,7 @@
+## 0.1.9
+
+Exempt inherent consuming type-state builder methods (owned by-value `self` with an explicit return type; never `&self`, `&mut self`, typed receivers, void operations, or trait `impl` methods) inside factory wiring files (`factory.rs` / `**/factory.rs`) so zero-`dyn` static composition builders in edge factories work cleanly.
+
 ## 0.1.8
 
 Remove name-based `dependencies` and `dependency-names` parameters, `{*Scratch,*WorkerState}` / `{scratch,*_scratch,worker_state,*_worker_state}` suffix and parameter globs, and the hardcoded `Instruments` leaf shortcut. Retain only layout configuration (`wiring`, `provider-root`, `entry-root`).

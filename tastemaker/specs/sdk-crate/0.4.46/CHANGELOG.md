@@ -1,3 +1,7 @@
+## 0.4.46
+
+- Bump `sdk` to `0.3.21` (`contract-type-ownership@0.1.2` for shared SDK `crate::domain::<concept>::{types,errors}` edge vocabulary).
+
 ## 0.4.45
 
 - Bump `injected-components` to `0.2.30` so SDK crate root `src/factory.rs` may construct same-crate non-component-owned edge types without violating closed `sdk` placement.

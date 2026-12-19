@@ -13,7 +13,7 @@ specs = [
 ]
 
 rules = [
-  { rule = "idiomatic.arch/contract-type-ownership@0.1.1", include = ["src/lib.rs", "src/resources.rs", "src/resources/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures/**", "**/fixtures.rs"], description = "Keep the caller surface independent of concrete edge and implementation types." },
+  { rule = "idiomatic.arch/contract-type-ownership@0.1.2", include = ["src/lib.rs", "src/resources.rs", "src/resources/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures/**", "**/fixtures.rs"], description = "Keep the caller surface independent of concrete edge and implementation types." },
   { rule = "idiomatic.arch/crate-public-surface@0.1.6", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures/**", "**/fixtures.rs"], params = { role = "cli" }, description = "Expose the command runner through resources and keep CLI wiring private." },
 ]
 

@@ -1,3 +1,7 @@
+## 0.3.20
+
+- Bump `no-operation-dependency-params` to `0.1.9` to allow inherent consuming type-state builder methods (`self` by value) inside wiring files (`src/factory.rs`, etc.).
+
 ## 0.3.19
 
 - Treat `{cli}/src/languages.rs` as edge wiring consistently in `no-collaborator-params`, `no-operation-dependency-params`, `no-dependencies-in-data`, and `no-concrete-collaborator-in-core` (matching `directions-root` and `factory-calls`).

@@ -1,3 +1,7 @@
+## 0.4.47
+
+- Bump `contract-type-ownership` to `0.1.2` consistently with `sdk@0.3.21`.
+
 ## 0.4.46
 
 - Bump `cli-targets` to `0.1.14` (`cli@0.15.20` `additional-component-construction` alias on `src/output/render/factory.rs`) and `injected-components` to `0.2.30` (`component-construction-at-root@0.2.5`).

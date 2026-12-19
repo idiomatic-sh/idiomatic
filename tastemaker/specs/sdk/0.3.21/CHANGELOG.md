@@ -1,3 +1,7 @@
+## 0.3.21
+
+- Bump `contract-type-ownership` to `0.1.2` so SDK resource modules may expose the SDK's own shared `crate::domain::<concept>::{types,errors}` edge vocabulary.
+
 ## 0.3.20
 
 - Update pinned child rules and specs to structural, project-agnostic definitions.

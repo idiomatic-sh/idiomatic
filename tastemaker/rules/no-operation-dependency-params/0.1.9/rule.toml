@@ -95,13 +95,25 @@ let functions = select id, file, span from nodes where kind = "fn";
 let wiring-files = select id from functions where glob_any(file, $wiring) or glob_any(file, concat($provider-root,"/*/src/factory.rs")) or glob_any(file, concat($entry-root,"/**/entry.rs"));
 let module-items = select r.id as id from nodes as l join children as r on l.id = r.parent where glob_any(l.kind, "{source-file,item-list}") and r.kind = "fn";
 let free-wiring = select l.id as id from wiring-files as l join module-items as r on l.id = r.id;
-let checked-functions = antijoin(left=functions, right=free-wiring, left-on=["id"], right-on=["id"]);
-let static = antijoin(left=methods, right=receivers, left-on=["id"], right-on=["id"]);
-let associated-results = select l.id as id, l.impl as impl, r.target as target from static as l join returns as r on l.id = r.id;
-let self-returns = select id from associated-results where target = "Self";
 let impls = select id from nodes where kind = "impl";
 let for-kw = select l.parent as id, l.ordinal as pos from "syntax-child" as l join "syntax-tree" as r on l.child = r.id where r.kind = "for-kw";
 let inherent = antijoin(left=impls, right=for-kw, left-on=["id"], right-on=["id"]);
+let factory-wiring-files = select id from functions where glob_any(file, "{factory.rs,**/factory.rs}");
+let factory-wiring = select l.id as id from wiring-files as l join factory-wiring-files as r on l.id = r.id;
+let self-param-slots = select id, slot from parameters where kind = "self-param";
+let borrowed-self-tokens = select id from tree where text = "&" or text = ":";
+let borrowed-self-slots = select l.parent as slot from "syntax-child" as l join borrowed-self-tokens as r on l.child = r.id;
+let owned-self-fns = antijoin(left=self-param-slots, right=borrowed-self-slots, left-on=["slot"], right-on=["slot"]);
+let inherent-methods = select l.id as id from methods as l join inherent as r on l.impl = r.id;
+let inherent-owned-self = select l.id as id from inherent-methods as l join owned-self-fns as r on l.id = r.id;
+let returning-fns = select parent as id from children where kind = "ret-type";
+let returning-owned-self = select l.id as id from inherent-owned-self as l join returning-fns as r on l.id = r.id;
+let wiring-builders = select l.id as id from factory-wiring as l join returning-owned-self as r on l.id = r.id;
+let wiring-exempt = union(left=free-wiring, right=wiring-builders);
+let checked-functions = antijoin(left=functions, right=wiring-exempt, left-on=["id"], right-on=["id"]);
+let static = antijoin(left=methods, right=receivers, left-on=["id"], right-on=["id"]);
+let associated-results = select l.id as id, l.impl as impl, r.target as target from static as l join returns as r on l.id = r.id;
+let self-returns = select id from associated-results where target = "Self";
 let own-targets = select l.id as impl, r.target as target from inherent as l join paths as r on l.id = r.owner;
 let rhs-roots = select l.id as impl, r.id as ty from for-kw as l join children as r on l.id = r.parent where r.pos > l.pos and glob_any(r.kind, "{path-type,ref-type,paren-type}");
 let rhs-shells = select l.id as src, r.id as dst from nodes as l join children as r on l.id = r.parent where glob_any(l.kind, "{ref-type,paren-type}") and glob_any(r.kind, "{path-type,ref-type,paren-type}");
@@ -2812,3 +2824,55 @@ pub fn read_page(page: PageNumber) {}
 pub fn run_sink(req: Request<'_>) {}
 '''
 then.findings = [{ path = "src/helper.rs", line = 4 }]
+
+[[scenarios]]
+id = "wiring-consuming-builder-method-passes"
+scenario = "Inherent consuming builder methods (`self` by value) in a wiring file (`src/factory.rs`) may compose dependencies statically."
+given.files.'src/factory.rs' = '''
+pub struct Worker;
+pub struct Registered<W>(W);
+impl<W> Registered<W> {
+    pub fn with_walk<MW, MP>(self, make_worker: MW, make_project: MP) -> Registered<(W, MW, MP)>
+    where
+        MW: FnOnce() -> Worker,
+        MP: FnOnce() -> Worker,
+    {
+        Registered((self.0, make_worker, make_project))
+    }
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "wiring-borrowed-receiver-trait-and-nonwiring-builder-fail"
+scenario = "Borrowed receivers (`&self`, `&mut self`) and trait impl methods in `src/factory.rs`, as well as consuming `self` methods outside wiring files, remain rejected."
+given.files.'src/factory.rs' = '''
+pub struct Worker;
+pub struct Builder;
+pub trait Consume {
+    fn consume(self, make: impl FnOnce() -> Worker);
+}
+impl Builder {
+    pub fn run(&self, make: impl FnOnce() -> Worker) { let _ = make; }
+    pub fn mutate(&mut self, make: impl FnOnce() -> Worker) { let _ = make; }
+    pub fn fire(self, make: impl FnOnce() -> Worker) { let _ = make; }
+}
+impl Consume for Builder {
+    fn consume(self, make: impl FnOnce() -> Worker) { let _ = make; }
+}
+'''
+given.files.'src/service.rs' = '''
+pub struct Worker;
+pub struct Service;
+impl Service {
+    pub fn with_walk(self, make: impl FnOnce() -> Worker) -> Self { let _ = make; self }
+}
+'''
+then.findings = [
+  { path = "src/factory.rs", line = 4 },
+  { path = "src/factory.rs", line = 7 },
+  { path = "src/factory.rs", line = 8 },
+  { path = "src/factory.rs", line = 9 },
+  { path = "src/factory.rs", line = 12 },
+  { path = "src/service.rs", line = 4 },
+]
