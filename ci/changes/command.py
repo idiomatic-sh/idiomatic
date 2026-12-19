@@ -10,9 +10,9 @@ It runs the same on a laptop and in CI: `uv run ci/changes/command.py --help`.
     uv run ci/changes/command.py --event=workflow_dispatch --product=tastemaker
 
 It prints, one per line as `<name>=<JSON>`, what the run checks: `products` for `check-lint`, `clippy_products` for
-`check-clippy`, `crates` (ordered `{"product", "crate"}` pairs) for the per-crate `crate` fan-out, `perf_products` for
-project-level `check-perf`, and `skips`, the decided jobs left with nothing to run. On GitHub Actions it writes the same
-lines as the step's outputs.
+`check-clippy`, `dylint_products` for `check-dylint`, `crates` (ordered `{"product", "crate"}` pairs) for the per-crate
+`crate` fan-out, `perf_products` for project-level `check-perf`, and `skips`, the decided jobs left with nothing to run.
+On GitHub Actions it writes the same lines as the step's outputs.
 """
 
 from __future__ import annotations
@@ -57,6 +57,7 @@ def run(argv: list[str], job: UseCase) -> int:
     entries = (
         ("products", list(plan.products)),
         ("clippy_products", list(plan.clippy_products)),
+        ("dylint_products", list(plan.dylint_products)),
         ("crates", [{"product": item.product, "crate": item.crate} for item in plan.crates]),
         ("perf_products", list(plan.perf_products)),
         ("skips", list(plan.skips)),

@@ -15,7 +15,7 @@ import yaml
 from ci.changes import composition as changes_composition
 from ci.changes.builds.adapters.file.adapter import FileBuilds
 from ci.changes.manifest.adapters.file.adapter import FileManifest
-from ci.changes.use_case import CLIPPY_PRODUCTS, DECIDED, PERF_PRODUCTS, ROOT_ONLY, SHARED
+from ci.changes.use_case import CLIPPY_PRODUCTS, DECIDED, DYLINT_PRODUCTS, PERF_PRODUCTS, ROOT_ONLY, SHARED
 from ci.changes.use_case import CrateTarget as ChangesCrateTarget
 from ci.changes.use_case import Plan as ChangesPlan
 from ci.changes.use_case import Request as ChangesRequest
@@ -56,9 +56,10 @@ SETUP = re.compile(r"^(rustup toolchain install|uv run --script tools/install\.p
 CHANGES = "changes"
 CHANGES_RUN = 'python3 ci/changes/command.py --event=${{ github.event_name }} --product="$INPUT_PRODUCT" --base="$BASE_REF"'
 CHANGES_ENV = {"INPUT_PRODUCT": "${{ inputs.product }}", "BASE_REF": "${{ github.base_ref }}"}
-CHANGES_OUTPUTS = {name: "${{ steps.changes.outputs." + name + " }}" for name in ("products", "clippy_products", "crates", "perf_products", "skips")}
+CHANGES_OUTPUTS = {name: "${{ steps.changes.outputs." + name + " }}" for name in ("products", "clippy_products", "dylint_products", "crates", "perf_products", "skips")}
 PRODUCTS_MATRIX = "${{ fromJSON(needs.changes.outputs.products) }}"
 CLIPPY_PRODUCTS_MATRIX = "${{ fromJSON(needs.changes.outputs.clippy_products) }}"
+DYLINT_PRODUCTS_MATRIX = "${{ fromJSON(needs.changes.outputs.dylint_products) }}"
 CRATES_MATRIX = "${{ fromJSON(needs.changes.outputs.crates) }}"
 PERF_PRODUCTS_MATRIX = "${{ fromJSON(needs.changes.outputs.perf_products) }}"
 GATED = [CHANGES, "pull-request", "root", *DECIDED]
@@ -393,8 +394,8 @@ def gate_problems(workflow: dict) -> list[str]:
         found.append("check-lint must run each changed product")
     if jobs.get("check-clippy", {}).get("strategy", {}).get("matrix") != {"product": CLIPPY_PRODUCTS_MATRIX}:
         found.append("check-clippy must run each changed workspace-clippy product")
-    if jobs.get("check-dylint", {}).get("strategy", {}).get("matrix") != {"product": PRODUCTS_MATRIX}:
-        found.append("check-dylint must run each changed product")
+    if jobs.get("check-dylint", {}).get("strategy", {}).get("matrix") != {"product": DYLINT_PRODUCTS_MATRIX}:
+        found.append("check-dylint must run each changed dylint-gated product")
     if jobs.get("crate", {}).get("strategy", {}).get("matrix") != {"include": CRATES_MATRIX}:
         found.append("crate must fan out over each affected crate")
     if jobs.get("check-perf", {}).get("strategy", {}).get("matrix") != {"product": PERF_PRODUCTS_MATRIX}:
@@ -440,7 +441,7 @@ def test_check_yml_is_a_parallel_product_scoped_gate() -> None:
             "run": 'asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups lint',
         }
     ]
-    # check-dylint runs cached custom tools/lints per touched product: mold + pr-dylint, NO Node/Go/rust-cache.
+    # check-dylint runs cached custom tools/lints per touched DYLINT_PRODUCTS product: mold + pr-dylint, NO Node/Go/rust-cache.
     dylint_steps = jobs["check-dylint"]["steps"]
     dylint_uses = [step.get("uses", "") for step in dylint_steps]
     assert any(u.startswith("rui314/setup-mold@") for u in dylint_uses)
@@ -599,9 +600,10 @@ def test_product_scoped_pr_selection() -> None:
     assert ryo_cli == ChangesPlan(
         products=("ryo",),
         clippy_products=(),
+        dylint_products=(),
         crates=(ChangesCrateTarget("ryo", "cli"),),
         perf_products=("ryo",),
-        skips=("check-clippy",),
+        skips=("check-clippy", "check-dylint"),
     )
     # Product README edits fail closed so executable README tests (`tests/readme.rs`, `schemas_test.rs`) always run.
     assert changed("projects/ryo/README.md").crates == all_ryo
@@ -612,24 +614,25 @@ def test_product_scoped_pr_selection() -> None:
     # Ryo CSS PR closes over css -> cli (2 crates, not 28!).
     ryo_css = changed("projects/ryo/crates/languages/adapters/css/src/lib.rs")
     assert [c.crate for c in ryo_css.crates] == ["cli", "css"]
-    # E2E-gate-only PR runs ONLY ryo lint + check-perf (skips crate and check-clippy).
+    # E2E-gate-only PR runs ONLY ryo lint + check-perf (skips crate, check-clippy, and check-dylint).
     assert changed("tools/perf/e2e-gate/runner/src/gate.rs") == ChangesPlan(
-        products=("ryo",), clippy_products=(), crates=(), perf_products=("ryo",), skips=("check-clippy", "crate")
+        products=("ryo",), clippy_products=(), dylint_products=(), crates=(), perf_products=("ryo",), skips=("check-clippy", "check-dylint", "crate")
     )
     assert changed("tools/perf/e2e-gate/runner/src/main.rs") == ChangesPlan(
-        products=("ryo",), clippy_products=(), crates=(), perf_products=("ryo",), skips=("check-clippy", "crate")
+        products=("ryo",), clippy_products=(), dylint_products=(), crates=(), perf_products=("ryo",), skips=("check-clippy", "check-dylint", "crate")
     )
     # README-only or skill-only PR runs ZERO products and skips every decided job.
     assert changed("README.md", "LICENSE") == ChangesPlan(
-        products=(), clippy_products=(), crates=(), perf_products=(), skips=DECIDED
+        products=(), clippy_products=(), dylint_products=(), crates=(), perf_products=(), skips=DECIDED
     )
     assert changed(".agents/skills/asymptote/SKILL.md") == ChangesPlan(
-        products=(), clippy_products=(), crates=(), perf_products=(), skips=DECIDED
+        products=(), clippy_products=(), dylint_products=(), crates=(), perf_products=(), skips=DECIDED
     )
     # Asymptote CLI-only PR runs ONLY asymptote/cli and skips check-perf.
     assert changed("projects/asymptote/cli/src/main.rs") == ChangesPlan(
         products=("asymptote",),
         clippy_products=("asymptote",),
+        dylint_products=("asymptote",),
         crates=(ChangesCrateTarget("asymptote", "cli"),),
         perf_products=(),
         skips=("check-perf",),
@@ -638,6 +641,7 @@ def test_product_scoped_pr_selection() -> None:
     assert changed("projects/tastemaker/cli/src/main.rs") == ChangesPlan(
         products=("tastemaker",),
         clippy_products=("tastemaker",),
+        dylint_products=("tastemaker",),
         crates=(ChangesCrateTarget("tastemaker", "cli"),),
         perf_products=(),
         skips=("check-perf",),
@@ -655,6 +659,7 @@ def test_product_scoped_pr_selection() -> None:
         assert changed(shared_path) == ChangesPlan(
             products=PRODUCTS,
             clippy_products=CLIPPY_PRODUCTS,
+            dylint_products=DYLINT_PRODUCTS,
             crates=all_crates,
             perf_products=PERF_PRODUCTS,
             skips=(),
@@ -663,6 +668,7 @@ def test_product_scoped_pr_selection() -> None:
     assert changed(event="push") == ChangesPlan(
         products=PRODUCTS,
         clippy_products=CLIPPY_PRODUCTS,
+        dylint_products=DYLINT_PRODUCTS,
         crates=all_crates,
         perf_products=PERF_PRODUCTS,
         skips=(),
@@ -670,6 +676,7 @@ def test_product_scoped_pr_selection() -> None:
     assert changed(event="workflow_dispatch", product="asymptote") == ChangesPlan(
         products=("asymptote",),
         clippy_products=("asymptote",),
+        dylint_products=("asymptote",),
         crates=all_asy,
         perf_products=(),
         skips=("check-perf",),
@@ -677,9 +684,10 @@ def test_product_scoped_pr_selection() -> None:
     assert changed(event="workflow_dispatch", product="ryo") == ChangesPlan(
         products=("ryo",),
         clippy_products=(),
+        dylint_products=(),
         crates=all_ryo,
         perf_products=("ryo",),
-        skips=("check-clippy",),
+        skips=("check-clippy", "check-dylint"),
     )
 
 

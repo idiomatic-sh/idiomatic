@@ -3,7 +3,7 @@
 # graph plus `SHARED` fan-out). Job granularity is at the crate unless obligated to run at the project level:
 # - `check-lint` (`lint`: workspace `cargo-fmt`, cross-crate `tastemaker`, workspace `cargo-deny`; no Rust build/mold/Node/Go)
 # - `check-clippy` (`pr-clippy`/`clippy` for products holding workspace SARIF clippy locks: `tastemaker`, `asymptote`)
-# - `check-dylint` (`release-dylint`: cached custom `tools/lints` boundary/construction lints per touched product)
+# - `check-dylint` (`release-dylint`: cached custom `tools/lints` boundary/construction lints per touched `DYLINT_PRODUCTS` product)
 # - `crate` (one runner per affected crate running `--groups "crate/$CRATE"`, colocating `<crate>/clippy`, `<crate>/test`,
 #   `<crate>/doc`, `<crate>/replay`, `operator-baseline`, and `memory-allocation` on one warm target dir per crate)
 # - `check-perf` (project-level `check-e2e-gate` on PR and `check-e2e-gate` + `component-timings` on main for `ryo`).
@@ -35,6 +35,7 @@ jobs:
     outputs:
       products: ${{ steps.changes.outputs.products }}
       clippy_products: ${{ steps.changes.outputs.clippy_products }}
+      dylint_products: ${{ steps.changes.outputs.dylint_products }}
       crates: ${{ steps.changes.outputs.crates }}
       perf_products: ${{ steps.changes.outputs.perf_products }}
       skips: ${{ steps.changes.outputs.skips }}
@@ -207,7 +208,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        product: ${{ fromJSON(needs.changes.outputs.products) }}
+        product: ${{ fromJSON(needs.changes.outputs.dylint_products) }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

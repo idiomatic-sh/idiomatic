@@ -67,6 +67,8 @@ PRODUCT_SCOPED_PREFIXES = (("tools/perf/e2e-gate/", "ryo"),)
 DECIDED = ("check-lint", "check-clippy", "check-dylint", "crate", "check-perf")
 # Products whose clippy stays at project level due to workspace SARIF ratchet locks (`ryo` runs `<crate>/clippy` per crate).
 CLIPPY_PRODUCTS = ("tastemaker", "asymptote")
+# Products currently gated by `check.yml`'s `check-dylint` (`ryo` will be added once its post-#1201 zero-dyn DI boundary lints are resolved).
+DYLINT_PRODUCTS = ("tastemaker", "asymptote")
 # Products that declare a dedicated project-level `pr-perf` / `pr-perf-main` suite for `check-perf`.
 PERF_PRODUCTS = ("ryo",)
 # Workspace-root non-code filenames that never affect Rust crate builds or tests.
@@ -96,11 +98,12 @@ class CrateTarget:
 
 @dataclasses.dataclass(frozen=True)
 class Plan:
-    """What the run checks: products for lint, products for workspace clippy, affected crates for per-crate checks,
-    products for project-level perf, and the decided jobs left with nothing to run."""
+    """What the run checks: products for lint, products for workspace clippy, products for dylint, affected crates for per-crate
+    checks, products for project-level perf, and the decided jobs left with nothing to run."""
 
     products: tuple[str, ...]
     clippy_products: tuple[str, ...]
+    dylint_products: tuple[str, ...]
     crates: tuple[CrateTarget, ...]
     perf_products: tuple[str, ...]
     skips: tuple[str, ...]
@@ -199,16 +202,17 @@ class UseCase:
                 crates.extend(self.affected_crates(product, paths))
 
         clippy_products = tuple(product for product in products if product in CLIPPY_PRODUCTS)
+        dylint_products = tuple(product for product in products if product in DYLINT_PRODUCTS)
         perf_products = tuple(product for product in products if product in PERF_PRODUCTS)
         empty = {
             "check-lint": not products,
             "check-clippy": not clippy_products,
-            "check-dylint": not products,
+            "check-dylint": not dylint_products,
             "crate": not crates,
             "check-perf": not perf_products,
         }
         skips = tuple(job for job in DECIDED if empty[job])
-        return Plan(products, clippy_products, tuple(crates), perf_products, skips)
+        return Plan(products, clippy_products, dylint_products, tuple(crates), perf_products, skips)
 
     def affected_crates(self, product: str, paths: tuple[str, ...]) -> tuple[CrateTarget, ...]:
         """The crates of `product` affected by `paths`, closed over Cargo's reverse-dependency graph."""

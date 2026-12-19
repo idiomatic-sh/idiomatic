@@ -17,8 +17,8 @@ use process_wrap::std::{ProcessGroup, ResetSigmask};
 
 use super::connection::ToolsConnection;
 use super::constants::{
-    EMPTY, MAX_OUTPUT, PHASE_DONE, PHASE_START, POLL, PROGRESS_TARGET, REMOVED, SET, STATUS_OK,
-    STATUS_SIGNALLED, STATUS_TIMED_OUT, STATUS_UNSTARTABLE,
+    EMPTY, INCOMPLETE_BATCH_SLOT, MAX_OUTPUT, PHASE_DONE, PHASE_START, POLL, PROGRESS_TARGET,
+    REMOVED, SET, STATUS_OK, STATUS_SIGNALLED, STATUS_TIMED_OUT, STATUS_UNSTARTABLE,
 };
 #[cfg(windows)]
 use super::constants::{EXTENSIONS, PATH};
@@ -279,7 +279,7 @@ where
             .into_iter()
             .map(|outcome| match outcome {
                 SlotOutcome::Completed(completion) => completion,
-                SlotOutcome::Pending => unstartable("batch slot did not complete"),
+                SlotOutcome::Pending => unstartable(INCOMPLETE_BATCH_SLOT),
             })
             .collect(),
     )
