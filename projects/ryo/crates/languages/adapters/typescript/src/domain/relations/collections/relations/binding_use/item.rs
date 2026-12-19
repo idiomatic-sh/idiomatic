@@ -1,11 +1,10 @@
 //! TypeScript `binding_use` rows: each identifier reference the parser's semantic pass resolves, once for each declaration of the name
 //! it resolves to that the file's `defines` rows hold.
 use crate::domain::bindings::interface::BindingsServicePort;
+use crate::domain::bindings::types::{BindingCertainty, BindingWordCache};
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
-use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::ScopesServicePort;
-use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use ryo_language::BindingUse;
 use ryo_language::RelationsItem;
@@ -44,33 +43,52 @@ ryo_language::fills! {
         /// One row of the relation.
         type Row = <BindingUse as RelationsItem>::Row;
         let file = &*file;
+        let Some(semantics) = file.semantics else {
+            return;
+        };
+        if semantics.references.is_empty() {
+            return;
+        }
         let bindings = &owner.bindings;
         let mut word_buf = file.model.word_buf.borrow_mut();
         let mut words = owner.syntax.word_sink(words, &mut word_buf);
-        for at in owner.views.of_kinds(
-            file,
-            &[Kind::Node(Node::Identifier), Kind::Node(Node::JSXIdentifier)],
-        ) {
-            let Some(context) = bindings.context(file, &mut words, at) else {
+        {
+            let mut index = file.model.bindings.borrow_mut();
+            bindings.indexed(file, &mut index);
+        }
+        let index = file.model.bindings.borrow();
+        let mut cache = BindingWordCache::default();
+        for fact in &semantics.references {
+            let Some(first) = fact.declaration else {
                 continue;
             };
-            {
-                let mut index = file.model.bindings.borrow_mut();
-                bindings.indexed(file, &mut index);
+            let candidates = bindings.candidates_at(&index, first);
+            if candidates.is_empty() {
+                continue;
             }
-            let index = file.model.bindings.borrow();
-            let candidates = bindings.candidates(file, &index, at);
-            let certainty = bindings.certainty(&mut words, candidates);
+            let at = fact.at;
+            let context = bindings.cached_context(&mut words, &mut cache, fact.flags);
+            let certainty_kind = if candidates.len() > 1 {
+                BindingCertainty::Alternative
+            } else {
+                BindingCertainty::Unique
+            };
+            let certainty = bindings.cached_certainty(&mut words, &mut cache, certainty_kind);
+            let reference = owner.views.node_cell(file, at);
+            let scope_pos = owner.scopes.enclosing(file, at);
+            let scope = owner.views.node_cell(file, scope_pos);
+            let phase = owner.views.node_cell(file, bindings.phase_from_scope(file, scope_pos));
+            let span = owner.views.span_at(file, at);
             for candidate in candidates {
                 rows.write(Row {
-                    reference: owner.views.node_cell(file, at),
+                    reference,
                     binding: owner.views.node_cell(file, candidate.at),
-                    scope: owner.views.node_cell(file, owner.scopes.enclosing(file, at)),
-                    phase: owner.views.node_cell(file, bindings.phase(file, at)),
+                    scope,
+                    phase,
                     context,
                     certainty,
                     file: file.file,
-                    span: owner.views.span_at(file, at),
+                    span,
                 });
             }
         }

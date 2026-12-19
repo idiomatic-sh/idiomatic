@@ -1,8 +1,6 @@
 //! Contract for building structural shape keys over TypeScript syntax trees.
 use super::types::ShapeKeyBuffer;
 use crate::domain::file_view::types::TypeScriptFile;
-use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::Dictionary;
 use ryo_language::ExpressionShapeRow;
 use ryo_language::Instruments as InstrumentsPort;
 use ryo_language::Position;
@@ -20,7 +18,6 @@ pub(crate) trait ExpressionShapesServicePort: Clone + Send + Sync + 'static {
         &self,
         tree: &TypeScriptFile<'_>,
         at: Position,
-        symbols: &mut WordSink<'_>,
         key: &mut ShapeKeyBuffer<'_>,
     ) -> Option<()>;
 }
@@ -28,5 +25,5 @@ pub(crate) trait ExpressionShapesServicePort: Clone + Send + Sync + 'static {
 /// Borrow the destination for the current file.
 pub(crate) trait ExpressionShapeRowsServicePort {
     /// Stream the selected rows without buffering a second copy.
-    fn expression_shape_rows(&mut self, file: &TypeScriptFile<'_>, words: &mut Dictionary);
+    fn expression_shape_rows(&mut self, file: &TypeScriptFile<'_>);
 }

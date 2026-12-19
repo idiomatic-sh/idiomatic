@@ -1,15 +1,16 @@
 //! Implementation of `BindingsServicePort`: binding definitions, resolutions, states, and phases.
 use super::constants::{
-    ALTERNATIVE, ALTERNATIVE_DECLARATIONS, BUILTIN, BUILTINS, DECLARATIONS, UNBOUND, UNIQUE,
-    UNIQUE_DECLARATION,
+    ALTERNATIVE, ALTERNATIVE_DECLARATIONS, BUILTIN, BUILTINS, DECLARATIONS, READ_WRITE, TYPE,
+    UNBOUND, UNIQUE, UNIQUE_DECLARATION, VALUE, WRITE,
 };
 use super::interface::BindingsServicePort;
-use super::types::Definition;
+use super::types::{BindingCertainty, BindingState, BindingWordCache, CachedSymbol, Definition};
 use crate::domain::file_view::types::{ReferenceFact, TypeScriptFile};
 use crate::domain::model::types::{BindingIndex, BoundName, IndexState};
 use crate::domain::name_facts::interface::NameFactsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::ScopesServicePort;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
@@ -32,12 +33,43 @@ fn reference_fact<'a>(tree: &'a TypeScriptFile<'_>, at: Position) -> Option<&'a 
 }
 
 /// Looks up the primary declaration offset for a redeclared binding identifier at `at`, if any.
+#[inline]
 fn redeclaration_of(tree: &TypeScriptFile<'_>, at: Position) -> Option<Offset> {
     let redecls = &tree.semantics?.redeclarations;
+    if redecls.is_empty() {
+        return None;
+    }
     match redecls.binary_search_by_key(&at, |entry| entry.at) {
         Ok(idx) => redecls.get(idx).map(|entry| entry.first),
         Err(_) => None,
     }
+}
+
+/// Whether `kind` opens an execution phase boundary (function body).
+#[inline]
+const fn is_phase_boundary(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Node(
+            Node::FunctionDeclaration
+                | Node::FunctionExpression
+                | Node::ArrowFunctionExpression
+                | Node::TSDeclareFunction
+                | Node::TSEmptyBodyFunctionExpression
+        )
+    )
+}
+
+/// Looks up the slice of `BoundName` entries sharing primary declaration start `first`.
+#[inline]
+fn candidates_slice(index: &BindingIndex, first: Offset) -> &[BoundName] {
+    let key = |name: &BoundName| name.redeclares.unwrap_or(name.start);
+    let from = index.names.partition_point(|name| key(name) < first);
+    let Some(rest) = index.names.get(from..) else {
+        return &[];
+    };
+    let count = rest.iter().take_while(|name| key(name) == first).count();
+    rest.get(..count).map_or(&[], |slice| slice)
 }
 
 /// Reads bindings with the dependencies selected for this worker.
@@ -68,6 +100,58 @@ where
     }
 }
 
+impl<I, S, N, L> BindingsService<I, S, N, L>
+where
+    I: Instruments,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
+{
+    /// Interns `word` into `slot` on first use and reuses the cached `Symbol` thereafter.
+    #[inline]
+    fn intern_cached(
+        &self,
+        symbols: &mut WordSink<'_>,
+        slot: &mut CachedSymbol,
+        word: NameText<'static>,
+    ) -> Symbol {
+        match *slot {
+            CachedSymbol::Interned(symbol) => symbol,
+            CachedSymbol::Uninterned => {
+                let symbol = self.syntax.derived(symbols, word);
+                *slot = CachedSymbol::Interned(symbol);
+                symbol
+            }
+        }
+    }
+
+    /// Indexes all directly declared binding identifiers of declaration `at`.
+    fn index_named(&self, tree: &TypeScriptFile<'_>, at: Position, index: &mut BindingIndex) {
+        for binding in self.names.declared(tree, at) {
+            index.names.push(BoundName {
+                start: self.syntax.start_of(tree, binding),
+                at,
+                redeclares: redeclaration_of(tree, binding),
+            });
+        }
+    }
+
+    /// Indexes all non-receiver parameter binding identifiers of callable node `at`.
+    fn index_parameters(&self, tree: &TypeScriptFile<'_>, at: Position, index: &mut BindingIndex) {
+        for parameter in self.names.parameters(tree, at) {
+            if self.syntax.parameter_kind(tree, parameter) == ParameterKind::Receiver {
+                continue;
+            }
+            for binding in self.names.bindings(tree, parameter) {
+                index.names.push(BoundName {
+                    start: self.syntax.start_of(tree, binding),
+                    at: parameter,
+                    redeclares: redeclaration_of(tree, binding),
+                });
+            }
+        }
+    }
+}
+
 impl<I, S, N, L> BindingsServicePort for BindingsService<I, S, N, L>
 where
     I: Instruments,
@@ -84,25 +168,7 @@ where
     ) -> impl Iterator<Item = Definition> + 'a {
         let element_kind = self.syntax.kind(tree, at);
         let declares = DECLARATIONS.contains(&element_kind);
-        let owner = if matches!(
-            element_kind,
-            Kind::Node(Node::FunctionExpression | Node::ClassExpression | Node::CatchClause)
-        ) {
-            at
-        } else {
-            self.scopes.enclosing(tree, at)
-        };
-        let declaration = self.names.declaration_kind(tree, at);
-        let callable = matches!(
-            element_kind,
-            Kind::Node(
-                Node::FunctionDeclaration
-                    | Node::FunctionExpression
-                    | Node::ArrowFunctionExpression
-                    | Node::TSDeclareFunction
-                    | Node::TSEmptyBodyFunctionExpression
-            )
-        );
+        let callable = is_phase_boundary(element_kind);
         let parameters = callable
             .then(|| self.names.parameters(tree, at))
             .into_iter()
@@ -127,55 +193,66 @@ where
                 Kind::Node(Node::ArrowFunctionExpression | Node::TSEmptyBodyFunctionExpression)
             );
         named
-            .then(|| self.names.declared(tree, at))
+            .then(|| {
+                let owner = if matches!(
+                    element_kind,
+                    Kind::Node(
+                        Node::FunctionExpression | Node::ClassExpression | Node::CatchClause
+                    )
+                ) {
+                    at
+                } else {
+                    self.scopes.enclosing(tree, at)
+                };
+                let declaration = self.names.declaration_kind(tree, at);
+                self.names
+                    .declared(tree, at)
+                    .map(move |binding| Definition {
+                        id: at,
+                        binding,
+                        owner,
+                        kind: declaration,
+                    })
+            })
             .into_iter()
             .flatten()
-            .map(move |binding| Definition {
-                id: at,
-                binding,
-                owner,
-                kind: declaration,
-            })
             .chain(parameters)
     }
 
     fn indexed(&self, tree: &TypeScriptFile<'_>, index: &mut BindingIndex) {
-        if index.state == IndexState::Pending {
-            let mark = self.instruments.enter(PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(BindingsService.indexed)
-            )));
-            for at in self.syntax.positions(tree) {
-                for definition in self.definitions(tree, at) {
-                    index.names.push(BoundName {
-                        start: self.syntax.start_of(tree, definition.binding),
-                        at: definition.id,
-                        redeclares: redeclaration_of(tree, definition.binding),
-                    });
+        if index.state != IndexState::Pending {
+            return;
+        }
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(BindingsService.indexed)
+        )));
+        for &decl_kind in DECLARATIONS {
+            let callable = is_phase_boundary(decl_kind);
+            let named = !matches!(
+                decl_kind,
+                Kind::Node(Node::ArrowFunctionExpression | Node::TSEmptyBodyFunctionExpression)
+            );
+            for &at in &tree.table[syntax_types::kind_bits(decl_kind)] {
+                if named {
+                    self.index_named(tree, at, index);
+                }
+                if callable {
+                    self.index_parameters(tree, at, index);
                 }
             }
-            index.names.sort_unstable_by_key(|name| {
-                (name.redeclares.unwrap_or(name.start), name.start, name.at)
-            });
-            index.state = IndexState::Indexed;
-            self.instruments.leave(mark, &[]);
         }
+        index.names.sort_unstable_by_key(|name| {
+            (name.redeclares.unwrap_or(name.start), name.start, name.at)
+        });
+        index.state = IndexState::Indexed;
+        self.instruments.leave(mark, &[]);
     }
 
-    fn candidates<'i>(
-        &self,
-        tree: &TypeScriptFile<'_>,
-        index: &'i BindingIndex,
-        at: Position,
-    ) -> &'i [BoundName] {
-        let Some(first) = reference_fact(tree, at).and_then(|fact| fact.declaration) else {
-            return &[];
-        };
-        let key = |name: &BoundName| name.redeclares.unwrap_or(name.start);
-        let from = index.names.partition_point(|name| key(name) < first);
-        let to = index.names.partition_point(|name| key(name) <= first);
-        index.names.get(from..to).unwrap_or_default()
+    #[inline]
+    fn candidates_at<'i>(&self, index: &'i BindingIndex, first: Offset) -> &'i [BoundName] {
+        candidates_slice(index, first)
     }
 
     fn declaration(
@@ -185,73 +262,106 @@ where
         at: Position,
     ) -> Option<Position> {
         let first = reference_fact(tree, at).and_then(|fact| fact.declaration)?;
-        self.candidates(tree, index, at)
+        candidates_slice(index, first)
             .iter()
             .find(|name| name.start == first)
             .map(|name| name.at)
     }
 
-    fn context(
+    #[inline]
+    fn cached_context(
         &self,
-        tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
-        at: Position,
-    ) -> Option<Symbol> {
-        let word = reference_fact(tree, at)?.flags;
-        Some(self.syntax.derived(symbols, word))
+        cache: &mut BindingWordCache,
+        word: NameText<'static>,
+    ) -> Symbol {
+        let slot = match <&str>::from(word) {
+            VALUE => &mut cache.value,
+            TYPE => &mut cache.r#type,
+            WRITE => &mut cache.write,
+            READ_WRITE => &mut cache.read_write,
+            _ => return self.syntax.derived(symbols, word),
+        };
+        self.intern_cached(symbols, slot, word)
     }
 
-    fn state(
+    #[inline]
+    fn classify_reference(
         &self,
-        tree: &TypeScriptFile<'_>,
-        symbols: &mut WordSink<'_>,
+        symbols: &WordSink<'_>,
         index: &BindingIndex,
-        at: Position,
-    ) -> Symbol {
-        let name = self.names.identifier(tree, symbols, at);
-        let word = if reference_fact(tree, at).is_some_and(|fact| fact.declaration.is_some()) {
-            if self.candidates(tree, index, at).len() > 1 {
-                ALTERNATIVE_DECLARATIONS
+        fact: &ReferenceFact,
+        name: Symbol,
+    ) -> BindingState {
+        if let Some(first) = fact.declaration {
+            if candidates_slice(index, first).len() > 1 {
+                BindingState::AlternativeDeclarations
             } else {
-                UNIQUE_DECLARATION
+                BindingState::UniqueDeclaration
             }
         } else if self
             .syntax
             .text_of(symbols, name)
-            .is_some_and(|name| BUILTINS.binary_search(&<&str>::from(name)).is_ok())
+            .is_some_and(|text| BUILTINS.binary_search(&<&str>::from(text)).is_ok())
         {
-            BUILTIN
+            BindingState::Builtin
         } else {
-            UNBOUND
+            BindingState::Unbound
+        }
+    }
+
+    #[inline]
+    fn cached_state(
+        &self,
+        symbols: &mut WordSink<'_>,
+        cache: &mut BindingWordCache,
+        state: BindingState,
+    ) -> Symbol {
+        let (slot, word) = match state {
+            BindingState::UniqueDeclaration => (
+                &mut cache.unique_declaration,
+                NameText::from(UNIQUE_DECLARATION),
+            ),
+            BindingState::AlternativeDeclarations => (
+                &mut cache.alternative_declarations,
+                NameText::from(ALTERNATIVE_DECLARATIONS),
+            ),
+            BindingState::Builtin => (&mut cache.builtin, NameText::from(BUILTIN)),
+            BindingState::Unbound => (&mut cache.unbound, NameText::from(UNBOUND)),
         };
-        self.syntax.derived(symbols, NameText::from(word))
+        self.intern_cached(symbols, slot, word)
     }
 
     fn phase(&self, tree: &TypeScriptFile<'_>, at: Position) -> Position {
         let mut above = self.syntax.parent(tree, at);
         while above != self.syntax.parent(tree, above)
-            && !matches!(
-                self.syntax.kind(tree, above),
-                Kind::Node(
-                    Node::FunctionDeclaration
-                        | Node::FunctionExpression
-                        | Node::ArrowFunctionExpression
-                        | Node::TSDeclareFunction
-                        | Node::TSEmptyBodyFunctionExpression
-                )
-            )
+            && !is_phase_boundary(self.syntax.kind(tree, above))
         {
             above = self.syntax.parent(tree, above);
         }
         above
     }
 
-    fn certainty(&self, symbols: &mut WordSink<'_>, candidates: &[BoundName]) -> Symbol {
-        let word = if candidates.len() > 1 {
-            ALTERNATIVE
+    #[inline]
+    fn phase_from_scope(&self, tree: &TypeScriptFile<'_>, scope: Position) -> Position {
+        if is_phase_boundary(self.syntax.kind(tree, scope)) {
+            scope
         } else {
-            UNIQUE
+            self.phase(tree, scope)
+        }
+    }
+
+    #[inline]
+    fn cached_certainty(
+        &self,
+        symbols: &mut WordSink<'_>,
+        cache: &mut BindingWordCache,
+        certainty: BindingCertainty,
+    ) -> Symbol {
+        let (slot, word) = match certainty {
+            BindingCertainty::Unique => (&mut cache.unique, NameText::from(UNIQUE)),
+            BindingCertainty::Alternative => (&mut cache.alternative, NameText::from(ALTERNATIVE)),
         };
-        self.syntax.derived(symbols, NameText::from(word))
+        self.intern_cached(symbols, slot, word)
     }
 }

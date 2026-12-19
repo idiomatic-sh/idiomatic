@@ -7,13 +7,13 @@ use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::name_facts::interface::NameFactsServicePort;
+use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE, SHAPES_INCOMPLETE};
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
-use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
 use ryo_language::Count;
-use ryo_language::Dictionary;
 use ryo_language::ExpressionShapeRow;
 use ryo_language::FieldCode;
 use ryo_language::FileSummary;
@@ -24,11 +24,13 @@ use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::ReportText;
 use ryo_language::RowsServicePort;
+use ryo_language::Symbol;
 use ryo_language::author::concepts::key_classes::interface::ClassifyServicePort as _;
 use ryo_language::author::concepts::key_classes::interface::KeyClassesServicePort;
 use ryo_language::author::concepts::keys::interface::KeysServicePort as Keys;
 use ryo_language::author::concepts::keys::types::KeyBatch;
 use ryo_language::author::concepts::keys::types::KeyStep;
+use ryo_language::author::concepts::keys::types::KeyTextSymbol;
 use ryo_language::author::concepts::keys::types::KeyWordPush;
 use ryo_language::author::concepts::keys::types::RetainedKeyIndex;
 use ryo_language::author::concepts::keys::types::ShapeWord;
@@ -113,41 +115,120 @@ where
     N: NameFactsServicePort<Instruments = I>,
 {
     /// Appends one shape word into `key`, marking partial completeness if index capacity is reached.
+    #[inline]
     fn push_word(&self, key: &mut ShapeKeyBuffer<'_>, word: ShapeWord) {
         if self.keys.push_key_word(key.index, word) == KeyWordPush::IndexPartial {
             key.completeness = KeyCompleteness::Partial;
         }
     }
 
+    /// Interns one pass-local shape text into `key.index`, marking partial completeness on refusal.
+    #[inline]
+    fn intern_shape_text(
+        &self,
+        key: &mut ShapeKeyBuffer<'_>,
+        text: NameText<'_>,
+    ) -> Option<Symbol> {
+        match self.keys.intern_key_text(key.index, text) {
+            KeyTextSymbol::Interned(symbol) => Some(symbol),
+            KeyTextSymbol::IndexPartial => {
+                key.completeness = KeyCompleteness::Partial;
+                None
+            }
+        }
+    }
+
     /// Shape word contributed by a token, or `None` for comments, gaps, parentheses, or redundant numeric digits.
+    #[inline]
     fn token_word(
         &self,
         tree: &TypeScriptFile<'_>,
         at: Position,
-        symbols: &mut WordSink<'_>,
+        key: &mut ShapeKeyBuffer<'_>,
         numeric: Option<NameText<'_>>,
     ) -> Option<ShapeWord> {
-        match self.syntax.kind(tree, at) {
+        let bits = self.syntax.kind_bits(tree, at);
+        let token = match syntax_types::kind_of(bits) {
             Kind::Token(Token::Line | Token::Block)
             | Kind::Extra(_)
             | Kind::Node(_)
-            | Kind::Pattern(_) => None,
-            Kind::Token(Token::Numeric) if numeric.is_some() => None,
-            Kind::Token(Token::Punctuator)
-                if PARENTHESES
-                    .iter()
-                    .any(|marker| marker.0 == self.names.text(tree, at).0) =>
-            {
-                None
+            | Kind::Pattern(_) => return None,
+            Kind::Token(Token::Numeric) if numeric.is_some() => return None,
+            Kind::Token(Token::Punctuator) => {
+                let text = self.names.text(tree, at).0;
+                if PARENTHESES.iter().any(|marker| marker.0 == text) {
+                    return None;
+                }
+                let symbol = self.intern_shape_text(key, NameText::from(text))?;
+                return Some(ShapeWord::Token {
+                    kind: bits,
+                    text: symbol,
+                });
             }
-            Kind::Token(_) => Some(ShapeWord::Token {
-                kind: self.syntax.kind_bits(tree, at),
-                text: match self.syntax.decoded_of(tree, at) {
-                    Some(decoded) => self.syntax.derived(symbols, decoded),
-                    None => self.syntax.spelling(tree, symbols, at),
-                },
-            }),
+            Kind::Token(token) => token,
+        };
+        let spelling = match token {
+            Token::Identifier
+            | Token::PrivateIdentifier
+            | Token::Keyword
+            | Token::Template
+            | Token::String => self
+                .syntax
+                .decoded_of(tree, at)
+                .unwrap_or_else(|| self.syntax.written(tree, at)),
+            Token::Boolean
+            | Token::Null
+            | Token::Numeric
+            | Token::Punctuator
+            | Token::RegularExpression
+            | Token::JsxIdentifier
+            | Token::JsxText
+            | Token::Line
+            | Token::Block => self.syntax.written(tree, at),
+        };
+        let symbol = self.intern_shape_text(key, spelling)?;
+        Some(ShapeWord::Token {
+            kind: bits,
+            text: symbol,
+        })
+    }
+
+    /// Emits all shape words for `at` into `key` using the pass-local text pool.
+    #[inline]
+    fn build_words(
+        &self,
+        tree: &TypeScriptFile<'_>,
+        at: Position,
+        key: &mut ShapeKeyBuffer<'_>,
+    ) -> Option<()> {
+        let bits = self.syntax.kind_bits(tree, at);
+        self.push_word(key, ShapeWord::Kind(bits));
+        let mut numeric = None;
+        if syntax_types::kind_of(bits) == Kind::Node(Node::Literal) {
+            for property in [NUMERIC_KIND, NUMERIC_VALUE] {
+                if let Some(raw) = self.syntax.property_of(tree, at, property) {
+                    if property == NUMERIC_VALUE {
+                        numeric = Some(raw);
+                    }
+                    let text = self.intern_shape_text(key, raw)?;
+                    self.push_word(key, ShapeWord::Property { property, text });
+                }
+            }
         }
+        for child in self.syntax.children(tree, at) {
+            let word = match self.syntax.is_token(tree, child) {
+                Leaf::Node => ShapeWord::Child {
+                    field: FieldCode::NO_FIELD,
+                    child: class_of(key, child)?,
+                },
+                Leaf::Token => match self.token_word(tree, child, key, numeric) {
+                    Some(word) => word,
+                    None => continue,
+                },
+            };
+            self.push_word(key, word);
+        }
+        Some(())
     }
 }
 impl<I, V, S, N, M, K, Sessions> ExpressionShapesServicePort
@@ -172,31 +253,9 @@ where
         &self,
         tree: &TypeScriptFile<'_>,
         at: Position,
-        symbols: &mut WordSink<'_>,
         key: &mut ShapeKeyBuffer<'_>,
     ) -> Option<()> {
-        self.push_word(key, ShapeWord::Kind(self.syntax.kind_bits(tree, at)));
-        let numeric = self.syntax.property_of(tree, at, NUMERIC_VALUE);
-        for property in [NUMERIC_KIND, NUMERIC_VALUE] {
-            if let Some(raw) = self.syntax.property_of(tree, at, property) {
-                let text = self.syntax.derived(symbols, raw);
-                self.push_word(key, ShapeWord::Property { property, text });
-            }
-        }
-        for child in self.syntax.children(tree, at) {
-            let word = match self.syntax.is_token(tree, child) {
-                Leaf::Node => ShapeWord::Child {
-                    field: FieldCode::NO_FIELD,
-                    child: class_of(key, child)?,
-                },
-                Leaf::Token => match self.token_word(tree, child, symbols, numeric) {
-                    Some(word) => word,
-                    None => continue,
-                },
-            };
-            self.push_word(key, word);
-        }
-        Some(())
+        self.build_words(tree, at, key)
     }
 }
 
@@ -221,7 +280,7 @@ where
     S: SyntaxReadingServicePort<Instruments = I>,
     N: NameFactsServicePort<Instruments = I>,
 {
-    fn expression_shape_rows(&mut self, file: &TypeScriptFile<'_>, words: &mut Dictionary) {
+    fn expression_shape_rows(&mut self, file: &TypeScriptFile<'_>) {
         let reader = self.owner;
         let rows = &mut *self.output;
 
@@ -231,26 +290,24 @@ where
             stringify!(ExpressionShapesService.expression_shape_rows)
         )));
         'projection: {
-            if usize::from(FileSummary::from(file.table).errors) != 0 {
+            let summary = FileSummary::from(file.table);
+            if usize::from(summary.errors) != 0 {
                 rows.partial(ReportText::from(SHAPES_INCOMPLETE), Missing::Any);
                 break 'projection;
             }
-            let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = reader.syntax.word_sink(words, &mut word_buf);
             let mut shapes = file.model.shapes.borrow_mut();
             let shapes = &mut *shapes;
             // `FileColumns` lays out all main-segment AST nodes densely in `0..node_count()` followed by
             // tokens in `node_count()..own_end()`. When no embedded segments exist (all TypeScript
             // files), sizing to `node_count()` avoids allocating or scanning token slots; if a tree
             // carries embedded segments (`own_end < element_count`), fall back to `element_count()`.
-            let element_count = usize::from(FileSummary::from(file.table).elements);
-            let has_embedded = usize::try_from(u32::from(FileSummary::from(file.table).own_end))
-                .unwrap_or(usize::MAX)
-                != element_count;
+            let element_count = usize::from(summary.elements);
+            let has_embedded =
+                usize::try_from(u32::from(summary.own_end)).unwrap_or(usize::MAX) != element_count;
             let count = if has_embedded {
                 element_count
             } else {
-                usize::from(FileSummary::from(file.table).nodes)
+                usize::from(summary.nodes)
             };
             let result = Sessions::Session::from((
                 &reader.sessions,
@@ -259,7 +316,7 @@ where
                 |at: Position,
                  index: &mut RetainedKeyIndex<Position, ShapeWord>,
                  classes: &[StructuralKeySlot]| {
-                    if reader.syntax.is_token(file, at) == Leaf::Token {
+                    if has_embedded && reader.syntax.is_token(file, at) == Leaf::Token {
                         return KeyStep::Skipped;
                     }
                     let mut sink = ShapeKeyBuffer {
@@ -267,7 +324,7 @@ where
                         classes,
                         completeness: KeyCompleteness::Whole,
                     };
-                    let found = reader.words(file, at, &mut words, &mut sink);
+                    let found = reader.words(file, at, &mut sink);
                     if found.is_none() || sink.completeness != KeyCompleteness::Whole {
                         KeyStep::Refused
                     } else {
@@ -281,15 +338,11 @@ where
                 rows.partial(ReportText::from(SHAPES_INCOMPLETE), Missing::Any);
                 break 'projection;
             }
-            let root = Position::from(0);
-            for raw in 0..count {
-                let expression = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-                if reader.syntax.is_token(file, expression) == Leaf::Token || expression == root {
-                    continue;
-                }
-                let Some(StructuralKeySlot::Class(shape)) = shapes.classes.get(raw).copied() else {
+            for (raw, &slot) in shapes.classes.iter().enumerate().skip(1) {
+                let StructuralKeySlot::Class(shape) = slot else {
                     continue;
                 };
+                let expression = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
                 rows.write(ExpressionShapeRow {
                     id: reader.views.node_cell(file, expression),
                     shape: reader.views.node_cell(file, shape),

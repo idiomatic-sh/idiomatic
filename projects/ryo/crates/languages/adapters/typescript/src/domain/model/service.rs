@@ -5,7 +5,6 @@ use ryo_language::Instruments;
 use ryo_language::Offset;
 use ryo_language::PointName;
 use ryo_language::author::concepts::keys::interface::KeysServicePort as Keys;
-use ryo_language::author::concepts::keys::types::RetainedKeyIndex;
 use ryo_language::author::types::ByteSlice;
 
 /// Soft capacity retained in `BindingIndex::names` and `ReadIndexes::lines` between files.
@@ -59,14 +58,11 @@ where
     }
 
     fn release_shapes(&self, shapes: &mut ShapeTable) {
-        let oversized_shapes = shapes.classes.capacity() > SOFT_CAP_SHAPE_CLASSES;
         shapes.classes.clear();
-        if oversized_shapes {
+        if shapes.classes.capacity() > SOFT_CAP_SHAPE_CLASSES {
             shapes.classes.shrink_to(SOFT_CAP_SHAPE_CLASSES);
-            shapes.index = RetainedKeyIndex::default();
-        } else {
-            self.keys.clear_keys(&mut shapes.index);
         }
+        self.keys.clear_keys(&mut shapes.index);
     }
 
     fn release_lines(&self, lines: &mut Vec<Offset>) {

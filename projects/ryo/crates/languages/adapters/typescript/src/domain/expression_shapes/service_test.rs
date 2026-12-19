@@ -6,11 +6,10 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{TokenSpellings, TypeScriptFile};
-use crate::domain::model::types::{ReadIndexes, ShapeTable, WordBuffer};
+use crate::domain::model::types::{ReadIndexes, ShapeTable};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, PatternNode};
-use crate::domain::syntax_reading::interface::SyntaxReadingServicePort as _;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts as fixture;
@@ -19,8 +18,6 @@ use ryo_language::Count;
 use ryo_language::ExpressionShapeRow;
 use ryo_language::FieldCode;
 use ryo_language::FileId;
-use ryo_language::FrozenDictionary;
-use ryo_language::InternServicePort as Dictionaries;
 use ryo_language::Offset;
 use ryo_language::Position;
 use ryo_language::TreeEventsServicePort as _;
@@ -63,17 +60,6 @@ fn subject(service: &impl ExpressionShapesServicePort, (): ()) -> bool {
         patterns: None,
         decoded: &decoded,
     };
-    let mut dict = Dictionaries::layer(
-        &ryo_provider_fixtures::dictionaries(QuietKit),
-        &FrozenDictionary::default(),
-    );
-    let mut buf = WordBuffer::default();
-    let (_, syntax) = crate::fixtures::contracts::tree_readers(
-        QuietKit,
-        ryo_provider_fixtures::dictionaries(QuietKit),
-        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
-    );
-    let mut sink = syntax.word_sink(&mut dict, &mut buf);
     let mut shapes = ShapeTable::default();
     let mut key_buf = ShapeKeyBuffer {
         index: &mut shapes.index,
@@ -81,7 +67,7 @@ fn subject(service: &impl ExpressionShapesServicePort, (): ()) -> bool {
         completeness: KeyCompleteness::Whole,
     };
     service
-        .words(&file, Position::from(0_u32), &mut sink, &mut key_buf)
+        .words(&file, Position::from(0_u32), &mut key_buf)
         .is_some()
         && key_buf.completeness == KeyCompleteness::Whole
 }
@@ -120,9 +106,6 @@ where
     let mut sample = fixture::sample(b"x", &[Branch(Node::Identifier, 0, 1, &[])]);
 
     let input = sample.file();
-    let mut words = fixture::dictionary(QuietKit, &["x"]);
-    let mut buf = WordBuffer::default();
-    let mut sink = fixture::sink(&mut words, &mut buf);
 
     let mut shapes = ShapeTable::default();
     let mut key = ShapeKeyBuffer {
@@ -130,10 +113,7 @@ where
         classes: &shapes.classes,
         completeness: KeyCompleteness::Whole,
     };
-    assert_eq!(
-        service.words(&input, 1_u32.into(), &mut sink, &mut key),
-        Some(())
-    );
+    assert_eq!(service.words(&input, 1_u32.into(), &mut key), Some(()));
     let mut expression_shape_out = fixture::rows([]);
     let expression_shape_expected = fixture::rows([ExpressionShapeRow {
         file: 0_u32.into(),
@@ -143,6 +123,6 @@ where
     }]);
     assert_ne!(expression_shape_out, expression_shape_expected);
     Provider::ExpressionShapeRows::from((service, &mut expression_shape_out))
-        .expression_shape_rows(&input, &mut words);
+        .expression_shape_rows(&input);
     assert_eq!(expression_shape_out, expression_shape_expected);
 }

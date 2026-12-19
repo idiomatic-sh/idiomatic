@@ -26,7 +26,7 @@ impl<I, E> ExpressionShapeItem<I, E> {
 // The engine fills `expression-shape` from the walked file: every row of the file, or none and the part it could not read.
 ryo_language::fills! {
     ExpressionShapeItem<I, E: ExpressionShapesServicePort<Instruments = I>> => ExpressionShape,
-    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
-        E::ExpressionShapeRows::from((&owner.shapes,rows)).expression_shape_rows(file, words);
+    file<'f>(TypeScriptFile<'f>) |file, _words, rows, _kit, owner| {
+        E::ExpressionShapeRows::from((&owner.shapes,rows)).expression_shape_rows(file);
     }
 }

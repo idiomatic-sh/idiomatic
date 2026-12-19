@@ -353,7 +353,15 @@ where
         tree: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        (u32::from(at)..=u32::from(self.syntax.last(tree, at)))
+        let end = if matches!(
+            self.syntax.kind(tree, at),
+            Kind::Node(Node::Identifier | Node::PrivateIdentifier | Node::Literal)
+        ) {
+            at
+        } else {
+            self.syntax.last(tree, at)
+        };
+        (u32::from(at)..=u32::from(end))
             .map(Position::from)
             .filter(move |candidate| {
                 if !matches!(

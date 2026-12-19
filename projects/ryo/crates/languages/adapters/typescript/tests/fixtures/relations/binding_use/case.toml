@@ -48,7 +48,7 @@ counts = {}
 [[points]]
 operation = "fill.binding_use"
 point = "symbols.intern"
-calls = 10
+calls = 6
 counts = {}
 
 [[points]]
