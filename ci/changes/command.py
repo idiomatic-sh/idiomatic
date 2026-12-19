@@ -9,9 +9,9 @@ It runs the same on a laptop and in CI: `uv run ci/changes/command.py --help`.
     uv run ci/changes/command.py --event=pull_request --product= --base=main
     uv run ci/changes/command.py --event=workflow_dispatch --product=tastemaker
 
-It prints, one per line as `<name>=<JSON>`, what the run checks: `products`, the changed products check.yml's Linux job runs;
-and `skips`, the decided jobs left with nothing to run, which their own conditions skip and the gate lets skip.
-On GitHub Actions it writes the same lines as the step's outputs.
+It prints, one per line as `<name>=<JSON>`, what the run checks: `products`, the changed products check.yml's lint/clippy/test
+jobs run; `perf_products`, the changed products check.yml's perf job runs; and `skips`, the decided jobs left with nothing to run,
+which their own conditions skip and the gate lets skip. On GitHub Actions it writes the same lines as the step's outputs.
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ def run(argv: list[str], job: UseCase) -> int:
         return 2
     lines = "".join(
         f"{name}={json.dumps(list(value), separators=(',', ':'))}\n"
-        for name, value in (("products", plan.products), ("skips", plan.skips))
+        for name, value in (("products", plan.products), ("perf_products", plan.perf_products), ("skips", plan.skips))
     )
     print(lines, end="")
     # GitHub Actions reads a step's outputs from the file it names in GITHUB_OUTPUT.

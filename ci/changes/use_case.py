@@ -3,7 +3,7 @@
 A pull request checks ONLY the products its diff touches (plus any product that locally builds against or targets a touched
 product). Editing `projects/ryo/...` or a product-owned path outside `projects/` (such as `tools/perf/e2e-gate/...` for `ryo`)
 checks ONLY that product; editing `README.md`, skills, or other `ROOT_ONLY` files checks ZERO products (`products = ()`,
-`skips = ("check-linux",)`). Editing a `SHARED` path (workflows, `ci/`, general `tools/` such as `tools/install.py`,
+`perf_products = ()`, `skips = DECIDED`). Editing a `SHARED` path (workflows, `ci/`, general `tools/` such as `tools/install.py`,
 `tools/lints/`, `tools/perf/instrumentation/`, `tools/perf/runners/`, `.cargo/`, `rust-toolchain.toml`, `tastemaker/`,
 `tastemaker.toml`, `tastemaker.lock`, `asymptote.toml`, etc.) fans out to all products.
 A push to `main` checks every product; a `workflow_dispatch` checks the single named product.
@@ -63,7 +63,9 @@ ROOT_ONLY_DIRS = (".agents",)
 # General `tools/` paths (`tools/install.py`, `tools/lints/`, `tools/perf/instrumentation/`, `tools/perf/runners/`) remain `SHARED`.
 PRODUCT_SCOPED_PREFIXES = (("tools/perf/e2e-gate/", "ryo"),)
 # Every job in check.yml decided by the changed products.
-DECIDED = ("check-linux",)
+DECIDED = ("check-lint", "check-clippy", "check-test", "check-perf")
+# Products that declare a dedicated `pr-perf` / `pr-perf-main` suite for `check-perf`.
+PERF_PRODUCTS = ("ryo",)
 
 
 class Refused(Exception):
@@ -81,9 +83,11 @@ class Request:
 
 @dataclasses.dataclass(frozen=True)
 class Plan:
-    """What the run checks: the products `check-linux` runs, and the decided jobs left with nothing to run."""
+    """What the run checks: the products `check-lint`/`check-clippy`/`check-test` run, the perf products `check-perf` runs,
+    and the decided jobs left with nothing to run."""
 
     products: tuple[str, ...]
+    perf_products: tuple[str, ...]
     skips: tuple[str, ...]
 
 
@@ -142,8 +146,13 @@ class UseCase:
             products = (request.product,)
         else:
             raise Refused(f"{request.event} starts no check")
-        skips = () if products else DECIDED
-        return Plan(products, skips)
+        perf_products = tuple(product for product in products if product in PERF_PRODUCTS)
+        skips = tuple(
+            job
+            for job in DECIDED
+            if (not perf_products if job == "check-perf" else not products)
+        )
+        return Plan(products, perf_products, skips)
 
     def readers(self, changed: set[str]) -> set[str]:
         """The products `changed` and every product that locally reads one of them, directly or through another."""
