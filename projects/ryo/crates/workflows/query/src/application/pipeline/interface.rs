@@ -7,6 +7,8 @@ use super::types::{
     LoadedGroupState,
 };
 use crate::domain::route::concepts::engine_plan::types::PreparedLanguage;
+use crate::outbound::cache::errors::CacheError;
+use crate::outbound::cache::types::{BuildIdentity, CachePersistence, Kept};
 use crate::outbound::session_report::types::SessionReportText;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
@@ -37,6 +39,37 @@ pub(crate) trait PipelineServicePort: Send + Sync {
 
     /// Returns the cumulative session report line produced by the bound session reporter, if any.
     fn session_report(&self) -> Option<SessionReportText>;
+
+    /// Reports whether the bound findings cache retains entries or discards writes.
+    fn cache_persistence(&self) -> CachePersistence;
+
+    /// Reads the current findings snapshot directly from the bound cache adapter.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError`] when the underlying cache store cannot be read or identified.
+    fn cache_read(&self) -> Result<Kept, CacheError>;
+
+    /// Merges `updates` into the bound findings cache adapter.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError`] when the underlying cache store cannot be written or identified.
+    fn cache_keep(&self, updates: &Kept) -> Result<(), CacheError>;
+
+    /// Returns the resolved binary build identity scoping the bound cache adapter.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError::Unidentified`] when a file-backed store's build identity failed.
+    fn cache_build_identity(&self) -> Result<Option<BuildIdentity>, CacheError>;
+
+    /// Verifies that the configured worker scheduler initializes and executes work cleanly.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PipelineError::Execution`] if the scheduler is unavailable or fails to dispatch.
+    fn verify_scheduler(&self) -> Result<(), PipelineError>;
 }
 
 /// Borrowed gated execution handle invoking a caller-selected pre-publish check before cache keep.

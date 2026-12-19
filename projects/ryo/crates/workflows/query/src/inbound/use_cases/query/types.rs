@@ -9,7 +9,7 @@ use super::constants::{
     POINT_ROWS_MEMORY, POINT_ROWS_REPORT, POINT_ROWS_REQUEST, RULE_ID_SEPARATOR,
     UNSPANNED_REFUSAL_DISPLAY,
 };
-use crate::application::pipeline::constants::{PORT_CORPUS, PORT_MEMORY};
+use crate::application::pipeline::constants::{PORT_CACHE, PORT_CORPUS, PORT_MEMORY};
 use crate::application::pipeline::types::{
     CaseSource, Corpus, CorpusQueryRequest, NamedQuery, PipelineReport, Port, UnclaimedPolicy,
     Unread,
@@ -24,6 +24,9 @@ use crate::domain::decode::types::{
     Slot, TabularRow, Unknown,
 };
 use crate::domain::route::types::SourceText;
+use crate::outbound::cache::types::{
+    CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope,
+};
 use crate::outbound::corpus::types::{
     ClosedInventory, CorpusFile, CorpusListing, FileExecutable, OwnedFileBytes, PathList,
     ProjectAuthorityInputs, RepositorySource,
@@ -33,6 +36,7 @@ use crate::outbound::load::types::{
 };
 use crate::outbound::path_globs::types::Glob;
 use crate::outbound::refusal::types::Refusal;
+use crate::outbound::session_report::types::RoundTally;
 use core::fmt::{Debug, Display, Formatter, Result as FmtResult};
 use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_engine::answers::types::RowKeeping;
@@ -50,7 +54,7 @@ use ryo_relations::description::types::{
 use ryo_ryoql::check::types::RefusedQuery;
 use ryo_ryoql::query_tokens::types::ObservationName;
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
-use ryo_table::table::types::{ByteSpan, ColumnName, RowCount};
+use ryo_table::table::types::{ByteSpan, ColumnName, Count, RowCount};
 use ryo_tree::locate::types::Place;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -163,6 +167,9 @@ pub struct QueryConfig {
     pub memory: MemorySelection,
     /// Worker scheduler selection.
     pub scheduler: SchedulerSelection,
+    /// Worker concurrency cap applied specifically to closed-project cross-file shard fan-out
+    /// independently of per-file scan workers.
+    pub closed_workers: ClosedWorkersLimit,
     /// Cumulative session report selection.
     pub session_report: SessionReportSelection,
     /// Per-rule duplicate-key retention policy for `query()` / `query_batch()`.
@@ -182,6 +189,7 @@ impl Default for QueryConfig {
             pack_cache: PackCacheSelection::Disabled,
             memory: MemorySelection::SysinfoUnbounded,
             scheduler: SchedulerSelection::Sequential,
+            closed_workers: ClosedWorkersLimit::SchedulerWidth,
             session_report: SessionReportSelection::Off,
             row_keeping: RowKeeping::OnePerKey,
             unclaimed: UnclaimedFiles::Ignore,
@@ -192,6 +200,25 @@ impl Default for QueryConfig {
 /// Explicit binary build identity tag scoping findings or rule-pack caches.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct QueryBuildTag(pub String);
+
+/// Closed-project cross-file worker concurrency cap applied independently of per-file scan workers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClosedWorkersLimit {
+    /// Share the configured scheduler's full worker width for cross-file shards.
+    #[default]
+    SchedulerWidth,
+    /// Cap closed-project cross-file shard fan-out to at most this many workers.
+    Capped(QueryWorkers),
+}
+
+/// Binary build identity status reported for the configured findings cache store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QueryBuildIdentity {
+    /// Cache store is scoped to a concrete binary build tag (for example, an on-disk file cache).
+    Tagged(QueryBuildTag),
+    /// Cache store does not use a binary build identity (in-memory or discard cache).
+    Unscoped,
+}
 
 impl From<String> for QueryBuildTag {
     fn from(value: String) -> Self {
@@ -535,6 +562,14 @@ pub enum CorpusSelection {
         /// Directory names skipped during corpus walks.
         skipped_directories: Vec<FilePath>,
     },
+    /// Walk and read files dynamically beneath each request's `root`, sharing one workflow
+    /// instance, scheduler pool, cache, session reporter, and memory budget across all roots.
+    DynamicDisk {
+        /// In-memory files overlaid beside each request's walked root.
+        beside: Vec<MemoryFile>,
+        /// Directory names skipped during corpus walks.
+        skipped_directories: Vec<FilePath>,
+    },
 }
 
 /// Host memory probe choice selected at construction.
@@ -860,6 +895,8 @@ pub struct RunReport {
     pub shown: RowCount,
     /// Files that could not be read or claimed during the run.
     pub unread: Vec<UnreadFile>,
+    /// Typed per-round execution and refusal counters captured for this run.
+    pub round_tally: QueryRoundTally,
 }
 
 /// Which outbound port failed in [`super::errors::QueryError::Io`].
@@ -869,6 +906,8 @@ pub enum FailedPort {
     Corpus,
     /// Host memory budget and usage port.
     Memory,
+    /// Findings cache persistence port.
+    Cache,
 }
 
 impl Display for FailedPort {
@@ -876,6 +915,7 @@ impl Display for FailedPort {
         match self {
             Self::Corpus => f.write_str(PORT_CORPUS),
             Self::Memory => f.write_str(PORT_MEMORY),
+            Self::Cache => f.write_str(PORT_CACHE),
         }
     }
 }
@@ -1142,6 +1182,116 @@ pub struct BatchQueryRequest {
     pub project: QueryProjectScope,
 }
 
+/// 16-byte scope key identifying one persisted findings entry at the public boundary.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct QueryScopeKey(pub [u8; 16]);
+
+impl From<[u8; 16]> for QueryScopeKey {
+    fn from(value: [u8; 16]) -> Self {
+        Self(value)
+    }
+}
+
+impl From<QueryScopeKey> for [u8; 16] {
+    fn from(value: QueryScopeKey) -> Self {
+        value.0
+    }
+}
+
+/// One persisted findings scope entry exchanged through `QueryUseCase::{cache_read, cache_keep}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueryKeptScope {
+    /// Deterministic 16-byte scope key.
+    pub key: QueryScopeKey,
+    /// Opaque encoded findings payload bytes.
+    pub payload: Bytes,
+}
+
+/// Whether the bound findings cache retains entries or discards every write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum QueryCachePersistence {
+    /// Cache retains written scopes (in memory or on disk).
+    Active,
+    /// Cache discards every write and always reads empty.
+    Discard,
+}
+
+/// Snapshot returned by [`super::interface::QueryUseCase::cache_read`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueryCacheSnapshot {
+    /// Retained scopes in deterministic oldest-to-newest order.
+    pub scopes: Vec<QueryKeptScope>,
+    /// Effective persistence mode of the bound cache adapter.
+    pub persistence: QueryCachePersistence,
+}
+
+/// Outcome returned by [`super::interface::QueryUseCase::cache_keep`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum QueryCacheKeepOutcome {
+    /// Scopes were merged into the active cache store.
+    Kept,
+    /// Cache is configured to discard writes; scopes were ignored cleanly.
+    Discarded,
+}
+
+/// Typed per-round execution, scan, and refusal counters captured for one workflow round without
+/// mixing concurrent rounds or requiring string parsing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QueryRoundTally {
+    /// Total result slots returned in this round.
+    pub calls: QueryNumber,
+    /// Input rules before admission, including refused rules.
+    pub requests: QueryNumber,
+    /// Failed result slots in this round.
+    pub failed_calls: QueryNumber,
+    /// Distinct schedule programs compiled or restored.
+    pub programs: QueryNumber,
+    /// Distinct schedule bindings across admitted programs.
+    pub bindings: QueryNumber,
+    /// Distinct candidate source files across admitted slots.
+    pub sources: QueryNumber,
+    /// Deferred on-disk file reads performed during parallel scan.
+    pub reads: QueryNumber,
+    /// Files parsed during parallel scan.
+    pub parses: QueryNumber,
+    /// Evaluations skipped (glob, language, or syntax recovery).
+    pub skipped: QueryNumber,
+    /// Rule evaluations executed.
+    pub evaluated: QueryNumber,
+    /// Rule evaluations that emitted at least one row.
+    pub productive: QueryNumber,
+    /// Per-file executor refusals.
+    pub refused_files: QueryNumber,
+    /// Failed result slots count.
+    pub refused: QueryNumber,
+    /// Literal screen positions examined.
+    pub literal_positions: QueryNumber,
+    /// Distinct rule/file pairs examined.
+    pub distinct_pairs: QueryNumber,
+    /// Certified pairs proven during screen preparation.
+    pub certified: QueryNumber,
+    /// Certified exact witness roots proven during screen preparation.
+    pub bound_proofs: QueryNumber,
+    /// Evaluations that produced zero rows.
+    pub empty: QueryNumber,
+    /// Requirement programs opened.
+    pub requirement_programs: QueryNumber,
+    /// Requirement bindings opened.
+    pub requirement_bindings: QueryNumber,
+    /// Distinct visit projects constructed.
+    pub visit_projects: QueryNumber,
+    /// Reused binding entries.
+    pub reused_binding_entries: QueryNumber,
+    /// Bulk screen files evaluated.
+    pub bulk_screen_files: QueryNumber,
+    /// Total evaluation step runs executed.
+    pub step_runs: QueryNumber,
+    /// Total syntax/table nodes constructed.
+    pub nodes_made: QueryNumber,
+    /// Failed result counts grouped by original refusal/failure diagnostic.
+    pub reasons: BTreeMap<QueryDiagnostic, QueryNumber>,
+}
+
 /// Completed findings report returned for one slot of [`super::interface::QueryUseCase::query`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct QueryReport {
@@ -1153,6 +1303,18 @@ pub struct QueryReport {
     pub unknowns: Vec<QueryUnknown>,
     /// Rules skipped on specific files.
     pub skipped: Vec<QuerySkipped>,
+    /// Typed per-round execution and refusal counters captured for this round.
+    pub round_tally: QueryRoundTally,
+}
+
+/// Completed batch output paired with the typed per-round [`QueryRoundTally`] returned by
+/// [`super::interface::QueryUseCase::query_batch_with_tally`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QueryBatchReport<E> {
+    /// Per-slot query outcomes in original request order.
+    pub results: Vec<Result<QueryReport, E>>,
+    /// Typed per-round counters and refusal reasons captured across the entire batch.
+    pub round_tally: QueryRoundTally,
 }
 
 /// Internal validated rows request prepared before memory checks and pipeline execution.
@@ -1250,6 +1412,90 @@ impl From<Port> for FailedPort {
         match value {
             Port::Corpus => Self::Corpus,
             Port::Memory => Self::Memory,
+        }
+    }
+}
+
+impl From<Count> for QueryNumber {
+    fn from(value: Count) -> Self {
+        Self(i64::try_from(usize::from(value)).unwrap_or(i64::MAX))
+    }
+}
+
+impl From<RoundTally> for QueryRoundTally {
+    fn from(tally: RoundTally) -> Self {
+        let mut reasons = BTreeMap::new();
+        for (reason, count) in tally.reasons {
+            let _prev = reasons.insert(
+                QueryDiagnostic::from(reason.as_ref()),
+                QueryNumber::from(count),
+            );
+        }
+        let failed = QueryNumber::from(tally.refused);
+        Self {
+            calls: QueryNumber::from(tally.calls),
+            requests: QueryNumber::from(tally.requests),
+            failed_calls: failed,
+            programs: QueryNumber::from(tally.programs),
+            bindings: QueryNumber::from(tally.bindings),
+            sources: QueryNumber::from(tally.sources),
+            reads: QueryNumber::from(tally.reads),
+            parses: QueryNumber::from(tally.files),
+            skipped: QueryNumber::from(tally.skipped),
+            evaluated: QueryNumber::from(tally.evaluated),
+            productive: QueryNumber::from(tally.productive),
+            refused_files: QueryNumber::from(tally.refused_files),
+            refused: failed,
+            literal_positions: QueryNumber::from(tally.literal_positions),
+            distinct_pairs: QueryNumber::from(tally.distinct_pairs),
+            certified: QueryNumber::from(tally.certified),
+            bound_proofs: QueryNumber::from(tally.bound_proofs),
+            empty: QueryNumber::from(tally.empty),
+            requirement_programs: QueryNumber::from(tally.requirement_programs),
+            requirement_bindings: QueryNumber::from(tally.requirement_bindings),
+            visit_projects: QueryNumber::from(tally.visit_projects),
+            reused_binding_entries: QueryNumber::from(tally.reused_binding_entries),
+            bulk_screen_files: QueryNumber::from(tally.bulk_screen_files),
+            step_runs: QueryNumber::from(tally.step_runs),
+            nodes_made: QueryNumber::from(tally.nodes_made),
+            reasons,
+        }
+    }
+}
+
+impl From<CachePersistence> for QueryCachePersistence {
+    fn from(value: CachePersistence) -> Self {
+        match value {
+            CachePersistence::Active => Self::Active,
+            CachePersistence::Discard => Self::Discard,
+        }
+    }
+}
+
+impl From<KeptEntry> for QueryKeptScope {
+    fn from(value: KeptEntry) -> Self {
+        Self {
+            key: QueryScopeKey(value.key.into()),
+            payload: Bytes::from(value.scope.whole.as_ref().to_vec()),
+        }
+    }
+}
+
+impl From<QueryKeptScope> for KeptEntry {
+    fn from(value: QueryKeptScope) -> Self {
+        Self {
+            key: KeptKey::from(value.key.0),
+            scope: KeptScope {
+                whole: KeptRecord::from(value.payload.as_ref().to_vec()),
+            },
+        }
+    }
+}
+
+impl From<Vec<QueryKeptScope>> for Kept {
+    fn from(scopes: Vec<QueryKeptScope>) -> Self {
+        Self {
+            scopes: scopes.into_iter().map(KeptEntry::from).collect(),
         }
     }
 }
@@ -1665,6 +1911,7 @@ impl From<PipelineReport> for QueryReport {
                 .into_iter()
                 .map(QuerySkipped::from)
                 .collect(),
+            round_tally: QueryRoundTally::default(),
         }
     }
 }

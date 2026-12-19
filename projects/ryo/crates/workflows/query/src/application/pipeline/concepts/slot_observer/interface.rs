@@ -1,15 +1,13 @@
 //! Contract for narrow per-slot project observation and lazy source reads.
 
-use super::types::ReadMeasurement;
-use crate::application::pipeline::types::{
-    FinishedObservations, HeldReadFailure, SlotProjectInit, SlotProjectPhase,
-};
+use super::types::{FinishedObservations, ReadMeasurement, SlotProjectInit, SlotProjectPhase};
+use crate::application::pipeline::types::HeldReadFailure;
 use crate::domain::answer_codec::types::{ContentDigest, EncodedSlice};
 use crate::domain::route::types::FileIndex;
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::types::{CorpusEntry, FileVersion};
 use ryo_engine::source_read::interface::SourceReadServicePort;
-use ryo_language::author::types::ObservedEntryState;
+use ryo_language::author::types::{ObservedEntryState, RootPath};
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -21,16 +19,18 @@ pub(crate) trait SlotObserverServicePort: Send + Sync {
     where
         Self: 'a;
 
-    /// Observes one filesystem entry on the bound corpus adapter.
-    fn observe_entry(&self, path: &Path) -> ObservedEntryState;
+    /// Observes one filesystem entry on the bound corpus adapter rooted at `root`.
+    fn observe_entry(&self, root: &RootPath, path: &Path) -> ObservedEntryState;
 
-    /// Reads one file version from the bound corpus adapter, optionally recording `query.query.read`.
+    /// Reads one file version from the bound corpus adapter rooted at `root`, optionally recording
+    /// `query.query.read`.
     ///
     /// # Errors
     ///
     /// Returns [`CorpusError`] if the underlying entry is missing, unreadable, unstable, or too large.
     fn read_entry(
         &self,
+        root: &RootPath,
         entry: CorpusEntry<'_>,
         measure: ReadMeasurement,
     ) -> Result<FileVersion, CorpusError>;

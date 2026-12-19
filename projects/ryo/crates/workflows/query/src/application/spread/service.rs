@@ -2,7 +2,7 @@
 
 use super::constants::MAX_CROSS_FILE_SHARDS;
 use super::interface::{SpreadDispatchServicePort, SpreadServicePort};
-use super::types::{SpreadCount, SpreadOutcome, SpreadPoint};
+use super::types::{ShardCap, SpreadCount, SpreadOutcome, SpreadPoint};
 use crate::outbound::scheduler::interface::{SchedulerOutboundPort, SpreadRunServicePort as _};
 use crate::outbound::scheduler::types::SelectedScheduler;
 use core::ops::Deref;
@@ -21,6 +21,8 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 pub(super) struct SpreadService<S, R, I> {
     /// Injected worker scheduler selection.
     scheduler: SelectedScheduler<S, R>,
+    /// Optional closed-project cross-file shard cap.
+    cap: ShardCap,
     /// Injected measurement kit.
     instruments: I,
 }
@@ -31,13 +33,29 @@ where
     R: Deref<Target: SchedulerOutboundPort> + Send + Sync,
     I: Instruments,
 {
-    /// Creates a cross-file spread adapter over `scheduler` and `instruments`.
+    /// Creates a cross-file spread adapter over `scheduler`, `cap`, and `instruments`.
     #[must_use = "pass the constructed SpreadService into a CrossFileService composition"]
-    pub(super) const fn new(scheduler: SelectedScheduler<S, R>, instruments: I) -> Self {
+    pub(super) const fn new(
+        scheduler: SelectedScheduler<S, R>,
+        cap: ShardCap,
+        instruments: I,
+    ) -> Self {
         Self {
             scheduler,
+            cap,
             instruments,
         }
+    }
+
+    /// Resolves the maximum allowed cross-file shard count honoring `self.cap`.
+    fn max_shards(&self) -> ShardCount {
+        let cap = match self.cap {
+            ShardCap::Unlimited => MAX_CROSS_FILE_SHARDS,
+            ShardCap::Max(limit) => usize::try_from(u32::from(limit))
+                .unwrap_or(MAX_CROSS_FILE_SHARDS)
+                .clamp(1_usize, MAX_CROSS_FILE_SHARDS),
+        };
+        ShardCount::from(u32::try_from(cap).unwrap_or(u32::MAX))
     }
 }
 
@@ -96,9 +114,11 @@ where
             SelectedScheduler::Rayon(sched) => u32::from(sched.slots()),
             SelectedScheduler::Unavailable(_) => 1_u32,
         };
+        let max_shards =
+            usize::try_from(u32::from(self.max_shards())).unwrap_or(MAX_CROSS_FILE_SHARDS);
         let slots = usize::try_from(raw_slots)
             .unwrap_or(MAX_CROSS_FILE_SHARDS)
-            .clamp(1_usize, MAX_CROSS_FILE_SHARDS);
+            .clamp(1_usize, max_shards);
         ShardCount::from(u32::try_from(slots).unwrap_or(u32::MAX))
     }
 }
@@ -124,7 +144,9 @@ where
             return Ok(JobAnswers::default());
         }
 
-        let shard_total = group_count.clamp(1_usize, MAX_CROSS_FILE_SHARDS);
+        let max_shards =
+            usize::try_from(u32::from(self.service.max_shards())).unwrap_or(MAX_CROSS_FILE_SHARDS);
+        let shard_total = group_count.clamp(1_usize, max_shards);
         let shard_count = ShardCount::from(u32::try_from(shard_total).unwrap_or(u32::MAX));
         let counts = [MeasurementCount {
             name: CountName::from(SpreadCount::ShardsIn),

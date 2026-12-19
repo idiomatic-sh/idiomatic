@@ -109,8 +109,13 @@ impl ReplayCase<RecordingKit> for IgnoreReplay {
             .query(request)
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let root_usable = walked_report.unread.is_empty();
+        let mut dynamic_config = config;
+        dynamic_config.corpus = CorpusSelection::DynamicDisk {
+            beside: Vec::new(),
+            skipped_directories: Vec::new(),
+        };
         let (missing_uc, _missing_scans) =
-            fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, Off);
+            fixtures::build_replay_use_case(ReplayProgramsLoad::new(), dynamic_config, None, Off);
         let mut missing_request =
             memory::walked_request(state.repo_dir.path().to_path_buf(), rules);
         missing_request.corpus = QueryCorpus::Disk(DiskListing::Listed(vec![FilePath::from(

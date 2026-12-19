@@ -1,5 +1,6 @@
 //! Behavioral proofs for the scheduler-backed spread.
 use super::interface::SpreadServicePort;
+use super::types::ShardCap;
 use crate::cases_test::language::EmptyLanguage;
 use crate::cases_test::tables::{Store as MinimalStore, TestTable};
 use crate::cases_test::{catalog, engine, plan};
@@ -16,7 +17,7 @@ use ryo_engine::cross_file::errors::CrossFileError;
 use ryo_engine::cross_file::interface::{CrossFileServicePort, CrossFileSessionServicePort as _};
 use ryo_engine::cross_file::types::{
     ClosedPopulations, ClosedRule, CrossFileAnswers, CrossFileRequest, CrossFileRun, Handovers,
-    ProjectAuthority, ProjectInputs, ProjectRoot, RequestFile,
+    ProjectAuthority, ProjectInputs, ProjectRoot, RequestFile, ShardCount,
 };
 use ryo_engine::host_tables::interface::HostTablesServicePort;
 use ryo_engine::host_tables::types::HostValue;
@@ -172,6 +173,7 @@ where
     build_service_with_budget(
         super::factory::new(
             SelectedScheduler::<Arc<S>, Arc<S>>::Sequential(Arc::new(scheduler)),
+            ShardCap::Unlimited,
             recorder,
         ),
         engine::budget(Off),
@@ -572,6 +574,7 @@ fn shard_failure_preserves_the_budget_error() {
             SelectedScheduler::<Arc<SchedulerFake>, Arc<SchedulerFake>>::Sequential(Arc::new(
                 SchedulerFake::with_workers(WorkerCount::from(2_u32)),
             )),
+            ShardCap::Unlimited,
             shard_err_rec.clone(),
         ),
         FailOnNthRuleBudget::new(1_usize),
@@ -731,6 +734,7 @@ fn serial_and_parallel_dispatch_deliver_ordered_answers_and_the_shard_error() {
             SelectedScheduler::<Arc<SchedulerFake>, Arc<SchedulerFake>>::Sequential(Arc::new(
                 SchedulerFake::with_workers(WorkerCount::from(1_u32)),
             )),
+            ShardCap::Unlimited,
             serial.clone(),
         ),
         &loaded,
@@ -744,6 +748,7 @@ fn serial_and_parallel_dispatch_deliver_ordered_answers_and_the_shard_error() {
     check(
         super::factory::new(
             SelectedScheduler::<Arc<SchedulerFake>, _>::Rayon(scheduler),
+            ShardCap::Unlimited,
             parallel.clone(),
         ),
         &loaded,
@@ -789,5 +794,40 @@ fn check(
     assert_eq!(
         point.outcomes,
         std::collections::BTreeMap::from([("completed", 1), ("failed", 1)])
+    );
+}
+
+#[test]
+fn closed_workers_cap_limits_cross_file_shards_independently_of_scheduler_slots() {
+    let loaded = build_two_group_programs();
+    let recorder = Recorder::default();
+    let scheduler = Arc::new(rayon_scheduler::new(
+        WorkersAsked::from(4_u32),
+        recorder.clone(),
+    ));
+    let spread = super::factory::new::<MinimalStore, Arc<SchedulerFake>, _>(
+        SelectedScheduler::Rayon(scheduler),
+        ShardCap::Max(ShardCount::from(1_u32)),
+        recorder.clone(),
+    );
+    assert_eq!(
+        spread.shard_width(),
+        ShardCount::from(1_u32),
+        "ShardCap::Max(1) must cap cross-file width to 1 even on a 4-worker Rayon pool"
+    );
+    let engine = build_service_with_budget(spread, engine::budget(Off));
+    let answers = run_two_groups(&engine, &loaded).expect("capped cross-file run succeeds");
+    assert_complete_spread(&answers);
+
+    let snapshot = recorder.snapshot().expect("balanced capped spread");
+    let shards_in: u64 = snapshot
+        .threads
+        .values()
+        .filter_map(|thread| thread.points.get("query.spread.cross_file"))
+        .filter_map(|point| point.counts.get("shards_in"))
+        .sum();
+    assert_eq!(
+        shards_in, 1_u64,
+        "ShardCap::Max(1) must dispatch exactly 1 cross-file shard for 2 groups"
     );
 }

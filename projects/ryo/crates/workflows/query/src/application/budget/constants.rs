@@ -11,3 +11,6 @@ pub(super) const OUTCOME_EXCEEDS: &[u8] = b"exceeds";
 
 /// Outcome recorded when reading resident memory failed.
 pub(super) const OUTCOME_READ_ERROR: &[u8] = b"read_error";
+
+/// Sentinel active-scope count while one caller is probing the run's memory ceiling.
+pub(super) const PROBING_SLOT: usize = usize::MAX;

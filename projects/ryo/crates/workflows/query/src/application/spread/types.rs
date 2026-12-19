@@ -3,6 +3,17 @@ use super::constants::{
     COUNT_SHARDS_IN, OUTCOME_COMPLETED, OUTCOME_EMPTY, OUTCOME_FAILED, POINT_SPREAD_CROSS_FILE,
 };
 use instrumentation::{CountName, OutcomeName, PointName};
+use ryo_engine::cross_file::types::ShardCount;
+
+/// Optional upper bound capping cross-file shard fan-out independently of per-file scan workers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ShardCap {
+    /// Allow up to the scheduler's full worker width (bounded by `MAX_CROSS_FILE_SHARDS`).
+    #[default]
+    Unlimited,
+    /// Cap cross-file shard fan-out to at most this many concurrent shards (`>= 1`).
+    Max(ShardCount),
+}
 
 /// Measuring points recorded by the spread service.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

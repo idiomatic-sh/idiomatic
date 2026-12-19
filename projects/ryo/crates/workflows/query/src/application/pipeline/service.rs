@@ -5,7 +5,7 @@
 use super::concepts::slot_observer::interface::{
     SlotObserverServicePort, SlotObserverSessionServicePort,
 };
-use super::concepts::slot_observer::types::ReadMeasurement;
+use super::concepts::slot_observer::types::{ReadMeasurement, SlotProjectInit, SlotProjectPhase};
 use super::constants::{
     CHANGED_WHILE_READING_MESSAGE, CROSS_FILE_FAILED_MESSAGE, FNV1A_OFFSET_BASIS, FNV1A_PRIME,
     GIANT_FILE_BYTES, MAX_CONCURRENT_GIANT_FILES, MAX_SCAN_SHARDS, MISSING_PROGRAMS_MESSAGE,
@@ -23,9 +23,8 @@ use super::types::{
     MaxScanShards, ObservationCompleteness, PendingAdmission, PipelineDomain, PipelineParts,
     PipelineReport, Port, PublishEligibility, QueryCount, QueryOutcome, QueryPoint,
     ReadFailureKind, RuleGlobs, ScanShardOutputs, SelectedCache, SelectedCorpus, SelectedRefusal,
-    SelectedSessionReport, SessionCache, SessionCacheState, ShardWorkerResult, SlotProjectInit,
-    SlotProjectPhase, StampMatch, UnclaimedPolicy, Unread, WorkerFileDigest, WorkerReadFailure,
-    WorkerScanFailure,
+    SelectedSessionReport, SessionCache, SessionCacheState, ShardWorkerResult, StampMatch,
+    UnclaimedPolicy, Unread, WorkerFileDigest, WorkerReadFailure, WorkerScanFailure,
 };
 use crate::domain::admit::errors::AdmitError;
 use crate::domain::admit::interface::AdmitServicePort;
@@ -60,7 +59,7 @@ use crate::domain::route::types::{ByteLength, FileIndex, OverlayEntry, Shard, Sh
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::interface::CacheOutboundPort;
 use crate::outbound::cache::types::{
-    CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope, ScopeIndex,
+    BuildIdentity, CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope, ScopeIndex,
 };
 use crate::outbound::corpus::constants::MAX_READ_FILE_BYTES;
 use crate::outbound::corpus::errors::CorpusError;
@@ -68,7 +67,7 @@ use crate::outbound::corpus::interface::CorpusOutboundPort;
 use crate::outbound::corpus::types::{
     ClosedInventory, CorpusEntry, CorpusInput, CorpusInventory, CorpusListing, DiskMode,
     FileExecutable, FileOrigin, FileStat, FileVersion, OwnedCorpusEntry, ReadFailure,
-    RepositorySource, RootState, Stamp, StampedEntry,
+    RepositorySource, RequestRoot, RootState, Stamp, StampedEntry,
 };
 use crate::outbound::load::interface::LoadOutboundPort;
 use crate::outbound::load::types::{LoadGroup, LoadGroups, LoadPack, LoadRule};
@@ -79,9 +78,10 @@ use crate::outbound::refusal::interface::RefusalOutboundPort;
 use crate::outbound::refusal::types::Refusal;
 use crate::outbound::scheduler::errors::SchedulerError;
 use crate::outbound::scheduler::interface::{
-    OwnerRunServicePort as _, SchedulerOutboundPort, WorkersRunServicePort as _,
+    OwnerRunServicePort as _, SchedulerOutboundPort, SpreadRunServicePort as _,
+    WorkersRunServicePort as _,
 };
-use crate::outbound::scheduler::types::{JobCount, SelectedScheduler};
+use crate::outbound::scheduler::types::{JobCount, JobNumber, SelectedScheduler};
 use crate::outbound::session_report::interface::SessionReportOutboundPort;
 use crate::outbound::session_report::types::{RoundTally, SessionFailureReason, SessionReportText};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
@@ -1259,9 +1259,12 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E,
         let notes =
             self.service
                 .project_notes_for_file(file_lang, &held.path, inputs.closed_project_needs);
-        let read = self
-            .service
-            .read_shard_file_on_disk(held, file_index, record_digest);
+        let read = self.service.read_shard_file_on_disk(
+            &inputs.slot.listed.root,
+            held,
+            file_index,
+            record_digest,
+        );
         Some(PreparedFileScan {
             on_disk: read.outcome,
             held,
@@ -1684,7 +1687,9 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E,
                 });
             } else if slot.listed.disk_access == DiskAccess::Permitted {
                 let path_ref = Path::new(path.as_ref());
-                let observed = self.service.corpus_observe_entry(path_ref);
+                let observed = self
+                    .service
+                    .corpus_observe_entry(&slot.listed.root, path_ref);
                 self.observer.record_entry(path_ref, observed);
                 let entry = match observed {
                     ObservedEntryState::File => RequestFile::OnDisk {
@@ -2718,6 +2723,7 @@ where
             return CheckedBatchResult {
                 results: Vec::new(),
                 publish_gate: (self.before_publish)(),
+                round_tally: RoundTally::default(),
             };
         }
         let batch_point = PointName::from(QueryPoint::Query);
@@ -2803,6 +2809,7 @@ where
         CheckedBatchResult {
             results: finalized.results,
             publish_gate: gate_result.unwrap_or(Ok(())),
+            round_tally: tally,
         }
     }
 }
@@ -2849,10 +2856,7 @@ impl<E: PipelineEnv> PipelineServicePort for PipelineService<E> {
             SelectedSessionReport::NodeCountersEvent(port) => port.report(),
         }
     }
-}
 
-impl<E: PipelineEnv> PipelineService<E> {
-    /// Reports the persistence mode of the selected cache adapter.
     fn cache_persistence(&self) -> CachePersistence {
         match &self.parts.cache {
             SelectedCache::Discard(port) => port.persistence(),
@@ -2861,7 +2865,6 @@ impl<E: PipelineEnv> PipelineService<E> {
         }
     }
 
-    /// Reads the current snapshot from the selected cache adapter.
     fn cache_read(&self) -> Result<Kept, CacheError> {
         match &self.parts.cache {
             SelectedCache::Discard(port) => port.read(),
@@ -2870,7 +2873,6 @@ impl<E: PipelineEnv> PipelineService<E> {
         }
     }
 
-    /// Publishes newly computed scopes to the selected cache adapter.
     fn cache_keep(&self, updates: &Kept) -> Result<(), CacheError> {
         match &self.parts.cache {
             SelectedCache::Discard(port) => port.keep(updates),
@@ -2879,39 +2881,119 @@ impl<E: PipelineEnv> PipelineService<E> {
         }
     }
 
-    /// Lists files from the selected corpus adapter.
-    fn corpus_inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError> {
+    fn cache_build_identity(&self) -> Result<Option<BuildIdentity>, CacheError> {
+        match &self.parts.cache {
+            SelectedCache::Discard(port) => port.build_identity(),
+            SelectedCache::Memory(port) => port.build_identity(),
+            SelectedCache::File(port) => port.build_identity(),
+        }
+    }
+
+    fn verify_scheduler(&self) -> Result<(), PipelineError> {
+        let probe_jobs = vec![JobNumber::from(0_u32)];
+        let owner_res = match &self.parts.scheduler {
+            SelectedScheduler::Sequential(sched) => {
+                <<E::SeqScheduler as Deref>::Target as SchedulerOutboundPort>::OwnerSession::from((
+                    &**sched,
+                    verify_owner_probe,
+                ))
+                .on_owner()
+            }
+            SelectedScheduler::Rayon(sched) => {
+                <<E::RayonScheduler as Deref>::Target as SchedulerOutboundPort>::OwnerSession::from(
+                    (&**sched, verify_owner_probe),
+                )
+                .on_owner()
+            }
+            SelectedScheduler::Unavailable(reason) => Err(SchedulerError::Unavailable {
+                reason: reason.clone(),
+            }),
+        };
+        if let Err(err) = owner_res {
+            return Err(PipelineError::Execution {
+                reason: Message::from(err.to_string()),
+            });
+        }
+        let spread_res = match &self.parts.scheduler {
+            SelectedScheduler::Sequential(sched) => {
+                <<E::SeqScheduler as Deref>::Target as SchedulerOutboundPort>::SpreadSession::from(
+                    (&**sched, verify_spread_probe),
+                )
+                .spread(probe_jobs)
+            }
+            SelectedScheduler::Rayon(sched) => {
+                <<E::RayonScheduler as Deref>::Target as SchedulerOutboundPort>::SpreadSession::from(
+                    (&**sched, verify_spread_probe),
+                )
+                .spread(probe_jobs)
+            }
+            SelectedScheduler::Unavailable(reason) => Err(SchedulerError::Unavailable {
+                reason: reason.clone(),
+            }),
+        };
+        match spread_res {
+            Ok(spread) if spread.values == [JobNumber::from(0_u32)] => Ok(()),
+            Ok(_) => Err(PipelineError::Execution {
+                reason: Message::from(MISSING_RESULT_MESSAGE),
+            }),
+            Err(err) => Err(PipelineError::Execution {
+                reason: Message::from(err.to_string()),
+            }),
+        }
+    }
+}
+
+impl<E: PipelineEnv> PipelineService<E> {
+    /// Lists files from the selected corpus adapter rooted at `root`.
+    fn corpus_inventory(
+        &self,
+        root: &RootPath,
+        listing: CorpusListing,
+    ) -> Result<CorpusInventory, CorpusError> {
         match self.parts.corpus.as_ref() {
             SelectedCorpus::Disk(port, _) => port.inventory(listing),
+            SelectedCorpus::DynamicDisk(port) => port
+                .for_root(RequestRoot::from(root.clone()))
+                .inventory(listing),
             SelectedCorpus::Memory(port) => port.inventory(listing),
         }
     }
 
-    /// Reads one file version via the bound narrow observer host.
-    fn corpus_read(&self, entry: CorpusEntry<'_>) -> Result<FileVersion, CorpusError> {
+    /// Reads one file version via the bound narrow observer host rooted at `root`.
+    fn corpus_read(
+        &self,
+        root: &RootPath,
+        entry: CorpusEntry<'_>,
+    ) -> Result<FileVersion, CorpusError> {
         self.observer_host
-            .read_entry(entry, ReadMeasurement::Unmeasured)
+            .read_entry(root, entry, ReadMeasurement::Unmeasured)
     }
 
-    /// Checks root usability on the selected corpus adapter.
-    fn corpus_root(&self) -> RootState {
+    /// Checks root usability on the selected corpus adapter rooted at `root`.
+    fn corpus_root(&self, root: &RootPath) -> RootState {
         match self.parts.corpus.as_ref() {
             SelectedCorpus::Disk(port, _) => port.root(),
+            SelectedCorpus::DynamicDisk(port) => {
+                port.for_root(RequestRoot::from(root.clone())).root()
+            }
             SelectedCorpus::Memory(port) => port.root(),
         }
     }
 
-    /// Stats one path on the selected corpus adapter.
-    fn corpus_stat(&self, path: &FilePath) -> Result<FileStat, CorpusError> {
+    /// Stats one path on the selected corpus adapter rooted at `root`.
+    fn corpus_stat(&self, root: &RootPath, path: &FilePath) -> Result<FileStat, CorpusError> {
         match self.parts.corpus.as_ref() {
             SelectedCorpus::Disk(port, _) => port.stat(path),
+            SelectedCorpus::DynamicDisk(port) => {
+                port.for_root(RequestRoot::from(root.clone())).stat(path)
+            }
             SelectedCorpus::Memory(port) => port.stat(path),
         }
     }
 
-    /// Observes one filesystem entry via the bound narrow observer host.
-    fn corpus_observe_entry(&self, path: &Path) -> ObservedEntryState {
-        self.observer_host.observe_entry(path)
+    /// Observes one filesystem entry via the bound narrow observer host rooted at `root`.
+    fn corpus_observe_entry(&self, root: &RootPath, path: &Path) -> ObservedEntryState {
+        self.observer_host.observe_entry(root, path)
     }
 
     /// Delivers a completed round tally to the selected session reporter.
@@ -3085,14 +3167,14 @@ impl<E: PipelineEnv> PipelineService<E> {
         }
         let matches = match dep.state {
             ProjectDependencyState::Missing => {
-                self.corpus_observe_entry(Path::new(dep.path.as_ref()))
+                self.corpus_observe_entry(&listed.root, Path::new(dep.path.as_ref()))
                     == ObservedEntryState::Missing
             }
             ProjectDependencyState::Present(expected) => {
-                let Ok(FileStat::Found(stamped)) = self.corpus_stat(&dep.path) else {
+                let Ok(FileStat::Found(stamped)) = self.corpus_stat(&listed.root, &dep.path) else {
                     return DependencyMatch::Stale;
                 };
-                match self.corpus_read(CorpusEntry::Stamped(&stamped)) {
+                match self.corpus_read(&listed.root, CorpusEntry::Stamped(&stamped)) {
                     Ok(ver) => {
                         dependency_fingerprint_bytes(EncodedSlice(ver.bytes.as_ref())) == expected
                     }
@@ -3387,6 +3469,59 @@ impl<E: PipelineEnv> PipelineService<E> {
         KeptKey::from(self.domain.answer_codec.derive_scope_key(&scope_seed).0)
     }
 
+    /// Validates that any explicit disk repository or request root matches the configured disk
+    /// corpus authority.
+    fn validate_disk_roots(
+        &self,
+        root: &RootPath,
+        request: &CorpusQueryRequest,
+    ) -> Result<(), PipelineError> {
+        match self.parts.corpus.as_ref() {
+            SelectedCorpus::Disk(_, configured_root) => {
+                if let RepositorySource::Disk(repo_root) = &request.project_inputs.repository
+                    && repo_root.as_path() != Path::new(configured_root.as_ref())
+                {
+                    return Err(PipelineError::Io {
+                        what: Port::Corpus,
+                        reason: ReadFailure::from(format!(
+                            "project repository root `{}` does not match configured disk corpus root `{}`",
+                            repo_root.display(),
+                            configured_root.as_ref()
+                        )),
+                    });
+                }
+                if matches!(request.corpus, Corpus::Disk(_))
+                    && Path::new(root.as_ref()) != Path::new(configured_root.as_ref())
+                {
+                    return Err(PipelineError::Io {
+                        what: Port::Corpus,
+                        reason: ReadFailure::from(format!(
+                            "request root `{}` does not match configured disk corpus root `{}`",
+                            root.as_ref(),
+                            configured_root.as_ref()
+                        )),
+                    });
+                }
+            }
+            SelectedCorpus::DynamicDisk(_) => {
+                if let RepositorySource::Disk(repo_root) = &request.project_inputs.repository
+                    && repo_root.as_path() != Path::new(root.as_ref())
+                {
+                    return Err(PipelineError::Io {
+                        what: Port::Corpus,
+                        reason: ReadFailure::from(format!(
+                            "project repository root `{}` does not match request root `{}`",
+                            repo_root.display(),
+                            root.as_ref()
+                        )),
+                    });
+                }
+            }
+            SelectedCorpus::Memory(_) => {}
+        }
+        Ok(())
+    }
+
     /// Walks or merges each request's inventory on the calling thread, canonicalizing effective
     /// paths into [`SortedPaths`] before admission, `FileId` assignment, and glob selection.
     fn collect_listed_slots(
@@ -3403,19 +3538,9 @@ impl<E: PipelineEnv> PipelineService<E> {
                 continue;
             };
             let root = RootPath::from(root_str.to_owned());
-            if let SelectedCorpus::Disk(_, configured_root) = self.parts.corpus.as_ref()
-                && let RepositorySource::Disk(repo_root) = &request.project_inputs.repository
-                && repo_root.as_path() != Path::new(configured_root.as_ref())
-            {
+            if let Err(err) = self.validate_disk_roots(&root, &request) {
                 if let Some(cell) = results.get_mut(slot) {
-                    *cell = Some(Err(PipelineError::Io {
-                        what: Port::Corpus,
-                        reason: ReadFailure::from(format!(
-                            "project repository root `{}` does not match configured disk corpus root `{}`",
-                            repo_root.display(),
-                            configured_root.as_ref()
-                        )),
-                    }));
+                    *cell = Some(Err(err));
                 }
                 continue;
             }
@@ -3440,51 +3565,34 @@ impl<E: PipelineEnv> PipelineService<E> {
                         walk_entries: BTreeMap::new(),
                     });
                 }
-                Corpus::Disk(listing) => {
-                    if let SelectedCorpus::Disk(_, configured_root) = self.parts.corpus.as_ref()
-                        && Path::new(root.as_ref()) != Path::new(configured_root.as_ref())
-                    {
+                Corpus::Disk(listing) => match self.corpus_inventory(&root, listing.clone()) {
+                    Ok(inventory) => {
+                        let extracted = extract_inventory(inventory);
+                        let merged = self.domain.route.merge_overlays(
+                            &extracted.paths,
+                            &[],
+                            &beside_entries,
+                        );
+                        listed_slots.push(ListedSlot {
+                            slot: ScopeIndex::from(slot),
+                            request,
+                            root,
+                            paths: SortedPaths::from(merged.paths),
+                            overlays: merged.effective,
+                            disk_access: DiskAccess::Permitted,
+                            walk_unread: extracted.unread,
+                            walk_entries: extracted.entries,
+                        });
+                    }
+                    Err(err) => {
                         if let Some(cell) = results.get_mut(slot) {
                             *cell = Some(Err(PipelineError::Io {
                                 what: Port::Corpus,
-                                reason: ReadFailure::from(format!(
-                                    "request root `{}` does not match configured disk corpus root `{}`",
-                                    root.as_ref(),
-                                    configured_root.as_ref()
-                                )),
+                                reason: ReadFailure::from(err.to_string()),
                             }));
                         }
-                        continue;
                     }
-                    match self.corpus_inventory(listing.clone()) {
-                        Ok(inventory) => {
-                            let extracted = extract_inventory(inventory);
-                            let merged = self.domain.route.merge_overlays(
-                                &extracted.paths,
-                                &[],
-                                &beside_entries,
-                            );
-                            listed_slots.push(ListedSlot {
-                                slot: ScopeIndex::from(slot),
-                                request,
-                                root,
-                                paths: SortedPaths::from(merged.paths),
-                                overlays: merged.effective,
-                                disk_access: DiskAccess::Permitted,
-                                walk_unread: extracted.unread,
-                                walk_entries: extracted.entries,
-                            });
-                        }
-                        Err(err) => {
-                            if let Some(cell) = results.get_mut(slot) {
-                                *cell = Some(Err(PipelineError::Io {
-                                    what: Port::Corpus,
-                                    reason: ReadFailure::from(err.to_string()),
-                                }));
-                            }
-                        }
-                    }
-                }
+                },
             }
         }
         listed_slots
@@ -3540,7 +3648,9 @@ impl<E: PipelineEnv> PipelineService<E> {
             if !obs_valid && item.listed.disk_access == DiskAccess::Permitted {
                 obs_valid = true;
                 for obs in &payload.observed_entries {
-                    if self.corpus_observe_entry(Path::new(obs.path.as_ref())) != obs.state {
+                    if self.corpus_observe_entry(&item.listed.root, Path::new(obs.path.as_ref()))
+                        != obs.state
+                    {
                         obs_valid = false;
                         break;
                     }
@@ -3767,7 +3877,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     /// [`MAX_READ_FILE_BYTES`] upfront, hashes in-memory `FileOrigin::Given` bytes directly so
     /// same-size in-memory edits never collide in cache, and stat-admits `FileOrigin::Disk` files
     /// without serial disk reads.
-    fn admit_stamped(&self, path: &FilePath, stamped: StampedEntry) -> HeldFile {
+    fn admit_stamped(&self, root: &RootPath, path: &FilePath, stamped: StampedEntry) -> HeldFile {
         let stamp = stamped.stamp;
         if u64::from(stamp.size) > MAX_READ_FILE_BYTES {
             return HeldFile {
@@ -3784,7 +3894,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             };
         }
         if matches!(stamp.origin, FileOrigin::Given) {
-            return match self.corpus_read(CorpusEntry::Stamped(&stamped)) {
+            return match self.corpus_read(root, CorpusEntry::Stamped(&stamped)) {
                 Ok(version) => {
                     let bytes = version.bytes.as_ref().to_vec();
                     let content = self.domain.answer_codec.digest_bytes(EncodedSlice(&bytes));
@@ -3859,10 +3969,10 @@ impl<E: PipelineEnv> PipelineService<E> {
             };
         }
         if let Some(OwnedCorpusEntry::Stamped(stamped)) = listed.walk_entries.get(path) {
-            return self.admit_stamped(path, stamped.clone());
+            return self.admit_stamped(&listed.root, path, stamped.clone());
         }
-        match self.corpus_stat(path) {
-            Ok(FileStat::Found(stamped)) => self.admit_stamped(path, stamped),
+        match self.corpus_stat(&listed.root, path) {
+            Ok(FileStat::Found(stamped)) => self.admit_stamped(&listed.root, path, stamped),
             Ok(FileStat::Missing) => HeldFile {
                 path: path.clone(),
                 source: HeldSource::Unavailable,
@@ -4188,6 +4298,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         let observer = <E::ObserverHost as SlotObserverServicePort>::Observer::from((
             &self.observer_host,
             SlotProjectInit {
+                root: &slot.listed.root,
                 overlay_paths: &overlay_path_set,
                 given_inventory: &slot.listed.request.given_project_inventory,
                 search_scope: &slot.listed.request.project_search_scope,
@@ -4338,7 +4449,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         if listed.disk_access == DiskAccess::GivenOnly {
             return ProjectRoot::Usable;
         }
-        match self.corpus_root() {
+        match self.corpus_root(&listed.root) {
             RootState::Usable => ProjectRoot::Usable,
             RootState::NotADirectory => {
                 ProjectRoot::Refused(ToolMessage::from(ROOT_NOT_DIR_MESSAGE.to_owned()))
@@ -4354,15 +4465,18 @@ impl<E: PipelineEnv> PipelineService<E> {
     /// its content digest in parallel when cross-file rules require lazy-read verification.
     fn read_shard_file_on_disk(
         &self,
+        root: &RootPath,
         held: &HeldFile,
         file_index: FileIndex,
         record_digest: DigestRecording,
     ) -> DiskShardRead {
         match (&held.source, &held.failure) {
             (HeldSource::OnDisk { entry, .. }, None) => {
-                let read_res = self
-                    .observer_host
-                    .read_entry(CorpusEntry::from(entry), ReadMeasurement::Measured);
+                let read_res = self.observer_host.read_entry(
+                    root,
+                    CorpusEntry::from(entry),
+                    ReadMeasurement::Measured,
+                );
                 let (outcome, digest) = match read_res {
                     Ok(version) => match stamp_matches(entry, &version.stamp) {
                         StampMatch::Matched => {
@@ -4638,4 +4752,12 @@ fn collect_route_file_lengths(files: &[HeldFile]) -> Vec<RouteFileLength> {
 fn sort_and_dedup_unread(unread: &mut Vec<Unread>) {
     unread.sort_by(|left, right| left.path.cmp(&right.path));
     unread.dedup();
+}
+
+/// Zero-generic owner-thread probe executed by [`PipelineServicePort::verify_scheduler`].
+const fn verify_owner_probe() {}
+
+/// Zero-generic worker-slot probe executed by [`PipelineServicePort::verify_scheduler`].
+const fn verify_spread_probe(_job: JobNumber, item: JobNumber) -> JobNumber {
+    item
 }

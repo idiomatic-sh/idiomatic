@@ -7,14 +7,16 @@ use super::fixtures::contract::{self, CASES};
 use super::fixtures::{CountingKernelLoad, DummyMissing, FakeScan, HarnessOptions, ScanBehavior};
 use super::interface::QueryUseCase;
 use super::types::{
-    BatchQueryRequest, CacheSelection, CorpusSelection, DiskListing, ExecutableMode, FailedPort,
-    InlineSource, MaxRows, MemorySelection, PackCacheSelection, ProjectInventory,
-    ProjectRepository, QueryCell, QueryConfig, QueryCorpus, QueryCrossFileWiring, QueryDiagnostic,
-    QueryEvaluateWiring, QueryHeadingsSelection, QueryLanguage, QueryMemoryBytes, QueryNumber,
-    QueryProjectAuthority, QueryProjectScope, QueryReport, QuerySlot, QuerySourceBody,
-    QueryValueText, QueryWiring, RefusalAttribution, RefusalSelection, RuleObservation,
-    RuleProducers, RunRequest, SchedulerSelection, SelectedHeadings, SessionReportOutput,
-    SessionReportSelection, UnclaimedFiles, UnspannedRefusal,
+    BatchQueryRequest, CacheSelection, ClosedWorkersLimit, CorpusSelection, DiskListing,
+    ExecutableMode, FailedPort, InlineSource, MaxRows, MemorySelection, PackCacheSelection,
+    ProjectInventory, ProjectRepository, QueryBuildIdentity, QueryBuildTag, QueryCacheKeepOutcome,
+    QueryCachePersistence, QueryCell, QueryConfig, QueryCorpus, QueryCrossFileWiring,
+    QueryDiagnostic, QueryEvaluateWiring, QueryHeadingsSelection, QueryKeptScope, QueryLanguage,
+    QueryMemoryBytes, QueryNumber, QueryProjectAuthority, QueryProjectScope, QueryReport,
+    QueryScopeKey, QuerySlot, QuerySourceBody, QueryValueText, QueryWiring, QueryWorkers,
+    RefusalAttribution, RefusalSelection, RuleObservation, RuleProducers, RunRequest,
+    SchedulerSelection, SelectedHeadings, SessionReportOutput, SessionReportSelection,
+    UnclaimedFiles, UnspannedRefusal,
 };
 use crate::application::budget::factory as budget_factory;
 use crate::application::budget::types::BudgetLimit;
@@ -25,18 +27,26 @@ use crate::application::pipeline::types::{
     CorePipelineParts, Port as InternalPort, SelectedCache, SelectedCorpus, SelectedRefusal,
     SelectedRuntime, SelectedSessionReport, SelectedStorage, UnclaimedPolicy,
 };
+use crate::application::spread::factory as spread_factory;
+use crate::application::spread::types::ShardCap;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::cases_test::catalog as catalog_factory;
+use crate::cases_test::cross_file_parts;
 use crate::cases_test::full_stack;
 use crate::cases_test::full_stack::FullProgramsLoad;
 use crate::cases_test::language::EmptyLanguage;
 use crate::cases_test::loader as loader_factory;
+use crate::cases_test::plan as plan_factory;
 use crate::cases_test::route as route_factory;
+use crate::cases_test::snapshots as snapshots_factory;
 use crate::cases_test::tables::Store as FakeStore;
+use crate::cases_test::visit as visit_factory;
 use crate::domain::admit::types::HostRowNumber;
 use crate::domain::decode::factory as decode_factory;
 use crate::domain::decode::types::QueryPlurality;
+use crate::domain::route::factory as domain_route_factory;
+use crate::domain::route::interface::RouteServicePort;
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::fixtures::fake::CacheFake;
 use crate::outbound::cache::types::{CacheDirectory, CacheFailure};
@@ -63,13 +73,20 @@ use crate::outbound::scheduler::adapters::{
 };
 use crate::outbound::scheduler::fixtures::fake::SchedulerFake;
 use crate::outbound::scheduler::types::{SelectedScheduler, WorkerCount, WorkersAsked};
+use crate::outbound::session_report::fixtures::events::Events;
 use crate::outbound::session_report::fixtures::fake::SessionReportFake;
-use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, Off};
 use ryo_engine::answers::types::RowKeeping;
 use ryo_engine::completeness::types::CompletenessParts;
+use ryo_engine::cross_file::interface::CrossFileServicePort;
+use ryo_engine::cross_file::types::CrossFileWorkers;
+use ryo_engine::file_visit::interface::FileVisitServicePort;
+use ryo_engine::rule_budget::interface::RuleBudgetServicePort;
 use ryo_engine::rule_budget::types::BudgetCheck;
-use ryo_language::author::types::{FilePath, GivenProjectInventory, RootPath};
+use ryo_engine::scan_family::interface::ScanFamilyServicePort;
+use ryo_engine::whole_file_openers::interface::WholeFileOpenersServicePort;
+use ryo_language::author::types::{Bytes, FilePath, GivenProjectInventory, RootPath};
 use ryo_plan::lower::errors::WrittenText;
 use ryo_programs::load::interface::LoadServicePort as _;
 use ryo_relations::description::types::{
@@ -80,6 +97,7 @@ use ryo_ryoql::query_tokens::types::{
     Attribution, ByteOffset, ObservationName, QuerySpan, QueryView, RefusalMessage,
 };
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::types::{ColumnName, Count, RowCount};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -115,6 +133,11 @@ enum Scenario {
     MidExecutionCrossFileBudgetViolation,
     RowsDuplicateKeyRetentionAndCacheIsolation,
     MismatchedDiskRootRejected,
+    DynamicDiskMultiRoot,
+    PersistentCacheRoundTripAndErrors,
+    SchedulerVerifyAndClosedWorkersCap,
+    TypedRoundTallyAndNodeCountersEvent,
+    SingleProbeMemoryBudgetAcrossCrossFileRun,
     MapDuplicateHostRelation,
     MapHostCellKind,
     MapHostRowWidth,
@@ -301,6 +324,17 @@ fn run_scenario(scenario: Scenario) -> Result<OutcomeSummary, QueryError> {
             run_rows_duplicate_key_and_cache_isolation_scenario()
         }
         Scenario::MismatchedDiskRootRejected => Ok(run_mismatched_disk_root_scenario()),
+        Scenario::DynamicDiskMultiRoot => run_dynamic_disk_multi_root_scenario(),
+        Scenario::PersistentCacheRoundTripAndErrors => run_persistent_cache_round_trip_scenario(),
+        Scenario::SchedulerVerifyAndClosedWorkersCap => {
+            run_scheduler_verify_and_closed_workers_scenario()
+        }
+        Scenario::TypedRoundTallyAndNodeCountersEvent => {
+            Ok(run_typed_round_tally_and_node_counters_scenario())
+        }
+        Scenario::SingleProbeMemoryBudgetAcrossCrossFileRun => {
+            run_single_probe_memory_budget_scenario()
+        }
         Scenario::MapDuplicateHostRelation => {
             Err(QueryError::from(PipelineError::DuplicateHostRelation {
                 name: HostRelationName::from("dup".to_owned()),
@@ -333,12 +367,12 @@ fn run_scenario(scenario: Scenario) -> Result<OutcomeSummary, QueryError> {
         Scenario::MapPathNotText => Err(QueryError::from(PipelineError::PathNotText {
             path: PathBuf::from("/bad"),
         })),
-        Scenario::MapRowsLanguageRefusal => Err(QueryError::from_rows_pipeline(
+        Scenario::MapRowsLanguageRefusal => Err(QueryError::from((
             PipelineError::SourceLanguage {
                 name: LanguageName::from("unknown".to_owned()),
             },
             QueryPlurality::One,
-        )),
+        ))),
         Scenario::MapUnrunnable => Err(QueryError::from(PipelineError::Unrunnable {
             id: fixtures::rule_id(WrittenText::from("r1".to_owned())),
             reason: Message::from("unrunnable"),
@@ -1424,8 +1458,64 @@ fn refusal_and_failure_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>
         },
     ]
     .into_iter()
+    .chain(sdk_capability_cases())
     .chain(error_mapping_cases())
     .collect()
+}
+
+fn sdk_capability_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
+    vec![
+        Case {
+            name: CaseName("dynamic_disk_shares_one_use_case_across_multiple_roots"),
+            word: Word::Succeeds,
+            input: || Scenario::DynamicDiskMultiRoot,
+            expect: Expect::Value(|| OutcomeSummary {
+                numbers: vec![1_i64, 2_i64, 1_i64, 2_i64],
+                load_calls: 0_usize,
+                scan_calls: 0_usize,
+            }),
+        },
+        Case {
+            name: CaseName("persistent_cache_round_trip_and_build_identity_errors"),
+            word: Word::Succeeds,
+            input: || Scenario::PersistentCacheRoundTripAndErrors,
+            expect: Expect::Value(|| OutcomeSummary {
+                numbers: vec![1_i64],
+                load_calls: 0_usize,
+                scan_calls: 0_usize,
+            }),
+        },
+        Case {
+            name: CaseName("verify_scheduler_and_closed_workers_cap"),
+            word: Word::Succeeds,
+            input: || Scenario::SchedulerVerifyAndClosedWorkersCap,
+            expect: Expect::Value(|| OutcomeSummary {
+                numbers: vec![1_i64],
+                load_calls: 0_usize,
+                scan_calls: 0_usize,
+            }),
+        },
+        Case {
+            name: CaseName("typed_round_tally_and_node_counters_tracing_event"),
+            word: Word::Succeeds,
+            input: || Scenario::TypedRoundTallyAndNodeCountersEvent,
+            expect: Expect::Value(|| OutcomeSummary {
+                numbers: vec![2_i64, 1_i64],
+                load_calls: 0_usize,
+                scan_calls: 0_usize,
+            }),
+        },
+        Case {
+            name: CaseName("single_probe_memory_budget_across_cross_file_run"),
+            word: Word::Succeeds,
+            input: || Scenario::SingleProbeMemoryBudgetAcrossCrossFileRun,
+            expect: Expect::Value(|| OutcomeSummary {
+                numbers: vec![1_i64, 2_i64],
+                load_calls: 0_usize,
+                scan_calls: 0_usize,
+            }),
+        },
+    ]
 }
 
 fn error_mapping_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
@@ -1530,7 +1620,7 @@ fn build_factory_use_case(
     headings: QueryHeadingsSelection,
 ) -> impl QueryUseCase {
     let words = catalog_factory::dictionaries(Off);
-    let cf = crate::cases_test::cross_file_parts::cross_file_wiring(
+    let cf = cross_file_parts::cross_file_wiring(
         Arc::new(FakeStore),
         Arc::new(full_stack::ext_language_port()),
         DummyMissing,
@@ -1538,9 +1628,9 @@ fn build_factory_use_case(
         Off,
     );
     let binder = ryo_programs::bind::factory::new(
-        crate::cases_test::plan::lower(Off),
+        plan_factory::lower(Off),
         ryo_operators::prepare::concepts::logical_program::factory::new(Off),
-        crate::cases_test::plan::prepare(words.clone(), Off),
+        plan_factory::prepare(words.clone(), Off),
         ryo_programs::bind::concepts::classification::factory::new(
             catalog_factory::catalog(Off),
             words.clone(),
@@ -1550,7 +1640,7 @@ fn build_factory_use_case(
         words.clone(),
         Off,
     );
-    let (visit, lend) = crate::cases_test::visit::visit_and_lend(FakeStore, binder, Off);
+    let (visit, lend) = visit_factory::visit_and_lend(FakeStore, binder, Off);
     let wiring = QueryWiring {
         visit,
         lend,
@@ -1559,7 +1649,7 @@ fn build_factory_use_case(
         dictionaries: words,
         language: full_stack::ext_language_port(),
         load: loader_factory::load(Off),
-        snapshots: crate::cases_test::snapshots::program_snapshots(Off),
+        snapshots: snapshots_factory::program_snapshots(Off),
     };
     let cross_file = QueryCrossFileWiring {
         stores: cf.stores,
@@ -1572,9 +1662,7 @@ fn build_factory_use_case(
     let evaluate = QueryEvaluateWiring {
         services: cf.evaluate_services,
         completeness: CompletenessParts {
-            runner: move |store| {
-                crate::cases_test::cross_file_parts::runner_with_prefix(store, prefix.clone(), Off)
-            },
+            runner: move |store| cross_file_parts::runner_with_prefix(store, prefix.clone(), Off),
             operators: cf.operators,
             classifier: cf.classifier,
         },
@@ -1605,6 +1693,7 @@ fn run_crate_factory_end_to_end_scenario() -> Result<OutcomeSummary, QueryError>
             resident: Ok(QueryMemoryBytes(100_u64)),
         },
         scheduler: SchedulerSelection::Sequential,
+        closed_workers: ClosedWorkersLimit::SchedulerWidth,
         session_report: SessionReportSelection::CheckSessionLine,
         row_keeping: RowKeeping::OnePerKey,
         unclaimed: UnclaimedFiles::Ignore,
@@ -1646,6 +1735,7 @@ fn disk_query_config(root: &Path, cache_dir: &Path, memory: MemorySelection) -> 
         pack_cache: PackCacheSelection::Disabled,
         memory,
         scheduler: SchedulerSelection::Sequential,
+        closed_workers: ClosedWorkersLimit::SchedulerWidth,
         session_report: SessionReportSelection::Off,
         row_keeping: RowKeeping::OnePerKey,
         unclaimed: UnclaimedFiles::Ignore,
@@ -1849,6 +1939,7 @@ fn run_rows_duplicate_key_and_cache_isolation_scenario() -> Result<OutcomeSummar
                     resident: Ok(QueryMemoryBytes(100_u64)),
                 },
                 scheduler: SchedulerSelection::Sequential,
+                closed_workers: ClosedWorkersLimit::SchedulerWidth,
                 session_report: SessionReportSelection::Off,
                 row_keeping: RowKeeping::OnePerKey,
                 unclaimed: UnclaimedFiles::Ignore,
@@ -1940,6 +2031,7 @@ fn run_mismatched_disk_root_scenario() -> OutcomeSummary {
                 resident: Ok(QueryMemoryBytes(100_u64)),
             },
             scheduler: SchedulerSelection::Sequential,
+            closed_workers: ClosedWorkersLimit::SchedulerWidth,
             session_report: SessionReportSelection::Off,
             row_keeping: RowKeeping::OnePerKey,
             unclaimed: UnclaimedFiles::Ignore,
@@ -2059,6 +2151,525 @@ fn check_unsorted_listed_inventory(uc: &impl QueryUseCase, root: &Path) {
         })
         .expect("unsorted ProjectInventory::Listed must canonicalize before engine binary search");
     assert_eq!(unsorted_report.rows.len(), 1_usize);
+}
+
+fn run_dynamic_disk_multi_root_scenario() -> Result<OutcomeSummary, QueryError> {
+    let dir_a = TempDir::new().expect("dir_a");
+    let dir_b = TempDir::new().expect("dir_b");
+    let cache_dir = TempDir::new().expect("cache_dir");
+    std::fs::write(dir_a.path().join("a.ext"), "fn_alpha\n").expect("write a.ext");
+    std::fs::write(dir_b.path().join("b1.ext"), "fn_beta\n").expect("write b1.ext");
+    std::fs::write(dir_b.path().join("b2.ext"), "fn_gamma\n").expect("write b2.ext");
+
+    let uc = build_factory_use_case(
+        QueryConfig {
+            cache: CacheSelection::FileExplicit {
+                directory: cache_dir.path().to_path_buf(),
+                build: QueryBuildTag("dynamic-disk-test".to_owned()),
+            },
+            corpus: CorpusSelection::DynamicDisk {
+                beside: Vec::new(),
+                skipped_directories: Vec::new(),
+            },
+            scheduler: SchedulerSelection::Rayon(QueryWorkers(2_u32)),
+            ..QueryConfig::default()
+        },
+        QueryHeadingsSelection::Custom(|_: &RyoQlQuery| {
+            Ok(vec![ColumnName::from("lines".to_owned())])
+        }),
+    );
+
+    let req_a = full_disk_query_request(dir_a.path(), "r1", fixtures::line_count_query());
+    let req_b = full_disk_query_request(dir_b.path(), "r1", fixtures::line_count_query());
+    let batch = uc.query_batch(vec![req_a, req_b]);
+    let report_a = batch[0].as_ref().expect("root A query succeeds");
+    let report_b = batch[1].as_ref().expect("root B query succeeds");
+    assert_eq!(report_a.rows.len(), 1_usize);
+    assert_eq!(report_b.rows.len(), 2_usize);
+
+    let rows_a = uc.rows(RunRequest {
+        root: dir_a.path().to_path_buf(),
+        queries: vec![fixtures::line_count_query()],
+        limit: MaxRows::from(10_usize),
+    })?;
+    let rows_b = uc.rows(RunRequest {
+        root: dir_b.path().to_path_buf(),
+        queries: vec![fixtures::line_count_query()],
+        limit: MaxRows::from(10_usize),
+    })?;
+    assert_eq!(rows_a.total, RowCount::from(1_usize));
+    assert_eq!(rows_b.total, RowCount::from(2_usize));
+
+    let missing_root = dir_a.path().join("does-not-exist");
+    let missing_err = uc
+        .query(full_disk_query_request(
+            &missing_root,
+            "r1",
+            fixtures::line_count_query(),
+        ))
+        .expect_err("nonexistent dynamic root must fail with Io(Corpus)");
+    assert!(matches!(
+        missing_err,
+        QueryError::Io {
+            what: FailedPort::Corpus,
+            ..
+        }
+    ));
+
+    let mut mismatched = full_disk_query_request(dir_a.path(), "r1", fixtures::line_count_query());
+    mismatched.project.authority.repository = ProjectRepository::Disk(dir_b.path().to_path_buf());
+    let repo_err = uc
+        .query(mismatched)
+        .expect_err("mismatched ProjectRepository::Disk on DynamicDisk must fail with Io(Corpus)");
+    assert!(matches!(
+        repo_err,
+        QueryError::Io {
+            what: FailedPort::Corpus,
+            ..
+        }
+    ));
+
+    Ok(OutcomeSummary {
+        numbers: vec![
+            i64::try_from(report_a.rows.len()).unwrap_or(i64::MAX),
+            i64::try_from(report_b.rows.len()).unwrap_or(i64::MAX),
+            i64::try_from(usize::from(rows_a.total)).unwrap_or(i64::MAX),
+            i64::try_from(usize::from(rows_b.total)).unwrap_or(i64::MAX),
+        ],
+        load_calls: 0_usize,
+        scan_calls: 0_usize,
+    })
+}
+
+fn run_persistent_cache_round_trip_scenario() -> Result<OutcomeSummary, QueryError> {
+    let cache_dir = TempDir::new().expect("cache_dir");
+    let build = QueryBuildTag("sdk-cache-build".to_owned());
+    let make_file_uc = || {
+        build_factory_use_case(
+            QueryConfig {
+                cache: CacheSelection::FileExplicit {
+                    directory: cache_dir.path().to_path_buf(),
+                    build: build.clone(),
+                },
+                ..QueryConfig::default()
+            },
+            QueryHeadingsSelection::Empty,
+        )
+    };
+    let writer = make_file_uc();
+    assert_eq!(
+        writer.cache_build_identity()?,
+        QueryBuildIdentity::Tagged(build.clone())
+    );
+    let scope = QueryKeptScope {
+        key: QueryScopeKey([7_u8; 16]),
+        payload: Bytes::from(b"persisted-payload".to_vec()),
+    };
+    assert_eq!(
+        writer.cache_keep(vec![scope.clone()])?,
+        QueryCacheKeepOutcome::Kept
+    );
+
+    let reader = make_file_uc();
+    let snapshot = reader.cache_read()?;
+    assert_eq!(snapshot.persistence, QueryCachePersistence::Active);
+    assert_eq!(snapshot.scopes, vec![scope.clone()]);
+
+    let unavailable = build_factory_use_case(
+        QueryConfig {
+            cache: CacheSelection::FileUnavailable {
+                directory: cache_dir.path().to_path_buf(),
+                failure: QueryDiagnostic("missing executable build id".to_owned()),
+            },
+            ..QueryConfig::default()
+        },
+        QueryHeadingsSelection::Empty,
+    );
+    assert!(matches!(
+        unavailable.cache_build_identity(),
+        Err(QueryError::Io {
+            what: FailedPort::Cache,
+            ..
+        })
+    ));
+    assert!(matches!(
+        unavailable.cache_read(),
+        Err(QueryError::Io {
+            what: FailedPort::Cache,
+            ..
+        })
+    ));
+
+    let blocked_file = cache_dir.path().join("not-a-directory");
+    std::fs::write(&blocked_file, b"file").expect("create regular file");
+    let unwritable = build_factory_use_case(
+        QueryConfig {
+            cache: CacheSelection::FileExplicit {
+                directory: blocked_file,
+                build: QueryBuildTag("unwritable".to_owned()),
+            },
+            ..QueryConfig::default()
+        },
+        QueryHeadingsSelection::Empty,
+    );
+    assert!(matches!(
+        unwritable.cache_keep(vec![scope]),
+        Err(QueryError::Io {
+            what: FailedPort::Cache,
+            ..
+        })
+    ));
+
+    let discard = build_factory_use_case(
+        QueryConfig {
+            cache: CacheSelection::Discard,
+            ..QueryConfig::default()
+        },
+        QueryHeadingsSelection::Empty,
+    );
+    assert_eq!(
+        discard.cache_build_identity()?,
+        QueryBuildIdentity::Unscoped
+    );
+    assert_eq!(
+        discard.cache_keep(Vec::new())?,
+        QueryCacheKeepOutcome::Discarded
+    );
+    assert_eq!(
+        discard.cache_read()?.persistence,
+        QueryCachePersistence::Discard
+    );
+
+    Ok(OutcomeSummary {
+        numbers: vec![i64::try_from(snapshot.scopes.len()).unwrap_or(i64::MAX)],
+        load_calls: 0_usize,
+        scan_calls: 0_usize,
+    })
+}
+
+fn run_scheduler_verify_and_closed_workers_scenario() -> Result<OutcomeSummary, QueryError> {
+    let repo = TempDir::new().expect("repo");
+    std::fs::write(repo.path().join("a.ext"), "fn_alpha\n").expect("write a.ext");
+
+    let rayon_uc = build_factory_use_case(
+        QueryConfig {
+            corpus: CorpusSelection::DynamicDisk {
+                beside: Vec::new(),
+                skipped_directories: Vec::new(),
+            },
+            scheduler: SchedulerSelection::Rayon(QueryWorkers(2_u32)),
+            closed_workers: ClosedWorkersLimit::Capped(QueryWorkers(1_u32)),
+            ..QueryConfig::default()
+        },
+        QueryHeadingsSelection::Empty,
+    );
+    rayon_uc.verify_scheduler()?;
+    let report = rayon_uc.query(full_disk_query_request(
+        repo.path(),
+        "r1",
+        fixtures::line_count_query(),
+    ))?;
+    assert_eq!(report.rows.len(), 1_usize);
+
+    let seq_uc = build_factory_use_case(
+        QueryConfig {
+            scheduler: SchedulerSelection::Sequential,
+            ..QueryConfig::default()
+        },
+        QueryHeadingsSelection::Empty,
+    );
+    seq_uc.verify_scheduler()?;
+
+    let unavailable_uc = build_factory_use_case(
+        QueryConfig {
+            scheduler: SchedulerSelection::Unavailable(QueryDiagnostic(
+                "pool init refused".to_owned(),
+            )),
+            ..QueryConfig::default()
+        },
+        QueryHeadingsSelection::Empty,
+    );
+    assert!(matches!(
+        unavailable_uc.verify_scheduler(),
+        Err(QueryError::Execution { .. })
+    ));
+
+    Ok(OutcomeSummary {
+        numbers: vec![i64::try_from(report.rows.len()).unwrap_or(i64::MAX)],
+        load_calls: 0_usize,
+        scan_calls: 0_usize,
+    })
+}
+
+fn run_typed_round_tally_and_node_counters_scenario() -> OutcomeSummary {
+    let uc = build_factory_use_case(
+        QueryConfig {
+            session_report: SessionReportSelection::NodeCountersEvent,
+            ..QueryConfig::default()
+        },
+        QueryHeadingsSelection::Empty,
+    );
+    let ok_req = fixtures::single_rule_request(vec![("a.ext", "fn_alpha\n")]);
+    let mut bad_req = fixtures::single_rule_request(vec![("b.ext", "fn_beta\n")]);
+    bad_req.language = QueryLanguage::Named(LanguageName::from("unknown_lang".to_owned()));
+
+    let events = Events::default();
+    let mut batch_slot = None;
+    events.observe(|| {
+        batch_slot = Some(uc.query_batch_with_tally(vec![ok_req, bad_req]));
+    });
+    let batch = batch_slot.expect("observed batch result");
+    assert!(
+        events.take().iter().any(|line| {
+            line.contains("ryo::node_counters") && line.contains("runs=") && line.contains("nodes=")
+        }),
+        "NodeCountersEvent must emit tracing::info! on target ryo::node_counters"
+    );
+    assert_eq!(batch.round_tally.calls, QueryNumber(2_i64));
+    assert_eq!(batch.round_tally.requests, QueryNumber(2_i64));
+    assert_eq!(batch.round_tally.failed_calls, QueryNumber(1_i64));
+    assert_eq!(batch.round_tally.refused, QueryNumber(1_i64));
+    assert_eq!(batch.round_tally.reasons.len(), 1_usize);
+    let ok_report = batch.results[0].as_ref().expect("slot 0 succeeds");
+    assert_eq!(ok_report.round_tally.calls, QueryNumber(2_i64));
+    assert_eq!(ok_report.round_tally.failed_calls, QueryNumber(1_i64));
+
+    OutcomeSummary {
+        numbers: vec![batch.round_tally.calls.0, batch.round_tally.failed_calls.0],
+        load_calls: 0_usize,
+        scan_calls: 0_usize,
+    }
+}
+
+struct CountingMemoryProbe {
+    budget_calls: Arc<AtomicUsize>,
+    resident_calls: Arc<AtomicUsize>,
+}
+
+impl MemoryOutboundPort for CountingMemoryProbe {
+    fn budget(&self) -> Result<MemoryBytes, MemoryError> {
+        let _prev = self.budget_calls.fetch_add(1_usize, Ordering::SeqCst);
+        Ok(MemoryBytes::from(u64::MAX))
+    }
+
+    fn resident_bytes(&self) -> Result<MemoryBytes, MemoryError> {
+        let _prev = self.resident_calls.fetch_add(1_usize, Ordering::SeqCst);
+        Ok(MemoryBytes::from(100_u64))
+    }
+}
+
+fn build_route_for_engine<Cf, V, O, I>(
+    _cf: &Cf,
+    _visit: &V,
+    openers: O,
+    kit: I,
+) -> impl RouteServicePort<
+    ScanFamily: ScanFamilyServicePort<
+        Project = Cf::Population,
+        Stores = FakeStore,
+        Locate = V::Locate,
+        Openers = O,
+        Instruments = I,
+    >,
+> + Clone
++ use<Cf, V, O, I>
+where
+    Cf: CrossFileServicePort<Instruments = I>,
+    Cf::Population: 'static,
+    V: FileVisitServicePort<FakeStore>,
+    V::Locate: Clone + Send + Sync,
+    O: WholeFileOpenersServicePort<Instruments = I> + Send + Sync,
+    I: Instruments,
+{
+    domain_route_factory::new::<FakeStore, Cf::Population, V::Locate, O, I>(openers, kit)
+}
+
+fn build_counting_budget_cross_file<B>(
+    budget: B,
+    scheduler: SelectedScheduler<Arc<SchedulerFake>, Arc<SchedulerFake>>,
+) -> (
+    impl CrossFileServicePort<Instruments = Off, Store = FakeStore>,
+    impl InternServicePort<Instruments = Off> + Clone,
+)
+where
+    B: RuleBudgetServicePort + 'static,
+{
+    let words = catalog_factory::dictionaries(Off);
+    let cf = cross_file_parts::cross_file_wiring(
+        Arc::new(FakeStore),
+        Arc::new(full_stack::ext_language_port()),
+        DummyMissing,
+        &words,
+        Off,
+    );
+    let prefix = cf.prefix;
+    let eval_svc = ryo_engine::cross_file::concepts::evaluate::factory::new(
+        cf.evaluate_services,
+        CompletenessParts {
+            runner: move |store| cross_file_parts::runner_with_prefix(store, prefix.clone(), Off),
+            operators: cf.operators,
+            classifier: cf.classifier,
+        },
+        cf.locate,
+        budget,
+        Off,
+        words.clone(),
+        cf.trees,
+    );
+    let spread = spread_factory::new(scheduler, ShardCap::Unlimited, Off);
+    let cross_file = ryo_engine::cross_file::factory::new(
+        cf.population,
+        CrossFileWorkers {
+            stores: cf.stores,
+            carry: cf.carry,
+            project_collect: cf.project_collect,
+            framing: cf.framing,
+            evaluate: eval_svc,
+            last_reader: cf.last_reader,
+        },
+        words.clone(),
+        spread,
+        Off,
+    );
+    (cross_file, words)
+}
+
+fn build_counting_budget_use_case(
+    budget_calls: Arc<AtomicUsize>,
+    resident_calls: Arc<AtomicUsize>,
+) -> impl QueryUseCase {
+    let budget = budget_factory::new(
+        SelectedMemory::Port(CountingMemoryProbe {
+            budget_calls,
+            resident_calls,
+        }),
+        BudgetLimit::Probed,
+        Off,
+    );
+    let scheduler = SelectedScheduler::<Arc<SchedulerFake>, Arc<SchedulerFake>>::Sequential(
+        Arc::new(SchedulerFake::with_workers(WorkerCount::from(1_u32))),
+    );
+    let (cross_file, words) = build_counting_budget_cross_file(budget.clone(), scheduler.clone());
+    let binder = ryo_programs::bind::factory::new(
+        plan_factory::lower(Off),
+        ryo_operators::prepare::concepts::logical_program::factory::new(Off),
+        plan_factory::prepare(words.clone(), Off),
+        ryo_programs::bind::concepts::classification::factory::new(
+            catalog_factory::catalog(Off),
+            words.clone(),
+            Off,
+        ),
+        ryo_programs::bind::concepts::binding_merge::factory::new(Off),
+        words,
+        Off,
+    );
+    let (visit, lend) = visit_factory::visit_and_lend(FakeStore, binder, Off);
+    let route = build_route_for_engine(&cross_file, &visit, full_stack::full_openers(), Off);
+    let scan = ryo_engine::factory::new(
+        ryo_engine::demand::factory::new(Off),
+        visit,
+        lend,
+        route.scan_family(),
+        Off,
+    );
+    let domain = fixtures::test_domain(route, Off);
+    let corpus = Arc::new(SelectedCorpus::<CorpusFake, CorpusFake>::Memory(
+        CorpusFake::from_files(vec![
+            corpus_file("a.ext", b"fn_alpha\n"),
+            corpus_file("b.ext", b"fn_beta\n"),
+        ]),
+    ));
+    let observer_host =
+        slot_observer_factory::new(Arc::clone(&corpus), Arc::clone(&domain.answer_codec), Off);
+    let pipeline = pipeline_factory::new(
+        CorePipelineParts {
+            scan,
+            cross_file,
+            language: full_stack::ext_language_port(),
+            load: uncached_full_load(),
+            path_globs: globset_globs::new(Off),
+        },
+        SelectedStorage {
+            corpus,
+            observer_host,
+            cache: SelectedCache::<CacheFake, CacheFake, CacheFake>::Discard(CacheFake::new()),
+        },
+        SelectedRuntime {
+            session_report: SelectedSessionReport::<
+                SessionReportFake,
+                SessionReportFake,
+                SessionReportFake,
+            >::Off(SessionReportFake::default()),
+            refusal:
+                SelectedRefusal::<RefusalFake, fn(&RyoQlQuery, &[HostedRelation]) -> Refusal>::Port(
+                    RefusalFake::unspanned(),
+                ),
+            scheduler,
+        },
+        domain,
+        RowKeeping::OnePerKey,
+        UnclaimedPolicy::Ignore,
+        Off,
+    );
+    super::factory::new(
+        pipeline,
+        SelectedHeadings::<
+            QueryHeadingsFake,
+            fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic>,
+        >::Port(QueryHeadingsFake::empty()),
+        decode_factory::new(ryo_engine::answers::factory::new(Off), Off),
+        budget,
+        Off,
+    )
+}
+
+fn run_single_probe_memory_budget_scenario() -> Result<OutcomeSummary, QueryError> {
+    let budget_calls = Arc::new(AtomicUsize::new(0_usize));
+    let resident_calls = Arc::new(AtomicUsize::new(0_usize));
+    let uc = build_counting_budget_use_case(Arc::clone(&budget_calls), Arc::clone(&resident_calls));
+
+    let cf_query = RyoQlQuery::try_from(QueryView::from(
+        "let rows = select path from \"filesystem.file\";\nemit rows subject path key(path);",
+    ))
+    .expect("valid cross-file query");
+    let mut rules = BTreeMap::new();
+    let _p1 = rules.insert(
+        fixtures::rule_id(WrittenText::from("r1".to_owned())),
+        fixtures::named_query(cf_query.clone()),
+    );
+    let _p2 = rules.insert(
+        fixtures::rule_id(WrittenText::from("r2".to_owned())),
+        fixtures::named_query(cf_query),
+    );
+    let report = uc.query(BatchQueryRequest {
+        root: PathBuf::from("/repo"),
+        corpus: QueryCorpus::Disk(DiskListing::Walked),
+        overlay: Vec::new(),
+        rules,
+        file_globs: Vec::new(),
+        host_tables: Vec::new(),
+        language: QueryLanguage::Recognized,
+        project: QueryProjectScope::default(),
+    })?;
+    assert_eq!(report.rows.len(), 4_usize);
+    assert_eq!(
+        budget_calls.load(Ordering::SeqCst),
+        1_usize,
+        "a full multi-rule cross-file query run must call budget() exactly once"
+    );
+    assert!(
+        resident_calls.load(Ordering::SeqCst) >= 3_usize,
+        "resident_bytes() must still be probed at pre-run, cross-file rules, and publish gate"
+    );
+
+    Ok(OutcomeSummary {
+        numbers: vec![
+            i64::try_from(budget_calls.load(Ordering::SeqCst)).unwrap_or(i64::MAX),
+            i64::try_from(report.rows.len() / 2_usize).unwrap_or(i64::MAX),
+        ],
+        load_calls: 0_usize,
+        scan_calls: 0_usize,
+    })
 }
 
 #[test]

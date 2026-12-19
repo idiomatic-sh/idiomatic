@@ -1,7 +1,10 @@
 //! Contract for the unified `query` inbound use case.
 
 use super::errors::QueryError;
-use super::types::{BatchQueryRequest, QueryReport, RunReport, RunRequest, SessionReportOutput};
+use super::types::{
+    BatchQueryRequest, QueryBatchReport, QueryBuildIdentity, QueryCacheKeepOutcome,
+    QueryCacheSnapshot, QueryKeptScope, QueryReport, RunReport, RunRequest, SessionReportOutput,
+};
 use ryo_engine::rule_budget::types::BudgetCheck;
 
 /// Executes RyoQL queries, multi-slot query batches, tabular row projections, budget probes, and
@@ -19,6 +22,13 @@ pub trait QueryUseCase: Send + Sync {
     /// in original request order.
     fn query_batch(&self, requests: Vec<BatchQueryRequest>)
     -> Vec<Result<QueryReport, QueryError>>;
+
+    /// Runs every request in `requests` as one coordinated job and returns both per-slot results
+    /// and the typed per-round [`QueryBatchReport::round_tally`] even when all slots fail.
+    fn query_batch_with_tally(
+        &self,
+        requests: Vec<BatchQueryRequest>,
+    ) -> QueryBatchReport<QueryError>;
 
     /// Runs `request.queries` over `request.root` under the configured memory budget, retaining
     /// every row count in `total` and up to `request.limit` rows in `rows`.
@@ -39,4 +49,38 @@ pub trait QueryUseCase: Send + Sync {
 
     /// Returns the cumulative session report line produced by the bound session reporter.
     fn session_report(&self) -> SessionReportOutput;
+
+    /// Reads the current persisted findings snapshot directly from the configured cache adapter.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`QueryError::Io`] naming [`super::types::FailedPort::Cache`] when the underlying
+    /// cache store cannot be accessed or its build identity cannot be resolved.
+    fn cache_read(&self) -> Result<QueryCacheSnapshot, QueryError>;
+
+    /// Persists `scopes` into the configured cache adapter (file, memory, or discard).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`QueryError::Io`] naming [`super::types::FailedPort::Cache`] when the underlying
+    /// cache store cannot be written, synced, or identified.
+    fn cache_keep(&self, scopes: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, QueryError>;
+
+    /// Returns the resolved binary build identity status scoping the configured cache store
+    /// (`Tagged` for file-backed caches, `Unscoped` for in-memory and discard caches).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`QueryError::Io`] naming [`super::types::FailedPort::Cache`] when a file-backed
+    /// cache's build identity could not be resolved.
+    fn cache_build_identity(&self) -> Result<QueryBuildIdentity, QueryError>;
+
+    /// Dispatches a real probe through the configured worker scheduler to prove pool
+    /// initialization and execution succeed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`QueryError::Execution`] if the configured scheduler is unavailable or fails to
+    /// initialize or run work.
+    fn verify_scheduler(&self) -> Result<(), QueryError>;
 }

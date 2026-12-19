@@ -1,7 +1,7 @@
 //! What the `cache` port asks of a findings store.
 
 use super::errors::CacheError;
-use super::types::{CachePersistence, Kept};
+use super::types::{BuildIdentity, CachePersistence, Kept};
 
 /// Store of request-scoped findings kept between runs.
 pub(crate) trait CacheOutboundPort: Send + Sync {
@@ -23,4 +23,13 @@ pub(crate) trait CacheOutboundPort: Send + Sync {
     /// Returns [`CacheError::Unwritable`] when the store cannot be written, synced, or persisted,
     /// or [`CacheError::Unidentified`] when the binary build identity is unavailable.
     fn keep(&self, updates: &Kept) -> Result<(), CacheError>;
+
+    /// Returns the resolved binary build identity scoping this cache store (`None` for in-memory
+    /// or discard caches).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError::Unidentified`] when a file-backed store's build identity could not be
+    /// resolved.
+    fn build_identity(&self) -> Result<Option<BuildIdentity>, CacheError>;
 }

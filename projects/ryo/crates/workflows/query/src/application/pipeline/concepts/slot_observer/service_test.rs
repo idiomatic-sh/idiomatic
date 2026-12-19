@@ -2,10 +2,8 @@
 
 use super::factory as slot_observer_factory;
 use super::interface::{SlotObserverServicePort, SlotObserverSessionServicePort as _};
-use super::types::ReadMeasurement;
-use crate::application::pipeline::types::{
-    DiskAccess, ObservationCompleteness, SelectedCorpus, SlotProjectInit, SlotProjectPhase,
-};
+use super::types::{ReadMeasurement, SlotProjectInit, SlotProjectPhase};
+use crate::application::pipeline::types::{DiskAccess, ObservationCompleteness, SelectedCorpus};
 use crate::domain::answer_codec::factory as answer_codec_factory;
 use crate::domain::answer_codec::types::EncodedSlice;
 use crate::outbound::corpus::adapters::memory::factory as memory_corpus;
@@ -19,7 +17,7 @@ use ryo_engine::source_read::interface::SourceReadServicePort as _;
 use ryo_engine::source_read::types::ProjectSource;
 use ryo_language::author::types::{
     FilePath, GivenProjectInventory, ObservedEntryState, ProjectInventoryCompleteness,
-    ProjectSearchScope, SourcePath,
+    ProjectSearchScope, RootPath, SourcePath,
 };
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as _;
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,12 +28,13 @@ fn check<H>(host: &H)
 where
     H: SlotObserverServicePort,
 {
+    let root = RootPath::from(".".to_owned());
     assert_eq!(
-        host.observe_entry(Path::new("a.txt")),
+        host.observe_entry(&root, Path::new("a.txt")),
         ObservedEntryState::File
     );
     assert_eq!(
-        host.observe_entry(Path::new("missing.txt")),
+        host.observe_entry(&root, Path::new("missing.txt")),
         ObservedEntryState::Missing
     );
     let digest = host.digest_bytes(EncodedSlice(b"hello"));
@@ -49,17 +48,25 @@ where
         },
     };
     assert_eq!(
-        host.read_entry(CorpusEntry::Stamped(&entry), ReadMeasurement::Unmeasured)
-            .expect("unmeasured read")
-            .bytes
-            .as_ref(),
+        host.read_entry(
+            &root,
+            CorpusEntry::Stamped(&entry),
+            ReadMeasurement::Unmeasured,
+        )
+        .expect("unmeasured read")
+        .bytes
+        .as_ref(),
         b"hello"
     );
     assert_eq!(
-        host.read_entry(CorpusEntry::Stamped(&entry), ReadMeasurement::Measured)
-            .expect("measured read")
-            .bytes
-            .as_ref(),
+        host.read_entry(
+            &root,
+            CorpusEntry::Stamped(&entry),
+            ReadMeasurement::Measured,
+        )
+        .expect("measured read")
+        .bytes
+        .as_ref(),
         b"hello"
     );
 
@@ -69,6 +76,7 @@ where
     let mut obs = H::Observer::from((
         host,
         SlotProjectInit {
+            root: &root,
             overlay_paths: &overlays,
             given_inventory: &given,
             search_scope: &scope,

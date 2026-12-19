@@ -8,8 +8,9 @@ use ryo_plan::lower::errors::WrittenText;
 use ryo_plan::lower::schema::RuleId;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
 use ryo_query::inbound::use_cases::query::types::{
-    BatchQueryRequest, CacheSelection, CorpusSelection, ExecutableMode, InlineSource, QueryConfig,
-    QueryCorpus, QueryReport, QuerySourceBody, SchedulerSelection, SessionReportSelection,
+    BatchQueryRequest, CacheSelection, CorpusSelection, ExecutableMode, InlineSource,
+    QueryBuildIdentity, QueryConfig, QueryCorpus, QueryReport, QuerySourceBody, SchedulerSelection,
+    SessionReportSelection,
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -103,7 +104,21 @@ impl ReplayCase<RecordingKit> for MemoryCacheReplay {
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let after_second = scans.load(Ordering::SeqCst);
         let scope_count = first_reports.len();
-        let exact_match = first_reports == second_reports
+        let build_id = uc
+            .cache_build_identity()
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let answers_equal = first_reports.len() == second_reports.len()
+            && first_reports
+                .iter()
+                .zip(&second_reports)
+                .all(|(first, second)| {
+                    first.rows == second.rows
+                        && first.unread == second.unread
+                        && first.unknowns == second.unknowns
+                        && first.skipped == second.skipped
+                });
+        let exact_match = answers_equal
+            && build_id == QueryBuildIdentity::Unscoped
             && after_first == state.fixture.files.len()
             && after_second == after_first;
         let total_bytes: usize = state

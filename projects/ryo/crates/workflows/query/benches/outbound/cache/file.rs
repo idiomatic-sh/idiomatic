@@ -10,8 +10,8 @@ use ryo_plan::lower::schema::RuleId;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, CacheSelection, CorpusSelection, ExecutableMode, InlineSource,
-    QueryBuildTag, QueryConfig, QueryCorpus, QueryReport, QuerySourceBody, SchedulerSelection,
-    SessionReportSelection,
+    QueryBuildIdentity, QueryBuildTag, QueryCacheKeepOutcome, QueryCachePersistence, QueryConfig,
+    QueryCorpus, QueryReport, QuerySourceBody, SchedulerSelection, SessionReportSelection,
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -113,7 +113,28 @@ impl ReplayCase<RecordingKit> for FileReplay {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let scope_count = cold_reports.len();
-        let exact_match = cold_reports == warm_reports
+        let build_id = warm_uc
+            .cache_build_identity()
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let snapshot = warm_uc
+            .cache_read()
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let keep_outcome = warm_uc
+            .cache_keep(snapshot.scopes.clone())
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let answers_equal = cold_reports.len() == warm_reports.len()
+            && cold_reports.iter().zip(&warm_reports).all(|(cold, warm)| {
+                cold.rows == warm.rows
+                    && cold.unread == warm.unread
+                    && cold.unknowns == warm.unknowns
+                    && cold.skipped == warm.skipped
+            });
+        let exact_match = answers_equal
+            && build_id
+                == QueryBuildIdentity::Tagged(QueryBuildTag("replay-file-cache".to_owned()))
+            && snapshot.persistence == QueryCachePersistence::Active
+            && snapshot.scopes.len() == scope_count
+            && keep_outcome == QueryCacheKeepOutcome::Kept
             && cold_scans.load(Ordering::SeqCst) == state.fixture.files.len()
             && warm_scans.load(Ordering::SeqCst) == 0_usize
             && state.cache_dir.path().join("findings.bin").exists();

@@ -1161,9 +1161,9 @@ outcomes = { loaded = 1 }
 [[points]]
 operation = "query.rows"
 point = "memory.budget"
-calls = 2
+calls = 1
 counts = {}
-outcomes = { ok = 2 }
+outcomes = { ok = 1 }
 
 [[points]]
 operation = "query.rows"

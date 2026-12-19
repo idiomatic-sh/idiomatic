@@ -1,7 +1,23 @@
 //! Adapter-local types for the `ignore` corpus adapter.
 
-use crate::outbound::corpus::types::{CorpusInput, OwnedCorpusEntry, ReadFailure, StampedEntry};
+use crate::outbound::corpus::types::{
+    CorpusFile, CorpusInput, EntryIndex, OwnedCorpusEntry, ReadFailure, SkippedDirectories,
+    StampedEntry,
+};
+use rustc_hash::FxHashMap;
 use ryo_language::author::types::FilePath;
+
+/// Shared immutable overlay and skip configuration cloned cheaply via `Arc` when re-rooting
+/// [`super::adapter::CorpusIgnoreAdapter`] across dynamic per-request roots.
+#[derive(Debug)]
+pub(super) struct IgnoreCorpusShared {
+    /// Overlay files served ahead of disk for reads, stats, and executable checks.
+    pub(super) beside: Vec<CorpusFile>,
+    /// O(1) index mapping overlay path to its last-occurrence index in `beside`.
+    pub(super) beside_by_path: FxHashMap<FilePath, EntryIndex>,
+    /// Directories skipped during walked discovery.
+    pub(super) skipped: SkippedDirectories,
+}
 
 /// Whether the directory walker descends into an entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

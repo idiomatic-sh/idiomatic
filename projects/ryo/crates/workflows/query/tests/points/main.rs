@@ -9,7 +9,8 @@ use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
     BatchQueryRequest, CacheSelection, CorpusSelection, EmptyHeadings, MaxRows, MemorySelection,
-    QueryBasisPoints, QueryBuildTag, QueryConfig, QueryHeadingsSelection, QueryMemoryBytes,
+    QueryBasisPoints, QueryBatchReport, QueryBuildIdentity, QueryBuildTag, QueryCacheKeepOutcome,
+    QueryCacheSnapshot, QueryConfig, QueryHeadingsSelection, QueryKeptScope, QueryMemoryBytes,
     QueryReport, QueryRow, QueryWorkers, RefusalSelection, RunReport, RunRequest,
     SchedulerSelection, SessionReportOutput, SessionReportSelection, UnspannedRefusal,
 };
@@ -59,6 +60,13 @@ impl<U: QueryUseCase> QueryUseCase for Measured<U> {
         self.0.query_batch(requests)
     }
 
+    fn query_batch_with_tally(
+        &self,
+        requests: Vec<BatchQueryRequest>,
+    ) -> QueryBatchReport<QueryError> {
+        self.0.query_batch_with_tally(requests)
+    }
+
     fn rows(&self, request: RunRequest) -> Result<RunReport, QueryError> {
         self.0.rows(request)
     }
@@ -69,6 +77,22 @@ impl<U: QueryUseCase> QueryUseCase for Measured<U> {
 
     fn session_report(&self) -> SessionReportOutput {
         self.0.session_report()
+    }
+
+    fn cache_read(&self) -> Result<QueryCacheSnapshot, QueryError> {
+        self.0.cache_read()
+    }
+
+    fn cache_keep(&self, scopes: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, QueryError> {
+        self.0.cache_keep(scopes)
+    }
+
+    fn cache_build_identity(&self) -> Result<QueryBuildIdentity, QueryError> {
+        self.0.cache_build_identity()
+    }
+
+    fn verify_scheduler(&self) -> Result<(), QueryError> {
+        self.0.verify_scheduler()
     }
 }
 

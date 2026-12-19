@@ -1,6 +1,6 @@
 //! In-memory `CorpusOutboundPort` adapter over caller-supplied files and `GivenProjectInventory`.
 
-use super::constants::{CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR};
+use super::constants::{CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR, EMPTY_CORPUS_ROOT_MESSAGE};
 use super::types::UnknownObservations;
 use crate::outbound::corpus::constants::{FILE_NOT_IN_CORPUS, MAX_READ_FILE_BYTES};
 use crate::outbound::corpus::errors::CorpusError;
@@ -8,8 +8,8 @@ use crate::outbound::corpus::interface::CorpusOutboundPort;
 use crate::outbound::corpus::types::{
     CorpusCount, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
     CorpusOutcome, CorpusPoint, EntryIndex, FileOrigin, FileSize, FileStat, FileVersion,
-    ObservationStatus, OwnedCorpusEntry, ReadFailure, ReadOutcome, RootState, Stamp, StampedEntry,
-    StatOutcome,
+    ObservationStatus, OwnedCorpusEntry, ReadFailure, ReadOutcome, RequestRoot, RootState, Stamp,
+    StampedEntry, StatOutcome,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
@@ -21,7 +21,7 @@ use std::path::{MAIN_SEPARATOR, Path};
 use std::sync::PoisonError;
 
 /// In-memory corpus adapter serving caller-supplied files without any filesystem I/O.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct CorpusMemoryAdapter<I, C> {
     /// Supplied files in caller order (duplicates preserved for `inventory`).
     files: Vec<CorpusFile>,
@@ -38,6 +38,8 @@ pub(super) struct CorpusMemoryAdapter<I, C> {
     inventory_completeness: ProjectInventoryCompleteness,
     /// Bounded record of lookups answered `ObservedEntryState::Unknown`.
     unknown_observations: C,
+    /// Optional per-request root scope set via `CorpusOutboundPort::for_root`.
+    active_root: Option<RequestRoot>,
     /// Measuring kit injected at construction.
     instruments: I,
 }
@@ -93,6 +95,7 @@ impl<I, C: Borrow<UnknownObservations>> CorpusMemoryAdapter<I, C> {
             inventory_dirs,
             inventory_completeness: project_inventory.completeness,
             unknown_observations,
+            active_root: None,
             instruments,
         }
     }
@@ -211,7 +214,7 @@ fn all_supplied_inputs(files: &[CorpusFile]) -> Vec<CorpusInput> {
         .collect()
 }
 
-impl<I: Instruments, C: Borrow<UnknownObservations> + Send + Sync> CorpusOutboundPort
+impl<I: Instruments, C: Borrow<UnknownObservations> + Clone + Send + Sync> CorpusOutboundPort
     for CorpusMemoryAdapter<I, C>
 {
     fn inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError> {
@@ -285,10 +288,24 @@ impl<I: Instruments, C: Borrow<UnknownObservations> + Send + Sync> CorpusOutboun
 
     fn root(&self) -> RootState {
         let start = self.instruments.enter(CorpusPoint::Root.into());
+        let state = if self
+            .active_root
+            .as_ref()
+            .is_some_and(|root| root.0.as_ref().is_empty())
+        {
+            RootState::Unavailable(ReadFailure::from(EMPTY_CORPUS_ROOT_MESSAGE.to_owned()))
+        } else {
+            RootState::Usable
+        };
+        let outcome = match &state {
+            RootState::Usable => CorpusOutcome::Usable,
+            RootState::NotADirectory => CorpusOutcome::NotADirectory,
+            RootState::Unavailable(_) => CorpusOutcome::Unavailable,
+        };
         self.instruments
-            .outcome(CorpusPoint::Root.into(), CorpusOutcome::Usable.into());
+            .outcome(CorpusPoint::Root.into(), outcome.into());
         self.instruments.leave(start, &[]);
-        RootState::Usable
+        state
     }
 
     fn stat(&self, path: &FilePath) -> Result<FileStat, CorpusError> {
@@ -338,5 +355,11 @@ impl<I: Instruments, C: Borrow<UnknownObservations> + Send + Sync> CorpusOutboun
         );
         self.instruments.leave(start, &[]);
         state
+    }
+
+    fn for_root(&self, root: RequestRoot) -> Self {
+        let mut cloned = self.clone();
+        cloned.active_root = Some(root);
+        cloned
     }
 }

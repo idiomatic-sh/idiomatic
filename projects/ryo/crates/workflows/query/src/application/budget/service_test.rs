@@ -1,5 +1,6 @@
 //! Behavioral proofs for [`super::interface::BudgetServicePort`].
-use super::interface::BudgetServicePort;
+use super::interface::{BudgetScopeServicePort as _, BudgetServicePort};
+use super::types::{BudgetCapturePolicy, BudgetGateMode, BudgetLimit};
 use crate::outbound::memory::errors::MemoryError;
 use crate::outbound::memory::fixtures::fake::MemoryFake;
 use crate::outbound::memory::interface::MemoryOutboundPort;
@@ -8,6 +9,7 @@ use instrumentation::recording::Recorder;
 use ryo_engine::rule_budget::interface::RuleBudgetServicePort as _;
 use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_language::author::types::ToolMessage;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 #[test]
@@ -244,4 +246,68 @@ fn check(service: &impl BudgetServicePort) {
     let message =
         ToolMessage::from("cannot read the machine's memory: probe disconnected".to_owned());
     assert_eq!(service.check(), Err(message));
+}
+
+/// Counting memory probe verifying `budget()` is queried at most once per captured run while
+/// `resident_bytes()` is refreshed on every gate and cross-file rule check.
+struct SharedCountingProbe {
+    budget_calls: Arc<AtomicUsize>,
+    resident_calls: Arc<AtomicUsize>,
+}
+
+impl MemoryOutboundPort for SharedCountingProbe {
+    fn budget(&self) -> Result<MemoryBytes, MemoryError> {
+        let _prev = self.budget_calls.fetch_add(1_usize, Ordering::SeqCst);
+        Ok(MemoryBytes::from(1024_u64))
+    }
+
+    fn resident_bytes(&self) -> Result<MemoryBytes, MemoryError> {
+        let _prev = self.resident_calls.fetch_add(1_usize, Ordering::SeqCst);
+        Ok(MemoryBytes::from(256_u64))
+    }
+}
+
+fn capture_scope<B>(service: &B, policy: BudgetCapturePolicy) -> (B::Scope<'_>, MemoryBytes)
+where
+    B: BudgetServicePort,
+{
+    let mut scope = B::Scope::from((service, policy));
+    let limit = scope.capture().expect("capture run ceiling");
+    (scope, limit)
+}
+
+#[test]
+fn capture_limit_probes_budget_once_across_gates_and_rule_checks_then_resets() {
+    let budget_calls = Arc::new(AtomicUsize::new(0_usize));
+    let resident_calls = Arc::new(AtomicUsize::new(0_usize));
+    let recorder = Recorder::default();
+    let svc = super::factory::new(
+        SelectedMemory::Port(SharedCountingProbe {
+            budget_calls: Arc::clone(&budget_calls),
+            resident_calls: Arc::clone(&resident_calls),
+        }),
+        BudgetLimit::Probed,
+        recorder,
+    );
+    let cloned_for_engine = svc.clone();
+
+    {
+        let (_scope, limit) = capture_scope(&svc, BudgetCapturePolicy::Effective);
+        assert_eq!(limit, MemoryBytes::from(1024_u64));
+        svc.publish_gate(BudgetGateMode::WithinUnmeasured { limit })().expect("pre-run gate fits");
+        assert_eq!(cloned_for_engine.check(), Ok(BudgetCheck::Fits));
+        assert_eq!(cloned_for_engine.check(), Ok(BudgetCheck::Fits));
+        svc.publish_gate(BudgetGateMode::WithinUnmeasured { limit })().expect("publish gate fits");
+        assert_eq!(
+            budget_calls.load(Ordering::SeqCst),
+            1_usize,
+            "captured run must probe budget() exactly once across pre-run, rule checks, and publish gate"
+        );
+        assert_eq!(resident_calls.load(Ordering::SeqCst), 4_usize);
+    }
+
+    // After the RAII guard drops, the next run captures a fresh ceiling.
+    let (_second, second_limit) = capture_scope(&svc, BudgetCapturePolicy::ReadLimit);
+    assert_eq!(second_limit, MemoryBytes::from(1024_u64));
+    assert_eq!(budget_calls.load(Ordering::SeqCst), 2_usize);
 }

@@ -135,10 +135,8 @@ pub enum QueryError {
     },
 }
 
-impl QueryError {
-    /// Maps an internal [`PipelineError`] for tabular `rows` execution using `plurality`.
-    #[must_use = "propagate the mapped QueryError to the caller"]
-    pub(crate) fn from_rows_pipeline(error: PipelineError, plurality: QueryPlurality) -> Self {
+impl From<(PipelineError, QueryPlurality)> for QueryError {
+    fn from((error, plurality): (PipelineError, QueryPlurality)) -> Self {
         match error {
             PipelineError::Rule { id, error: refused } => {
                 let reason = match plurality {

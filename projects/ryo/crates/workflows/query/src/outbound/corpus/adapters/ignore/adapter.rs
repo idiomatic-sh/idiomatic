@@ -4,7 +4,9 @@ use super::constants::{
     NANOS_PER_SECOND, NON_UTF8_PATH_MESSAGE, NOT_REGULAR_FILE_MESSAGE, PATH_ESCAPES_ROOT_MESSAGE,
     POSIX_EXEC_MASK,
 };
-use super::types::{DescentDecision, ReadStability, UnreadableWalkEntry, WalkItem, WalkedRoot};
+use super::types::{
+    DescentDecision, IgnoreCorpusShared, ReadStability, UnreadableWalkEntry, WalkItem, WalkedRoot,
+};
 use crate::outbound::corpus::constants::{MAX_READ_FILE_BYTES, ROOT_NOT_DIRECTORY};
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::interface::CorpusOutboundPort;
@@ -14,8 +16,8 @@ use crate::outbound::corpus::types::{
     CorpusCount, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
     CorpusOutcome, CorpusPoint, DeviceNumber, DiskMode, EntryIndex, FileExecutable, FileIdentity,
     FileOrigin, FileSize, FileStat, FileVersion, InodeNumber, Nanoseconds, OwnedCorpusEntry,
-    OwnedFileBytes, ReadFailure, ReadOutcome, RootState, SkippedDirectories, Stamp, StampedEntry,
-    StatOutcome,
+    OwnedFileBytes, ReadFailure, ReadOutcome, RequestRoot, RootState, SkippedDirectories, Stamp,
+    StampedEntry, StatOutcome,
 };
 use ignore::{DirEntry, Error, WalkBuilder, WalkState};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
@@ -26,6 +28,7 @@ use std::io::{Error as IoError, ErrorKind, Read};
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Component, MAIN_SEPARATOR, Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 use std::time::UNIX_EPOCH;
 
@@ -34,13 +37,8 @@ use std::time::UNIX_EPOCH;
 pub(super) struct CorpusIgnoreAdapter<I> {
     /// Repository root directory.
     root: RootPath,
-    /// Overlay files served ahead of disk for reads, stats, and executable checks.
-    beside: Vec<CorpusFile>,
-    /// O(1) index mapping overlay path to its last-occurrence index in `beside`
-    /// (matching `CorpusInventory` last-wins overlay resolution).
-    beside_by_path: FxHashMap<FilePath, EntryIndex>,
-    /// Directories skipped during walked discovery.
-    skipped: SkippedDirectories,
+    /// Shared immutable overlays and skipped directories reused across dynamic roots.
+    shared: Arc<IgnoreCorpusShared>,
     /// Measuring kit injected at construction.
     instruments: I,
 }
@@ -60,17 +58,19 @@ impl<I> CorpusIgnoreAdapter<I> {
         }
         Self {
             root,
-            beside,
-            beside_by_path,
-            skipped,
+            shared: Arc::new(IgnoreCorpusShared {
+                beside,
+                beside_by_path,
+                skipped,
+            }),
             instruments,
         }
     }
 
     /// Looks up the active overlay file matching `path` in O(1) time.
     fn lookup_beside(&self, path: &FilePath) -> Option<&CorpusFile> {
-        let &EntryIndex(idx) = self.beside_by_path.get(path)?;
-        self.beside.get(idx)
+        let &EntryIndex(idx) = self.shared.beside_by_path.get(path)?;
+        self.shared.beside.get(idx)
     }
 }
 
@@ -536,14 +536,14 @@ impl<I: Instruments> CorpusOutboundPort for CorpusIgnoreAdapter<I> {
         let start = self.instruments.enter(CorpusPoint::Inventory.into());
         let result = match listing {
             CorpusListing::Listed(paths) => {
-                let overlay = overlay_inputs(&self.beside);
+                let overlay = overlay_inputs(&self.shared.beside);
                 let total = u64::try_from(paths.as_ref().len().saturating_add(overlay.len()))
                     .unwrap_or(u64::MAX);
                 Ok((CorpusInventory::Listed { paths, overlay }, total))
             }
             CorpusListing::Walked => {
                 let walk_start = self.instruments.enter(CorpusPoint::InventoryWalk.into());
-                let walked_res = walk_root(&self.root, &self.skipped);
+                let walked_res = walk_root(&self.root, &self.shared.skipped);
                 let walk_count = walked_res.as_ref().map_or(0_u64, |walked| {
                     let count = walked
                         .available
@@ -554,13 +554,13 @@ impl<I: Instruments> CorpusOutboundPort for CorpusIgnoreAdapter<I> {
                 self.instruments
                     .leave(walk_start, &entries_out(CountAmount::from(walk_count)));
                 walked_res.map(|mut walked| {
-                    if !self.beside_by_path.is_empty() {
+                    if !self.shared.beside_by_path.is_empty() {
                         walked
                             .available
-                            .retain(|entry| !self.beside_by_path.contains_key(&entry.path));
+                            .retain(|entry| !self.shared.beside_by_path.contains_key(&entry.path));
                     }
                     let mut inputs = Vec::<CorpusInput>::from(walked);
-                    inputs.extend(overlay_inputs(&self.beside));
+                    inputs.extend(overlay_inputs(&self.shared.beside));
                     let total = u64::try_from(inputs.len()).unwrap_or(u64::MAX);
                     (CorpusInventory::Walked(inputs), total)
                 })
@@ -681,5 +681,13 @@ impl<I: Instruments> CorpusOutboundPort for CorpusIgnoreAdapter<I> {
         );
         self.instruments.leave(start, &[]);
         probed
+    }
+
+    fn for_root(&self, root: RequestRoot) -> Self {
+        Self {
+            root: root.0,
+            shared: Arc::clone(&self.shared),
+            instruments: self.instruments.clone(),
+        }
     }
 }

@@ -23,7 +23,7 @@ use crate::outbound::corpus::types::{
 use crate::outbound::path_globs::types::{Glob, SortedPaths};
 use crate::outbound::query_headings::types::Message;
 use crate::outbound::scheduler::types::SelectedScheduler;
-use crate::outbound::session_report::types::SessionFailureReason;
+use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_engine::answers::types::RowKeeping;
@@ -45,7 +45,7 @@ use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::ryo_ql_syntax::schema::{CatalogIdentity, RyoQlQuery};
 use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Condvar, Mutex};
@@ -131,6 +131,8 @@ pub(crate) struct CheckedBatchResult<E1, E2> {
     pub results: Vec<Result<PipelineReport, E1>>,
     /// Result of the pre-publish gate closure (e.g. post-run memory budget check).
     pub publish_gate: Result<(), E2>,
+    /// Per-round execution and refusal counters collected for this batch.
+    pub round_tally: RoundTally,
 }
 
 /// One query execution request over a repository corpus.
@@ -447,37 +449,6 @@ pub(super) struct MaxConcurrentGiantFiles {
     pub(super) deferred: AtomicUsize,
 }
 
-/// Mode controlling whether a slot project reader consults overlays before physical disk.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SlotProjectPhase {
-    /// Direct physical disk observation and lazy stamped disk reads.
-    Physical,
-    /// Overlay-first and supplied-inventory observation before physical disk.
-    Overlay,
-}
-
-/// Initialization data for a per-slot project reader.
-pub(crate) struct SlotProjectInit<'a> {
-    /// Paths supplied via `given_sources` or `beside` overlays.
-    pub overlay_paths: &'a BTreeSet<FilePath>,
-    /// Supplied entry inventory in input order.
-    pub given_inventory: &'a GivenProjectInventory,
-    /// Search scope declared on the request.
-    pub search_scope: &'a ProjectSearchScope,
-    /// Whether physical disk observation is permitted after overlay checks.
-    pub disk_access: DiskAccess,
-    /// Admitted slot files sorted by path for stamped lazy reads and digest checks.
-    pub slot_files: &'a [HeldFile],
-}
-
-/// Finalized observation snapshot extracted after a slot finishes executing.
-pub(crate) struct FinishedObservations {
-    /// Deterministic sorted list of observed `(path, state)` pairs.
-    pub entries: Vec<EntryObservation>,
-    /// Whether all disk observations were recordable.
-    pub completeness: ObservationCompleteness,
-}
-
 /// Per-request state collected during step 1 (inventory and canonical path ordering).
 pub(crate) struct ListedSlot {
     /// Original request slot index.
@@ -776,6 +747,8 @@ pub(crate) enum SelectedCache<D, M, F> {
 pub(crate) enum SelectedCorpus<I, M> {
     /// On-disk ignore-walked corpus adapter paired with its authoritative root path.
     Disk(I, RootPath),
+    /// On-disk ignore-walked corpus template dynamically re-rooted to each request's `root`.
+    DynamicDisk(I),
     /// In-memory corpus adapter.
     Memory(M),
 }

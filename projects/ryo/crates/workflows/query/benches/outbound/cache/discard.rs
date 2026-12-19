@@ -9,7 +9,8 @@ use ryo_plan::lower::errors::WrittenText;
 use ryo_plan::lower::schema::RuleId;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
 use ryo_query::inbound::use_cases::query::types::{
-    CacheSelection, CorpusSelection, QueryConfig, SchedulerSelection, SessionReportSelection,
+    CacheSelection, CorpusSelection, QueryBuildIdentity, QueryCacheKeepOutcome,
+    QueryCachePersistence, QueryConfig, SchedulerSelection, SessionReportSelection,
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -93,9 +94,25 @@ impl ReplayCase<RecordingKit> for DiscardReplay {
         let second_scans = verify_scans
             .load(Ordering::SeqCst)
             .saturating_sub(first_scans);
+        let build_id = verify_uc
+            .cache_build_identity()
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let snapshot = verify_uc
+            .cache_read()
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let keep_outcome = verify_uc
+            .cache_keep(Vec::new())
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let same_answers = timed_report.rows == first_report.rows
+            && timed_report.unread == first_report.unread
+            && first_report.rows == second_report.rows
+            && first_report.unread == second_report.unread;
         let expected_files = state.fixture.files.len();
-        if timed_report != first_report
-            || first_report != second_report
+        if !same_answers
+            || build_id != QueryBuildIdentity::Unscoped
+            || snapshot.persistence != QueryCachePersistence::Discard
+            || !snapshot.scopes.is_empty()
+            || keep_outcome != QueryCacheKeepOutcome::Discarded
             || timed_scans != expected_files
             || first_scans != expected_files
             || second_scans != expected_files

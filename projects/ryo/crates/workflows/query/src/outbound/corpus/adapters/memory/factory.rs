@@ -5,6 +5,7 @@ use crate::outbound::corpus::interface::CorpusOutboundPort;
 use crate::outbound::corpus::types::CorpusFile;
 use instrumentation::Instruments;
 use ryo_language::author::types::GivenProjectInventory;
+use std::sync::Arc;
 
 /// Bind the caller's inputs to the memory adapter.
 #[must_use = "use the constructed corpus port"]
@@ -19,7 +20,7 @@ where
     CorpusMemoryAdapter::new(
         files,
         inventory,
-        UnknownObservations::default(),
+        Arc::new(UnknownObservations::default()),
         instruments,
     )
 }

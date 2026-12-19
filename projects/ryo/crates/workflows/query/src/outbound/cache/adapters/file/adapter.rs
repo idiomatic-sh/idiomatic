@@ -204,4 +204,8 @@ impl<I: Instruments> CacheOutboundPort for CacheFileAdapter<I> {
             }
         }
     }
+
+    fn build_identity(&self) -> Result<Option<BuildIdentity>, CacheError> {
+        self.build.clone().map(Some)
+    }
 }

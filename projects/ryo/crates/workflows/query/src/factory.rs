@@ -10,6 +10,7 @@ use crate::application::pipeline::types::{
     SelectedRuntime, SelectedSessionReport, SelectedStorage, UnclaimedPolicy,
 };
 use crate::application::spread::factory as spread_factory;
+use crate::application::spread::types::ShardCap;
 use crate::domain::admit::factory as admit_factory;
 use crate::domain::admit::interface::AdmitServicePort;
 use crate::domain::answer_codec::concepts::key_inputs::factory as key_inputs_factory;
@@ -36,10 +37,10 @@ use crate::domain::route::interface::RouteServicePort;
 use crate::inbound::use_cases::query::factory as query_use_case_factory;
 use crate::inbound::use_cases::query::interface::QueryUseCase;
 use crate::inbound::use_cases::query::types::{
-    CacheSelection, CorpusSelection, MemorySelection, QueryConfig, QueryCrossFileWiring,
-    QueryDiagnostic, QueryEvaluateWiring, QueryHeadingsSelection, QueryMemoryBytes, QueryWiring,
-    RefusalAttribution, RefusalSelection, SchedulerSelection, SelectedHeadings,
-    SessionReportSelection,
+    CacheSelection, ClosedWorkersLimit, CorpusSelection, MemorySelection, QueryConfig,
+    QueryCrossFileWiring, QueryDiagnostic, QueryEvaluateWiring, QueryHeadingsSelection,
+    QueryMemoryBytes, QueryWiring, RefusalAttribution, RefusalSelection, SchedulerSelection,
+    SelectedHeadings, SessionReportSelection,
 };
 use crate::outbound::cache::adapters::{
     discard::factory as discard_cache, file::factory as file_cache, memory::factory as memory_cache,
@@ -90,11 +91,12 @@ use ryo_engine::cross_file::concepts::population::interface::PopulationServicePo
 use ryo_engine::cross_file::concepts::project_collect::interface::ProjectCollectServicePort;
 use ryo_engine::cross_file::concepts::readiness::interface::ReadinessServicePort;
 use ryo_engine::cross_file::concepts::repeats::interface::RepeatsServicePort;
-use ryo_engine::cross_file::types::CrossFileWorkers;
+use ryo_engine::cross_file::types::{CrossFileWorkers, ShardCount};
 use ryo_engine::file_lend::interface::FileLendServicePort;
 use ryo_engine::file_visit::interface::FileVisitServicePort;
 use ryo_engine::scan::concepts::catalog_snapshot::interface::CatalogSnapshotServicePort as _;
 use ryo_engine::whole_file_openers::interface::WholeFileOpenersServicePort;
+use ryo_language::author::types::RootPath;
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 use ryo_operators::run::interface::RunServicePort;
@@ -222,7 +224,13 @@ where
         last_reader: cross_file.last_reader,
     };
     let scheduler = build_scheduler(config.scheduler, kit.clone());
-    let spread = spread_factory::new(scheduler.clone(), kit.clone());
+    let spread_cap = match config.closed_workers {
+        ClosedWorkersLimit::Capped(workers) => {
+            ShardCap::Max(ShardCount::from(workers.0.max(1_u32)))
+        }
+        ClosedWorkersLimit::SchedulerWidth => ShardCap::Unlimited,
+    };
+    let spread = spread_factory::new(scheduler.clone(), spread_cap, kit.clone());
     let cross_file_svc = ryo_engine::cross_file::factory::new(
         wiring.population,
         cross_file_workers,
@@ -347,6 +355,15 @@ where
             ),
             root,
         ),
+        CorpusSelection::DynamicDisk {
+            beside,
+            skipped_directories,
+        } => SelectedCorpus::DynamicDisk(ignore_corpus::new(
+            RootPath::from(String::new()),
+            beside.into_iter().map(CorpusFile::from).collect(),
+            SkippedDirectories(skipped_directories),
+            kit,
+        )),
         CorpusSelection::Memory { files, inventory } => SelectedCorpus::Memory(memory_corpus::new(
             files.into_iter().map(CorpusFile::from).collect(),
             inventory,

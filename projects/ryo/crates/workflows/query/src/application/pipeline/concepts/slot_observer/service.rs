@@ -2,28 +2,29 @@
 //! full query pipeline environment.
 
 use super::interface::{SlotObserverServicePort, SlotObserverSessionServicePort};
-use super::types::ReadMeasurement;
+use super::types::{FinishedObservations, ReadMeasurement, SlotProjectInit, SlotProjectPhase};
 use crate::application::pipeline::constants::{
     CHANGED_WHILE_READING_MESSAGE, DISK_OBSERVATION_LOG,
 };
 use crate::application::pipeline::types::{
-    DiskAccess, DiskObservationLog, FinishedObservations, HeldFile, HeldReadFailure, HeldSource,
-    ObservationCompleteness, QueryPoint, ReadFailureKind, RecordedObservations, SelectedCorpus,
-    SlotProjectInit, SlotProjectPhase, StampMatch,
+    DiskAccess, DiskObservationLog, HeldFile, HeldReadFailure, HeldSource, ObservationCompleteness,
+    QueryPoint, ReadFailureKind, RecordedObservations, SelectedCorpus, StampMatch,
 };
 use crate::domain::answer_codec::interface::AnswerCodecServicePort;
 use crate::domain::answer_codec::types::{ContentDigest, EncodedSlice};
 use crate::domain::route::types::FileIndex;
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::interface::CorpusOutboundPort;
-use crate::outbound::corpus::types::{CorpusEntry, FileVersion, OwnedCorpusEntry, Stamp};
+use crate::outbound::corpus::types::{
+    CorpusEntry, FileVersion, OwnedCorpusEntry, RequestRoot, Stamp,
+};
 use instrumentation::{Instruments, PointName};
 use ryo_engine::scan::types::InputReadFailure;
 use ryo_engine::source_read::interface::SourceReadServicePort as CrossFileSource;
 use ryo_engine::source_read::types::ProjectSource;
 use ryo_language::author::types::{
     Bytes, EntryObservation, FilePath, GivenProjectInventory, ObservedEntries, ObservedEntryState,
-    ProjectInventoryCompleteness, ProjectSearchScope, SourcePath,
+    ProjectInventoryCompleteness, ProjectSearchScope, RootPath, SourcePath,
 };
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use std::collections::{BTreeMap, BTreeSet};
@@ -85,15 +86,19 @@ where
     where
         Self: 'a;
 
-    fn observe_entry(&self, path: &Path) -> ObservedEntryState {
+    fn observe_entry(&self, root: &RootPath, path: &Path) -> ObservedEntryState {
         match self.corpus.as_ref() {
             SelectedCorpus::Disk(port, _) => port.observe_entry(path),
+            SelectedCorpus::DynamicDisk(port) => port
+                .for_root(RequestRoot::from(root.clone()))
+                .observe_entry(path),
             SelectedCorpus::Memory(port) => port.observe_entry(path),
         }
     }
 
     fn read_entry(
         &self,
+        root: &RootPath,
         entry: CorpusEntry<'_>,
         measure: ReadMeasurement,
     ) -> Result<FileVersion, CorpusError> {
@@ -102,6 +107,9 @@ where
                 let start = self.instruments.enter(PointName::from(QueryPoint::Read));
                 let result = match self.corpus.as_ref() {
                     SelectedCorpus::Disk(port, _) => port.read(entry),
+                    SelectedCorpus::DynamicDisk(port) => {
+                        port.for_root(RequestRoot::from(root.clone())).read(entry)
+                    }
                     SelectedCorpus::Memory(port) => port.read(entry),
                 };
                 self.instruments.leave(start, &[]);
@@ -109,6 +117,9 @@ where
             }
             ReadMeasurement::Unmeasured => match self.corpus.as_ref() {
                 SelectedCorpus::Disk(port, _) => port.read(entry),
+                SelectedCorpus::DynamicDisk(port) => {
+                    port.for_root(RequestRoot::from(root.clone())).read(entry)
+                }
                 SelectedCorpus::Memory(port) => port.read(entry),
             },
         }
@@ -124,6 +135,10 @@ where
 pub(super) struct SlotProjectObserverReader<'a, DC, MC, AC, I> {
     /// Owning narrow observer service supplying corpus and answer-codec operations.
     host: &'a SlotObserverService<DC, MC, AC, I>,
+    /// Effective root path for this slot.
+    root: &'a RootPath,
+    /// Per-slot rooted disk corpus initialized once when `DynamicDisk` is active.
+    slot_corpus: Option<DC>,
     /// Paths supplied via `given_sources` or `beside` overlays.
     overlay_paths: &'a BTreeSet<FilePath>,
     /// Supplied entry inventory in input order.
@@ -144,10 +159,20 @@ pub(super) struct SlotProjectObserverReader<'a, DC, MC, AC, I> {
 
 impl<'a, DC, MC, AC, I> From<(&'a SlotObserverService<DC, MC, AC, I>, SlotProjectInit<'a>)>
     for SlotProjectObserverReader<'a, DC, MC, AC, I>
+where
+    DC: CorpusOutboundPort,
 {
     fn from((host, init): (&'a SlotObserverService<DC, MC, AC, I>, SlotProjectInit<'a>)) -> Self {
+        let slot_corpus = match host.corpus.as_ref() {
+            SelectedCorpus::DynamicDisk(port) => {
+                Some(port.for_root(RequestRoot::from(init.root.clone())))
+            }
+            SelectedCorpus::Disk(_, _) | SelectedCorpus::Memory(_) => None,
+        };
         Self {
             host,
+            root: init.root,
+            slot_corpus,
             overlay_paths: init.overlay_paths,
             given_inventory: init.given_inventory,
             search_scope: init.search_scope,
@@ -204,7 +229,10 @@ where
                 return cached;
             }
         }
-        let state = self.host.observe_entry(path);
+        let state = match &self.slot_corpus {
+            Some(port) => port.observe_entry(path),
+            None => self.host.observe_entry(self.root, path),
+        };
         self.record_observation(path, state);
         state
     }
@@ -371,7 +399,13 @@ where
             HeldSource::OnDisk { entry, .. } => (CorpusEntry::from(entry), entry),
             HeldSource::Unavailable => return ProjectSource::Unavailable,
         };
-        match self.host.read_entry(entry_ref, ReadMeasurement::Unmeasured) {
+        let read_res = match &self.slot_corpus {
+            Some(port) => port.read(entry_ref),
+            None => self
+                .host
+                .read_entry(self.root, entry_ref, ReadMeasurement::Unmeasured),
+        };
+        match read_res {
             Ok(version) => {
                 let stamp_changed =
                     stamp_matches(expected_entry, &version.stamp) == StampMatch::Changed;

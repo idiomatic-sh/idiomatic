@@ -4,6 +4,7 @@ use crate::fixtures;
 use crate::fixtures::ReplayProgramsLoad;
 use crate::outbound::corpus::memory;
 use crate::outbound::corpus::memory::CorpusFixture;
+use instrumentation::Off;
 use ryo_language::author::types::GivenProjectInventory;
 use ryo_plan::lower::errors::WrittenText;
 use ryo_plan::lower::schema::RuleId;
@@ -69,10 +70,15 @@ impl ReplayCase<RecordingKit> for RayonOverReplay {
         };
         let (uc, scans) = fixtures::build_replay_use_case(
             ReplayProgramsLoad::new(),
-            config,
+            config.clone(),
             None,
             state.kit.clone(),
         );
+        let (verify_uc, _) =
+            fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, Off);
+        verify_uc
+            .verify_scheduler()
+            .map_err(|err| ReplayError::new(err.to_string()))?;
         let id = RuleId::try_from(WrittenText::from("sched_probe".to_owned()))
             .map_err(|err| ReplayError::new(format!("{err:?}")))?;
         let mut rules = BTreeMap::new();

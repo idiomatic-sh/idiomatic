@@ -4,7 +4,9 @@ use super::constants::KEPT_SCOPES;
 use super::types::KeptScopes;
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::interface::CacheOutboundPort;
-use crate::outbound::cache::types::{CacheCount, CacheOutcome, CachePersistence, CachePoint, Kept};
+use crate::outbound::cache::types::{
+    BuildIdentity, CacheCount, CacheOutcome, CachePersistence, CachePoint, Kept,
+};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
@@ -100,5 +102,9 @@ impl<I: Instruments> CacheOutboundPort for CacheMemoryAdapter<I> {
         }];
         self.instruments.leave(start, &counts);
         Ok(())
+    }
+
+    fn build_identity(&self) -> Result<Option<BuildIdentity>, CacheError> {
+        Ok(None)
     }
 }

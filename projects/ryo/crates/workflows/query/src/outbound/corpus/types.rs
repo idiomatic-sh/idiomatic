@@ -9,7 +9,7 @@ use super::constants::{
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_engine::scan::types::InputReadFailure;
-use ryo_language::author::types::{Bytes, FilePath};
+use ryo_language::author::types::{Bytes, FilePath, RootPath};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -371,6 +371,18 @@ pub(crate) struct CorpusFile {
 /// Directory exclusions supplied by the edge for walked inventories.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SkippedDirectories(pub Vec<FilePath>);
+
+/// Per-request repository root passed to [`super::interface::CorpusOutboundPort::for_root`] when
+/// re-scoping a dynamic disk corpus adapter to one request's root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RequestRoot(pub RootPath);
+
+impl From<RootPath> for RequestRoot {
+    #[inline]
+    fn from(value: RootPath) -> Self {
+        Self(value)
+    }
+}
 
 /// What files a request covers: caller-listed paths or a full walk of the root.
 #[derive(Clone, Debug, PartialEq, Eq)]

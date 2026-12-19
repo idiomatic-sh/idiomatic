@@ -1,7 +1,9 @@
 //! What the `corpus` outbound port promises to the query workflow.
 
 use super::errors::CorpusError;
-use super::types::{CorpusEntry, CorpusInventory, CorpusListing, FileStat, FileVersion, RootState};
+use super::types::{
+    CorpusEntry, CorpusInventory, CorpusListing, FileStat, FileVersion, RequestRoot, RootState,
+};
 use ryo_language::author::types::{FilePath, ObservedEntryState};
 use std::path::Path;
 
@@ -38,4 +40,9 @@ pub(crate) trait CorpusOutboundPort: Send + Sync {
     /// Observes whether `path` is a file, directory, other entry, missing, or unknown for project
     /// lookups.
     fn observe_entry(&self, path: &Path) -> ObservedEntryState;
+
+    /// Returns a handle to this corpus re-rooted at `root` for dynamic per-request disk roots.
+    fn for_root(&self, root: RequestRoot) -> Self
+    where
+        Self: Sized;
 }

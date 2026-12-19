@@ -3,7 +3,8 @@ use super::super::errors::QueryError;
 use super::super::interface::QueryUseCase;
 use super::super::types::BatchQueryRequest as QueryRequest;
 use super::super::types::{
-    QueryCell, QueryColumn, QueryLanguage, QueryNumber, QueryReport, QueryRow, QuerySlot,
+    QueryCell, QueryColumn, QueryLanguage, QueryNumber, QueryReport, QueryRoundTally, QueryRow,
+    QuerySlot,
 };
 use crate::cases::{Case, CaseName, Expect, Word};
 use ryo_plan::lower::errors::WrittenText;
@@ -34,6 +35,16 @@ pub(crate) const CASES: &[Case<QueryRequest, QueryReport, QueryError>] = &[
             skipped: Vec::new(),
             unknowns: Vec::new(),
             unread: Vec::new(),
+            round_tally: QueryRoundTally {
+                calls: QueryNumber(1_i64),
+                requests: QueryNumber(1_i64),
+                programs: QueryNumber(1_i64),
+                bindings: QueryNumber(1_i64),
+                sources: QueryNumber(1_i64),
+                parses: QueryNumber(1_i64),
+                evaluated: QueryNumber(1_i64),
+                ..QueryRoundTally::default()
+            },
         }),
     },
     Case {

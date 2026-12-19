@@ -6,13 +6,13 @@ use super::super::interface::CorpusOutboundPort;
 use super::super::types::{
     CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, FileExecutable,
     FileOrigin, FileSize, FileStat, FileVersion, OwnedCorpusEntry, OwnedFileBytes, ReadFailure,
-    RootState, Stamp, StampedEntry,
+    RequestRoot, RootState, Stamp, StampedEntry,
 };
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_language::author::types::{FilePath, ObservedEntryState};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Local zero-cost `Instruments` implementation for unit tests.
 #[derive(Clone, Copy, Debug, Default)]
@@ -29,14 +29,14 @@ impl Instruments for NoopInstruments {
 }
 
 /// Genuine in-memory fake of [`CorpusOutboundPort`] backed by deterministic maps and observation tracking.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct CorpusFake {
     /// Files keyed by repository-relative path in sorted order.
     files: BTreeMap<FilePath, CorpusFile>,
     /// Root state reported by `root()`.
     root_state: RootState,
     /// Recorded `observe_entry` observations in sorted native-path order.
-    observations: Mutex<BTreeMap<PathBuf, ObservedEntryState>>,
+    observations: Arc<Mutex<BTreeMap<PathBuf, ObservedEntryState>>>,
 }
 
 impl CorpusFake {
@@ -65,7 +65,7 @@ impl CorpusFake {
         Self {
             files: map,
             root_state: RootState::Usable,
-            observations: Mutex::new(BTreeMap::new()),
+            observations: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
 
@@ -176,6 +176,15 @@ impl CorpusOutboundPort for CorpusFake {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(path.to_path_buf(), state);
         state
+    }
+
+    fn for_root(&self, root: RequestRoot) -> Self {
+        let mut cloned = self.clone();
+        if root.0.as_ref().is_empty() {
+            cloned.root_state =
+                RootState::Unavailable(ReadFailure::from("empty corpus root".to_owned()));
+        }
+        cloned
     }
 }
 

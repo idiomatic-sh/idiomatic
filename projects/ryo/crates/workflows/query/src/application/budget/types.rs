@@ -16,6 +16,15 @@ pub(crate) struct BudgetProbe {
     pub(crate) check: BudgetCheck,
 }
 
+/// How [`super::interface::BudgetScopeServicePort::capture`] resolves a run's single ceiling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BudgetCapturePolicy {
+    /// Always query the bound memory probe once for the run's ceiling (`rows` mode).
+    ReadLimit,
+    /// Use the fixed cap when known at construction, or query the bound memory probe once.
+    Effective,
+}
+
 /// Selects how a pre-publish budget gate checks resident memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BudgetGateMode {
@@ -26,8 +35,11 @@ pub(crate) enum BudgetGateMode {
         /// Measuring point timed around the resident-memory probe.
         point: PointName,
     },
-    /// Enforce the configured effective cap without opening an extra span.
-    Effective,
+    /// Enforce a pre-captured ceiling without opening an extra span (`query` mode).
+    WithinUnmeasured {
+        /// Resident-memory ceiling in bytes.
+        limit: MemoryBytes,
+    },
 }
 
 /// Typed failure reported by a pre-publish resident-memory gate.

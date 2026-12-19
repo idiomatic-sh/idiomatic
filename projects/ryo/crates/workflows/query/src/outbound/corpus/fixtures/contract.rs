@@ -4,9 +4,9 @@ use super::super::errors::CorpusError;
 use super::super::interface::CorpusOutboundPort;
 use super::super::types::{
     CorpusEntry, CorpusInput, CorpusInventory, CorpusListing, FileExecutable, FileSize, FileStat,
-    OwnedCorpusEntry, PathList, RootState, Stamp, StampedEntry,
+    OwnedCorpusEntry, PathList, RequestRoot, RootState, Stamp, StampedEntry,
 };
-use ryo_language::author::types::{FilePath, ObservedEntryState};
+use ryo_language::author::types::{FilePath, ObservedEntryState, RootPath};
 use std::path::Path;
 
 /// Verifies `root`, `inventory` (walked and listed), and `read` behavior.
@@ -147,6 +147,12 @@ fn check_metadata_and_observations(adapter: &impl CorpusOutboundPort) {
         adapter.observe_entry(Path::new("a")),
         ObservedEntryState::Directory,
         "observe_entry must report Directory for parent directory"
+    );
+    let empty_root = adapter.for_root(RequestRoot::from(RootPath::from(String::new())));
+    assert!(
+        matches!(empty_root.root(), RootState::Unavailable(_)),
+        "re-rooting to an empty path must report RootState::Unavailable, got {:?}",
+        empty_root.root()
     );
 }
 

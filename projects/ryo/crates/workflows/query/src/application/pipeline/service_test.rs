@@ -39,7 +39,9 @@ use crate::domain::route::types::{FileIndex, SourceText};
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::fixtures::fake::CacheFake;
 use crate::outbound::cache::interface::CacheOutboundPort;
-use crate::outbound::cache::types::{CacheDirectory, CacheFailure, CachePersistence, Kept};
+use crate::outbound::cache::types::{
+    BuildIdentity, CacheDirectory, CacheFailure, CachePersistence, Kept,
+};
 use crate::outbound::corpus::adapters::ignore::factory as ignore_corpus;
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::fixtures::fake::CorpusFake;
@@ -48,7 +50,7 @@ use crate::outbound::corpus::types::{
     ClosedInventory, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
     DeviceNumber, DiskMode, FileExecutable, FileIdentity, FileOrigin, FileSize, FileStat,
     FileVersion, InodeNumber, Nanoseconds, OwnedCorpusEntry, OwnedFileBytes, PathList,
-    PermissionBits, ProjectAuthorityInputs, ReadFailure, RepositorySource, RootState,
+    PermissionBits, ProjectAuthorityInputs, ReadFailure, RepositorySource, RequestRoot, RootState,
     SkippedDirectories as SkippedDirs, Stamp, StampedEntry,
 };
 use crate::outbound::load::adapters::programs::factory as programs_load;
@@ -911,6 +913,7 @@ where
     super::factory::new(core, storage, runtime, domain, keeping, policy, instruments)
 }
 
+#[derive(Clone)]
 struct ScriptedCorpus {
     include_walk_unread: Arc<AtomicBool>,
     unstable_reads: bool,
@@ -976,6 +979,9 @@ impl CorpusOutboundPort for ScriptedCorpus {
     }
     fn observe_entry(&self, _path: &Path) -> ObservedEntryState {
         ObservedEntryState::Missing
+    }
+    fn for_root(&self, _root: RequestRoot) -> Self {
+        self.clone()
     }
 }
 
@@ -2182,6 +2188,7 @@ fn split_cut_cross_file_rules_with_distinct_include_globs_isolate_frontiers() {
     );
 }
 
+#[derive(Clone)]
 struct SecondReadUnstableCorpus {
     reads: Arc<AtomicUsize>,
     fail_on_call: usize,
@@ -2238,6 +2245,10 @@ impl CorpusOutboundPort for SecondReadUnstableCorpus {
     fn observe_entry(&self, _path: &Path) -> ObservedEntryState {
         ObservedEntryState::Missing
     }
+
+    fn for_root(&self, _root: RequestRoot) -> Self {
+        self.clone()
+    }
 }
 
 struct DiscardTestCache;
@@ -2253,6 +2264,10 @@ impl CacheOutboundPort for DiscardTestCache {
 
     fn keep(&self, _updates: &Kept) -> Result<(), CacheError> {
         Ok(())
+    }
+
+    fn build_identity(&self) -> Result<Option<BuildIdentity>, CacheError> {
+        Ok(None)
     }
 }
 
@@ -2360,6 +2375,7 @@ fn synthetic_disk_origin() -> FileOrigin {
     }
 }
 
+#[derive(Clone)]
 struct SecondReadDivergingCorpus {
     reads: Arc<AtomicUsize>,
     mode: SecondReadDivergence,
@@ -2445,6 +2461,10 @@ impl CorpusOutboundPort for SecondReadDivergingCorpus {
 
     fn observe_entry(&self, _path: &Path) -> ObservedEntryState {
         ObservedEntryState::Missing
+    }
+
+    fn for_root(&self, _root: RequestRoot) -> Self {
+        self.clone()
     }
 }
 

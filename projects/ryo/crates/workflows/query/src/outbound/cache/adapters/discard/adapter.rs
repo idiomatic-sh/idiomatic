@@ -2,7 +2,9 @@
 
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::interface::CacheOutboundPort;
-use crate::outbound::cache::types::{CacheOutcome, CachePersistence, CachePoint, Kept};
+use crate::outbound::cache::types::{
+    BuildIdentity, CacheOutcome, CachePersistence, CachePoint, Kept,
+};
 use instrumentation::{Instruments, OutcomeName, PointName};
 
 /// Null [`CacheOutboundPort`] adapter used when persistence is disabled.
@@ -42,5 +44,9 @@ impl<I: Instruments> CacheOutboundPort for CacheDiscardAdapter<I> {
             .outcome(point, OutcomeName::from(CacheOutcome::Unchanged));
         self.instruments.leave(start, &[]);
         Ok(())
+    }
+
+    fn build_identity(&self) -> Result<Option<BuildIdentity>, CacheError> {
+        Ok(None)
     }
 }
