@@ -274,6 +274,21 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             Outcome::Success,
         )),
     },
+    Case {
+        name: CaseName("jobs_override_runs_check_cleanly"),
+        word: Word::Succeeds,
+        input: || (vec!["--jobs", "2", "--tool", "noop"], Scene::Measured),
+        expect: Expect::Value((
+            std::borrow::Cow::Borrowed("0 new, 0 resolved\n"),
+            Outcome::Success,
+        )),
+    },
+    Case {
+        name: CaseName("jobs_zero_is_refused"),
+        word: Word::Refuses,
+        input: || (vec!["--jobs", "0"], Scene::Lint(None)),
+        expect: Expect::error(Outcome::Failure),
+    },
 ];
 
 /// Parses the row's command line and runs `check` over its scene, answering what the terminal says and how it ends.

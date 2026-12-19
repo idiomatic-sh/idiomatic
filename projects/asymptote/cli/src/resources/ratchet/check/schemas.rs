@@ -10,8 +10,8 @@ use asymptote_values::domain::judgement::constants::ACCEPTED;
 const RESOLVED: &str = asymptote_values::domain::judgement::constants::RESOLVED;
 use asymptote_core::inbound::use_cases::check::errors::CheckError;
 use asymptote_core::inbound::use_cases::check::types::{
-    Against, CheckMode, CheckReport, CheckRequest, Fixing, PlanDecision, PlannedTool, Reuse,
-    RunReason, SkipReason,
+    Against, CheckMode, CheckReport, CheckRequest, Concurrency, Fixing, PlanDecision, PlannedTool,
+    Reuse, RunReason, SkipReason,
 };
 use asymptote_core::outbound::manifest::types::HookTable;
 use asymptote_values::domain::judgement::types::{
@@ -20,7 +20,7 @@ use asymptote_values::domain::judgement::types::{
 };
 use asymptote_values::domain::manifest::service::{groups, hooked, mapped};
 use asymptote_values::domain::manifest::types::{
-    Direction, Group, Groups, HookWord, Layout, Percent,
+    Direction, Group, Groups, HookWord, Jobs, Layout, Percent,
 };
 use asymptote_values::domain::operations::types::{
     BenchmarkName, MeasureName, Number, PerfKey, Revision,
@@ -84,6 +84,9 @@ pub(crate) enum CheckSchemaError {
         /// The tools the manifests declare, comma separated.
         declared: String,
     },
+    /// `--jobs` is zero, so no tool could ever run.
+    #[error("`--jobs` is a positive number of concurrent tools, not 0")]
+    ZeroJobs,
 }
 
 /// The groups the tools declare, said for a refused `--groups`.
@@ -144,6 +147,10 @@ impl crate::outcome::remedy::Remedy for CheckSchemaError {
                 "name a tool declared in asymptote.toml ({}), or omit `--tool` to run every selected tool",
                 declares_tools(declared)
             )),
+            Self::ZeroJobs => crate::outcome::remedy::Next::Fix(
+                "pass `--jobs 1` for serial execution or a larger count such as `--jobs 4`"
+                    .to_owned(),
+            ),
         }
     }
 }
@@ -216,6 +223,7 @@ impl TryFrom<CheckArgumentsSchema<'_>> for CheckRequest {
                 .collect(),
             writing: edge.writing,
             mode: CheckMode::Run,
+            jobs: Concurrency::Manifest,
         })
     }
 }
@@ -339,6 +347,26 @@ pub(super) fn planned(request: CheckRequest, plan: bool) -> CheckRequest {
         mode: if plan { CheckMode::Plan } else { request.mode },
         ..request
     }
+}
+
+/// Applies a `--jobs` override to `request`, refusing 0.
+///
+/// # Errors
+///
+/// `ZeroJobs` when `jobs` is `Some(0)`.
+pub(super) fn with_jobs(
+    request: CheckRequest,
+    jobs: Option<u32>,
+) -> Result<CheckRequest, CheckSchemaError> {
+    let concurrency = match jobs {
+        None => request.jobs,
+        Some(0) => return Err(CheckSchemaError::ZeroJobs),
+        Some(count) => Concurrency::Override(Jobs(count)),
+    };
+    Ok(CheckRequest {
+        jobs: concurrency,
+        ..request
+    })
 }
 
 /// A violation an in-source ignore suppresses, as JSON reads it: the violation, and the ignore's reason.

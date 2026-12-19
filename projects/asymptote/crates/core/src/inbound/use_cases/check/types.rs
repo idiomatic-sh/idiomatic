@@ -18,7 +18,7 @@ use crate::outbound::sarif::interface::SarifPort;
 use crate::outbound::sources::interface::SourcesPort;
 use crate::outbound::tools::interface::ToolsPort;
 use asymptote_values::domain::judgement::types::{Judgement, Run, Verdict};
-use asymptote_values::domain::manifest::types::{Groups, ProductRoot, Tool};
+use asymptote_values::domain::manifest::types::{Groups, Jobs, ProductRoot, Tool};
 use asymptote_values::domain::operations::types::Revision;
 use asymptote_values::domain::perf::types::PerfOutcome;
 use asymptote_values::domain::violations::types::{RepoPath, ToolId};
@@ -57,6 +57,16 @@ pub enum CheckMode {
     Plan,
 }
 
+/// How many tools a check runs concurrently.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Concurrency {
+    /// Use the manifest's `jobs` setting (or 1 when omitted).
+    #[default]
+    Manifest,
+    /// Override the manifest with up to this many concurrent tools.
+    Override(Jobs),
+}
+
 /// What `check` is asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckRequest {
@@ -74,6 +84,8 @@ pub struct CheckRequest {
     pub writing: Writing,
     /// Whether to execute selected tools or only plan selection.
     pub mode: CheckMode,
+    /// Concurrency limit for running selected tools.
+    pub jobs: Concurrency,
 }
 
 /// Why a tool is selected to run in a check plan.

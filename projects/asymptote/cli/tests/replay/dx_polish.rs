@@ -209,5 +209,84 @@ exit 1
     );
     assert!(annotation.ends_with("Compiling crate 34%0A[stdout]%0AREGRESSION pkg/example probe/case.toml operation wall_ns +30%25"), "{annotation}");
     assert_eq!(annotation.split("%0A").count(), 20_usize);
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(
+        stderr.contains("[asymptote] start component-timings\n")
+            && stderr.contains("[asymptote] done  component-timings (")
+            && stderr.contains("s, exit 1)\n"),
+        "failing tool reports start and exit code on stderr: {stderr}"
+    );
+    Ok(())
+}
+
+#[test]
+fn non_tty_progress_streams_to_stderr_honors_quiet_and_keeps_stdout_clean()
+-> Result<(), Box<dyn std::error::Error>> {
+    let scene = init_repo();
+    let repo = scene.path();
+    std::fs::write(repo.join("clean.sarif"), CLEAN)?;
+    std::fs::write(
+        repo.join("asymptote.toml"),
+        "[[tools]]\nid = \"alpha\"\ngroups = [\"lint\"]\noutput = \"sarif\"\nrun = [\"cat\", \"clean.sarif\"]\n\n[[tools]]\nid = \"beta\"\ngroups = [\"lint\"]\nrun = [\"sh\", \"-c\", \"exit 0\"]\n",
+    )?;
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "base"]);
+
+    // `--format github` streams live per-tool start/done lines on non-TTY stderr; stdout stays clean.
+    let github = asymptote(repo, &["check", "--format", "github"]);
+    assert!(github.status.success(), "{}", said(&github));
+    assert!(
+        github.stdout.is_empty(),
+        "clean github check stdout must remain empty: {}",
+        String::from_utf8_lossy(&github.stdout)
+    );
+    let github_err = String::from_utf8(github.stderr)?;
+    assert!(
+        github_err.contains("[asymptote] start alpha\n"),
+        "missing alpha start on stderr: {github_err}"
+    );
+    assert!(
+        github_err.contains("[asymptote] done  alpha (") && github_err.contains("s, ok)\n"),
+        "missing alpha done on stderr: {github_err}"
+    );
+    assert!(
+        github_err.contains("[asymptote] start beta\n"),
+        "missing beta start on stderr: {github_err}"
+    );
+    assert!(
+        github_err.contains("[asymptote] done  beta ("),
+        "missing beta done on stderr: {github_err}"
+    );
+
+    // Parallel `--format json --jobs 2` emits live lines on stderr while stdout stays valid JSON.
+    let json = asymptote(repo, &["check", "--format", "json", "--jobs", "2"]);
+    assert!(json.status.success(), "{}", said(&json));
+    let parsed: serde_json::Value = serde_json::from_slice(&json.stdout)?;
+    assert_eq!(
+        parsed
+            .get("tools")
+            .and_then(serde_json::Value::as_array)
+            .map(Vec::len),
+        Some(2_usize),
+        "json stdout stays intact"
+    );
+    let json_err = String::from_utf8(json.stderr)?;
+    assert!(
+        json_err.contains("[asymptote] start alpha\n")
+            && json_err.contains("[asymptote] start beta\n")
+            && json_err.contains("[asymptote] done  alpha (")
+            && json_err.contains("[asymptote] done  beta ("),
+        "parallel check emits start/done on stderr: {json_err}"
+    );
+
+    // `--quiet` suppresses all live progress lines on stderr and writes nothing to stdout.
+    let quiet = asymptote(repo, &["check", "--quiet", "--jobs", "2"]);
+    assert!(quiet.status.success(), "{}", said(&quiet));
+    assert!(quiet.stdout.is_empty(), "quiet stdout must be empty");
+    assert!(
+        quiet.stderr.is_empty(),
+        "quiet stderr must suppress progress: {}",
+        String::from_utf8_lossy(&quiet.stderr)
+    );
     Ok(())
 }

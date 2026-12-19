@@ -197,6 +197,7 @@ fn tool(id: &str) -> Tool {
         timeout: Seconds(60),
         tolerance: std::collections::BTreeMap::new(),
         direction: std::collections::BTreeMap::new(),
+        isolation: crate::domain::manifest::types::Isolation::Shared,
     }
 }
 

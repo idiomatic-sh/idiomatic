@@ -50,3 +50,18 @@ pub(super) const CARGO_TARGETS: [&str; 2] = ["CARGO_TARGET_DIR", "CARGO_BUILD_TA
 pub(super) const CARGO_INTERMEDIATES: &str = "CARGO_BUILD_BUILD_DIR";
 /// Keep intermediate build files separate from final artifacts in the private output directory.
 pub(super) const INTERMEDIATES: &str = "intermediate";
+
+/// Tracing target for live tool execution progress events.
+pub(super) const PROGRESS_TARGET: &str = "progress";
+/// Phase value when a tool starts running.
+pub(super) const PHASE_START: &str = "start";
+/// Phase value when a tool finishes running.
+pub(super) const PHASE_DONE: &str = "done";
+/// Completion status word for exit code 0.
+pub(super) const STATUS_OK: &str = "ok";
+/// Completion status word for a timed-out tool.
+pub(super) const STATUS_TIMED_OUT: &str = "timed out";
+/// Completion status word for a signalled tool.
+pub(super) const STATUS_SIGNALLED: &str = "signalled";
+/// Completion status word for an unstartable tool.
+pub(super) const STATUS_UNSTARTABLE: &str = "unstartable";

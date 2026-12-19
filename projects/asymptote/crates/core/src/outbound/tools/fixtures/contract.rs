@@ -4,8 +4,12 @@
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::tools::interface::ToolsPort;
-use crate::outbound::tools::types::{Ending, ExecutionTree, ExitCode, Invocation};
-use asymptote_values::domain::manifest::types::{Argument, Argv, ProductRoot, Seconds};
+use crate::outbound::tools::types::{
+    Batch, Ending, ExecutionTree, ExitCode, Invocation, ScheduledInvocation,
+};
+use asymptote_values::domain::manifest::types::{
+    Argument, Argv, Isolation, Jobs, ProductRoot, Seconds,
+};
 
 /// The execution tree, command line, and timeout.
 type Input = (ExecutionTree, Vec<&'static str>, Seconds);
@@ -82,5 +86,46 @@ pub fn check(adapter: &impl ToolsPort, directory: &ProductRoot) {
                 Ending::Signalled => "signalled".to_owned(),
             }))
         },
+    );
+    let batch = Batch {
+        invocations: vec![
+            ScheduledInvocation {
+                tool: asymptote_values::domain::violations::types::ToolId("echo".into()),
+                invocation: Invocation {
+                    tree: ExecutionTree::Working,
+                    argv: Argv(vec![Argument("echo".into()), Argument("out".into())]),
+                    directory: directory.clone(),
+                    timeout: Seconds(30),
+                },
+                isolation: Isolation::Shared,
+            },
+            ScheduledInvocation {
+                tool: asymptote_values::domain::violations::types::ToolId("false".into()),
+                invocation: Invocation {
+                    tree: ExecutionTree::Working,
+                    argv: Argv(vec![Argument("false".into())]),
+                    directory: directory.clone(),
+                    timeout: Seconds(30),
+                },
+                isolation: Isolation::Shared,
+            },
+        ],
+        jobs: Jobs(2),
+    };
+    let completions = adapter.run_batch(&batch);
+    assert_eq!(
+        completions.len(),
+        2,
+        "run_batch returns one completion per invocation"
+    );
+    assert_eq!(
+        completions.first().map(|item| &item.ending),
+        Some(&Ending::Exited(ExitCode(0))),
+        "first batched invocation succeeds in manifest order"
+    );
+    assert_eq!(
+        completions.get(1).map(|item| &item.ending),
+        Some(&Ending::Exited(ExitCode(1))),
+        "second batched invocation reports its exit code in manifest order"
     );
 }
