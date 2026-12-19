@@ -88,7 +88,11 @@ pub struct RoomBudgets {
 pub struct DistinctScratch {
     /// Seen words for single-column distinct.
     pub(crate) seen: FxHashSet<CellWord>,
-    /// Row sort order for multi-column distinct.
+    /// Seen pairs for 2-column distinct.
+    pub(crate) seen_pair: FxHashSet<(CellWord, CellWord)>,
+    /// Seen triples for 3-column distinct.
+    pub(crate) seen_triple: FxHashSet<(CellWord, CellWord, CellWord)>,
+    /// Row sort order for multi-column distinct (`width >= 4`).
     pub(crate) order: Vec<RowNumber>,
     /// Surviving distinct row ordinals.
     pub(crate) kept: Vec<RowNumber>,

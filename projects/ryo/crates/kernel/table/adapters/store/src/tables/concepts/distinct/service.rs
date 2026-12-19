@@ -137,6 +137,12 @@ where
         if scratch.seen.capacity() > max_cap {
             scratch.seen = FxHashSet::default();
         }
+        if scratch.seen_pair.capacity() > max_cap {
+            scratch.seen_pair = FxHashSet::default();
+        }
+        if scratch.seen_triple.capacity() > max_cap {
+            scratch.seen_triple = FxHashSet::default();
+        }
         output
     }
 
@@ -165,6 +171,35 @@ where
                     .seen
                     .insert(view.cell(ColumnNumber::from(0), row_num))
                 {
+                    scratch.kept.push(row_num);
+                }
+            }
+            return core::mem::take(&mut scratch.kept);
+        }
+        if col_len == 2 {
+            scratch.seen_pair.clear();
+            for row in 0..row_len {
+                let row_num = RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX));
+                let pair = (
+                    view.cell(ColumnNumber::from(0), row_num),
+                    view.cell(ColumnNumber::from(1), row_num),
+                );
+                if scratch.seen_pair.insert(pair) {
+                    scratch.kept.push(row_num);
+                }
+            }
+            return core::mem::take(&mut scratch.kept);
+        }
+        if col_len == 3 {
+            scratch.seen_triple.clear();
+            for row in 0..row_len {
+                let row_num = RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX));
+                let triple = (
+                    view.cell(ColumnNumber::from(0), row_num),
+                    view.cell(ColumnNumber::from(1), row_num),
+                    view.cell(ColumnNumber::from(2), row_num),
+                );
+                if scratch.seen_triple.insert(triple) {
                     scratch.kept.push(row_num);
                 }
             }

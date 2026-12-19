@@ -105,3 +105,42 @@ fn distinct_filled_table_compares_in_place_without_copying_when_already_distinct
         CellWord::from(30_u64)
     );
 }
+
+#[test]
+fn distinct_three_column_table_deduplicates_in_source_order() {
+    let pool = types_test::pool::new(Off);
+    let context = types_test::context(pool);
+    let tables = Rc::clone(&context);
+    let distinct = super::factory::new(context, types_test::table().row_key(), Off);
+    let shape = types_test::test_shape(&[
+        ("a", CellKind::Number),
+        ("b", CellKind::Number),
+        ("c", CellKind::Number),
+    ]);
+    let table = tables.wrap_owned(
+        shape,
+        RowCount::from(4),
+        vec![
+            vec![
+                CellWord::from(1_u64),
+                CellWord::from(1_u64),
+                CellWord::from(1_u64),
+                CellWord::from(2_u64),
+            ],
+            vec![
+                CellWord::from(2_u64),
+                CellWord::from(3_u64),
+                CellWord::from(2_u64),
+                CellWord::from(2_u64),
+            ],
+            vec![
+                CellWord::from(3_u64),
+                CellWord::from(3_u64),
+                CellWord::from(3_u64),
+                CellWord::from(3_u64),
+            ],
+        ],
+    );
+    let dedup = distinct.distinct(table);
+    assert_eq!(RowCount::from(&*dedup), RowCount::from(3));
+}
