@@ -555,8 +555,8 @@ def test_product_scoped_pr_selection() -> None:
     assert len(all_ryo) == 28
     assert [c.crate for c in all_tm] == ["values", "core", "cli"]
     assert [c.crate for c in all_asy] == ["values", "core", "cli"]
-    # Ryo CLI-only PR runs ONLY ryo and ONLY the cli crate (zero other crates!).
-    ryo_cli = changed("projects/ryo/crates/edges/cli/src/main.rs", "projects/ryo/README.md")
+    # Ryo CLI-only PR runs ONLY ryo and ONLY the cli crate (zero other crates!); CHANGELOG.md is non-code.
+    ryo_cli = changed("projects/ryo/crates/edges/cli/src/main.rs", "projects/ryo/CHANGELOG.md")
     assert ryo_cli == ChangesPlan(
         products=("ryo",),
         clippy_products=(),
@@ -564,6 +564,9 @@ def test_product_scoped_pr_selection() -> None:
         perf_products=("ryo",),
         skips=("check-clippy",),
     )
+    # Product README edits fail closed so executable README tests (`tests/readme.rs`, `schemas_test.rs`) always run.
+    assert changed("projects/ryo/README.md").crates == all_ryo
+    assert changed("projects/asymptote/README.md").crates == all_asy
     # Ryo engine PR closes over engine -> query -> sdk -> cli.
     ryo_engine = changed("projects/ryo/crates/engine/src/lib.rs")
     assert [c.crate for c in ryo_engine.crates] == ["engine", "query", "sdk", "cli"]
@@ -862,7 +865,7 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     assert by_id["check-e2e-gate"]["run"] == [
         "bash",
         "-c",
-        "set -euo pipefail; python3 -B -c 'import pathlib; compile(pathlib.Path(\"../../tools/perf/e2e-gate/e2e-gate.py\").read_text(encoding=\"utf-8\"), \"e2e-gate.py\", \"exec\")'; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo test --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir \"${CARGO_TARGET_DIR:-../../target}\"",
+        "set -euo pipefail; python3 -B -c 'import pathlib; compile(pathlib.Path(\"../../tools/perf/e2e-gate/e2e-gate.py\").read_text(encoding=\"utf-8\"), \"e2e-gate.py\", \"exec\")'; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo test --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir \"${CARGO_TARGET_DIR:-../../target}\"",
     ]
     assert "target" not in by_id["check-e2e-gate"]
     assert {"pr", "pr-perf", "pr-perf-main", "check"} <= set(by_id["check-e2e-gate"]["groups"])
@@ -986,13 +989,25 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
             if "lint" in tool["groups"]:
                 assert "target" not in tool, (product, tid)
     for small in ("tastemaker", "asymptote"):
-        small_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / f"projects/{small}/asymptote.toml"))["tools"]}
-        expected_pkgs = {
-            "values": f"idiomatic-sh-{small}-values",
-            "core": f"idiomatic-sh-{small}-core",
-            "cli": f"idiomatic-sh-{small}",
+        small_root = ROOT / f"projects/{small}"
+        small_meta = json.loads(
+            subprocess.run(
+                ["cargo", "metadata", "--no-deps", "--locked", "--format-version", "1"],
+                cwd=small_root,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+        )
+        testable_pkgs = {
+            pkg["name"]
+            for pkg in small_meta["packages"]
+            if any(t.get("test") and "bench" not in t.get("kind", []) for t in pkg.get("targets", []))
         }
-        for short, pkg in expected_pkgs.items():
+        declared_small = FileManifest(ROOT).crates(small)
+        assert {pkg for _, pkg in declared_small} == testable_pkgs, (small, declared_small, testable_pkgs)
+        small_tools = {t["id"]: t for t in tomllib.loads(read(small_root / "asymptote.toml"))["tools"]}
+        for short, pkg in declared_small:
             tool = small_tools[f"{short}/test"]
             assert tool["run"] == ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", pkg]
             assert {f"crate/{short}", "crate-test", "check", "pr", "pr-test"} <= set(tool["groups"])
@@ -1206,7 +1221,7 @@ def test_file_builds_crate_graph_matches_cargo_metadata(product: str) -> None:
     ws_root = ROOT / "projects" / product
     meta = json.loads(
         subprocess.run(
-            ["cargo", "metadata", "--locked", "--format-version", "1"],
+            ["cargo", "metadata", "--locked", "--all-features", "--format-version", "1"],
             cwd=ws_root,
             capture_output=True,
             text=True,

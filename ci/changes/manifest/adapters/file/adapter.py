@@ -53,9 +53,10 @@ class FileManifest(Manifest):
             if crate_group is None or pkg is None:
                 continue
             short = crate_group.removeprefix("crate/")
-            if short not in seen:
-                seen.add(short)
-                found.append((short, pkg))
+            if short in seen:
+                raise ValueError(f"projects/{product}/asymptote.toml declares duplicate crate-test group crate/{short}")
+            seen.add(short)
+            found.append((short, pkg))
         return tuple(found)
 
     def lock_crates(self, product: str) -> frozenset[str]:

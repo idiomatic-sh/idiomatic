@@ -189,8 +189,11 @@ class UseCase:
             raise Refused(f"{request.event} starts no check")
 
         crates: list[CrateTarget] = []
+        reads = {product: self.builds.built_on(product) | self.manifest.named(product) for product in PRODUCTS}
+        selected_products = set(products)
         for product in products:
-            if is_shared or product not in directly_touched:
+            pulled_by_reader = bool(reads[product] & selected_products)
+            if is_shared or product not in directly_touched or pulled_by_reader:
                 crates.extend(CrateTarget(product, short) for short, _ in self.manifest.crates(product))
             else:
                 crates.extend(self.affected_crates(product, paths))
@@ -231,7 +234,7 @@ class UseCase:
             rel = path.removeprefix(prefix)
             if rel.startswith(".asymptote/operations/") and rel.endswith(".lock"):
                 extra_shorts.update(self.manifest.lock_crates(product))
-            elif rel.lower().endswith(".md") or rel in NON_CODE_FILENAMES:
+            elif rel in NON_CODE_FILENAMES:
                 continue
             else:
                 return tuple(CrateTarget(product, short) for short, _ in declared)

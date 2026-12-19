@@ -153,7 +153,7 @@ def test_agent_instructions_are_root_documents_and_preserve_product_changes() ->
 
 
 def test_a_change_inside_ryo_closes_over_affected_crates_only() -> None:
-    cli_only = pull_request("projects/ryo/crates/edges/cli/src/main.rs", "projects/ryo/README.md")
+    cli_only = pull_request("projects/ryo/crates/edges/cli/src/main.rs", "projects/ryo/CHANGELOG.md")
     assert cli_only.products == ("ryo",)
     assert cli_only.clippy_products == ()
     assert cli_only.crates == (CrateTarget("ryo", "cli"),)
@@ -165,6 +165,26 @@ def test_a_change_inside_ryo_closes_over_affected_crates_only() -> None:
         CrateTarget("ryo", "table"),
         CrateTarget("ryo", "engine"),
         CrateTarget("ryo", "cli"),
+    )
+
+
+def test_a_product_readme_edit_fails_closed_to_run_readme_tests() -> None:
+    plan = pull_request("projects/asymptote/README.md")
+    assert plan.products == ("asymptote",)
+    assert plan.crates == (CrateTarget("asymptote", "core"), CrateTarget("asymptote", "cli"))
+
+
+def test_simultaneous_edit_to_product_and_reader_runs_all_reader_crates() -> None:
+    plan = pull_request(
+        "projects/ryo/crates/edges/cli/src/main.rs",
+        "projects/tastemaker/cli/src/main.rs",
+        built={"tastemaker": {"ryo"}},
+    )
+    assert plan.products == ("ryo", "tastemaker")
+    assert plan.crates == (
+        CrateTarget("ryo", "cli"),
+        CrateTarget("tastemaker", "core"),
+        CrateTarget("tastemaker", "cli"),
     )
 
 
