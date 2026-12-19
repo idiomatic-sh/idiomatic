@@ -366,6 +366,14 @@ impl<G: RowGroupsServicePort + ProjectionBinding<Output = TracedOutput>> RowGrou
             .fetch_add(1, Ordering::Relaxed);
         self.inner.first_output_fields(keys, fields, active, row)
     }
+    fn first_word(&self, keys: &mut DistinctRows, word: CellWord, row: RowNumber) -> Occurrence {
+        let _prior = self
+            .as_ref()
+            .calls
+            .first_output_fields
+            .fetch_add(1, Ordering::Relaxed);
+        self.inner.first_word(keys, word, row)
+    }
 }
 
 struct TracedKeys<'a, K> {

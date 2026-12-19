@@ -38,4 +38,6 @@ pub trait RowGroupsServicePort: ObservationServicePort {
     ) -> Occurrence
     where
         C: AsRef<[CellWord]>;
+    /// Keep only the first occurrence of a single `CellWord` using bijective hashing without reading output columns.
+    fn first_word(&self, keys: &mut DistinctRows, word: CellWord, row: RowNumber) -> Occurrence;
 }

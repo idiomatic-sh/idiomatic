@@ -58,6 +58,146 @@ enum EmptyEmit {
     Emitted,
 }
 
+/// Direct per-output-column reader for two-source `Select`, avoiding `FlatProjections` dispatch.
+#[derive(Clone, Copy)]
+enum DirectPairCol<'a, C> {
+    /// Contiguous cell slice on source 0 (`left`).
+    LeftContiguous(&'a [CellWord]),
+    /// Contiguous cell slice on source 1 (`right`).
+    RightContiguous(&'a [CellWord]),
+    /// Translated column cursor on source 0 (`left`).
+    LeftCursor(C),
+    /// Translated column cursor on source 1 (`right`).
+    RightCursor(C),
+    /// Constant literal cell word.
+    Const(CellWord),
+}
+
+/// Inline capacity of [`DirectPairCols`] covering the vast majority of two-source projections with zero heap allocation.
+const INLINE_PAIR_PROJS: usize = 8;
+
+/// Stack-inline or spilled list of [`DirectPairCol`] entries for one two-source `Select`.
+enum DirectPairCols<'a, C> {
+    /// Up to 8 output columns stored inline on the stack.
+    Inline {
+        /// Inline storage of direct column readers.
+        cols: [DirectPairCol<'a, C>; INLINE_PAIR_PROJS],
+        /// Number of populated entries (`1..=INLINE_PAIR_PROJS`).
+        len: Count,
+    },
+    /// Heap fallback for projections wider than 8 columns.
+    Spilled(Vec<DirectPairCol<'a, C>>),
+}
+
+/// Read one projected cell from `col` for `[left_row, right_row]`.
+#[inline]
+fn direct_pair_word<C>(col: DirectPairCol<'_, C>, rows: [RowNumber; 2]) -> CellWord
+where
+    C: ryo_table::column_read::interface::ColumnReadServicePort,
+{
+    match col {
+        DirectPairCol::LeftContiguous(slice) => {
+            let pos = usize::try_from(u32::from(rows[0])).unwrap_or(usize::MAX);
+            slice.get(pos).copied().unwrap_or(CellWord::from(u64::MAX))
+        }
+        DirectPairCol::RightContiguous(slice) => {
+            let pos = usize::try_from(u32::from(rows[1])).unwrap_or(usize::MAX);
+            slice.get(pos).copied().unwrap_or(CellWord::from(u64::MAX))
+        }
+        DirectPairCol::LeftCursor(cursor) => cursor.at(rows[0]),
+        DirectPairCol::RightCursor(cursor) => cursor.at(rows[1]),
+        DirectPairCol::Const(word) => word,
+    }
+}
+
+/// Borrow the resolved [`DirectPairCol`] entries as a contiguous slice.
+#[inline]
+fn direct_pair_slice<'a, 'b, C>(cols: &'b DirectPairCols<'a, C>) -> &'b [DirectPairCol<'a, C>] {
+    match cols {
+        DirectPairCols::Inline { cols, len } => cols.get(..usize::from(*len)).unwrap_or(&[]),
+        DirectPairCols::Spilled(vec) => vec.as_slice(),
+    }
+}
+
+/// Resolve stack-inline direct column readers for a two-source `Select` when all projections are pure columns or constants.
+fn resolve_pair_direct<'a, C>(
+    left_cols: &'a [C],
+    right_cols: &'a [C],
+    select: &Selection,
+) -> Option<DirectPairCols<'a, C>>
+where
+    C: ryo_table::column_read::interface::ColumnReadServicePort + Copy,
+{
+    let specs = select.plan.proj_specs.as_ref()?.as_ref();
+    if specs.is_empty() {
+        return None;
+    }
+    let mut inline = [DirectPairCol::Const(CellWord::from(0_u64)); INLINE_PAIR_PROJS];
+    let mut len = 0_usize;
+    let mut spilled: Option<Vec<DirectPairCol<'a, C>>> = None;
+    for &spec in specs {
+        let entry = match spec {
+            CompiledProjSpec::Value(word) => DirectPairCol::Const(word),
+            CompiledProjSpec::Column { src, col } => {
+                let idx = usize::try_from(u32::from(col)).ok()?;
+                match usize::from(src) {
+                    0_usize => {
+                        let cursor = left_cols.get(idx)?;
+                        match cursor.direct_slice() {
+                            DirectSlice::Contiguous(slice) => DirectPairCol::LeftContiguous(slice),
+                            DirectSlice::Translated => DirectPairCol::LeftCursor(*cursor),
+                        }
+                    }
+                    1_usize => {
+                        let cursor = right_cols.get(idx)?;
+                        match cursor.direct_slice() {
+                            DirectSlice::Contiguous(slice) => DirectPairCol::RightContiguous(slice),
+                            DirectSlice::Translated => DirectPairCol::RightCursor(*cursor),
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+            CompiledProjSpec::Fallback(_) => return None,
+        };
+        if let Some(vec) = &mut spilled {
+            vec.push(entry);
+        } else if let Some(slot) = inline.get_mut(len) {
+            *slot = entry;
+            len += 1_usize;
+        } else {
+            let mut vec = Vec::with_capacity(specs.len());
+            vec.extend_from_slice(&inline);
+            vec.push(entry);
+            spilled = Some(vec);
+        }
+    }
+    Some(match spilled {
+        Some(vec) => DirectPairCols::Spilled(vec),
+        None => DirectPairCols::Inline {
+            cols: inline,
+            len: Count::from(len),
+        },
+    })
+}
+
+/// Append one direct two-source row across all output columns, lazily taking pooled column buffers.
+#[inline]
+fn append_direct_pair_row<C, W>(
+    direct: &[DirectPairCol<'_, C>],
+    rows: [RowNumber; 2],
+    fields: &mut Vec<Vec<CellWord>>,
+    writer: &mut W,
+) where
+    C: ryo_table::column_read::interface::ColumnReadServicePort + Copy,
+    W: ProjectionWriterServicePort,
+{
+    ensure_projected_fields(fields, writer, direct.len());
+    for (field, &col) in fields.iter_mut().zip(direct) {
+        field.push(direct_pair_word(col, rows));
+    }
+}
+
 /// Active output column ordinals participating in two-source `Select` deduplication, avoiding heap
 /// allocation for the common `<= 4` column projections.
 enum ActiveDedupCols {
@@ -365,6 +505,107 @@ where
             PairPhase::SingleFile | PairPhase::CrossFile => FileDomain::General,
         }
     }
+
+    /// Execute a two-source `Select` whose output columns are all direct source columns or constants.
+    fn run_direct_pair(
+        &mut self,
+        pair: [&'scan S; 2],
+        columns: &[&[S::Cursor<'scan>]],
+        direct: &[DirectPairCol<'_, S::Cursor<'scan>>],
+        spec: SelectSpec<'_>,
+    ) -> Result<BandHandled, OperatorFault> {
+        let select = spec.select;
+        let writer = &mut *self.writer;
+        let mut evaluator = self.owner.evaluation()(self.resources);
+        let distinct =
+            (select.multiplicity == Multiplicity::Distinct).then(|| self.owner.row_groups());
+        let eval = evaluator.row_evaluator()(columns, self.scratch.answers);
+        let ctx = PairContext::from((columns, spec));
+        let compiler = Compiler::<B, _>::from((self.policies.flat(), columns));
+        let (binding, algorithms) = (self.policies.bands(), self.policies.pair_paths());
+        let request = BandRequest {
+            select,
+            probe: &spec.args.probe,
+        };
+        let proj_src = projection_source(select);
+        let cached_dedup = cached_dedup_cols(select, spec.phase);
+        let mut fields = Vec::new();
+        let mut observed = false;
+        let outcome = match distinct {
+            None => {
+                let emit = |rows, _eval_fn: &mut _| {
+                    if !observed {
+                        observed = true;
+                        let _compiled = compiler.compile_projections(proj_src);
+                    }
+                    append_direct_pair_row(direct, rows, &mut fields, writer);
+                    Ok(())
+                };
+                let loan = (algorithms, pair.as_slice(), ctx, &compiler, eval, emit);
+                let paths = <B::PairPaths as BandPathBindingServicePort>::Paths::from(loan);
+                <B::Band as BandBindingServicePort>::Pair::from((binding, paths)).run_pair(request)
+            }
+            Some(groups) => {
+                let seen = &mut *self.scratch.seen;
+                let mut active_fallback = None;
+                let active = resolve_dedup_cols(
+                    cached_dedup,
+                    &mut active_fallback,
+                    &select.values,
+                    spec.phase,
+                );
+                let reset = OnceCell::new();
+                if let [only_col] = active
+                    && let Some(&dedup_col) =
+                        direct.get(usize::try_from(u32::from(*only_col)).unwrap_or(usize::MAX))
+                {
+                    let emit = |rows, _eval_fn: &mut _| {
+                        let &() = reset.get_or_init(|| groups.reset_distinct(seen));
+                        let next =
+                            row_number_at(Count::from(fields.first().map_or(0_usize, Vec::len)))?;
+                        if groups.first_word(seen, direct_pair_word(dedup_col, rows), next)
+                            == Occurrence::Repeated
+                        {
+                            return Ok(());
+                        }
+                        if !observed {
+                            observed = true;
+                            let _compiled = compiler.compile_projections(proj_src);
+                        }
+                        append_direct_pair_row(direct, rows, &mut fields, writer);
+                        Ok(())
+                    };
+                    let loan = (algorithms, pair.as_slice(), ctx, &compiler, eval, emit);
+                    let paths = <B::PairPaths as BandPathBindingServicePort>::Paths::from(loan);
+                    <B::Band as BandBindingServicePort>::Pair::from((binding, paths))
+                        .run_pair(request)
+                } else {
+                    let emit = |rows, _eval_fn: &mut _| {
+                        let &() = reset.get_or_init(|| groups.reset_distinct(seen));
+                        if !observed {
+                            observed = true;
+                            let _compiled = compiler.compile_projections(proj_src);
+                        }
+                        let next =
+                            row_number_at(Count::from(fields.first().map_or(0_usize, Vec::len)))?;
+                        append_direct_pair_row(direct, rows, &mut fields, writer);
+                        if groups.first_output_fields(seen, &fields, active, next)
+                            == Occurrence::Repeated
+                        {
+                            pop_last_row(&mut fields);
+                        }
+                        Ok(())
+                    };
+                    let loan = (algorithms, pair.as_slice(), ctx, &compiler, eval, emit);
+                    let paths = <B::PairPaths as BandPathBindingServicePort>::Paths::from(loan);
+                    <B::Band as BandBindingServicePort>::Pair::from((binding, paths))
+                        .run_pair(request)
+                }
+            }
+        };
+        flush_projected_fields(writer, fields, &outcome);
+        outcome
+    }
 }
 
 /// Borrow column cursor slices from `opened`, keeping 1..=2 inputs stack-inline.
@@ -440,6 +681,16 @@ where
                 };
                 let (left_cols, right_cols) = (pair[0].table_cursors()?, pair[1].table_cursors()?);
                 let columns = [left_cols.as_ref(), right_cols.as_ref()];
+                if let Some(direct_cols) =
+                    resolve_pair_direct(left_cols.as_ref(), right_cols.as_ref(), select)
+                {
+                    return self.run_direct_pair(
+                        pair,
+                        columns.as_slice(),
+                        direct_pair_slice(&direct_cols),
+                        spec,
+                    );
+                }
                 let width = select.values.len();
                 let (mut projections, mut fields) = (None, Vec::new());
                 let writer = &mut *self.writer;
@@ -463,10 +714,7 @@ where
                     }
                     let projs =
                         projections.get_or_insert_with(|| compiler.compile_projections(proj_src));
-                    if output.is_empty() {
-                        let out = writer.projection();
-                        output.resize_with(width, || TableFillServicePort::take(out));
-                    }
+                    ensure_projected_fields(output, writer, width);
                     for (field, proj) in output.iter_mut().zip(projs.iter()) {
                         field.push(compiler.projection()(proj, eval_fn).evaluate(&rows)?);
                     }
@@ -516,15 +764,7 @@ where
                             .run_pair(request)
                     }
                 };
-                if !fields.is_empty() {
-                    let out = writer.projection();
-                    for mut field in fields {
-                        if outcome.is_err() {
-                            field.clear();
-                        }
-                        TableFillServicePort::column(out, field);
-                    }
-                }
+                flush_projected_fields(writer, fields, &outcome);
                 outcome
             },
         )
@@ -757,10 +997,10 @@ where
 }
 
 /// Submit accumulated projected columns to `writer`, clearing them on error.
-fn flush_projected_fields<W>(
+fn flush_projected_fields<T, W>(
     writer: &mut W,
     fields: Vec<Vec<CellWord>>,
-    outcome: &Result<(), OperatorFault>,
+    outcome: &Result<T, OperatorFault>,
 ) where
     W: ProjectionWriterServicePort,
 {

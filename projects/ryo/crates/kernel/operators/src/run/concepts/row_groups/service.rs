@@ -88,6 +88,11 @@ impl<I: Instruments, P: ProjectionOutput> RowGroupsServicePort for RowGroupsServ
             .map(|record| &mut record.value)
             .ok_or(OperatorFault::NotRun)
     }
+    #[inline]
+    fn first_word(&self, keys: &mut DistinctRows, word: CellWord, row: RowNumber) -> Occurrence {
+        insert_single_bijective(keys, word, row)
+    }
+
     /// Keep only the first row across selected output field slices (`active` column indices),
     /// using direct slice access and 1-column bijective hashing without closure overhead.
     #[inline]
