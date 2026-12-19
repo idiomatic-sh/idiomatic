@@ -205,13 +205,13 @@ def test_a_lockfile_edit_triggers_only_lock_owning_crates() -> None:
 
 
 def test_a_change_under_ryo_e2e_gate_runs_only_ryo_and_closes_over_readers() -> None:
-    plan = pull_request("tools/perf/e2e-gate/e2e-gate.py", "tools/perf/e2e-gate/runner/src/main.rs")
+    plan = pull_request("tools/perf/e2e-gate/runner/src/gate.rs", "tools/perf/e2e-gate/runner/src/main.rs")
     assert plan.products == ("ryo",)
     assert plan.clippy_products == ()
     assert plan.crates == ()
     assert plan.perf_products == ("ryo",)
     assert plan.skips == ("check-clippy", "crate")
-    closed = pull_request("tools/perf/e2e-gate/e2e-gate.py", built={"tastemaker": {"ryo"}})
+    closed = pull_request("tools/perf/e2e-gate/runner/src/gate.rs", built={"tastemaker": {"ryo"}})
     assert closed.products == ("ryo", "tastemaker")
     assert closed.clippy_products == ("tastemaker",)
     assert closed.crates == (CrateTarget("tastemaker", "core"), CrateTarget("tastemaker", "cli"))

@@ -51,6 +51,7 @@ RELEASE_ROWS: tuple[dict[str, str], ...] = (
 NIGHTLY_LINUX_GROUPS = ("lint", "clippy", "check", "release-tests", "release-coverage", "memory", "nightly-32bit")
 NIGHTLY_EXTRA_ROWS: tuple[tuple[str, str, str], ...] = (
     ("ubuntu-26.04-arm", "check,release-tests", "check-tests-arm"),
+    ("ubuntu-26.04-arm", "cpu-instructions", "cpu-instructions"),
     ("macos-26", "check,release-tests", "check-tests-macos"),
     ("windows-2025", "check,release-tests", "check-tests-windows"),
     ("ubuntu-26.04", "release-clippy", "release-clippy"),
@@ -60,6 +61,7 @@ NIGHTLY_EXTRA_ROWS: tuple[tuple[str, str, str], ...] = (
     ("ubuntu-26.04", "release-resolution", "release-resolution"),
     ("ubuntu-26.04", "python-release", "python-release"),
     ("ubuntu-26.04", "bench", "bench"),
+    ("ubuntu-26.04", "nightly-mutants", "nightly-mutants"),
     ("macos-26", "api", "api"),
 )
 
@@ -168,7 +170,22 @@ class UseCase:
                 if requested == ("api",) and not has_api:
                     continue
                 matched = tuple(group for group in requested if group in kept)
-                if matched:
+                if matched == ("nightly-mutants",):
+                    tools = self.manifest.tools(each, "nightly-mutants")
+                    if not tools or not all(tools) or len(tools) != len(set(tools)):
+                        raise Refused(f"{each} needs distinct tool ids in nightly-mutants")
+                    for tool in tools:
+                        result.append(
+                            {
+                                "label": f"{each}-{tool.replace('/', '-')}",
+                                "product": each,
+                                "runner": runner,
+                                "group": "nightly-mutants",
+                                "tool": tool,
+                                "root": f"projects/{each}",
+                            }
+                        )
+                elif matched:
                     result.append(
                         {
                             "label": f"{each}-{label}",

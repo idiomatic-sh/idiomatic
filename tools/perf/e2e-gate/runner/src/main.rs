@@ -2,6 +2,9 @@
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
+mod gate;
+mod torture;
+
 use cpu_time::ProcessTime;
 use instrumentation::{
     Instruments, MeasurementCount, Off as InstrumentsOff, OutcomeName, PointName, outcome_literal,
@@ -301,6 +304,9 @@ struct PassSummary {
     ryopack_hits: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ryopack_misses: Option<usize>,
+    proc_wall_s: f64,
+    proc_cpu_s: f64,
+    peak_rss_mb: f64,
 }
 
 #[derive(Serialize)]
@@ -1215,7 +1221,7 @@ fn build_registrations<K: Instruments>(
                     selector: ryo_language::walk::factory::new(observer.clone()),
                 },
                 diagnostics::factory::new(observer, ww, cc),
-                py_settings.clone()
+                py_settings
             ));
             let linked_python =
                 ryo_python::factory::new(s_pyt, w_pyt, cel.clone(), cat(), des(), &registrar)?;
@@ -1490,6 +1496,9 @@ fn summarize_report(
         incremental_scope: None,
         ryopack_hits: None,
         ryopack_misses: None,
+        proc_wall_s: 0.0,
+        proc_cpu_s: 0.0,
+        peak_rss_mb: 0.0,
     })
 }
 
@@ -2297,6 +2306,12 @@ fn run_cli_pass(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let proc_start = Instant::now();
+    let proc_cpu_start = ProcessTime::now();
+    if std::env::args().nth(1).as_deref() == Some("gate") {
+        let gate_args: Vec<String> = std::env::args().skip(2).collect();
+        return gate::run_gate(gate_args);
+    }
     let cli = parse_cli().map_err(|e| format!("CLI error: {e}"))?;
     let (mut requests, rules_loaded, files_listed, py_target) = match cli.mode.as_str() {
         "python" => {
@@ -2377,6 +2392,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pass1.edited_file = Some(edited_file.clone());
         pass1.incremental_scope = Some(scope.clone());
     }
+    pass1.proc_wall_s = proc_start.elapsed().as_secs_f64();
+    pass1.proc_cpu_s = proc_cpu_start.elapsed().as_secs_f64();
+    pass1.peak_rss_mb = gate::current_peak_rss_mb();
     println!("{}", serde_json::to_string(&pass1)?);
 
     if cli.warm_second_pass {
@@ -2399,6 +2417,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             pass2.edited_file = Some(edited_file);
             pass2.incremental_scope = Some(scope);
         }
+        pass2.proc_wall_s = proc_start.elapsed().as_secs_f64();
+        pass2.proc_cpu_s = proc_cpu_start.elapsed().as_secs_f64();
+        pass2.peak_rss_mb = gate::current_peak_rss_mb();
         println!("{}", serde_json::to_string(&pass2)?);
     }
     Ok(())

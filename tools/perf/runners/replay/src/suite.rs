@@ -260,7 +260,8 @@ impl<W: Write> ReplaySuite<W> {
         report.completed(Stage::Prepare)?;
         kit.begin_sample();
         let state = &mut prepared;
-        let completed = guarded(move || collector::sample(|| std::hint::black_box(C::run(state))));
+        let completed =
+            guarded(move || collector::sample(|| ryo_replay_callgrind_region(|| C::run(state))));
         let observed_run = match completed {
             Ok(completed) => completed,
             Err(error) => {
@@ -419,6 +420,13 @@ impl<W: Write> ReplaySuite<W> {
             }
         }
     }
+}
+
+/// Dedicated non-inlined boundary so Valgrind Callgrind `--toggle-collect` counts strictly the
+/// measured production operation and excludes startup, fixture decoding, and oracle verification.
+#[inline(never)]
+fn ryo_replay_callgrind_region<R>(work: impl FnOnce() -> R) -> R {
+    std::hint::black_box(work())
 }
 
 /// Convert a case's unwinding panic into a failed stage without swallowing report I/O.

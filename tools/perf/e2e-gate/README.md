@@ -7,29 +7,31 @@ Automated end-to-end regression gate verifying exact oracle finding parity, boun
 ## Usage
 
 ```bash
-# Build the in-repo release harness (tools/perf/e2e-gate/runner/Cargo.toml) and run the fast gate:
-python3 tools/perf/e2e-gate/e2e-gate.py --build
-
-# Default fast gate (fastapi, ripgrep, vite, tastemaker-on-ryo; 10w cold + warm):
-python3 tools/perf/e2e-gate/e2e-gate.py --fast
+# Build the pure-Rust release harness (tools/perf/e2e-gate/runner/Cargo.toml) and run the fast gate:
+cargo run --release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc -- gate --fast
 
 # Full symmetric giant matrix (django, dagster, ruff, polars, vscode, typescript, tastemaker-on-ryo; 1w + 10w cold + warm):
-python3 tools/perf/e2e-gate/e2e-gate.py --full
+cargo run --release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc -- gate --full
+
+# Nightly CI ecosystem parity & perf gate (runs full adjudicated matrix when RYO_EVIDENCE_ROOT is
+# present or synthetic torture + pinned public ecosystem corpora [typescript w/ live oxlint oracle, ruff, polars] on
+# hosted GHA runners, and writes structured report.json / report.md / bmf.json artifacts):
+cargo run --release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc -- gate --nightly --report-dir target/benchmark/e2e-gate
 
 # 1-file incremental edit gate (polars, typescript, dagster, vscode, tastemaker-on-ryo; non-mutating beside overlay + warm .ryopack):
-python3 tools/perf/e2e-gate/e2e-gate.py --incremental
+cargo run --release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc -- gate --incremental
 
 # Full-corpus 1-file edit mode (invalidates whole-scope findings.bin while reusing .ryopack):
-python3 tools/perf/e2e-gate/e2e-gate.py --incremental --incremental-scope full --target polars
+cargo run --release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc -- gate --incremental --incremental-scope full --target polars
 
 # Emit Asymptote Bencher Metric Format (BMF) JSON to stdout:
-python3 tools/perf/e2e-gate/e2e-gate.py --fast --bmf
+cargo run --release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc -- gate --fast --bmf
 
 # Build manually with jemalloc (or set CARGO_TARGET_DIR):
 cargo build --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --release --features jemalloc
 
-# Explicit binary / evidence paths (or set RYO_E2E_BINARY, RYO_EVIDENCE_ROOT, RYO_TARGETS_CACHE):
-python3 tools/perf/e2e-gate/e2e-gate.py --binary path/to/e2e-shootout --evidence-root path/to/build
+# Explicit binary / evidence paths (or set RYO_EVIDENCE_ROOT, RYO_TARGETS_CACHE):
+e2e-shootout gate --binary path/to/e2e-shootout --evidence-root path/to/build
 ```
 
 ## Python benchmark coverage
@@ -70,6 +72,14 @@ through exit, including request construction, output serialization and teardown.
 `process_cpu_s` is the child process's user and system CPU time. Use the
 process metrics when comparing against a timed native CLI invocation. Peak RSS
 is measured for the whole process. Wall-time budgets apply to the lint interval.
+
+## Nightly CI Telemetry & Corpus Wiring
+
+The `bench` tool in `projects/ryo/asymptote.toml` invokes pure-Rust `e2e-shootout gate --nightly --report-dir ../../target/benchmark/e2e-gate`.
+
+- **With `RYO_EVIDENCE_ROOT`** (local workstations or runners carrying the archived `ryo-poc-evidence` corpus): executes the full 7-repo adjudicated matrix (`django`, `dagster`, `ruff`, `polars`, `vscode`, `typescript`, `tastemaker-on-ryo`) with 1w + 10w cold/warm passes, exact oracle parity, and SHA-256 determinism.
+- **On clean GitHub-hosted runners** (no private `ryo-poc-evidence` checkout): executes the 4-pack synthetic torture suite (`torture-python`, `torture-rust`, `torture-typescript`, `torture-tastemaker`) plus pinned public real-world repositories shallow-checked into `$RYO_TARGETS_CACHE/nightly/` (cached across nightly runs in `.github/workflows/nightly.yml`): `microsoft/TypeScript` (live 96-rule `oxlint` diagnostic parity: 164/164 exact match), `astral-sh/ruff` (70-rule Rust Clippy), and `pola-rs/polars` (70-rule Rust Clippy), each with 1w + 10w cold/warm passes and SHA-256 determinism.
+- **Structured artifacts**: `--report-dir` always writes `report.json` (full row/oracle/SHA-256/RSS/wall/CPU telemetry), `report.md` (also appended to `$GITHUB_STEP_SUMMARY`), and `bmf.json` into `target/benchmark/e2e-gate/`, which `.github/workflows/nightly.yml` uploads as a workflow artifact even on failure.
 
 ## Budgets
 

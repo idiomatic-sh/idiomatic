@@ -1,5 +1,6 @@
 # Full nightly verification suite on GitHub Actions (thin edge over the pinned Asymptote CLI).
-# Runs every slow, cross-OS (Linux x64/ARM, macOS, Windows), coverage, memory, benchmark (`e2e-gate.py --full`),
+# Runs every slow, cross-OS (Linux x64/ARM, macOS, Windows), coverage, memory, deterministic Valgrind Callgrind
+# `cpu-instructions` BMF, per-crate `nightly-mutants` (`cargo-mutants`), ecosystem parity/perf (`e2e-shootout gate --nightly`),
 # `python-release`, nightly doctest, `release-*`, SDK `api` (filtered to products with `[workspace.metadata.api] package`),
 # and root `repository-nightly` check driven by `ci/groups/command.py --nightly-rows`.
 name: nightly
@@ -75,7 +76,7 @@ jobs:
           # The cross-platform test jobs seed release checks. Keep specialized jobs isolated.
           shared-key: ${{ runner.os }}-${{ runner.arch }}-${{ contains(format(',{0},', matrix.group), ',release-tests,') && matrix.product || format('nightly-{0}', matrix.label) }}
           add-job-id-key: false
-          save-if: true
+          save-if: ${{ matrix.group != 'nightly-mutants' }}
           cache-on-failure: true
           workspaces: ${{ matrix.root }} -> ../../target
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -88,7 +89,22 @@ jobs:
       - run: uv run --script tools/install.py --profile full --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: asymptote check --format github --root ${{ matrix.root }} --groups ${{ matrix.group }}
+      - name: Install Valgrind for deterministic Callgrind CPU instruction counting
+        if: runner.os == 'Linux' && contains(format(',{0},', matrix.group), ',cpu-instructions,')
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
+      - name: Cache pinned nightly ecosystem repositories
+        if: contains(format(',{0},', matrix.group), ',bench,')
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/idiomatic/targets
+          key: e2e-nightly-targets-${{ hashFiles('tools/perf/e2e-gate/runner/src/gate.rs', 'tools/perf/e2e-gate/budgets.toml') }}
+          restore-keys: |
+            e2e-nightly-targets-
+      - env:
+          ROOT: ${{ matrix.root }}
+          GROUP: ${{ matrix.group }}
+          TOOL: ${{ matrix.tool }}
+        run: asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}
       - name: Preserve raw check diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
