@@ -16,6 +16,8 @@ pub mod ordered_match_groups;
 pub mod ordered_match_keys;
 pub mod ordered_pair;
 pub mod output_binding;
+/// Built-in base, literal rows, and union output policy selection.
+pub mod output_policies;
 pub mod paired_columns;
 /// Row and column streams supplied to the selected output.
 pub mod row_write;

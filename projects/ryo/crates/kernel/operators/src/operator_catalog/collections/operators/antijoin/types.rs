@@ -9,15 +9,15 @@ use std::hash::Hasher as _;
 
 /// Precomputed composite Fx hash over all antijoin key columns.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct KeyHash(pub u64);
+pub(crate) struct KeyHash(pub u64);
 
 /// Distinct left-hand key group ordinal assigned in encounter order.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct KeyGroup(pub u32);
+pub(crate) struct KeyGroup(pub u32);
 
 /// A row's projected key. Cells remain in the source even when keys collide.
 #[derive(Clone, Copy)]
-pub(super) struct AntijoinKey<'a, C>(pub &'a [C], pub RowNumber);
+pub(crate) struct AntijoinKey<'a, C>(pub &'a [C], pub RowNumber);
 
 impl<C: ColumnRead> From<AntijoinKey<'_, C>> for KeyHash {
     #[inline]
@@ -45,7 +45,7 @@ impl<C: ColumnRead> From<AntijoinKey<'_, C>> for KeyHash {
 
 /// One representative right-hand row stored in a composite-key antijoin hash table.
 #[derive(Clone, Copy)]
-pub(super) struct RightKeyEntry {
+pub(crate) struct RightKeyEntry {
     /// Precomputed composite hash over all right key columns.
     pub hash: KeyHash,
     /// Representative right-hand row supplying the composite key cells.
@@ -54,7 +54,7 @@ pub(super) struct RightKeyEntry {
 
 /// One distinct left-hand key group stored when indexing the smaller left side.
 #[derive(Clone, Copy)]
-pub(super) struct LeftKeyEntry {
+pub(crate) struct LeftKeyEntry {
     /// Precomputed composite hash over all left key columns.
     pub hash: KeyHash,
     /// Representative left-hand row supplying the composite key cells.
@@ -65,7 +65,7 @@ pub(super) struct LeftKeyEntry {
 
 /// Whether a distinct left-hand key group has been matched by at least one right-hand row.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum KeyMatch {
+pub(crate) enum KeyMatch {
     /// No right-hand row has matched this key group yet.
     Unmatched,
     /// At least one right-hand row has matched this key group.

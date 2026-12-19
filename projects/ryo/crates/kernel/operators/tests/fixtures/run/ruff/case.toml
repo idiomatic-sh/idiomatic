@@ -38,6 +38,7 @@ sha256 = "63b080764c766e76708dbf0017ec4cc6df2a6cd65ac26d9401a167cfa9ed1370"
 "run.resolve-input" = "src/run/concepts/inputs/service.rs"
 "run.first-rows" = "src/run/concepts/row_groups/service.rs"
 "kernel.bind-project" = "src/kernels/concepts/recipe_binding/service.rs"
+"kernel.project-output" = "src/kernels/concepts/project_output/service.rs"
 "prepare.graph" = "src/prepare/concepts/graph_binding/service.rs"
 project = "src/file_run/service.rs"
 "item.project" = "src/operator_catalog/collections/operators/project/item.rs"
@@ -72,6 +73,7 @@ stop-project = "src/stops/concepts/decision/service.rs"
 "run.resolve-input" = 1
 "run.first-rows" = 1
 "kernel.bind-project" = 1
+"kernel.project-output" = 1
 "prepare.graph" = 1
 "item.project" = 1
 "item.union" = 1
@@ -497,6 +499,12 @@ calls = 2
 counts = {}
 outcomes = { Ready = 2 }
 
+[[points]]
+operation = "kernel.project-output"
+point = "ryo_operators::kernels::concepts::project_output::service::project"
+calls = 1
+counts = {}
+
 [expected_outputs]
 "policy.prepare" = ["ordered-output-names", "global-columns", "rule-columns"]
 "run.output" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
@@ -514,6 +522,7 @@ outcomes = { Ready = 2 }
 "run.resolve-input" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.first-rows" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.bind-project" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"kernel.project-output" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "prepare.graph" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "item.project" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "item.union" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

@@ -17,9 +17,11 @@ sha256 = "16eb2a17d5ac02dfd680ecf8126ca5691473f8dbba03a55d8e9c6c95c88010d6"
 
 [components]
 "item.antijoin" = "src/operator_catalog/collections/operators/antijoin/item.rs"
+"kernel.composite-probe" = "src/kernels/concepts/composite_probe_binding/service.rs"
 
 [operations]
 "item.antijoin" = 1
+"kernel.composite-probe" = 1
 antijoin = 1
 
 [[points]]
@@ -138,6 +140,14 @@ point = "operators.columns.recorder"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "kernel.composite-probe"
+point = "ryo_operators::kernels::concepts::composite_probe_binding::service::unmatched_against_right"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
 [expected_outputs]
 "item.antijoin" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"kernel.composite-probe" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "antijoin" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

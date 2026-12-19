@@ -377,8 +377,14 @@ pub(super) fn direct_rows(suite: &mut Suite, directory: &Path) -> Result<(), Rep
             UnionWriter::default(),
         )
     };
-    suite.run_with::<DirectRowsReplay<false>, _>(&literals, literal_outputs)?;
-    suite.run_with::<DirectRowsReplay<true>, _>(&literals, literal_outputs)
+    suite.run_with::<DirectRowsReplay<false, false>, _>(&literals, literal_outputs)?;
+    suite.run_with::<DirectRowsReplay<true, false>, _>(&literals, literal_outputs)?;
+    suite.run_with::<DirectRowsReplay<false, true>, _>(&literals, |kit| {
+        ryo_operators::operator_catalog::concepts::output_policies::factory::new(kit.at_point(
+            "ryo_operators::operator_catalog::concepts::output_policies::service::write_rows",
+        ))
+    })?;
+    super::write_policy::policy_replays(suite, directory)
 }
 
 /// The selected output worker and one table of bound literal words.
@@ -392,11 +398,13 @@ struct LiteralBatch<P> {
 }
 
 /// Reordering the dictionary preserves the text but changes the required output words.
-struct DirectRowsReplay<const REVERSE: bool>;
-impl<P: OutputBindingServicePort + 'static, const REVERSE: bool> ReplayCase<RecordingKit, P>
-    for DirectRowsReplay<REVERSE>
+struct DirectRowsReplay<const REVERSE: bool, const POLICIES: bool>;
+impl<P: OutputBindingServicePort + 'static, const REVERSE: bool, const POLICIES: bool>
+    ReplayCase<RecordingKit, P> for DirectRowsReplay<REVERSE, POLICIES>
 {
-    const OPERATION: OperationId = if REVERSE {
+    const OPERATION: OperationId = if POLICIES {
+        OperationId::new("kernel.output-policies")
+    } else if REVERSE {
         OperationId::new("kernel.write-rows-reversed")
     } else {
         OperationId::new("kernel.write-rows")

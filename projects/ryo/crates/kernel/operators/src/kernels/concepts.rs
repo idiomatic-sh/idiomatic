@@ -59,6 +59,8 @@ pub mod physical_bindings;
 pub(crate) mod prefixes_kernel;
 /// Project distinct fields into a chosen destination.
 pub mod project_kernel;
+/// Built-in worker projection writer selection.
+pub mod project_output;
 pub mod projection_writer;
 pub(crate) mod rank_kernel;
 pub(crate) mod recipe;
