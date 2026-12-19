@@ -7,7 +7,7 @@ use super::constants::{
     FNV1A_OFFSET_BASIS, FNV1A_PRIME, GIANT_FILE_BYTES, MAX_CONCURRENT_GIANT_FILES, MAX_SCAN_SHARDS,
     MISSING_PROGRAMS_MESSAGE, MISSING_RESULT_MESSAGE, MISSING_SOURCE_MESSAGE, NOT_A_FILE_MESSAGE,
     RECOGNIZED_LANGUAGE_SEED, ROOT_NOT_DIR_MESSAGE, SESSION_CACHE, STAMP_DIGEST_BUFFER_BYTES,
-    STAMP_DIGEST_DOMAIN, UNCLAIMED_LANGUAGE_REASON,
+    STAMP_DIGEST_DOMAIN, UNCLAIMED_LANGUAGE_REASON, UNREADABLE_ENTRY_MESSAGE,
 };
 use super::errors::PipelineError;
 use super::interface::{CheckedPipelineServicePort, PipelineServicePort, SlotProjectServicePort};
@@ -1691,28 +1691,32 @@ impl<E: PipelineEnv> SlotProjectReader<'_, E> {
                     bytes: EngineFileBytes::from(overlay.source.as_ref().as_bytes()),
                 });
             } else if slot.listed.disk_access == DiskAccess::Permitted {
-                let _observed = self.observe_disk_in_slot(Path::new(path.as_ref()));
-                let entry = match self.service.corpus_stat(path) {
-                    Ok(FileStat::Found(_)) => RequestFile::OnDisk {
+                let path_ref = Path::new(path.as_ref());
+                let observed = self.service.corpus_observe_entry(path_ref);
+                self.record_observation(path_ref, observed);
+                let entry = match observed {
+                    ObservedEntryState::File => RequestFile::OnDisk {
                         file: file_id,
                         path: SourcePath::from(path.as_ref()),
                     },
-                    Ok(FileStat::Missing) => RequestFile::Absent {
+                    ObservedEntryState::Missing => RequestFile::Absent {
                         file: file_id,
                         path: SourcePath::from(path.as_ref()),
                     },
-                    Ok(FileStat::NotAFile(_)) => RequestFile::Unread {
+                    ObservedEntryState::Directory | ObservedEntryState::Other => {
+                        RequestFile::Unread {
+                            file: file_id,
+                            refused: Refused {
+                                path: path.clone(),
+                                reason: ToolMessage::from(NOT_A_FILE_MESSAGE.to_owned()),
+                            },
+                        }
+                    }
+                    ObservedEntryState::Unknown => RequestFile::Unread {
                         file: file_id,
                         refused: Refused {
                             path: path.clone(),
-                            reason: ToolMessage::from(NOT_A_FILE_MESSAGE.to_owned()),
-                        },
-                    },
-                    Err(err) => RequestFile::Unread {
-                        file: file_id,
-                        refused: Refused {
-                            path: path.clone(),
-                            reason: ToolMessage::from(err.to_string()),
+                            reason: ToolMessage::from(UNREADABLE_ENTRY_MESSAGE.to_owned()),
                         },
                     },
                 };

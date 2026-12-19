@@ -36,6 +36,6 @@ pub(crate) trait CorpusOutboundPort: Send + Sync {
     fn stat(&self, path: &FilePath) -> Result<FileStat, CorpusError>;
 
     /// Observes whether `path` is a file, directory, other entry, missing, or unknown for project
-    /// lookups, memoized per corpus value.
+    /// lookups.
     fn observe_entry(&self, path: &Path) -> ObservedEntryState;
 }

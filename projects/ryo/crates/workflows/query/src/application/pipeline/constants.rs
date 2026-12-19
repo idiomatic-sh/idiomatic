@@ -26,6 +26,8 @@ pub(crate) const PORT_MEMORY: &str = "memory";
 pub(super) const MISSING_SOURCE_MESSAGE: &str = "missing source";
 /// Diagnostic message when a disk entry is not a regular file.
 pub(super) const NOT_A_FILE_MESSAGE: &str = "not a regular file";
+/// Diagnostic message when metadata for a disk entry cannot be read.
+pub(super) const UNREADABLE_ENTRY_MESSAGE: &str = "unreadable entry";
 /// Domain separation prefix hashed before file-stamp fields during stat-based admission.
 pub(super) const STAMP_DIGEST_DOMAIN: &[u8] = b"ryo-stamp-v1\0";
 /// Exact maximum byte length of the serialized `Stamp` preimage

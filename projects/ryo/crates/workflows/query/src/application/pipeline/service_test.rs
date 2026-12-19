@@ -355,6 +355,7 @@ struct MatrixScan<P, H> {
 enum MatrixScanAction {
     Deliver,
     Observe(String),
+    ObserveThenCreate { path: String, disk_file: PathBuf },
     FailAfterRows(BTreeMap<String, ScanError>),
 }
 
@@ -403,8 +404,15 @@ impl<P: ProjectTablesServicePort<Recorder>, H: HostTablesServicePort, O: FilePro
 {
     fn scan(self, file: ScanFile<'_>, findings: &mut FileAnswers<FakeAnswers>) -> ScanResult {
         let _prev = self.scan.scans.fetch_add(1_usize, Ordering::SeqCst);
-        if let MatrixScanAction::Observe(extra) = &self.scan.action {
-            let _obs = self.observe.entry(Path::new(extra));
+        match &self.scan.action {
+            MatrixScanAction::Observe(extra) => {
+                let _obs = self.observe.entry(Path::new(extra));
+            }
+            MatrixScanAction::ObserveThenCreate { path, disk_file } => {
+                let _obs = self.observe.entry(Path::new(path));
+                fs::write(disk_file, b"created mid-slot\n").expect("create extra file mid-slot");
+            }
+            MatrixScanAction::Deliver | MatrixScanAction::FailAfterRows(_) => {}
         }
         let len = match file.read {
             FileRead::Available { bytes, .. } => {
@@ -2615,6 +2623,20 @@ fn check_given_corpus_edits() {
 
 type RecordedFileIds = Arc<Mutex<Vec<Vec<(FilePath, FileId)>>>>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RecordedInventoryKind {
+    Read,
+    OnDisk,
+    Absent,
+    Unread,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RecordedInventoryEntry {
+    path: FilePath,
+    kind: RecordedInventoryKind,
+}
+
 #[derive(Clone, Default)]
 struct ScriptedCrossFileState {
     observe_marker: Option<String>,
@@ -2625,6 +2647,7 @@ struct ScriptedCrossFileState {
     population_inventories: Arc<Mutex<Vec<Vec<FilePath>>>>,
     cross_file_inventories: RecordedFileIds,
     cross_file_subjects: RecordedFileIds,
+    cross_file_inventory_entries: Arc<Mutex<Vec<Vec<RecordedInventoryEntry>>>>,
 }
 
 struct ScriptedCrossFile<Backend> {
@@ -2737,6 +2760,33 @@ impl<H: HostTablesServicePort, O: FileProject + CrossFileSource>
                 .lock()
                 .expect("lock cross_file_inventories")
                 .push(inv);
+            let entries: Vec<RecordedInventoryEntry> = req
+                .inventory_files
+                .iter()
+                .map(|file| match file {
+                    RequestFile::Read { path, .. } => RecordedInventoryEntry {
+                        path: FilePath::from(path.as_ref().to_owned()),
+                        kind: RecordedInventoryKind::Read,
+                    },
+                    RequestFile::OnDisk { path, .. } => RecordedInventoryEntry {
+                        path: FilePath::from(path.as_ref().to_owned()),
+                        kind: RecordedInventoryKind::OnDisk,
+                    },
+                    RequestFile::Absent { path, .. } => RecordedInventoryEntry {
+                        path: FilePath::from(path.as_ref().to_owned()),
+                        kind: RecordedInventoryKind::Absent,
+                    },
+                    RequestFile::Unread { refused, .. } => RecordedInventoryEntry {
+                        path: refused.path.clone(),
+                        kind: RecordedInventoryKind::Unread,
+                    },
+                })
+                .collect();
+            self.state
+                .cross_file_inventory_entries
+                .lock()
+                .expect("lock cross_file_inventory_entries")
+                .push(entries);
             let sub: Vec<(FilePath, FileId)> = req
                 .files
                 .iter()
@@ -3481,6 +3531,82 @@ fn conflicting_entry_observations_suppress_cache_publish() {
     assert!(
         cache.read().expect("cache read").scopes.is_empty(),
         "conflicting entry observations within a slot must suppress cache publication"
+    );
+}
+
+#[test]
+fn build_project_inventory_files_single_probe_detects_prior_observation_conflict() {
+    let dir = TempDir::new().expect("tempdir");
+    fs::write(dir.path().join("a.txt"), b"hello\n").expect("write a.txt");
+    let extra_path = dir.path().join("extra.txt");
+    let root = RootPath::from(dir.path().to_string_lossy().into_owned());
+    let cache = CacheFake::new();
+    let rec = Recorder::default();
+    let state = ScriptedCrossFileState::default();
+    let recorded_entries = Arc::clone(&state.cross_file_inventory_entries);
+    let svc = test_pipeline(
+        route_factory::new(rec.clone()),
+        PipelineParts {
+            scan: MatrixScan {
+                project: PhantomData,
+                instruments: rec.clone(),
+                scans: Arc::new(AtomicUsize::new(0_usize)),
+                action: MatrixScanAction::ObserveThenCreate {
+                    path: "extra.txt".to_owned(),
+                    disk_file: extra_path,
+                },
+            },
+            cross_file: scripted_cross_file(rec.clone(), state),
+            language: MatrixLanguage,
+            load: MatrixLoad {
+                calls: Arc::new(AtomicUsize::new(0_usize)),
+                second_rule_project_only: true,
+            },
+            corpus: ignore_corpus::new(root, Vec::new(), SkippedDirs::default(), rec.clone()),
+            path_globs: globset_globs::new(rec.clone()),
+            cache: cache.clone(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+        },
+        RowKeeping::OnePerKey,
+        UnclaimedPolicy::Ignore,
+        rec.clone(),
+    );
+    let mut req = two_rule_cross_file_request(
+        Corpus::Disk(CorpusListing::Walked),
+        dir.path().to_path_buf(),
+    );
+    req.project_inputs.inventory = ClosedInventory::Listed(PathList::from(vec![
+        FilePath::from("a.txt".to_owned()),
+        FilePath::from("extra.txt".to_owned()),
+    ]));
+    let _report = svc.execute(vec![req]).remove(0_usize).expect("ok");
+
+    let entries = recorded_entries.lock().expect("lock inventory entries");
+    assert_eq!(entries.len(), 1_usize);
+    assert!(
+        entries[0_usize].contains(&RecordedInventoryEntry {
+            path: FilePath::from("extra.txt".to_owned()),
+            kind: RecordedInventoryKind::OnDisk,
+        }),
+        "engine must receive extra.txt as OnDisk matching the live single probe: {:?}",
+        entries[0_usize]
+    );
+    let snap = rec.snapshot().expect("balanced spans");
+    let stat_calls: u64 = snap
+        .threads
+        .values()
+        .filter_map(|thread| thread.points.get("corpus.stat"))
+        .map(|point| point.calls)
+        .sum();
+    assert_eq!(
+        stat_calls, 0_u64,
+        "build_project_inventory_files must use a single observe_entry probe without a second corpus.stat probe"
+    );
+    assert!(
+        cache.read().expect("cache read").scopes.is_empty(),
+        "prior scan observation (Missing) disagreeing with build_project_inventory_files (File) must suppress cache publication"
     );
 }
 
