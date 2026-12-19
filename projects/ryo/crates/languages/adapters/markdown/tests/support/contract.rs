@@ -1,16 +1,48 @@
 //! Shared integration-test support for `idiomatic-sh-ryo-markdown`: typed row expectations,
 //! decoding helpers, spelled-kind coverage checks, and quiet measuring kit.
-
 use super::tables_fake::ColumnSink;
-use ryo_language::{
-    CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Demand, FilePath,
-    FileProject, FileTree, Flag, FrozenDictionary, Instruments, Integer, KindBits,
-    LanguageConnection, Lookup as _, MeasurementCount, NO_FILE, NO_SPAN, NO_SYMBOL,
-    ObservedEntries, ObservedEntryState, Offset, OutcomeName, PointName, Position,
-    ProjectSearchScope, Symbol, Terms as _, TermsService, TextCarriage, TextId, TreeRead as _,
-    UnknownName, Value,
-};
-use std::collections::BTreeSet;
+use super::wiring;
+use ryo_language::CellKind;
+use ryo_language::CellWord;
+use ryo_language::CellsServicePort as _;
+use ryo_language::ColumnNumber;
+use ryo_language::ColumnSet;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::KindBits;
+use ryo_language::MeasurementCount;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::TermsServicePort as _;
+use ryo_language::TextBytes;
+use ryo_language::TextCarriage;
+use ryo_language::TextId;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::UnknownName;
+use ryo_language::Value;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::{ByteSpan, Relation};
+
+use ryo_language::project::types::TextRoles;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Measuring kit that records nothing, for tests that do not inspect instrumentation points.
@@ -25,27 +57,6 @@ impl Instruments for QuietKit {
     fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
-}
-
-/// Empty `FileProject` double for per-file walks without repository observations.
-#[derive(Debug, Default)]
-pub(crate) struct EmptyProject {
-    /// Default undeclared project search scope.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Missing
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
 }
 
 /// Builds a `Demand` requesting all `count` columns in positional order.
@@ -164,7 +175,7 @@ pub(crate) struct Count(pub(crate) i64);
 /// Node position constructor for fixture `expected.rs` files.
 #[must_use = "constructs an expected node position"]
 pub(crate) const fn node(place: u32) -> Position {
-    ryo_language::position_from_le_bytes(place.to_le_bytes())
+    Position(place)
 }
 
 /// Symbol text constructor for fixture `expected.rs` files.
@@ -216,14 +227,26 @@ impl From<Stretch> for Cell {
 pub(crate) struct Expected {
     /// Relation folder name.
     pub(crate) relation: &'static str,
-    /// Expected rows in decoded `Cell` form.
+    /// Independently declared rows and coverage.
+    pub(crate) reading: Reading,
+}
+
+/// A complete relation observation on the source fixture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Reading {
+    /// Decoded cells using the fixture's independent node numbering.
     pub(crate) rows: Vec<Vec<Cell>>,
+    /// Tree projections have no fact fill. Provider fills carry their original answer.
+    pub(crate) answer: Option<FactAnswer>,
 }
 
 /// Trait converting one typed expected row into a `Vec<Cell>`.
 pub(crate) trait ExpectedRow {
     /// Relation folder name.
     const FOLDER: &'static str;
+
+    /// Expected coverage for this relation, independent of the provider's fill result.
+    fn expected_answer() -> Option<FactAnswer>;
 
     /// Converts this expected row into cells.
     fn cells(&self) -> Vec<Cell>;
@@ -237,9 +260,10 @@ where
 {
     let mut out: Vec<Vec<Cell>> = rows.iter().map(ExpectedRow::cells).collect();
     out.sort();
+    let answer = Row::expected_answer();
     Expected {
         relation: Row::FOLDER,
-        rows: out,
+        reading: Reading { rows: out, answer },
     }
 }
 
@@ -291,7 +315,7 @@ macro_rules! expected_cell {
 macro_rules! define_expected_rows {
     (
         $(
-            $name:ident ($folder:literal) {
+            $name:ident ($folder:literal, $relation:ident, $answer:expr) {
                 $( $field:ident : $kind:ident ),+ $(,)?
             }
         )*
@@ -309,30 +333,45 @@ macro_rules! define_expected_rows {
             impl ExpectedRow for $name {
                 const FOLDER: &'static str = $folder;
 
+                fn expected_answer() -> Option<FactAnswer> {
+                    $answer
+                }
+
                 fn cells(&self) -> Vec<Cell> {
                     vec![ $( expected_cell!($kind, self.$field) ),+ ]
                 }
             }
         )*
+
+        /// Check coverage independently even when a replay returns the correct rows.
+        pub(crate) fn matches_answer(relation: Relation, answer: Option<&FactAnswer>) -> bool {
+            match relation {
+                $( Relation::$relation => $name::expected_answer().as_ref() == answer, )*
+                _ => false,
+            }
+        }
     };
 }
 
+/// A complete fill must have answered exactly the requested columns.
+const COMPLETE: Option<FactAnswer> = Some(FactAnswer::Answered(FillExtent::Asked));
+
 define_expected_rows! {
-    CommentExpectedRow("comment") { id: Node, text: Symbol, file: File, span: Span, doc: Flag }
-    DefinesExpectedRow("defines") { id: Node, kind: Symbol, refinement: Symbol, name: Symbol, owner: Node, file: File, span: Span }
-    ProseExpectedRow("prose") { id: Node, owner: Node, text: Symbol, file: File, span: Span }
-    ReferenceExpectedRow("reference") { occurrence: Node, owner: Node, target: Symbol, file: File, span: Span }
-    ScopeExpectedRow("scope") { parent: Node, child: Node, file: File, span: Span }
-    SemanticChildExpectedRow("semantic_child") { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
-    SemanticSyntaxExpectedRow("semantic_syntax") { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
-    SourceLocationExpectedRow("source_location") {
+    CommentExpectedRow("comment", Comment, COMPLETE) { id: Node, text: Symbol, file: File, span: Span, doc: Flag }
+    DefinesExpectedRow("defines", Defines, COMPLETE) { id: Node, kind: Symbol, refinement: Symbol, name: Symbol, owner: Node, file: File, span: Span }
+    ProseExpectedRow("prose", Prose, COMPLETE) { id: Node, owner: Node, text: Symbol, file: File, span: Span }
+    ReferenceExpectedRow("reference", Reference, COMPLETE) { occurrence: Node, owner: Node, target: Symbol, file: File, span: Span }
+    ScopeExpectedRow("scope", Scope, COMPLETE) { parent: Node, child: Node, file: File, span: Span }
+    SemanticChildExpectedRow("semantic_child", SemanticChild, None) { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
+    SemanticSyntaxExpectedRow("semantic_syntax", SemanticSyntax, None) { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
+    SourceLocationExpectedRow("source_location", SourceLocation, COMPLETE) {
         id: Node, file: File, span: Span, start_line: Number, end_line: Number,
         start_byte: Number, end_byte: Number, start_column: Number, end_column: Number
     }
-    StringLiteralExpectedRow("string_literal") { occurrence: Node, owner: Node, value: Symbol, file: File, span: Span, import: Flag }
-    SyntaxChildExpectedRow("syntax_child") { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
-    SyntaxErrorExpectedRow("syntax_error") { id: Node, message: Symbol, phase: Symbol, impact: Symbol, code: Symbol, file: File, span: Span }
-    SyntaxTreeExpectedRow("syntax_tree") { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
+    StringLiteralExpectedRow("string_literal", StringLiteral, COMPLETE) { occurrence: Node, owner: Node, value: Symbol, file: File, span: Span, import: Flag }
+    SyntaxChildExpectedRow("syntax_child", SyntaxChild, None) { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
+    SyntaxErrorExpectedRow("syntax_error", SyntaxError, COMPLETE) { id: Node, message: Symbol, phase: Symbol, impact: Symbol, code: Symbol, file: File, span: Span }
+    SyntaxTreeExpectedRow("syntax_tree", SyntaxTree, None) { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
 }
 
 /// Converts a byte offset into one-based `(line, column)`.
@@ -356,53 +395,62 @@ pub(crate) fn offset_to_point(bytes: &[u8], offset: Offset) -> Point {
     Point { line, column }
 }
 
-/// Decodes a `Symbol` into `Cell::Name` or `Cell::Unknown`.
-fn decode_symbol(symbol: Symbol, lookup: &FrozenDictionary, unknowns: &[UnknownName]) -> Cell {
-    if symbol == NO_SYMBOL {
+/// Dictionary and source evidence used to decode a row.
+struct DecodeContext<'a> {
+    /// Frozen dictionary snapshot.
+    lookup: &'a Dictionary,
+    /// Source bytes for span decoding.
+    bytes: &'a [u8],
+    /// Display path for single-file reads.
+    shown: &'a str,
+    /// Declared unknown reasons.
+    unknowns: &'a [UnknownName],
+}
+
+/// Dictionary and source evidence used to decode a row.
+fn decode_symbol(symbol: Symbol, context: &DecodeContext<'_>) -> Cell {
+    if symbol == Symbol::NO_SYMBOL {
         return Cell::Name(String::new());
     }
-    if let Some(term) = TermsService
+    if let Some(term) = ryo_provider_fixtures::terms(QuietKit)
         .declared_terms()
         .find(|each| each.symbol == symbol)
     {
         return Cell::Name(<&str>::from(term.text).to_owned());
     }
-    for unknown in unknowns {
-        if TermsService.unknown_symbol(unknown.reason) == symbol {
-            return Cell::Unknown(<&str>::from(unknown.text).to_owned());
+    for item in context.unknowns {
+        if ryo_provider_fixtures::terms(QuietKit).unknown_symbol(item.reason) == symbol {
+            return Cell::Unknown(<&str>::from(item.text).to_owned());
         }
     }
-    let raw = <&[u8]>::from(lookup.text(TextId::from(u32::from(symbol))));
+    let raw = <&[u8]>::from(TextBytes::from(
+        &context.lookup[TextId::from(u32::from(symbol))],
+    ));
     Cell::Name(String::from_utf8_lossy(raw).into_owned())
 }
 
-/// Decodes one `CellWord` of `kind`.
-fn decode_word(
-    kind: CellKind,
-    word: CellWord,
-    lookup: &FrozenDictionary,
-    bytes: &[u8],
-    shown: &str,
-    unknowns: &[UnknownName],
-) -> Cell {
-    match CellsService.decode(kind, word) {
-        Value::Node(node_id) => Cell::Node(u32::from(CellsService.node_position(node_id))),
-        Value::Symbol(symbol) => decode_symbol(symbol, lookup, unknowns),
+/// Decodes one `CellWord` of `kind` using `context`.
+fn decode_word(kind: CellKind, word: CellWord, context: &DecodeContext<'_>) -> Cell {
+    match ryo_provider_fixtures::cells(QuietKit).decode(kind, word) {
+        Value::Node(node_id) => Cell::Node(u32::from(
+            ryo_provider_fixtures::cells(QuietKit).node_position(node_id),
+        )),
+        Value::Symbol(symbol) => decode_symbol(symbol, context),
         Value::Name(_) => Cell::Name(String::new()),
         Value::File(file_id) => {
-            if file_id == NO_FILE {
+            if file_id == FileId::NO_FILE {
                 Cell::File(String::new())
             } else {
-                Cell::File(shown.to_owned())
+                Cell::File(context.shown.to_owned())
             }
         }
         Value::Span(span_val) => {
-            if span_val == NO_SPAN {
+            if span_val == ByteSpan::NO_SPAN {
                 Cell::Unlocated
             } else {
                 Cell::Span(
-                    offset_to_point(bytes, span_val.start),
-                    offset_to_point(bytes, span_val.end),
+                    offset_to_point(context.bytes, span_val.start),
+                    offset_to_point(context.bytes, span_val.end),
                 )
             }
         }
@@ -411,96 +459,186 @@ fn decode_word(
     }
 }
 
-/// Decodes every row submitted to `sink` using column `kinds` and frozen dictionary `lookup`.
-#[must_use = "decodes columnar CellWords into typed Cell rows"]
+/// Decodes columns pushed to `ColumnSink` into sorted rows of `Cell`.
+#[must_use = "decodes columnar cells into sorted rows"]
 pub(crate) fn decode_columns(
     sink: &ColumnSink,
     kinds: &[CellKind],
-    lookup: &FrozenDictionary,
-    bytes: &[u8],
+    lookup: &Dictionary,
+    text: &[u8],
     shown: &str,
     unknowns: &[UnknownName],
 ) -> Vec<Vec<Cell>> {
     if sink.columns.is_empty() {
         return Vec::new();
     }
-    assert_eq!(
-        sink.columns.len(),
-        kinds.len(),
-        "submitted column count must match catalog schema"
-    );
+    assert_eq!(sink.columns.len(), kinds.len(), "catalog column count");
+    let context = DecodeContext {
+        lookup,
+        bytes: text,
+        shown,
+        unknowns,
+    };
     let row_count = sink.columns.first().map_or(0, Vec::len);
+    assert!(
+        sink.columns.iter().all(|column| column.len() == row_count),
+        "ragged catalog columns"
+    );
     let mut rows = Vec::with_capacity(row_count);
     for row_idx in 0..row_count {
         let mut row = Vec::with_capacity(kinds.len());
-        for (col_idx, &kind) in kinds.iter().enumerate() {
-            let word = sink
-                .columns
-                .get(col_idx)
-                .and_then(|col| col.get(row_idx))
-                .copied()
-                .unwrap_or_else(|| CellWord::from(0_u64));
-            row.push(decode_word(kind, word, lookup, bytes, shown, unknowns));
+        for (col_idx, kind) in kinds.iter().enumerate() {
+            if let Some(word) = sink.columns.get(col_idx).and_then(|col| col.get(row_idx)) {
+                row.push(decode_word(*kind, *word, &context));
+            }
         }
         rows.push(row);
     }
+    rows.sort();
     rows
 }
 
-/// Loads `tests/fixtures/unreachable_kinds.tsv` into a set of exempt spelled kind names.
-pub(crate) fn load_unreachable_kinds(fixtures_root: &Path) -> Result<BTreeSet<String>, String> {
+/// Parses `tests/fixtures/unreachable_kinds.tsv`, rejecting malformed lines, empty reasons, or
+/// duplicate entries.
+pub(crate) fn load_unreachable_kinds(
+    fixtures_root: &Path,
+) -> Result<BTreeMap<String, String>, String> {
     let path = fixtures_root.join("unreachable_kinds.tsv");
     let text =
         std::fs::read_to_string(&path).map_err(|err| format!("read {}: {err}", path.display()))?;
-    let mut exempt = BTreeSet::new();
-    for line in text
-        .lines()
-        .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
-    {
-        if let Some(kind_name) = line.split('\t').next() {
-            let _: bool = exempt.insert(kind_name.to_owned());
+    let mut entries = BTreeMap::new();
+    for (line_no, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split('\t');
+        let (Some(kind), Some(reason), None) = (parts.next(), parts.next(), parts.next()) else {
+            return Err(format!(
+                "malformed line {} in {}: expected `<kind>\\t<reason>`, got `{line}`",
+                line_no + 1,
+                path.display()
+            ));
+        };
+        if kind.trim().is_empty() || reason.trim().is_empty() {
+            return Err(format!(
+                "empty kind or reason on line {} in {}",
+                line_no + 1,
+                path.display()
+            ));
+        }
+        if entries.insert(kind.to_owned(), reason.to_owned()).is_some() {
+            return Err(format!("duplicate kind `{kind}` in {}", path.display()));
         }
     }
-    Ok(exempt)
+    Ok(entries)
 }
 
-/// Records every spelled kind present in `tree` into `seen`.
+/// Records every spelled kind seen with a present token word in `tree` into `seen_spelled`.
 pub(crate) fn record_spelled_kinds(
-    linked: &LanguageConnection,
-    tree: &FileTree,
-    seen: &mut BTreeSet<u16>,
+    tree: &FileColumns,
+    words: &[Symbol],
+    kinds: &[NameText<'static>],
+    seen_spelled: &mut BTreeSet<u16>,
 ) {
-    let walk = linked.walk();
-    let total = usize::from(tree.element_count());
+    let total = usize::from(FileSummary::from(tree).elements);
     for raw in 0..total {
-        let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-        let bits = tree.kind_of(pos);
-        if walk.spells(bits) == TextCarriage::Carries {
-            let _: bool = seen.insert(u16::from(bits));
+        let sym = words.get(raw).copied().unwrap_or(Symbol::NO_SYMBOL);
+        if sym == Symbol::NO_SYMBOL {
+            continue;
         }
+        let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
+        let kind = u16::from(Element::from((tree, pos)).kind);
+        assert!(usize::from(kind) < kinds.len(), "kind outside vocabulary");
+        let _: bool = seen_spelled.insert(kind);
     }
 }
 
-/// Verifies every spelled grammar kind was observed or listed in `unreachable_kinds.tsv`.
+/// Verifies that every spelled kind in `linked.as_ref().walk.as_ref().vocabulary().kinds` is either seen in
+/// `seen_spelled` or listed in `unreachable`, and that no entry in `unreachable` is stale or non-spelled.
 pub(crate) fn verify_spelled_kind_coverage(
-    linked: &LanguageConnection,
-    seen: &BTreeSet<u16>,
-    exempt: &BTreeSet<String>,
-) {
-    let walk = linked.walk();
-    let vocab = walk.vocabulary();
+    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
+    seen_spelled: &BTreeSet<u16>,
+    unreachable: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    let walk = linked.as_ref().walk.as_ref();
+    let vocabulary = walk.vocabulary();
+    let mut all_spelled = BTreeSet::new();
     let mut missing = Vec::new();
-    for (idx, name) in vocab.kinds.0.iter().enumerate() {
-        let code = u16::try_from(idx).unwrap_or(u16::MAX);
-        if walk.spells(KindBits::from(code)) == TextCarriage::Carries
-            && !seen.contains(&code)
-            && !exempt.contains(<&str>::from(*name))
-        {
-            missing.push(<&str>::from(*name));
+    for (idx, name_text) in vocabulary.kinds.0.iter().enumerate() {
+        let bits = KindBits::from(u16::try_from(idx).unwrap_or(u16::MAX));
+        if walk.spells(bits) == TextCarriage::Carries {
+            let name = <&str>::from(*name_text);
+            let _: bool = all_spelled.insert(name);
+            let seen = seen_spelled.contains(&u16::from(bits));
+            let exempt = unreachable.contains_key(name);
+            if seen && exempt {
+                return Err(format!("stale unreachable_kinds.tsv entry: {name}"));
+            }
+            if !seen && !exempt {
+                missing.push(name);
+            }
         }
     }
-    assert!(
-        missing.is_empty(),
-        "spelled grammar kinds never observed in fixture corpus: {missing:?}"
-    );
+    for kind in unreachable.keys() {
+        if !all_spelled.contains(kind.as_str()) {
+            return Err(format!(
+                "unreachable_kinds.tsv lists `{kind}` which is not a spelled kind in vocabulary()"
+            ));
+        }
+    }
+    if !missing.is_empty() {
+        return Err(format!(
+            "spelled kinds missing from fixture walks and unreachable_kinds.tsv: {missing:?}"
+        ));
+    }
+    Ok(())
 }
+
+/// Build the provider with the same instrumentation for files and dictionaries.
+pub(crate) fn provider<I>(
+    kit: I,
+) -> Result<LanguageConnection<impl NumberedServicePort, impl LinkedServicePort>, FixedNamesError>
+where
+    I: Instruments,
+{
+    let project_kit = kit.clone();
+    let dependencies = move || ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(project_kit.clone()),
+        context: ryo_language::author::concepts::project_context::factory::new(project_kit.clone()),
+    };
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit.clone());
+    let trees = ryo_provider_fixtures::trees(kit.clone());
+    let words = dictionaries.clone();
+    let lookup = FileTrees::lookup(&trees).clone();
+    let selected =
+        ryo_language::factory::new(kit.clone(), dependencies, move |observer: I| TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: ryo_provider_fixtures::cells(observer.clone()),
+            source: wiring::source(observer.clone()),
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer.clone(),
+                words.clone(),
+                ryo_provider_fixtures::cells(observer.clone()),
+            ),
+            relations: ryo_language::author::concepts::targets::factory::new(observer.clone()),
+        });
+    ryo_markdown::factory::new(
+        selected,
+        dictionaries,
+        ryo_provider_fixtures::cells(kit.clone()),
+        ryo_provider_fixtures::catalog(kit.clone()),
+        ryo_provider_fixtures::description(kit.clone()),
+        &ryo_language::walk::concepts::registrar::factory::new(
+            ryo_language::author::concepts::token_words::factory::new(
+                wiring::table(kit.clone()),
+                kit.clone(),
+            ),
+            trees,
+            kit,
+        ),
+    )
+}
+
+ryo_replay::provider_fixture!(provider);

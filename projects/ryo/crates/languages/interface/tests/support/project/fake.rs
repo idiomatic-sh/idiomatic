@@ -1,13 +1,29 @@
 //! Local `ProjectUseCase` doubles and `RowWriter` sink for `ryo_language` contract suites.
-
-use crate::subject::project::interface::ProjectUseCase;
-use crate::subject::{
-    AbsenceCause, Bytes, DependencyFingerprint, EntryObservation, FileId, FilePath, ManifestName,
-    ManifestReader, Missing, ObservedEntries, ObservedEntryState, PrimaryFileRole,
-    ProjectDependency, ProjectDependencyState, ProjectEntries, ProjectError, ProjectRequest,
-    Refused, ReportText, Resolved, RowWriter, Rows, SourcePath, Support, Symbols, ToolMessage,
-    WorkspaceMember, WorkspaceMemberRow, absent, reads_manifests,
+use crate::subject::author::concepts::symbol_table::types::Symbols;
+use crate::subject::author::types::{
+    Bytes, DependencyFingerprint, EntryObservation, FilePath, ManifestName, ObservedEntries,
+    ObservedEntryState, PrimaryFileRole, ProjectDependency, ProjectDependencyState, ProjectEntries,
+    SourcePath, ToolMessage,
 };
+use crate::subject::connection::concepts::manifest::interface::ManifestReader;
+use crate::subject::connection::concepts::manifest::types::{
+    ProjectRequest, Refused, Resolved, Support,
+};
+use crate::subject::connection::errors::ProjectError;
+use crate::subject::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use core::marker::PhantomData;
+use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
+use ryo_language::connection::concepts::manifest::types::PerFileSupport;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
+use ryo_language::project::concepts::provider::interface::PerFileHandle;
+use ryo_language::project::concepts::provider::interface::PerFileServicePort as PerFileProject;
+use ryo_relations::catalog::schema::{WorkspaceMember, WorkspaceMemberRow};
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::row_writer::types::{Missing, ReportText};
+use ryo_relations::rows::interface::RowsServicePort as Rows;
+use ryo_relations::terms::types::AbsenceCause;
 use std::sync::{Arc, Mutex};
 
 /// Manifest basename recognized by `FixtureProject`.
@@ -63,8 +79,8 @@ macro_rules! project_skip_workspace_member {
     };
     (@one workspace_member WorkspaceMember) => {};
     (@one $module:ident $variant:ident) => {
-        fn $module(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived>> {
-            absent(AbsenceCause::NoManifests)
+        fn $module<Worker>(&self) -> Support<ManifestReader<::ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: ManifestServicePort {
+            Support::from(AbsenceCause::NoManifests)
         }
     };
 }
@@ -123,12 +139,13 @@ impl FixtureProject {
     }
 }
 
-impl ProjectUseCase for FixtureProject {
-    type Derived = Vec<MemberPair>;
+impl PerFileProject for FixtureProject {
+    const SUPPORT: PerFileSupport = PerFileSupport::Supported;
+    const RELATIONS: &'static [Relation] = &[Relation::WorkspaceMember];
 
     fn file_entries(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         file: FileId,
         _bytes: &Bytes,
         out: &mut ProjectEntries,
@@ -141,12 +158,12 @@ impl ProjectUseCase for FixtureProject {
 
     fn file_rows(
         &self,
-        request: &ProjectRequest,
+        request: &ProjectRequest<'_>,
         file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
         _symbols: &mut Symbols,
-        rows: &mut impl RowWriter,
+        rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Rows::<WorkspaceMemberRow>::write(
             rows,
@@ -156,9 +173,22 @@ impl ProjectUseCase for FixtureProject {
             },
         );
         Ok(Resolved {
-            observed_entries: request.observed_entries.as_slice().to_vec(),
+            observed_entries: request.observed_entries.as_ref().to_vec(),
             ..Resolved::default()
         })
+    }
+}
+
+impl ProjectUseCase for FixtureProject {
+    type Derived = Vec<MemberPair>;
+    type PerFile = Self;
+
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
+        observed.as_ref()
+    }
+
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+        PerFileHandle::Supported(self)
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -181,19 +211,24 @@ impl ProjectUseCase for FixtureProject {
         }
     }
 
-    fn project_entries(&self, _request: &ProjectRequest, out: &mut ProjectEntries) {
-        let manifest = self.manifests()[0];
-        out.0
-            .push(FilePath::from(<&str>::from(manifest).to_owned()));
-        out.0.push(FilePath::from("shared-entry.lock".to_owned()));
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
+        ProjectEntrySource::Provider(self, |project, _request, out| {
+            let manifest = project.manifests()[0];
+            out.0
+                .push(FilePath::from(<&str>::from(manifest).to_owned()));
+            out.0.push(FilePath::from("shared-entry.lock".to_owned()));
+        })
     }
 
-    fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<Self::Derived>, ProjectError> {
+    fn resolve(
+        &self,
+        request: &ProjectRequest<'_>,
+    ) -> Result<Resolved<Self::Derived>, ProjectError> {
         {
             let mut log = self.seen_notes.lock().expect("lock seen notes");
             log.clear();
-            for note in &request.notes {
-                log.push(<&[u8]>::from(note.as_slice()).to_vec());
+            for note in request.notes {
+                log.push(<&[u8]>::from(*note).to_vec());
             }
         }
         match &self.mode {
@@ -214,7 +249,7 @@ impl ProjectUseCase for FixtureProject {
             ProjectMode::Unlisted(path) => {
                 return Ok(Resolved {
                     unlisted: vec![path.clone()],
-                    observed_entries: request.observed_entries.as_slice().to_vec(),
+                    observed_entries: request.observed_entries.as_ref().to_vec(),
                     ..Resolved::default()
                 });
             }
@@ -261,16 +296,21 @@ impl ProjectUseCase for FixtureProject {
             refused,
             unlisted: Vec::new(),
             consulted,
-            observed_entries: request.observed_entries.as_slice().to_vec(),
+            observed_entries: request.observed_entries.as_ref().to_vec(),
             derived,
         })
     }
 
-    fn workspace_member(&self) -> Support<ManifestReader<WorkspaceMember, Self::Derived>> {
-        reads_manifests::<FixtureMembers>()
+    fn workspace_member<Worker>(
+        &self,
+    ) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(PhantomData::<(FixtureMembers, _)>)
     }
 
-    ryo_language::each_relation!(project_skip_workspace_member);
+    ryo_relations::each_relation!(project_skip_workspace_member);
 }
 
 /// Concrete `RowWriter` sink collecting `WorkspaceMemberRow` rows and partial reports.
@@ -305,7 +345,7 @@ macro_rules! sink_impls {
             }
             fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
                 self.partial_files.push((
-                    ryo_language::NO_FILE,
+                    FileId::NO_FILE,
                     <&str>::from(report).to_owned(),
                     missing,
                 ));
@@ -320,12 +360,26 @@ macro_rules! sink_impls {
         }
     };
     (@one $module:ident $row:ident) => {
-        impl Rows<::ryo_relations::$module::$row> for ProjectRowSink {
-            fn write(&mut self, _: ::ryo_relations::$module::$row) {}
+        impl Rows<::ryo_relations::catalog::schema::$row> for ProjectRowSink {
+            fn write(&mut self, _: ::ryo_relations::catalog::schema::$row) {}
             fn partial(&mut self, _: ReportText<'_>, _: Missing) {}
             fn partial_at(&mut self, _: FileId, _: ReportText<'_>, _: Missing) {}
         }
     };
 }
 
-ryo_language::each_relation!(sink_impls);
+ryo_relations::each_relation!(sink_impls);
+
+/// Rows from the two readable fixture manifests, in link order.
+pub(crate) fn expected_members() -> [WorkspaceMemberRow; 2] {
+    [
+        WorkspaceMemberRow {
+            workspace: FileId::from(1_u32),
+            package: FileId::from(11_u32),
+        },
+        WorkspaceMemberRow {
+            workspace: FileId::from(2_u32),
+            package: FileId::from(22_u32),
+        },
+    ]
+}

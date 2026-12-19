@@ -2,7 +2,7 @@
 // Every edge of the graphs of the module and of its five functions: `f`'s loop backedge, `t`'s `catch` (error-explicit) and
 // `finally` (finalize) edges, the edges into the blocks after `h`'s `return;` and `l`'s `break outer;` (unreachable).
 
-use super::super::contract::{Expected, FlowEdgeExpectedRow, expected_rows, file, name, number};
+use super::super::reading::{Expected, FlowEdgeExpectedRow, expected_rows, file, name, number};
 
 /// The rows, in the order the language gives them.
 const ROWS: &[FlowEdgeExpectedRow] = &[

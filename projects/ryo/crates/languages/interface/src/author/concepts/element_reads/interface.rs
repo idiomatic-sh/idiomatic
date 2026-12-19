@@ -1,12 +1,12 @@
 //! Contract for read-only traversal of a file's element table.
 
 use super::types::{Children, Elements, FirstToken};
-use ryo_relations::Symbol;
-use ryo_table::{Count, Offset, Position};
-use ryo_tree::{ChildOrdinal, Diagnostic, Flags, KindBits};
+use ryo_relations::terms::types::Symbol;
+use ryo_table::table::types::{Count, Offset, Position};
+use ryo_tree::tree_read::types::{ChildOrdinal, Diagnostic, Flags, KindBits};
 
 /// Read-only access to the columns, children, and diagnostics of an `Elements` table.
-pub trait ElementReads {
+pub trait ElementReadsServicePort {
     /// Iterates direct children of `parent` in source order, skipping each child's subtree.
     fn children<'e>(&self, elements: &'e Elements, parent: Position) -> Children<'e>;
 

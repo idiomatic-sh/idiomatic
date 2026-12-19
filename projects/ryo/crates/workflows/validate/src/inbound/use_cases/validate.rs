@@ -2,12 +2,13 @@
 
 pub(crate) mod constants;
 pub mod errors;
+pub(crate) mod factory;
 pub mod interface;
-mod service;
 pub mod types;
-pub mod use_case;
+mod use_case;
 
 #[cfg(test)]
-mod service_test;
+pub(crate) mod fixtures;
+
 #[cfg(test)]
 mod use_case_test;

@@ -1,34 +1,25 @@
 # idiomatic-sh-ryo-sdk
 
-Public Rust SDK composing Ryo query execution, tabular runs, and query validation.
+The Ryo Rust SDK lets applications validate queries, collect findings and retrieve rows. It connects the registered language providers to the query engine so callers can work directly with Rust values. For a custom validation workflow and recorder, add `idiomatic-sh-ryo-validate` and `idiomatic-instrumentation` at versions compatible with the SDK. Pass implementations of `ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase` and `instrumentation::Instruments` to `ryo::factory::new`, then import `ryo::query::ValidateEntryServicePort` to call `validate`. Custom report sinks implement `ryo::query::report::ReportEntryServicePort` and are wrapped via `ryo::query::ReportAdapter::custom`. Findings caches are configured with `ryo::query::CacheAdapter`.
 
-## Usage
-
-Register languages, construct a `Linter` with a worker pool and cache, and run or validate RyoQL queries.
+## Usage example
 
 ```rust
 use ryo::query::{
-    InstrumentsOff, LanguageRegistrations, Linter, QueryText, RyoQlQuery, ValidateRequest,
-    Validator, WorkerPool, cache,
+    LanguageRegistrations, QueryTextSchema, RyoQlQuery, ValidateRequest, Validator,
 };
 
-let languages = LanguageRegistrations::default();
-let pool = WorkerPool::current_thread(InstrumentsOff);
-let linter = Linter::new(languages.clone(), pool, cache::off());
-assert!(linter.lint(Vec::new()).is_empty());
+let validator = Validator::new(LanguageRegistrations::instrumented(instrumentation::Off));
+let source = r#"let files = select path from "filesystem.file";
+emit files subject "path" key("path");"#;
+let request = ValidateRequest {
+    text: RyoQlQuery::try_from(QueryTextSchema::from(source.to_owned())).unwrap(),
+    hosted: vec![],
+    observations: vec![],
+    named: vec![],
+};
 
-let query = RyoQlQuery::try_from(QueryText::from(String::from(
-    "let files = select path from \"filesystem.file\";\nemit files subject \"path\" key(\"path\");",
-)))
-.expect("valid RyoQL");
-let validator = Validator::new(languages);
-let report = validator
-    .validate(ValidateRequest {
-        text: query,
-        hosted: Vec::new(),
-        observations: Vec::new(),
-        named: Vec::new(),
-    })
-    .expect("query validates");
-assert!(u64::from(report.steps) >= 1);
+let report = validator.validate(request).unwrap();
+assert_eq!(report.relations.len(), 1);
+assert_eq!(report.relations[0].as_ref(), "filesystem.file");
 ```

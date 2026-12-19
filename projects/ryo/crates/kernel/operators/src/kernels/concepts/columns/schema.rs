@@ -1,14 +1,15 @@
 //! Data contracts for opened physical input columns and single-row output views.
-use ryo_table::{ColumnNumber, Count};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, Count};
 
-/// Four physical cursor slots cover common scalar and composite partition keys on the stack.
-pub(crate) const INLINE_COLUMNS: usize = 4;
+/// Eight physical cursor slots cover common joins, walks, worklists and composite partition keys on the stack.
+pub(crate) const INLINE_COLUMNS: usize = 8;
 
 /// Eight inline physical column slots cover common joins, walks and graph indices without allocating.
 pub(crate) const INLINE_OPEN: usize = 8;
 
 /// One physical column cursor cached for the current operator invocation.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct OpenedColumn<C> {
     /// Physical ordinal of the opened column.
     pub column: ColumnNumber,
@@ -17,16 +18,27 @@ pub(crate) struct OpenedColumn<C> {
 }
 
 /// Deduplicate physical column bindings within one input table without allocating for common widths.
-pub(crate) struct OpenedColumns<C> {
+#[derive(Debug)]
+pub struct OpenedColumns<C> {
     /// Stack-resident entries for up to `INLINE_OPEN` distinct columns.
-    pub inline: [Option<OpenedColumn<C>>; INLINE_OPEN],
+    pub(crate) inline: [Option<OpenedColumn<C>>; INLINE_OPEN],
     /// Number of populated inline slots.
-    pub len: Count,
+    pub(crate) len: Count,
     /// Additional columns beyond the inline prefix.
-    pub overflow: Vec<OpenedColumn<C>>,
+    pub(crate) overflow: Vec<OpenedColumn<C>>,
 }
 
+impl<C> Default for OpenedColumns<C> {
+    fn default() -> Self {
+        Self {
+            inline: [const { None }; INLINE_OPEN],
+            len: 0_usize.into(),
+            overflow: Vec::new(),
+        }
+    }
+}
 /// Values bound once per physical column; wide declared keys retain their full width.
+#[derive(Debug)]
 pub(crate) enum BoundCursors<C> {
     /// No partition tuple was declared.
     Empty,
@@ -51,26 +63,37 @@ impl<C> AsRef<[C]> for BoundCursors<C> {
     }
 }
 
-/// Short-lived view for one result. A zero-width view still has one row.
-pub(crate) struct Row<K, V> {
-    /// Number of columns in the result.
-    pub width: Count,
-    /// Logical kind at each output ordinal.
-    pub kind: K,
-    /// Value at each output ordinal.
-    pub value: V,
+impl<C: Copy> From<&[C]> for BoundCursors<C> {
+    fn from(values: &[C]) -> Self {
+        let Some((&first, rest)) = values.split_first() else {
+            return Self::Empty;
+        };
+        if values.len() > INLINE_COLUMNS {
+            return Self::Wide(values.to_vec());
+        }
+        let mut slots = [first; INLINE_COLUMNS];
+        for (slot, &cursor) in slots.iter_mut().skip(1).zip(rest) {
+            *slot = cursor;
+        }
+        Self::Short {
+            slots,
+            width: values.len().into(),
+        }
+    }
 }
 
-/// A single-row column cursor.
-pub(crate) struct Single<'a, V> {
-    /// Read the original row only when the consumer asks for its value.
-    pub read: &'a V,
-    /// Projected source column.
-    pub column: ColumnNumber,
+/// A resolved output column uses the reader for its side.
+pub(crate) enum Pick<Cursor> {
+    /// A column of the left source.
+    Left(Cursor),
+    /// A column of the right source.
+    Right(Cursor),
 }
-impl<V> Copy for Single<'_, V> {}
-impl<V> Clone for Single<'_, V> {
-    fn clone(&self) -> Self {
-        *self
-    }
+
+/// One projected output with its bound reader and logical kind.
+pub(crate) struct ProjectedColumn<Cursor> {
+    /// Logical cell kind carried through to the output.
+    pub kind: CellKind,
+    /// Reader for the paired row on the selected input side.
+    pub source: Pick<Cursor>,
 }

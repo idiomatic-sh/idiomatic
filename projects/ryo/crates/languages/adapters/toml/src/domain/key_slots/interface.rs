@@ -5,7 +5,7 @@ use ryo_language::Position;
 use std::collections::HashMap;
 
 /// Operations hashing decoded key text and updating key-to-child mappings.
-pub(crate) trait KeySlots {
+pub(crate) trait KeySlotsServicePort {
     /// The hash of a key's text, as `how` hashes it.
     fn hashed(&self, how: KeyDigestKind, text: KeyText<'_>) -> KeyId;
 
@@ -17,4 +17,7 @@ pub(crate) trait KeySlots {
         part: Position,
         child: Child,
     );
+
+    /// Drop each key while retaining the allocated table.
+    fn clear(&self, children: &mut HashMap<ChildKey, NamedKey>);
 }

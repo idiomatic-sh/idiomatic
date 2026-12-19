@@ -1,8 +1,9 @@
 //! The `judge` port.
 
 pub(crate) mod adapters;
-pub mod factory;
-pub mod interface;
+pub(crate) mod constants;
+pub(crate) mod interface;
+pub(crate) mod types;
 
 #[cfg(test)]
 pub(crate) mod fixtures;

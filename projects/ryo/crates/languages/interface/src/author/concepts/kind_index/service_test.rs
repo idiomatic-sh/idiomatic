@@ -1,13 +1,18 @@
 //! Unit tests for the `kinds!` macro (4 cases) and `index_kinds`.
+use super::interface::KindIndexServicePort;
+use super::service;
+use crate::author::concepts::builders::interface::BuildersServicePort as _;
+use crate::author::types_test::author_fixture;
+use ryo_table::table::types::NameText;
 
-use super::service::index_kinds;
-use crate::author::concepts::builders::interface::Builders as _;
-use crate::author::concepts::builders::service::BuildersService;
 use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
-use ryo_table::{Count, Offset, Position};
-use ryo_tree::KindBits;
+use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
+use ryo_table::table::types::{Count, Offset, Position};
+use ryo_tree::tree_read::types::KindBits;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Fixture node kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,7 +156,7 @@ mod with_extras {
 mod without_extras {
     use super::{Node, Plain, Token};
 
-    crate::kinds!(pub(super) Plain { Node(Node), Token(Token) } unknown Plain::Token(Token::Space));
+    crate::kinds!(@codes pub(super) Plain { Node(Node), Token(Token) } unknown Plain::Token(Token::Space));
 }
 
 #[expect(
@@ -167,6 +172,9 @@ mod with_further {
 
 #[test]
 fn the_nodes_are_numbered_first_then_the_tokens_then_the_extras_and_each_reads_back() {
+    const TOKEN: KindBits = with_extras::kind_bits(Kind::Token(Token::Word));
+    assert_eq!(u16::from(TOKEN).to_le_bytes(), [3, 0]);
+    assert_eq!(with_extras::kinds().count(), 6);
     let actual: Vec<String> = with_extras::kinds()
         .map(|kind| {
             let bits = with_extras::kind_bits(kind);
@@ -252,26 +260,33 @@ fn a_number_no_kind_has_is_the_unknown_kind() {
 fn index_kinds_groups_positions_by_kind_in_order() {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     {
-        let mut builder =
-            BuildersService.table_builder(&mut elements, &mut symbols, ByteSlice::from(&b"ab"[..]));
-        BuildersService.enter_node(&mut builder, KindBits::from(2_u16), Offset::from(0_u32));
-        BuildersService.token(
+        let mut builder = author_fixture::writer(Off).table_builder(
+            &mut elements,
+            &mut symbols,
+            ByteSlice::from(&b"ab"[..]),
+        );
+        author_fixture::writer(Off).enter_node(
+            &mut builder,
+            KindBits::from(2_u16),
+            Offset::from(0_u32),
+        );
+        author_fixture::writer(Off).token(
             &mut builder,
             KindBits::from(1_u16),
             Offset::from(0_u32),
             Offset::from(1_u32),
         );
-        BuildersService.token(
+        author_fixture::writer(Off).token(
             &mut builder,
             KindBits::from(2_u16),
             Offset::from(1_u32),
             Offset::from(2_u32),
         );
-        BuildersService.leave_node(&mut builder, Offset::from(2_u32));
+        author_fixture::writer(Off).leave_node(&mut builder, Offset::from(2_u32));
     }
-    index_kinds(&mut elements);
+    service::index_kinds(&mut elements);
     assert_eq!(
-        elements.inner().engine.kind_start,
+        elements.0.engine.kind_start,
         vec![
             Count::from(0_usize),
             Count::from(0_usize),
@@ -281,7 +296,7 @@ fn index_kinds_groups_positions_by_kind_in_order() {
         "kind_start marks cumulative buckets"
     );
     assert_eq!(
-        elements.inner().engine.kind_order,
+        elements.0.engine.kind_order,
         vec![
             Position::from(1_u32),
             Position::from(0_u32),
@@ -289,4 +304,99 @@ fn index_kinds_groups_positions_by_kind_in_order() {
         ],
         "kind_order groups positions in ascending order within each kind"
     );
+}
+
+#[test]
+fn vocabulary_batches_preserve_every_kind_in_numeric_order() {
+    check(&super::factory::new(Off));
+    let kit = Off;
+    for (names, expected) in [
+        (kind_names(&kit), "document key-value equals word space"),
+        (
+            with_extras::kind_names(&kit),
+            "document key-value equals word space error",
+        ),
+        (
+            with_further::kind_names(&kit),
+            "document key-value equals word space error equals word space",
+        ),
+    ] {
+        let actual = names.0.into_iter().map(<&str>::from).collect::<Vec<_>>();
+        assert_eq!(actual, expected.split_whitespace().collect::<Vec<_>>());
+    }
+}
+
+#[derive(Clone, Default)]
+struct GrammarProbe(Arc<AtomicUsize>, Arc<Mutex<Vec<PointName>>>);
+
+impl Instruments for GrammarProbe {
+    type Start = PointName;
+    fn enter(&self, point: Self::Start) -> Self::Start {
+        self.1
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(point);
+        point
+    }
+    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
+        self.1
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(start);
+    }
+    fn measure_leaf<T>(&self, point: Self::Start, operation: impl FnOnce() -> T) -> T {
+        self.1
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(point);
+        operation()
+    }
+    fn outcome(&self, _point: Self::Start, _outcome: OutcomeName) {}
+    fn measure_with_counts<T>(
+        &self,
+        _point: Self::Start,
+        _counts: &[MeasurementCount],
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        let _previous = self.0.fetch_add(1, Ordering::SeqCst);
+        operation()
+    }
+}
+
+#[test]
+fn preparing_vocabulary_does_not_dispatch_a_second_lending_component() {
+    let probe = GrammarProbe::default();
+    let _names = with_extras::kind_names(&probe);
+    assert_eq!(probe.0.load(Ordering::SeqCst), 0);
+    let outer = PointName::from(concat!(module_path!(), "::with_extras::kind_names"));
+    let inner = PointName::from(
+        "ryo_language::author::concepts::kind_index::service::KindIndexService.collect_names",
+    );
+    assert_eq!(
+        *probe.1.lock().unwrap_or_else(PoisonError::into_inner),
+        [outer, inner, outer],
+        "one selected kind collection inside the provider clock"
+    );
+}
+
+crate::kinds!(@names pub(super), without_extras);
+
+#[test]
+fn split_vocabulary_runs_once_under_the_collecting_module() {
+    let probe = GrammarProbe::default();
+    let _names = kind_names(&probe);
+    let outer = PointName::from(concat!(module_path!(), "::kind_names"));
+    let inner = PointName::from(
+        "ryo_language::author::concepts::kind_index::service::KindIndexService.collect_names",
+    );
+    assert_eq!(
+        *probe.1.lock().unwrap_or_else(PoisonError::into_inner),
+        [outer, inner, outer]
+    );
+}
+
+fn check(service: &impl KindIndexServicePort) {
+    let names = service.collect_names(["root", "leaf", "root"].into_iter().map(NameText::from));
+    assert_eq!(names.0, ["root", "leaf", "root"].map(NameText::from));
+    assert_eq!(service.collect_names(std::iter::empty()).0.len(), 0);
 }

@@ -1,56 +1,144 @@
-//! Stateless service implementing per-file symbol interning and place lookup.
-
-use super::interface::SymbolTable;
+//! Worker-bound service implementing per-file symbol interning and place lookup.
+use super::interface::SymbolTableServicePort;
+use super::types::NoteWord;
 use super::types::{PlaceLookup, SymbolStorage, SymbolText, Symbols, SymbolsEngine};
 use crate::author::types::ByteSlice;
+#[cfg(test)]
+use crate::author::types::Bytes;
+use ryo_table::table::types::CellWord;
+
+use hashbrown::HashTable;
 use hashbrown::hash_table::OccupiedEntry;
+use instrumentation::Instruments;
 use rustc_hash::FxHasher;
-use ryo_relations::{
-    CROSS_FILE, CROSS_PLACE, NO_FILE, NO_SYMBOL, Name, NamePlace, Origin, Symbol, SymbolMeaning,
-    Terms as _, TermsService, TextHash,
+
+use ryo_relations::cells::types::{
+    FileId, Name, NamePlace, Origin, PlaceNumber, TextHash, WorkerNumber,
 };
-use ryo_table::{ByteSpan, NameText, Offset};
-use ryo_tree::KindBits;
+use ryo_relations::terms::interface::TermsServicePort;
+use ryo_relations::terms::types::{Symbol, SymbolMeaning, UnknownReason};
+use ryo_table::table::types::{ByteSpan, Count, NameText, Offset};
+use ryo_tree::tree_read::types::KindBits;
 use std::hash::Hasher as _;
 
-impl Symbols {
-    /// Borrows the internal engine for read access inside the crate.
-    #[inline]
-    pub(crate) fn engine(&self) -> &SymbolsEngine {
-        self.as_ref()
+/// Per-worker table with the caller's closed vocabulary.
+#[derive(Clone)]
+pub(super) struct SymbolTableService<T, I> {
+    /// Resolves closed terms.
+    terms: T,
+    /// Observes vocabulary work.
+    instruments: I,
+}
+impl<T: TermsServicePort, I: Instruments> SymbolTableService<T, I> {
+    /// Bind the worker’s term vocabulary and recorder.
+    pub(super) const fn new(terms: T, instruments: I) -> Self {
+        Self { terms, instruments }
     }
+}
+/// Symbol-table capacity above which vectors shrink back to `RETAIN_SYMBOLS` (hysteresis).
+const TRIGGER_SYMBOLS: usize = 65_536;
 
-    /// Borrows the internal engine mutably inside the crate.
-    #[inline]
-    pub(crate) fn engine_mut(&mut self) -> &mut SymbolsEngine {
-        self.as_mut()
-    }
+/// Retained symbol-table capacity after shrinking an oversized table.
+const RETAIN_SYMBOLS: usize = 4_096;
 
-    /// Wraps a constructed engine inside `Symbols` for crate tests.
-    #[cfg(test)]
-    #[inline]
-    pub(crate) fn from_engine(engine: SymbolsEngine) -> Self {
-        Self::from(engine)
+/// Derived-text byte capacity above which the buffer shrinks back to `RETAIN_DERIVED_BYTES` (`256 KiB`).
+const TRIGGER_DERIVED_BYTES: usize = 256 * 1024;
+
+/// Retained derived-text byte capacity after shrinking (`32 KiB`).
+const RETAIN_DERIVED_BYTES: usize = 32 * 1024;
+
+/// Sparse vocabulary/note vector capacity above which buffers shrink back to `RETAIN_SPARSE_SYMBOLS`.
+const TRIGGER_SPARSE_SYMBOLS: usize = 4_096;
+
+/// Retained sparse vocabulary/note capacity after shrinking.
+const RETAIN_SPARSE_SYMBOLS: usize = 512;
+
+/// Clears `vec` and shrinks it back to `retain` when its capacity exceeds `trigger`.
+#[inline]
+fn clear_and_shrink_vec<T>(vec: &mut Vec<T>, trigger: Count, retain: Count) {
+    vec.clear();
+    if vec.capacity() > usize::from(trigger) {
+        vec.shrink_to(usize::from(retain));
     }
 }
 
-/// Stateless unit service for `SymbolTable` operations.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SymbolTableService;
+impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTableService<T, I> {
+    fn intern_source(
+        &self,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        start: Offset,
+        end: Offset,
+    ) -> Symbol {
+        intern(symbols, source, start, end)
+    }
+    fn commit_name(&self, symbols: &mut Symbols, source: ByteSlice<'_>, start: Count) -> Symbol {
+        self.instruments.measure_leaf(
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SymbolTableService.commit_name)
+            )
+            .into(),
+            || {
+                let start_index = usize::from(start);
+                let engine = &mut symbols.0;
+                if start_index < usize::from(engine.committed) {
+                    return Symbol::NO_SYMBOL;
+                }
+                let Some(bytes) = engine.derived.as_ref().get(start_index..) else {
+                    return Symbol::NO_SYMBOL;
+                };
+                let text = ByteSlice::from(bytes);
+                let hash = hash_of(text);
+                let found = {
+                    let known: &SymbolsEngine = engine;
+                    known
+                        .index
+                        .find(u64::from(hash), |symbol| {
+                            bytes_of(known, source, *symbol) == Some(text)
+                        })
+                        .copied()
+                };
+                if let Some(existing) = found {
+                    engine.derived.as_mut().truncate(start_index);
+                    return existing;
+                }
+                let end_len = engine.derived.as_ref().len();
+                let place = ByteSpan {
+                    start: Offset::from(u32::try_from(start_index).unwrap_or(u32::MAX)),
+                    end: Offset::from(u32::try_from(end_len).unwrap_or(u32::MAX)),
+                };
+                insert_name(engine, place, hash, SymbolStorage::Derived)
+            },
+        )
+    }
 
-impl SymbolTable for SymbolTableService {
     fn clear_symbols(&self, symbols: &mut Symbols) {
-        let engine = symbols.engine_mut();
-        engine.start.clear();
-        engine.end.clear();
-        engine.hash.clear();
-        engine.index.clear();
-        engine.storage.clear();
-        engine.derived.as_mut_vec().clear();
-        engine.vocabulary.clear();
-        engine.places.clear();
-        engine.notes.indexed.clear();
-        engine.notes.listed.clear();
+        let trigger_syms = Count::from(TRIGGER_SYMBOLS);
+        let retain_syms = Count::from(RETAIN_SYMBOLS);
+        let trigger_sparse = Count::from(TRIGGER_SPARSE_SYMBOLS);
+        let retain_sparse = Count::from(RETAIN_SPARSE_SYMBOLS);
+        let engine = &mut symbols.0;
+        engine.committed = Count::from(0_usize);
+        clear_and_shrink_vec(&mut engine.start, trigger_syms, retain_syms);
+        clear_and_shrink_vec(&mut engine.end, trigger_syms, retain_syms);
+        clear_and_shrink_vec(&mut engine.hash, trigger_syms, retain_syms);
+        if engine.index.capacity() > TRIGGER_SYMBOLS {
+            engine.index = HashTable::new();
+        } else {
+            engine.index.clear();
+        }
+        clear_and_shrink_vec(&mut engine.storage, trigger_syms, retain_syms);
+        clear_and_shrink_vec(
+            engine.derived.as_mut(),
+            Count::from(TRIGGER_DERIVED_BYTES),
+            Count::from(RETAIN_DERIVED_BYTES),
+        );
+        clear_and_shrink_vec(&mut engine.vocabulary, trigger_sparse, retain_sparse);
+        clear_and_shrink_vec(&mut engine.places, trigger_syms, retain_syms);
+        clear_and_shrink_vec(&mut engine.notes.indexed, trigger_sparse, retain_sparse);
+        clear_and_shrink_vec(&mut engine.notes.listed, trigger_sparse, retain_sparse);
     }
 
     fn intern_derived(
@@ -59,15 +147,23 @@ impl SymbolTable for SymbolTableService {
         source: ByteSlice<'_>,
         text: NameText<'_>,
     ) -> Symbol {
-        derive(symbols.engine_mut(), source, text)
+        self.instruments.measure_leaf(
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SymbolTableService.intern_derived)
+            )
+            .into(),
+            || derive(&mut symbols.0, source, text),
+        )
     }
 
     fn place_of(&self, name: Name, places: &[NamePlace], across: &Symbols) -> PlaceLookup {
         let number = u32::from(name.place);
-        let cross = u32::from(CROSS_PLACE);
+        let cross = u32::from(PlaceNumber::CROSS_PLACE);
         if number & cross != 0_u32 {
             let at = usize::try_from(number & !cross).unwrap_or(usize::MAX);
-            let engine = across.engine();
+            let engine = &across.0;
             if engine.storage.get(at) != Some(&SymbolStorage::Derived) {
                 return PlaceLookup::NoCrossFilePlace;
             }
@@ -75,8 +171,8 @@ impl SymbolTable for SymbolTableService {
                 return PlaceLookup::NoCrossFilePlace;
             };
             return PlaceLookup::Found(NamePlace {
-                origin: Origin::Derived(CROSS_FILE),
-                file: NO_FILE,
+                origin: Origin::Derived(WorkerNumber::CROSS_FILE),
+                file: FileId::NO_FILE,
                 start,
                 end,
             });
@@ -93,13 +189,24 @@ impl SymbolTable for SymbolTableService {
         source: ByteSlice<'a>,
         symbol: Symbol,
     ) -> SymbolText<'a> {
-        let Some(bytes) = bytes_of(symbols.engine(), source, symbol) else {
-            return SymbolText::NoBytes;
+        let bytes = match self.terms.symbol_meaning(symbol) {
+            SymbolMeaning::Word(text) => return SymbolText::Text(text),
+            SymbolMeaning::Unassigned | SymbolMeaning::Unknown(_) => return SymbolText::NoBytes,
+            SymbolMeaning::Name => {
+                let Some(bytes) = bytes_of(&symbols.0, source, symbol) else {
+                    return SymbolText::NoBytes;
+                };
+                bytes
+            }
         };
         match std::str::from_utf8(<&[u8]>::from(bytes)) {
             Ok(text) => SymbolText::Text(NameText::from(text)),
             Err(_) => SymbolText::NotUtf8,
         }
+    }
+
+    fn unknown_symbol(&self, reason: UnknownReason) -> Symbol {
+        self.terms.unknown_symbol(reason)
     }
 
     fn vocabulary_symbol(
@@ -109,19 +216,19 @@ impl SymbolTable for SymbolTableService {
         number: KindBits,
         text: NameText<'_>,
     ) -> Symbol {
-        let engine = symbols.engine_mut();
+        let engine = &mut symbols.0;
         let at = usize::from(u16::from(number));
         if let Some(known) = engine
             .vocabulary
             .get(at)
             .copied()
-            .filter(|each| *each != NO_SYMBOL)
+            .filter(|each| *each != Symbol::NO_SYMBOL)
         {
             return known;
         }
         let made = derive(engine, source, text);
         if engine.vocabulary.len() <= at {
-            engine.vocabulary.resize(at + 1_usize, NO_SYMBOL);
+            engine.vocabulary.resize(at + 1_usize, Symbol::NO_SYMBOL);
         }
         if let Some(slot) = engine.vocabulary.get_mut(at) {
             *slot = made;
@@ -132,13 +239,13 @@ impl SymbolTable for SymbolTableService {
 
 /// Indexes `items` by a symbol's numeric handle.
 #[must_use = "discarding the indexed item drops the symbol lookup"]
-pub(crate) fn symbol_in<T>(items: &[T], symbol: Symbol) -> Option<&T> {
+fn symbol_in<T>(items: &[T], symbol: Symbol) -> Option<&T> {
     items.get(usize::try_from(u32::from(symbol)).unwrap_or(usize::MAX))
 }
 
 /// Computes the hash of a borrowed byte spelling.
 #[must_use = "discarding the hash drops the computed spelling digest"]
-pub(crate) fn hash_of(text: ByteSlice<'_>) -> TextHash {
+fn hash_of(text: ByteSlice<'_>) -> TextHash {
     let mut hasher = FxHasher::default();
     hasher.write(<&[u8]>::from(text));
     TextHash::from(hasher.finish())
@@ -146,47 +253,33 @@ pub(crate) fn hash_of(text: ByteSlice<'_>) -> TextHash {
 
 /// Borrows the raw bytes of `symbol` from closed terms, source bytes, or derived storage.
 #[must_use = "discarding the bytes drops the borrowed symbol spelling"]
-pub(crate) fn bytes_of<'a>(
+fn bytes_of<'a>(
     engine: &'a SymbolsEngine,
     source: ByteSlice<'a>,
     symbol: Symbol,
 ) -> Option<ByteSlice<'a>> {
-    match TermsService.symbol_meaning(symbol) {
-        SymbolMeaning::Word(text) => {
-            return Some(ByteSlice::from(<&str>::from(text).as_bytes()));
-        }
-        SymbolMeaning::Unassigned | SymbolMeaning::Unknown(_) => return None,
-        SymbolMeaning::Name => {}
-    }
     let at = usize::try_from(u32::from(symbol)).unwrap_or(usize::MAX);
     let start = usize::try_from(u32::from(*engine.start.get(at)?)).unwrap_or(usize::MAX);
     let end = usize::try_from(u32::from(*engine.end.get(at)?)).unwrap_or(usize::MAX);
     let holder = match engine.storage.get(at)? {
         SymbolStorage::Source => source,
-        SymbolStorage::Derived => engine.derived.as_slice(),
+        SymbolStorage::Derived => ByteSlice::from(&engine.derived),
     };
     <&[u8]>::from(holder).get(start..end).map(ByteSlice::from)
 }
 
-/// Returns the hash of `symbol`'s spelling, including closed-set terms.
+/// Returns the stored hash of a file-local symbol.
 #[cfg(test)]
 #[must_use = "discarding the hash drops the symbol digest lookup"]
 pub(crate) fn hash_of_symbol(engine: &SymbolsEngine, symbol: Symbol) -> Option<TextHash> {
-    match TermsService.symbol_meaning(symbol) {
-        SymbolMeaning::Word(text) => {
-            return Some(hash_of(ByteSlice::from(<&str>::from(text).as_bytes())));
-        }
-        SymbolMeaning::Unassigned | SymbolMeaning::Unknown(_) => return None,
-        SymbolMeaning::Name => {}
-    }
     symbol_in(&engine.hash, symbol).copied()
 }
 
 /// Exports a derived symbol from a cross-file symbol pool as a `Name` marked with `CROSS_PLACE`.
 #[cfg(test)]
 #[must_use = "discarding the name drops the cross-file symbol reference"]
-pub(crate) fn name_made_across(symbols: &Symbols, symbol: Symbol) -> Option<Name> {
-    let engine = symbols.engine();
+pub(super) fn name_made_across(symbols: &Symbols, symbol: Symbol) -> Option<Name> {
+    let engine = &symbols.0;
     let Ok(at) = usize::try_from(u32::from(symbol)) else {
         return None;
     };
@@ -195,13 +288,13 @@ pub(crate) fn name_made_across(symbols: &Symbols, symbol: Symbol) -> Option<Name
     }
     Some(Name {
         hash: hash_of_symbol(engine, symbol)?,
-        place: ryo_relations::PlaceNumber::from(u32::from(CROSS_PLACE) | u32::from(symbol)),
+        place: PlaceNumber::from(u32::from(PlaceNumber::CROSS_PLACE) | u32::from(symbol)),
     })
 }
 
 /// Looks up an already-interned symbol by precomputed hash and exact bytes.
 #[must_use = "discarding the lookup drops any matching interned symbol"]
-pub(crate) fn find_hashed_in(
+fn find_hashed_in(
     engine: &SymbolsEngine,
     source: ByteSlice<'_>,
     text: ByteSlice<'_>,
@@ -216,29 +309,32 @@ pub(crate) fn find_hashed_in(
 }
 
 /// Looks up `text` by `hash` or inserts a new symbol using `add`.
-pub(crate) fn find_or_add_hashed(
+fn find_or_add_hashed(
     engine: &mut SymbolsEngine,
     source: ByteSlice<'_>,
     text: ByteSlice<'_>,
     hash: TextHash,
     storage: SymbolStorage,
-    add: impl FnOnce(&mut SymbolsEngine) -> ByteSpan,
+    place: ByteSpan,
 ) -> Symbol {
     if let Some(found) = find_hashed_in(engine, source, text, hash) {
         return found;
     }
-    let place = add(engine);
+
     insert_name(engine, place, hash, storage)
 }
 
 /// Appends one symbol's span, hash, and storage owner together into `engine`.
-pub(crate) fn insert_name(
+fn insert_name(
     engine: &mut SymbolsEngine,
     place: ByteSpan,
     hash: TextHash,
     storage: SymbolStorage,
 ) -> Symbol {
     let symbol = Symbol::from(u32::try_from(engine.start.len()).unwrap_or(u32::MAX));
+    if storage == SymbolStorage::Derived {
+        engine.committed = Count::from(engine.derived.as_ref().len());
+    }
     engine.storage.push(storage);
     engine.start.push(place.start);
     engine.end.push(place.end);
@@ -246,32 +342,31 @@ pub(crate) fn insert_name(
     let hashes = &engine.hash;
     let _entry: OccupiedEntry<'_, Symbol> =
         engine.index.insert_unique(u64::from(hash), symbol, |each| {
-            u64::from(symbol_in(hashes, *each).copied().unwrap_or_default())
+            u64::from(
+                symbol_in(hashes, *each)
+                    .copied()
+                    .unwrap_or(TextHash::from(0_u64)),
+            )
         });
     symbol
 }
 
 /// Interns the source slice `start..end` without copying bytes, returning `NO_SYMBOL` if out of bounds.
-pub(crate) fn intern(
-    symbols: &mut Symbols,
-    source: ByteSlice<'_>,
-    start: Offset,
-    end: Offset,
-) -> Symbol {
+fn intern(symbols: &mut Symbols, source: ByteSlice<'_>, start: Offset, end: Offset) -> Symbol {
     let start_index = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
     let end_index = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
     let Some(bytes) = <&[u8]>::from(source).get(start_index..end_index) else {
-        return NO_SYMBOL;
+        return Symbol::NO_SYMBOL;
     };
     let text = ByteSlice::from(bytes);
     let hash = hash_of(text);
     find_or_add_hashed(
-        symbols.engine_mut(),
+        &mut symbols.0,
         source,
         text,
         hash,
         SymbolStorage::Source,
-        |_| ByteSpan { start, end },
+        ByteSpan { start, end },
     )
 }
 
@@ -280,18 +375,128 @@ fn derive(engine: &mut SymbolsEngine, source: ByteSlice<'_>, text: NameText<'_>)
     let raw = <&str>::from(text).as_bytes();
     let slice = ByteSlice::from(raw);
     let hash = hash_of(slice);
-    find_or_add_hashed(
+    if let Some(found) = find_hashed_in(engine, source, slice, hash) {
+        return found;
+    }
+    let derived = engine.derived.as_mut();
+    let start = Offset::from(u32::try_from(derived.len()).unwrap_or(u32::MAX));
+    derived.extend_from_slice(raw);
+    let end = Offset::from(u32::try_from(derived.len()).unwrap_or(u32::MAX));
+    insert_name(
         engine,
-        source,
-        slice,
+        ByteSpan { start, end },
         hash,
         SymbolStorage::Derived,
-        |pool| {
-            let derived = pool.derived.as_mut_vec();
-            let start = Offset::from(u32::try_from(derived.len()).unwrap_or(u32::MAX));
-            derived.extend_from_slice(raw);
-            let end = Offset::from(u32::try_from(derived.len()).unwrap_or(u32::MAX));
-            ByteSpan { start, end }
-        },
     )
+}
+/// Exports a per-file `symbol` as a `Name`, copying derived bytes into `arena` and logging its `NamePlace`.
+#[cfg(test)]
+#[must_use = "discarding the exported name drops the symbol reference"]
+pub(crate) fn name_of(
+    symbols: &Symbols,
+    source: ByteSlice<'_>,
+    symbol: Symbol,
+    file: FileId,
+    worker: WorkerNumber,
+    arena: &mut Bytes,
+    places: &mut Vec<NamePlace>,
+) -> Option<Name> {
+    let engine = &symbols.0;
+    let bytes = bytes_of(engine, source, symbol)?;
+    let hash = hash_of_symbol(engine, symbol)?;
+    let Ok(number) = u32::try_from(places.len()) else {
+        return None;
+    };
+    let place = PlaceNumber::from(number);
+    let slot = usize::try_from(u32::from(symbol)).unwrap_or(usize::MAX);
+    if engine.storage.get(slot) == Some(&SymbolStorage::Source) {
+        let start = *engine.start.get(slot)?;
+        let end = *engine.end.get(slot)?;
+        places.push(NamePlace {
+            origin: Origin::Source,
+            file,
+            start,
+            end,
+        });
+        return Some(Name { hash, place });
+    }
+    let vec = arena.as_mut();
+    let start = Offset::from(u32::try_from(vec.len()).unwrap_or(u32::MAX));
+    vec.extend_from_slice(<&[u8]>::from(bytes));
+    let end = Offset::from(u32::try_from(vec.len()).unwrap_or(u32::MAX));
+    places.push(NamePlace {
+        origin: Origin::Derived(worker),
+        file,
+        start,
+        end,
+    });
+    Some(Name { hash, place })
+}
+
+/// Probe the real lookup with a chosen fingerprint for collision tests.
+#[cfg(test)]
+pub(super) fn lookup_with_hash(
+    engine: &SymbolsEngine,
+    source: ByteSlice<'_>,
+    text: ByteSlice<'_>,
+    hash: TextHash,
+) -> Option<Symbol> {
+    find_hashed_in(engine, source, text, hash)
+}
+/// Exercise source interning with a deliberately colliding fingerprint.
+#[cfg(test)]
+pub(super) fn insert_with_hash(
+    engine: &mut SymbolsEngine,
+    source: ByteSlice<'_>,
+    text: ByteSlice<'_>,
+    hash: TextHash,
+    storage: SymbolStorage,
+    place: ByteSpan,
+) -> Symbol {
+    find_or_add_hashed(engine, source, text, hash, storage, place)
+}
+/// Compute the same hash used to store a file's spelling for lookup probes.
+#[cfg(test)]
+pub(super) fn fingerprint(text: ByteSlice<'_>) -> TextHash {
+    hash_of(text)
+}
+/// Read a collision chain member directly without decoding it.
+#[cfg(test)]
+pub(super) fn spelling<'a>(
+    engine: &'a SymbolsEngine,
+    source: ByteSlice<'a>,
+    symbol: Symbol,
+) -> Option<ByteSlice<'a>> {
+    bytes_of(engine, source, symbol)
+}
+
+impl From<CellWord> for NoteWord {
+    #[inline]
+    fn from(word: CellWord) -> Self {
+        Self(u64::from(word))
+    }
+}
+impl<'a> From<(ByteSlice<'a>, Offset, Offset)> for SymbolText<'a> {
+    fn from((source, start, end): (ByteSlice<'a>, Offset, Offset)) -> Self {
+        let source = <&[u8]>::from(source);
+        let (Ok(from), Ok(to)) = (
+            usize::try_from(u32::from(start)),
+            usize::try_from(u32::from(end)),
+        ) else {
+            return SymbolText::NoBytes;
+        };
+        match source.get(from..to).map(std::str::from_utf8) {
+            Some(Ok(spelling)) => SymbolText::Text(NameText::from(spelling)),
+            Some(Err(_)) => SymbolText::NotUtf8,
+            None => SymbolText::NoBytes,
+        }
+    }
+}
+impl<'a> From<SymbolText<'a>> for NameText<'a> {
+    fn from(source: SymbolText<'a>) -> Self {
+        match source {
+            SymbolText::Text(spelling) => spelling,
+            SymbolText::NoBytes | SymbolText::NotUtf8 => NameText::default(),
+        }
+    }
 }

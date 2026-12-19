@@ -1,12 +1,12 @@
 //! Metadata shared by the query reader and logical planner.
-use crate::operator_catalog::concepts::name::types::OperatorName;
+use crate::operands::types::StepInputs;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::StepInputs;
+use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::{OperatorCall, OperatorLookup, OperatorWord};
 
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 /// Resolve query syntax and derive the output of a typed call from its ordered input shapes.
-pub trait OperatorCatalog {
+pub trait OperatorCatalogServicePort {
     /// Return names accepted in source order by the query vocabulary.
     fn operators(&self) -> &'static [OperatorName];
     /// Derive a typed output without executing the call.

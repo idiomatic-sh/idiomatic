@@ -1,0 +1,2 @@
+[File("requirements.txt"), Span(ByteSpan { start: Offset(0), end: Offset(0) }), Name("file-origin"), Name("validation"), Name("python-project-metadata"), Name("invalid-project-metadata"), Name("requirements.txt includes missing.txt, which is not among the manifests of the repository")]
+partials []

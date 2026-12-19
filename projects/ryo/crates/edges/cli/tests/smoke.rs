@@ -2,9 +2,12 @@
 //! it from crates.io, into a scratch root, and run. It runs only when named (tool `smoke`); nothing is
 //! published. Its real command: `query run` of a comment query over one `smoke.rs`, in a scratch repository.
 //! It holds the installed command to all nine linked languages.
-
+use serde_json::Value as SerdeJsonValue;
+use snapbox::IntoData;
 use snapbox::cmd::Command;
+use std::io::Result as IoResult;
 use std::path::{Path, PathBuf};
+use toml::{Table, Value};
 
 /// Runs `command`, which must succeed.
 fn run(command: Command) {
@@ -12,7 +15,7 @@ fn run(command: Command) {
 }
 
 /// Runs `command`, which must succeed and print `expected` on its standard output.
-fn prints(command: Command, expected: impl snapbox::IntoData) {
+fn prints(command: Command, expected: impl IntoData) {
     drop(command.assert().success().stdout_eq(expected));
 }
 
@@ -59,7 +62,7 @@ fn installs_and_runs() {
 }
 
 /// The real command, in a scratch repository: `query run` of [`PROBE`] over one `smoke.rs`.
-fn probe(installed: &Path) -> std::io::Result<()> {
+fn probe(installed: &Path) -> IoResult<()> {
     let project = tempfile::tempdir()?;
     std::fs::write(
         project.path().join("smoke.rs"),
@@ -82,9 +85,9 @@ fn probe(installed: &Path) -> std::io::Result<()> {
 fn publishes_dry_run() {
     let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
         .unwrap()
-        .parse::<toml::Table>()
+        .parse::<Table>()
         .unwrap();
-    let refused = manifest["package"].get("publish") == Some(&toml::Value::Boolean(false));
+    let refused = manifest["package"].get("publish") == Some(&Value::Boolean(false));
     let temporary = tempfile::tempdir().unwrap();
     let mut publish = Command::new("cargo")
         .args(["publish", "--dry-run", "--locked", "--allow-dirty"])
@@ -101,9 +104,9 @@ fn publishes_dry_run() {
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .assert()
             .success();
-        let metadata: serde_json::Value =
+        let metadata: SerdeJsonValue =
             serde_json::from_slice(&metadata.get_output().stdout).unwrap();
-        let mut dependencies = toml::Table::new();
+        let mut dependencies = Table::new();
         for package in metadata["packages"].as_array().unwrap() {
             let name = package["name"].as_str().unwrap();
             if package["source"].is_null() && name != env!("CARGO_PKG_NAME") {
@@ -111,10 +114,7 @@ fn publishes_dry_run() {
                 let path = manifest.parent().unwrap().to_string_lossy().into_owned();
                 drop(dependencies.insert(
                     name.to_owned(),
-                    toml::Value::Table(toml::Table::from_iter([(
-                        "path".to_owned(),
-                        toml::Value::String(path),
-                    )])),
+                    Value::Table(Table::from_iter([("path".to_owned(), Value::String(path))])),
                 ));
             }
         }
@@ -156,7 +156,7 @@ fn links_its_languages() {
         .current_dir(project.path())
         .assert()
         .success();
-    let parsed: serde_json::Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+    let parsed: SerdeJsonValue = serde_json::from_slice(&output.get_output().stdout).unwrap();
     let mut files: Vec<String> = parsed["rows"]
         .as_array()
         .unwrap()

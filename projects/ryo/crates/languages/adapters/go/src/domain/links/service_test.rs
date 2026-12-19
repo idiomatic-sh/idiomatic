@@ -3,15 +3,20 @@
 //! and a module nested in the file's are outside the links; a path under the module that names no directory of Go files is unresolved,
 //! and a file whose module's `go.mod` was refused is not examined.
 
-use super::interface::Links as _;
-use super::service::LinksService;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::interface::LinksServicePort;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::types::{ImportNote, ImportPath, ImportSpelling, Note};
 use crate::domain::modules::types::{
     Declared, GoModules, Manifest, ManifestPath, ManifestRefusal, ModulePath, Reason,
 };
-use ryo_language::{FilePath, Offset};
-
+use crate::fixtures::contract::QuietKit;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::FilePath;
 /// The files of the repository the cases import in, in the order of their paths.
 const FILES: &[&str] = &[
     "broken/b.go",
@@ -130,7 +135,7 @@ fn modules() -> GoModules {
     }
 }
 
-fn subject((file, path): Input) -> Value {
+fn subject(service: &impl LinksServicePort, (file, path): Input) -> Value {
     let files: Vec<FilePath> = FILES
         .iter()
         .map(|each| FilePath::from((*each).to_owned()))
@@ -148,7 +153,7 @@ fn subject((file, path): Input) -> Value {
             })
         })
         .collect();
-    let found = LinksService.linked(&files, &notes, modules());
+    let found = service.linked(&files, &notes, modules());
     let shown = if !found.dependencies.is_empty() {
         found
             .dependencies
@@ -173,5 +178,38 @@ fn subject((file, path): Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let service = super::factory::new(QuietKit, crate::domain::modules::factory::new(QuietKit));
+    check(&service);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
+    check_project_names();
+}
+
+fn check_project_names() {
+    let mut symbols = Symbols::default();
+    let path = NameText::from("example.com/app");
+    let first = crate::lib_test::wiring::table(QuietKit).intern_derived(
+        &mut symbols,
+        ByteSlice::from(&[][..]),
+        path,
+    );
+    let second = crate::lib_test::wiring::table(QuietKit).intern_derived(
+        &mut symbols,
+        ByteSlice::from(&[][..]),
+        path,
+    );
+    assert_eq!(first, second);
+    assert_ne!(
+        first,
+        crate::lib_test::wiring::table(QuietKit).intern_derived(
+            &mut symbols,
+            ByteSlice::from(&[][..]),
+            NameText::from("example.com/lib")
+        )
+    );
+}
+
+fn check(service: &impl LinksServicePort) {
+    let answer = service.linked(&[], &[], modules());
+    assert_eq!(answer.dependencies.len(), 0);
+    assert_eq!(answer.unresolved.len(), 0);
 }

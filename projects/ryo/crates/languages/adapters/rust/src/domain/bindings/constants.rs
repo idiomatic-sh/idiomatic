@@ -2,3 +2,6 @@
 
 /// `None`, as it is written in source.
 pub(crate) const NONE: &[u8] = b"None";
+
+/// The name the receiver is bound to.
+pub(crate) const SELF_VALUE: &str = "self";

@@ -1,0 +1,36 @@
+format = 1
+corpus = "Single step kind from a one-call module"
+corpus_revision = "3ba127d0dae77167d2a45dda838d7f9314f7920e"
+engine_revision = "3ba127d0dae77167d2a45dda838d7f9314f7920e"
+workload = "Single step kind from a one-call module"
+producer = "Handwritten request and independent expected answers from the language author contract."
+
+[components]
+"language.flow.step_word" = "src/author/concepts/flow/service.rs"
+
+[entry_clocks]
+"language.flow.step_word" = "ryo_language::author::concepts::flow::service::FlowService.flow_step_word"
+
+[operations]
+"language.flow.step_word" = 1
+
+[expected_outputs]
+"language.flow.step_word" = ["word"]
+
+[[points]]
+operation = "language.flow.step_word"
+point = "ryo_language::author::concepts::flow::service::FlowService.flow_step_word"
+calls = 1
+counts = {}
+
+[[files]]
+path = "kind.txt.capture"
+literal_path = "kind.txt"
+roles = ["input"]
+sha256 = "6171b2a461207d19928471284b296dd163f75b99d814fb458b7ed7f2b1c9c8eb"
+
+[[files]]
+path = "word.txt.capture"
+literal_path = "word.txt"
+roles = ["expected"]
+sha256 = "b111c6e1d318f203063e5c16bab43c108326af0aa2f7b65760c95547a43dbe52"

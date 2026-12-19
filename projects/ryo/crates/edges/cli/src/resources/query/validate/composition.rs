@@ -1,101 +1,18 @@
-//! Composes `query validate`'s [`ValidateCommand`] directly from `ryo_validate`, `ryo_ryoql`,
-//! `ryo_plan`, `ryo_operators`, and `ryo_language` with no sibling-command imports.
+//! Bind the validation workflow, operator names, recorder and presentation adapter.
 
-use core::marker::PhantomData;
+use super::interface::ValidateCommandServicePort;
+use crate::output::render::interface::RenderOutboundPort;
 use instrumentation::Instruments;
-use ryo_language::LanguagePortService;
-use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::LowerService;
-use ryo_plan::lower::service::{LowerEnv, LowerParts};
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
-use ryo_relations::{CatalogService, DescriptionService, TermsService};
-use ryo_ryoql::check::service::CheckEnv;
-use ryo_ryoql::syntax::service::SyntaxEnv;
-use ryo_ryoql::{CheckService, SyntaxService};
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 
-use super::command::ValidateCommand;
-
-/// Static [`SyntaxEnv`] binding the CLI's injected measuring kit `I`.
-#[derive(Debug)]
-struct ValidateSyntax<I>(PhantomData<fn() -> I>);
-
-impl<I: Instruments> SyntaxEnv for ValidateSyntax<I> {
-    type Instruments = I;
-}
-
-/// Static [`CheckEnv`] binding syntax, relation catalog, operator catalog, and kit `I`.
-#[derive(Debug)]
-struct ValidateCheck<I>(PhantomData<fn() -> I>);
-
-impl<I: Instruments> CheckEnv for ValidateCheck<I> {
-    type Syntax = SyntaxService<ValidateSyntax<I>>;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<I>;
-    type Instruments = I;
-}
-
-/// Static [`LowerEnv`] binding plan lowering collaborators and kit `I`.
-#[derive(Debug)]
-struct ValidateLower<I>(PhantomData<fn() -> I>);
-
-impl<I: Instruments> LowerEnv for ValidateLower<I> {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<I>;
-    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<I>, I>;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<I>, I>;
-    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, I>;
-    type Passes = PassesService<I>;
-    type Partition = PartitionService<I>;
-    type Instruments = I;
-}
-
-/// Builds a composed [`ValidateCommand`] over the edge's registered languages, render, and kit.
-#[must_use = "invoke run() or answer() on the returned ValidateCommand"]
-pub(crate) fn build<I>(
-    edge: &crate::edge::Edge<I>,
-) -> ValidateCommand<'_, impl ValidateUseCase, OperatorCatalogService<I>>
-where
-    I: Instruments,
-{
-    let kit = edge.kit.clone();
-    let languages = edge.registered.languages();
-    let syntax = SyntaxService::<ValidateSyntax<I>>::new(kit.clone());
-    let operators = OperatorCatalogService::new(kit.clone());
-    let check = CheckService::<ValidateCheck<I>>::new(
-        syntax,
-        CatalogService,
-        operators.clone(),
-        kit.clone(),
-    );
-    let lower = LowerService::<ValidateLower<I>>::new(LowerParts {
-        catalog: CatalogService,
-        operators: operators.clone(),
-        expand: ryo_plan::ExpansionService::new(CatalogService, operators.clone(), kit.clone()),
-        kind_check: ryo_plan::KindCheckService::new(
-            CatalogService,
-            CompareService::new(kit.clone()),
-            kit.clone(),
-        ),
-        typing: ryo_plan::TypingService::new(
-            CatalogService,
-            DescriptionService,
-            TermsService,
-            kit.clone(),
-        ),
-        passes: PassesService::new(kit.clone()),
-        partition: PartitionService::new(kit.clone()),
-        instruments: kit.clone(),
-    });
-    let language = LanguagePortService::new(languages, kit.clone());
-    let validator = ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::<
-        ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<_, _, _, I>,
-    >::new(
-        ryo_validate::outbound::check::factory::ryoql(check, kit.clone()),
-        ryo_validate::outbound::judge::factory::plan(lower, kit.clone()),
-        language,
-        kit,
-    );
-    ValidateCommand::new(validator, operators, edge.render.as_ref())
+/// Construct the command with the supplied collaborators.
+#[must_use = "run the selected command"]
+pub(crate) fn build(
+    operation: impl ValidateUseCase,
+    operators: impl OperatorCatalogServicePort,
+    kit: impl Instruments,
+    output: impl RenderOutboundPort,
+) -> impl ValidateCommandServicePort {
+    super::factory::new(operation, operators, kit, output)
 }

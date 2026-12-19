@@ -1,14 +1,29 @@
 //! Spelling-coverage and embedded-segment canonicalization contract tests (`tests.tsv:79-82`).
-
+use crate::author_fixture;
 use crate::recorder::PointLog;
-use crate::subject::{
-    ByteSlice, Catalog as _, CatalogService, CellKind, FactSource, FieldRequest, FileId, FileTree,
-    Fillers as _, KindBits, LanguageNaming, NO_SYMBOL, NameText, NoteRequest, NumberedConsumer,
-    NumberedFile, NumberedWalk, Position, Relation, RelationNeeds, SourcePath, Symbols,
-    TextCarriage, TreeRead as _, TypedReader as _, VisitRequest, WalkRequest,
+use crate::subject::author::concepts::symbol_table::types::Symbols;
+use crate::subject::author::types::{ByteSlice, SourcePath};
+use crate::subject::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
+use crate::subject::connection::concepts::fillers::interface::FillersServicePort as _;
+use crate::subject::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
+use crate::subject::connection::concepts::typed_reader::types::NumberedFile;
+use crate::subject::connection::types::{
+    FieldRequest, LanguageNaming, NoteRequest, VisitRequest, WalkRequest, WordRequest,
 };
-use crate::walk_fixture::{FixtureWalk, NoProject};
+use crate::subject::walk::concepts::numbered::interface::NumberedServicePort as _;
+use crate::visit_fixture::Bound;
+use crate::walk_fixture::FixtureWalk;
 use instrumentation::Off;
+use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
+use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort as _;
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::terms::types::Symbol;
+use ryo_table::table::types::{CellKind, NameText, Position};
+use ryo_tree::tree_read::types::KindBits;
+use ryo_tree::tree_read::types::{Element, FileSummary};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeSet, HashMap};
 
@@ -21,17 +36,25 @@ struct WordCollector<'v> {
 }
 
 impl NumberedConsumer for WordCollector<'_> {
-    fn consume<F>(&mut self, file: NumberedFile<'_, F>, _symbols: &mut Symbols)
+    type Session<'a, F>
+        = Bound<'a, Self, F>
     where
-        F: FactSource,
-    {
-        for pos in 0..usize::from(file.tree.element_count()) {
+        Self: 'a,
+        F: FactSource + 'a;
+}
+impl<F: FactSource> ConsumeServicePort for Bound<'_, WordCollector<'_>, F> {
+    fn consume(self, file: NumberedFile<'_>, _symbols: &mut Symbols) {
+        let Bound(receiver, _) = self;
+        for pos in 0..usize::from(FileSummary::from(file.tree).elements) {
             let at = Position::from(u32::try_from(pos).expect("pos fits u32"));
-            let kind = usize::from(u16::from(file.tree.kind_of(at)));
-            if file.words.get(pos).is_some_and(|&word| word != NO_SYMBOL)
-                && let Some(name) = self.kinds.get(kind)
+            let kind = usize::from(u16::from(Element::from((file.tree, at)).kind));
+            if file
+                .words
+                .get(pos)
+                .is_some_and(|&word| word != Symbol::NO_SYMBOL)
+                && let Some(name) = receiver.kinds.get(kind)
             {
-                let _inserted = self.observed.insert(<&str>::from(*name).to_owned());
+                let _inserted = receiver.observed.insert(<&str>::from(*name).to_owned());
             }
         }
     }
@@ -39,7 +62,10 @@ impl NumberedConsumer for WordCollector<'_> {
 
 /// Walks `samples` through `FixtureWalk` and returns `(declared_carries_kinds, observed_with_text_kinds)`.
 fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BTreeSet<String>) {
-    let vocab = FixtureWalk::vocabulary();
+    let kit = PointLog::default();
+    let factory = FixtureWalk::factory(kit.clone(), crate::fixture_symbols::new(kit.clone()));
+    let provider = factory.worker();
+    let vocab = provider.vocabulary();
     let spelled: BTreeSet<String> = vocab
         .kinds
         .0
@@ -47,18 +73,22 @@ fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BT
         .enumerate()
         .filter_map(|(idx, name)| {
             let code = u16::try_from(idx).expect("kind fits u16");
-            (FixtureWalk::spells(KindBits::from(code)) == TextCarriage::Carries)
+            (provider.spells(KindBits::from(code)) == TextCarriage::Carries)
                 .then(|| <&str>::from(*name).to_owned())
         })
         .collect();
 
-    let walk = NumberedWalk::new(FixtureWalk::new(PointLog::default()), Off).expect("links");
-    let (mut reader, project, mut tree, mut symbols) = (
-        walk.open_typed(),
-        NoProject::undeclared(),
-        FileTree::default(),
-        Symbols::default(),
-    );
+    let walk = crate::numbering::new(
+        factory,
+        crate::fixture_symbols::new(kit.clone()),
+        || ryo_language::author::concepts::token_words::factory::new(author_fixture::table(), Off),
+        kit.clone(),
+        crate::fixture_trees::new(kit.clone()),
+        crate::visit_fixture::cells(),
+    )
+    .expect("links");
+    let mut reader = walk.open_typed();
+    let mut symbols = Symbols::default();
     let mut collector = WordCollector {
         kinds: &vocab.kinds.0,
         observed: BTreeSet::new(),
@@ -68,23 +98,20 @@ fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BT
             path: SourcePath::from(path),
             file: FileId::from(u32::try_from(idx + 1_usize).expect("file id fits u32")),
             source: ByteSlice::from(bytes),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Unwanted,
         };
-        reader
-            .visit(
-                VisitRequest {
-                    request: req,
-                    needs: RelationNeeds(&[Relation::SyntaxTree]),
-                    named: &[],
-                    project: &project,
-                },
-                &mut tree,
-                &mut symbols,
-                &mut collector,
-            )
-            .expect("walk succeeds");
+        crate::visit_fixture::visit(
+            &mut reader,
+            VisitRequest {
+                request: req,
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Unwanted,
+                words: WordRequest::Wanted,
+            },
+            &mut symbols,
+            &mut collector,
+        )
+        .expect("walk succeeds");
     }
     (spelled, collector.observed)
 }
@@ -140,10 +167,11 @@ fn key_hash(key: (u32, u32, u16)) -> u64 {
 
 /// Canonicalizes `Relation::ExpressionShape` node and representative columns by least key per class.
 fn canonicalize_expression_shapes(rows: &mut [[u64; 4]], key_of: impl Fn(u32) -> (u32, u32, u16)) {
-    let kinds: Vec<CellKind> = CatalogService
+    let catalog = crate::fixture_terms::catalog(Off);
+    let kinds: Vec<CellKind> = catalog
         .columns(Relation::ExpressionShape)
         .iter()
-        .map(|&col| CatalogService.kind(col))
+        .map(|&col| catalog.kind(col))
         .collect();
     assert_eq!(
         kinds,

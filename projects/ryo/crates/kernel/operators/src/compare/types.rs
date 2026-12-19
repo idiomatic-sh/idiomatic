@@ -1,10 +1,18 @@
 //! Typed scalar expressions, literals, functions and comparisons.
-use crate::operator_catalog::concepts::tokens::types::{RegexReason, SourceOrdinal};
+use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
+use crate::steps::types::SourceOrdinal;
+use regex::bytes::Regex;
+use rustc_hash::FxHashMap;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, CellWord, ColumnName};
+use std::num::NonZeroU32;
+use std::sync::Arc;
 
 mod conversions;
 /// The alias a source is given after `as`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct AliasName(AliasSpelling);
+pub struct AliasName(pub(super) AliasSpelling);
 /// Owned source alias used by the external string conversions.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct AliasSpelling(pub Box<str>);
@@ -58,7 +66,7 @@ impl AsRef<str> for ConstantEntryKey {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ExpressionColumn {
     /// The column.
-    pub column: ryo_table::ColumnName,
+    pub column: ColumnName,
     /// The alias the query wrote before it.
     pub alias: SourceAlias,
 }
@@ -212,19 +220,14 @@ pub struct RowComparison {
 
 /// A value a select computes or tests, over the columns of its sources.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SharedExpression(ExpressionTree);
-impl From<ExpressionTree> for SharedExpression {
-    fn from(value: ExpressionTree) -> Self {
-        Self(value)
-    }
-}
+pub struct SharedExpression(pub(crate) ExpressionTree);
 
 /// Private backing for a shareable expression.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ExpressionTree(pub std::sync::Arc<PlanExpression>);
-impl AsRef<ExpressionTree> for SharedExpression {
-    fn as_ref(&self) -> &ExpressionTree {
-        &self.0
+pub(crate) struct ExpressionTree(pub Arc<PlanExpression>);
+impl AsRef<PlanExpression> for SharedExpression {
+    fn as_ref(&self) -> &PlanExpression {
+        &self.0.0
     }
 }
 /// The alias a select gives a source, which its columns are read under: written after `as`, or none.
@@ -260,17 +263,7 @@ pub enum PredicateOutcome {
 }
 /// A predicate whose constant operand has already been parsed or compiled.
 #[derive(Debug)]
-pub struct BoundComparison(BoundPredicate);
-impl From<BoundPredicate> for BoundComparison {
-    fn from(value: BoundPredicate) -> Self {
-        Self(value)
-    }
-}
-impl AsRef<BoundPredicate> for BoundComparison {
-    fn as_ref(&self) -> &BoundPredicate {
-        &self.0
-    }
-}
+pub struct BoundComparison(pub(crate) BoundPredicate);
 /// Per-function bound state, kept outside the row loop.
 #[derive(Clone, Debug)]
 pub(crate) enum BoundPredicate {
@@ -279,26 +272,29 @@ pub(crate) enum BoundPredicate {
     /// Literal trailing bytes.
     Suffix(BoundBytes),
     /// Prepared byte regular expression.
-    Regex(regex::bytes::Regex),
+    Regex(Regex),
     /// Prepared disjunction of glob patterns.
-    Globs(crate::compare::concepts::glob_pattern::types::TextGlobProgram),
+    Globs(TextGlobProgram),
     /// Right-hand text in natural ordering.
     Natural(LiteralText),
     /// Parsed numeric operand, absent for an unparseable spelling.
-    Numeric(Option<NumericValue>),
+    Numeric(BoundNumeric),
     /// Parsed finite float, absent for infinity, NaN or invalid text.
-    Finite(Option<NumericValue>),
+    Finite(BoundFinite),
     /// Right-hand integer for comparison with the left operand plus one.
-    Successor(Option<SuccessorInteger>),
+    Successor(BoundSuccessor),
 }
+
+/// Crate-internal wrapper keeping private `From` impls off public [`Scalar`].
+pub(crate) struct BuiltScalar(pub(crate) Scalar);
 
 /// A column, scalar or predicate with all names and literal patterns bound before scanning.
 #[derive(Debug)]
-pub(crate) enum Scalar {
+pub enum Scalar {
     /// Read one typed column from a bound source.
-    Column(SourceOrdinal, ryo_table::ColumnNumber, ryo_table::CellKind),
+    Column(SourceOrdinal, ColumnNumber, CellKind),
     /// A constant word in its declared cell domain.
-    Value(ryo_table::CellKind, ryo_table::CellWord),
+    Value(CellKind, CellWord),
     /// Apply an order or equality predicate.
     Compare(Comparator, Box<Scalar>, Box<Scalar>),
     /// Require both predicates, evaluating left first.
@@ -310,18 +306,18 @@ pub(crate) enum Scalar {
     /// Test a list of alternatives; the final flag selects negation.
     Member(Box<Scalar>, Vec<Scalar>, Membership),
     /// Test against a pre-bound homogeneous literal word bitset.
-    MemberSet(Box<Scalar>, ryo_table::CellKind, SymbolSet, Membership),
+    MemberSet(Box<Scalar>, CellKind, SymbolSet, Membership),
     /// Match a subject against an already bound right operand.
     Test(BoundComparison, Box<Scalar>, AnswerScope),
     /// Report a fixed pattern's stored diagnostic after evaluating its operands.
-    RejectedPattern(LiteralText, std::sync::Arc<RegexReason>, Vec<Scalar>),
+    RejectedPattern(LiteralText, Arc<RegexReason>, Vec<Scalar>),
     /// Evaluate a scalar function with dynamic operands.
     Call(Function, Vec<Scalar>),
 }
 
 /// Whether the subject must occur in or outside the authored collection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Membership {
+pub enum Membership {
     /// Keep subjects in the collection.
     Inside,
     /// Keep subjects outside the collection (`not in`, admitting absent cells).
@@ -332,7 +328,7 @@ pub(crate) enum Membership {
 
 /// One deduplicated constant word encoded from a literal scalar item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct LiteralWord(pub u64);
+pub struct LiteralWord(pub(crate) u64);
 
 /// High 58-bit block identifier (`word / 64`) in a sparse [`SymbolSet`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -344,7 +340,7 @@ pub(crate) struct BitMask(pub u64);
 
 /// One populated 64-word block inside a sparse [`SymbolSet`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct WordBlock {
+pub(crate) struct SymbolSetBlock {
     /// Block index (`word / 64`).
     pub block: BlockIndex,
     /// Bit `word % 64` is set for each member word in this block.
@@ -353,16 +349,16 @@ pub(crate) struct WordBlock {
 
 /// Sparse 64-bit word bitmask set for fast constant `IN` / `NOT IN` membership checks.
 #[derive(Clone, Debug)]
-pub(crate) struct SymbolSet {
+pub struct SymbolSet {
     /// Sorted blocks covering all distinct valid member words.
-    pub blocks: std::sync::Arc<[WordBlock]>,
+    pub(crate) blocks: Arc<[SymbolSetBlock]>,
     /// Distinct valid member words retained for postings/bucket/stops inspection and mixed-kind fallback.
-    pub words: std::sync::Arc<[LiteralWord]>,
+    pub(crate) words: Arc<[LiteralWord]>,
 }
 
 /// Only a bound test installed in a worker owns lookup results.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum AnswerScope {
+pub enum AnswerScope {
     /// Shared recipe and standalone evaluation keep no row history.
     #[default]
     Shared,
@@ -372,7 +368,7 @@ pub(crate) enum AnswerScope {
 
 /// Slot identifying one bound matcher's 2-bit answer pages inside a worker's `AnswerBank`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct AnswerSlot(pub usize);
+pub struct AnswerSlot(pub(crate) usize);
 
 /// 1-based page slot index inside [`PageSlab`]; `0` denotes an untouched 512-symbol page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -390,7 +386,7 @@ pub(crate) struct PageBits(pub [AnswerBitLane; 8]);
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FileVerdict {
     /// Active file-path word.
-    pub file: ryo_table::CellWord,
+    pub file: CellWord,
     /// Cached matcher verdict for `file`.
     pub outcome: PredicateOutcome,
 }
@@ -418,7 +414,7 @@ pub(crate) struct TestedPage {
     /// Outcome recorded on the first evaluation in this page.
     pub default: PredicateOutcome,
     /// Optional 1-based index into `PageSlab::exceptions` when a page observes the opposite outcome.
-    pub exceptions: Option<std::num::NonZeroU32>,
+    pub exceptions: Option<NonZeroU32>,
 }
 
 /// Worker-owned 2-bit-per-`TextId` cache for one compiled regex or glob matcher.
@@ -435,17 +431,44 @@ pub(crate) struct AnswerPages {
     pub evaluations: MatcherEvaluations,
 }
 
+/// Key identifying one dynamically compiled pattern (`glob_any` or `matches`) in a worker's [`AnswerBank`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct DynamicPatternKey {
+    /// Predicate function (`Function::GlobAny` or `Function::Matches`).
+    pub function: Function,
+    /// Dictionary symbol ID of the pattern text.
+    pub symbol: TextId,
+}
+
+/// Cached dynamically compiled pattern paired with an active-file path verdict.
+#[derive(Debug)]
+pub(crate) struct CachedDynamicPattern {
+    /// Compiled glob set or byte regex for this `(function, symbol)`.
+    pub compiled: BoundComparison,
+    /// Cached verdict for the active file path (`CellKind::File`), cleared on `clear_local`.
+    pub last_file: Option<FileVerdict>,
+}
+
 /// All worker-owned `AnswerPages` for a single worker thread (lock-free, zero `Mutex`).
 #[derive(Debug, Default)]
-pub(crate) struct AnswerBank {
+pub struct AnswerBank {
     /// Shared frozen base dictionary whose IDs `< base_count` remain valid across files.
-    pub base: Option<ryo_symbols::FrozenDictionary>,
+    pub(crate) base: Option<FrozenDictionary>,
     /// Exclusive upper bound of immutable base-dictionary IDs.
-    pub base_count: BaseSymbolCount,
+    pub(crate) base_count: BaseSymbolCount,
     /// Per-matcher answer pages indexed by `AnswerSlot`.
-    pub matchers: Vec<AnswerPages>,
+    pub(crate) matchers: Vec<AnswerPages>,
     /// Matcher slots touched with file-local IDs or file paths during the current file.
-    pub dirty_local: Vec<AnswerSlot>,
+    pub(crate) dirty_local: Vec<AnswerSlot>,
+    /// Compiled dynamic `glob_any` / `matches` patterns for immutable base IDs (`< base_count`).
+    pub(crate) dynamic_base: FxHashMap<DynamicPatternKey, CachedDynamicPattern>,
+    /// Compiled dynamic `glob_any` / `matches` patterns for file-local / cross-file IDs (`>= base_count`).
+    pub(crate) dynamic_local: FxHashMap<DynamicPatternKey, CachedDynamicPattern>,
+    /// Keys in `dynamic_base` whose `last_file` verdict was populated during the active file.
+    pub(crate) dirty_dynamic_base: Vec<DynamicPatternKey>,
+    /// Records actual dynamic pattern compilations in unit tests.
+    #[cfg(test)]
+    pub(crate) dynamic_compilations: MatcherEvaluations,
 }
 
 /// Number of actual matcher evaluations observed by the worker's regression tests.
@@ -453,18 +476,77 @@ pub(crate) struct AnswerBank {
 #[derive(Debug, Default)]
 pub(crate) struct MatcherEvaluations(pub usize);
 
-/// Bytes of an owned literal prefix or suffix (which may be non-UTF-8).
+/// Exact bytes for either affix, including non-UTF-8 spellings.
 #[derive(Clone, Debug)]
 pub(crate) struct BoundBytes(pub Box<[u8]>);
+/// Natural ordering compares non-whitespace characters and decimal runs.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NaturalKey<'a>(pub &'a str);
+/// Signed decimal operand for the checked successor comparison.
+#[derive(Clone, Debug)]
+pub(crate) struct BoundSuccessor(pub Option<SuccessorInteger>);
+/// The numeric comparison accepts infinity and underscore separators.
+#[derive(Clone, Debug)]
+pub(crate) struct BoundNumeric(pub Option<NumericValue>);
+/// The finite comparison trims surrounding whitespace.
+#[derive(Clone, Debug)]
+pub(crate) struct BoundFinite(pub Option<NumericValue>);
 /// Borrowed characters of one scalar expression operand.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ScalarText<'a>(pub &'a str);
 /// The text result written by a variadic scalar function.
 #[derive(Debug, Default)]
-pub(crate) struct MadeText(pub Vec<u8>);
+#[cfg_attr(test, derive(PartialEq, Eq))]
+pub struct MadeText(pub Vec<u8>);
 /// The binary64 numeric domain of build 139.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 pub(crate) struct NumericValue(pub f64);
 /// The integer successor domain includes signed whole cells and wider decimal literals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SuccessorInteger(pub i128);
+
+/// Pattern compiler diagnostic.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RegexReason(String);
+impl From<String> for RegexReason {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+impl From<RegexReason> for String {
+    fn from(value: RegexReason) -> Self {
+        value.0
+    }
+}
+impl AsRef<str> for RegexReason {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A bound list may contain row expressions as well as literal values.
+pub(super) struct MembershipList {
+    /// Value tested against this list.
+    pub subject: Scalar,
+    /// Ordered list of alternatives.
+    pub items: Vec<Scalar>,
+    /// Inclusion or exclusion requested by the author.
+    pub membership: Membership,
+}
+
+/// An ordered sequence of predicates combined by one connective.
+pub(super) struct PredicateChain {
+    /// Boolean connective shared across these leaves.
+    pub chain: FoldChain,
+    /// Left-to-right evaluation order.
+    pub leaves: Vec<Scalar>,
+}
+
+/// Only the two chains whose comparison and null semantics permit folding.
+#[derive(Clone, Copy)]
+pub(super) enum FoldChain {
+    /// Any equality suffices.
+    Disjunction,
+    /// Every inequality must hold and the subject must be present.
+    Conjunction,
+}

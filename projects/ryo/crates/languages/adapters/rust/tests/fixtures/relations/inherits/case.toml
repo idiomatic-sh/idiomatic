@@ -1,0 +1,88 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.rs"
+roles = ["input"]
+sha256 = "4fe21d4f72e81e051cfd38ecaec168e2e98c34da76e39f012f11c8bbe8ae1c19"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "671dc50fb2c69805b1578caeac3501e0eddffc18320866a185e2b82fffc7457b"
+
+[components]
+"implementations.index" = "src/domain/implementations/service.rs"
+"rows.inherits" = "src/domain/declarations/service.rs"
+"fill.inherits" = "src/domain/relations/collections/relations/inherits/item.rs"
+
+[operations]
+"implementations.index" = 1
+"rows.inherits" = 1
+"fill.inherits" = 1
+
+[[points]]
+operation = "fill.inherits"
+point = "ryo_rust::domain::relations::collections::relations::inherits::item::InheritsItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"implementations.index" = ["decoded-rows"]
+"rows.inherits" = ["decoded-rows"]
+"fill.inherits" = ["decoded-rows"]
+
+[entry_clocks]
+"implementations.index" = "ryo_rust::domain::implementations::service::ImplementationNames.index"
+"rows.inherits" = "ryo_rust::domain::declarations::service::DeclarationWriter.inherits_rows"
+
+[[points]]
+operation = "rows.inherits"
+point = "ryo_rust::domain::declarations::service::DeclarationWriter.inherits_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.inherits"
+point = "ryo_rust::domain::declarations::service::DeclarationWriter.inherits_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "implementations.index"
+point = "ryo_rust::domain::implementations::service::ImplementationNames.index"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.inherits"
+point = "ryo_rust::domain::implementations::service::ImplementationNames.index"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.inherits"
+point = "ryo_language::author::concepts::notes::service::NotesService.set_note"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.inherits"
+point = "symbols.intern"
+calls = 5
+counts = {}
+
+[[points]]
+operation = "fill.inherits"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
+calls = 5
+counts = {}
+
+[[points]]
+operation = "fill.inherits"
+point = "ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text"
+# Three supertrait names, two trait names, and Service plus module::Service as implementation targets.
+calls = 8
+counts = {}

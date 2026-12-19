@@ -1,13 +1,20 @@
 //! Contract for the `slots` domain concept.
 
 use super::types::{FieldSlot, Referencing};
-use crate::domain::file_view::types::WalkedTree;
+use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use ryo_language::Position;
-
+use ryo_language::ReferenceRow;
 /// Operations for classifying Go identifier slots and references.
-pub(crate) trait Slots {
+pub(crate) trait SlotsServicePort {
     /// Classifies the syntactic slot of an identifier node.
     fn slot_of(&self, tree: &WalkedTree<'_>, ident: Position) -> FieldSlot;
     /// Classifies whether an identifier or selector expression is a reference.
     fn referencing(&self, tree: &WalkedTree<'_>, at: Position) -> Referencing;
+    /// Stream reference rows from one Go file.
+    /// The iterator holds the measurement span until the caller drops it.
+    fn reference_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_>,
+        words: &'a WalkWords<'_>,
+    ) -> impl Iterator<Item = ReferenceRow> + 'a;
 }

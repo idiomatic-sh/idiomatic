@@ -1,51 +1,71 @@
-//! The `project` use case: implements `ryo_language::project::interface::ProjectUseCase`.
+//! The `project` use case: implements `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 //! HTML defines document trees and no package manifest or dependency graph, so every manifest
 //! relation is answered as `AbsenceCause::NoManifests`.
-
 use crate::domain::language::constants::MANIFESTS;
-use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::{
-    AbsenceCause, AnalyzedSource, Bytes, FileId, FilePackage, Files as _, FilesService,
-    ManifestDiagnostic, ManifestName, ManifestReader, ModuleIdentity, ObservedEntries,
-    PackageDependency, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectEntries,
-    ProjectError, ProjectNamespaceMembership, ProjectRequest, Resolved, RowWriter,
-    SourceDependency, SourcePath, Support, WorkspaceMember, absent,
-};
+use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
 
-/// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ProjectContract;
+use ryo_language::AbsenceCause;
+use ryo_language::AnalyzedSource;
+use ryo_language::FilePackage;
+use ryo_language::Instruments;
+use ryo_language::ManifestDiagnostic;
+use ryo_language::ModuleIdentity;
+use ryo_language::PackageDependency;
+use ryo_language::PointName;
+use ryo_language::ProjectNamespaceMembership;
+use ryo_language::SourceDependency;
+use ryo_language::WorkspaceMember;
+use ryo_language::author::concepts::files::interface::FilesServicePort;
+use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
+use ryo_language::author::types::EntryObservation;
+use ryo_language::author::types::ManifestName;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::PrimaryFileRole;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::manifest::interface::ManifestReader;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::concepts::manifest::types::Resolved;
+use ryo_language::connection::concepts::manifest::types::Support;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
+use ryo_language::project::concepts::provider::interface::PerFileHandle;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
+use ryo_language::project::concepts::provider::types::NoPerFileReader as NoPerFileProject;
 
-impl ProjectContract {
-    /// Builds `project`, which calls no port.
+/// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ProjectUseCaseImpl<I, F, C> {
+    /// The instrument kit supplied by the language composition root.
+    instruments: I,
+    /// Worker-bound manifest classifier.
+    files: F,
+    /// Supplies the observation receipt for each resolution.
+    context: C,
+}
+
+impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
+    /// Bind the classifier, project context and instruments once.
     #[must_use = "returns the HTML project contract instance"]
-    pub(crate) const fn new() -> Self {
-        Self
+    pub(super) const fn new(instruments: I, files: F, context: C) -> Self {
+        Self {
+            instruments,
+            files,
+            context,
+        }
     }
 }
 
-impl ProjectUseCase for ProjectContract {
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
+where
+    I: Instruments,
+    F: FilesServicePort + Send + Sync,
+    C: ProjectContextServicePort + Send + Sync,
+{
     type Derived = ();
+    type PerFile = NoPerFileProject;
 
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut ryo_language::Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+        PerFileHandle::Unsupported
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -53,14 +73,31 @@ impl ProjectUseCase for ProjectContract {
     }
 
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
-        FilesService.primary_role_from_manifests(path, self.manifests().iter().copied())
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                // Preserve the published clock ID across implementation renames.
+                stringify!(ProjectContract.primary_role)
+            )),
+            || {
+                self.files
+                    .primary_role_from_manifests(path, self.manifests().iter().copied())
+            },
+        )
     }
 
-    fn project_entries(&self, _request: &ProjectRequest, _out: &mut ProjectEntries) {}
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
+        ProjectEntrySource::Absent
+    }
 
-    fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
+        self.context.receipt(observed)
+    }
+
+    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
         Ok(Resolved {
-            observed_entries: ProjectContextService.receipt(&request.observed_entries),
+            observed_entries: self.receipt(request.observed_entries).to_vec(),
             refused: Vec::new(),
             unlisted: Vec::new(),
             consulted: Vec::new(),
@@ -68,45 +105,69 @@ impl ProjectUseCase for ProjectContract {
         })
     }
 
-    fn package_dependency(&self) -> Support<ManifestReader<PackageDependency, ()>> {
+    fn package_dependency<Worker>(&self) -> Support<ManifestReader<PackageDependency, (), Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
         // standard: WHATWG HTML, Parsing HTML documents defines document trees and no package manifest or dependency graph.
-        absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
-    fn workspace_member(&self) -> Support<ManifestReader<WorkspaceMember, ()>> {
+    fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, (), Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
         // standard: WHATWG HTML, Parsing HTML documents defines document trees and no package manifest or dependency graph.
-        absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
-    fn source_dependency(&self) -> Support<ManifestReader<SourceDependency, ()>> {
+    fn source_dependency<Worker>(&self) -> Support<ManifestReader<SourceDependency, (), Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
         // standard: WHATWG HTML, Parsing HTML documents defines document trees and no package manifest or dependency graph.
-        absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
-    fn manifest_diagnostic(&self) -> Support<ManifestReader<ManifestDiagnostic, ()>> {
+    fn manifest_diagnostic<Worker>(&self) -> Support<ManifestReader<ManifestDiagnostic, (), Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
         // standard: WHATWG HTML, Parsing HTML documents defines document trees and no package manifest or dependency graph.
-        absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
-    fn module_identity(&self) -> Support<ManifestReader<ModuleIdentity, ()>> {
+    fn module_identity<Worker>(&self) -> Support<ManifestReader<ModuleIdentity, (), Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
         // standard: WHATWG HTML, Parsing HTML documents defines document trees and no package manifest or dependency graph.
-        absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
-    fn project_namespace_membership(
+    fn project_namespace_membership<Worker>(
         &self,
-    ) -> Support<ManifestReader<ProjectNamespaceMembership, ()>> {
+    ) -> Support<ManifestReader<ProjectNamespaceMembership, (), Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
         // standard: WHATWG HTML, Parsing HTML documents defines document trees and no package manifest or dependency graph.
-        absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
-    fn file_package(&self) -> Support<ManifestReader<FilePackage, ()>> {
+    fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, (), Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
         // standard: WHATWG HTML, Parsing HTML documents defines document trees and no package manifest or dependency graph.
-        absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
-    fn analyzed_source(&self) -> Support<ManifestReader<AnalyzedSource, ()>> {
+    fn analyzed_source<Worker>(&self) -> Support<ManifestReader<AnalyzedSource, (), Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
         // standard: WHATWG HTML, Parsing HTML documents defines document trees and no package manifest or dependency graph.
-        absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 }

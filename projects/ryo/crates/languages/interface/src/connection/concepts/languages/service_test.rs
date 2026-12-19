@@ -1,34 +1,42 @@
 //! Unit tests for `Languages::reads` and `Languages::skipped`.
-
 use super::types::Languages;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
-use crate::connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
-use crate::connection::concepts::language_connection::types::LanguageConnection;
-use crate::connection::concepts::language_port::interface::LanguagePort as _;
-use crate::connection::concepts::language_port::service::LanguagePortService;
-use crate::connection::concepts::manifest::interface::ProjectEngine;
-use crate::connection::concepts::manifest::types::{ProjectRequest, Resolved};
+use crate::connection as language_connection;
+use crate::connection::concepts::language_port::factory as port_factory;
+use crate::connection::concepts::language_port::interface::LanguagePortServicePort as _;
+use crate::connection::concepts::languages::interface::LanguagesServicePort;
+use crate::connection::concepts::manifest::types::{PerFileSupport, ProjectRequest, Resolved};
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::source_words::types::SourceWords;
-use crate::connection::concepts::typed_reader::types::NumberedFile;
+use crate::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort as NumberedConsumer, VisitServicePort,
+};
 use crate::connection::concepts::vocabulary::types::{
-    LanguageBuild, ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+    ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary, WordForm,
 };
+use crate::connection::concepts::walk_engine::interface::{
+    NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
+};
+use crate::connection::concepts::{project_rows, vocabulary};
 use crate::connection::errors::{ProjectError, WalkError};
+use crate::connection::interface::ConnectionServicePort as _;
+use crate::connection::types::LanguageBuild;
+use crate::connection::types::LanguageConnection;
 use crate::connection::types::{
-    Coverage, FileRelation, LanguageNaming, ProjectUse, Recognition, VisitRequest,
+    Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
+use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use instrumentation::Off;
-use ryo_operators::TextCarriage;
-use ryo_relations::{
-    AbsenceCause, Expansions, FileId, LanguageName, OptionalCapability, Relation, RowWriter,
-    UnknownName,
-};
-use ryo_table::Count;
-use ryo_tree::{FileTree, KindBits};
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::LanguageName;
+use ryo_relations::terms::types::{AbsenceCause, UnknownName};
+use ryo_table::table::types::{Count, NameText};
+use ryo_tree::tree_read::types::KindBits;
 
 struct ExtWalk {
     extension: &'static str,
@@ -38,18 +46,28 @@ struct ExtWalk {
 struct EmptyReader;
 
 impl NumberedReader for EmptyReader {
-    fn visit(
-        &mut self,
-        _visit: VisitRequest<'_>,
-        _tree: &mut FileTree,
-        _symbols: &mut Symbols,
-        _consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
-    ) -> Result<(), WalkError> {
+    type Session<'a, C>
+        = Self
+    where
+        C: NumberedConsumer + 'a;
+    fn release_tree(&mut self) {}
+    fn retained_kinds(&self) -> &[KindBits] {
+        &[]
+    }
+}
+impl<C: NumberedConsumer> From<(&mut EmptyReader, &mut C)> for EmptyReader {
+    fn from(_: (&mut Self, &mut C)) -> Self {
+        Self
+    }
+}
+impl VisitServicePort for EmptyReader {
+    fn visit(&mut self, _: VisitRequest<'_>, _: &mut Symbols) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
 }
 
 impl WalkEngine for ExtWalk {
+    type Reader<'a> = EmptyReader;
     fn capabilities(&self) -> Vec<OptionalCapability> {
         Vec::new()
     }
@@ -68,24 +86,32 @@ impl WalkEngine for ExtWalk {
     fn named_declarations(&self) -> &'static [FileRelation] {
         &[]
     }
-    fn open(&self) -> Box<dyn NumberedReader + '_> {
-        Box::new(EmptyReader)
+    fn open(&self) -> Self::Reader<'_> {
+        EmptyReader
     }
     fn projections(&self) -> &'static [Relation] {
         &[]
     }
-    fn recognizes(&self, path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         if path.as_ref().ends_with(self.extension) {
             Recognition::Reads
         } else {
             Recognition::Declines
         }
     }
+    fn render_support(&self) -> RenderSupport {
+        RenderSupport::Unsupported
+    }
     fn skips(&self) -> &'static [SkippedDirectory] {
         self.skips
     }
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
+    }
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
     }
     fn spells(&self, _kind: KindBits) -> TextCarriage {
         TextCarriage::Omitted
@@ -97,7 +123,10 @@ impl WalkEngine for ExtWalk {
         ProjectUse::Ignores
     }
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary::default()
+        WalkVocabulary {
+            kinds: WalkKinds(vec![NameText::from(self.extension)]),
+            ..WalkVocabulary::default()
+        }
     }
 }
 
@@ -107,9 +136,16 @@ impl ProjectEngine for EmptyProject {
     fn coverage(&self, _relation: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoManifests)
     }
+    fn per_file_support(&self) -> PerFileSupport {
+        PerFileSupport::Unsupported
+    }
+
+    fn per_file_relations(&self) -> &'static [Relation] {
+        &[]
+    }
     fn file_entries(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _file: FileId,
         _bytes: &Bytes,
         _entries: &mut ProjectEntries,
@@ -117,7 +153,7 @@ impl ProjectEngine for EmptyProject {
     }
     fn file_rows(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
@@ -134,13 +170,13 @@ impl ProjectEngine for EmptyProject {
     }
     fn project(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _symbols: &mut Symbols,
-        _out: &mut dyn RowWriter,
+        _out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
     }
-    fn project_entries(&self, _request: &ProjectRequest, _entries: &mut ProjectEntries) {}
+    fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
 }
 
 #[test]
@@ -153,7 +189,7 @@ fn reads_and_skipped_over_linked_languages() {
         SkippedDirectory::literal(b"cache"),
         SkippedDirectory::literal(b"dist"),
     ];
-    let first = LanguageConnection::new(
+    let first = registration(
         LanguageName::from("first".to_owned()),
         LanguageBuild::from("0.1.0".to_owned()),
         ExtWalk {
@@ -162,7 +198,7 @@ fn reads_and_skipped_over_linked_languages() {
         },
         EmptyProject,
     );
-    let second = LanguageConnection::new(
+    let second = registration(
         LanguageName::from("second".to_owned()),
         LanguageBuild::from("0.1.0".to_owned()),
         ExtWalk {
@@ -171,7 +207,12 @@ fn reads_and_skipped_over_linked_languages() {
         },
         EmptyProject,
     );
-    let languages = Languages(vec![first, second]);
+    let languages = super::factory::new(
+        Languages(vec![first, second]),
+        vocabulary::factory::new(Off),
+        Off,
+    );
+    check(&languages);
 
     assert_eq!(
         languages.reads(SourcePath::from("src/a.foo")),
@@ -204,11 +245,53 @@ fn reads_and_skipped_over_linked_languages() {
         "shared skipped directory lists both languages in link order"
     );
 
-    let port = LanguagePortService::new(languages, Off);
+    let port = port_factory::new(languages, project_rows::factory::new(Off), Off);
+    let actual = port.kind_vocabularies();
+    let [foo, bar] = actual.0.as_slice() else {
+        panic!("expected two linked grammars")
+    };
+    assert_eq!(foo.language, name_first);
+    assert_eq!(bar.language, name_second);
+    assert_eq!(
+        foo.kinds,
+        [ryo_relations::description::types::KindWord::from(
+            ".foo".to_owned()
+        )]
+    );
+    assert_eq!(
+        bar.kinds,
+        [ryo_relations::description::types::KindWord::from(
+            ".bar".to_owned()
+        )]
+    );
     let port_ref = &port;
     assert_eq!(
         port_ref.connections().len(),
         2_usize,
         "reference adapter forwards LanguagePort"
     );
+}
+
+#[test]
+fn default_languages_have_no_providers() {
+    let languages = Languages::<ExtWalk, EmptyProject>::default();
+    assert!(languages.0.is_empty());
+}
+
+fn registration<W, P>(
+    name: LanguageName,
+    build: LanguageBuild,
+    walk: W,
+    project: P,
+) -> LanguageConnection<W, P>
+where
+    W: WalkEngine,
+    P: ProjectEngine,
+{
+    language_connection::factory::new(walk, project, Off).connect(name, build)
+}
+
+fn check(service: &impl LanguagesServicePort) {
+    assert_eq!(service.connections().len(), 2);
+    assert_eq!(service.collect().0.len(), 2);
 }

@@ -1,0 +1,30 @@
+corpus_revision = "724371f49b5ed76a2844cc0495173da614009e8c"
+engine_revision = "724371f49b5ed76a2844cc0495173da614009e8c"
+producer = "Transcribed from a_word_map_answers_base_own_reserved_and_absent_words in src/table/service_test.rs."
+workload = "Translate the file-local words of one symbol column before packing."
+schema = "JSON dictionary and source words with a separate ordered array of expected run words."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "7ef22b1ef3bbe0c88be80123e89d8b7d962e5dc8e71ad85217f72544584bfd1a"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "53b5eb23ae9f4bd5444f89f5c16a99ac3dcbe3bcdb0c9f24b3ae42aeef619428"
+
+[components]
+"table.word_map.translate" = "src/table/service.rs"
+
+[operations]
+"table.word_map.translate" = 1
+
+[[points]]
+operation = "table.word_map.translate"
+point = "table.word_map.translate"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"table.word_map.translate" = ["translated-width", "ordered-run-words"]

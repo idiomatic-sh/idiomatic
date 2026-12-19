@@ -1,8 +1,8 @@
 //! Distinct occurrence and representative IDs protect the shared row contract.
-use super::super::interface::RelationsItem as _;
-use super::item::{ExpressionShape, ExpressionShapeRow};
-use crate::{FileId, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::ExpressionShapeRow;
+use crate::cells::types::{FileId, NodeId};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn opaque_class_retains_original_occurrence_span() {
@@ -12,7 +12,7 @@ fn opaque_class_retains_original_occurrence_span() {
         CellWord::from(7_u64),
         CellWord::from(47_244_640_269_u64),
     ];
-    let actual = ExpressionShape::words(ExpressionShapeRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(ExpressionShapeRow {
         id: NodeId::from(3_u64),
         shape: NodeId::from(11_u64),
         file: FileId::from(7_u32),

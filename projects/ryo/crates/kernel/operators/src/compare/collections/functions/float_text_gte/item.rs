@@ -1,6 +1,12 @@
 //! The float text gte comparison.
+use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem, PredicateInput};
+use crate::compare::types::{BoundComparison, BoundFinite, BoundPredicate, Function, NumericValue};
+use crate::observation::interface::ObservationServicePort;
+use crate::operator_catalog::errors::OperatorFault;
+use instrumentation::Instruments as _;
+use ryo_symbols::lookup::types::TextBytes;
 /// Parse trimmed finite floating-point text, rejecting infinities and NaNs.
-pub(crate) fn number(text: ryo_symbols::TextBytes<'_>) -> Option<NumericValue> {
+fn number(text: TextBytes<'_>) -> Option<NumericValue> {
     let Ok(value) = std::str::from_utf8(text.into()) else {
         return None;
     };
@@ -10,16 +16,27 @@ pub(crate) fn number(text: ryo_symbols::TextBytes<'_>) -> Option<NumericValue> {
     number.is_finite().then_some(NumericValue(number))
 }
 
-use super::super::interface::{FunctionOperation, FunctionsItem};
-use crate::compare::types::{BoundComparison, BoundPredicate, NumericValue};
-
 /// The scalar implementation registered for this function.
-pub(crate) struct FloatTextGreaterOrEqualItem;
-impl FunctionsItem for FloatTextGreaterOrEqualItem {
-    const NAME: crate::compare::types::Function =
-        crate::compare::types::Function::FloatTextGreaterOrEqual;
-    const OPERATION: FunctionOperation = FunctionOperation::Predicate(|right| {
-        Ok(BoundComparison::from(BoundPredicate::Finite(number(right))))
-    });
-    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::FLOAT_TEXT_GTE;
+pub(super) struct FloatTextGreaterOrEqualItem<Owner>(pub(super) Owner);
+impl<Owner: ObservationServicePort> FunctionsItem for FloatTextGreaterOrEqualItem<Owner> {
+    const NAME: Function = Function::FloatTextGreaterOrEqual;
+    fn apply(&self, input: FunctionInput<'_>) -> Result<FunctionResult, OperatorFault> {
+        let FunctionInput::Bind(PredicateInput::Single(right)) = input else {
+            return Err(OperatorFault::WrongBinding);
+        };
+        self.0.operation_observer().measure(
+            concat!(module_path!(), stringify!(::), stringify!(bind)).into(),
+            || {
+                Ok(FunctionResult::Bound(BoundComparison(
+                    BoundPredicate::Finite(BoundFinite::from(right)),
+                )))
+            },
+        )
+    }
+}
+
+impl From<TextBytes<'_>> for BoundFinite {
+    fn from(text: TextBytes<'_>) -> Self {
+        Self(number(text))
+    }
 }

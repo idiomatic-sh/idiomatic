@@ -1,3 +1,3 @@
 //! Native module registration.
-pub(crate) mod builder;
+pub(crate) mod factory;
 pub(crate) mod fake;

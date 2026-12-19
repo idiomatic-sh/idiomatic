@@ -1,52 +1,57 @@
 //! Discriminant tags, digest widths, and domain-separation labels for cached answer framing.
 
-/// Five-byte framed payload header identifying the current answer codec layout.
-pub(crate) const CODEC_HEADER: [u8; 5] = *b"RYQA\x02";
+/// Five-byte framed payload header identifying the current answer codec layout (v3 adds consulted dependencies).
+pub(crate) const CODEC_HEADER: [u8; 5] = *b"RYQA\x03";
 
 /// Byte width of a truncated cache key matching `KeptKey`.
-pub const DIGEST_KEY_BYTES: usize = 16_usize;
+pub(crate) const DIGEST_KEY_BYTES: usize = 16_usize;
 
 /// Byte width of a full 256-bit content digest.
-pub const CONTENT_DIGEST_BYTES: usize = 32_usize;
+pub(crate) const CONTENT_DIGEST_BYTES: usize = 32_usize;
 
 /// Domain-separation label prefixed into file key hashes.
 pub(crate) const FILE_KEY_DOMAIN: &[u8] = b"file-key";
 
-/// Domain-separation label prefixed into scope key hashes.
-pub(crate) const SCOPE_KEY_DOMAIN: &[u8] = b"scope-key";
+/// Domain-separation label prefixed into scope key hashes (v2 includes row-keeping and unclaimed policies).
+pub(crate) const SCOPE_KEY_DOMAIN: &[u8] = b"scope-key-v2";
 
 /// Domain-separation label embedded into in-session admission keys.
 pub(crate) const ADMISSION_KEY_DOMAIN: &[u8] = b"admission-key";
 
-/// Discriminant tags for [`ryo_language::ObservedEntryState`].
+/// Discriminant tags for [`ryo_language::author::types::ObservedEntryState`].
 pub(crate) const TAG_OBSERVED_FILE: u8 = 0_u8;
-/// Discriminant tag for [`ryo_language::ObservedEntryState::Directory`].
+/// Discriminant tag for [`ryo_language::author::types::ObservedEntryState::Directory`].
 pub(crate) const TAG_OBSERVED_DIRECTORY: u8 = 1_u8;
-/// Discriminant tag for [`ryo_language::ObservedEntryState::Other`].
+/// Discriminant tag for [`ryo_language::author::types::ObservedEntryState::Other`].
 pub(crate) const TAG_OBSERVED_OTHER: u8 = 2_u8;
-/// Discriminant tag for [`ryo_language::ObservedEntryState::Missing`].
+/// Discriminant tag for [`ryo_language::author::types::ObservedEntryState::Missing`].
 pub(crate) const TAG_OBSERVED_MISSING: u8 = 3_u8;
-/// Discriminant tag for [`ryo_language::ObservedEntryState::Unknown`].
+/// Discriminant tag for [`ryo_language::author::types::ObservedEntryState::Unknown`].
 pub(crate) const TAG_OBSERVED_UNKNOWN: u8 = 4_u8;
+
+/// Discriminant tag for [`ryo_language::author::types::ProjectDependencyState::Missing`].
+pub(crate) const TAG_DEP_MISSING: u8 = 0_u8;
+/// Discriminant tag for [`ryo_language::author::types::ProjectDependencyState::Present`].
+pub(crate) const TAG_DEP_PRESENT: u8 = 1_u8;
 
 /// Discriminant tag for [`crate::domain::decode::types::Slot::Nothing`].
 pub(crate) const TAG_SLOT_NOTHING: u8 = 0_u8;
-/// Discriminant tag for [`crate::domain::decode::types::Cell::File`].
+/// Discriminant tag for `Cell::File`.
 pub(crate) const TAG_CELL_FILE: u8 = 1_u8;
-/// Discriminant tag for [`crate::domain::decode::types::Cell::Node`].
+/// Discriminant tag for `Cell::Node`.
 pub(crate) const TAG_CELL_NODE: u8 = 2_u8;
-/// Discriminant tag for [`crate::domain::decode::types::Cell::Span`].
+/// Discriminant tag for `Cell::Span`.
 pub(crate) const TAG_CELL_SPAN: u8 = 3_u8;
-/// Discriminant tag for [`crate::domain::decode::types::Cell::Symbol`].
+/// Discriminant tag for `Cell::Symbol`.
 pub(crate) const TAG_CELL_SYMBOL: u8 = 4_u8;
-/// Discriminant tag for [`crate::domain::decode::types::Cell::Number`].
+/// Discriminant tag for `Cell::Number`.
 pub(crate) const TAG_CELL_NUMBER: u8 = 5_u8;
-/// Discriminant tag for [`crate::domain::decode::types::Cell::Flag`].
+/// Discriminant tag for `Cell::Flag`.
 pub(crate) const TAG_CELL_FLAG: u8 = 6_u8;
 
-/// Discriminant tag for [`ryo_tree::Place::Missing`].
+/// Discriminant tag for [`ryo_tree::locate::types::Place::Missing`].
 pub(crate) const TAG_PLACE_MISSING: u8 = 0_u8;
-/// Discriminant tag for [`ryo_tree::Place::At`].
+/// Discriminant tag for [`ryo_tree::locate::types::Place::At`].
 pub(crate) const TAG_PLACE_AT: u8 = 1_u8;
 
 /// Discriminant tag for [`crate::domain::decode::types::SkipReason::SyntaxError`].
@@ -137,3 +142,8 @@ pub(crate) const SHA256_K: [u32; 64] = [
     0xbef9_a3f7,
     0xc671_78f2,
 ];
+
+/// Hash project authority, inventory and search inputs.
+pub(super) const POINT_PROJECT_DIGEST: &[u8] = b"query.project_digest";
+/// Derive the complete request scope key.
+pub(super) const POINT_SCOPE_KEY: &[u8] = b"query.scope_key";

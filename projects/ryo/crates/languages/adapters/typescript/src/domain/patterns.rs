@@ -2,8 +2,9 @@
 //! under the element that carries each, and what their rows read of them.
 
 pub(crate) mod constants;
+pub(crate) mod factory;
 pub(crate) mod interface;
-pub(crate) mod service;
+mod service;
 pub(crate) mod types;
 
 #[cfg(test)]

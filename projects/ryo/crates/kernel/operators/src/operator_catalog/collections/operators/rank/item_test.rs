@@ -1,11 +1,17 @@
 //! Exercise compiled rank layers through the physical worker and its actual symbol dictionary.
+use crate::cases::Recipe;
+use crate::test_tables::TestTable;
 use crate::{
-    NodeTable, OperatorCall, OperatorFault, PlanConstant, PlanInput, RankArguments, Resources as _,
-    test_tables::TestTable, test_worker,
+    compare::types::PlanConstant, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    operator_catalog::types::RankArguments, prepare::types::PlanInput, run::types::NodeTable,
+    test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::{Intern as _, Lookup as _};
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 const EXEC: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/rank/test.rs";
@@ -20,8 +26,8 @@ fn layers(sets: &[&[&str]]) -> PlanConstant {
     )
 }
 fn ranked(values: &[&str], sets: PlanConstant) -> Result<Vec<(String, u64)>, OperatorFault> {
-    let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let fixture_words = crate::kernel_fixture::symbols(Off);
+    let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
     let shape = Shape::from(vec![ShapeColumn {
         name: "value".to_owned().into(),
         kind: CellKind::Symbol,
@@ -30,7 +36,7 @@ fn ranked(values: &[&str], sets: PlanConstant) -> Result<Vec<(String, u64)>, Ope
         .iter()
         .map(|value| {
             [u64::from(u32::from(
-                dictionary.intern(value.as_bytes().into()),
+                fixture_words.intern(&mut dictionary, value.as_bytes().into()),
             ))]
         })
         .collect::<Vec<_>>();
@@ -45,6 +51,8 @@ fn ranked(values: &[&str], sets: PlanConstant) -> Result<Vec<(String, u64)>, Ope
         output: "rank".to_owned().into(),
     });
     let mut work = test_worker::using_dictionary(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
         &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],
         vec![table],
@@ -59,11 +67,9 @@ fn ranked(values: &[&str], sets: PlanConstant) -> Result<Vec<(String, u64)>, Ope
                 let [id, rank] = row.as_slice() else {
                     panic!("expected the spelling and rank")
                 };
-                let bytes = <&[u8]>::from(
-                    work.context
-                        .symbols()
-                        .text(u32::try_from(*id).unwrap().into()),
-                );
+                let bytes = <&[u8]>::from(TextBytes::from(
+                    &work.context.dictionary[u32::try_from(*id).unwrap().into()],
+                ));
                 (str::from_utf8(bytes).unwrap().to_owned(), *rank)
             })
             .collect()),
@@ -135,4 +141,16 @@ fn refuses() {
         crate::cases::check(EXEC, label, &expected, &ranked(&["cli"], sets).unwrap_err());
     }
     assert_eq!(ranked(&[], PlanConstant::Absent), Ok(vec![]));
+}
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &crate::cases::operator_calls(),
+        operator_sample!(Rank, super::factory::new),
+        OperatorName::Rank,
+        &[0],
+        crate::cases::appended(&[("output", CellKind::Number)]),
+        Recipe::Ranks,
+    );
 }

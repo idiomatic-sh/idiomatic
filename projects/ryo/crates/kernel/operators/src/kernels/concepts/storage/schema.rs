@@ -1,9 +1,11 @@
 //! Data contracts for checked graph slots and strongly-connected component numbering.
-use ryo_table::{CellWord, RowNumber, TableError};
+use rustc_hash::FxHashMap;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::types::{CellWord, RowNumber};
 
 /// A fault resolving input against the supplied table or addressing an inconsistent graph.
-#[derive(Debug)]
-pub(crate) enum GraphFault {
+#[derive(Debug, Eq, PartialEq)]
+pub enum GraphFault {
     /// A named source column was absent from the input shape.
     Table(TableError),
     /// The supplied rows or endpoint kinds are incompatible.
@@ -13,6 +15,24 @@ pub(crate) enum GraphFault {
 /// Graph identity. Ordering is the order of raw endpoint words in build 139.
 #[derive(Clone, Copy, Debug, Hash, Eq, Ord, PartialOrd, PartialEq)]
 pub(crate) struct Vertex(pub CellWord);
+
+/// One directed edge in the ordered component input.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DirectedEdge {
+    /// Vertex where traversal begins.
+    pub(crate) origin: Vertex,
+    /// Vertex reached by this edge.
+    pub(crate) successor: Vertex,
+}
+
+impl From<(CellWord, CellWord)> for DirectedEdge {
+    fn from((origin, successor): (CellWord, CellWord)) -> Self {
+        Self {
+            origin: Vertex(origin),
+            successor: Vertex(successor),
+        }
+    }
+}
 
 /// A source vertex together with the row identifying its partition.
 #[derive(Clone, Copy, Debug, Hash, Eq, PartialEq)]
@@ -48,7 +68,7 @@ pub(crate) struct Visit {
 #[derive(Debug, Default)]
 pub(crate) struct Components {
     /// Number assigned on the first occurrence of each word.
-    pub slots: rustc_hash::FxHashMap<Vertex, NodeSlot>,
+    pub slots: FxHashMap<Vertex, NodeSlot>,
     /// Distinct original words in first-occurrence order.
     pub nodes: Vec<Vertex>,
     /// Outgoing numbered endpoints in input order.

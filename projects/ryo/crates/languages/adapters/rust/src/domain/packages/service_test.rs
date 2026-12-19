@@ -1,23 +1,35 @@
 //! The `packages` service's cases, over repositories held in memory and read by the real manifest and matching adapters.
-
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
-use crate::domain::workspaces::interface::Workspaces as _;
-use crate::domain::workspaces::service::WorkspacesService;
-use ryo_language::Optionality;
-use std::collections::BTreeMap;
-
 use super::errors::PackagesError;
-
+use super::types::Diagnoses;
 use super::types::Packages;
-use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Matched, Word};
+use crate::domain::link_state::interface::LinkStateServicePort as _;
+use crate::domain::packages::interface::PackagesServicePort;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::workspaces::errors::WorkspacesError;
-use crate::domain::workspaces::fixtures::{Files, answering};
+use crate::domain::workspaces::fixtures;
+use crate::domain::workspaces::fixtures::{Files, PATH_MEMBER};
+use crate::domain::workspaces::interface::WorkspacesServicePort as _;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::project::NoDeclarations;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::Optionality;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::author::types::FilePath;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// What a row of the cases asks of a repository.
 #[derive(Clone, Copy)]
 enum Scenario {
+    /// Rounds needed for workspace discovery.
+    Discovery,
+    /// Replace only declaration reading on the project package reader.
+    WithoutDeclarations,
     /// What its manifests declare.
     Read(Files),
     /// The workspace the package at this manifest is in.
@@ -57,21 +69,6 @@ const GLOB_MEMBERS: Files = &[
         "[package]\nname = \"old\"\nversion = \"0.1.0\"\n",
     ),
     ("crates/old/src/lib.rs", ""),
-];
-
-/// A package below the workspace that no pattern names is a member when a member depends on it by path.
-const PATH_MEMBER: Files = &[
-    ("Cargo.toml", "[workspace]\nmembers = [\"app\"]\n"),
-    (
-        "app/Cargo.toml",
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nhelper = { path = \"../helper\", optional = true }\n[target.'cfg( all( unix, target_pointer_width = \"64\" ) )'.dev-dependencies]\nhelper = { path = \"../helper\" }\n",
-    ),
-    ("app/src/lib.rs", ""),
-    (
-        "helper/Cargo.toml",
-        "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n",
-    ),
-    ("helper/src/lib.rs", ""),
 ];
 
 /// A dependency a member inherits from the workspace, under another name.
@@ -124,6 +121,8 @@ const UNREADABLE: Files = &[
 
 fn subject(asked: Input) -> Result<Value, Failure> {
     let (input, candidate) = match asked {
+        Scenario::WithoutDeclarations => return Ok(without_declarations()),
+        Scenario::Discovery => return Ok(discovery()),
         Scenario::Read(files) => (files, None),
         Scenario::ListIndex(files, candidate) => (files, Some(candidate)),
         Scenario::Number(files, listed) => return Ok(numbers(files, listed)),
@@ -132,14 +131,17 @@ fn subject(asked: Input) -> Result<Value, Failure> {
     };
     if let Some(candidate) = candidate {
         let path = RepoPath(candidate.into());
-        let root = answering(input, |looking| {
-            let held = WorkspacesService.load(looking, &path).unwrap_or_default();
-            PackagesService.root_for(looking, &path, &held)
+        let root = fixtures::answering(input, |looking| {
+            let held = crate::factory::workspaces(QuietKit)
+                .load(looking, &path)
+                .unwrap_or_default();
+            crate::factory::package_reader(QuietKit).workspace_root(looking, &path, &held)
         })?;
         return Ok(Box::leak(root.0));
     }
     let manifests = manifests_of(input);
-    let packages = answering(input, |looking| PackagesService.read(&manifests, looking));
+    let reader = crate::factory::package_reader(QuietKit);
+    let packages = fixtures::answering(input, |looking| reader.read(&manifests, looking));
     // The answer is leaked: a case compares it with text that lives for the whole run.
     Ok(Box::leak(shown(&packages).into_boxed_str()))
 }
@@ -156,13 +158,17 @@ fn manifests_of(input: Files) -> Vec<RepoPath> {
 /// The number each manifest the manifests name has when the run lists `listed`, in the order of the numbers, one line for each.
 fn numbers(input: Files, listed: &[&str]) -> Value {
     let manifests = manifests_of(input);
-    let packages = answering(input, |looking| PackagesService.read(&manifests, looking));
-    let files: Vec<ryo_language::FilePath> = listed
+    let reader = crate::factory::package_reader(QuietKit);
+    let packages = fixtures::answering(input, |looking| reader.read(&manifests, looking));
+    let files: Vec<FilePath> = listed
         .iter()
-        .map(|path| ryo_language::FilePath::from((*path).to_owned()))
+        .map(|path| FilePath::from((*path).to_owned()))
         .collect();
-    let mut placed: Vec<(u32, String)> = PackagesService
-        .numbered(&files, &packages)
+    let names = reader.named_manifests(&packages);
+    let mut placed: Vec<(u32, String)> = crate::domain::link_state::factory::new(QuietKit)
+        .located_of(&files, names, packages)
+        .listed
+        .expect("requested manifest numbering")
         .into_iter()
         .map(|(manifest, number)| (u32::from(number), manifest.0.to_string()))
         .collect();
@@ -178,14 +184,15 @@ fn numbers(input: Files, listed: &[&str]) -> Value {
 /// Each manifest refused with its file among the manifests, the stage and what the reader said, one line for each.
 fn diagnoses(input: Files) -> Value {
     let manifests = manifests_of(input);
-    let packages = answering(input, |looking| PackagesService.read(&manifests, looking));
-    let mut files: Vec<ryo_language::FilePath> = manifests
+    let reader = crate::factory::package_reader(QuietKit);
+    let packages = fixtures::answering(input, |looking| reader.read(&manifests, looking));
+    let mut files: Vec<FilePath> = manifests
         .iter()
-        .map(|manifest| ryo_language::FilePath::from(manifest.0.as_ref().to_owned()))
+        .map(|manifest| FilePath::from(manifest.0.as_ref().to_owned()))
         .collect();
     files.sort_by(|left, right| left.as_ref().cmp(right.as_ref()));
-    let lines: Vec<String> = PackagesService
-        .diagnoses_in(&files, &packages)
+    let lines: Vec<String> = Diagnoses::from((files.as_slice(), &packages))
+        .0
         .iter()
         .map(|each| {
             format!(
@@ -203,7 +210,8 @@ fn diagnoses(input: Files) -> Value {
 /// Each manifest refused and whether which workspace holds it was read, one line for each.
 fn memberships(input: Files) -> Value {
     let manifests = manifests_of(input);
-    let packages = answering(input, |looking| PackagesService.read(&manifests, looking));
+    let reader = crate::factory::package_reader(QuietKit);
+    let packages = fixtures::answering(input, |looking| reader.read(&manifests, looking));
     let lines: Vec<String> = packages
         .refused
         .iter()
@@ -211,7 +219,7 @@ fn memberships(input: Files) -> Value {
             format!(
                 "{}: {:?}",
                 refused.manifest.0,
-                PackagesService.refused_membership(refused)
+                super::types::Analysis::from(refused)
             )
         })
         .collect();
@@ -258,6 +266,20 @@ fn shown(packages: &Packages) -> String {
 }
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName(
+            "the_selected_declaration_reader_controls_dependency_edges_without_losing_members",
+        ),
+        word: Word::Succeeds,
+        input: || Scenario::WithoutDeclarations,
+        expect: Expect::Value("selected reader"),
+    },
+    Case {
+        name: CaseName("each_round_of_glob_discovery_finishes_its_own_package_read"),
+        word: Word::Succeeds,
+        input: || Scenario::Discovery,
+        expect: Expect::Value("5 passes, 3 members"),
+    },
     Case {
         name: CaseName(
             "members_named_by_a_pattern_are_found_and_an_excluded_one_is_a_workspace_of_its_own",
@@ -390,7 +412,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Fails,
         input: || Scenario::ListIndex(UNREADABLE, "a/Cargo.toml"),
         expect: Expect::Refusal(|error| {
-            selects(Matched(
+            cases::selects(Matched(
                 matches!(error, PackagesError::Workspaces(WorkspacesError::Member { manifest, reason })
                 if &*manifest.0 == "gone/Cargo.toml" && &*reason.0 == "gone/Cargo.toml"),
             ))
@@ -398,17 +420,90 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
+fn check(service: &impl PackagesServicePort) {
+    assert_eq!(service.candidates(&[]).len(), 0);
+}
+
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    let service = crate::factory::package_reader(QuietKit);
+    check(&service);
+    cases::run(CASES, Word::Succeeds, subject);
+    let depender = RepoPath("app/Cargo.toml".into());
+    let target = RepoPath("support/Cargo.toml".into());
+    assert_eq!(
+        super::types::Cause::from((&depender, &target)),
+        super::types::Cause::Unanalyzed { depender, target }
+    );
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }
 
 #[test]
 fn fails() {
-    run(CASES, Word::Fails, subject);
+    cases::run(CASES, Word::Fails, subject);
+}
+
+/// Count completed package reads, including passes requesting more workspace data.
+#[derive(Clone, Debug, Default)]
+struct Completed {
+    reads: Arc<AtomicUsize>,
+    nested_paths: Arc<AtomicUsize>,
+}
+
+impl Instruments for Completed {
+    type Start = PointName;
+
+    fn enter(&self, point: Self::Start) -> Self::Start {
+        point
+    }
+
+    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
+        if start == PointName::from("ryo_rust::domain::packages::service::PackageReader.read") {
+            let _previous = self.reads.fetch_add(1, Ordering::Relaxed);
+        }
+        if start == PointName::from("ryo_rust::domain::paths::service::PathsService.name_of") {
+            let _previous = self.nested_paths.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    fn outcome(&self, _point: Self::Start, _outcome: OutcomeName) {}
+}
+
+fn discovery() -> Value {
+    let log = Completed::default();
+    let reader = crate::factory::package_reader(log.clone());
+    let manifests = manifests_of(GLOB_MEMBERS);
+    let packages = fixtures::answering(GLOB_MEMBERS, |looking| reader.read(&manifests, looking));
+    assert!(log.nested_paths.load(Ordering::Relaxed) > 0);
+    let count = log.reads.load(Ordering::Relaxed);
+    Box::leak(format!("{count} passes, {} members", packages.members.len()).into_boxed_str())
+}
+
+/// Read identical manifests twice, swapping the dependency source in the second reader.
+fn without_declarations() -> Value {
+    let selected = crate::factory::package_reader(QuietKit);
+    let manifests = manifests_of(PATH_MEMBER);
+    let baseline = fixtures::answering(PATH_MEMBER, |looking| selected.read(&manifests, looking));
+    let reader = super::factory::new(
+        crate::domain::paths::factory::new(QuietKit),
+        crate::factory::workspaces(QuietKit),
+        crate::factory::target_batch(QuietKit),
+        NoDeclarations,
+        QuietKit,
+    );
+    let swapped = fixtures::answering(PATH_MEMBER, |looking| reader.read(&manifests, looking));
+    if !baseline.dependencies.is_empty()
+        && swapped.dependencies.is_empty()
+        && baseline.members == swapped.members
+        && !swapped.members.is_empty()
+        && baseline.roots == swapped.roots
+        && swapped.refused.is_empty()
+    {
+        "selected reader"
+    } else {
+        "unexpected package graph"
+    }
 }

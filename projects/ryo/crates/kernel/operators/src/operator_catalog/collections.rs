@@ -1,1 +1,2 @@
-pub(crate) mod operators;
+/// Operators available to the worker.
+pub mod operators;

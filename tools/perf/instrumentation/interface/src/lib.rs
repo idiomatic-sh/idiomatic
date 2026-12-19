@@ -13,7 +13,7 @@ pub mod recording;
 mod service;
 mod types;
 
-pub use interface::Instruments;
+pub use interface::{Instruments, PullPoint};
 pub use service::Off;
 pub use types::{
     CountAmount, CountName, MeasurementCount, OutcomeName, PointName, Unmeasured, count_literal,

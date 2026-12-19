@@ -1,11 +1,26 @@
 //! Static field refusals and run-time short-circuits meet real supplied populations.
 #![cfg(test)]
-use crate::test_streams::{output, project};
+use crate::operator_catalog::concepts::operator_bindings;
+use crate::prepare::types::PreparedNode;
+use crate::run::interface::RunServicePort;
+use crate::test_tables::Store;
 use crate::test_tables::TestTable;
-use crate::test_worker;
-use crate::{AxisArguments, Direction, ExistsMark, OperatorCall, OperatorFault, PlanInput};
+use crate::test_worker::Work;
+use crate::{
+    operands::types::Direction, operands::types::ExistsMark,
+    operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::OperatorFault,
+    operator_catalog::interface::OperatorCatalogServicePort as _,
+    operator_catalog::types::AxisArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, prepare::types::Gate, prepare::types::InputSet,
+    prepare::types::PlanInput, test_operations, test_streams, test_worker,
+};
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use instrumentation::recording::Recorder;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use std::collections::HashSet;
 
 const SOURCE: &str = "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/contract_timing/test.rs";
 type Answer = Result<(Vec<CellKind>, Vec<Vec<u64>>), OperatorFault>;
@@ -27,15 +42,21 @@ fn function() -> Shape {
         ("span", CellKind::Span),
     ])
 }
-fn evaluate(work: Result<test_worker::Work<Off>, OperatorFault>) -> Answer {
+fn evaluate(
+    work: Result<
+        Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
+        OperatorFault,
+    >,
+) -> Answer {
     let mut work = work?;
-    let kinds =
-        ryo_table::table::service::columns(crate::prepare::service::shape(&work.plan, work.node))
-            .iter()
-            .map(|column| column.kind)
-            .collect();
+    let kinds = PreparedNode::from((&work.plan, work.node))
+        .shape
+        .as_ref()
+        .iter()
+        .map(|column| column.kind)
+        .collect();
     let node = u32::from(work.node);
-    Ok((kinds, output(&mut work, node)?))
+    Ok((kinds, test_streams::output(&mut work, node)?))
 }
 fn projected(name: &str, short: bool) -> Answer {
     let shape = function();
@@ -50,7 +71,9 @@ fn projected(name: &str, short: bool) -> Answer {
         TestTable::from_rows(&shape, &[&[1, 0, 0, 0], &[2, 0, 0, 0]])
     };
     evaluate(test_worker::restore(
-        &project(&[name]),
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
+        &test_streams::project(&[name]),
         [PlanInput::Relation(0.into())],
         &[shape],
         vec![source],
@@ -58,10 +81,10 @@ fn projected(name: &str, short: bool) -> Answer {
     ))
 }
 fn no_column(name: &str, shape: Shape) -> OperatorFault {
-    OperatorFault::NoColumnNamed {
+    OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
         name: name.to_owned().into(),
         shape,
-    }
+    }))
 }
 fn walked(
     direction: Direction,
@@ -92,8 +115,13 @@ fn walked(
     });
     // Authored positional field requests on Axis moved to the input projection in the named DSL.
     let result = evaluate(test_worker::restore_graph(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
         &[
-            (&project(&[root_column]), &[PlanInput::Relation(0.into())]),
+            (
+                &test_streams::project(&[root_column]),
+                &[PlanInput::Relation(0.into())],
+            ),
             (
                 &axis,
                 &[
@@ -216,15 +244,17 @@ fn stored_prefix_admission() -> Result<(), OperatorFault> {
         ("99", Err(no_column("99", shape.clone())), 0),
     ] {
         let store = TestTable::from_rows(&shape, &[&[1, 0, 0, 0]]);
-        let observe = instrumentation::recording::Recorder::default();
+        let observe = Recorder::default();
         let mut work = test_worker::restore(
-            &project(&[column]),
+            crate::run_factory::empty_tree(),
+            crate::kernel_fixture::symbols(Off),
+            &test_streams::project(&[column]),
             [PlanInput::Relation(0.into())],
             std::slice::from_ref(&shape),
             vec![store],
             observe.clone(),
         )?;
-        let actual = output(&mut work, 0);
+        let actual = test_streams::output(&mut work, 0);
         assert_eq!(actual, expected);
         let snapshot = observe.snapshot().unwrap();
         let count = snapshot.threads[&std::thread::current().id()]
@@ -247,15 +277,13 @@ fn stored_prefix_admission() -> Result<(), OperatorFault> {
 
 #[test]
 fn registered_admission() -> Result<(), OperatorFault> {
-    use crate::{Gate, OperatorCatalog as _, OperatorName, test_operations};
-    let catalog = crate::OperatorCatalogService::new(Off);
-    let mut checked = std::collections::HashSet::new();
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
+    let mut checked = HashSet::new();
     for call in test_operations::calls() {
         let name = catalog.name(&call);
         let work = test_operations::workload(name, 2, Off)?;
-        let gate = crate::prepare::service::gate(&work.plan, work.node);
-        let ids =
-            |set: &crate::InputSet| set.0.iter().copied().map(usize::from).collect::<Vec<_>>();
+        let gate = &PreparedNode::from((&work.plan, work.node)).summary.gate;
+        let ids = |set: &InputSet| set.0.iter().copied().map(usize::from).collect::<Vec<_>>();
         match (name, gate) {
             (OperatorName::Rows, Gate::Always) => {}
             (OperatorName::Union, Gate::AnyOf(set))
@@ -280,9 +308,9 @@ fn registered_admission() -> Result<(), OperatorFault> {
         true,
     );
     assert!(
-        matches!(crate::prepare::service::gate(&worker.plan,worker.node),Gate::AllOf(set) if set.0.len()==2)
+        matches!(&PreparedNode::from((&worker.plan, worker.node)).summary.gate,Gate::AllOf(set) if set.0.len()==2)
     );
-    assert_eq!(output(&mut worker, 0)?.len(), 6);
+    assert_eq!(test_streams::output(&mut worker, 0)?.len(), 6);
     crate::cases::check(
         ADMISSION,
         "every_registered_kind_has_an_explicit_independent_preflight_policy",

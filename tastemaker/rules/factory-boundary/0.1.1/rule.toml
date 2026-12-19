@@ -1,0 +1,138 @@
+description = "Declare pub mod factory and expose exactly one public function, factory::new."
+why = "A consumer needs a single construction path. An inline module, private function or test-only declaration cannot provide it. Check contract ownership and compiled return types separately."
+query = '''
+param contracts: set<string>;
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let roots = select id, file, span from nodes where kind = "source-file";
+let children = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let direct = select l.file as file, r.id as id, r.kind as kind from roots as l join children as r on l.id = r.parent;
+let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*((?:[^()]|\([^()]*\))*,\s*)?test\s*(,.*)?\))\s*\z");
+let production = antijoin(left=direct, right=test-only, left-on=["id"], right-on=["id"]);
+let declared = select l.file as file, l.id as id, l.kind as kind from production as l join "visibility" as r on l.id = r.declaration where r.text = "pub";
+let modules = select l.file as file, l.id as id from declared as l join "defines" as r on l.id = r.id where l.kind = "module" and r.name = "factory" and glob_any(l.file,"{lib.rs,**/lib.rs}");
+let bodies = select parent as id from children where kind = "item-list";
+let external = antijoin(left=modules, right=bodies, left-on=["id"], right-on=["id"]);
+let functions = select file, id from declared where kind = "fn" and glob_any(file,"{factory.rs,**/factory.rs}");
+let named = select l.file as file, l.id as id from functions as l join "function" as r on l.id = r.id where r.name = "new";
+let totals = group-count(from=named,keys=["file"],count="total",distinct="id");
+let unique = select l.id as id from named as l join totals as r on l.file = r.file where r.total = 1;
+let returns = select l.id as id, r.id as ret from functions as l join children as r on l.id = r.parent where r.kind = "ret-type";
+let types = select parent, id from children where kind = "path-type";
+let paths = select l.parent as parent, r.id as path from types as l join children as r on l.id = r.parent where r.kind = "path";
+let segments = select l.parent as parent, r.id as segment from paths as l join children as r on l.path = r.parent where r.kind = "path-segment";
+let names = select l.parent as parent, r.id as ref from segments as l join children as r on l.segment = r.parent where r.kind = "name-ref";
+let tokens = select l.parent as parent, r.child as token from names as l join "syntax-child" as r on l.ref = r.parent;
+let direct-types = select l.parent as parent, r.text as name from tokens as l join "syntax-tree" as r on l.token = r.id;
+let results = select l.id as id, r.name as name from returns as l join direct-types as r on l.ret = r.parent;
+let wrappers = select l.id as id, r.segment as segment from returns as l join segments as r on l.ret = r.parent;
+let containers = select l.id as id, l.segment as segment from wrappers as l join results as r on l.id = r.id where r.name = "Result";
+let generics = select l.id as id, r.id as args from containers as l join children as r on l.segment = r.parent where r.kind = "generic-arg-list";
+let args = select l.parent as args, l.child as arg, l.ordinal as pos from "syntax-child" as l join nodes as r on l.child = r.id where r.kind = "type-arg";
+let later = select l.arg as arg from args as l join args as r on l.args = r.args where l.pos > r.pos;
+let first = antijoin(left=args, right=later, left-on=["arg"], right-on=["arg"]);
+let values = select l.id as id, r.arg as arg from generics as l join first as r on l.args = r.args;
+let direct-outputs = select id, ret as parent from returns;
+let success = select id, arg as parent from values;
+let candidates = union(left=direct-outputs, right=success);
+let opaque = select l.id as id from candidates as l join children as r on l.parent = r.parent where r.kind = "impl-trait-type";
+let contract = select l.id as id from candidates as l join direct-types as r on l.parent = r.parent where glob_any(r.name, $contracts);
+let returning = union(left=opaque, right=contract);
+let valid = select l.id as id from returning as l join unique as r on l.id = r.id;
+let invalid = antijoin(left=functions, right=valid, left-on=["id"], right-on=["id"]);
+let problems = select l.file as file, l.span as span from nodes as l join invalid as r on l.id = r.id;
+let exports = select file from external;
+let factories = select file from functions;
+let satisfied = union(left=exports, right=factories);
+let missing = antijoin(left=roots, right=satisfied, left-on=["file"], right-on=["file"]);
+let absent = select file, span from missing;
+let failures = union(left=absent,right=problems);
+emit failures subject "file" key("span");
+'''
+
+[params.contracts]
+type = "set<string>"
+description = "Additional named handle types mandated by the owning interface."
+
+[diagnostic]
+primary = "span"
+message = "The public construction path is incomplete."
+help = "Declare pub mod factory in lib.rs and expose only pub fn new returning a contract in factory.rs."
+
+[given]
+params = { contracts = [] }
+include = ["src/lib.rs", "src/factory.rs"]
+
+[[scenarios]]
+id = "factory"
+scenario = "The public factory binds caller-selected dependencies."
+given.files.'src/lib.rs' = "pub mod factory;"
+given.files.'src/factory.rs' = "pub fn new<D>(deps: D) -> impl Port { Reader::new(deps) }"
+
+[[scenarios]]
+id = "private"
+scenario = "Private construction and test-only exports do not count."
+given.files.'src/lib.rs' = "pub(crate) mod factory;"
+given.files.'src/factory.rs' = "fn open() -> impl Port { Reader } #[cfg(test)] pub fn fixture() -> impl Port { Mock }"
+then.findings = [{ path = "src/lib.rs", line = 1 }, { path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "inline"
+scenario = "An inline factory, a method or an empty operation cannot replace the public file and constructor."
+given.files.'src/lib.rs' = "pub mod factory {}"
+given.files.'src/factory.rs' = "impl Worker { pub fn new() -> Self { Self } } pub fn run() {}"
+then.findings = [{ path = "src/lib.rs", line = 1 }, { path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "sole-constructor"
+scenario = "A second public constructor is forbidden even when both implement the contract."
+given.files.'src/factory.rs' = """
+pub fn new() -> impl ReadServicePort { Reader }
+pub fn alternate() -> impl ReadServicePort { Reader }
+fn helper() -> impl ReadServicePort { Reader }
+"""
+then.findings = [{ path = "src/factory.rs", line = 2 }]
+
+[[scenarios]]
+id = "noncanonical"
+scenario = "An otherwise valid constructor has the wrong name."
+given.files.'src/factory.rs' = "pub fn open() -> impl ReadServicePort { Reader }"
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "multiple-new"
+scenario = "Multiple configuration-specific entry points are also forbidden."
+given.files.'src/factory.rs' = """
+#[cfg(unix)] pub fn new() -> impl ReadServicePort { Reader }
+#[cfg(windows)] pub fn new() -> impl ReadServicePort { Reader }
+"""
+then.findings = [{ path = "src/factory.rs", line = 1 }, { path = "src/factory.rs", line = 2 }]
+
+[[scenarios]]
+id = "fallible"
+scenario = "A factory can fail when creating the contract."
+given.files.'src/factory.rs' = "pub fn new() -> Result<impl ReadServicePort, Error> { Ok(Reader) }"
+
+[[scenarios]]
+id = "not-a-constructor"
+scenario = "An opaque error does not make a scalar success a contract."
+given.files.'src/factory.rs' = "pub fn new() -> Result<u8, impl Copy> { Err(1) }"
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "empty"
+scenario = "An empty constructor cannot supply the caller's contract."
+given.files.'src/factory.rs' = "pub fn new() {}"
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "named-handle"
+scenario = "A spec can require an associated registration type."
+given.params = { contracts = ["Registered"] }
+given.files.'src/factory.rs' = "pub fn new() -> Result<R::Registered, Error> { todo!() }"
+
+[[scenarios]]
+id = "wrong-handle"
+scenario = "A raw type cannot replace the named registration contract."
+given.params = { contracts = ["Registered"] }
+given.files.'src/factory.rs' = "pub fn new() -> Result<Raw, Error> { todo!() }"
+then.findings = [{ path = "src/factory.rs", line = 1 }]

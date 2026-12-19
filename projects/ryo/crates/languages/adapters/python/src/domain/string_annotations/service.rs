@@ -1,217 +1,256 @@
-//! The `string_annotations` service: free functions over the parser's own nodes. A string literal is a type expression where
+//! The `string_annotations` service classifies strings over the parser's own nodes. A string literal is a type expression where
 //! the language evaluates it as one: in an annotation, as a type operand of a generic class or of `Annotated`, as a type
 //! argument of `cast`, `NewType` or `TypeVar`, or as the value of a `TypeAlias`; never as an operand of `Literal`, as metadata of
 //! `Annotated`, in a slice, or as an argument of any other call. Which form a name is comes from the model's static resolution;
 //! a name no import of the file brings from a module with such forms is none, and is not resolved at all.
-
 use super::constants::{GENERIC_BUILTINS, GENERIC_MODULES, TYPING_MODULES};
-use super::interface::StringAnnotations;
-use super::types::{FormImports, FormNaming, FormSource, FormUse};
-use crate::domain::lexical_facts::interface::LexicalFacts as _;
-use crate::domain::lexical_facts::service::LexicalFactsService;
-use crate::domain::model_lexical::interface::ModelLexical as _;
-use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::model_view::interface::ModelView as _;
-use crate::domain::model_view::service::ModelViewService;
-use crate::domain::semantic_syntax::interface::SemanticSyntax as _;
-use crate::domain::semantic_syntax::service::SemanticSyntaxService;
-
+use super::interface::StringAnnotationsServicePort;
+use super::types::{FormNaming, FormSource, FormUse};
+use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
 use crate::domain::lexical_facts::types::NameProvenance;
-
+use crate::domain::model_lexical::interface::ModelLexicalServicePort;
 use crate::domain::model_lexical::types::TypedTree;
-
-use crate::domain::model_view::types::ModelPart;
+use crate::domain::model_view::interface::ModelViewServicePort;
+use crate::domain::model_view::types::{FormImports, ModelPart};
 use crate::domain::node::types::{AnnotationSeed, StringSite};
-use crate::domain::nodes::types::Category;
 use crate::domain::semantic_syntax::constants::{BOUND, DEFAULT, NEW_TYPE_KEYWORD, TYPE_KEYWORD};
-
+use crate::domain::semantic_syntax::interface::SemanticSyntaxServicePort;
+use crate::domain::semantic_syntax::types::Operand;
 use crate::domain::semantic_syntax::types::{TypeContext, TypingForm};
-use ruff_python_ast::{AnyNodeRef, ArgOrKeyword, Arguments, Expr, ExprSubscript};
-use ryo_language::{NameText, Position};
+use ruff_python_ast::{AnyNodeRef, ArgOrKeyword, Arguments, Expr, ExprSubscript, Identifier};
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::Position;
+use std::sync::Arc;
 
-/// The module an import statement's alias brings its name from, by its first part; none for a relative import, whose names
-/// are the project's own.
-fn imported_module<'a>(tree: TypedTree<'_, 'a>, alias: Position) -> Option<NameText<'a>> {
-    let AnyNodeRef::Alias(typed) = ModelLexicalService.node_at(tree, alias)? else {
-        return None;
-    };
-    let parent = ModelLexicalService.node_at(tree, ModelLexicalService.parent_of(tree, alias))?;
-    let module = if let AnyNodeRef::StmtImportFrom(from) = parent
-        && from.level == 0
-    {
-        from.module.as_ref()?.as_str()
-    } else if matches!(parent, AnyNodeRef::StmtImport(_)) {
-        typed.name.as_str()
-    } else {
-        return None;
-    };
-    module.split('.').next().map(NameText::from)
+/// Worker-bound string annotations.
+pub(super) struct StringAnnotationsService<I, M, L, P, S> {
+    /// Request the model parts needed for this operation.
+    builder: M,
+    /// Read syntax positions and lexical scopes.
+    lexical: L,
+    /// Project lexical rows and source positions.
+    facts: Arc<P>,
+    /// Classify typing forms and their operands.
+    syntax: S,
+    /// Recorder selected by the provider.
+    instruments: I,
 }
 
-/// The name an alias binds: its `as` name, or the first part of what it imports.
-fn bound_name<'a>(tree: TypedTree<'_, 'a>, alias: Position) -> Option<NameText<'a>> {
-    let AnyNodeRef::Alias(typed) = ModelLexicalService.node_at(tree, alias)? else {
-        return None;
-    };
-    match &typed.asname {
-        Some(renamed) => Some(NameText::from(renamed.as_str())),
-        None => typed.name.as_str().split('.').next().map(NameText::from),
+impl<
+    I: Instruments,
+    M: ModelViewServicePort,
+    L: ModelLexicalServicePort,
+    P: LexicalFactsServicePort,
+    S: SemanticSyntaxServicePort,
+> StringAnnotationsService<I, M, L, P, S>
+{
+    /// Bind the selected collaborators and recorder for this worker.
+    pub(super) const fn new(
+        builder: M,
+        lexical: L,
+        facts: Arc<P>,
+        syntax: S,
+        instruments: I,
+    ) -> Self {
+        Self {
+            builder,
+            lexical,
+            facts,
+            syntax,
+            instruments,
+        }
     }
-}
 
-/// The name a name or a chain of attributes starts from; none for any other expression.
-fn base_name<'a>(tree: TypedTree<'_, 'a>, expression: Position) -> Option<NameText<'a>> {
-    let mut at = expression;
-    loop {
-        let current = ModelLexicalService.node_at(tree, at)?;
-        if let AnyNodeRef::ExprName(name) = current {
-            return Some(NameText::from(name.id.as_str()));
-        } else if let AnyNodeRef::ExprAttribute(attribute) = current {
-            at = ModelLexicalService.id_of(&*attribute.value);
+    /// The module an import statement's alias brings its name from, by its first part; none for a relative import, whose names
+    /// are the project's own.
+    fn imported_module<'a>(
+        &self,
+        tree: TypedTree<'_, 'a>,
+        alias: Position,
+    ) -> Option<NameText<'a>> {
+        let AnyNodeRef::Alias(typed) = self.lexical.node_at(tree, alias)? else {
+            return None;
+        };
+        let parent = self
+            .lexical
+            .node_at(tree, self.lexical.parent_of(tree, alias))?;
+        let module = if let AnyNodeRef::StmtImportFrom(from) = parent
+            && from.level == 0
+        {
+            from.module.as_ref()?.as_str()
+        } else if matches!(parent, AnyNodeRef::StmtImport(_)) {
+            typed.name.as_str()
         } else {
             return None;
+        };
+        module.split('.').next().map(NameText::from)
+    }
+
+    /// The name an alias binds: its `as` name, or the first part of what it imports.
+    fn bound_name<'a>(&self, tree: TypedTree<'_, 'a>, alias: Position) -> Option<NameText<'a>> {
+        let AnyNodeRef::Alias(typed) = self.lexical.node_at(tree, alias)? else {
+            return None;
+        };
+        match &typed.asname {
+            Some(renamed) => Some(NameText::from(renamed.as_str())),
+            None => typed.name.as_str().split('.').next().map(NameText::from),
         }
     }
-}
 
-/// Whether the name `base` can name a typing form `asked` for: an import of the file brings it from a module with such forms,
-/// or it is a builtin generic class. A name that cannot is no form whatever it resolves to, so it is never resolved.
-fn may_name(
-    tree: TypedTree<'_, '_>,
-    imports: &FormImports,
-    base: NameText<'_>,
-    asked: FormUse,
-) -> FormNaming {
-    let brought = |aliases: &[Position]| {
-        aliases
-            .iter()
-            .any(|alias| bound_name(tree, *alias) == Some(base))
-    };
-    let possible = match asked {
-        FormUse::Called | FormUse::Annotating => brought(&imports.typing),
-        FormUse::Subscripted => {
-            brought(&imports.typing)
-                || brought(&imports.generic)
-                || GENERIC_BUILTINS.contains(&<&str>::from(base))
-        }
-    };
-    if possible {
-        FormNaming::Possible
-    } else {
-        FormNaming::Impossible
-    }
-}
-
-/// The typing form the expression at `expression` names, for what `asked`.
-fn form_of(
-    source: &mut FormSource<'_, '_, '_>,
-    expression: Position,
-    asked: FormUse,
-) -> TypingForm {
-    let tree = source.tree;
-    let Some(base) = base_name(tree, expression) else {
-        return TypingForm::Other;
-    };
-    if may_name(tree, source.imports, base, asked) == FormNaming::Impossible {
-        return TypingForm::Other;
-    }
-    ModelViewService.built(source.model, source.built, ModelPart::Resolution, tree);
-    match LexicalFactsService.qualify(source.model, expression, source.path) {
-        NameProvenance::Import | NameProvenance::Builtin(_) => {
-            SemanticSyntaxService.typing_form(NameText::from(source.path.0.as_ref()))
-        }
-        NameProvenance::Local | NameProvenance::Unresolved | NameProvenance::Ambiguous => {
-            TypingForm::Other
+    /// The name a name or a chain of attributes starts from; none for any other expression.
+    fn base_name<'a>(&self, tree: TypedTree<'_, 'a>, expression: Position) -> Option<NameText<'a>> {
+        let mut at = expression;
+        loop {
+            let current = self.lexical.node_at(tree, at)?;
+            if let AnyNodeRef::ExprName(name) = current {
+                return Some(NameText::from(name.id.as_str()));
+            } else if let AnyNodeRef::ExprAttribute(attribute) = current {
+                at = self.lexical.id_of(&*attribute.value);
+            } else {
+                return None;
+            }
         }
     }
-}
 
-/// Whether `host`, under the subscription of `Annotated`, is its first operand: the type; the rest is metadata.
-fn annotated_operand(
-    tree: TypedTree<'_, '_>,
-    subscription: &ExprSubscript,
-    at: Position,
-    host: Position,
-) -> TypeContext {
-    let Expr::Tuple(operands) = &*subscription.slice else {
-        return TypeContext::Type;
-    };
-    let Some(first) = operands.elts.first() else {
-        return TypeContext::Value;
-    };
-    let slice = ModelLexicalService.id_of(&*subscription.slice);
-    let mut owner = host;
-    while ModelLexicalService.parent_of(tree, owner) != slice && owner != at {
-        owner = ModelLexicalService.parent_of(tree, owner);
+    /// Whether the name `base` can name a typing form `asked` for: an import of the file brings it from a module with such forms,
+    /// or it is a builtin generic class. A name that cannot is no form whatever it resolves to, so it is never resolved.
+    fn may_name(
+        &self,
+        tree: TypedTree<'_, '_>,
+        imports: &FormImports,
+        base: NameText<'_>,
+        asked: FormUse,
+    ) -> FormNaming {
+        let brought = |aliases: &[Position]| {
+            aliases
+                .iter()
+                .any(|alias| self.bound_name(tree, *alias) == Some(base))
+        };
+        let possible = match asked {
+            FormUse::Called | FormUse::Annotating => brought(&imports.typing),
+            FormUse::Subscripted => {
+                brought(&imports.typing)
+                    || brought(&imports.generic)
+                    || GENERIC_BUILTINS.contains(&<&str>::from(base))
+            }
+        };
+        if possible {
+            FormNaming::Possible
+        } else {
+            FormNaming::Impossible
+        }
     }
-    if owner == ModelLexicalService.id_of(first) {
-        TypeContext::Type
-    } else {
-        TypeContext::Value
-    }
-}
 
-/// Whether `argument`, among the arguments of a call of `form`, is one the form reads as a type.
-fn type_argument(
-    tree: TypedTree<'_, '_>,
-    arguments: &Arguments,
-    argument: Position,
-    form: TypingForm,
-) -> TypeContext {
-    if let Some(AnyNodeRef::Keyword(keyword)) = ModelLexicalService.node_at(tree, argument) {
-        let name = keyword
-            .arg
-            .as_ref()
-            .map(ruff_python_ast::Identifier::as_str);
-        return if matches!(
-            (form, name),
-            (TypingForm::Cast, Some(TYPE_KEYWORD))
-                | (TypingForm::NewType, Some(NEW_TYPE_KEYWORD))
-                | (TypingForm::TypeVar, Some(BOUND | DEFAULT))
-        ) {
+    /// Whether `host`, under the subscription of `Annotated`, is its first operand: the type; the rest is metadata.
+    fn annotated_operand(
+        &self,
+        tree: TypedTree<'_, '_>,
+        subscription: &ExprSubscript,
+        at: Position,
+        host: Position,
+    ) -> TypeContext {
+        let Expr::Tuple(operands) = &*subscription.slice else {
+            return TypeContext::Type;
+        };
+        let Some(first) = operands.elts.first() else {
+            return TypeContext::Value;
+        };
+        let slice = self.lexical.id_of(&*subscription.slice);
+        let mut owner = host;
+        while self.lexical.parent_of(tree, owner) != slice && owner != at {
+            owner = self.lexical.parent_of(tree, owner);
+        }
+        if owner == self.lexical.id_of(first) {
             TypeContext::Type
         } else {
             TypeContext::Value
-        };
-    }
-    let operands = arguments.iter_source_order().map(|each| match each {
-        ArgOrKeyword::Arg(expression) => ModelLexicalService.id_of(expression),
-        ArgOrKeyword::Keyword(keyword) => ModelLexicalService.id_of(keyword),
-    });
-    SemanticSyntaxService.operand_place(operands, argument, form, |at| {
-        if matches!(
-            ModelLexicalService.node_at(tree, at),
-            Some(AnyNodeRef::Keyword(_))
-        ) {
-            Category::Part
-        } else {
-            Category::Expression
         }
-    })
-}
+    }
 
-/// The callee the arguments at `arguments` are handed to: a call's function; for the arguments of a class definition, its
-/// first decorator, as the first expression the definition writes.
-fn callee(tree: TypedTree<'_, '_>, arguments: Position) -> Option<Position> {
-    let parent =
-        ModelLexicalService.node_at(tree, ModelLexicalService.parent_of(tree, arguments))?;
-    if let AnyNodeRef::ExprCall(call) = parent {
-        Some(ModelLexicalService.id_of(&*call.func))
-    } else if let AnyNodeRef::StmtClassDef(class) = parent {
-        class
-            .decorator_list
-            .first()
-            .map(|decorator| ModelLexicalService.id_of(&decorator.expression))
-    } else {
-        None
+    /// Whether `argument`, among the arguments of a call of `form`, is one the form reads as a type.
+    fn type_argument(
+        &self,
+        tree: TypedTree<'_, '_>,
+        arguments: &Arguments,
+        argument: Position,
+        form: TypingForm,
+    ) -> TypeContext {
+        if let Some(AnyNodeRef::Keyword(keyword)) = self.lexical.node_at(tree, argument) {
+            let name = keyword.arg.as_ref().map(Identifier::as_str);
+            return if matches!(
+                (form, name),
+                (TypingForm::Cast, Some(TYPE_KEYWORD))
+                    | (TypingForm::NewType, Some(NEW_TYPE_KEYWORD))
+                    | (TypingForm::TypeVar, Some(BOUND | DEFAULT))
+            ) {
+                TypeContext::Type
+            } else {
+                TypeContext::Value
+            };
+        }
+        let operands = arguments.iter_source_order().map(|each| match each {
+            ArgOrKeyword::Arg(expression) => Operand::Expression(self.lexical.id_of(expression)),
+            ArgOrKeyword::Keyword(keyword) => Operand::Keyword(self.lexical.id_of(keyword)),
+        });
+        self.syntax
+            .operand_place(operands, Operand::Expression(argument), form)
+    }
+
+    /// The callee the arguments at `arguments` are handed to: a call's function; for the arguments of a class definition, its
+    /// first decorator, as the first expression the definition writes.
+    fn callee(&self, tree: TypedTree<'_, '_>, arguments: Position) -> Option<Position> {
+        let parent = self
+            .lexical
+            .node_at(tree, self.lexical.parent_of(tree, arguments))?;
+        if let AnyNodeRef::ExprCall(call) = parent {
+            Some(self.lexical.id_of(&*call.func))
+        } else if let AnyNodeRef::StmtClassDef(class) = parent {
+            class
+                .decorator_list
+                .first()
+                .map(|decorator| self.lexical.id_of(&decorator.expression))
+        } else {
+            None
+        }
+    }
+
+    /// The typing form the expression at `expression` names, for what `asked`.
+    fn form_of(
+        &self,
+        source: &mut FormSource<'_, '_, '_>,
+        expression: Position,
+        asked: FormUse,
+    ) -> TypingForm {
+        let tree = source.tree;
+        let Some(base) = self.base_name(tree, expression) else {
+            return TypingForm::Other;
+        };
+        if self.may_name(tree, source.imports, base, asked) == FormNaming::Impossible {
+            return TypingForm::Other;
+        }
+        self.builder
+            .built(source.model, source.built, ModelPart::Resolution, tree);
+        match self.facts.qualify(source.model, expression, source.path) {
+            NameProvenance::Import | NameProvenance::Builtin(_) => self
+                .syntax
+                .typing_form(NameText::from(source.path.0.as_ref())),
+            NameProvenance::Local | NameProvenance::Unresolved | NameProvenance::Ambiguous => {
+                TypingForm::Other
+            }
+        }
     }
 }
 
-/// The `string_annotations` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct StringAnnotationsService;
-
-impl StringAnnotations for StringAnnotationsService {
+impl<
+    I: Instruments,
+    M: ModelViewServicePort,
+    L: ModelLexicalServicePort,
+    P: LexicalFactsServicePort,
+    S: SemanticSyntaxServicePort,
+> StringAnnotationsServicePort for StringAnnotationsService<I, M, L, P, S>
+{
     fn form_imports(
         &self,
         tree: TypedTree<'_, '_>,
@@ -221,7 +260,7 @@ impl StringAnnotations for StringAnnotationsService {
         imports.typing.clear();
         imports.generic.clear();
         for alias in aliases {
-            let Some(module) = imported_module(tree, *alias) else {
+            let Some(module) = self.imported_module(tree, *alias) else {
                 continue;
             };
             if TYPING_MODULES.contains(&<&str>::from(module)) {
@@ -241,33 +280,36 @@ impl StringAnnotations for StringAnnotationsService {
         let mut below = site.at;
         loop {
             // The ancestors through the string's statement, and no further than the expression of the string that holds it.
-            let above = ModelLexicalService.parent_of(tree, below);
+            let above = self.lexical.parent_of(tree, below);
             let root = tree
                 .segments
                 .binary_search_by_key(&below, |segment| segment.first)
                 .is_ok();
             if above == below
                 || root
-                || ModelLexicalService
+                || self
+                    .lexical
                     .node_at(tree, below)
                     .is_some_and(AnyNodeRef::is_statement)
             {
                 break;
             }
-            let parent_node = ModelLexicalService.node_at(tree, above);
+            let parent_node = self.lexical.node_at(tree, above);
             if matches!(parent_node, Some(AnyNodeRef::ExprSlice(_))) {
                 return TypeContext::Value;
             } else if let Some(AnyNodeRef::ExprSubscript(subscription)) = parent_node {
-                let form = form_of(
+                let form = self.form_of(
                     source,
-                    ModelLexicalService.id_of(&*subscription.value),
+                    self.lexical.id_of(&*subscription.value),
                     FormUse::Subscripted,
                 );
                 if form == TypingForm::Literal {
                     return TypeContext::Value;
                 }
                 if form == TypingForm::Annotated && !established {
-                    if annotated_operand(tree, subscription, above, site.at) == TypeContext::Value {
+                    if self.annotated_operand(tree, subscription, above, site.at)
+                        == TypeContext::Value
+                    {
                         return TypeContext::Value;
                     }
                     allowed = true;
@@ -275,7 +317,7 @@ impl StringAnnotations for StringAnnotationsService {
                 }
                 if form == TypingForm::Generic
                     && !established
-                    && ModelLexicalService.id_of(&*subscription.slice) == below
+                    && self.lexical.id_of(&*subscription.slice) == below
                 {
                     allowed = true;
                     established = true;
@@ -283,11 +325,11 @@ impl StringAnnotations for StringAnnotationsService {
             } else if let Some(AnyNodeRef::Arguments(arguments)) = parent_node
                 && !established
             {
-                let Some(function) = callee(tree, above) else {
+                let Some(function) = self.callee(tree, above) else {
                     return TypeContext::Value;
                 };
-                let form = form_of(source, function, FormUse::Called);
-                if type_argument(tree, arguments, below, form) == TypeContext::Value {
+                let form = self.form_of(source, function, FormUse::Called);
+                if self.type_argument(tree, arguments, below, form) == TypeContext::Value {
                     return TypeContext::Value;
                 }
                 allowed = true;
@@ -295,9 +337,10 @@ impl StringAnnotations for StringAnnotationsService {
             } else if let Some(AnyNodeRef::StmtAnnAssign(assignment)) = parent_node
                 && !allowed
             {
-                let annotation = ModelLexicalService.id_of(&*assignment.annotation);
+                let annotation = self.lexical.id_of(&*assignment.annotation);
                 if annotation != below
-                    && form_of(source, annotation, FormUse::Annotating) == TypingForm::TypeAlias
+                    && self.form_of(source, annotation, FormUse::Annotating)
+                        == TypingForm::TypeAlias
                 {
                     allowed = true;
                     established = true;
@@ -320,11 +363,17 @@ impl StringAnnotations for StringAnnotationsService {
         sites: &[StringSite],
         hosts: &mut Vec<Position>,
     ) {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(StringAnnotationsService.type_strings)
+        )));
         hosts.clear();
         for site in sites {
-            if StringAnnotationsService.type_position(source, *site) == TypeContext::Type {
+            if self.type_position(source, *site) == TypeContext::Type {
                 hosts.push(site.at);
             }
         }
+        self.instruments.leave(mark, &[]);
     }
 }

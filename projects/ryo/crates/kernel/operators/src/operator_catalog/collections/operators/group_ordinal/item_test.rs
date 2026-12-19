@@ -1,5 +1,13 @@
 //! Signed group order with stable ties, repeated rows and independent partitions.
-use crate::{GroupOrdinalArguments, OperatorCall};
+use super::super::interface::OperatorsItem as _;
+use crate::cases::Recipe;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::{
+    operator_catalog::types::GroupOrdinalArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName,
+};
+use ryo_table::table::types::CellKind;
+
 #[test]
 fn ordinal_counts_strictly_lower_distinct_rows() {
     let neg = (-3_i64).cast_unsigned();
@@ -9,6 +17,10 @@ fn ordinal_counts_strictly_lower_distinct_rows() {
         order: "1".to_owned().into(),
         output: "ordinal".to_owned().into(),
     };
+    assert_eq!(
+        super::factory::new(&arguments).shape(&[]),
+        Err(OperatorFault::MissingInput)
+    );
     let call = OperatorCall::GroupOrdinal(arguments);
     let rows: &[&[u64]] = &[
         &[1, 5, 50],
@@ -36,5 +48,17 @@ fn ordinal_counts_strictly_lower_distinct_rows() {
     assert_eq!(
         crate::test_dispatch::hosted_rowset(&call, &[(3, &[])]).unwrap(),
         Vec::<Vec<u64>>::new()
+    );
+}
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &crate::cases::operator_calls(),
+        operator_sample!(GroupOrdinal, super::factory::new),
+        OperatorName::GroupOrdinal,
+        &[0],
+        crate::cases::appended(&[("output", CellKind::Number)]),
+        Recipe::Read,
     );
 }

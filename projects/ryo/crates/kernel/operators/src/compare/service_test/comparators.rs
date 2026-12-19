@@ -2,7 +2,7 @@
 #[cfg(test)]
 mod bindings;
 #[cfg(test)]
-mod fixtures;
+pub(crate) mod fixtures;
 #[cfg(test)]
 mod prepared;
 #[cfg(test)]

@@ -1,92 +1,77 @@
-tastemaker = "0.1.4"
-# The Rust, Go, Python and TypeScript parser conformance suites own the malformed manifests listed below.
-workspace = { name = "ryo", members = ["crates/kernel/table/interface", "crates/kernel/table/adapters/*", "crates/kernel/symbols", "crates/kernel/tree", "crates/kernel/relations", "crates/kernel/operators", "crates/kernel/ryoql", "crates/kernel/plan", "crates/kernel/programs", "crates/languages/interface", "crates/languages/adapters/*", "crates/languages/adapters/*/src", "crates/engine", "crates/workflows/*", "crates/edges/*"], rules-exclude = ["crates/languages/adapters/*/tests/fixtures/relations/*/input.*", "crates/languages/adapters/*/tests/fixtures/suite/**", "crates/languages/adapters/*/tests/fixtures/corpus/**", "crates/languages/adapters/*/tests/fixtures/spelled/**", "crates/languages/adapters/*/tests/fixtures/standard/**", "crates/languages/adapters/*/tests/fixtures/manifests/packages/**", "crates/languages/adapters/*/tests/frozen/*.digests", "crates/languages/adapters/go/tests/fixtures/manifests/workspace/skip/**", "crates/languages/adapters/*/tests/fixtures/manifests/invalid-*/**"], dependencies = [{ package = "idiomatic.arch", path = "../../tastemaker" }, { package = "idiomatic.ryo", path = "tastemaker" }] }
+tastemaker = "0.1.12"
 
-[variables]
-adapter-packages = ["idiomatic-sh-ryo-store", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-profile"]
-domain-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-language"]
-domain-libraries = ["ryo_table", "ryo_tree", "ryo_symbols", "ryo_relations", "ryo_operators", "ryo_ryoql", "ryo_plan", "ryo_programs", "ryo_engine", "ryo_language"]
-internal-packages = ["idiomatic-instrumentation", "idiomatic-sh-benchmark", "idiomatic-sh-benchmark-contracts", "idiomatic-sh-profile-tools", "idiomatic-sh-ryo", "idiomatic-sh-ryo-cache", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-cross_file", "idiomatic-sh-ryo-css", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-execute", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-lint", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-profile", "idiomatic-sh-ryo-profiler", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-query", "idiomatic-sh-ryo-replay", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-python-ruff-benchmark", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-rust-clippy-benchmark", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-screen", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-typescript-oxlint-benchmark", "idiomatic-sh-ryo-validate", "ryo-lint-images", "tm-project-session"]
+[workspace]
+name = "ryo"
+members = [
+  "crates/kernel/*",
+  "crates/kernel/*/interface",
+  "crates/kernel/*/adapters/*",
+  "crates/engine",
+  "crates/workflows/*",
+  "crates/edges/*",
+  "crates/languages/interface",
+  "crates/languages/adapters/*",
+  "crates/languages/adapters/*/src",
+  "tools/provider-fixtures",
+]
+dependencies = [
+  { package = "idiomatic.arch", path = "../../tastemaker" },
+  { package = "idiomatic.ryo", path = "tastemaker" },
+  { package = "idiomatic.ryo.kernel", path = "crates/kernel/tastemaker" },
+  { package = "idiomatic.ryo.engine", path = "crates/engine/tastemaker" },
+  { package = "idiomatic.ryo.language", path = "crates/languages/interface/tastemaker" },
+]
+# Parser fixtures include deliberately malformed source and manifests.
+rules-exclude = [
+  "crates/languages/adapters/*/tests/fixtures/relations/*/input.*",
+  "crates/languages/adapters/*/tests/fixtures/suite/**",
+  "crates/languages/adapters/*/tests/fixtures/corpus/**",
+  "crates/languages/adapters/*/tests/fixtures/spelled/**",
+  "crates/languages/adapters/*/tests/fixtures/standard/**",
+  "crates/languages/adapters/*/tests/fixtures/manifests/packages/**",
+  "crates/languages/adapters/go/tests/fixtures/manifests/workspace/skip/**",
+  "crates/languages/adapters/*/tests/fixtures/manifests/invalid-*/**",
+]
 
 [[specs]]
 spec = "idiomatic.ryo/workspace"
 include = ["."]
-params = { domain-packages = { variable = "domain-packages" }, internal-packages = { variable = "internal-packages" } }
 
 [[specs]]
-spec = "idiomatic.ryo/domain-crate"
-include = [
-  "crates/kernel/table/interface",
-  "crates/kernel/tree",
-  "crates/kernel/symbols",
-  "crates/kernel/relations",
-  "crates/kernel/operators",
-  "crates/kernel/ryoql",
-  "crates/kernel/plan",
-  "crates/kernel/programs",
-]
-params = { adapter-packages = { variable = "adapter-packages" } }
+spec = "idiomatic.ryo.kernel/kernel"
+include = ["crates/kernel"]
 
 [[specs]]
-spec = "idiomatic.ryo/domain-adapter-crate"
-include = [
-  "crates/kernel/table/adapters/store",
-  "crates/engine",
-  "crates/languages/interface",
-]
-params = { adapter-packages = { variable = "adapter-packages" } }
+spec = "idiomatic.arch/domain-crate"
+params = { surface = "domain" }
+include = ["crates/engine"]
 
 [[specs]]
-spec = "idiomatic.ryo/workflow-crate"
-include = [
-  "crates/workflows/query",
-  "crates/workflows/validate",
-]
-params = { adapter-packages = { variable = "adapter-packages" }, domain-libraries = { variable = "domain-libraries" } }
+spec = "idiomatic.ryo.language/language-contract"
+include = ["crates/languages/interface"]
 
 [[specs]]
-spec = "idiomatic.arch/pipeline"
-include = ["crates/workflows/query/src/inbound/use_cases/query"]
+spec = "idiomatic.arch/nu-hex"
+params = { adapter-packages = [], domain-libraries = [] }
+include = ["crates/workflows/{workflow}"]
 
 [[specs]]
-spec = "idiomatic.ryo/sdk-crate"
-include = ["crates/edges/sdk"]
+spec = "idiomatic.ryo.language/language-crate"
+include = ["crates/languages/adapters/{lang}"]
 
 [[specs]]
-spec = "idiomatic.ryo/cli-crate"
+spec = "idiomatic.arch/cli-crate"
+params = { product = "ryo", library = "ryo_cli", probe = "`query run` of a comment query over one `smoke.rs`", languages = "linked", writes = [], markdown = "offered" }
 include = ["crates/edges/cli"]
 
 [[specs]]
-spec = "idiomatic.ryo/language-crate"
-include = ["crates/languages/adapters/{lang}"]
-params = { internal-packages = { variable = "internal-packages" } }
+spec = "idiomatic.ryo.language/linked-providers"
+include = ["crates/edges/cli"]
 
 [[specs]]
-spec = "idiomatic.arch/distribution"
-include = ["distribution"]
-params = { command = "ryo", product = "ryo", organization = "idiomatic_sh", languages = "linked", cli = "crates/edges/cli" }
+spec = "idiomatic.arch/sdk-crate"
+include = ["crates/edges/sdk"]
 
 [[specs]]
-spec = "idiomatic.ryo/relation-catalog"
-include = ["crates/kernel/relations/src/catalog/collections/relations"]
-
-[[specs]]
-spec = "idiomatic.arch/domain-collection"
-include = ["crates/kernel/operators/src/operator_catalog/collections/operators"]
-
-[[specs]]
-spec = "idiomatic.arch/concept"
-include = [
-  "crates/kernel/relations/src/terms/collections/vocabularies",
-  "crates/kernel/operators/src/compare/collections/functions",
-]
-
-[[specs]]
-spec = "idiomatic.ryo/compile-fail-suite"
-include = ["crates/languages/interface"]
-params = { min-fail = 8, min-pass = 1 }
-
-[[specs]]
-spec = "idiomatic.ryo/compile-fail-suite"
-include = ["crates/kernel/relations"]
-params = { min-fail = 1, min-pass = 0 }
+spec = "idiomatic.ryo.language/provider-fixtures"
+include = ["tools/provider-fixtures"]

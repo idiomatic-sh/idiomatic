@@ -1,0 +1,1 @@
+{"right": "(?i)^ *noqa: *E722(?:[, ]|$)", "subjects": [" NOQA: E722, F401", "noqa: E7220"]}

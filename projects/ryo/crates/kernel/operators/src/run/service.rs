@@ -1,447 +1,363 @@
 //! Lifetime and access of a worker's table handles.
-use crate::kernels::concepts::binding::interface::KernelPrepare;
-use crate::prepare::types::{PlanNodeId, StepScope};
-use crate::run::concepts::inputs::service::stored;
-use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunCounts, TableHandle};
-
-use ryo_table::{
-    CellWord, PackTables, PackedColumn, PopulationEquality, RowCount, Shape, StoreFactory,
-    StoredRead, TableColumns, TableError, Tables, WordMap, WorkerShare,
+use super::interface::RunServicePort;
+use super::schema::SuspendedFrame;
+use super::types::FrameSnapshot;
+use super::types::OperatorsPoint;
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::file_run::interface::FileRunServicePort;
+use crate::frame_owner::interface::FrameOwnerServicePort;
+use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::prefix::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
+use crate::prefix::interface::PrefixServicePort;
+use crate::prefix::types::{PrefixEpoch, PrefixKindDispatch, PrefixScratch};
+use crate::prepare::concepts::prefix::types::PrefixFingerprint;
+use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
+use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
+use crate::run::concepts::prefix_epoch::interface::PrefixEpochServicePort;
+use crate::run::types::NativeExtent;
+#[cfg(test)]
+use crate::run::types::TestFrame;
+use crate::run::types::{
+    FileBuffers, FrameColoring, FrameProtection, NodeRows, NodeTable, RunCounts,
 };
-/// Create the store on its owner's thread with empty frame and request memo.
-// ignore: idiomatic.arch/no-collaborator-params - free-function constructor for FileBuffers<S> at worker startup (returns FileBuffers<S>, not Self, and borrows StoreFactory rather than moving it; FileBuffers lives in types.rs where inherent impls are disallowed)
-pub fn open<S>(store_factory: &impl StoreFactory<Store = S>, share: WorkerShare) -> FileBuffers<S>
-where
-    S: Tables,
-{
-    worker(store_factory.worker(share))
-}
-/// The observed worker counters, independent of the installed instruments.
-pub fn counts<S>(buffers: &FileBuffers<S>) -> RunCounts
-where
-    S: Tables,
-{
-    RunCounts {
-        nodes_made: buffers.as_ref().counts.nodes_made,
-        step_runs: buffers.as_ref().counts.step_runs,
-    }
-}
-/// Retrieve the current result with a borrowed view; distinguish zero rows from an unrequested node.
-pub fn rows<S>(buffers: &FileBuffers<S>, node: PlanNodeId) -> NodeRows<'_, S>
-where
-    S: Tables,
-{
-    match stored(buffers, node) {
-        NodeTable::Absent => NodeRows::Absent,
-        NodeTable::Empty => NodeRows::Empty,
-        NodeTable::Materialized(value) => {
-            NodeRows::Materialized(buffers.as_ref().store.read(value.as_ref()))
-        }
-    }
-}
-/// Retain a shared handle to the node without copying cells.
-pub fn table<S>(buffers: &FileBuffers<S>, node: PlanNodeId) -> NodeTable<S::Table>
-where
-    S: Tables,
-{
-    match stored(buffers, node) {
-        NodeTable::Absent => NodeTable::Absent,
-        NodeTable::Empty => NodeTable::Empty,
-        NodeTable::Materialized(value) => NodeTable::Materialized(value.as_ref().clone()),
-    }
-}
-/// Seed the request's memo before any kernel reads this node.
-pub fn seed<S>(buffers: &mut FileBuffers<S>, node: PlanNodeId, value: S::Table)
-where
-    S: Tables,
-{
-    let state = buffers.as_mut();
-    state.known.clear();
-    replace(
-        &mut state.store,
-        &mut state.constants,
-        node,
-        NodeTable::Materialized(TableHandle::Owned(value)),
-    );
-}
-/// Release only file-local rows. Worker allocations and request-wide constants survive.
-pub fn ended<S>(buffers: &mut FileBuffers<S>)
-where
-    S: Tables,
-{
-    let state = buffers.as_mut();
-    clear(&mut state.store, &mut state.frame);
-    state.fills.clear();
-    state.lines.clear();
-    state.known.clear();
-    crate::compare::service::clear_local(&mut state.answers);
-    state.counts = RunCounts {
-        nodes_made: 0.into(),
-        step_runs: 0.into(),
-    };
-}
-/// Release request-wide seeded and constant results.
-pub fn request_ended<S>(buffers: &mut FileBuffers<S>)
-where
-    S: Tables,
-{
-    let state = buffers.as_mut();
-    clear(&mut state.store, &mut state.constants);
-    state.protected.clear();
-    crate::compare::service::clear_local(&mut state.answers);
-}
-/// Protect carried nodes before deciding any keyed shortcuts.
-pub fn protect<S>(buffers: &mut FileBuffers<S>, nodes: &[PlanNodeId])
-where
-    S: Tables,
-{
-    let state = buffers.as_mut();
-    for node in nodes {
-        let ordinal = crate::prepare::concepts::demands::service::plan_index(*node).0;
-        if let Some(protected) = state.protected.get_mut(ordinal) {
-            *protected = super::types::Retention::Complete;
-        } else {
-            state
-                .protected
-                .resize(ordinal, super::types::Retention::Unrestricted);
-            state.protected.push(super::types::Retention::Complete);
-        }
-    }
-}
-/// Temporarily isolate restricted results; release temporary tables before restoring the normal frame.
-pub fn with_restricted_frame<S, R>(
-    buffers: &mut FileBuffers<S>,
-    visit: impl FnOnce(&mut FileBuffers<S>) -> R,
-) -> R
-where
-    S: Tables,
-{
-    let original = std::mem::take(&mut buffers.as_mut().frame);
-    let known = std::mem::take(&mut buffers.as_mut().known);
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| visit(buffers)));
-    let state = buffers.as_mut();
-    clear(&mut state.store, &mut state.frame);
-    state.frame = original;
-    state.known = known;
-    match result {
-        Ok(answer) => answer,
-        Err(panic) => std::panic::resume_unwind(panic),
-    }
-}
-/// Prepare a worker-local store representation of the shared shape.
-pub fn prepare<S>(buffers: &mut FileBuffers<S>, shape: &Shape) -> S::Prepared
-where
-    S: Tables,
-{
-    buffers.as_mut().store.prepare(shape)
-}
-/// Open the ordinary reusable output writer.
-pub fn write<S>(buffers: &mut FileBuffers<S>, shape: &S::Prepared, room: RowCount) -> S::Writer
-where
-    S: Tables,
-{
-    buffers.as_mut().store.write(shape, room)
-}
-/// Open a writer for copied source columns followed by computed columns.
-pub fn write_prefix<S>(
-    buffers: &mut FileBuffers<S>,
-    shape: &S::Prepared,
-    source: &impl StoredRead,
-) -> S::Writer
-where
-    S: Tables,
-{
-    buffers.as_mut().store.write_prefix(shape, source)
-}
-/// Open the store's raw provider fill.
-pub fn write_filled<S>(buffers: &mut FileBuffers<S>, shape: &S::Prepared) -> S::Filler
-where
-    S: Tables,
-{
-    buffers.as_mut().store.write_filled(shape)
-}
-/// Validate fill widths and lengths before exposing its words.
-///
-/// # Errors
-/// Returns the store error if filled columns do not agree with their prepared schema.
-pub fn filled<S>(
-    buffers: &mut FileBuffers<S>,
-    filler: S::Filler,
-) -> Result<S::Validated, TableError>
-where
-    S: Tables,
-{
-    buffers.as_mut().store.filled(filler)
-}
-/// Borrow untranslated sequential columns from a validated fill.
-pub fn raw<'t, S>(
-    buffers: &FileBuffers<S>,
-    slot: &'t S::Validated,
-) -> impl TableColumns + Copy + 't + use<'t, S>
-where
-    S: 't,
-    S: Tables,
-{
-    buffers.as_ref().store.raw(slot)
-}
-/// Install the worker's word map only on the first whole bind.
-pub fn bind_words<S>(
-    buffers: &mut FileBuffers<S>,
-    slot: &S::Validated,
-    make: impl FnOnce() -> WordMap,
-) where
-    S: Tables,
-{
-    buffers.as_mut().store.bind_words(slot, make);
-}
-/// Return the translated table handle.
-pub fn bound<S>(buffers: &FileBuffers<S>, slot: &S::Validated) -> S::Table
-where
-    S: Tables,
-{
-    buffers.as_ref().store.bound(slot)
-}
-/// Lend a full reader independently of the lifetime of the worker borrow.
-pub fn read<'t, S>(buffers: &mut FileBuffers<S>, value: &'t S::Table) -> S::Reader<'t>
-where
-    S: 't,
-    S: Tables,
-{
-    buffers.as_ref().store.read(value)
-}
-/// Open a writer for packed rule answers.
-pub fn write_answers<S>(
-    buffers: &mut FileBuffers<S>,
-    shape: &S::Prepared,
-    room: RowCount,
-) -> S::AnswerWriter
-where
-    S: Tables,
-{
-    buffers.as_mut().store.write_answers(shape, room)
-}
-/// Compose ordered pieces of a population, preserving structural refusals.
-///
-/// # Errors
-/// Returns the store error if a packed column cannot populate the requested shape.
-pub fn population<S>(
-    buffers: &mut FileBuffers<S>,
-    shape: &S::Prepared,
-    packed: &[&S::Packed],
-) -> Result<S::Table, TableError>
-where
-    S: Tables,
-{
-    buffers.as_mut().store.population(shape, packed)
-}
-/// Compare actual rows through the store's equality contract.
-pub fn same_rows<S>(
-    buffers: &FileBuffers<S>,
-    left: &S::Table,
-    right: &S::Table,
-) -> PopulationEquality
-where
-    S: Tables,
-{
-    buffers.as_ref().store.same_rows(left, right)
-}
-/// Release a table to the worker.
-pub fn release<S>(buffers: &mut FileBuffers<S>, value: S::Table)
-where
-    S: Tables,
-{
-    buffers.as_mut().store.release(value);
-}
-
+use crate::run_driver::interface::RunDriverServicePort;
+use crate::steps::types::PlanNodeId;
+use crate::steps::types::RelationInput;
+use crate::worker_frame::interface::WorkerFrameServicePort;
+use crate::worker_write::interface::WorkerWriteServicePort;
+use crate::worker_write::types::WordBindingSlot;
 use instrumentation::Instruments;
+use ryo_table::table::types::WordMap;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::borrow::Borrow;
+use std::marker::PhantomData;
+use std::ops::DerefMut;
 
-impl<S: Tables> PackTables for FileBuffers<S> {
-    type Table = S::Table;
-    type Packed = S::Packed;
-    fn columns<'t>(&self, table: &'t S::Table) -> impl TableColumns + Copy + 't + use<'t, S>
+impl<F: FrameOwnerServicePort> FrameAccessServicePort for F {
+    type Store = F::Store;
+    fn frame_state(&mut self) -> &mut FileBuffers<F::Store> {
+        self.lend().0
+    }
+}
+
+impl<W: FrameAccessServicePort> From<W> for SuspendedFrame<W> {
+    fn from(mut worker: W) -> Self {
+        let state = &mut worker.frame_state().scratch;
+        let coloring = state.coloring.clone();
+        let protection = std::mem::replace(&mut state.frame_protection, FrameProtection::Inherited);
+        let original = std::mem::take(&mut state.frame);
+        let original_dirty = std::mem::take(&mut state.frame_dirty);
+        #[cfg(debug_assertions)]
+        let original_released = std::mem::take(&mut state.released_nodes);
+        let known = std::mem::take(&mut state.known);
+        let known_epoch = state.known_epoch;
+        worker.clear_known();
+        let frame = worker.frame_state();
+        let entry_epoch = frame.scratch.known_epoch;
+        let prefix = frame.scratch.prefix.get_or_insert_default().as_mut();
+        prefix.suspended_depth.0 = prefix.suspended_depth.0.saturating_add(1);
+        let depth = prefix.suspended_depth;
+        frame.suspended.push(FrameSnapshot {
+            coloring,
+            protection,
+            original,
+            original_dirty,
+            #[cfg(debug_assertions)]
+            original_released,
+            known,
+            known_epoch,
+            entry_epoch,
+        });
+        Self { depth, worker }
+    }
+}
+
+impl<W: FrameAccessServicePort> Drop for SuspendedFrame<W> {
+    fn drop(&mut self) {
+        let active = self.worker.frame_state();
+        // Only the current scope may restore. At saturation the depth no longer
+        // distinguishes scopes, so leave them restricted as for a leaked guard.
+        let Some(prefix) = active.scratch.prefix.as_deref_mut() else {
+            return;
+        };
+        if prefix.suspended_depth != self.depth || self.depth.0 == u32::MAX {
+            // An abandoned restriction invalidates every enclosing snapshot.
+            // The active frame stays restricted, but the saved tables can go.
+            self.worker.discard_suspended();
+            return;
+        }
+        let Some(caller) = active.suspended.pop() else {
+            return;
+        };
+        prefix.suspended_depth.0 -= 1;
+        self.worker.clear_dirty();
+        let restored = &mut self.worker.frame_state().scratch;
+        restored.coloring = caller.coloring;
+        let protection = std::mem::replace(&mut restored.frame_protection, caller.protection);
+        if let FrameProtection::Saved(nodes) = protection {
+            restored.protected = nodes;
+        }
+        restored.frame = caller.original;
+        restored.frame_dirty = caller.original_dirty;
+        #[cfg(debug_assertions)]
+        {
+            restored.released_nodes = caller.original_released;
+        }
+        // Request seeds are shared. Carry invalidation across every enclosing
+        // frame, but keep the caller's cache after a read-only restriction.
+        let invalidated = restored.known_epoch != caller.entry_epoch;
+        restored.known = caller.known;
+        restored.known_epoch = caller.known_epoch;
+        if invalidated {
+            self.worker.clear_known();
+        }
+    }
+}
+
+/// Immutable producer and request observer shared by nested workers.
+pub(super) struct RunPolicy<D, Files> {
+    /// The selected recursive producer.
+    driver: D,
+    /// The observer for outer file requests.
+    sessions: Files,
+}
+
+/// The worker owns its policy at the root and borrows it on a restricted frame.
+pub(super) struct RunService<D, F, Files, Policy = RunPolicy<D, Files>> {
+    /// Owned configuration or the caller's shared borrow.
+    policy: Policy,
+    /// The selected owner or its current restriction loan.
+    frame: F,
+    /// The driver and recorder types shared by all nesting levels.
+    binding: PhantomData<RunPolicy<D, Files>>,
+}
+impl<D, F: FrameOwnerServicePort, Files: FileRunServicePort> RunService<D, F, Files> {
+    /// Install the selected frame without resetting seeded data.
+    pub(super) fn new<I>(driver: D, frame: F, bind: impl FnOnce(I) -> Files, instruments: I) -> Self
     where
-        Self: 't,
+        I: Instruments,
     {
-        self.as_ref().store.columns(table)
-    }
-    fn pack(
-        &mut self,
-        table: &S::Table,
-        origin: CellWord,
-        columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
-    ) -> Result<S::Packed, TableError> {
-        self.as_mut().store.pack(table, origin, columns)
-    }
-}
-
-/// Demand-driven evaluator; immutable collaborators are installed once.
-#[derive(Clone, Debug)]
-pub struct RunService<K, T, I> {
-    /// Kernels used to bind or execute the prepared call.
-    kernels: K,
-    /// Row-free decisions consulted before pulling inputs.
-    stops: T,
-    /// Observer supplied by the composition root.
-    instruments: I,
-}
-impl<K: KernelPrepare, T: Send + Sync, I: Instruments> RunService<K, T, I> {
-    /// Install the same kernels, early checks and observer for all nested producer calls.
-    pub fn new(kernels: K, stops: T, instruments: I) -> Self {
+        let sessions = bind(instruments);
         Self {
-            kernels,
-            stops,
-            instruments,
+            policy: RunPolicy { driver, sessions },
+            frame,
+            binding: PhantomData,
+        }
+    }
+}
+impl<D, S: Tables, F: FrameOwnerServicePort<Store = S>, Files, Policy> AsRef<S>
+    for RunService<D, F, Files, Policy>
+{
+    fn as_ref(&self) -> &S {
+        &self.frame.view().0.store
+    }
+}
+impl<D, S: Tables, F: FrameOwnerServicePort<Store = S>, Files, Policy> WorkerFrameServicePort<S>
+    for RunService<D, F, Files, Policy>
+{
+    fn writes<'loan>(&'loan mut self) -> impl WorkerWriteServicePort<Store = S> + 'loan
+    where
+        S: 'loan,
+    {
+        self.frame.writes()
+    }
+    fn counts(&self) -> RunCounts {
+        self.frame.counts()
+    }
+    fn rows(&self, node: PlanNodeId) -> NodeRows<S::Reader<'_>> {
+        self.frame.rows(node)
+    }
+    fn table(&self, node: PlanNodeId) -> NodeTable<S::Table> {
+        self.frame.table(node)
+    }
+    fn seed(&mut self, node: PlanNodeId, value: S::Table) {
+        self.frame.seed(node, value);
+    }
+    fn set_coloring(&mut self, coloring: FrameColoring) {
+        self.frame.set_coloring(coloring);
+    }
+    fn ended(&mut self) {
+        self.frame.ended();
+    }
+    fn clear_file_memo(&mut self) {
+        self.frame.clear_file_memo();
+    }
+    fn request_ended(&mut self) {
+        self.frame.request_ended();
+    }
+    fn protect(&mut self, nodes: &[PlanNodeId]) {
+        self.frame.protect(nodes);
+    }
+    fn release_frame_nodes(&mut self, nodes: &[PlanNodeId]) {
+        self.frame.release_frame_nodes(nodes);
+    }
+    fn word_slot<'a>(
+        &'a mut self,
+        slot: &'a S::Validated,
+    ) -> WordBindingSlot<impl FnOnce(WordMap) + 'a>
+    where
+        S: 'a,
+    {
+        self.frame.word_slot(slot)
+    }
+}
+impl<D, S, F: FrameOwnerServicePort<Store = S>, Files: FileRunServicePort, Policy> RunServicePort<S>
+    for RunService<D, F, Files, Policy>
+where
+    S: Tables,
+    D: RunDriverServicePort<S>,
+    Policy: Borrow<RunPolicy<D, Files>>,
+{
+    fn restricted_frame<'a>(
+        &'a mut self,
+    ) -> impl RunServicePort<S, Prefix = Self::Prefix, Kit = Self::Kit> + 'a
+    where
+        S: 'a,
+    {
+        let policy = self.policy.borrow();
+        let start = policy
+            .sessions
+            .observer()
+            .enter(OperatorsPoint::WorkerRestrict.into());
+        let frame = self.frame.restricted_frame();
+        policy.sessions.observer().leave(start, &[]);
+        RunService {
+            policy,
+            frame,
+            binding: PhantomData::<RunPolicy<D, Files>>,
+        }
+    }
+    type Prefix = D::Prefix;
+    fn prefix(&self) -> &Self::Prefix {
+        self.policy.borrow().driver.prefix()
+    }
+    type Kit = Files::Kit;
+    type Demand<'a, P, R>
+        = Files::Session<'a, D::Demand<'a, P, R>>
+    where
+        Self: 'a,
+        S: 'a,
+        P: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
+    fn file<'a, P, R>(
+        &'a mut self,
+    ) -> impl FnOnce(&'a mut P, &'a mut R) -> Self::Demand<'a, P, R> + 'a
+    where
+        S: 'a,
+        P: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a,
+    {
+        let RunPolicy { driver, sessions } = self.policy.borrow();
+        let frame = self.frame.lend();
+        move |inputs, resources| {
+            let demand = D::Demand::from((driver, frame, inputs, resources));
+            Files::Session::from((sessions, demand))
+        }
+    }
+    fn selection<'a, Resolve>(
+        &'a mut self,
+    ) -> impl FnOnce(
+        Resolve,
+    ) -> <Self::Prefix as PrefixServicePort>::Selection<
+        'a,
+        S::Table,
+        S::Prepared,
+        Resolve,
+    > + 'a
+    where
+        S: 'a,
+        Resolve: FnMut(RelationInput) -> NativeExtent + 'a,
+        Self::Prefix: 'a,
+    {
+        let owner = self.policy.borrow().driver.prefix();
+        let buffers = &mut self.frame.lend().0.scratch;
+        move |resolve| <D::Prefix as PrefixServicePort>::Selection::from((owner, buffers, resolve))
+    }
+    #[cfg(test)]
+    fn frame(&self) -> &FileBuffers<S> {
+        self.frame.view().0
+    }
+    #[cfg(test)]
+    fn frame_mut(&mut self) -> &mut FileBuffers<S> {
+        self.frame.lend().0
+    }
+    #[cfg(test)]
+    fn frame_owner(&mut self) -> &mut impl FrameOwnerServicePort<Store = S> {
+        &mut self.frame
+    }
+    #[cfg(test)]
+    fn split_frame(&mut self) -> TestFrame<'_, impl RunDriverServicePort<S>, S> {
+        TestFrame {
+            driver: &self.policy.borrow().driver,
+            buffers: self.frame.lend().0,
         }
     }
 }
 
-impl<K, T, I> RunService<K, T, I> {
-    /// Borrow the installed kernel service.
-    fn kernels(&self) -> &K {
-        &self.kernels
+impl<File: DerefMut<Target = PrefixScratch>> PrefixEpochServicePort for File {
+    fn bump_file_epoch(&mut self) -> PrefixEpoch {
+        let next = self.file_epoch.0.wrapping_add(1);
+        if next == 0 {
+            for state in &mut self.states {
+                state.epoch = PrefixEpoch(0);
+            }
+            self.span_epochs.spans_valid_own.fill(PrefixEpoch(0));
+            self.span_epochs.spans_invalid_own.fill(PrefixEpoch(0));
+            self.span_epochs.spans_valid_whole.fill(PrefixEpoch(0));
+            self.span_epochs.spans_invalid_whole.fill(PrefixEpoch(0));
+            self.span_epochs.all_spans_valid_own = PrefixEpoch(0);
+            self.span_epochs.all_spans_invalid_own = PrefixEpoch(0);
+            self.span_epochs.all_spans_valid_whole = PrefixEpoch(0);
+            self.span_epochs.all_spans_invalid_whole = PrefixEpoch(0);
+            self.file_epoch = PrefixEpoch(1);
+        } else {
+            self.file_epoch = PrefixEpoch(next);
+        }
+        self.file_epoch
+    }
+    /// Clear per-file prefix state in O(1) without releasing cross-file caches.
+    fn clear_file(&mut self) {
+        let _epoch = self.bump_file_epoch();
+        self.hit_positions.clear();
+        self.multi_hits.clear();
+        self.active_list.clear();
+        self.kind_active.clear();
+        self.pattern_active.clear();
+        self.union_active.clear();
+        self.desc_stack.clear();
     }
 
-    /// Borrow the installed stop policy.
-    fn stops(&self) -> &T {
-        &self.stops
-    }
-
-    /// Borrow the installed observer.
-    fn instruments(&self) -> &I {
-        &self.instruments
-    }
-}
-
-/// Borrow the installed kernel service from `RunService` for split `impl` blocks.
-pub(crate) fn kernels_of<K, T, I>(service: &RunService<K, T, I>) -> &K {
-    service.kernels()
-}
-
-/// Borrow the installed stop policy from `RunService` for split `impl` blocks.
-pub(crate) fn stops_of<K, T, I>(service: &RunService<K, T, I>) -> &T {
-    service.stops()
-}
-
-/// Borrow the installed instruments from `RunService` for split `impl` blocks.
-pub(crate) fn instruments_of<K, T, I>(service: &RunService<K, T, I>) -> &I {
-    service.instruments()
-}
-
-/// Install the worker-local table store and empty memo slots.
-pub(crate) fn worker<S>(store: S) -> FileBuffers<S>
-where
-    S: Tables,
-{
-    FileBuffers::from(super::types::WorkerStorage {
-        store,
-        frame: Vec::new(),
-        fills: rustc_hash::FxHashSet::default(),
-        known: Vec::new(),
-        constants: Vec::new(),
-        protected: Vec::new(),
-        made: Vec::new(),
-        prepared: Vec::new(),
-        sources: rustc_hash::FxHashMap::default(),
-        temporaries: Vec::new(),
-        worklist:
-            crate::operator_catalog::collections::operators::worklist::item::WorkQueue::default(),
-        ordered_walk:
-            crate::operator_catalog::collections::operators::ordered_dfs::item::Walk::default(),
-        graph: crate::kernels::schema::GraphScratch::default(),
-        steps: Vec::new(),
-        answers: crate::compare::types::AnswerBank::default(),
-        lines: Vec::new(),
-        spelling: super::types::SourceSpelling::default(),
-        projected: crate::run::concepts::row_groups::schema::DistinctRows::default(),
-        numbers: Vec::new(),
-        counts: RunCounts {
-            nodes_made: 0.into(),
-            step_runs: 0.into(),
-        },
-    })
-}
-
-/// Return uniquely owned result storage to this worker.
-pub(super) fn clear<S>(store: &mut S, frame: &mut Vec<NodeTable<TableHandle<S::Table>>>)
-where
-    S: Tables,
-{
-    for node in frame.drain(..) {
-        if let NodeTable::Materialized(TableHandle::Owned(value)) = node {
-            store.release(value);
+    /// Clear per-file prefix state and shrink scratch arenas back to soft caps at file end.
+    fn end_file_and_shrink(&mut self) {
+        self.clear_file();
+        if self.hit_positions.capacity() > SOFT_CAP_PREFIX_HITS {
+            self.hit_positions.shrink_to(SOFT_CAP_PREFIX_HITS);
+        }
+        if self.multi_hits.capacity() > SOFT_CAP_PREFIX_HITS {
+            self.multi_hits.shrink_to(SOFT_CAP_PREFIX_HITS);
+        }
+        if self.active_list.capacity() > SOFT_CAP_PREFIX_ACTIVE {
+            self.active_list.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
+        }
+        if self.kind_active.capacity() > SOFT_CAP_PREFIX_ACTIVE {
+            self.kind_active.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
+        }
+        if self.pattern_active.capacity() > SOFT_CAP_PREFIX_ACTIVE {
+            self.pattern_active.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
+        }
+        if self.union_active.capacity() > SOFT_CAP_PREFIX_ACTIVE {
+            self.union_active.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
+        }
+        if self.desc_stack.capacity() > SOFT_CAP_PREFIX_ACTIVE {
+            self.desc_stack.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
         }
     }
-}
 
-/// Keep the node result in its declared scope.
-pub(crate) fn install<S>(
-    buffers: &mut FileBuffers<S>,
-    node: PlanNodeId,
-    value: NodeTable<TableHandle<S::Table>>,
-    scope: StepScope,
-) where
-    S: Tables,
-{
-    let state = buffers.as_mut();
-    let frame = match scope {
-        StepScope::CrossFile => &mut state.constants,
-        StepScope::PerFile => &mut state.frame,
-    };
-    replace(&mut state.store, frame, node, value);
-}
-
-/// Replace one owned result without stranding the previous table in a transient frame.
-pub(super) fn replace<S>(
-    store: &mut S,
-    frame: &mut Vec<NodeTable<TableHandle<S::Table>>>,
-    node: PlanNodeId,
-    value: NodeTable<TableHandle<S::Table>>,
-) where
-    S: Tables,
-{
-    let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
-    if let Some(slot) = frame.get_mut(ordinal) {
-        if let NodeTable::Materialized(TableHandle::Owned(old)) = std::mem::replace(slot, value) {
-            store.release(old);
-        }
-    } else {
-        frame.resize_with(ordinal, || NodeTable::Absent);
-        frame.push(value);
-    }
-}
-
-/// An ordinarily evaluated kernel or a gated-empty step counts as one run; an early stop does not.
-pub(crate) fn counted<S>(buffers: &mut FileBuffers<S>, node: PlanNodeId)
-where
-    S: Tables,
-{
-    use super::types::Materialization::{Counted, Unseen};
-    let state = buffers.as_mut();
-    let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
-    let first_run = if let Some(made) = state.made.get_mut(ordinal) {
-        std::mem::replace(made, Counted) == Unseen
-    } else {
-        state.made.resize(ordinal, Unseen);
-        state.made.push(Counted);
-        true
-    };
-    if first_run {
-        state.counts.nodes_made = (u64::from(state.counts.nodes_made) + 1).into();
-    }
-    state.counts.step_runs = (u64::from(state.counts.step_runs) + 1).into();
-}
-
-/// Complete this node, releasing the writer immediately when it returned no rows.
-pub(crate) fn publish<D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    value: S::Table,
-) where
-    S: Tables,
-{
-    if usize::from(run.buffers.as_ref().store.read(&value).rows()) == 0 {
-        run.buffers.as_mut().store.release(value);
-        run.output = NodeTable::Empty;
-    } else {
-        run.output = NodeTable::Materialized(TableHandle::Owned(value));
+    /// Clear cross-file worker caches (`root_matchers`, `dispatch_cache`) at request end.
+    fn clear_request(&mut self) {
+        self.end_file_and_shrink();
+        self.root_matchers.clear();
+        self.root_cache_fp = PrefixFingerprint(0);
+        self.dispatch_cache = PrefixKindDispatch::default();
     }
 }

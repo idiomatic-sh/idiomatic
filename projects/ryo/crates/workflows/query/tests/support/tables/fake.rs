@@ -1,17 +1,27 @@
 //! Shared fake `Tables` / `StoreFactory` / `TableFill` double for unit tests, integration tests, and replays.
 //!
-//! Paired with `tests/support/tables/builder.rs` under `test-table-stores`.
-
-mod builder;
-
+//! Paired with `tests/support/tables/factory.rs` under `test-table-stores`.
 use rustc_hash::FxHashMap;
-use ryo_table::{
-    AnswerLocation, AnswerWrite, CellKind, CellWord, ColumnNumber, ColumnRead, Count, MatchedRows,
-    PackTables, PackedColumn, RowCount, RowHit, RowNumber, StoreFactory, StoredRead, TableColumns,
-    TableError, TableFill, TableRead, TableWrite, WorkerShare,
+use ryo_table::answer_write::interface::AnswerWriteServicePort as AnswerWrite;
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
+use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{
+    AnswerLocation, CellKind, CellWord, Count, DirectSlice, MatchedRows, PackedColumn, RowCount,
+    RowNumber,
 };
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use ryo_table::table_write::interface::TableWriteServicePort as TableWrite;
+use ryo_table::tables::interface::TablesServicePort as StoreFactory;
+use ryo_table::tables::types::WorkerShare;
 
-/// Real in-memory stored rows backing test `Scan` and `CrossFile` tables.
+mod factory;
+
+/// Real in-memory stored rows backing test `Scan` and `CrossFileServicePort` tables.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TestTable {
     /// Payload column kinds.
@@ -87,6 +97,9 @@ impl ColumnRead for TestCursor<'_> {
     fn at(&self, row: RowNumber) -> CellWord {
         self.table.cell(row, self.column)
     }
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
+    }
 }
 
 /// Borrowed table reader exposing real rows and columns of [`TestTable`].
@@ -149,21 +162,8 @@ impl TableRead for TestReader<'_> {
         MatchedRows(hits)
     }
 
-    fn find(
-        &self,
-        column: ColumnNumber,
-        key: CellWord,
-        mut hit: impl FnMut(RowNumber) -> RowHit,
-    ) -> RowHit {
-        for row_idx in 0_usize..self.0.rows.len() {
-            if let Ok(raw) = u32::try_from(row_idx) {
-                let row = RowNumber::from(raw);
-                if self.0.cell(row, column) == key && hit(row) == RowHit::Hit {
-                    return RowHit::Hit;
-                }
-            }
-        }
-        RowHit::Miss
+    fn find(&self, column: ColumnNumber, key: CellWord) -> impl Iterator<Item = RowNumber> + '_ {
+        self.rows_of(column, key).0.iter().copied()
     }
 }
 
@@ -223,28 +223,27 @@ impl TableWrite for TestWriter {
         self.columns.push(cells);
     }
 
-    fn gather(&mut self, from: &impl TableColumns, rows: &[RowNumber], columns: &[ColumnNumber]) {
-        for &row in rows {
-            let cells: Vec<CellWord> = columns.iter().map(|&col| from.cell(row, col)).collect();
-            self.rows.push((cells, 0_u32, 0_u32));
+    fn gather(
+        &mut self,
+        columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        rows: RowCount,
+    ) {
+        self.append(columns, rows);
+    }
+    fn append(
+        &mut self,
+        columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        rows: RowCount,
+    ) {
+        let mut columns: Vec<_> = columns.collect();
+        for _ in 0..usize::from(rows) {
+            self.rows.push((
+                columns.iter_mut().filter_map(Iterator::next).collect(),
+                0,
+                0,
+            ));
         }
     }
-
-    fn append(&mut self, from: &impl TableColumns) {
-        let width = usize::from(from.width());
-        let row_total = usize::from(from.rows());
-        for row_idx in 0_usize..row_total {
-            if let Ok(raw_row) = u32::try_from(row_idx) {
-                let row = RowNumber::from(raw_row);
-                let cells: Vec<CellWord> = (0_usize..width)
-                    .filter_map(|col_idx| u32::try_from(col_idx).ok())
-                    .map(|raw_col| from.cell(row, ColumnNumber::from(raw_col)))
-                    .collect();
-                self.rows.push((cells, 0_u32, 0_u32));
-            }
-        }
-    }
-
     fn finish(self) -> Self::Table {
         self.into_table()
     }
@@ -274,6 +273,12 @@ impl PackTables for Store {
     type Table = TestTable;
     type Packed = TestTable;
 
+    fn packed<'a>(&self, packed: &'a TestTable) -> impl StoredRead + 'a + use<'a>
+    where
+        Self: 'a,
+    {
+        TestReader(packed)
+    }
     fn columns<'t>(&self, table: &'t Self::Table) -> impl TableColumns + Copy + 't + use<'t>
     where
         Self: 't,
@@ -331,6 +336,12 @@ impl PackTables for Store {
 impl StoreFactory for Store {
     type Store = Self;
 
+    fn packed<'a>(&self, packed: &'a TestTable) -> impl StoredRead + 'a + use<'a>
+    where
+        Self: 'a,
+    {
+        TestReader(packed)
+    }
     fn worker(&self, _share: WorkerShare) -> Self::Store {
         Self
     }

@@ -1,77 +1,22 @@
 # idiomatic-sh-ryo-ryoql
 
-Read, link and validate RyoQL rule and fragment documents. Callers construct the reader, batch parser and checker with their instruments and catalogs.
+This crate reads RyoQL rules and links them to named fragments. It checks declarations and references before planning so errors can point back to the original source. Use the parser factory to bind a chosen grammar and recorder for a whole batch.
 
-## Domains
+## Usage example
 
-### binding
+```rust
+use ryo_ryoql::ryo_ql_syntax::{
+    errors::QueryBundleError,
+    schema::{QueryModuleCatalog, QueryModuleSource},
+    types::QueryModuleText,
+};
 
-Bind a fragment’s required inputs at each call site.
-
-### check
-
-Link and validate source documents against the injected language and operation catalogs.
-
-### checking
-
-Check fragment contracts, relation names and expressions in the linked program.
-
-### conditions
-
-Locate a kind word in a linked expression and retain its source attribution.
-
-### expanding
-
-Expand module calls while preserving scope, step identity and provenance.
-
-### linking
-
-Resolve source imports and reject missing modules or import cycles.
-
-### observation_inputs
-
-Check the caller’s observation bindings for duplicates and conflicts with existing sources.
-
-### operation_shapes
-
-Interpret an operation’s argument roles when tracking relation reads and scoped references.
-
-### parse
-
-Read batches of rule roots or shared module catalogs using the injected syntax reader.
-
-### program
-
-Represent root programs, fragment programs and their ordered step records.
-
-### program_line
-
-Read declarations, calls and result clauses from located statements.
-
-### program_text
-
-Read complete programs and fragments with byte ranges for each source statement.
-
-### query_syntax
-
-Read SELECT clauses, calls, predicates and their ordered arguments.
-
-### query_tokens
-
-Read names, literals, punctuation and other source tokens.
-
-### remapping
-
-Rewrite a fragment’s internal step identities to the caller’s scope.
-
-### rooting
-
-Associate root steps and expanded steps with their lexical scope and source trace.
-
-### syntax
-
-Read individual RyoQL documents and complete bundles while preserving source identity.
-
-### validation
-
-Reject invalid sources, arguments, steps and observation declarations.
+let text =
+    r#"output relation<file:file>; let hits = select file from "function"; return hits;"#;
+let module = QueryModuleSource::try_from(QueryModuleText { id: "files".into(), text: text.into() }).unwrap();
+let result = QueryModuleCatalog::try_from(vec![module.clone(), module]);
+assert!(matches!(
+    result,
+    Err(QueryBundleError::DuplicateSourceId { .. })
+));
+```

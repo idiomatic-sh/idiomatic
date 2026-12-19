@@ -1,6 +1,6 @@
 // The rows `relations/string_literal/input.py` must give.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, StringLiteralExpectedRow, expected_rows, file, name, node, span, unknown,
 };
 

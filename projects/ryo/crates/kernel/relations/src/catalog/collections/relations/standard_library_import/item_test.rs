@@ -1,9 +1,9 @@
 //! Typed storage for one real import membership row.
-use super::super::interface::RelationsItem as _;
-use super::item::{StandardLibraryImport, StandardLibraryImportRow};
-use crate::Symbol;
-use crate::{FileId, NodeId};
-use ryo_table::CellWord;
+use super::item::Declaration;
+use crate::catalog::schema::StandardLibraryImportRow;
+use crate::cells::types::{FileId, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::CellWord;
 
 #[test]
 fn an_import_membership_keeps_its_occurrence_target_and_file() {
@@ -12,7 +12,7 @@ fn an_import_membership_keeps_its_occurrence_target_and_file() {
         CellWord::from(5_u64),
         CellWord::from(7_u64),
     ];
-    let actual = StandardLibraryImport::words(StandardLibraryImportRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(StandardLibraryImportRow {
         occurrence: NodeId::from(3_u64),
         target: Symbol::from(5_u32),
         file: FileId::from(7_u32),

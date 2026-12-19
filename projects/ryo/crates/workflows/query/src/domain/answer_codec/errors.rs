@@ -4,7 +4,7 @@ use super::types::DiscriminantTag;
 
 /// Why a framed cached answer payload could not be decoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum AnswerCodecError {
+pub(crate) enum AnswerCodecError {
     /// Payload ended before a required field was read.
     #[error("cached answer payload is truncated")]
     Truncated,

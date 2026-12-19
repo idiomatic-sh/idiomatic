@@ -1,16 +1,16 @@
 //! What the library gives, which the adapter does not control, and its conversion into the adapter's own types: the parser's events into
 //! steps, a file's bytes into text, and the grammar's kinds into the language's own, one arm for each with no catch-all.
-
 use super::constants::UNREADABLE;
 use super::types::{ParserMessage, Repaired, Step};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::types::SyntaxSource;
 use ra_ap_parser::StrStep;
 use ra_ap_syntax::SyntaxKind;
-use ryo_language::{Count, Offset};
+use ryo_language::Count;
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
 use std::borrow::Cow;
 
 /// One step of the parser's events.
@@ -387,12 +387,13 @@ syntax_kind_map! {
 }
 
 /// The text of `source`, replacing invalid UTF-8 bytes with `UNREADABLE` so byte offsets are preserved.
-pub(super) fn repaired(source: SyntaxSource<'_>) -> Repaired<'_> {
-    if let Ok(text) = std::str::from_utf8(source.0) {
+pub(super) fn repaired(bytes: ByteSlice<'_>) -> Repaired<'_> {
+    let source: &[u8] = bytes.into();
+    if let Ok(text) = std::str::from_utf8(source) {
         return Repaired(Cow::Borrowed(text));
     }
-    let mut text = String::with_capacity(source.0.len());
-    for chunk in source.0.utf8_chunks() {
+    let mut text = String::with_capacity(source.len());
+    for chunk in source.utf8_chunks() {
         text.push_str(chunk.valid());
         text.extend(chunk.invalid().iter().map(|_| UNREADABLE));
     }

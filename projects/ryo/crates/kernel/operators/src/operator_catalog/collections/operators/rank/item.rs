@@ -1,86 +1,107 @@
-//! Arguments of the rank operator.
+//! Catalog and execution behavior for the rank operator.
+use super::types::{RankLayers, RankSpelling};
 use crate::compare::types::PlanConstant;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::prepare::concepts::steps::types::StepNumber;
-use crate::run::concepts::resources::interface::Resources;
-
-/// Input ranking sets and the output rank column.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct RankArguments {
-    /// Input step furnishing the source rows.
-    pub from: StepNumber,
-    /// Column to read on this input.
-    pub column: ryo_table::ColumnName,
-    /// Groups of values in rank order.
-    pub sets: PlanConstant,
-    /// Name of the resulting column.
-    pub output: ryo_table::ColumnName,
-}
+use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::kernels::concepts::rank_kernel::interface::RankKernelServicePort;
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
+use crate::observation::interface::ObservationServicePort as _;
+use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::schema::{
+    DeclaredFieldIndex, ExtendedFields, NamedField,
+};
+use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::row_write::schema::InternalRow;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::RankArguments;
+use instrumentation::Instruments as _;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &RankArguments) -> StepInputs {
+fn inputs(arguments: &RankArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use super::types::{RankLayers, RankSpelling};
-use crate::operator_catalog::concepts::columns::service::{append, field, first, named};
-use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(arguments: &RankArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let source = first(shapes)?;
-    let _column = named(source, &arguments.column)?;
-    Ok(append(source, [field(&arguments.output, CellKind::Number)]))
+fn shape(arguments: &RankArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
+    let source = <&Shape>::try_from(InputShapes(shapes))?;
+    let _column = <&ShapeColumn>::try_from(NamedField(source, &arguments.column))?;
+    Ok(Shape::from(ExtendedFields(
+        source,
+        [ShapeColumn {
+            name: arguments.output.clone(),
+            kind: CellKind::Number,
+        }],
+    )))
 }
 
-/// Publish rows with a known spelling and append their first matching rank.
-pub(crate) fn run(
-    arguments: &RankArguments,
-    ranks: &Result<RankLayers, OperatorFault>,
-    input: &impl ryo_table::TableColumns,
-    shape: &Shape,
-    resources: &mut impl Resources,
-    writer: &mut impl ryo_table::TableWrite,
-) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::columns::service::{all_columns, ordinal, row_numbers};
-    use ryo_symbols::Lookup as _;
-    use ryo_table::ColumnRead as _;
-    let output_columns = all_columns(input)?;
-    let id = ordinal(shape, &arguments.column)?;
-    let column = input.column(id);
-    let kind = input.kind(id);
-    for at in row_numbers(input.rows())? {
-        let ranks = ranks.as_ref().map_err(Clone::clone)?;
-        let cell = column.at(at);
-        if u64::from(cell) == u64::MAX {
-            continue;
-        }
-        let bytes = match kind {
-            CellKind::File => resources.path(cell),
-            CellKind::Symbol => resources.symbols().text(
-                u32::try_from(u64::from(cell))
-                    .map_err(|_cause| OperatorFault::ShapeMismatch)?
-                    .into(),
-            ),
-            CellKind::Span | CellKind::Node | CellKind::Number | CellKind::Flag => continue,
-        };
-        if let Some(&rank) = ranks.0.get(<&[u8]>::from(bytes)) {
-            crate::operator_catalog::concepts::columns::service::with_field(
-                writer,
-                input,
-                &output_columns,
-                at,
-                CellKind::Number,
-                rank,
-            );
-        }
+impl<'scan, Session> RankKernelServicePort for Session
+where
+    Session: UnaryServicePort<'scan>,
+{
+    type Arguments = RankArguments;
+    /// Publish rows with a known spelling and append their first matching rank.
+    fn rank(
+        &mut self,
+        arguments: &RankArguments,
+        ranks: &Result<RankLayers, OperatorFault>,
+        shape: &Shape,
+    ) -> Result<(), OperatorFault> {
+        let owner = self.worker();
+        let (input, resources, writer) = self.active_io();
+
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
+                let output_columns = input.all_columns()?;
+                let id =
+                    ColumnNumber::from(DeclaredFieldIndex::try_from((shape, &arguments.column))?);
+                let column = input.column(id);
+                let kind = input.kind(id);
+                for at in RowNumbers::try_from(input.rows())? {
+                    let ranks = ranks.as_ref().map_err(Clone::clone)?;
+                    let cell = column.at(at);
+                    if u64::from(cell) == u64::MAX {
+                        continue;
+                    }
+                    let bytes = match kind {
+                        CellKind::File => resources.path(cell),
+                        CellKind::Symbol => TextBytes::from(
+                            &resources.symbols()[u32::try_from(u64::from(cell))
+                                .map_err(|_cause| OperatorFault::ShapeMismatch)?
+                                .into()],
+                        ),
+                        CellKind::Span | CellKind::Node | CellKind::Number | CellKind::Flag => {
+                            continue;
+                        }
+                    };
+                    if let Some(&rank) = ranks.0.get(<&[u8]>::from(bytes)) {
+                        writer.project_row(
+                            InternalRow::from((&output_columns, at, CellKind::Number, rank)).0,
+                        );
+                    }
+                }
+                Ok(())
+            },
+        )
     }
-    Ok(())
 }
 
-item!(Rank, RankArguments, |arguments: &RankArguments, _, _| {
-    Ok(crate::kernels::concepts::recipe::types::BoundOperation::Ranks(ranks(&arguments.sets)))
-});
+item!(
+    RankItem,
+    Rank,
+    RankArguments,
+    |arguments: &RankArguments, _| {
+        Ok(crate::kernels::concepts::recipe::types::BoundOperation::Ranks(ranks(&arguments.sets)))
+    }
+);
 
 /// Resolve repeated layer memberships in authored order.
 fn ranks(sets: &PlanConstant) -> Result<RankLayers, OperatorFault> {
@@ -96,9 +117,8 @@ fn ranks(sets: &PlanConstant) -> Result<RankLayers, OperatorFault> {
         let PlanConstant::List(values) = layer else {
             return Err(OperatorFault::WrongBinding);
         };
-        let rank = ryo_table::CellWord::from(
-            u64::try_from(index).map_err(|_cause| OperatorFault::WrongBinding)?,
-        );
+        let rank =
+            CellWord::from(u64::try_from(index).map_err(|_cause| OperatorFault::WrongBinding)?);
         for value in values {
             let PlanConstant::Text(text) = value else {
                 return Err(OperatorFault::WrongBinding);

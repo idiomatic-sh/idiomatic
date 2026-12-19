@@ -1,41 +1,58 @@
-//! Unit tests for the `manifest_diagnostic` manifest item.
-
+//! The `manifest_diagnostic` reader's decoded rows and partial reports.
 use super::item::ManifestDiagnosticItem;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::{ManifestItem, Relation, RelationsItem};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::Reading;
+use crate::fixtures::project::{RepositoryCase, Wrote};
+use crate::fixtures::{contract, project};
+use ryo_language::Relation;
+use ryo_language::connection::errors::ProjectError;
 
-/// Test scenario for `ManifestDiagnosticItem`.
-#[derive(Clone, Copy)]
-enum Scenario {
-    /// Checks that the item targets `Relation::ManifestDiagnostic`.
-    RelationKind,
-}
+type Input = RepositoryCase;
+type Value = Wrote;
+type Failure = ProjectError;
 
-/// Case input type.
-type Input = Scenario;
-/// Case value type.
-type Value = Relation;
-/// Case failure type.
-type Failure = ();
+/// The expected result of reading just this item from the repository.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("describes_the_refused_manifest_at_its_origin"),
+        word: Word::Succeeds,
+        input: || RepositoryCase::Broken,
+        expect: Expect::Value(Wrote {
+            relation: Relation::ManifestDiagnostic,
+            reading: Reading {
+                rows: &[&[
+                    contract::want_file("Cargo.toml"),
+                    contract::want_span((1, 1), (1, 1)),
+                    contract::want_name("file-origin"),
+                    contract::want_name("parse"),
+                    contract::want_name("cargo-manifest"),
+                    contract::want_name("unreadable-manifest"),
+                    contract::want_name("unclosed table, expected `]`"),
+                ]],
+                causes: &[],
+            },
+        }),
+    },
+    Case {
+        name: CaseName("valid_workspace_has_no_manifest_diagnostic"),
+        word: Word::Succeeds,
+        input: || RepositoryCase::Linked,
+        expect: Expect::Value(project::nothing(Relation::ManifestDiagnostic)),
+    },
+];
 
-/// Case table for `manifest_diagnostic`.
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("binds_manifest_diagnostic_relation"),
-    word: Word::Succeeds,
-    input: || Scenario::RelationKind,
-    expect: Expect::Value(Relation::ManifestDiagnostic),
-}];
-
-/// Runs one `manifest_diagnostic` test scenario.
-fn subject(scenario: Input) -> Value {
-    match scenario {
-        Scenario::RelationKind => {
-            <<ManifestDiagnosticItem as ManifestItem>::Relation as RelationsItem>::relation()
-        }
-    }
+fn subject(input: Input) -> Result<Value, Failure> {
+    project::read_item::<ManifestDiagnosticItem, _>(&project::worker(), input)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, subject);
+    crate::fixtures::manifest::check(
+        &project::worker(),
+        &ManifestDiagnosticItem,
+        Relation::ManifestDiagnostic,
+        CASES,
+    );
 }

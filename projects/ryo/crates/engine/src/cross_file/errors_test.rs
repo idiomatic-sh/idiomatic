@@ -1,7 +1,7 @@
 //! Tests covering every variant of `CrossFileError`.
 
 use super::errors::CrossFileError;
-use ryo_language::ToolMessage;
+use ryo_language::author::types::ToolMessage;
 
 #[test]
 fn covers_all_cross_file_error_variants() {

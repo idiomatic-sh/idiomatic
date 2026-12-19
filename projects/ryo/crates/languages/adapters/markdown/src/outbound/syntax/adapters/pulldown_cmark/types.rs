@@ -2,6 +2,7 @@
 
 use crate::domain::syntax::types::Level;
 use ryo_language::Count;
+use ryo_language::Offset;
 
 /// Whether the parser's text is the code of a code block, the indentation of a block of HTML, or text of the document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +45,15 @@ pub(super) enum Closing {
 /// The place of a definition among those of the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Passed(pub usize);
+
+/// Per-visit cursor tracking the next link-reference definition and emitted token end offset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct WriteCursor {
+    /// Index of the next link-reference definition not yet passed.
+    pub passed: Passed,
+    /// Byte offset where the last emitted token ended.
+    pub end: Offset,
+}
 
 /// The part of a file's bytes that is UTF-8 text, which the library reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

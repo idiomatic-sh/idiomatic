@@ -1,53 +1,32 @@
 //! The `scope` relation of the language: the module of a file, the modules, `impl`s, traits and functions in it, each with the scope that
 //! encloses it; the module of the file encloses itself.
+use crate::domain::file_view::types::FileParts;
+use crate::domain::scopes::interface::ScopesServicePort;
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::interface::RustFill;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
-use crate::domain::nodes::types::Node;
-use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
-use crate::domain::scopes::types::Namelessness;
-use crate::domain::syntax::service::{end, kind_bits, start};
-use crate::domain::syntax::types::Kind;
-use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Dictionary, ElementReads as _, ElementReadsService, Rows,
-    Scope, ScopeRow,
-};
+use ryo_language::Scope;
 
 /// The reader implementing the `scope` relation's rows.
-pub(crate) struct ScopeItem;
+pub(super) struct ScopeItem<I, W> {
+    /// Recorder selected by the worker.
+    instruments: I,
+    /// Writer for this relation.
+    writer: W,
+}
 
-impl RustFill for ScopeItem {
-    type Relation = Scope;
-
-    fn fill(file: &mut RustFile<'_>, _words: &mut Dictionary, rows: &mut impl Rows<ScopeRow>) {
-        let FileParts { tree, .. } = FileViewService.split(file);
-        let wanted = [
-            kind_bits(Kind::Node(Node::SourceFile)),
-            kind_bits(Kind::Node(Node::Module)),
-            kind_bits(Kind::Node(Node::Impl)),
-            kind_bits(Kind::Node(Node::Trait)),
-            kind_bits(Kind::Node(Node::Fn)),
-        ];
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&ElementReadsService.kind_at(tree.elements, at)) {
-                continue;
-            }
-            if ScopesService.is_nameless_function(&tree, at) != Namelessness::Named {
-                continue;
-            }
-            let enclosing = ScopesService.enclosing_scope(&tree, at);
-            rows.write(ScopeRow {
-                parent: CellsService.node_id(tree.file, enclosing),
-                child: CellsService.node_id(tree.file, at),
-                file: tree.file,
-                span: ByteSpan {
-                    start: start(&tree, at),
-                    end: end(&tree, at),
-                },
-            });
+impl<I, W> ScopeItem<I, W> {
+    /// Bind the direct inputs for this reader at worker construction.
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
+        Self {
+            instruments,
+            writer,
         }
+    }
+}
+
+ryo_language::fills! {
+    ScopeItem<I, W: ScopesServicePort> => Scope,
+    file<'f>(FileParts<'f>) |file, _words, rows, _kit, owner| {
+        for row in owner.writer.scope_rows(file) { rows.write(row); }
+
     }
 }

@@ -1,17 +1,23 @@
 //! Parser-decoded literal text fragments inside interpolated strings.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::InterpolatedStringLiteral;
 
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `interpolated-string-literal`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct InterpolatedStringLiteral;
+impl RelationDeclaration for Declaration {
+    type Item = InterpolatedStringLiteral;
+}
 
 /// The declaration of `interpolated-string-literal`.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! interpolated_string_literal {
+    (@marker) => {
+        /// `interpolated-string-literal`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct InterpolatedStringLiteral;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -43,5 +49,3 @@ macro_rules! interpolated_string_literal {
         }
     };
 }
-
-interpolated_string_literal!(row_types);

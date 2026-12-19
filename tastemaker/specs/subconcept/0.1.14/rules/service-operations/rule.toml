@@ -1,0 +1,161 @@
+description = "Private operation groups stay inside the service that declares them."
+why = "Splitting an implementation must preserve a single contract, constructor and proof. Require a private external module per group, with helpers visible at most to its parent. Only ServicePort implementations use the parent's directly imported service type. This checks written names and declarations without expanding macros."
+
+query = '''
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let children = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let roots = select id, file, span from nodes where kind = "source-file";
+let owners = select id, file, span from roots where glob_any(file, "{service.rs,**/service.rs}") and not glob_any(file,"{service/service.rs,**/service/service.rs}");
+let groups = antijoin(left=roots, right=owners, left-on=["id"], right-on=["id"]);
+let prefixes = replace(from=owners, text="file", pattern="[.]rs$", replacement="/", output="prefix");
+let modules = select l.prefix as prefix, l.file as file, r.id as id from prefixes as l join children as r on l.id = r.parent where r.kind = "module";
+let bodies = select parent as id from children where glob_any(kind,"{item-list,visibility}");
+let redirected = select declaration as id from "decorates" where glob_any(target,"{path,cfg,cfg_attr}");
+let skipped = union(left=bodies,right=redirected);
+let active = antijoin(left=modules,right=skipped,left-on=["id"],right-on=["id"]);
+let declarations = select l.file as owner, l.prefix as prefix, r.name as name from active as l join "defines" as r on l.id = r.id;
+let directories = replace(from=groups,text="file",pattern="[^/]+[.]rs$",replacement="",output="prefix");
+let paired = select l.file as file,r.owner as owner,r.name as name from directories as l join declarations as r on l.prefix = r.prefix where l.file = concat(r.prefix,r.name,".rs");
+let attached = project(from=paired,columns=["file","owner"]);
+let detached = antijoin(left=groups,right=attached,left-on=["file"],right-on=["file"]);
+let missing = antijoin(left=declarations,right=paired,left-on=["owner","name"],right-on=["owner","name"]);
+let absent = select l.file as file,l.span as span from owners as l join missing as r on l.file = r.owner;
+
+let parts = select l.file as file,l.span as span,l.id as id,l.kind as kind from nodes as l join groups as r on l.file = r.file;
+let banned = select file, span from parts where glob_any(kind,"{struct,enum,trait,module,union,macro-rules,macro-def,static,type-alias,extern-block,extern-crate}");
+let visible = select l.file as file,l.span as span from parts as l join "visibility" as r on l.id = r.declaration where not glob_any(r.text,"{pub(super),pub(self)}");
+let constructors = select l.file as file,l.span as span from parts as l join "function" as r on l.id = r.id where r.name = "new";
+let operations = select id,file from parts where kind = "fn";
+let gated = axis(from=redirected,relation="syntax-child",direction=descendant,domain=operations);
+let indirect = select related as id from gated;
+let disabled = union(left=redirected,right=indirect);
+let functions = antijoin(left=operations,right=disabled,left-on=["id"],right-on=["id"]);
+let empty = antijoin(left=groups,right=functions,left-on=["file"],right-on=["file"]);
+
+let services = select l.file as file, r.name as name from owners as l join "defines" as r on l.file = r.file where r.kind = "struct" and glob_any(r.name,"*Service");
+let local = select l.file as file,r.name as name from attached as l join services as r on l.owner = r.file;
+let imported = select l.file as file,l.name as name from local as l join "static-import" as r on l.file = r.file and l.name = r.binding where r.target = concat("super::",l.name);
+let for-words = select id from "syntax-tree" where kind = "for-kw";
+let separators = select l.parent as impl, l.ordinal as pos from "syntax-child" as l join for-words as r on l.child = r.id;
+let candidates = select l.file as file,l.span as span,l.id as id,r.pos as pos from parts as l join separators as r on l.id = r.impl where l.kind = "impl";
+let targets = select l.id as impl,l.file as file,r.child as id from candidates as l join "syntax-child" as r on l.id = r.parent where r.ordinal > l.pos;
+let paths = select l.id as id, r.id as path from children as l join children as r on l.id = r.parent where l.kind = "path-type" and r.kind = "path";
+let references = select l.id as id, r.target as name from paths as l join "reference" as r on l.path = r.occurrence;
+let names = select l.file as file, l.impl as id, r.name as name from targets as l join references as r on l.id = r.id;
+let contracts = select l.id as impl,r.child as id from candidates as l join "syntax-child" as r on l.id = r.parent where r.ordinal < l.pos;
+let ports = select l.impl as id from contracts as l join references as r on l.id = r.id where glob_any(r.name,"?*ServicePort");
+let implementations = select l.id as id from names as l join imported as r on l.file = r.file and l.name = r.name;
+let owned = select l.id as id from implementations as l join ports as r on l.id=r.id;
+let foreign = antijoin(left=candidates,right=owned,left-on=["id"],right-on=["id"]);
+let bad-traits = project(from=foreign,columns=["file","span"]);
+let impls = select file,span,id from parts where kind = "impl";
+let inherent = antijoin(left=impls,right=candidates,left-on=["id"],right-on=["id"]);
+let self-types = select l.file as file,l.id as id,r.id as ty from inherent as l join children as r on l.id = r.parent where r.kind = "path-type";
+let receiver = select l.file as file,l.id as id,r.name as name from self-types as l join references as r on l.ty = r.id;
+let loan-types = select file,binding as name from "static-import" where glob_any(target,"super::super::types::*") and not glob_any(target,"*Service");
+let allowed = union(left=loan-types,right=imported);
+let helper-types = select l.id as id from receiver as l join allowed as r on l.file = r.file and l.name = r.name;
+let lists = select l.id as impl,r.id as id from inherent as l join children as r on l.id=r.parent where r.kind="assoc-item-list";
+let methods = select l.impl as impl,r.id as id from lists as l join children as r on l.id=r.parent where r.kind="fn";
+let params = select l.id as id,r.id as args from methods as l join children as r on l.id=r.parent where r.kind="param-list";
+let instances = select l.id as id from params as l join children as r on l.args=r.parent where r.kind="self-param";
+let standalone = antijoin(left=methods,right=instances,left-on=["id"],right-on=["id"]);
+let helpers = antijoin(left=helper-types,right=standalone,left-on=["id"],right-on=["impl"]);
+let outside = antijoin(left=inherent,right=helpers,left-on=["id"],right-on=["id"]);
+let bad-helpers = project(from=outside,columns=["file","span"]);
+let bad-targets = union(left=bad-traits,right=bad-helpers);
+let orphan = project(from=detached,columns=["file","span"]);
+let blank = project(from=empty,columns=["file","span"]);
+let reserved = select file,span from groups where glob_any(file,"{**/service,service}/{service,fixtures,test,tests,acceptance,cases,*_test}.rs");
+let undeclared = union(left=orphan,right=absent);
+let unpaired = union(left=undeclared,right=reserved);
+let invalid = union(left=unpaired,right=blank);
+let public = union(left=visible,right=constructors);
+let extra = union(left=banned,right=bad-targets);
+let content = union(left=public,right=extra);
+let failures = union(left=invalid,right=content);
+emit failures subject file key(file,span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Service operations must belong to one private module declared by service.rs."
+help = "Pair mod group; with service/group.rs and choose a production name. Keep helpers private or pub(super). Import the parent service from super. Only inherent helpers may also target work data from super::super::types. Keep declarations and construction in their owning roles."
+
+[given]
+include = ["src/**"]
+
+[[scenarios]]
+id = "group"
+scenario = "One service splits helpers and an additional contract across files."
+given.files.'src/service.rs' = 'mod parse; struct ReadService;'
+given.files.'src/service/parse.rs' = 'use super::ReadService; pub(super) fn parse() {} impl ParserServicePort for ReadService { fn read(&self) { parse() } }'
+
+[[scenarios]]
+id = "orphan"
+scenario = "A group cannot replace the parent."
+given.files.'src/service/parse.rs' = 'fn parse() {}'
+then.findings = [{ path = "src/service/parse.rs", line = 1 }]
+
+[[scenarios]]
+id = "missing"
+scenario = "Each group declaration needs a file."
+given.files.'src/service.rs' = 'mod parse;'
+then.findings = [{ path = "src/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "other"
+scenario = "Another service cannot hide behind the parent."
+given.files.'src/service.rs' = 'mod parse; struct ReadService;'
+given.files.'src/service/parse.rs' = '''
+struct OtherService;
+impl Parser for OtherService { fn read(&self) {} }
+pub(crate) fn parse() {}
+fn new() {}
+'''
+then.findings = [{ path = "src/service/parse.rs", line = 1 }, { path = "src/service/parse.rs", line = 2 }, { path = "src/service/parse.rs", line = 3 }, { path = "src/service/parse.rs", line = 4 }]
+
+[[scenarios]]
+id = "loans"
+scenario = "One service may organize processing of its own work data across modules."
+given.files.'src/service.rs' = 'mod parse; struct ReadService;'
+given.files.'src/service/parse.rs' = '''
+use super::super::types::{Attempt, Row};
+impl<'r> Attempt<'r> { pub(super) fn next(&self) -> Row { self.row } }
+'''
+
+[[scenarios]]
+id = "foreign-implementation"
+scenario = "Inherent helpers must use the owning service or local work data."
+given.files.'src/service.rs' = 'mod parse; struct ReadService;'
+given.files.'src/service/parse.rs' = '''
+use crate::foreign::OtherService;
+impl OtherService { fn read(&self) {} }
+'''
+then.findings = [{ path = "src/service/parse.rs", line = 2 }]
+
+[[scenarios]]
+id = "test-only"
+scenario = "A production group has an unconditional operation."
+given.files.'src/service.rs' = 'mod parse; struct ReadService;'
+given.files.'src/service/parse.rs' = '#[cfg(test)] fn parse() {}'
+then.findings = [{ path = "src/service/parse.rs", line = 1 }]
+
+[[scenarios]]
+id = "proof-role"
+scenario = "Production operations cannot be disguised as fixtures or test files."
+given.files.'src/service.rs' = 'mod parse_test; mod fixtures;'
+given.files.'src/service/parse_test.rs' = 'fn parse() {}'
+given.files.'src/service/fixtures.rs' = 'fn parse() {}'
+then.findings = [{ path = "src/service/parse_test.rs", line = 1 }, { path = "src/service/fixtures.rs", line = 1 }]
+
+[[scenarios]]
+id = "alternate-construction"
+scenario = "Keep service construction in the parent even under another method name."
+given.files.'src/service.rs' = 'mod parse; struct ReadService;'
+given.files.'src/service/parse.rs' = '''
+use super::ReadService;
+impl Default for ReadService { fn default() -> Self { Self } }
+impl ReadService { pub(super) fn with_limit() -> Self { Self } }
+'''
+then.findings = [{ path = "src/service/parse.rs", line = 2 }, { path = "src/service/parse.rs", line = 3 }]

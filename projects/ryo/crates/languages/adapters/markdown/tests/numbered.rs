@@ -1,4 +1,4 @@
-//! Numbered walk integration test: verifies `ryo_markdown::linked` and `ryo_markdown::register` produce valid numbered walks.
+//! Checks numbered Markdown walks with ordinary and custom registration.
 
 /// Test support owned by this provider.
 mod support;

@@ -1,0 +1,30 @@
+corpus_revision = "25088076dc871088f95fc80ad1bb20ad38032b6e"
+engine_revision = "25088076dc871088f95fc80ad1bb20ad38032b6e"
+producer = "Filesystem file control from the SDK validation entry tests."
+workload = "Validate a file path projection with an empty language registry."
+schema = "RyoQL source and a TSV verdict containing the step count, ordered relations and ordered operators."
+
+[[files]]
+path = "query.ryoql"
+roles = ["input"]
+sha256 = "4d8ceb27d876ad99b2b9697b8f417223fc3b894c89e13b5f5b9a18d8e969bec5"
+
+[[files]]
+path = "verdict.expected"
+roles = ["expected"]
+sha256 = "d38a19f0853a6a433e0d9f5771911fe19b99e5b0f9d659829be4754887352de2"
+
+[components]
+"sdk.validate.dispatch" = "src/resources/query/validate/entry.rs"
+
+[operations]
+"sdk.validate.dispatch" = 1
+
+[[points]]
+operation = "sdk.validate.dispatch"
+point = "sdk.validate.dispatch"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"sdk.validate.dispatch" = ["validation-verdict"]

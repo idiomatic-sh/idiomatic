@@ -1,7 +1,7 @@
 //! Representation conversions for graph storage and its public ordinal types.
 use super::{
-    BoundGraph, HostedNumber, InputNumber, LogicalGraph, LogicalProgram, ObservationBindingId,
-    PreparedProgram, RuleOrdinal,
+    BoundGraph, HostedNumber, InputNumber, ObservationBindingId, PreparedProgram, PreparingGraph,
+    RuleOrdinal,
 };
 
 impl From<u32> for HostedNumber {
@@ -52,26 +52,14 @@ impl From<RuleOrdinal> for u32 {
     }
 }
 
-impl<'p> AsRef<LogicalGraph<'p>> for LogicalProgram<'p> {
-    fn as_ref(&self) -> &LogicalGraph<'p> {
-        &self.0
-    }
-}
-
-impl<'p> AsMut<LogicalGraph<'p>> for LogicalProgram<'p> {
-    fn as_mut(&mut self) -> &mut LogicalGraph<'p> {
-        &mut self.0
-    }
-}
-
 impl AsRef<BoundGraph> for PreparedProgram {
     fn as_ref(&self) -> &BoundGraph {
         &self.0
     }
 }
 
-impl AsMut<BoundGraph> for PreparedProgram {
-    fn as_mut(&mut self) -> &mut BoundGraph {
-        &mut self.0
+impl<'a> From<&'a mut PreparedProgram> for PreparingGraph<'a> {
+    fn from(program: &'a mut PreparedProgram) -> Self {
+        Self(&mut program.0)
     }
 }

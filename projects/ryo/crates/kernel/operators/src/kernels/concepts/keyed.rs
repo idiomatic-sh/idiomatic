@@ -1,5 +1,7 @@
 //! Keyed antijoin right-side evaluation for single-consumer producers.
-pub(crate) mod schema;
-pub(crate) mod service;
+pub mod factory;
+pub mod interface;
+pub mod schema;
+mod service;
 #[cfg(test)]
 mod service_test;

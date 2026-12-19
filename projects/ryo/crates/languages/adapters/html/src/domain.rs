@@ -1,6 +1,7 @@
 //! The domain of the html language: one module per concept.
 
 pub(crate) mod bases;
+pub(crate) mod buffers;
 pub(crate) mod extras;
 pub(crate) mod file_view;
 pub(crate) mod language;

@@ -1,30 +1,31 @@
 //! Public data types, immutable shared `Screens`, `ScreenRequirements`, and worker `ScreenScratch`.
 
 use super::constants::{
-    COUNT_ROWS_IN, COUNT_ROWS_OUT, OUTCOME_ABSENT, OUTCOME_DEFERRED_EMPTY, OUTCOME_EXACT_CANDIDATE,
-    OUTCOME_RUN, OUTCOME_SKIP, POINT_CHECKS_EXACT, POINT_CHECKS_ROW_GUARDS, POINT_CHECKS_WITNESS,
-    POINT_CONTENTS_POPULATE, POINT_PREPARE_ARRANGE, POINT_PREPARE_BIND_ATOMS,
-    POINT_PREPARE_BIND_CLAUSES, POINT_PREPARE_LIVE, POINT_PREPARE_PROOF, POINT_PREPARE_ROOTS,
-    POINT_PREPARE_ROWS_AND_SKIPS, POINT_PREPARE_SCREENS, POINT_SCREEN_CHECKS,
-    POINT_SCREEN_CONTENTS,
+    OVERFLOW_RADIX_SLOTS, REQUIREMENT_LANGUAGE_SLOTS, REQUIREMENT_PAGE_RULES,
+    REQUIREMENT_RULE_PAGES,
 };
-use crate::screen::concepts::clauses::types::{ClauseTable, FileClauseState, RuleRequirements};
-use crate::screen::concepts::compile::types::WitnessProgram;
-use crate::screen::concepts::evaluate::types::{BitWord, WitnessBitMask, WitnessEvalState};
+use crate::screen::concepts::clauses::types::{
+    ClauseSpelling, ClauseTable, FileClauseState, RuleRequirements,
+};
+use crate::screen::concepts::compile::types::{RootIndex, WitnessProgram};
 use crate::screen::concepts::exact::types::LocationColumn;
-use instrumentation::{
-    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
-};
-use rustc_hash::FxHashMap;
-use ryo_language::{LanguageNumber, SourceWords};
-use ryo_operators::RuleOrdinal;
-use ryo_plan::BindingNumber;
-use ryo_programs::TreeNeed;
-use ryo_relations::{Expansions, Relation};
-use ryo_symbols::{TextBytes, TextId};
-use ryo_table::{Count, NameText};
-use ryo_tree::Presence;
-use std::sync::{Arc, Mutex};
+use crate::screen::concepts::witness_run::types::{BitWord, WitnessBitMask, WitnessEvalState};
+use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::concepts::vocabulary::types::DeclaredColumn;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_programs::bind::types::TreeNeed;
+use ryo_relations::catalog::types::{Expansions, Relation};
+use ryo_symbols::lookup::types::{TextBytes, TextId};
+use ryo_table::table::types::{Count, NameText};
+use ryo_tree::tree_read::types::Presence;
+use std::cell::Ref;
+use std::iter::Enumerate;
+use std::iter::Zip;
+use std::slice::Iter;
+use std::sync::{Arc, OnceLock};
+
+mod conversions;
 
 /// Closed vocabulary of screen measuring points mapped to `instrumentation::PointName`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -39,8 +40,12 @@ pub(crate) enum ScreenPoint {
     PrepareRowsAndSkips,
     /// Witness root compilation during preparation.
     PrepareRoots,
-    /// Witness test-pricing arrangement (`PriceService::arrange`).
+    /// Witness test-pricing arrangement (`CostServicePort::arrange`).
     PrepareArrange,
+    /// Reachability compaction after scheduling.
+    PrepareCompact,
+    /// Compile or retrieve a compiled pattern.
+    PreparePattern,
     /// Content-clause requirement derivation during preparation.
     PrepareBindClauses,
     /// Content-clause atom interning during preparation.
@@ -53,33 +58,12 @@ pub(crate) enum ScreenPoint {
     ScreenChecks,
     /// Row-guard evaluation during checks.
     ChecksRowGuards,
+    /// Match a pattern against words in one fact column.
+    ChecksFactWords,
     /// Witness expression evaluation during checks.
     ChecksWitness,
     /// Exact certificate evaluation during checks.
     ChecksExact,
-}
-
-impl From<ScreenPoint> for PointName {
-    fn from(value: ScreenPoint) -> Self {
-        match value {
-            ScreenPoint::PrepareScreens => const { point_literal(POINT_PREPARE_SCREENS) },
-            ScreenPoint::PrepareLive => const { point_literal(POINT_PREPARE_LIVE) },
-            ScreenPoint::PrepareProof => const { point_literal(POINT_PREPARE_PROOF) },
-            ScreenPoint::PrepareRowsAndSkips => {
-                const { point_literal(POINT_PREPARE_ROWS_AND_SKIPS) }
-            }
-            ScreenPoint::PrepareRoots => const { point_literal(POINT_PREPARE_ROOTS) },
-            ScreenPoint::PrepareArrange => const { point_literal(POINT_PREPARE_ARRANGE) },
-            ScreenPoint::PrepareBindClauses => const { point_literal(POINT_PREPARE_BIND_CLAUSES) },
-            ScreenPoint::PrepareBindAtoms => const { point_literal(POINT_PREPARE_BIND_ATOMS) },
-            ScreenPoint::ScreenContents => const { point_literal(POINT_SCREEN_CONTENTS) },
-            ScreenPoint::ContentsPopulate => const { point_literal(POINT_CONTENTS_POPULATE) },
-            ScreenPoint::ScreenChecks => const { point_literal(POINT_SCREEN_CHECKS) },
-            ScreenPoint::ChecksRowGuards => const { point_literal(POINT_CHECKS_ROW_GUARDS) },
-            ScreenPoint::ChecksWitness => const { point_literal(POINT_CHECKS_WITNESS) },
-            ScreenPoint::ChecksExact => const { point_literal(POINT_CHECKS_EXACT) },
-        }
-    }
 }
 
 /// Closed vocabulary of screen measurement count names mapped to `instrumentation::CountName`.
@@ -89,15 +73,6 @@ pub(crate) enum ScreenCount {
     RowsIn,
     /// Surviving rules, bindings, roots, or certificates count.
     RowsOut,
-}
-
-impl From<ScreenCount> for CountName {
-    fn from(value: ScreenCount) -> Self {
-        match value {
-            ScreenCount::RowsIn => const { count_literal(COUNT_ROWS_IN) },
-            ScreenCount::RowsOut => const { count_literal(COUNT_ROWS_OUT) },
-        }
-    }
 }
 
 /// Closed vocabulary of per-binding screen outcomes mapped to `instrumentation::OutcomeName`.
@@ -113,18 +88,6 @@ pub(crate) enum ScreenOutcome {
     ExactCandidate,
     /// Binding proposed empty pending late coverage.
     DeferredEmpty,
-}
-
-impl From<ScreenOutcome> for OutcomeName {
-    fn from(value: ScreenOutcome) -> Self {
-        match value {
-            ScreenOutcome::Run => const { outcome_literal(OUTCOME_RUN) },
-            ScreenOutcome::Absent => const { outcome_literal(OUTCOME_ABSENT) },
-            ScreenOutcome::Skip => const { outcome_literal(OUTCOME_SKIP) },
-            ScreenOutcome::ExactCandidate => const { outcome_literal(OUTCOME_EXACT_CANDIDATE) },
-            ScreenOutcome::DeferredEmpty => const { outcome_literal(OUTCOME_DEFERRED_EMPTY) },
-        }
-    }
 }
 
 /// The screen's answer for one rule binding on one file.
@@ -158,10 +121,10 @@ pub struct ScreenLanguage<'a> {
     pub language: LanguageNumber,
     /// The language's node kind names.
     pub kinds: &'a [NameText<'static>],
-    /// Preparation vocabulary; file projection uses `ScreenFile::field_words` indexed by tree code.
+    /// Preparation vocabulary; file projection uses `ScreenFileServicePort::field_words` indexed by tree code.
     pub fields: &'a [NameText<'static>],
-    /// The language's source words.
-    pub words: SourceWords,
+    /// Declared source-word columns for this language (empty when undeclared).
+    pub word_columns: &'a [DeclaredColumn],
     /// What the language offers for each relation.
     pub relations: &'a [RelationOffer],
 }
@@ -226,9 +189,9 @@ pub struct NodeSet<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct LocatedNodes<'a> {
     /// The location columns of the emit.
-    pub columns: &'a [LocationColumn],
+    pub(crate) columns: &'a [LocationColumn],
     /// The proved nodes.
-    pub nodes: NodeSet<'a>,
+    pub(crate) nodes: NodeSet<'a>,
 }
 
 /// Which projections the language says are complete, so the screen never skips on an incomplete one.
@@ -278,7 +241,7 @@ pub enum Facts<R> {
     Unknown,
 }
 
-/// The answer of `ScreenFile::words`.
+/// The answer of `ScreenFileServicePort::words`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PositionWords<'a> {
     /// No rule asked for words.
@@ -287,7 +250,7 @@ pub enum PositionWords<'a> {
     Projected(&'a [TextId]),
 }
 
-/// The answer of `ScreenFile::rows_known`.
+/// The answer of `ScreenFileServicePort::rows_known`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RowsKnown {
     /// The relation has none.
@@ -298,56 +261,71 @@ pub enum RowsKnown {
     Unknown,
 }
 
-/// The answer of `ScreenFile::any_word`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum WordScan {
-    /// A word matched.
-    Matched,
-    /// No word matched.
-    NoneMatched,
-    /// Not known without filling.
-    Unknown,
-}
-
-/// The answer of the test `any_word` is handed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum WordMatch {
-    /// The word matches.
-    Matches,
-    /// It does not.
-    Misses,
-}
-
-/// One cell `any_word` hands its test, so a word the worker's dictionary lacks is still tested.
+/// One word in the file projection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ScreenWord<'a> {
+    /// The value cannot be decoded. Keep the file eligible for evaluation.
+    Unknown,
     /// Numbered word eligible for the tagged worker cache.
     Known(TextId),
     /// The cell's text, when its word has no number; tested directly, never kept.
     Text(TextBytes<'a>),
 }
 
-/// Target key distinguishing claimed languages from unclaimed files in [`ScreenRequirements`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum TargetCacheKey {
-    /// One claimed language.
-    Claimed(LanguageNumber),
-    /// Unclaimed files.
-    Unclaimed,
+/// Unfiltered per-rule file prerequisites derived once per `(rule, target)` and shared
+/// across preparations; each preparation filters `candidate_words` via its classifier.
+#[derive(Debug, Default)]
+pub(crate) struct RawRuleRequirements {
+    /// Complete unfiltered requirements returned directly when every candidate word is an identifier.
+    pub unfiltered: Arc<RuleRequirements>,
+    /// Deduplicated candidate word spellings in canonical sorted order across `unfiltered.words`.
+    pub candidate_words: Box<[ClauseSpelling]>,
 }
 
-/// Per-rule lock holding cached file requirements across targets for one loaded `Programs`.
+/// Lock-free-read, derive-once radix-16 overflow trie mapping high `LanguageNumber` values to target cells.
 #[derive(Debug, Default)]
-pub(crate) struct ProgramRequirementSlot {
-    /// Cached requirements keyed by target language.
-    pub by_target: Mutex<FxHashMap<TargetCacheKey, Arc<RuleRequirements>>>,
+pub(crate) struct OverflowTargetMap {
+    /// Terminal write-once raw requirement cells at this radix depth.
+    pub direct: [OnceLock<Arc<RawRuleRequirements>>; OVERFLOW_RADIX_SLOTS],
+    /// Lazily initialized next-nibble branch nodes (at most 8 levels deep for `u32`).
+    pub next: [OnceLock<Box<OverflowTargetMap>>; OVERFLOW_RADIX_SLOTS],
+}
+
+/// Dense per-target `OnceLock` cells for one rule ordinal inside [`ScreenRequirements`].
+#[derive(Debug, Default)]
+pub(crate) struct RuleCacheSlot {
+    /// Cached raw requirements for unclaimed files (`ScreenTarget::Unclaimed`).
+    pub unclaimed: OnceLock<Arc<RawRuleRequirements>>,
+    /// Lazily allocated dense per-language `OnceLock` slots covering the first
+    /// [`REQUIREMENT_LANGUAGE_SLOTS`] claimed languages.
+    pub languages: OnceLock<Box<[OnceLock<Arc<RawRuleRequirements>>; REQUIREMENT_LANGUAGE_SLOTS]>>,
+    /// Sparse lock-free-read overflow trie for `LanguageNumber` values beyond [`REQUIREMENT_LANGUAGE_SLOTS`].
+    pub extra_languages: OnceLock<Box<OverflowTargetMap>>,
+}
+
+/// One page of [`REQUIREMENT_PAGE_RULES`] dense [`RuleCacheSlot`] entries inside [`ScreenRequirements`].
+pub(crate) type RuleCachePage = [RuleCacheSlot; REQUIREMENT_PAGE_RULES];
+
+/// Lock-free-read, derive-once radix-16 overflow trie mapping high `RuleOrdinal` values to [`RuleCacheSlot`]s.
+#[derive(Debug, Default)]
+pub(crate) struct OverflowRuleMap {
+    /// Terminal write-once rule cache slots at this radix depth.
+    pub direct: [OnceLock<Box<RuleCacheSlot>>; OVERFLOW_RADIX_SLOTS],
+    /// Lazily initialized next-nibble branch nodes (at most 8 levels deep for `u32`).
+    pub next: [OnceLock<Box<OverflowRuleMap>>; OVERFLOW_RADIX_SLOTS],
 }
 
 /// Per-program requirement cache belonging to one loaded `Programs`, shared by every worker.
+///
+/// Uses lazily allocated dense `RuleCachePage`s and per-target [`OnceLock`] cells providing
+/// lock-free reads and bounded-depth lookup with synchronized derive-once initialization across
+/// concurrent callers, constant drop depth, and zero linear bucket scans.
 #[derive(Debug)]
 pub struct ScreenRequirements {
-    /// Per-program lock slots indexed by `RuleOrdinal`, synchronizing each program independently.
-    pub(crate) programs: Mutex<FxHashMap<RuleOrdinal, Arc<ProgramRequirementSlot>>>,
+    /// Paged dense `OnceLock`-initialized rule slot blocks for O(1) lookup by `RuleOrdinal`.
+    pub(crate) pages: Box<[OnceLock<Box<RuleCachePage>>; REQUIREMENT_RULE_PAGES]>,
+    /// Bounded-depth overflow trie with synchronized initialization for rule ordinals at or above [`REQUIREMENT_RULE_PAGES`] * [`REQUIREMENT_PAGE_RULES`].
+    pub(crate) overflow: OnceLock<Box<OverflowRuleMap>>,
 }
 
 /// Immutable, `Send + Sync` screens shared by workers for one target.
@@ -361,8 +339,31 @@ pub struct Screens {
     pub(crate) asked_first: Box<[Relation]>,
     /// Union of binding and clause tree projection needs, keyed by `BindingNumber`.
     pub(crate) tree_needs: FxHashMap<BindingNumber, Box<[TreeNeed]>>,
+    /// Bindings whose witness program evaluates pattern predicates (`TextMatching`/`SyntaxMatches`)
+    /// over arbitrary unseen position words and therefore require interning file words into `Dictionary`.
+    pub(crate) word_intern_bindings: FxHashSet<BindingNumber>,
     /// Number of first requirement insertions performed during this preparation.
     pub(crate) requirement_programs: Count,
+}
+
+/// Whether the current file carries a bare non-ASCII identifier-like token whose Unicode
+/// normalization could produce an identifier spelling absent from raw source tokens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NonAsciiBareWord {
+    /// No bare non-ASCII identifier-like token was seen in this file.
+    #[default]
+    Absent,
+    /// At least one bare non-ASCII identifier-like token was seen; bypass `FactColumn` word skips.
+    Present,
+}
+
+/// Half-open index range into [`ScreenScratch::exact_masks`] for one certified binding.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExactMaskRange {
+    /// Inclusive start slot in [`ScreenScratch::exact_masks`].
+    pub start: Count,
+    /// Exclusive end slot in [`ScreenScratch::exact_masks`].
+    pub end: Count,
 }
 
 /// One worker's mutable state for screening files: shared between `contents` and `checks`.
@@ -374,6 +375,87 @@ pub struct ScreenScratch {
     pub(crate) eval: WitnessEvalState,
     /// Per-binding carried-input absence masks for `Verdict::Absent`.
     pub(crate) absent: FxHashMap<BindingNumber, Vec<Presence>>,
-    /// Per-binding certified exact node sets for `Verdict::ExactCandidate`.
-    pub(crate) exact: FxHashMap<BindingNumber, Vec<WitnessBitMask>>,
+    /// Flat reusable pool of certified exact masks retained across files so warm files avoid
+    /// per-rule heap allocations (`exact_masks_len` tracks active entries for the current file).
+    pub(crate) exact_masks: Vec<WitnessBitMask>,
+    /// Active prefix length of [`Self::exact_masks`] for the current file.
+    pub(crate) exact_masks_len: Count,
+    /// Per-binding slice ranges into [`Self::exact_masks`] for `Verdict::ExactCandidate`.
+    pub(crate) exact: FxHashMap<BindingNumber, ExactMaskRange>,
+    /// Reusable per-file `Symbol -> TextId` cache for `project_position_words` (`TextId(u32::MAX)` = unmapped).
+    pub(crate) symbol_word_cache: Vec<TextId>,
+    /// Whether this file contains a bare non-ASCII identifier-like token.
+    pub(crate) non_ascii_bare_word: NonAsciiBareWord,
+}
+
+/// The read-only plan summary used by the scheduler.
+#[derive(Debug)]
+pub struct ScreenPlan<'a> {
+    /// Relations to ask before checks.
+    pub asked_first: &'a [Relation],
+    /// Number of first-time requirement cache insertions.
+    pub requirement_programs: Count,
+    /// Number of exact proofs retained.
+    pub certified_roots: Count,
+}
+
+/// Binding-specific projections of a shared plan.
+#[derive(Debug)]
+pub struct ScreenDemand<'a> {
+    /// Extra tree projections for this binding.
+    pub tree_needs: &'a [TreeNeed],
+    /// Whether contents checks require position words.
+    pub has_word_clauses: Presence,
+    /// Whether to intern unseen words.
+    pub needs_word_interning: Presence,
+}
+
+/// Counters from the current file.
+#[derive(Debug, Clone, Copy)]
+pub struct ScreenResults {
+    /// New literal positions indexed.
+    pub literal_positions: Count,
+    /// Bindings that reached witness evaluation.
+    pub distinct_pairs: Count,
+}
+
+/// Certified emits, preserving gaps between roots and matching masks.
+#[derive(Debug)]
+pub struct LocatedNodesIter<'a> {
+    /// Plan owning the root certificates.
+    pub(super) program: &'a WitnessProgram,
+    /// Root ids and masks in original emit order.
+    pub(super) roots: Zip<Iter<'a, RootIndex>, Iter<'a, WitnessBitMask>>,
+}
+
+/// Ascending positions of the remaining set bits.
+#[derive(Debug)]
+pub struct NodeSetIter<'a> {
+    /// Next word and its offset.
+    pub(super) rest: Enumerate<Iter<'a, BitWord>>,
+    /// First position of the current word.
+    pub(super) base: Count,
+    /// Unread bits in the current word.
+    pub(super) bits: BitWord,
+}
+
+/// Text borrowed from a stable vocabulary or a lazily filled dictionary.
+#[derive(Debug)]
+pub enum ScreenText<'a> {
+    /// Stable bytes.
+    Direct(&'a [ScreenByte]),
+    /// Bytes held by a live cell borrow.
+    Lent(Ref<'a, [ScreenByte]>),
+}
+
+/// One byte in a screened symbol spelling.
+type ScreenByte = u8;
+
+/// Location proofs for a binding, retaining a gap for every uncertified root.
+#[derive(Debug)]
+pub struct RootColumnsIter<'a> {
+    /// Program holding the sorted certificates.
+    pub(super) program: &'a WitnessProgram,
+    /// Remaining roots in emit order.
+    pub(super) roots: Iter<'a, RootIndex>,
 }

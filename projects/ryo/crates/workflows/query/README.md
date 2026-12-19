@@ -1,21 +1,31 @@
 # idiomatic-sh-ryo-query
 
-Runs RyoQL query requests (`QueryUseCase`) and tabular `query run` evaluations (`RowsUseCase`) over repository corpora using the pure in-memory `ryo_engine` and explicit outbound ports.
+This workflow runs RyoQL query batches and tabular row projections over repository corpora with warm findings caching, `.ryopack` rule caching, memory-budget checks, and session reporting.
 
-## Domains
+## Usage example
 
-### admit
+```rust
+use ryo_query::inbound::use_cases::query::errors::QueryError;
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::{
+    BatchQueryRequest, MaxRows, QueryConfig, RunReport, RunRequest, SessionReportOutput,
+};
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
+use std::path::PathBuf;
 
-Validates request host relations, parameter bindings, language admission, and load refusals.
+fn run_rows_preview(
+    query_workflow: &impl QueryUseCase,
+    root: PathBuf,
+    queries: Vec<RyoQlQuery>,
+) -> Result<(RunReport, SessionReportOutput), QueryError> {
+    let report = query_workflow.rows(RunRequest {
+        root,
+        queries,
+        limit: MaxRows::default(),
+    })?;
+    Ok((report, query_workflow.session_report()))
+}
 
-### answer_codec
-
-Encodes and decodes cached scope payloads and derives deterministic scope and file keys.
-
-### decode
-
-Decodes engine `RuleAnswer` rows into public cells, skips, unknowns, and tabular projections.
-
-### route
-
-Merges repository overlays, partitions files into balanced shards, and normalizes hosted rows.
+let _default_config = QueryConfig::default();
+let _run_batch: fn(&BatchQueryRequest) = |_req| {};
+```

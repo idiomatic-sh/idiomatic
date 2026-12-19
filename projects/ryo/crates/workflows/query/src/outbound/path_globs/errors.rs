@@ -4,7 +4,7 @@ use crate::outbound::path_globs::types::{GlobRefusal, GlobSchema};
 
 /// Why a path glob pattern could not be parsed or compiled.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum PathGlobsError {
+pub(crate) enum PathGlobsError {
     /// The pattern text is not a valid path glob.
     #[error("`{glob}` is not a glob: {reason}")]
     BadGlob {

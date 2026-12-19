@@ -1,0 +1,77 @@
+description = "Test connections come directly from the provider factory."
+why = "A second assembly path can make the reader tests pass against a different graph. Check the written call that supplies each connection, leaving the choice of registrar and worker dependencies to the caller. Rust checks the arguments and the registrar’s result."
+query = '''
+let files = select id, file, span from "syntax-tree" where kind = "source-file";
+let nodes = select id, kind from "syntax-tree" where text = "";
+let edges = select e.parent as parent, n.id as id, n.kind as kind from "syntax-child" as e join nodes as n on e.child = n.id;
+let functions = select e.id as id from files as f join edges as e on f.id = e.parent where e.kind = "fn";
+let returns = select f.id as owner, e.id as id from functions as f join edges as e on f.id = e.parent where e.kind = "ret-type";
+let names = select id from "syntax-tree" where kind = "ident" and text = "LanguageConnection";
+let results = axis(from=returns, relation="syntax-child", direction=descendant, domain=names);
+let makers = select r.owner as id from returns as r join results as n on r.id = n.id;
+let fixtures = select f.id as id, f.file as file, f.span as span from "function" as f join makers as m on f.id = m.id;
+let bodies = select f.id as owner, e.id as id from fixtures as f join edges as e on f.id = e.parent where e.kind = "block-expr";
+let statements = select b.owner as owner, e.id as id from bodies as b join edges as e on b.id = e.parent where e.kind = "stmt-list";
+let tails = select s.owner as owner, e.id as id from statements as s join edges as e on s.id = e.parent where e.kind = "call-expr";
+let callees = select c.owner as owner, e.id as id from tails as c join edges as e on c.id = e.parent where e.kind = "path-expr";
+let paths = select c.owner as owner, e.id as id from callees as c join edges as e on c.id = e.parent where e.kind = "path";
+let direct = select p.owner as owner from paths as p join "reference" as r on p.id = r.occurrence where r.target = "crate::factory::new";
+let shortcuts = select id from nodes where kind = "return-expr";
+let exits = axis(from=bodies, relation="syntax-child", direction=descendant, domain=shortcuts);
+let early = select b.owner as owner from bodies as b join exits as e on b.id = e.id;
+let wired = antijoin(left=direct, right=early, left-on=["owner"], right-on=["owner"]);
+let bypass = antijoin(left=fixtures, right=wired, left-on=["id"], right-on=["owner"]);
+let absent = antijoin(left=files, right=fixtures, left-on=["file"], right-on=["file"]);
+let failures = union(left=absent, right=bypass);
+emit failures subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "The test connection must come from the provider factory."
+help = "Return crate::factory::new with the selected instruments, worker dependencies, dictionaries and registrar."
+
+[given]
+include = ["src/fixtures/contracts.rs"]
+
+[[scenarios]]
+id = "custom-registration"
+scenario = "The test may choose its own registrar and name its fixture."
+given.files.'src/fixtures/contracts.rs' = '''
+fn sample() -> Result<LanguageConnection, Error> {
+    let mut record = RecordingRegistration::new();
+    crate::factory::new(kit, workers, dictionaries, &mut record)
+}
+'''
+
+[[scenarios]]
+id = "other-provider"
+scenario = "An identically named factory in another crate builds a different provider."
+given.files.'src/fixtures/contracts.rs' = '''
+fn sample() -> Result<ryo_language::LanguageConnection, Error> {
+    other::factory::new(kit, workers, dictionaries, &mut registrar)
+}
+'''
+then.findings = [{ path = "src/fixtures/contracts.rs", line = 1 }]
+
+[[scenarios]]
+id = "discarded-result"
+scenario = "An unused production call cannot justify returning a local assembly."
+given.files.'src/fixtures/contracts.rs' = '''
+fn sample() -> Result<LanguageConnection, Error> {
+    let _ = crate::factory::new(kit, workers, dictionaries, &mut registrar);
+    local()
+}
+'''
+then.findings = [{ path = "src/fixtures/contracts.rs", line = 1 }]
+
+[[scenarios]]
+id = "early-substitution"
+scenario = "Returning a different connection early bypasses the factory."
+given.files.'src/fixtures/contracts.rs' = '''
+fn sample() -> Result<LanguageConnection, Error> {
+    if alternate { return local(); }
+    crate::factory::new(kit, workers, dictionaries, &mut registrar)
+}
+'''
+then.findings = [{ path = "src/fixtures/contracts.rs", line = 1 }]

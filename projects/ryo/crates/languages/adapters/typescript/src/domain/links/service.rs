@@ -1,34 +1,58 @@
 //! Implementation of `Links`: resolves relative, `paths`, and `baseUrl` TypeScript module imports.
-
-use super::constants::{
-    CONFIGURATION, CURRENT, EXTENDS_DEPTH, EXTENSIONS, INDEX, PACKAGE_IMPORT, PARENT, REWRITES,
-    ROOT, SEPARATOR, UNRESOLVED_CAUSE, WILDCARD,
-};
-use super::interface::Links;
+use super::interface::LinksServicePort;
 use super::types::{
-    Candidate, Cause, FilePlace, ImportOutcome, Linked, Matched, Options, TypeScriptImportLink,
-    Unresolved,
+    Cause, ImportOutcome, Linked, Matched, Options, TypeScriptImportLink, Unresolved,
 };
 use crate::domain::fact_notes::types::{Note, Specifier};
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
+use crate::domain::packages::interface::PackageLocationsServicePort;
 use crate::domain::packages::types::{
-    AliasPattern, Directory, ManifestPath, Package, PackageSet, PathAlias, RepositoryPath,
+    AliasPattern, Directory, ManifestPath, Package, PackageSet, PackageView, PathAlias,
+    RepositoryPath,
 };
-use ryo_language::{ByteSpan, FileId, FilePath, ManifestInput};
+use crate::domain::specifiers::constants::{
+    CONFIGURATION, CURRENT, EXTENDS_DEPTH, PACKAGE_IMPORT, PARENT, ROOT, SEPARATOR,
+    UNRESOLVED_CAUSE, WILDCARD,
+};
+use crate::domain::specifiers::interface::SpecifiersServicePort;
+use crate::domain::specifiers::types::FilePlace;
+use ryo_language::ByteSpan;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestInput;
 
-/// Stateless service implementing `Links`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LinksService;
-
-/// Binary-searches `files` for `path`.
-fn listed(files: &[FilePath], path: RepositoryPath<'_>) -> Option<FileId> {
-    match files.binary_search_by(|each| each.as_ref().cmp(path.0)) {
-        Ok(place) => Some(LinksService.file_id(FilePlace(place))),
-        Err(_) => None,
+impl<'a> From<&ManifestInput<'a, Linked>> for PackageView<'a> {
+    fn from(input: &ManifestInput<'a, Linked>) -> Self {
+        Self {
+            packages: &input.derived.packages,
+            files: input.request.files,
+        }
     }
 }
 
+/// The selected project policies for links.
+#[derive(Clone)]
+pub(super) struct LinksService<I, L, P> {
+    /// Observer attached to this worker.
+    instruments: I,
+    /// Import specifier policy.
+    links: L,
+    /// Selected package path rules.
+    packages: P,
+}
+impl<I, L, P> LinksService<I, L, P>
+where
+    I: Instruments,
+{
+    /// Retain the root selections.
+    pub(super) const fn new(instruments: I, links: L, packages: P) -> Self {
+        Self {
+            instruments,
+            links,
+            packages,
+        }
+    }
+}
 /// Nearest enclosing `tsconfig.json` above `path`.
 fn configuration_of<'a>(packages: &'a PackageSet, path: RepositoryPath<'_>) -> Option<&'a Package> {
     packages
@@ -60,17 +84,17 @@ fn configuration_at<'a>(packages: &'a PackageSet, path: &ManifestPath) -> Option
 
 /// Effective `paths` and `baseUrl` following `extends` chains up to `EXTENDS_DEPTH`.
 fn options_of<'a>(packages: &'a PackageSet, configuration: &'a Package) -> Options<'a> {
-    let mut aliases: Option<&[PathAlias]> = None;
+    let mut aliases: &[PathAlias] = &[];
     let mut base: Option<&ManifestPath> = None;
     let mut pending = vec![configuration];
     let mut followed = 0;
     while let Some(each) = pending.pop() {
-        if followed == EXTENDS_DEPTH || (aliases.is_some() && base.is_some()) {
+        if followed == EXTENDS_DEPTH || (!aliases.is_empty() && base.is_some()) {
             break;
         }
         followed += 1;
-        if aliases.is_none() && !each.declared.aliases.is_empty() {
-            aliases = Some(&each.declared.aliases);
+        if aliases.is_empty() {
+            aliases = &each.declared.aliases;
         }
         base = base.or(each.declared.base_url.as_ref());
         pending.extend(
@@ -80,10 +104,7 @@ fn options_of<'a>(packages: &'a PackageSet, configuration: &'a Package) -> Optio
                 .filter_map(|path| configuration_at(packages, path)),
         );
     }
-    Options {
-        aliases: aliases.unwrap_or_default(),
-        base,
-    }
+    Options { aliases, base }
 }
 
 /// Matches `specifier` against a `paths` alias pattern containing at most one `*`.
@@ -98,118 +119,22 @@ fn matched<'a>(pattern: &AliasPattern, specifier: &'a Specifier) -> Option<Match
     }
 }
 
-/// Resolves a bare specifier through `paths` aliases then `baseUrl`.
-fn bare(
-    files: &[FilePath],
-    packages: &PackageSet,
-    path: RepositoryPath<'_>,
-    specifier: &Specifier,
-) -> ImportOutcome {
-    let Some(configuration) = configuration_of(packages, path) else {
-        return ImportOutcome::Outside;
-    };
-    let options = options_of(packages, configuration);
-    let best = options
-        .aliases
-        .iter()
-        .filter_map(|alias| matched(&alias.pattern, specifier).map(|text| (alias, text)))
-        .max_by_key(|(alias, _)| {
-            alias
-                .pattern
-                .0
-                .split_once(WILDCARD)
-                .map_or(alias.pattern.0.len(), |(prefix, _)| prefix.len())
-        });
-    if let Some((alias, text)) = best {
-        return alias
-            .targets
-            .iter()
-            .filter_map(|target| {
-                LinksService.normalized(
-                    Directory(ROOT),
-                    RepositoryPath(&target.0.replacen(WILDCARD, text.0, 1)),
-                )
-            })
-            .find_map(|target| LinksService.probed(files, RepositoryPath(&target.0)))
-            .map_or(ImportOutcome::Unresolved, ImportOutcome::File);
-    }
-    options
-        .base
-        .and_then(|base| LinksService.normalized(Directory(&base.0), RepositoryPath(&specifier.0)))
-        .and_then(|target| LinksService.probed(files, RepositoryPath(&target.0)))
-        .map_or(ImportOutcome::Outside, ImportOutcome::File)
-}
-
-impl Links for LinksService {
-    fn file_id(&self, place: FilePlace) -> FileId {
-        FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
-    }
-
-    fn link_span(&self, link: &TypeScriptImportLink) -> ByteSpan {
+impl From<&TypeScriptImportLink> for ByteSpan {
+    fn from(link: &TypeScriptImportLink) -> Self {
         ByteSpan {
             start: link.start,
             end: link.end,
         }
     }
-
-    fn cause_of(&self, unresolved: &Unresolved) -> Cause {
+}
+impl From<&Unresolved> for Cause {
+    fn from(unresolved: &Unresolved) -> Self {
         Cause(format!("`{}` {UNRESOLVED_CAUSE}", unresolved.specifier.0).into())
     }
-
-    fn linked_in(&self, input: &ManifestInput<'_, Linked>) -> Linked {
-        input.derived.clone()
-    }
-
-    fn packages_in<'a>(&self, input: &ManifestInput<'a, Linked>) -> &'a PackageSet {
-        &input.derived.packages
-    }
-
-    fn normalized(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> Option<Candidate> {
-        let mut parts: Vec<&str> = base
-            .0
-            .split(SEPARATOR)
-            .filter(|part| !part.is_empty())
-            .collect();
-        for part in path.0.split(SEPARATOR) {
-            match part {
-                PARENT => {
-                    let _: &str = parts.pop()?;
-                }
-                _ if part.is_empty() || part == CURRENT => {}
-                _ => parts.push(part),
-            }
-        }
-        Some(Candidate(parts.join(&SEPARATOR.to_string()).into()))
-    }
-
-    fn probed(&self, files: &[FilePath], path: RepositoryPath<'_>) -> Option<FileId> {
-        if let Some(file) = listed(files, path) {
-            return Some(file);
-        }
-        for (ending, endings) in REWRITES {
-            if let Some(stem) = path.0.strip_suffix(ending) {
-                for each in endings {
-                    if let Some(file) = listed(files, RepositoryPath(&format!("{stem}{each}"))) {
-                        return Some(file);
-                    }
-                }
-            }
-        }
-        let index = if path.0.is_empty() {
-            INDEX.to_owned()
-        } else {
-            format!("{}{SEPARATOR}{INDEX}", path.0)
-        };
-        EXTENSIONS
-            .iter()
-            .find_map(|each| listed(files, RepositoryPath(&format!("{}{each}", path.0))))
-            .or_else(|| {
-                EXTENSIONS
-                    .iter()
-                    .find_map(|each| listed(files, RepositoryPath(&format!("{index}{each}"))))
-            })
-    }
-
+}
+impl<I: Instruments, L: SpecifiersServicePort, P: PackageLocationsServicePort> LinksServicePort
+    for LinksService<I, L, P>
+{
     fn outcome(
         &self,
         files: &[FilePath],
@@ -224,8 +149,9 @@ impl Links for LinksService {
             || written.starts_with(&format!("{PARENT}{SEPARATOR}"));
         if relative {
             return self
-                .normalized(PackagesService.directory(path), RepositoryPath(written))
-                .and_then(|target| self.probed(files, RepositoryPath(&target.0)))
+                .links
+                .normalized(self.packages.directory(path), RepositoryPath(written))
+                .and_then(|target| self.links.probed(files, RepositoryPath(&target.0)))
                 .map_or(ImportOutcome::Unresolved, ImportOutcome::File);
         }
         if written.starts_with(PACKAGE_IMPORT) {
@@ -234,16 +160,56 @@ impl Links for LinksService {
         if written.starts_with(SEPARATOR) {
             return ImportOutcome::Outside;
         }
-        bare(files, packages, path, specifier)
+        let Some(configuration) = configuration_of(packages, path) else {
+            return ImportOutcome::Outside;
+        };
+        let options = options_of(packages, configuration);
+        let best = options
+            .aliases
+            .iter()
+            .filter_map(|alias| matched(&alias.pattern, specifier).map(|text| (alias, text)))
+            .max_by_key(|(alias, _)| {
+                alias
+                    .pattern
+                    .0
+                    .split_once(WILDCARD)
+                    .map_or(alias.pattern.0.len(), |(prefix, _)| prefix.len())
+            });
+        if let Some((alias, text)) = best {
+            return alias
+                .targets
+                .iter()
+                .filter_map(|target| {
+                    self.links.normalized(
+                        Directory(ROOT),
+                        RepositoryPath(&target.0.replacen(WILDCARD, text.0, 1)),
+                    )
+                })
+                .find_map(|target| self.links.probed(files, RepositoryPath(&target.0)))
+                .map_or(ImportOutcome::Unresolved, ImportOutcome::File);
+        }
+        options
+            .base
+            .and_then(|base| {
+                self.links
+                    .normalized(Directory(&base.0), RepositoryPath(&specifier.0))
+            })
+            .and_then(|target| self.links.probed(files, RepositoryPath(&target.0)))
+            .map_or(ImportOutcome::Outside, ImportOutcome::File)
     }
 
     fn linked(&self, files: &[FilePath], notes: &[Option<Note>], packages: PackageSet) -> Linked {
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LinksService.linked)
+        )));
         let mut found = Linked::default();
         for (place, (file, note)) in files.iter().zip(notes).enumerate() {
             let Some(note) = note else {
                 continue;
             };
-            let source = self.file_id(FilePlace(place));
+            let source = self.links.file_id(FilePlace(place));
             found.analyzed.push(source);
             for import in &note.imports {
                 match self.outcome(
@@ -273,6 +239,7 @@ impl Links for LinksService {
             .dependencies
             .sort_by_key(|link| (link.source, link.start, link.target));
         found.packages = packages;
+        self.instruments.leave(start, &[]);
         found
     }
 }

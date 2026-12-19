@@ -1,64 +1,31 @@
 //! The `syntax_error` relation of the language: every diagnostic of the parser, kept beside the recovered tree.
+use crate::domain::file_view::types::FileParts;
+use crate::domain::syntax_rows::interface::SyntaxRowsServicePort;
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::interface::RustFill;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
-use crate::domain::nodes::types::Node;
-use crate::domain::syntax::constants::{INCOMPLETE_IMPACT, PARSE_PHASE, UNSPECIFIED_CODE};
-use crate::domain::syntax::service::{
-    diagnostic_id, diagnostic_message, diagnostic_span, is_root, kind_bits,
-};
-use crate::domain::syntax::types::{Kind, Rootness};
-use ryo_language::{
-    ChildOrdinal, Dictionary, ElementReads as _, ElementReadsService, NameText, Rows,
-    SymbolTable as _, SymbolTableService, SyntaxError, SyntaxErrorRow,
-};
+use ryo_language::SyntaxError;
 
 /// The reader implementing the `syntax_error` relation's rows.
-pub(crate) struct SyntaxErrorItem;
+pub(super) struct SyntaxErrorItem<I, W> {
+    /// Recorder selected by the worker.
+    instruments: I,
+    /// Writer for this relation.
+    writer: W,
+}
 
-impl RustFill for SyntaxErrorItem {
-    type Relation = SyntaxError;
-
-    fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<SyntaxErrorRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
-        let root_kind = kind_bits(Kind::Node(Node::SourceFile));
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
-            if ElementReadsService.kind_at(tree.elements, at) != root_kind {
-                continue;
-            }
-            if is_root(&tree, at) != Rootness::Root {
-                continue;
-            }
-            for (index, diagnostic) in ElementReadsService.diagnostics(tree.elements).enumerate() {
-                let number = ChildOrdinal::from(u32::try_from(index).unwrap_or(u32::MAX));
-                let phase = SymbolTableService.intern_derived(
-                    symbols,
-                    tree.source,
-                    NameText::from(PARSE_PHASE),
-                );
-                let impact = SymbolTableService.intern_derived(
-                    symbols,
-                    tree.source,
-                    NameText::from(INCOMPLETE_IMPACT),
-                );
-                let code = SymbolTableService.intern_derived(
-                    symbols,
-                    tree.source,
-                    NameText::from(UNSPECIFIED_CODE),
-                );
-                let message = diagnostic_message(&tree, symbols, &diagnostic);
-                rows.write(SyntaxErrorRow {
-                    id: diagnostic_id(&tree, number),
-                    message: FileViewService.cell(message, symbols, tree.source, words),
-                    phase: FileViewService.cell(phase, symbols, tree.source, words),
-                    impact: FileViewService.cell(impact, symbols, tree.source, words),
-                    code: FileViewService.cell(code, symbols, tree.source, words),
-                    file: tree.file,
-                    span: diagnostic_span(&diagnostic),
-                });
-            }
+impl<I, W> SyntaxErrorItem<I, W> {
+    /// Bind the direct inputs for this reader at worker construction.
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
+        Self {
+            instruments,
+            writer,
         }
+    }
+}
+
+ryo_language::fills! {
+    SyntaxErrorItem<I, W: SyntaxRowsServicePort> => SyntaxError,
+    file<'f>(FileParts<'f>) |file, words, rows, _kit, owner| {
+        for row in owner.writer.syntax_error_rows(file.into(), words) { rows.write(row); }
+
     }
 }

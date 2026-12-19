@@ -1,6 +1,6 @@
 // The rows `relations/annotates/input.ts` must give.
 
-use super::super::contract::{
+use super::super::reading::{
     AnnotatesExpectedRow, Expected, expected_rows, file, name, node, span,
 };
 

@@ -1,49 +1,63 @@
 //! Markdown render adapter: plain text with ANSI styles stripped.
-
-use std::io::Write as _;
-
-use crate::output::progress::{ProgressShown, ProgressSlot};
-use crate::output::render::interface::{Encoded, Render};
-use crate::output::render::types::Document;
+use crate::output::progress::{ProgressMode, ProgressSlotServicePort};
+use crate::output::render::interface::RenderOutboundPort;
+use crate::output::render::types::{
+    AnswerForm, DestinationServicePort, Document, EncodedAnswer, Opened, RenderPoint, RenderSession,
+};
+use instrumentation::Instruments;
+use std::io::{Error as IoError, ErrorKind, Result as IoResult};
+use tracing::subscriber::DefaultGuard;
 
 /// Renders answers as unstyled markdown text, drawing progress into `slot`.
 #[derive(Clone, Debug)]
-pub(crate) struct MarkdownRender {
-    /// Run-scoped progress slot.
-    slot: ProgressSlot,
+pub(crate) struct RenderMarkdownAdapter<I, P, D> {
+    /// Instrumentation and progress for this invocation.
+    context: RenderSession<I, P>,
+    /// Answer destination chosen at composition.
+    destination: D,
 }
 
-impl MarkdownRender {
+impl<I, P, D> RenderMarkdownAdapter<I, P, D> {
     /// Builds a markdown render holding `slot`.
-    #[must_use = "box MarkdownRender as a Render"]
-    pub(crate) const fn new(slot: ProgressSlot) -> Self {
-        Self { slot }
-    }
-
-    /// Strips any ANSI style escapes from `answer`'s display text.
-    #[must_use = "write the stripped markdown text to stdout"]
-    pub(crate) fn strip(answer: &dyn std::fmt::Display) -> String {
-        anstream::adapter::strip_str(&answer.to_string()).to_string()
+    #[must_use = "use RenderMarkdownAdapter as a RenderOutboundPort"]
+    pub(crate) const fn new(kit: I, slot: P, destination: D) -> Self {
+        Self {
+            context: RenderSession { kit, slot },
+            destination,
+        }
     }
 }
 
-impl Render for MarkdownRender {
-    fn answer(&self, answer: &dyn Encoded) -> std::io::Result<()> {
-        let mut stdout = anstream::stdout().lock();
-        stdout.write_all(Self::strip(answer).as_bytes())?;
-        stdout.flush()
+impl<I: Instruments, P: ProgressSlotServicePort, D: DestinationServicePort> RenderOutboundPort
+    for RenderMarkdownAdapter<I, P, D>
+{
+    fn answer_form(&self) -> AnswerForm {
+        AnswerForm::Text
     }
 
-    fn write_with(
-        &self,
-        body: Box<dyn FnOnce(Box<dyn std::io::Write + Send>) + '_>,
-    ) -> std::io::Result<()> {
-        body(Box::new(std::io::BufWriter::new(anstream::stdout())));
-        Ok(())
+    fn write_answer(&self, answer: IoResult<EncodedAnswer>) -> IoResult<()> {
+        self.context.kit.measure(RenderPoint::Markdown.into(), || {
+            let EncodedAnswer::Text(text) = answer? else {
+                return Err(IoError::new(
+                    ErrorKind::InvalidInput,
+                    "expected text answer",
+                ));
+            };
+            let stripped = anstream::adapter::strip_str(&text).to_string();
+            self.destination.write_bytes(stripped.as_bytes())
+        })
     }
 
-    fn progress_shown(&self) -> ProgressShown {
-        ProgressShown::Drawn(self.slot.clone())
+    fn open_stream(&self) -> IoResult<Opened> {
+        Ok(Opened::Direct(self.destination.plain_stream()))
+    }
+
+    fn progress_mode(&self) -> ProgressMode {
+        ProgressMode::Drawn
+    }
+
+    fn install_progress(&self) -> Option<DefaultGuard> {
+        self.context.slot.install(self.progress_mode())
     }
 
     fn document(&self) -> Document {
@@ -51,6 +65,6 @@ impl Render for MarkdownRender {
     }
 
     fn settle(&self) {
-        self.slot.settle();
+        self.context.slot.settle();
     }
 }

@@ -1,18 +1,37 @@
 //! The `syntax` service's cases: the kinds, and what a question of a tree written by hand answers, in full.
-
+use super::types;
+use super::types::Kind;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
+use crate::domain::fields::interface::FieldsServicePort;
+use crate::domain::navigation::interface::NavigationServicePort as _;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Typeness;
 use crate::domain::tokens::types::Token;
-use crate::fixtures::contract::Sample;
-use ryo_language::{KindBits, Position, Tree};
-
-use super::service::{ancestors, child, is_type, kind, kind_bits, kind_of, kinds, node_after};
-use super::types::Kind;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::{QuietKit, Sample};
 use crate::fixtures::kinds::sample;
-use crate::outbound::syntax::fixtures::script::table_of;
-use crate::outbound::syntax::fixtures::trees::tree_of;
+use crate::outbound::syntax::fixtures::{script, trees};
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::KindBits;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreeEventsServicePort as _;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
+use ryo_language::author::concepts::element_reads::types::Tree;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::FixedNames;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use ryo_language::connection::concepts::vocabulary::types::WalkKinds;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
+use ryo_replay::PointProbe;
 
 /// What a row asks.
 #[derive(Clone, Copy)]
@@ -53,51 +72,66 @@ type Failure = ();
 
 fn with_tree<T>(source: &str, ask: impl FnOnce(&Tree<'_>) -> Option<T>) -> Result<T, Failure> {
     let (elements, _symbols, _) =
-        table_of(&tree_of(source).expect("a tree is written for the source"));
+        script::table_of(&trees::tree_of(source).expect("a tree is written for the source"));
     ask(&Tree {
         elements: &elements,
-        source: ryo_language::ByteSlice::from(source.as_bytes()),
-        file: ryo_language::FileId::from(0),
+        source: ByteSlice::from(source.as_bytes()),
+        file: FileId::from(0),
     })
     .ok_or(())
 }
 
 /// The first element of kind `wanted`.
 fn first(tree: &Tree<'_>, wanted: Kind) -> Option<Position> {
-    ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, tree.elements)
-        .find(|at| kind(tree, *at) == wanted)
+    ElementReads::positions(
+        &ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        tree.elements,
+    )
+    .find(|at| crate::fixtures::contracts::navigation(QuietKit).kind(tree, *at) == wanted)
 }
 
 fn subject(question: Input) -> Result<Value, Failure> {
     match question {
         Question::KindsLostByTheirNumber => Ok(Answer::Count(
-            kinds()
-                .filter(|each| kind_of(kind_bits(*each)) != *each)
+            types::kinds()
+                .filter(|each| types::kind_of(types::kind_bits(*each)) != *each)
                 .count(),
         )),
-        Question::UnknownNumber => Ok(Answer::Kind(kind_of(KindBits::from(999)))),
+        Question::UnknownNumber => Ok(Answer::Kind(types::kind_of(KindBits::from(999)))),
         Question::UnreadWithoutReason => Ok(Answer::Count(
-            kinds()
+            types::kinds()
                 .filter(|each| matches!(sample(*each), Sample::Unread(why) if why.is_empty()))
                 .count(),
         )),
         Question::Child(source, parent, wanted) => with_tree(source, |tree| {
             Some(Answer::Found(
-                child(tree, first(tree, parent)?, wanted).is_some(),
+                crate::fixtures::contracts::navigation(QuietKit)
+                    .child(tree, first(tree, parent)?, wanted)
+                    .is_some(),
             ))
         }),
         Question::TypeAfter(source, parent, marker) => with_tree(source, |tree| {
-            let annotation = node_after(tree, first(tree, parent)?, marker)?;
-            Some(Answer::Type(is_type(tree, annotation)))
+            let annotation = crate::fixtures::contracts::navigation(QuietKit).node_after(
+                tree,
+                first(tree, parent)?,
+                marker,
+            )?;
+            Some(Answer::Type(
+                crate::fixtures::contracts::navigation(QuietKit).is_type(tree, annotation),
+            ))
         }),
         Question::Above(source, wanted) => with_tree(source, |tree| {
-            let above: Vec<Kind> = ancestors(tree, first(tree, wanted)?)
-                .map(|each| kind(tree, each))
+            let above: Vec<Kind> = crate::fixtures::contracts::navigation(QuietKit)
+                .ancestors(tree, first(tree, wanted)?)
+                .map(|each| crate::fixtures::contracts::navigation(QuietKit).kind(tree, each))
                 .collect();
             Some(Answer::Above(Box::leak(above.into_boxed_slice())))
         }),
         Question::IsType(source, wanted) => with_tree(source, |tree| {
-            Some(Answer::Type(is_type(tree, first(tree, wanted)?)))
+            Some(Answer::Type(
+                crate::fixtures::contracts::navigation(QuietKit)
+                    .is_type(tree, first(tree, wanted)?),
+            ))
         }),
     }
 }
@@ -181,7 +215,104 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
+/// Compare the complete ordered vocabulary with the independent replay answer.
+fn check(service: &impl SyntaxServicePort) {
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let builder = TreeRead::writer(&mut tree, Count::from(326_usize));
+    let field = FieldCode::from(0_u16);
+    let start = Offset::from(0_u32);
+    let end = Offset::from(4_u32);
+    builder.enter_node(types::kind_bits(Kind::Node(Node::Abi)), field, start);
+    builder.token(
+        types::kind_bits(Kind::Token(Token::Ident)),
+        field,
+        start,
+        end,
+    );
+    builder.leave_node(end);
+    let table = TreeRead::finished(builder).as_ref();
+    let root = Position::from(0_u32);
+    let token = Position::from(1_u32);
+    let text = ByteSlice::from(b"null".as_slice());
+    let short = ByteSlice::from(b"nul".as_slice());
+    assert_eq!(
+        service.node(FileId::from(2_u32), token),
+        NodeId::from(0x2_0000_0001_u64)
+    );
+    assert_eq!(service.kind(table, root), NameText::from("abi"));
+    let name = "ryo_rust::domain::syntax::service::SyntaxService.token_text";
+    let point = PointProbe::new(name);
+    let reader = super::factory::new(
+        point.worker().at_point(name),
+        ryo_provider_fixtures::cells(point.worker().at_point(name)),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(point.worker().at_point(name))).clone(),
+        crate::domain::fields::factory::new(
+            point.worker().at_point(name),
+            crate::domain::labels::factory::new(point.worker().at_point(name)),
+        ),
+        FieldsServicePort::vocabulary,
+    );
+    let actual = point
+        .verify_once(|| reader.token_text(table, text, token))
+        .expect("one worker token read");
+    assert_eq!(actual, text);
+    assert!(std::ptr::eq(<&[u8]>::from(actual), <&[u8]>::from(text)));
+    assert_eq!(service.token_text(table, text, token), text);
+    assert_eq!(service.token_text(table, text, root), ByteSlice::default());
+    assert_eq!(
+        service.token_text(table, short, token),
+        ByteSlice::default()
+    );
+    let expected = include_str!("../../../tests/fixtures/vocabulary/expected.txt")
+        .lines()
+        .map(NameText::from)
+        .collect::<Vec<_>>();
+    let vocabulary = WalkVocabulary {
+        kinds: WalkKinds(expected),
+        fields: FieldNames(
+            include_str!("../../../tests/fixtures/field_names/expected.txt")
+                .lines()
+                .map(NameText::from)
+                .collect(),
+        ),
+        fixed: FixedNames(Vec::new()),
+    };
+    assert_eq!(service.vocabulary(), vocabulary);
+}
+
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    check(&super::factory::new(
+        QuietKit,
+        ryo_provider_fixtures::cells(QuietKit),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
+        crate::domain::fields::factory::new(
+            QuietKit,
+            crate::domain::labels::factory::new(QuietKit),
+        ),
+        FieldsServicePort::vocabulary,
+    ));
+    for name in [
+        "ryo_rust::domain::syntax::service::kind_names",
+        "ryo_rust::domain::syntax::service::SyntaxService.node",
+        "ryo_rust::domain::syntax::service::SyntaxService.kind",
+    ] {
+        let point = PointProbe::new(name);
+        point
+            .verify_once(|| {
+                check(&super::factory::new(
+                    point.worker().at_point(name),
+                    ryo_provider_fixtures::cells(point.worker().at_point(name)),
+                    FileTrees::lookup(&ryo_provider_fixtures::trees(point.worker().at_point(name)))
+                        .clone(),
+                    crate::domain::fields::factory::new(
+                        point.worker().at_point(name),
+                        crate::domain::labels::factory::new(point.worker().at_point(name)),
+                    ),
+                    FieldsServicePort::vocabulary,
+                ));
+            })
+            .expect("one worker measurement for the selected operation");
+    }
+    cases::run(CASES, Word::Succeeds, subject);
 }

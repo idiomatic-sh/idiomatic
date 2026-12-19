@@ -1,14 +1,23 @@
 //! Decoded byte-string literals, independent of their source spelling.
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-/// Optional decoded byte-string literals.
-#[derive(Clone, Copy, Debug)]
-pub struct BytesLiteral;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::BytesLiteral;
+
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = BytesLiteral;
+}
+
 /// The declaration of `bytes-literal`.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! bytes_literal {
+    (@marker) => {
+        /// Optional decoded byte-string literals.
+        #[derive(Clone, Copy, Debug)]
+        pub struct BytesLiteral;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -41,4 +50,3 @@ macro_rules! bytes_literal {
         }
     };
 }
-bytes_literal!(row_types);

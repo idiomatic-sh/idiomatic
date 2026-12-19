@@ -1,0 +1,34 @@
+description = "Register each subject in its own Cargo target."
+why = "Each target loads only its own branch of a subject's tests."
+content = '''
+{% if scaffold | default(false) -%}
+{% for name in captures.concept | default([]) -%}
+#[path = "{{ name }}/{{ target }}_suite.rs"]
+mod {{ name }};
+{% endfor -%}
+{% if concept is defined and concept not in (captures.concept | default([])) -%}
+#[path = "{{ concept }}/{{ target }}_suite.rs"]
+mod {{ concept }};
+{% endif -%}
+{% endif -%}
+'''
+
+[params]
+target = { type = "string", description = "The Cargo test target, contracts or allocations." }
+
+[given]
+file = "tests/example.rs"
+params = { target = "contracts" }
+
+[[scenarios]]
+id = "present"
+scenario = "A contract placement accepts product-owned details."
+given.files.'tests/example.rs' = '''
+#[path = "sum/contracts_suite.rs"]
+mod sum;
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "A required file cannot disappear."
+then.findings = [{ rule = "#count", path = "." }]

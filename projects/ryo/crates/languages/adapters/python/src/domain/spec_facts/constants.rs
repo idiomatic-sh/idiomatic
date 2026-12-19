@@ -1,4 +1,5 @@
 //! Merged module definitions.
+use ryo_language::NameText;
 
 /// The text `brace-string`.
 pub(crate) const BRACE_STRING: &str = "brace-string";
@@ -7,4 +8,5 @@ pub(crate) const NO_TEXT: &str = "";
 /// The text `fstring`.
 pub(crate) const FSTRING: &str = "fstring";
 /// The texts of this concept a filler writes that are the same in every file: fixed names of the run.
-pub(crate) const FIXED_NAMES: &[&str] = &[BRACE_STRING, FSTRING, NO_TEXT];
+pub(crate) const FIXED_NAMES: &[NameText<'static>] =
+    &[NameText(BRACE_STRING), NameText(FSTRING), NameText(NO_TEXT)];

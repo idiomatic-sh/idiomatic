@@ -1,8 +1,7 @@
 //! The fake of the `repository` port: what the language's tests stand in for it with.
 
-use super::super::interface::RepositoryPort;
-use crate::domain::paths::interface::Paths as _;
-use crate::domain::paths::service::PathsService;
+use super::super::interface::RepositoryOutboundPort;
+use std::path::{Component, Path};
 
 use crate::domain::paths::types::Entry;
 use crate::domain::paths::types::EntryKind;
@@ -11,11 +10,12 @@ use crate::domain::paths::types::FileText;
 use crate::domain::paths::types::Height;
 use crate::domain::paths::types::Look;
 use crate::domain::paths::types::Placement;
-use crate::domain::paths::types::Relative;
+
 use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::Section;
 use crate::domain::rust_targets::types::WrittenPath;
-use crate::outbound::repository::types::{Entries, Looks};
+use crate::outbound::repository::types::Entries;
+use crate::outbound::repository::types::Looks;
 
 /// What the language's tests stand in for `repository` with: files held in memory, found by their path from the root; nothing is above
 /// the root.
@@ -34,7 +34,7 @@ fn joined(directory: &str, name: &str) -> String {
     }
 }
 
-impl RepositoryPort for RepositoryFake {
+impl RepositoryOutboundPort for RepositoryFake {
     fn text(&self, path: &RepoPath) -> Section<FileText> {
         let path: &str = &path.0;
         self.files
@@ -102,12 +102,21 @@ impl RepositoryPort for RepositoryFake {
                 return Placement::Outside;
             }
         }
-        if written.0.starts_with('/') {
-            return Placement::Outside;
+        for part in Path::new(&*written.0).components() {
+            match part {
+                Component::RootDir | Component::Prefix(_) => return Placement::Outside,
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    if at.pop().is_none() {
+                        return Placement::Outside;
+                    }
+                }
+                Component::Normal(name) => {
+                    at.push(name.to_str().expect("component of a UTF-8 path"));
+                }
+            }
         }
-        PathsService
-            .join(&RepoPath(at.join("/").into()), &Relative(written.0.clone()))
-            .map_or(Placement::Outside, Placement::Inside)
+        Placement::Inside(RepoPath(at.join("/").into()))
     }
 }
 

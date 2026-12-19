@@ -2,17 +2,28 @@
 //! refuses a manifest the tool cannot read without stopping the run, and links the files only when a relation of the links is asked
 //! for.
 
-use super::fixtures::fake_project;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::fixtures;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::projects::notes_of;
-use ryo_language::project::interface::ProjectUseCase as _;
-use ryo_language::{
-    AbsenceCause, Coverage, FilePath, GivenProjectInventory, LinkedProject, ManifestFile,
-    ManifestText, ObservedEntries, ProjectEngine as _, ProjectError, ProjectRequest,
-    ProjectSearchScope, Relation, Repository, RootPath,
-};
-
+use crate::fixtures::manifest as projects;
+use ryo_language::AbsenceCause;
+use ryo_language::Relation;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::connection::types::Coverage;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort as _;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
 /// Whether the run asks for a relation of the links between the files.
 #[derive(Clone, Copy, Debug)]
 enum Asked {
@@ -100,7 +111,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `project` use case scenario.
 fn subject((files, asked): Input) -> Result<Value, Failure> {
-    let linked = LinkedProject::new(fake_project(), QuietKit);
+    let linked = ryo_language::link!(@project fixtures::fake_project(),QuietKit,crate::lib_test::wiring::table(QuietKit));
     assert_eq!(
         linked.coverage(Relation::PackageDependency),
         Coverage::Answers
@@ -127,41 +138,50 @@ fn subject((files, asked): Input) -> Result<Value, Failure> {
         linked.coverage(Relation::ProjectNamespaceMembership),
         Coverage::Absent(AbsenceCause::NotYetRead)
     );
-    let contract = fake_project();
+    let contract = fixtures::fake_project();
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
+    let root = RootPath::from(String::new());
+    let manifests: Vec<ManifestFile> = files
+        .iter()
+        // The manifests are the files the language names as its manifests, as the engine hands them over, whether or not the
+        // language also reads them as source (a `go.mod` is both).
+        .filter(|(path, _)| {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            contract
+                .manifests()
+                .iter()
+                .any(|manifest| <&str>::from(*manifest) == name)
+        })
+        .map(|(path, text)| ManifestFile {
+            path: FilePath::from((*path).to_owned()),
+            text: ManifestText::from((*text).to_owned()),
+        })
+        .collect();
+    let file_paths: Vec<FilePath> = files
+        .iter()
+        .map(|(path, _)| FilePath::from((*path).to_owned()))
+        .collect();
+    let owned_notes: Vec<Bytes> = files
+        .iter()
+        .map(|(path, text)| projects::notes_of(path, text))
+        .collect();
+    let note_slices: Vec<ByteSlice<'_>> = owned_notes.iter().map(ByteSlice::from).collect();
+    let wanted = match asked {
+        Asked::Links => vec![Relation::SourceDependency],
+        Asked::Nothing => Vec::new(),
+    };
     let resolved = contract.resolve(&ProjectRequest {
-        search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
         repository: Repository::Disk,
-        root: RootPath::from(String::new()),
-        manifests: files
-            .iter()
-            // The manifests are the files the language names as its manifests, as the engine hands them over, whether or not the
-            // language also reads them as source (a `go.mod` is both).
-            .filter(|(path, _)| {
-                let name = path.rsplit('/').next().unwrap_or(path);
-                contract
-                    .manifests()
-                    .iter()
-                    .any(|manifest| <&str>::from(*manifest) == name)
-            })
-            .map(|(path, text)| ManifestFile {
-                path: FilePath::from((*path).to_owned()),
-                text: ManifestText::from((*text).to_owned()),
-            })
-            .collect(),
-        files: files
-            .iter()
-            .map(|(path, _)| FilePath::from((*path).to_owned()))
-            .collect(),
-        notes: files
-            .iter()
-            .map(|(path, text)| notes_of(path, text))
-            .collect(),
-        wanted: match asked {
-            Asked::Links => vec![Relation::SourceDependency],
-            Asked::Nothing => Vec::new(),
-        },
+        root: &root,
+        manifests: &manifests,
+        files: &file_paths,
+        notes: &note_slices,
+        wanted: &wanted,
     })?;
     Ok((
         contract.manifests().len(),
@@ -173,5 +193,5 @@ fn subject((files, asked): Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

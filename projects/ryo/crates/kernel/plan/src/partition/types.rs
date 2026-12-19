@@ -1,13 +1,21 @@
 //! Partitioning types: rule cuts, crossings, node demands, and file slices.
 
-use ryo_operators::{
-    ColumnSet, HostedNumber, ObservationBindingId, StepNumber, StepScope, SubjectScope,
-};
-use ryo_relations::{FactForm, NodeExtent, Relation, RelationName, RowScope};
-use ryo_table::{ColumnNumber, Shape};
+use ryo_operators::prepare::types::ColumnSet;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::ObservationBindingId;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::prepare::types::SubjectScope;
+use ryo_operators::steps::types::StepNumber;
+use ryo_relations::catalog::types::FactForm;
+use ryo_relations::catalog::types::NodeExtent;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::catalog::types::RowScope;
+use ryo_relations::description::types::RelationName;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::schema::Shape;
 
 /// Where a rule runs.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RuleCut {
     /// Only within each file; the rule never enters the cross-file phase.
     FileLocal,
@@ -18,7 +26,7 @@ pub enum RuleCut {
 }
 
 /// A split rule's cut.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cut {
     /// Each step's scope, indexed by step number.
     pub steps: Vec<StepScope>,
@@ -29,7 +37,7 @@ pub struct Cut {
 }
 
 /// One relation a cross-file reader reads.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Crossing {
     /// The step whose output crosses.
     pub step: StepNumber,
@@ -112,19 +120,7 @@ impl AsRef<[u8]> for KeyStorage {
 
 /// A crossing key's bytes; programs interns them once at load.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct KeyBytes(KeyStorage);
-
-impl From<KeyStorage> for KeyBytes {
-    fn from(value: KeyStorage) -> Self {
-        Self(value)
-    }
-}
-
-impl AsRef<KeyStorage> for KeyBytes {
-    fn as_ref(&self) -> &KeyStorage {
-        &self.0
-    }
-}
+pub struct KeyBytes(pub(crate) KeyStorage);
 
 /// Whether a rule's held relations can be read as each file's own rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,7 +166,7 @@ pub enum BaseUse {
 }
 
 /// Private backing storage for [`PartitionedRule`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PartitionedRuleData {
     /// Where the rule runs and what crosses.
     pub cut: RuleCut,
@@ -181,23 +177,11 @@ pub(crate) struct PartitionedRuleData {
 }
 
 /// One rule's cut, slice, and ordinary per-step scopes.
-#[derive(Clone, Debug)]
-pub struct PartitionedRule(PartitionedRuleData);
-
-impl From<PartitionedRuleData> for PartitionedRule {
-    fn from(value: PartitionedRuleData) -> Self {
-        Self(value)
-    }
-}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartitionedRule(pub(crate) PartitionedRuleData);
 
 impl From<PartitionedRule> for PartitionedRuleData {
     fn from(value: PartitionedRule) -> Self {
         value.0
-    }
-}
-
-impl AsRef<PartitionedRuleData> for PartitionedRule {
-    fn as_ref(&self) -> &PartitionedRuleData {
-        &self.0
     }
 }

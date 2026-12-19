@@ -1,0 +1,21 @@
+version = 1
+parents = ["47699417f81821b4b3e62f23af3ff937cdce7bd8c9517571007e563a934bc35b"]
+
+[[perf]]
+reasons = ["seed baselines for 7 new engine DI DHAT allocation suites"]
+records = [
+  { tool = "memory-allocation", benchmark = "answers/repeated_symbol", measure = "max-bytes", best = 0.0 },
+  { tool = "memory-allocation", benchmark = "answers/repeated_symbol", measure = "total-blocks", best = 0.0 },
+  { tool = "memory-allocation", benchmark = "answers/snapshot_scaling", measure = "max-bytes", best = 431312.0 },
+  { tool = "memory-allocation", benchmark = "answers/snapshot_scaling", measure = "total-blocks", best = 81551.0 },
+  { tool = "memory-allocation", benchmark = "demand/storage", measure = "max-bytes", best = 233334.0 },
+  { tool = "memory-allocation", benchmark = "demand/storage", measure = "total-blocks", best = 9360.0 },
+  { tool = "memory-allocation", benchmark = "file_lend/storage", measure = "max-bytes", best = 289888.0 },
+  { tool = "memory-allocation", benchmark = "file_lend/storage", measure = "total-blocks", best = 2279.0 },
+  { tool = "memory-allocation", benchmark = "file_visit/storage", measure = "max-bytes", best = 236920.0 },
+  { tool = "memory-allocation", benchmark = "file_visit/storage", measure = "total-blocks", best = 6078.0 },
+  { tool = "memory-allocation", benchmark = "scan/file-inputs-contiguous-logs", measure = "max-bytes", best = 31592.0 },
+  { tool = "memory-allocation", benchmark = "scan/file-inputs-contiguous-logs", measure = "total-blocks", best = 153.0 },
+  { tool = "memory-allocation", benchmark = "spread/dispatch", measure = "max-bytes", best = 0.0 },
+  { tool = "memory-allocation", benchmark = "spread/dispatch", measure = "total-blocks", best = 0.0 },
+]

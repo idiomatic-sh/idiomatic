@@ -1,5 +1,7 @@
 //! Adapter module.
 
-pub(crate) mod grammar;
-mod service;
-mod types;
+mod adapter;
+pub(crate) mod factory;
+
+#[cfg(test)]
+mod adapter_test;

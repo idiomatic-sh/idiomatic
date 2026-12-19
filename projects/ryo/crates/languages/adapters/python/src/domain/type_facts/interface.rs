@@ -2,10 +2,15 @@
 
 use crate::domain::expression_types::types::Resolution;
 use crate::domain::node::types::SyntaxFile;
+use crate::domain::nodes::types::Node;
 use ruff_python_ast::AnyNodeRef;
 
 /// The `type_facts` concept interface.
-pub(crate) trait TypeFacts {
+pub(crate) trait TypeFactsServicePort {
+    /// Combine branch results while preserving known subtype relationships.
+    fn union(&self, left: Resolution, right: Resolution) -> Resolution;
+    /// Infer a result for the supported binary operations.
+    fn binary(&self, op: Node, left: &Resolution, right: &Resolution) -> Resolution;
     /// The basic type of `node` from its own syntax, its operands' types read from `known` by their ids; unknown for any node the
     /// syntax alone gives no type.
     #[must_use = "caller stores the resolved basic type for this syntax node"]

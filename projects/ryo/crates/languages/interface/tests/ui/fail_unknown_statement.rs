@@ -1,6 +1,7 @@
 //! unknown_statement: the compiler rejects this.
 
-use ryo_language::{FileId, WorkspaceMember};
+use ryo_relations::catalog::schema::WorkspaceMember;
+use ryo_relations::cells::types::FileId;
 
 struct MemberEntry {
     workspace: FileId,

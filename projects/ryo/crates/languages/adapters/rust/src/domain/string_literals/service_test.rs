@@ -1,14 +1,18 @@
 //! Unit tests for the `string_literals` domain service.
-
-use super::interface::StringLiterals as _;
-use super::service::StringLiteralsService;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::interface::StringLiteralsServicePort;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::navigation::interface::NavigationServicePort as _;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind;
+
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::fixtures::script::table_of;
-use ryo_language::{ByteSlice, ElementReads as _, ElementReadsService, FileId, Tree};
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::fixtures::script;
+use ryo_language::FileId;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as _;
+use ryo_language::author::concepts::element_reads::types::Tree;
+use ryo_language::author::types::ByteSlice;
 
 /// Scenarios exercising `StringLiteralsService`.
 #[derive(Clone, Copy)]
@@ -33,23 +37,29 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 /// Runs one `string_literals` test scenario.
-fn subject(scenario: Scenario) -> &'static str {
+fn subject(service: &impl StringLiteralsServicePort, scenario: Scenario) -> &'static str {
     match scenario {
         Scenario::LiteralString => {
             let piece = crate::scripted_tree!(SourceFile {
                 Literal { String("\"hello\"") }
             });
-            let (elements, _symbols, text) = table_of(&piece);
+            let (elements, _symbols, text) = script::table_of(&piece);
             let tree = Tree {
                 elements: &elements,
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
             };
-            let found = ElementReadsService
+            let found = ryo_language::author::concepts::element_reads::factory::new(QuietKit)
                 .positions(&elements)
-                .find(|at| kind(&tree, *at) == Kind::Node(Node::Literal))
-                .and_then(|at| StringLiteralsService.string_token(&tree, at))
-                .is_some_and(|tok| kind(&tree, tok) == Kind::Token(Token::String));
+                .find(|at| {
+                    crate::fixtures::contracts::navigation(QuietKit).kind(&tree, *at)
+                        == Kind::Node(Node::Literal)
+                })
+                .and_then(|at| service.string_token(&tree, at))
+                .is_some_and(|tok| {
+                    crate::fixtures::contracts::navigation(QuietKit).kind(&tree, tok)
+                        == Kind::Token(Token::String)
+                });
             if found { "string" } else { "none" }
         }
     }
@@ -57,5 +67,10 @@ fn subject(scenario: Scenario) -> &'static str {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let service = crate::fixtures::contracts::string_literals(QuietKit);
+    check(&service);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
+}
+fn check(service: &impl StringLiteralsServicePort) {
+    assert_eq!(subject(service, Scenario::LiteralString), "string");
 }

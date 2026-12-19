@@ -1,10 +1,10 @@
-//! Typing interface run by `Lower::judge`.
+//! Typed checks run by `LowerServicePort::judge`.
 
 use crate::typing::types::{LocatedFault, TypedQuery};
-use ryo_ryoql::CheckedQuery;
+use ryo_ryoql::check::types::CheckedQuery;
 
 /// Runs typed validation over a [`CheckedQuery`] without building an execution plan.
-pub trait Typing: Send + Sync {
+pub trait TypingServicePort: Send + Sync {
     /// Validate column kinds, scopes, closed vocabularies, and literal regexes in `query`.
     ///
     /// # Errors

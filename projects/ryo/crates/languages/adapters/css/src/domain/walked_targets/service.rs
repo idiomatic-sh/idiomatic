@@ -1,23 +1,29 @@
-//! Implementation of `WalkedTargets` over a walked CSS file's syntax view.
-
-use super::constants::{DOT, EMPTY_DIR, NAMESPACE, PARENT};
-use super::interface::WalkedTargets;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+//! Implementation of `WalkedTargetsServicePort` over a walked CSS file's syntax view.
+use super::constants::{DOT, EMPTY_DIR, EVERY_RULE, NAMESPACE, PARENT};
+use super::interface::WalkedTargetsServicePort;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{Syntax, TextBuffer, TextIndex, TextRange};
-use crate::domain::nodes::service::category;
+use crate::domain::nodes::interface::NodesServicePort;
 use crate::domain::nodes::types::{Category, Node};
-use crate::domain::syntax::service::kind_bits;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::interface::TokensServicePort;
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    Flag, NameText, Position, SourcePath, TargetReach, Targets as _, TargetsService, TreeRead as _,
-    WrittenTarget,
-};
-
-/// Stateless service implementing `WalkedTargets`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct WalkedTargetsService;
+use ryo_language::Dictionary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::ReferenceRow;
+use ryo_language::StaticImportRow;
+use ryo_language::StringLiteralRow;
+use ryo_language::Symbol;
+use ryo_language::UnknownReason;
+use ryo_language::author::concepts::targets::interface::TargetsServicePort as Targets;
+use ryo_language::author::concepts::targets::types::TargetReach;
+use ryo_language::author::concepts::targets::types::WrittenTarget;
+use ryo_language::author::types::SourcePath;
 
 /// Normalizes `.` and `..` path segments of `path` into `out`, reusing `parts` with zero allocations.
 fn normalize_into(path: NameText<'_>, out: &mut TextBuffer, parts: &mut Vec<TextRange>) {
@@ -53,76 +59,106 @@ fn normalize_into(path: NameText<'_>, out: &mut TextBuffer, parts: &mut Vec<Text
     }
 }
 
-impl WalkedTargets for WalkedTargetsService {
-    fn url_token(&self, syntax: &Syntax<'_>, at: Position) -> Option<Position> {
-        let found = FileViewService.kind(syntax, at);
-        let token = if found == Kind::Token(Token::Url) {
-            at
-        } else if found == Kind::Node(Node::Function) {
-            FileViewService.children(syntax, at).find(|child| {
-                FileViewService.kind(syntax, *child) == Kind::Token(Token::Function)
-            })?
-        } else {
-            return None;
-        };
-        FileViewService.decoded(syntax, token).map(|_| token)
-    }
+/// A worker's parser and relation readers use the same resolution and encoding policies.
+#[derive(Clone, Debug)]
+pub(super) struct WalkedTargetsService<I, V, T, S, N, U> {
+    /// Measures each pull of the target row streams.
+    instruments: I,
+    /// Matches token pairs and streams decoded URLs.
+    tokens: U,
+    /// Classifies the owner of each decoded string.
+    nodes: N,
+    /// Decodes tokens and maps positions to nodes.
+    view: V,
+    /// Classifies external targets.
+    targets: T,
+    /// Supplies the unknown import binding.
+    unknown_symbol: S,
+}
 
-    fn import_token(&self, syntax: &Syntax<'_>, at: Position) -> Option<Position> {
-        if FileViewService.kind(syntax, at) != Kind::Node(Node::AtRule) {
-            return None;
+impl<
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+    T,
+    S,
+    N: NodesServicePort,
+    U: TokensServicePort,
+> WalkedTargetsService<I, V, T, S, N, U>
+{
+    /// Retain the selected ports for this worker.
+    pub(super) const fn new(
+        instruments: I,
+        nodes: N,
+        tokens: U,
+        view: V,
+        targets: T,
+        unknown_symbol: S,
+    ) -> Self {
+        Self {
+            instruments,
+            tokens,
+            nodes,
+            view,
+            targets,
+            unknown_symbol,
         }
-        let keyword = FileViewService
-            .children(syntax, at)
-            .find(|child| FileViewService.kind(syntax, *child) == Kind::Token(Token::AtKeyword))?;
-        FileViewService.decoded(syntax, keyword).map(|_| keyword)
     }
 
-    fn reference(&self, syntax: &Syntax<'_>, at: Position) -> Option<Position> {
-        let mut place = FileViewService.parent(syntax, at);
-        while FileViewService.kind(syntax, place) != Kind::Node(Node::AtRule)
-            && FileViewService.parent(syntax, place) != place
-        {
-            place = FileViewService.parent(syntax, place);
-        }
-        let keyword = (FileViewService.kind(syntax, place) == Kind::Node(Node::AtRule))
-            .then(|| {
-                FileViewService.children(syntax, place).find(|child| {
-                    FileViewService.kind(syntax, *child) == Kind::Token(Token::AtKeyword)
-                })
-            })
-            .flatten();
-        let excluded = keyword.is_some_and(|kw| {
-            let written: &str = FileViewService.written(syntax, kw).into();
-            self.import_token(syntax, place).is_some() || written.eq_ignore_ascii_case(NAMESPACE)
-        });
-        if excluded { None } else { Some(at) }
-    }
-
+    /// Skip nested functions and blocks to find the enclosing declaration, rule or stylesheet.
     fn owner(&self, syntax: &Syntax<'_>, at: Position) -> Position {
-        let mut place = FileViewService.parent(syntax, at);
-        while matches!(
-            FileViewService.kind(syntax, place),
-            Kind::Node(node) if category(node) == Category::ComponentValue
-        ) && FileViewService.parent(syntax, place) != place
+        let mut place = self.view.parent(syntax, at);
+        while let Kind::Node(node) = self.view.kind(syntax, place)
+            && self.nodes.category(node) == Category::ComponentValue
         {
-            place = FileViewService.parent(syntax, place);
+            let next = self.view.parent(syntax, place);
+            if next == place {
+                break;
+            }
+            place = next;
         }
         place
     }
 
-    fn specifier(&self, syntax: &Syntax<'_>, at: Position) -> Flag {
-        let rule = self.owner(syntax, at);
-        let is_import = self.import_token(syntax, rule).is_some();
+    /// Find the keyword of an at-rule.
+    fn keyword(&self, syntax: &Syntax<'_>, rule: Position) -> Option<Position> {
+        self.view
+            .children(syntax, rule)
+            .iter()
+            .copied()
+            .find(|child| self.view.kind(syntax, *child) == Kind::Token(Token::AtKeyword))
+    }
+
+    /// Exclude URLs in import and namespace rules.
+    fn reference(&self, syntax: &Syntax<'_>, at: Position) -> Option<Position> {
+        let mut place = self.view.parent(syntax, at);
+        while self.view.kind(syntax, place) != Kind::Node(Node::AtRule) {
+            let parent = self.view.parent(syntax, place);
+            if parent == place {
+                return Some(at);
+            }
+            place = parent;
+        }
+        let excluded = self.keyword(syntax, place).is_some_and(|kw| {
+            self.view.decoded(syntax, kw).is_some()
+                || <&str>::from(self.view.written(syntax, kw)).eq_ignore_ascii_case(NAMESPACE)
+        });
+        if excluded { None } else { Some(at) }
+    }
+
+    /// Mark the first string of an import as its specifier.
+    fn specifier(&self, syntax: &Syntax<'_>, at: Position, rule: Position) -> Flag {
+        let is_import = self.view.kind(syntax, rule) == Kind::Node(Node::AtRule)
+            && self
+                .keyword(syntax, rule)
+                .and_then(|kw| self.view.decoded(syntax, kw))
+                .is_some();
         let first = !is_import
-            || !syntax
-                .table
-                .ids_of_kind(kind_bits(Kind::Token(Token::String)))
+            || !syntax.table[syntax_types::kind_bits(Kind::Token(Token::String))]
                 .iter()
                 .any(|earlier| {
                     *earlier < at
-                        && FileViewService.span_at(syntax, *earlier).start
-                            >= FileViewService.span_at(syntax, rule).start
+                        && self.view.span_at(syntax, *earlier).start
+                            >= self.view.span_at(syntax, rule).start
                 });
         if is_import && first {
             Flag::Raised
@@ -130,7 +166,17 @@ impl WalkedTargets for WalkedTargetsService {
             Flag::Lowered
         }
     }
+}
 
+impl<I, V, T, S, N, U> WalkedTargetsServicePort<I> for WalkedTargetsService<I, V, T, S, N, U>
+where
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+    N: NodesServicePort,
+    U: TokensServicePort,
+    T: Targets + Send + Sync + 'static,
+    S: Fn(UnknownReason) -> Symbol + Send + Sync + 'static,
+{
     fn resolve_target_into(
         &self,
         located: SourcePath<'_>,
@@ -143,7 +189,7 @@ impl WalkedTargets for WalkedTargetsService {
         let located_str: &str = located.into();
         let written_str: &str = written.into();
         if written_str.is_empty()
-            || TargetsService.reach_of(WrittenTarget(written)) == TargetReach::Outside
+            || self.targets.reach_of(WrittenTarget(written)) == TargetReach::Outside
         {
             out.0.push_str(written_str);
             return;
@@ -168,5 +214,94 @@ impl WalkedTargets for WalkedTargetsService {
             normalize_into(NameText::from(joined.0.as_str()), out, parts);
         }
         out.0.push_str(rest);
+    }
+
+    fn reference_rows<'a>(
+        &'a self,
+        syntax: Syntax<'a>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = ReferenceRow> + 'a {
+        let point = PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(TargetWriter.reference_rows)
+        ));
+        let plain = &syntax.table[syntax_types::kind_bits(Kind::Token(Token::Url))];
+        let functions = &syntax.table[syntax_types::kind_bits(Kind::Node(Node::Function))];
+        let urls = plain.iter().map(|&at| (at, at));
+        let calls = functions.iter().filter_map(move |&at| {
+            let token = self
+                .view
+                .children(&syntax, at)
+                .iter()
+                .copied()
+                .find(|&child| self.view.kind(&syntax, child) == Kind::Token(Token::Function))?;
+            Some((at, token))
+        });
+        let candidates = urls.chain(calls).map(move |(at, token)| {
+            let target = self.view.decoded(&syntax, token)?;
+            let url = self.reference(&syntax, at)?;
+            Some(ReferenceRow {
+                occurrence: self.view.node_cell(&syntax, url),
+                owner: self.view.node_cell(&syntax, self.owner(&syntax, url)),
+                target: self.view.word(words, target),
+                file: syntax.file,
+                span: self.view.span_at(&syntax, url),
+            })
+        });
+        let rows = self.tokens.emit_url_rows(candidates);
+        self.instruments.measure_pulls(point, rows)
+    }
+    fn static_import_rows<'a>(
+        &'a self,
+        syntax: Syntax<'a>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = StaticImportRow> + 'a {
+        let point = PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(TargetWriter.static_import_rows)
+        ));
+        let rows = syntax.table[syntax_types::kind_bits(Kind::Node(Node::AtRule))]
+            .iter()
+            .filter_map(move |&at| {
+                let token = self.keyword(&syntax, at)?;
+                let target = self.view.decoded(&syntax, token)?;
+                Some(StaticImportRow {
+                    occurrence: self.view.node_cell(&syntax, at),
+                    owner: self.view.node_cell(&syntax, self.owner(&syntax, at)),
+                    binding: (self.unknown_symbol)(EVERY_RULE),
+                    target: self.view.word(words, target),
+                    file: syntax.file,
+                    span: self.view.span_at(&syntax, at),
+                })
+            });
+        self.instruments.measure_pulls(point, rows)
+    }
+    fn string_literal_rows<'a>(
+        &'a self,
+        syntax: Syntax<'a>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = StringLiteralRow> + 'a {
+        let point = PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(TargetWriter.string_literal_rows)
+        ));
+        let selected = &syntax.table[syntax_types::kind_bits(Kind::Token(Token::String))];
+        let candidates = selected.iter().map(move |&id| {
+            let value = self.view.decoded(&syntax, id)?;
+            let rule = self.owner(&syntax, id);
+            Some(StringLiteralRow {
+                occurrence: self.view.node_cell(&syntax, id),
+                owner: self.view.node_cell(&syntax, rule),
+                value: self.view.word(words, value),
+                file: syntax.file,
+                span: self.view.span_at(&syntax, id),
+                import: self.specifier(&syntax, id, rule),
+            })
+        });
+        let rows = self.nodes.emit_owned_string_rows(candidates);
+        self.instruments.measure_pulls(point, rows)
     }
 }

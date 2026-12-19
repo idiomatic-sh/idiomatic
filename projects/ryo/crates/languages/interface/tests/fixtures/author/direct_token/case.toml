@@ -1,0 +1,36 @@
+format = 1
+corpus = "Read the first direct token after a nested token and before a sibling"
+corpus_revision = "3ba127d0dae77167d2a45dda838d7f9314f7920e"
+engine_revision = "3ba127d0dae77167d2a45dda838d7f9314f7920e"
+workload = "Read the first direct token after a nested token and before a sibling"
+producer = "Handwritten request and independent expected answers from the language author contract."
+
+[components]
+"language.elements.first_token" = "src/author/concepts/element_reads/service.rs"
+
+[entry_clocks]
+"language.elements.first_token" = "ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text"
+
+[operations]
+"language.elements.first_token" = 1
+
+[expected_outputs]
+"language.elements.first_token" = ["direct-token"]
+
+[[points]]
+operation = "language.elements.first_token"
+point = "ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text"
+calls = 1
+counts = {}
+
+[[files]]
+path = "source.txt.capture"
+literal_path = "source.txt"
+roles = ["input"]
+sha256 = "3608bca1e44ea6c4d268eb6db02260269892c0b42b86bbf1e77a6fa16c3c9282"
+
+[[files]]
+path = "token.txt.capture"
+literal_path = "token.txt"
+roles = ["expected"]
+sha256 = "a1fce4363854ff888cff4b8e7875d600c2682390412a8cf79b37d0b11148b0fa"

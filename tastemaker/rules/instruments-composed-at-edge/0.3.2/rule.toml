@@ -1,0 +1,140 @@
+description = "Compose the zero-work off measurement adapter in plain process roots and the counters factory in metered roots."
+why = "A plain process must compose the zero-work measurement adapter (`instrumentation::Off` or `idiomatic_instrumentation::Off`) at its entry point. Metered processes opt into real counters."
+query = '''
+param real-tools: set<string>;
+let imports = project(from="static-import", columns=["file", "span", "target"]);
+let refs = project(from="reference", columns=["file", "span", "target"]);
+let names = union(left=imports, right=refs);
+param plain: set<string>;
+param metered: set<string>;
+let roots = select file, span from "syntax-tree" where text = "" and kind = "source-file";
+let real = select * from names where glob_any(target, $real-tools);
+
+let named-imports = select file, binding from "static-import" where binding != "*";
+let local-items = select file, name as "binding" from "defines" where kind != "import";
+let names-before-globs = union(left=named-imports, right=local-items);
+
+let ref-targets = project(from="reference", columns=["file", "target"]);
+let direct-off-unit = select file from ref-targets where glob_any(target, "{instrumentation::Off,idiomatic_instrumentation::Off}");
+let off-unit-leaf = select file, binding as "ref_target" from "static-import" where glob_any(target, "{instrumentation::Off,idiomatic_instrumentation::Off}");
+let off-unit-crate = select file, binding from "static-import" where glob_any(target, "{instrumentation,idiomatic_instrumentation}");
+let off-unit-globs-raw = select file from "static-import" where glob_any(target, "{instrumentation::*,idiomatic_instrumentation::*}");
+let off-unit-globs = extend(from=off-unit-globs-raw, values={"binding": "Off", "ref_target": "Off"});
+let off-unit-unshadowed = antijoin(left=off-unit-globs, right=names-before-globs, left-on=["file", "binding"], right-on=["file", "binding"]);
+let off-unit-glob-paths = project(from=off-unit-unshadowed, columns=["file", "ref_target"]);
+let off-unit-exact-paths = union(left=off-unit-leaf, right=off-unit-glob-paths);
+let imported-off-exact = select l."file" as "file" from ref-targets as l join off-unit-exact-paths as r on l."file" = r."file" and l."target" = r."ref_target";
+let imported-off-crate = select l."file" as "file" from ref-targets as l join off-unit-crate as r on l."file" = r."file" where l."target" = concat(r."binding", "::Off");
+let u1 = union(left=direct-off-unit, right=imported-off-exact);
+let off = union(left=u1, right=imported-off-crate);
+
+let counters = select file from ref-targets where glob_any(target, "{factory::on,*_profiler::profile,profiler::profile}");
+let plain-roots = select * from roots where glob_any(file, $plain);
+let meter-roots = select * from roots where glob_any(file, $metered);
+let no-off = antijoin(left=plain-roots, right=off, left-on=["file"], right-on=["file"]);
+let no-counters = antijoin(left=meter-roots, right=counters, left-on=["file"], right-on=["file"]);
+let forbidden = select file, span from real where not glob_any(file, $metered);
+let missing = union(left=no-off, right=no-counters);
+let found = union(left=forbidden, right=missing);
+emit found subject "file" key("span");
+'''
+[diagnostic]
+primary = 'span'
+message = "Measurement composition violates the plain or metered root policy."
+help = "Compose `instrumentation::Off` (or `idiomatic_instrumentation::Off`) in a plain root. Compose the counters factory only in a metered root."
+[params.plain]
+type = "set<string>"
+description = "Plain roots which compose the zero-work off measurement adapter."
+[params.metered]
+type = "set<string>"
+description = "Metered roots which compose the on adapter."
+[params.real-tools]
+type = 'set<string>'
+description = 'Real profile tool paths.'
+[given]
+include = ['**/*.rs']
+params = { real-tools = ['demo_profiler::*'], plain = ['bin/plain.rs'], metered = ['bin/metered.rs'] }
+
+[[scenarios]]
+id = 'instrumentation-off-direct'
+scenario = "A plain process can compose instrumentation::Off directly."
+given.files."bin/plain.rs" = "fn main() { let _k = instrumentation::Off; }"
+
+[[scenarios]]
+id = 'instrumentation-off-imported'
+scenario = "A plain process can import and use instrumentation::Off."
+given.files."bin/plain.rs" = "use instrumentation::Off as InstrumentsOff; fn main() { let _k = InstrumentsOff; }"
+
+[[scenarios]]
+id = 'instrumentation-off-glob'
+scenario = "A crate glob makes instrumentation::Off available."
+given.files."bin/plain.rs" = "use instrumentation::*; fn main() { let _k = Off; }"
+
+[[scenarios]]
+id = 'instrumentation-off-unused-glob'
+scenario = "A glob alone does not compose instrumentation::Off."
+given.files."bin/plain.rs" = "use instrumentation::*; fn main() {}"
+then.findings = [{ path = "bin/plain.rs", line = 1 }]
+
+[[scenarios]]
+id = 'instrumentation-off-named-shadows-glob'
+scenario = "An explicit import takes precedence over an instrumentation glob import."
+given.files."bin/plain.rs" = "use instrumentation::*; use other::Off; fn main() { let _k = Off; }"
+then.findings = [{ path = "bin/plain.rs", line = 1 }]
+
+[[scenarios]]
+id = 'instrumentation-off-unused-import'
+scenario = "Importing instrumentation::Off without using it leaves the edge uncomposed."
+given.files."bin/plain.rs" = "use instrumentation::Off; fn main() {}"
+then.findings = [{ path = "bin/plain.rs", line = 1 }]
+
+[[scenarios]]
+id = 'instrumentation-off-shadowed-glob'
+scenario = "A local Off type takes precedence over a glob import from instrumentation."
+given.files."bin/plain.rs" = "use instrumentation::*; struct Off; fn main() { let _k = Off; }"
+then.findings = [{ path = "bin/plain.rs", line = 1 }]
+
+[[scenarios]]
+id = 'idiomatic-instrumentation-off-direct'
+scenario = "A plain process can compose idiomatic_instrumentation::Off directly."
+given.files."bin/plain.rs" = "fn main() { let _k = idiomatic_instrumentation::Off; }"
+
+[[scenarios]]
+id = 'idiomatic-instrumentation-off-aliased-crate'
+scenario = "A crate alias for idiomatic_instrumentation still composes Off."
+given.files."bin/plain.rs" = "use idiomatic_instrumentation as inst; fn main() { let _k = inst::Off; }"
+
+[[scenarios]]
+id = 'unrelated-off-unit'
+scenario = "Another crate's Off type cannot satisfy measurement composition."
+given.files."bin/plain.rs" = "use other::Off; fn main() { let _k = Off; }"
+then.findings = [{ path = "bin/plain.rs", line = 1 }]
+
+[[scenarios]]
+id = 'plain-real'
+scenario = 'plain real.'
+given.files.'bin/vec.rs' = "use demo_profiler::profile;"
+then.findings = [{ path = 'bin/vec.rs', line = 1 }]
+
+[[scenarios]]
+id = "plain-missing-off"
+scenario = "plain missing off."
+given.files."bin/plain.rs" = "fn main() {}"
+then.findings = [{ path = "bin/plain.rs", line = 1 }]
+
+[[scenarios]]
+id = "meter-counters"
+scenario = "meter counters."
+given.files."bin/metered.rs" = "fn main() { demo_profiler::profile(trace); }"
+
+[[scenarios]]
+id = "meter-missing-counters"
+scenario = "meter missing counters."
+given.files."bin/metered.rs" = "fn main() { instrumentation::Off; }"
+then.findings = [{ path = "bin/metered.rs", line = 1 }]
+
+[[scenarios]]
+id = "meter-unused-import-rejected"
+scenario = "An unused demo_profiler::profile import does not compose counters in a metered root."
+given.files."bin/metered.rs" = "use demo_profiler::profile; fn main() {}"
+then.findings = [{ path = "bin/metered.rs", line = 1 }]

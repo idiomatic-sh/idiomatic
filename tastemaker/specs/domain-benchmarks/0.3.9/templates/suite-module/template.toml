@@ -1,0 +1,28 @@
+description = "Declare the test module for the selected target."
+why = "A separate module keeps the other target's cases out of this test executable."
+content = '''
+//! Native {{ target }} suite.
+{% if scaffold | default(false) -%}
+mod {{ "contract" if target == "contracts" else "allocations" }};
+{% endif -%}
+'''
+
+[params]
+target = { type = "string", description = "The Cargo test target, contracts or allocations." }
+
+[given]
+file = "tests/example.rs"
+params = { target = "contracts" }
+
+[[scenarios]]
+id = "present"
+scenario = "A contract placement accepts product-owned details."
+given.files.'tests/example.rs' = '''
+//! Balance contract.
+mod contract;
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "A required file cannot disappear."
+then.findings = [{ rule = "#count", path = "." }]

@@ -1,3 +1,4 @@
-//! The test support of the `embedded` port: its contract.
+//! Shared contract and deterministic embedded-script reader.
 
 pub(crate) mod contract;
+pub(crate) mod fake;

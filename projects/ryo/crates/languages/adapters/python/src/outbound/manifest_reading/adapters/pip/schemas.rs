@@ -5,14 +5,13 @@
 //! A path in a file is taken from the directory of that file, and what a file includes is read as part of it, its requirements of the
 //! kind of the file that holds them.
 
+use super::adapter::ManifestReadingPipAdapter;
 use super::constants::{
     AFTER_NAME, ARCHIVES, DEVELOPMENT, EGG, LONG_EDITABLE, LONG_REQUIREMENT, PREFIX, SCHEME,
     SCHEMES, SHORT_EDITABLE, SHORT_REQUIREMENT, SUFFIX, TRAILING_OPTIONS,
 };
-use crate::domain::dependencies::interface::Dependencies as _;
-use crate::domain::dependencies::service::DependenciesService;
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
+use crate::domain::dependencies::interface::DependenciesServicePort;
+use crate::domain::packages::interface::PackagesServicePort;
 use crate::domain::packages::types::{
     Checkout, Declared, Interpreter, Location, ManifestDiagnostic, ManifestPath, Naming, Phase,
     Reason, Reference, Requirement, Validation, Written,
@@ -20,10 +19,16 @@ use crate::domain::packages::types::{
 use crate::domain::patterns::types::{Directory, PatternPart};
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use crate::outbound::manifest_reading::types::ManifestRead;
-use ryo_language::{
-    ByteSlice, DependencyFingerprint, DependencyKind, DependencyOrigin, FilePath, ManifestFile,
-    NameText, Optionality, ProjectDependency, ProjectDependencyState, ToolMessage,
-};
+use ryo_language::DependencyKind;
+use ryo_language::DependencyOrigin;
+use ryo_language::NameText;
+use ryo_language::Optionality;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::DependencyFingerprint;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::ProjectDependency;
+use ryo_language::author::types::ProjectDependencyState;
+use ryo_language::author::types::ToolMessage;
 
 /// 128-bit FNV-1a offset basis for consulted include fingerprints.
 const FNV1A_OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
@@ -155,87 +160,6 @@ fn unnamed(text: NameText<'_>) -> Written {
     Written(value.into())
 }
 
-/// The requirement a line of a file in `directory` is: what a path, a URL or a name says, and where it says the package comes from.
-/// A URL or a path that writes no name has an empty name.
-fn requirement(text: NameText<'_>, directory: Directory<'_>, kind: DependencyKind) -> Requirement {
-    let raw = <&str>::from(text);
-    let trimmed = raw.split(TRAILING_OPTIONS).next().unwrap_or(raw).trim();
-    let trimmed_text = NameText::from(trimmed);
-    let (written, reference, origin, checkout) = if let Some((url, egg)) = trimmed.split_once(EGG) {
-        let name = egg.split('&').next().unwrap_or(egg);
-        (
-            Written(name.into()),
-            Reference::Named,
-            PackagesService.url_origin(PatternPart(url)),
-            Checkout {
-                revision: DependenciesService.url_revision(PatternPart(url)),
-                ..Checkout::default()
-            },
-        )
-    } else if trimmed.contains('@') && names_a_distribution(trimmed_text).is_some() {
-        let written = Written(trimmed.into());
-        let origin = PackagesService.origin_of(&written);
-        let checkout = DependenciesService.checkout_of(&written);
-        (written, Reference::Named, origin, checkout)
-    } else if trimmed.contains(SCHEME) || SCHEMES.iter().any(|scheme| trimmed.starts_with(scheme)) {
-        (
-            unnamed(trimmed_text),
-            Reference::Unresolvable,
-            PackagesService.url_origin(PatternPart(trimmed)),
-            Checkout {
-                revision: DependenciesService.url_revision(PatternPart(trimmed)),
-                ..Checkout::default()
-            },
-        )
-    } else if trimmed.starts_with('.') || trimmed.contains('/') {
-        let path = trimmed
-            .split(['[', '#', ';'])
-            .next()
-            .unwrap_or(trimmed)
-            .trim();
-        let reference = if ARCHIVES.iter().any(|ending| path.ends_with(ending))
-            || path.starts_with('/')
-            || path.starts_with('~')
-        {
-            Reference::Unresolvable
-        } else {
-            PackagesService.locating(directory, PatternPart(path))
-        };
-        (
-            unnamed(trimmed_text),
-            reference,
-            DependencyOrigin::Path,
-            Checkout::default(),
-        )
-    } else if names_a_distribution(trimmed_text).is_some() {
-        (
-            Written(trimmed.into()),
-            Reference::Named,
-            DependencyOrigin::Registry,
-            Checkout::default(),
-        )
-    } else {
-        (
-            unnamed(trimmed_text),
-            Reference::Unresolvable,
-            DependencyOrigin::Registry,
-            Checkout::default(),
-        )
-    };
-    let specifier = PackagesService.specifier_of(&written);
-    Requirement {
-        exact: DependenciesService.pep440_exactness(&specifier),
-        specifier,
-        written,
-        kind,
-        optional: Optionality::Required,
-        reference,
-        origin,
-        checkout,
-        interpreter: Interpreter::default(),
-    }
-}
-
 /// Wire shape accumulated while walking a requirements file and its `-r` includes.
 #[derive(Default)]
 struct PipRequirementsSchema {
@@ -288,66 +212,163 @@ impl From<PipRequirementsSchema> for ManifestRead {
     }
 }
 
-/// The requirements of the file at `path` with `text`, and of the files it includes, added to `state`.
-fn collect(
-    path: &ManifestPath,
-    text: NameText<'_>,
-    available: &[ManifestFile],
-    state: &mut PipRequirementsSchema,
-) {
-    if state.seen.contains(path) {
-        return;
-    }
-    state.seen.push(path.clone());
-    let directory = PackagesService.directory_of(path);
-    let kind = kind_of(path);
-    for line in logical(text) {
-        let line_text = NameText::from(line.0.as_str());
-        if let Some(included) = option_value(
-            line_text,
-            NameText::from(SHORT_REQUIREMENT),
-            NameText::from(LONG_REQUIREMENT),
-        ) {
-            let included_str = <&str>::from(included);
-            let external = included_str.contains(SCHEME)
-                || SCHEMES
-                    .iter()
-                    .any(|scheme| included_str.starts_with(scheme))
-                || included_str.starts_with('/')
-                || included_str.starts_with('~');
-            let (located_path, found) = if external {
-                (None, None)
+impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPipAdapter<I, P, D> {
+    /// The requirement a line of a file in `directory` is: what a path, a URL or a name says, and where it says the package comes from.
+    /// A URL or a path that writes no name has an empty name.
+    fn requirement(
+        &self,
+        text: NameText<'_>,
+        directory: Directory<'_>,
+        kind: DependencyKind,
+    ) -> Requirement {
+        let raw = <&str>::from(text);
+        let trimmed = raw.split(TRAILING_OPTIONS).next().unwrap_or(raw).trim();
+        let trimmed_text = NameText::from(trimmed);
+        let (written, reference, origin, checkout) =
+            if let Some((url, egg)) = trimmed.split_once(EGG) {
+                let name = egg.split('&').next().unwrap_or(egg);
+                (
+                    Written(name.into()),
+                    Reference::Named,
+                    self.requirements.packages.url_origin(PatternPart(url)),
+                    Checkout {
+                        revision: self
+                            .requirements
+                            .dependencies
+                            .url_revision(PatternPart(url)),
+                        ..Checkout::default()
+                    },
+                )
+            } else if trimmed.contains('@') && names_a_distribution(trimmed_text).is_some() {
+                let written = Written(trimmed.into());
+                let origin = self.requirements.packages.origin_of(&written);
+                let checkout = self.requirements.dependencies.checkout_of(&written);
+                (written, Reference::Named, origin, checkout)
+            } else if trimmed.contains(SCHEME)
+                || SCHEMES.iter().any(|scheme| trimmed.starts_with(scheme))
+            {
+                (
+                    unnamed(trimmed_text),
+                    Reference::Unresolvable,
+                    self.requirements.packages.url_origin(PatternPart(trimmed)),
+                    Checkout {
+                        revision: self
+                            .requirements
+                            .dependencies
+                            .url_revision(PatternPart(trimmed)),
+                        ..Checkout::default()
+                    },
+                )
+            } else if trimmed.starts_with('.') || trimmed.contains('/') {
+                let path = trimmed
+                    .split(['[', '#', ';'])
+                    .next()
+                    .unwrap_or(trimmed)
+                    .trim();
+                let reference = if ARCHIVES.iter().any(|ending| path.ends_with(ending))
+                    || path.starts_with('/')
+                    || path.starts_with('~')
+                {
+                    Reference::Unresolvable
+                } else {
+                    self.requirements
+                        .packages
+                        .locating(directory, PatternPart(path))
+                };
+                (
+                    unnamed(trimmed_text),
+                    reference,
+                    DependencyOrigin::Path,
+                    Checkout::default(),
+                )
+            } else if names_a_distribution(trimmed_text).is_some() {
+                (
+                    Written(trimmed.into()),
+                    Reference::Named,
+                    DependencyOrigin::Registry,
+                    Checkout::default(),
+                )
             } else {
-                match PackagesService.locating(directory, PatternPart(included_str)) {
-                    Reference::Located(location) => {
-                        let found = available
-                            .iter()
-                            .find(|each| each.path.as_ref() == location.0.as_ref());
-                        (Some(location.0.as_ref().to_owned()), found)
-                    }
-                    Reference::Named | Reference::Unresolvable => (None, None),
-                }
+                (
+                    unnamed(trimmed_text),
+                    Reference::Unresolvable,
+                    DependencyOrigin::Registry,
+                    Checkout::default(),
+                )
             };
-            if let Some(file) = found {
-                state.consulted.push(ProjectDependency {
-                    path: file.path.clone(),
-                    state: ProjectDependencyState::Present(fingerprint_bytes(ByteSlice::from(
-                        file.text.as_ref().as_bytes(),
-                    ))),
-                });
-                collect(
-                    &ManifestPath(file.path.as_ref().into()),
-                    NameText::from(file.text.as_ref()),
-                    available,
-                    state,
-                );
-            } else {
-                let recorded_path = located_path.unwrap_or_else(|| included_str.to_owned());
-                state.consulted.push(ProjectDependency {
-                    path: FilePath::from(recorded_path),
-                    state: ProjectDependencyState::Missing,
-                });
-                state.diagnostics.push(ManifestDiagnostic {
+        let specifier = self.requirements.packages.specifier_of(&written);
+        Requirement {
+            exact: self.requirements.dependencies.pep440_exactness(&specifier),
+            specifier,
+            written,
+            kind,
+            optional: Optionality::Required,
+            reference,
+            origin,
+            checkout,
+            interpreter: Interpreter::default(),
+        }
+    }
+
+    /// The requirements of the file at `path` with `text`, and of the files it includes, added to `state`.
+    fn collect(&self, path: &ManifestPath, text: NameText<'_>, state: &mut PipRequirementsSchema) {
+        if state.seen.contains(path) {
+            return;
+        }
+        state.seen.push(path.clone());
+        let directory = Directory::from(path);
+        let kind = kind_of(path);
+        for line in logical(text) {
+            let line_text = NameText::from(line.0.as_str());
+            if let Some(included) = option_value(
+                line_text,
+                NameText::from(SHORT_REQUIREMENT),
+                NameText::from(LONG_REQUIREMENT),
+            ) {
+                let included_str = <&str>::from(included);
+                let external = included_str.contains(SCHEME)
+                    || SCHEMES
+                        .iter()
+                        .any(|scheme| included_str.starts_with(scheme))
+                    || included_str.starts_with('/')
+                    || included_str.starts_with('~');
+                let (located_path, found) = if external {
+                    (None, None)
+                } else {
+                    match self
+                        .requirements
+                        .packages
+                        .locating(directory, PatternPart(included_str))
+                    {
+                        Reference::Located(location) => {
+                            let found = self
+                                .available
+                                .iter()
+                                .find(|each| each.path.as_ref() == location.0.as_ref());
+                            (Some(location.0.as_ref().to_owned()), found)
+                        }
+                        Reference::Named | Reference::Unresolvable => (None, None),
+                    }
+                };
+                if let Some(file) = found {
+                    state.consulted.push(ProjectDependency {
+                        path: file.path.clone(),
+                        state: ProjectDependencyState::Present(fingerprint_bytes(ByteSlice::from(
+                            file.text.as_ref().as_bytes(),
+                        ))),
+                    });
+                    self.collect(
+                        &ManifestPath(file.path.as_ref().into()),
+                        NameText::from(file.text.as_ref()),
+                        state,
+                    );
+                } else {
+                    let recorded_path = located_path.unwrap_or_else(|| included_str.to_owned());
+                    state.consulted.push(ProjectDependency {
+                        path: FilePath::from(recorded_path),
+                        state: ProjectDependencyState::Missing,
+                    });
+                    state.diagnostics.push(ManifestDiagnostic {
                     phase: Phase::Validation,
                     location: Location::FileOrigin,
                     message: Reason(
@@ -358,54 +379,31 @@ fn collect(
                         .into(),
                     ),
                 });
+                }
+            } else if let Some(target) = option_value(
+                line_text,
+                NameText::from(SHORT_EDITABLE),
+                NameText::from(LONG_EDITABLE),
+            ) {
+                state.all.push(self.requirement(target, directory, kind));
+            } else if !line.0.starts_with(OPTION) {
+                state.all.push(self.requirement(line_text, directory, kind));
+            } else {
+                // Any other option (an index, a hash, a pip flag) says nothing of what the project requires.
             }
-        } else if let Some(target) = option_value(
-            line_text,
-            NameText::from(SHORT_EDITABLE),
-            NameText::from(LONG_EDITABLE),
-        ) {
-            state.all.push(requirement(target, directory, kind));
-        } else if !line.0.starts_with(OPTION) {
-            state.all.push(requirement(line_text, directory, kind));
-        } else {
-            // Any other option (an index, a hash, a pip flag) says nothing of what the project requires.
         }
     }
-}
 
-/// Reads a requirements file into a `ManifestRead`, keeping valid requirements when a sibling `-r`
-/// include is unresolvable (surfacing a diagnostic), and recording every consulted include.
-pub(super) fn read_manifest(
-    manifest: &ManifestPath,
-    text: NameText<'_>,
-    available: &[ManifestFile],
-) -> ManifestRead {
-    let mut schema = PipRequirementsSchema::default();
-    collect(manifest, text, available, &mut schema);
-    ManifestRead::from(schema)
-}
-
-/// What the requirements file at `manifest`, with `text`, declares, the files it includes read from `available`.
-///
-/// # Errors
-///
-/// `Unreadable` when the file includes one that is not among `available` and declares no other requirements.
-#[cfg(test)]
-pub(super) fn declared(
-    manifest: &ManifestPath,
-    text: NameText<'_>,
-    available: &[ManifestFile],
-) -> Result<Declared, ManifestReadingError> {
-    match read_manifest(manifest, text, available).declaration {
-        Some(result) => result,
-        None => Ok(Declared {
-            name: Naming::Unnamed,
-            members: Vec::new(),
-            excludes: Vec::new(),
-            requirements: Vec::new(),
-            sources: Vec::new(),
-            overrides: Vec::new(),
-        }),
+    /// Reads a requirements file into a `ManifestRead`, keeping valid requirements when a sibling `-r`
+    /// include is unresolvable (surfacing a diagnostic), and recording every consulted include.
+    pub(super) fn read_manifest(
+        &self,
+        manifest: &ManifestPath,
+        text: NameText<'_>,
+    ) -> ManifestRead {
+        let mut schema = PipRequirementsSchema::default();
+        self.collect(manifest, text, &mut schema);
+        ManifestRead::from(schema)
     }
 }
 

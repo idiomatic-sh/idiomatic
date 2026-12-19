@@ -1,0 +1,241 @@
+description = "A flat domain’s optional cases_test.rs proves an answer from its sibling cases.rs."
+why = "A flat domain supplies its own helpers. Its proof must read one directly, without depending on the layered case table. Start the active succeeds test with a direct assertion against a literal. The value may be observed directly, through a field or through its Display spelling. Written syntax establishes the pairing. The compiler and the executed tests verify types and behavior."
+params.case-layout = { type = "string", description = "The selected unit-test layout." }
+
+query = '''
+param case-layout: string;
+let files = select path from "filesystem.file" where $case-layout="flat_domain_unit";
+let tests = select path from files where glob_any(path,"{src/cases_test.rs,**/src/cases_test.rs}");
+let pairs = capture(from=tests,path="path",pattern="{*dir}/cases_test.rs",captures=["dir"]);
+let tree = project(from="syntax-tree",columns=["id","file","kind","text"]);
+let nodes = select id,file,kind from tree where text="";
+let edges = select e.parent as parent,n.id as id,n.kind as kind from "syntax-child" as e join nodes as n on e.child=n.id;
+let roots = select id,file from nodes where kind="source-file";
+let root-attrs = select r.file as file,e.id as id from roots as r join edges as e on r.id=e.parent where e.kind="attr";
+let cfg-nodes = select id from nodes where kind="cfg-meta";
+let cfg-occurrences = axis(from=root-attrs,relation="syntax-child",direction=descendant,domain=cfg-nodes);
+let conditions = select file,related as id from cfg-occurrences;
+let atoms = select c.id as id,e.id as atom from conditions as c join edges as e on c.id=e.parent where e.kind="cfg-atom";
+let identifiers = select id from tree where text="test";
+let test-words = select s.parent as atom from "syntax-child" as s join identifiers as t on s.child=t.id;
+let test-files = select a.id as id from atoms as a join test-words as t on a.atom=t.atom;
+let hidden-files = antijoin(left=conditions,right=test-files,left-on=["id"],right-on=["id"]);
+let visible = antijoin(left=roots,right=hidden-files,left-on=["file"],right-on=["file"]);
+let top = select r.file as file,e.id as id from visible as r join edges as e on r.id=e.parent where e.kind="fn";
+let guarded = select declaration as id,occurrence from "decorates" where glob_any(target,"{ignore,cfg_attr,should_panic,cfg}");
+let enabled = select occurrence from "decorates" where target="cfg" and matches(arguments,"\A\s*test\s*\z");
+let gates = antijoin(left=guarded,right=enabled,left-on=["occurrence"],right-on=["occurrence"]);
+let active = antijoin(left=top,right=gates,left-on=["id"],right-on=["id"]);
+let functions = select a.id as id,a.file as file,f.name as name from active as a join "function" as f on a.id=f.id;
+let marked = select declaration as id from "decorates" where target="test";
+let helpers = antijoin(left=functions,right=marked,left-on=["id"],right-on=["id"]);
+let sources = capture(from=helpers,path="file",pattern="{*dir}/cases.rs",captures=["dir"]);
+let siblings = select p.path as file,h.name as name from pairs as p join sources as h on p.dir=h.dir;
+let runners = select f.id as id,f.file as file from functions as f join marked as t on f.id=t.id where f.name="succeeds";
+
+let blockers = select id from nodes where glob_any(kind,"{return-expr,break-expr,continue-expr}");
+let returns = axis(from=runners,relation="syntax-child",direction=descendant,domain=blockers);
+let straight = antijoin(left=runners,right=returns,left-on=["id"],right-on=["id"]);
+let declarations = select file,id from nodes where glob_any(kind,"{use,macro-rules,macro-def}");
+let assert-name = select id from tree where text="assert_eq";
+let shadowed = axis(from=declarations,relation="syntax-child",direction=descendant,domain=assert-name);
+let live = antijoin(left=straight,right=shadowed,left-on=["file"],right-on=["file"]);
+let blocks = select e.id as id from live as r join edges as e on r.id=e.parent where e.kind="block-expr";
+let bodies = select e.id as id from blocks as b join edges as e on b.id=e.parent where e.kind="stmt-list";
+let children = select b.id as body,e.child as id,e.ordinal as pos from bodies as b join "syntax-child" as e on b.id=e.parent;
+let items = select c.body as body,c.id as id,c.pos as pos,n.kind as kind from children as c join nodes as n on c.id=n.id;
+let preceded = select a.id as id from items as a join items as b on a.body=b.body where b.pos<a.pos;
+let statements = antijoin(left=items,right=preceded,left-on=["id"],right-on=["id"]);
+let open = antijoin(left=statements,right=gates,left-on=["id"],right-on=["id"]);
+let expressions = select e.id as id,e.kind as kind from open as s join edges as e on s.id=e.parent where s.kind="expr-stmt";
+let initial = select id,kind from open;
+let lines = union(left=initial,right=expressions);
+let direct = antijoin(left=lines,right=gates,left-on=["id"],right-on=["id"]);
+let macros = select e.id as id from direct as d join edges as e on d.id=e.parent where d.kind="macro-expr" and e.kind="macro-call";
+let heads = select m.id as site,e.id as id from macros as m join edges as e on m.id=e.parent where e.kind="path";
+let checks = select h.site as id from heads as h join "reference" as r on h.id=r.occurrence where glob_any(r.target,"{assert_eq,std::assert_eq,core::assert_eq}");
+let groups = select e.id as id from checks as m join edges as e on m.id=e.parent where e.kind="token-tree";
+let parts = select g.id as site,e.child as id,e.ordinal as pos from groups as g join "syntax-child" as e on g.id=e.parent;
+let significant = select p.site as site,p.pos as pos,p.id as id,t.file as file,t.text as text,t.kind as kind from parts as p join tree as t on p.id=t.id where not glob_any(t.kind,"{whitespace,comment}");
+let earlier = select l.id as id,r.id as prior from significant as l join significant as r on l.site=r.site where r.pos<l.pos;
+let positions = group-count(from=earlier,keys=["id"],count="pos",distinct="prior");
+let tokens = select t.file as file,t.site as site,p.pos as pos,t.id as id,t.kind as kind,t.text as text from significant as t join positions as p on t.id=p.id;
+
+let prefix = select site,pos from tokens where pos=1 and text="crate" or (pos=2 or pos=3 or pos=5 or pos=6) and kind="colon" or pos=4 and text="cases" or pos=8 and kind="token-tree";
+let counts = group-count(from=prefix,keys=["site"],count="n",distinct="pos");
+let named = select t.file as file,t.site as site from tokens as t join siblings as s on t.file=s.file and t.text=s.name where t.pos=7 and t.kind="ident";
+let called = select n.file as file,n.site as site from named as n join counts as c on n.site=c.site where c.n=7;
+let dot = select site from tokens where pos=9 and kind="dot";
+let fields = select d.site as site,t.text as name from dot as d join tokens as t on d.site=t.site where t.pos=10 and t.kind="ident";
+let conversions = select f.site as site,t.id as id from fields as f join tokens as t on f.site=t.site where f.name="to_string" and t.pos=11 and t.kind="token-tree";
+let arguments = select c.site as site,e.child as id from conversions as c join "syntax-child" as e on c.id=e.parent;
+let nonempty = select a.site as site from arguments as a join tree as t on a.id=t.id where not glob_any(t.kind,"{l-paren,r-paren,whitespace,comment}");
+let display = antijoin(left=conversions,right=nonempty,left-on=["site"],right-on=["site"]);
+let whole = select site from tokens where pos=9 and kind="comma";
+let member = select f.site as site from fields as f join tokens as t on f.site=t.site where t.pos=11 and t.kind="comma";
+let spelling = select d.site as site from display as d join tokens as t on d.site=t.site where t.pos=12 and t.kind="comma";
+let answers = select site,pos from tokens where glob_any(kind,"{int-number,float-number,string,byte-string,char,byte,true-kw,false-kw}");
+let ends = select site,pos from tokens where glob_any(kind,"{comma,r-paren}");
+let literals = select l.site as site,l.pos as pos from answers as l join ends as e on l.site=e.site where l.pos=10 and e.pos=11 or l.pos=12 and e.pos=13 or l.pos=13 and e.pos=14;
+let exact = select a.site as site from whole as a join literals as l on a.site=l.site where l.pos=10;
+let projected = select a.site as site from member as a join literals as l on a.site=l.site where l.pos=12;
+let rendered = select a.site as site from spelling as a join literals as l on a.site=l.site where l.pos=13;
+let values = union(left=exact,right=projected);
+let compared = union(left=values,right=rendered);
+let proven = select c.file as path from called as c join compared as a on c.site=a.site;
+let missing = antijoin(left=tests,right=proven,left-on=["path"],right-on=["path"]);
+emit missing subject "path" key("path");
+'''
+
+[diagnostic]
+primary = "path"
+message = "The flat domain helper proof must assert an observed answer from its own cases.rs"
+help = "Start #[test] fn succeeds() by comparing crate::cases::helper(...) directly, through a field or via .to_string() against an expected literal using assert_eq!."
+
+[given]
+include = ["**/src/cases.rs", "**/src/cases_test.rs"]
+params.case-layout = "flat_domain_unit"
+files.'app/src/cases.rs' = 'pub(crate) fn width() -> usize { 3 }'
+
+[[scenarios]]
+id = "direct"
+scenario = "A flat helper is exercised against a known answer."
+given.files.'app/src/cases_test.rs' = '#[test] fn succeeds() { assert_eq!(crate::cases::width(), 3); }'
+
+[[scenarios]]
+id = "display"
+scenario = "A rendered helper result has an independent expected spelling."
+given.files.'app/src/cases_test.rs' = '#[test] fn succeeds() { assert_eq!(crate::cases::width().to_string(), "3"); }'
+
+[[scenarios]]
+id = "field"
+scenario = "A returned record can be checked by a field."
+given.files.'app/src/cases.rs' = 'pub(crate) fn shape() -> Shape { Shape { width: 3 } }'
+given.files.'app/src/cases_test.rs' = '#[test] fn succeeds() { assert_eq!(crate::cases::shape().width, 3, "fixture width"); }'
+
+[[scenarios]]
+id = "no-assertion"
+scenario = "A discarded answer carries no proof."
+given.files.'app/src/cases_test.rs' = '#[test] fn succeeds() { let _ = crate::cases::width(); }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "no-call"
+scenario = "A fixture-only assertion cannot prove the sibling helper."
+given.files.'app/src/cases_test.rs' = '#[test] fn succeeds() { assert_eq!(crate::fixtures::width(), 3); }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "other-crate"
+scenario = "A helper in another crate cannot supply the missing subject."
+given.files.'other/src/cases.rs' = 'pub(crate) fn height() -> usize { 3 }'
+given.files.'app/src/cases_test.rs' = '#[test] fn succeeds() { assert_eq!(crate::cases::height(), 3); }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "circular"
+scenario = "The author must supply an independent answer."
+given.files.'app/src/cases_test.rs' = '#[test] fn succeeds() { assert_eq!(crate::cases::width(), crate::cases::width()); }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "unrelated"
+scenario = "A call elsewhere or in a diagnostic cannot justify a constant assertion."
+given.files.'app/src/cases_test.rs' = '#[test] fn succeeds() { let _ = crate::cases::width(); assert_eq!(3, 3, "{}", crate::cases::width()); }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "shadowed"
+scenario = "A local macro cannot replace the assertion."
+given.files.'app/src/cases_test.rs' = 'macro_rules! assert_eq { ($($a:tt)*) => {} } #[test] fn succeeds() { assert_eq!(crate::cases::width(), 3); }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "ignored"
+scenario = "An ignored runner does not prove the helper."
+given.files.'app/src/cases_test.rs' = '#[test] #[ignore] fn succeeds() { assert_eq!(crate::cases::width(), 3); }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "conditional"
+scenario = "A conditional assertion is not evidence."
+given.files.'app/src/cases_test.rs' = '#[test] fn succeeds() { if false { assert_eq!(crate::cases::width(), 3); } }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "layered"
+scenario = "The layered runner has its own table template."
+given.params.case-layout = "layered"
+given.files.'app/src/cases_test.rs' = '#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }'
+
+[[scenarios]]
+id = "early-return"
+scenario = "An unreachable assertion cannot serve as proof."
+given.files.'app/src/cases_test.rs' = '#[test] fn succeeds() { return; assert_eq!(crate::cases::width(), 3); }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "disabled"
+scenario = "A disabled assertion cannot establish the proof."
+given.files.'app/src/cases_test.rs' = '#[test] fn succeeds() { #[cfg(any())] assert_eq!(crate::cases::width(), 3); }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "wrong-runner"
+scenario = "A bare function cannot lend evidence to the test."
+given.files.'app/src/cases_test.rs' = 'fn other() { assert_eq!(crate::cases::width(), 3); } #[test] fn succeeds() {}'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "irrelevant-result"
+scenario = "A comparison that discards the read has no observed outcome."
+given.files.'app/src/cases_test.rs' = '#[test] fn succeeds() { assert_eq!(crate::cases::width() * 0, 0); }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "calculated-expected"
+scenario = "A literal prefix cannot disguise a circular expected calculation."
+given.files.'app/src/cases_test.rs' = '#[test] fn succeeds() { assert_eq!(crate::cases::width(), 0 + crate::cases::width()); }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "projection-arguments"
+scenario = "A method accepting inputs is not a spelling projection."
+given.files.'app/src/cases_test.rs' = '#[test] fn succeeds() { assert_eq!(crate::cases::width().to_string("3"), "3"); }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "skipping-macro"
+scenario = "A macro before the check can skip it even without a visible return expression."
+given.files.'app/src/cases_test.rs' = 'macro_rules! skip { () => { return } } #[test] fn succeeds() { skip!(); assert_eq!(crate::cases::width(), 3); }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "early-exit"
+scenario = "An earlier call that exits the process cannot leave a usable assertion."
+given.files.'app/src/cases_test.rs' = '#[test] fn succeeds() { std::process::exit(0); assert_eq!(crate::cases::width(), 3); }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "disabled-file"
+scenario = "An inner conditional cannot hide the test from the harness."
+given.files.'app/src/cases_test.rs' = '#![cfg(any())] #[test] fn succeeds() { assert_eq!(crate::cases::width(), 3); }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "enabled-helper"
+scenario = "A helper compiled unconditionally during unit testing can supply the observation."
+given.files.'app/src/cases.rs' = '#[cfg(test)] pub(crate) fn width() -> usize { 3 }'
+given.files.'app/src/cases_test.rs' = '#![cfg(test)] #[test] fn succeeds() { assert_eq!(crate::cases::width(), 3); }'
+
+[[scenarios]]
+id = "disabled-inner-attribute"
+scenario = "An attribute applied under test cannot remove the entire test file."
+given.files.'app/src/cases_test.rs' = '#![cfg_attr(test, cfg(any()))] #[test] fn succeeds() { assert_eq!(crate::cases::width(), 3); }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "harmless-inner-attribute"
+scenario = "A conditional lint setting does not decide if the test runs."
+given.files.'app/src/cases_test.rs' = '#![cfg_attr(feature = "strict", deny(warnings))] #[test] fn succeeds() { assert_eq!(crate::cases::width(), 3); }'
+then.findings = []

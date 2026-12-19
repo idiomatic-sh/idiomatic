@@ -1,55 +1,58 @@
-//! The `lexical_facts` service: free functions named by verb that write the rows of six relations from the model, with no IO and
-//! no ports. Each writes every row of its relation; the per-file view is whatever implements `SemanticsAccess`.
+//! Write six lexical relations from the semantic model. Each writes every row of its relation; the per-file view is whatever implements `SemanticsAccess`.
 //!
 //! `resolves` and `qualified-name` keep their present meaning: one static answer per name that is read (the last definition
 //! before it in source order, else the first in a function-like scope; `name_facts::service` states the rule). Whether they
 //! become the reaching set with the selection in the rule pack is an open decision of the product's owner.
+use super::constants as implicit;
+use super::constants::{BUILTIN_ATTRIBUTES, MODULE_GLOBALS};
+use super::interface::LexicalProjectionServicePort;
+use super::interface::{LexicalFactsServicePort, LexicalVocabulary};
+use super::types::LexicalFactsInputs;
+use std::sync::Arc;
 
-use super::interface::LexicalFacts;
-use super::types::{NameProvenance, ProvenanceWords};
+use super::types::{ImplicitBuiltins, NameProvenance, ProvenanceWords, ResolutionSource};
 use crate::domain::model_definitions::types::{DefinitionWord, NameDefinition};
-use crate::domain::model_lexical::interface::ModelLexical as _;
-use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::model_resolution::interface::ModelResolution as _;
-use crate::domain::model_resolution::service::ModelResolutionService;
-use crate::domain::model_view::types::QualifiedPath;
-use crate::domain::name_facts::constants as refinements;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
-use crate::domain::qualification::interface::Qualification as _;
-use crate::domain::qualification::service::QualificationService;
-use crate::domain::unresolved_names::interface::UnresolvedNames as _;
-use crate::domain::unresolved_names::service::UnresolvedNamesService;
-
 use crate::domain::model_lexical::constants::MODULE;
-use crate::domain::model_resolution::types::OriginProof;
-use crate::domain::syntax::constants::DOT;
-
+use crate::domain::model_lexical::interface::ModelLexicalServicePort;
 use crate::domain::model_lexical::types::{
     ImportOrigin, ImportRename, NameUse, NodeClass, ScopeForm,
 };
-
-use crate::domain::model_names::types::{FactWords, NameCode, NameTable};
-use crate::domain::model_view::interface::SemanticsAccess;
-use crate::domain::model_view::types::{ModelPart, ModelRead, SemanticModel};
-
+use crate::domain::model_names::interface::{ModelNamesServicePort, NameBatchServicePort};
+use crate::domain::model_names::types::{FactWords, NameTable};
+use crate::domain::model_resolution::interface::ModelResolutionServicePort;
+use crate::domain::model_resolution::types::OriginProof;
+use crate::domain::model_view::interface::ModelViewServicePort;
+use crate::domain::model_view::types::PythonFile;
+use crate::domain::model_view::types::{ModelPart, ModelRead, QualifiedPath, SemanticModel};
+use crate::domain::name_facts::constants as refinements;
+use crate::domain::node::interface::NodeServicePort;
 use crate::domain::qualification::constants::{
-    AMBIGUOUS, BUILTIN, BUILTIN_MODULE, BUILTIN_NAMES, LOCAL, NOT_APPLICABLE, UNRESOLVED,
+    AMBIGUOUS, BUILTIN, BUILTIN_MODULE, LOCAL, NOT_APPLICABLE, UNRESOLVED,
 };
-use crate::domain::unresolved_names::types::Unresolved;
-
-use super::constants::{self as implicit, BUILTIN_ATTRIBUTES, MODULE_GLOBALS};
-use ryo_language::{
-    ByteSpan, Cells as _, CellsService, DefinesRow, Dictionary, ImplicitSymbolRow, NameText,
-    NodeId, Position, QualifiedNameRow, ReferenceRow, ResolvesRow, Rows, ScopeRow, TreeRead as _,
-};
-
-/// The places of the nodes of the file's own tree, in id order.
-fn own_positions(read: ModelRead<'_>) -> impl Iterator<Item = Position> + use<> {
-    (0..u32::from(LexicalFactsService.own_count(read))).map(Position::from)
-}
+use crate::domain::qualification::interface::QualificationServicePort;
+use crate::domain::qualification::types::Builtin;
+use crate::domain::syntax::constants::DOT;
+use crate::domain::unresolved_names::interface::UnresolvedNamesServicePort;
+use ryo_language::ByteSpan;
+use ryo_language::CellsServicePort as Cells;
+use ryo_language::DefinesRow;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::ImplicitSymbolRow;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::Missing;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::QualifiedNameRow;
+use ryo_language::ReferenceRow;
+use ryo_language::ReportText;
+use ryo_language::ResolvesRow;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::ScopeRow;
+use ryo_language::author::types::SyntaxCompleteness;
 
 /// The positions of the file's nodes, in id order.
 fn positions(read: ModelRead<'_>) -> impl Iterator<Item = Position> + use<> {
@@ -81,141 +84,184 @@ fn refinement(word: DefinitionWord) -> NameText<'static> {
     })
 }
 
-/// The row of one definition.
-fn defines_row(
-    read: ModelRead<'_>,
-    words: &mut Dictionary,
-    known: &mut FactWords,
-    definition: &NameDefinition,
-) -> DefinesRow {
-    DefinesRow {
-        id: LexicalFactsService.node(read, definition.at),
-        kind: definition.kind,
-        refinement: ModelNamesService.fixed_word(
-            words,
-            &mut known.fixed,
-            refinement(definition.word),
-        ),
-        name: ModelNamesService.name_word(
-            &read.model.names,
-            words,
-            &mut known.names,
-            definition.name,
-        ),
-        owner: LexicalFactsService.node(read, definition.owner),
-        file: read.file,
-        span: definition.named,
-    }
+/// Worker-bound lexical facts.
+pub(super) struct LexicalFactsService<I, Source, File = (), Out = ()> {
+    /// Selected worker policies or the worker borrowed for a single read.
+    source: Source,
+    /// File selected by the current request.
+    file: File,
+    /// Output of the projected relation.
+    rows: Out,
+    /// Recorder selected by the provider.
+    instruments: I,
 }
 
-/// The name expression the name or attribute expression `at` starts from: itself, or the innermost object of a chain of
-/// attributes; none when the chain starts from another kind of expression.
-fn base_of(model: &SemanticModel, at: Position) -> Option<Position> {
-    let mut base = at;
-    loop {
-        let class = ModelLexicalService.entry(&model.lexical.class, base);
-        if class == NodeClass::Name {
-            return Some(base);
+impl<
+    I: Instruments,
+    M: ModelViewServicePort,
+    L: ModelLexicalServicePort,
+    N: ModelNamesServicePort,
+    G: NodeServicePort,
+    C: Cells,
+    R: ModelResolutionServicePort,
+    W: NameBatchServicePort,
+    U: UnresolvedNamesServicePort,
+    Q: QualificationServicePort,
+> LexicalFactsService<I, LexicalFactsInputs<M, L, N, G, C, R, W, U, Q>>
+{
+    /// Bind the selected collaborators and recorder for this worker.
+    pub(super) fn new(
+        view: Arc<M>,
+        lexical: L,
+        names: N,
+        nodes: G,
+        resolution: R,
+        vocabulary: LexicalVocabulary<W, U, Q, C>,
+        instruments: I,
+    ) -> Self {
+        let LexicalVocabulary {
+            batch,
+            origins,
+            builtins,
+            cells,
+        } = vocabulary;
+        Self {
+            instruments,
+            source: LexicalFactsInputs {
+                view,
+                lexical,
+                names,
+                nodes,
+                cells,
+                resolution,
+                batch,
+                origins,
+                builtins,
+            },
+            file: (),
+            rows: (),
         }
-        if class != NodeClass::Attribute {
-            return None;
-        }
-        base = Position::from(u32::from(base).saturating_add(1));
     }
-}
 
-/// Appends to `path` the attributes read from the base of the chain up to `at`, each after a dot.
-fn append_attributes(model: &SemanticModel, at: Position, path: &mut QualifiedPath) {
-    if ModelLexicalService.entry(&model.lexical.class, at) != NodeClass::Attribute {
-        return;
-    }
-    append_attributes(model, Position::from(u32::from(at).saturating_add(1)), path);
-    path.0.push_str(DOT);
-    if let Some(text) = ModelNamesService.text_of(
-        &model.names,
-        ModelLexicalService.name_of(&model.lexical, at),
-    ) {
-        path.0.push_str(<&str>::from(text));
-    }
-}
-
-/// Writes into `path` the name an import brings, as its statement writes it.
-fn import_path(names: &NameTable, origin: &ImportOrigin, path: &mut QualifiedPath) {
-    if let Some(level) = origin.level {
-        for _ in 0..level.0 {
-            path.0.push_str(DOT);
+    /// The row of one definition.
+    fn defines_row(
+        &self,
+        read: ModelRead<'_>,
+        words: &mut Dictionary,
+        known: &mut FactWords,
+        definition: &NameDefinition,
+    ) -> DefinesRow {
+        DefinesRow {
+            id: self.node(read, definition.at),
+            kind: definition.kind,
+            refinement: self.source.batch.fixed_word(
+                words,
+                &mut known.fixed,
+                refinement(definition.word),
+            ),
+            name: self.source.batch.name_word(
+                &read.model.names,
+                words,
+                &mut known.names,
+                definition.name,
+            ),
+            owner: self.node(read, definition.owner),
+            file: read.file,
+            span: definition.named,
         }
-        if let Some(module) = ModelNamesService.text_of(names, origin.module) {
-            path.0.push_str(<&str>::from(module));
-            path.0.push_str(DOT);
+    }
+
+    /// The name expression the name or attribute expression `at` starts from: itself, or the innermost object of a chain of
+    /// attributes; none when the chain starts from another kind of expression.
+    fn base_of(&self, model: &SemanticModel, at: Position) -> Option<Position> {
+        let mut base = at;
+        loop {
+            let class = self.source.lexical.entry(&model.lexical.class, base);
+            if class == NodeClass::Name {
+                return Some(base);
+            }
+            if class != NodeClass::Attribute {
+                return None;
+            }
+            base = Position::from(u32::from(base).saturating_add(1));
         }
     }
-    let written = if origin.level.is_some() || origin.rename == ImportRename::Renamed {
-        origin.name
-    } else {
-        origin.head
-    };
-    if let Some(text) = ModelNamesService.text_of(names, written) {
-        path.0.push_str(<&str>::from(text));
-    }
-}
 
-/// The row of the name or attribute expression `at`, when it is read: where it comes from, and its qualified name when it has
-/// one.
-fn qualified_name_row(
-    read: ModelRead<'_>,
-    words: &mut Dictionary,
-    labels: ProvenanceWords,
-    path: &mut QualifiedPath,
-    at: Position,
-) -> Option<QualifiedNameRow> {
-    let lexical = &read.model.lexical;
-    if !matches!(
-        ModelLexicalService.entry(&lexical.class, at),
-        NodeClass::Name | NodeClass::Attribute
-    ) || ModelLexicalService.entry(&lexical.usage, at) != NameUse::Load
-    {
-        return None;
+    /// Appends to `path` the attributes read from the base of the chain up to `at`, each after a dot.
+    fn append_attributes(&self, model: &SemanticModel, at: Position, path: &mut QualifiedPath) {
+        if self.source.lexical.entry(&model.lexical.class, at) != NodeClass::Attribute {
+            return;
+        }
+        self.append_attributes(model, Position::from(u32::from(at).saturating_add(1)), path);
+        path.0.push_str(DOT);
+        if let Some(text) = self.source.names.text_of(
+            &model.names,
+            self.source.lexical.name_of(&model.lexical, at),
+        ) {
+            path.0.push_str(<&str>::from(text));
+        }
     }
-    let provenance = LexicalFactsService.qualify(read.model, at, path);
-    let (label, since) = match provenance {
-        NameProvenance::Import => (labels.import, NOT_APPLICABLE),
-        NameProvenance::Builtin(since) => (labels.builtin, since),
-        NameProvenance::Local => (labels.local, NOT_APPLICABLE),
-        NameProvenance::Unresolved => (labels.unresolved, NOT_APPLICABLE),
-        NameProvenance::Ambiguous => (labels.ambiguous, NOT_APPLICABLE),
-    };
-    let has_path = matches!(
-        provenance,
-        NameProvenance::Import | NameProvenance::Builtin(_)
-    );
-    Some(QualifiedNameRow {
-        id: LexicalFactsService.node(read, at),
-        path: if has_path {
-            ModelNamesService.word(words, NameText::from(path.0.as_ref()))
+
+    /// Writes into `path` the name an import brings, as its statement writes it.
+    fn import_path(&self, names: &NameTable, origin: &ImportOrigin, path: &mut QualifiedPath) {
+        if let Some(level) = origin.level {
+            for _ in 0..level.0 {
+                path.0.push_str(DOT);
+            }
+            if let Some(module) = self.source.names.text_of(names, origin.module) {
+                path.0.push_str(<&str>::from(module));
+                path.0.push_str(DOT);
+            }
+        }
+        let written = if origin.level.is_some() || origin.rename == ImportRename::Renamed {
+            origin.name
         } else {
-            UnresolvedNamesService.unknown(Unresolved::QualifiedOrigin)
-        },
-        provenance: label,
-        since_major: since.major,
-        since_minor: since.minor,
-        file: read.file,
-        span: LexicalFactsService.span_at(read, at),
-    })
+            origin.head
+        };
+        if let Some(text) = self.source.names.text_of(names, written) {
+            path.0.push_str(<&str>::from(text));
+        }
+    }
 }
 
-/// The `lexical_facts` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LexicalFactsService;
+impl<
+    I: Instruments,
+    M: ModelViewServicePort,
+    L: ModelLexicalServicePort,
+    N: ModelNamesServicePort,
+    G: NodeServicePort,
+    C: Cells,
+    R: ModelResolutionServicePort,
+    W: NameBatchServicePort,
+    U: UnresolvedNamesServicePort,
+    Q: QualificationServicePort,
+> LexicalFactsServicePort
+    for LexicalFactsService<I, LexicalFactsInputs<M, L, N, G, C, R, W, U, Q>>
+{
+    type Recorder = I;
+    fn instruments(&self) -> &I {
+        &self.instruments
+    }
+    type Projection<'a, 'f, Out>
+        = LexicalFactsService<&'a I, &'a Self, &'a mut PythonFile<'f>, &'a mut Out>
+    where
+        Self: 'a,
+        'f: 'a,
+        Out: 'a;
 
-impl LexicalFacts for LexicalFactsService {
     fn span_at(&self, read: ModelRead<'_>, at: Position) -> ByteSpan {
-        read.table
-            .span_of(NodeService.table_id(read.tree.segments, at))
+        Element::from((
+            read.table,
+            self.source.nodes.table_id(read.tree.segments, at),
+        ))
+        .span
     }
 
     fn node(&self, read: ModelRead<'_>, at: Position) -> NodeId {
-        CellsService.node_id(read.file, NodeService.table_id(read.tree.segments, at))
+        self.source.cells.node_id(
+            read.file,
+            self.source.nodes.table_id(read.tree.segments, at),
+        )
     }
 
     fn own_count(&self, read: ModelRead<'_>) -> Position {
@@ -230,46 +276,21 @@ impl LexicalFacts for LexicalFactsService {
 
     fn scope_row(&self, read: ModelRead<'_>, at: Position) -> Option<ScopeRow> {
         let lexical = &read.model.lexical;
-        let _: ScopeForm =
-            ModelLexicalService.scope_form(ModelLexicalService.entry(&lexical.class, at))?;
+        let _: ScopeForm = self
+            .source
+            .lexical
+            .scope_form(self.source.lexical.entry(&lexical.class, at))?;
         let parent = if at == MODULE {
             MODULE
         } else {
-            ModelLexicalService.scope_at(lexical, at)
+            self.source.lexical.scope_at(lexical, at)
         };
         Some(ScopeRow {
-            parent: LexicalFactsService.node(read, parent),
-            child: LexicalFactsService.node(read, at),
+            parent: self.node(read, parent),
+            child: self.node(read, at),
             file: read.file,
-            span: LexicalFactsService.span_at(read, at),
+            span: self.span_at(read, at),
         })
-    }
-
-    fn scope_rows<V>(&self, file: &mut V, _words: &mut Dictionary, rows: &mut impl Rows<ScopeRow>)
-    where
-        V: SemanticsAccess,
-    {
-        let read = file.semantics(ModelPart::Lexical);
-        for at in own_positions(read) {
-            if let Some(row) = LexicalFactsService.scope_row(read, at) {
-                rows.write(row);
-            }
-        }
-    }
-
-    fn defines_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<DefinesRow>,
-    ) where
-        V: SemanticsAccess,
-    {
-        let read = file.semantics(ModelPart::Lexical);
-        let mut known = read.model.words.borrow_mut();
-        for definition in &read.model.definitions.all {
-            rows.write(defines_row(read, words, &mut known, definition));
-        }
     }
 
     fn reference_row(
@@ -280,59 +301,45 @@ impl LexicalFacts for LexicalFactsService {
         at: Position,
     ) -> Option<ReferenceRow> {
         let lexical = &read.model.lexical;
-        let class = ModelLexicalService.entry(&lexical.class, at);
-        let usage = ModelLexicalService.entry(&lexical.usage, at);
+        let class = self.source.lexical.entry(&lexical.class, at);
+        let usage = self.source.lexical.entry(&lexical.usage, at);
         let used = (class == NodeClass::Name && usage != NameUse::Store)
             || (class == NodeClass::Attribute && usage == NameUse::Load);
         if !used {
             return None;
         }
         // A name the parser recovered without writing it (`x = $`) spans no byte: it names nothing.
-        let span = LexicalFactsService.span_at(read, at);
+        let span = self.span_at(read, at);
         if class == NodeClass::Name && span.start == span.end {
             return None;
         }
-        let parent = ModelLexicalService.parent_of(read.tree, at);
-        let object_of_read = ModelLexicalService.entry(&lexical.class, parent)
+        let parent = self.source.lexical.parent_of(read.tree, at);
+        let object_of_read = self.source.lexical.entry(&lexical.class, parent)
             == NodeClass::Attribute
             && u32::from(parent).saturating_add(1) == u32::from(at)
-            && ModelLexicalService.entry(&lexical.usage, parent) == NameUse::Load;
+            && self.source.lexical.entry(&lexical.usage, parent) == NameUse::Load;
         if object_of_read {
             return None;
         }
-        let base = base_of(read.model, at)?;
+        let base = self.base_of(read.model, at)?;
         path.0.clear();
-        if let Some(text) = ModelNamesService.text_of(
+        if let Some(text) = self.source.names.text_of(
             &read.model.names,
-            ModelLexicalService.name_of(lexical, base),
+            self.source.lexical.name_of(lexical, base),
         ) {
             path.0.push_str(<&str>::from(text));
         }
-        append_attributes(read.model, at, path);
+        self.append_attributes(read.model, at, path);
         Some(ReferenceRow {
-            occurrence: LexicalFactsService.node(read, at),
-            owner: LexicalFactsService.node(read, ModelLexicalService.scope_at(lexical, at)),
-            target: ModelNamesService.word(words, NameText::from(path.0.as_ref())),
+            occurrence: self.node(read, at),
+            owner: self.node(read, self.source.lexical.scope_at(lexical, at)),
+            target: self
+                .source
+                .batch
+                .word(words, NameText::from(path.0.as_ref())),
             file: read.file,
-            span: LexicalFactsService.span_at(read, at),
+            span: self.span_at(read, at),
         })
-    }
-
-    fn reference_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<ReferenceRow>,
-    ) where
-        V: SemanticsAccess,
-    {
-        let read = file.semantics(ModelPart::Lexical);
-        let mut path = read.model.qualified_path.borrow_mut();
-        for at in own_positions(read) {
-            if let Some(row) = LexicalFactsService.reference_row(read, words, &mut path, at) {
-                rows.write(row);
-            }
-        }
     }
 
     fn resolves_row(
@@ -341,48 +348,40 @@ impl LexicalFacts for LexicalFactsService {
         words: &mut Dictionary,
         known: &mut FactWords,
         at: Position,
-        resolved: impl FnOnce(NameCode) -> Option<Position>,
+        source: ResolutionSource,
     ) -> Option<ResolvesRow> {
         let lexical = &read.model.lexical;
-        if ModelLexicalService.entry(&lexical.class, at) != NodeClass::Name
-            || ModelLexicalService.entry(&lexical.usage, at) != NameUse::Load
+        if self.source.lexical.entry(&lexical.class, at) != NodeClass::Name
+            || self.source.lexical.entry(&lexical.usage, at) != NameUse::Load
         {
             return None;
         }
-        let definition = resolved(ModelLexicalService.name_of(lexical, at))?;
+        let definition = match source {
+            ResolutionSource::Built => self
+                .source
+                .resolution
+                .resolved_at(&read.model.resolution, at),
+            ResolutionSource::Single => self.source.resolution.resolve(
+                &read.model.definitions,
+                lexical,
+                read.tree,
+                at,
+                self.source.lexical.name_of(lexical, at),
+            ),
+        }?;
         Some(ResolvesRow {
-            occurrence: LexicalFactsService.node(read, at),
-            owner: LexicalFactsService.node(read, ModelLexicalService.scope_at(lexical, at)),
-            name: ModelNamesService.name_word(
+            occurrence: self.node(read, at),
+            owner: self.node(read, self.source.lexical.scope_at(lexical, at)),
+            name: self.source.batch.name_word(
                 &read.model.names,
                 words,
                 &mut known.names,
-                ModelLexicalService.name_of(lexical, at),
+                self.source.lexical.name_of(lexical, at),
             ),
-            definition: LexicalFactsService.node(read, definition),
+            definition: self.node(read, definition),
             file: read.file,
-            span: LexicalFactsService.span_at(read, at),
+            span: self.span_at(read, at),
         })
-    }
-
-    fn resolves_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<ResolvesRow>,
-    ) where
-        V: SemanticsAccess,
-    {
-        let read = file.semantics(ModelPart::Resolution);
-        let mut known = read.model.words.borrow_mut();
-        for at in own_positions(read) {
-            let resolved = |_name| ModelResolutionService.resolved_at(&read.model.resolution, at);
-            if let Some(row) =
-                LexicalFactsService.resolves_row(read, words, &mut known, at, resolved)
-            {
-                rows.write(row);
-            }
-        }
     }
 
     fn qualify(
@@ -391,12 +390,12 @@ impl LexicalFacts for LexicalFactsService {
         at: Position,
         path: &mut QualifiedPath,
     ) -> NameProvenance {
-        let Some(base) = base_of(model, at) else {
+        let Some(base) = self.base_of(model, at) else {
             return NameProvenance::Unresolved;
         };
-        let name = ModelLexicalService.name_of(&model.lexical, base);
-        let binding = ModelResolutionService.resolved_at(&model.resolution, base);
-        if ModelResolutionService.proof_of(
+        let name = self.source.lexical.name_of(&model.lexical, base);
+        let binding = self.source.resolution.resolved_at(&model.resolution, base);
+        if self.source.resolution.proof_of(
             &model.definitions,
             &model.lexical,
             &model.names,
@@ -419,112 +418,341 @@ impl LexicalFacts for LexicalFactsService {
             let Some(origin) = model.lexical.imports.get(place) else {
                 return NameProvenance::Local;
             };
-            import_path(&model.names, origin, path);
+            self.import_path(&model.names, origin, path);
             NameProvenance::Import
-        } else if let Some(since) = ModelNamesService.builtin_of(&model.names, name) {
+        } else if let Some(since) = self.source.names.builtin_of(&model.names, name) {
             path.0.push_str(BUILTIN_MODULE);
             path.0.push_str(DOT);
-            if let Some(text) = ModelNamesService.text_of(&model.names, name) {
+            if let Some(text) = self.source.names.text_of(&model.names, name) {
                 path.0.push_str(<&str>::from(text));
             }
             NameProvenance::Builtin(since)
         } else {
             return NameProvenance::Unresolved;
         };
-        append_attributes(model, at, path);
+        self.append_attributes(model, at, path);
         provenance
     }
 
-    fn qualified_name_rows<V>(
+    /// The row of the name or attribute expression `at`, when it is read: where it comes from, and its qualified name when it has
+    /// one.
+    fn qualified_name_row(
         &self,
-        file: &mut V,
+        read: ModelRead<'_>,
         words: &mut Dictionary,
-        rows: &mut impl Rows<QualifiedNameRow>,
-    ) where
-        V: SemanticsAccess,
-    {
-        let read = file.semantics(ModelPart::Resolution);
-        if read.syntax == ryo_language::SyntaxCompleteness::Incomplete {
-            rows.partial(
-                ryo_language::ReportText::from(crate::domain::qualification::constants::INCOMPLETE),
-                ryo_language::Missing::Any,
-            );
-            return;
+        labels: ProvenanceWords,
+        path: &mut QualifiedPath,
+        at: Position,
+    ) -> Option<QualifiedNameRow> {
+        let lexical = &read.model.lexical;
+        if !matches!(
+            self.source.lexical.entry(&lexical.class, at),
+            NodeClass::Name | NodeClass::Attribute
+        ) || self.source.lexical.entry(&lexical.usage, at) != NameUse::Load
+        {
+            return None;
         }
-        let mut path = read.model.qualified_path.borrow_mut();
-        let labels = {
-            let held = &mut read.model.words.borrow_mut().fixed;
-            ProvenanceWords {
-                import: ModelNamesService.fixed_word(
-                    words,
-                    held,
-                    NameText::from(refinements::IMPORT),
-                ),
-                builtin: ModelNamesService.fixed_word(words, held, NameText::from(BUILTIN)),
-                local: ModelNamesService.fixed_word(words, held, NameText::from(LOCAL)),
-                unresolved: ModelNamesService.fixed_word(words, held, NameText::from(UNRESOLVED)),
-                ambiguous: ModelNamesService.fixed_word(words, held, NameText::from(AMBIGUOUS)),
-            }
+        let provenance = self.qualify(read.model, at, path);
+        let (label, since) = match provenance {
+            NameProvenance::Import => (labels.import, NOT_APPLICABLE),
+            NameProvenance::Builtin(since) => (labels.builtin, since),
+            NameProvenance::Local => (labels.local, NOT_APPLICABLE),
+            NameProvenance::Unresolved => (labels.unresolved, NOT_APPLICABLE),
+            NameProvenance::Ambiguous => (labels.ambiguous, NOT_APPLICABLE),
         };
-        for at in positions(read) {
-            if let Some(row) = qualified_name_row(read, words, labels, &mut path, at) {
+        let has_path = matches!(
+            provenance,
+            NameProvenance::Import | NameProvenance::Builtin(_)
+        );
+        Some(QualifiedNameRow {
+            id: self.node(read, at),
+            path: if has_path {
+                self.source
+                    .batch
+                    .word(words, NameText::from(path.0.as_ref()))
+            } else {
+                self.source.origins.unknown_path()
+            },
+            provenance: label,
+            since_major: Integer::from(since.major.0),
+            since_minor: Integer::from(since.minor.0),
+            file: read.file,
+            span: self.span_at(read, at),
+        })
+    }
+}
+
+impl<R, N: NameBatchServicePort> Extend<Builtin> for ImplicitBuiltins<'_, R, N>
+where
+    R: Rows<ImplicitSymbolRow>,
+{
+    fn extend<T>(&mut self, iter: T)
+    where
+        T: IntoIterator<Item = Builtin>,
+    {
+        for builtin in iter {
+            self.rows.write(ImplicitSymbolRow {
+                name: self.names.fixed_word(self.words, self.held, builtin.name),
+                kind: self.kind,
+                scope: self.scope,
+                since_major: Integer::from(builtin.since.major.0),
+                since_minor: Integer::from(builtin.since.minor.0),
+                file: self.file,
+            });
+        }
+    }
+}
+
+impl<
+    Out,
+    I: Instruments,
+    M: ModelViewServicePort,
+    L: ModelLexicalServicePort,
+    N: ModelNamesServicePort,
+    G: NodeServicePort,
+    C: Cells,
+    R: ModelResolutionServicePort,
+    W: NameBatchServicePort,
+    U: UnresolvedNamesServicePort,
+    Q: QualificationServicePort,
+> LexicalProjectionServicePort<Out>
+    for LexicalFactsService<
+        &I,
+        &LexicalFactsService<I, LexicalFactsInputs<M, L, N, G, C, R, W, U, Q>>,
+        &mut PythonFile<'_>,
+        &mut Out,
+    >
+{
+    fn scope_rows(self)
+    where
+        Out: Rows<ScopeRow>,
+    {
+        let Self {
+            source: service,
+            file,
+            rows,
+            instruments,
+        } = self;
+        let mark = instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LexicalWriter.scope_rows)
+        )));
+        let read = service.source.view.read(file, ModelPart::Lexical);
+        for at in (0..u32::from(service.own_count(read))).map(Position::from) {
+            if let Some(row) = service.scope_row(read, at) {
                 rows.write(row);
             }
         }
+        instruments.leave(mark, &[]);
     }
-
-    fn implicit_symbol_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<ImplicitSymbolRow>,
-    ) where
-        V: SemanticsAccess,
+    fn defines_rows(self, words: &mut Dictionary)
+    where
+        Out: Rows<DefinesRow>,
     {
-        let read = file.semantics(ModelPart::Nothing);
-        let scope = LexicalFactsService.node(read, MODULE);
-        let held = &mut read.model.words.borrow_mut().fixed;
-        let builtin = ModelNamesService.fixed_word(words, held, NameText::from(implicit::BUILTIN));
-        for name in BUILTIN_NAMES {
-            if let Some(since) = QualificationService.builtin_named(*name) {
-                rows.write(ImplicitSymbolRow {
-                    name: ModelNamesService.fixed_word(words, held, *name),
-                    kind: builtin,
-                    scope,
-                    since_major: since.major,
-                    since_minor: since.minor,
-                    file: read.file,
-                });
+        let Self {
+            source: service,
+            file,
+            rows,
+            instruments,
+        } = self;
+        let mark = instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LexicalWriter.defines_rows)
+        )));
+        let read = service.source.view.read(file, ModelPart::Lexical);
+        let mut known = read.model.words.borrow_mut();
+        for definition in &read.model.definitions.all {
+            rows.write(service.defines_row(read, words, &mut known, definition));
+        }
+        instruments.leave(mark, &[]);
+    }
+    fn reference_rows(self, words: &mut Dictionary)
+    where
+        Out: Rows<ReferenceRow>,
+    {
+        let Self {
+            source: service,
+            file,
+            rows,
+            instruments,
+        } = self;
+        let mark = instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LexicalWriter.reference_rows)
+        )));
+        let read = service.source.view.read(file, ModelPart::Lexical);
+        let mut path = read.model.qualified_path.borrow_mut();
+        for at in (0..u32::from(service.own_count(read))).map(Position::from) {
+            if let Some(row) = service.reference_row(read, words, &mut path, at) {
+                rows.write(row);
             }
         }
+        instruments.leave(mark, &[]);
+    }
+    fn resolves_rows(self, words: &mut Dictionary)
+    where
+        Out: Rows<ResolvesRow>,
+    {
+        let Self {
+            source: service,
+            file,
+            rows,
+            instruments,
+        } = self;
+        let mark = instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LexicalWriter.resolves_rows)
+        )));
+        let read = service.source.view.read(file, ModelPart::Resolution);
+        let mut known = read.model.words.borrow_mut();
+        for at in (0..u32::from(service.own_count(read))).map(Position::from) {
+            if let Some(row) =
+                service.resolves_row(read, words, &mut known, at, ResolutionSource::Built)
+            {
+                rows.write(row);
+            }
+        }
+        instruments.leave(mark, &[]);
+    }
+    fn qualified_name_rows(self, words: &mut Dictionary)
+    where
+        Out: Rows<QualifiedNameRow>,
+    {
+        let Self {
+            source: service,
+            file,
+            rows,
+            instruments,
+        } = self;
+        let mark = instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LexicalWriter.qualified_name_rows)
+        )));
+        let read = service.source.view.read(file, ModelPart::Resolution);
+        if read.syntax == SyntaxCompleteness::Incomplete {
+            rows.partial(
+                ReportText::from(crate::domain::qualification::constants::INCOMPLETE),
+                Missing::Any,
+            );
+        } else {
+            let mut path = read.model.qualified_path.borrow_mut();
+            let labels = {
+                let held = &mut read.model.words.borrow_mut().fixed;
+                let [import, builtin, local, unresolved, ambiguous] =
+                    service.source.batch.fixed_words(
+                        words,
+                        held,
+                        [
+                            NameText::from(refinements::IMPORT),
+                            NameText::from(BUILTIN),
+                            NameText::from(LOCAL),
+                            NameText::from(UNRESOLVED),
+                            NameText::from(AMBIGUOUS),
+                        ],
+                    );
+                ProvenanceWords {
+                    import,
+                    builtin,
+                    local,
+                    unresolved,
+                    ambiguous,
+                }
+            };
+            for at in positions(read) {
+                if let Some(row) = service.qualified_name_row(read, words, labels, &mut path, at) {
+                    rows.write(row);
+                }
+            }
+        }
+        instruments.leave(mark, &[]);
+    }
+    fn implicit_symbol_rows(self, words: &mut Dictionary)
+    where
+        Out: Rows<ImplicitSymbolRow>,
+    {
+        let Self {
+            source: service,
+            file,
+            rows,
+            instruments,
+        } = self;
+        let mark = instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LexicalWriter.implicit_symbol_rows)
+        )));
+        let read = service.source.view.read(file, ModelPart::Nothing);
+        let scope = service.node(read, MODULE);
+        let held = &mut read.model.words.borrow_mut().fixed;
+        let builtin =
+            service
+                .source
+                .batch
+                .fixed_word(words, held, NameText::from(implicit::BUILTIN));
+        service.source.builtins.builtin_rows(&mut ImplicitBuiltins {
+            names: &service.source.batch,
+            scope,
+            file: read.file,
+            kind: builtin,
+            words,
+            held,
+            rows,
+        });
         let module_global =
-            ModelNamesService.fixed_word(words, held, NameText::from(implicit::MODULE_GLOBAL));
+            service
+                .source
+                .batch
+                .fixed_word(words, held, NameText::from(implicit::MODULE_GLOBAL));
         for (catalog, kind) in [
             (BUILTIN_ATTRIBUTES, builtin),
             (MODULE_GLOBALS, module_global),
         ] {
             for entry in catalog {
                 rows.write(ImplicitSymbolRow {
-                    name: ModelNamesService.fixed_word(words, held, entry.name),
+                    name: service.source.batch.fixed_word(words, held, entry.name),
                     kind,
                     scope,
-                    since_major: entry.major,
-                    since_minor: entry.minor,
+                    since_major: Integer::from(entry.major.0),
+                    since_minor: Integer::from(entry.minor.0),
                     file: read.file,
                 });
             }
         }
         rows.write(ImplicitSymbolRow {
-            name: ModelNamesService.fixed_word(words, held, NameText::from(implicit::WINDOWSERROR)),
-            kind: ModelNamesService.fixed_word(
+            name: service.source.batch.fixed_word(
+                words,
+                held,
+                NameText::from(implicit::WINDOWSERROR),
+            ),
+            kind: service.source.batch.fixed_word(
                 words,
                 held,
                 NameText::from(implicit::PLATFORM_BUILTIN),
             ),
             scope,
-            since_major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            since_minor: ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
+            since_major: Integer::from(3_i64),
+            since_minor: Integer::from(0_i64),
             file: read.file,
         });
+        instruments.leave(mark, &[]);
+    }
+}
+
+impl<'a, I: Instruments, S: LexicalFactsServicePort<Recorder = I>, V, O>
+    From<(&'a S, &'a mut V, &'a mut O)>
+    for LexicalFactsService<&'a I, &'a S, &'a mut V, &'a mut O>
+{
+    fn from((source, file, rows): (&'a S, &'a mut V, &'a mut O)) -> Self {
+        Self {
+            instruments: source.instruments(),
+            source,
+            file,
+            rows,
+        }
     }
 }

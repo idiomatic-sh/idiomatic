@@ -1,0 +1,64 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.rs"
+roles = ["input"]
+sha256 = "21417f01282e0fdeac7f36de5b3393e9bd09e0ba1e80d6cb225de98fe1f311d0"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "e285a55ab7b0bf41d7f4240a343280e211d70942d5095a3b6a3ff3d87f74f23a"
+
+[components]
+"worker.reset" = "src/domain/buffers/service.rs"
+"model.line_starts" = "src/domain/model/service.rs"
+"fill.source_location" = "src/domain/relations/collections/relations/source_location/item.rs"
+
+[operations]
+"worker.reset" = 1
+"model.line_starts" = 1
+"fill.source_location" = 1
+
+[[points]]
+operation = "fill.source_location"
+point = "ryo_rust::domain::relations::collections::relations::source_location::item::SourceLocationItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"worker.reset" = ["decoded-rows"]
+"model.line_starts" = ["decoded-rows"]
+"fill.source_location" = ["decoded-rows"]
+
+[entry_clocks]
+"worker.reset" = "ryo_rust::domain::buffers::service::BuffersService.reset_after_file"
+"model.line_starts" = "ryo_rust::domain::model::service::RustLineIndex.line_starts"
+
+[[points]]
+operation = "model.line_starts"
+point = "ryo_rust::domain::model::service::RustLineIndex.line_starts"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.source_location"
+point = "ryo_rust::domain::model::service::RustLineIndex.line_starts"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "worker.reset"
+point = "ryo_rust::domain::buffers::service::BuffersService.reset_after_file"
+# A successful nonempty Rust parse populated the token bitset. No token positions or scratch bytes may survive.
+calls = 1
+counts = { remaining_text_bytes = 0, remaining_token_words = 0 }
+
+[[points]]
+operation = "fill.source_location"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
+calls = 15
+counts = {}

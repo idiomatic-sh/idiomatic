@@ -3,16 +3,13 @@
 
 use crate::domain::model::types::Sections;
 use crate::domain::syntax::types::{Kind, Level};
-use ryo_language::{ByteSlice, Count, FileId, FileTree, Offset, SourcePath};
+use ryo_language::Count;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
 use std::collections::HashMap;
-
-/// The Markdown language as the engine walks it, over the ports `P` its walk calls. Its fillers call no port, so a `fills!` item names
-/// the language with none (`MarkdownWalk`), and the same fillers serve the walk an edge composes over its ports.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct MarkdownWalk<P = ()> {
-    /// The ports the walk calls.
-    pub(crate) ports: P,
-}
 
 /// Reusable text buffer formatted by relation fillers for one row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -83,10 +80,10 @@ pub(crate) struct DefinitionRecord {
 }
 
 /// A walked file's syntax: its file tree in place, its bytes, its file id, its path, and decoded token texts.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct MarkdownSyntax<'f> {
     /// The finished file tree.
-    pub(crate) table: &'f FileTree,
+    pub(crate) table: &'f FileColumns,
     /// The bytes of the file.
     pub(crate) text: ByteSlice<'f>,
     /// The number the run gave the file.
@@ -145,13 +142,20 @@ pub(crate) struct WalkBuffers {
     pub(crate) pending_state: PendingCarry,
 }
 
-/// The buffers a worker keeps from file to file: refilled for each file, never reallocated.
+/// Decodings and event stacks reused by the worker's syntax reader.
 #[derive(Debug, Default)]
-pub(crate) struct MarkdownScratch {
+pub(crate) struct ParserScratch {
     /// What the library decoded of the tokens of the file in hand.
     pub(crate) decodings: Decodings,
     /// Reusable event-walking buffers for the parser adapter.
     pub(crate) walk: WalkBuffers,
+}
+
+/// The buffers a worker keeps from file to file: refilled for each file, never reallocated.
+#[derive(Debug, Default)]
+pub(crate) struct MarkdownScratch {
+    /// Buffers lent only to the bound parser.
+    pub(crate) parser: ParserScratch,
     /// The sections.
     pub(crate) sections: Sections,
     /// The text a filler builds for one row.
@@ -168,6 +172,7 @@ pub(crate) struct MarkdownScratch {
 /// every token as it is written, so the text the engine reads of a token is what the file says and what the library decoded is
 /// what a filler asks for.
 #[derive(Debug, Default)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub(crate) struct Decodings {
     /// Where each decoded token's text is in `text`, by the token's first and last byte.
     pub(crate) places: HashMap<TokenSpan, TextSlice>,
@@ -188,4 +193,15 @@ pub(crate) struct SectionedFile<'a> {
     pub(crate) target_joined: &'a mut JoinedTarget,
     /// Reusable segment range buffer for relative target normalization.
     pub(crate) target_parts: &'a mut Vec<TextSlice>,
+}
+
+/// Collaborators retained by a view worker between files.
+#[derive(Clone, Debug)]
+pub(super) struct ViewPorts<C, T, D> {
+    /// Worker dictionary operations.
+    pub(super) dictionaries: D,
+    /// The worker's encoding for node and owner columns.
+    pub(super) node_id: C,
+    /// Worker-bound targets operations.
+    pub(super) targets: T,
 }

@@ -1,11 +1,16 @@
 //! Local fixture contract types owned by `idiomatic-sh-ryo-json` unit tests.
 
-use ryo_language::{
-    CellWord, FilePath, FileProject, Instruments, Integer, KindBits, MeasurementCount,
-    ObservedEntries, ObservedEntryState, Offset, OutcomeName, PointName, Position,
-    ProjectSearchScope, Relation, TableFill,
-};
-use std::path::Path;
+use ryo_language::CellWord;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::KindBits;
+use ryo_language::MeasurementCount;
+use ryo_language::Offset;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::TableFillServicePort as TableFill;
 
 /// In-memory columnar sink counting pushed columns and row lengths for unit tests.
 #[derive(Debug, Default)]
@@ -36,27 +41,6 @@ impl Instruments for QuietKit {
     fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
-}
-
-/// Empty `FileProject` double for unit-test walks.
-#[derive(Debug, Default)]
-pub(crate) struct EmptyProject {
-    /// Default search scope.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Missing
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
 }
 
 /// One-based line and column coordinate.
@@ -126,7 +110,7 @@ pub(crate) struct Count(pub(crate) i64);
 /// Node position constructor for `expected.rs`.
 #[must_use = "constructs an expected node position"]
 pub(crate) const fn node(place: u32) -> Position {
-    ryo_language::position_from_le_bytes(place.to_le_bytes())
+    Position(place)
 }
 
 /// Text constructor for `expected.rs`.

@@ -1,17 +1,13 @@
 //! Unit tests for manifest value types (`ManifestText`, `ManifestInput`, `ManifestReader`, `Support`).
-
-use super::types::{
-    ManifestInput, ManifestReader, ManifestText, ProjectRequest, Support, SupportAnswer,
-};
-use crate::author::concepts::symbol_table::types::Symbols;
+use super::interface::ManifestReader;
+use super::types::{ManifestInput, ManifestText, ProjectRequest, Support, SupportAnswer};
 use crate::author::types::{
     GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository, RootPath,
 };
 use core::marker::PhantomData;
-use ryo_relations::workspace_member::{WorkspaceMember, WorkspaceMemberRow};
-use ryo_relations::{AbsenceCause, Rows};
-
-fn noop_read(_: &ManifestInput<'_, ()>, _: &mut Symbols, _: &mut dyn Rows<WorkspaceMemberRow>) {}
+use instrumentation::Off;
+use ryo_relations::catalog::schema::WorkspaceMember;
+use ryo_relations::terms::types::AbsenceCause;
 
 #[test]
 fn manifest_types_round_trip_and_format() {
@@ -23,16 +19,20 @@ fn manifest_types_round_trip_and_format() {
         "ManifestText converts to String"
     );
 
+    let root = RootPath::from("/repo".to_owned());
+    let search_scope = ProjectSearchScope::Undeclared;
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
     let request = ProjectRequest {
-        root: RootPath::from("/repo".to_owned()),
+        root: &root,
         repository: Repository::Given,
-        search_scope: ProjectSearchScope::Undeclared,
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
-        manifests: Vec::new(),
-        files: Vec::new(),
-        notes: Vec::new(),
-        wanted: Vec::new(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[],
     };
     let derived = ();
     let input = ManifestInput {
@@ -45,24 +45,23 @@ fn manifest_types_round_trip_and_format() {
         "ManifestInput implements Debug"
     );
 
-    let reader = ManifestReader::<WorkspaceMember> {
-        read: noop_read,
+    let reader = ManifestReader::<WorkspaceMember, (), Off>::Declared {
+        read: |_, _, _, _| {},
         relation: PhantomData,
     };
-    let reader_copy = reader;
     assert!(
-        format!("{reader_copy:?}").contains("ManifestReader"),
-        "ManifestReader implements Copy and Debug"
+        format!("{reader:?}").contains("ManifestReader"),
+        "ManifestReader implements Debug"
     );
 
     let reads = Support::reads(reader);
     assert!(
-        matches!(reads.as_answer(), SupportAnswer::Reads(_)),
+        matches!(<&SupportAnswer<_>>::from(&reads), SupportAnswer::Reads(_)),
         "Support::reads stores Reads"
     );
-    let absent = Support::<()>::absent(AbsenceCause::NoManifests);
+    let absent = Support::<()>::from(AbsenceCause::NoManifests);
     assert_eq!(
-        absent.as_answer(),
+        <&SupportAnswer<_>>::from(&absent),
         &SupportAnswer::NotInThisLanguage(AbsenceCause::NoManifests),
         "Support::absent stores AbsenceCause"
     );

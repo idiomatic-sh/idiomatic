@@ -1,73 +1,111 @@
 //! Contract, owner-thread, nested-spread, panic-abort, `WorkersAsked(0)`, and refusal tests for
-//! [`SchedulerRayonOverAdapter`].
-
+//! `SchedulerRayonOverAdapter`.
 use super::adapter::SchedulerRayonOverAdapter;
 use super::connection::OwnedPoolConnection;
 use crate::outbound::scheduler::errors::SchedulerError;
-use crate::outbound::scheduler::factory::{
-    SharedPoolConnection, rayon as rayon_factory, rayon_over as rayon_over_factory,
-};
-use crate::outbound::scheduler::fixtures::contract::check;
 use crate::outbound::scheduler::fixtures::fake::NoopInstruments;
-use crate::outbound::scheduler::interface::SchedulerPort as _;
-use crate::outbound::scheduler::types::{SchedulerFailure, WorkersAsked};
+use crate::outbound::scheduler::interface::{
+    OwnerRunServicePort as _, SchedulerOutboundPort, SpreadRunServicePort as _,
+};
+use crate::outbound::scheduler::types::{
+    JobNumber, SchedulerFailure, SchedulerPoint, Spread, WorkersAsked,
+};
 use instrumentation::recording::Recorder;
-use rayon::{ThreadPool, ThreadPoolBuilder};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
+use std::sync::{Arc, Barrier, Condvar, Mutex, PoisonError};
+use std::time::Duration;
+use std::{panic, thread};
 
-/// Caller-owned wrapper implementing `AsRef<rayon::ThreadPool>` without `Arc` in public API.
-struct OwnedPool(ThreadPool);
+/// Helper invoking `spread` through the [`SchedulerOutboundPort`] session contract.
+fn run_spread<S, J, T, F>(scheduler: &S, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
+where
+    S: SchedulerOutboundPort,
+    J: Send,
+    T: Send,
+    F: Fn(JobNumber, J) -> T + Sync,
+{
+    S::SpreadSession::from((scheduler, work)).spread(jobs)
+}
 
-impl AsRef<ThreadPool> for OwnedPool {
-    fn as_ref(&self) -> &ThreadPool {
-        &self.0
+/// Helper invoking `on_owner` through the [`SchedulerOutboundPort`] session contract.
+fn run_on_owner<S, T, F>(scheduler: &S, work: F) -> Result<T, SchedulerError>
+where
+    S: SchedulerOutboundPort,
+    T: Send,
+    F: FnOnce() -> T + Send,
+{
+    S::OwnerSession::from((scheduler, work)).on_owner()
+}
+
+/// Test [`Instruments`] wrapper that forwards to [`Recorder`] and notifies a condvar whenever
+/// `scheduler.job` leaves (after `AbortOnUnwind` has already set the abort flag on panic).
+#[derive(Clone)]
+struct JobLeaveNotifier {
+    recorder: Recorder,
+    state: Arc<(Mutex<usize>, Condvar)>,
+}
+
+impl JobLeaveNotifier {
+    fn new(recorder: Recorder) -> Self {
+        Self {
+            recorder,
+            state: Arc::new((Mutex::new(0_usize), Condvar::new())),
+        }
+    }
+
+    fn wait_for_leave(&self, expected: usize) {
+        let (lock, ready) = &*self.state;
+        let guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let _res = ready
+            .wait_timeout_while(guard, Duration::from_secs(5_u64), |count| *count < expected)
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+}
+
+impl Instruments for JobLeaveNotifier {
+    type Start = (PointName, <Recorder as Instruments>::Start);
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        (point, self.recorder.enter(point))
+    }
+
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
+        let (point, inner) = start;
+        self.recorder.leave(inner, counts);
+        if point == PointName::from(SchedulerPoint::Job) {
+            let (lock, ready) = &*self.state;
+            let mut count = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            *count = count.saturating_add(1_usize);
+            ready.notify_all();
+        }
+    }
+
+    fn outcome(&self, point: PointName, outcome: OutcomeName) {
+        self.recorder.outcome(point, outcome);
     }
 }
 
 #[test]
-fn passes_contract_across_owned_shared_and_default_worker_pools() {
-    let pool = OwnedPool(
-        ThreadPoolBuilder::new()
-            .num_threads(2_usize)
-            .build()
-            .expect("build rayon pool"),
-    );
-    let adapter = SchedulerRayonOverAdapter::new(pool, NoopInstruments);
-    check(&adapter);
-
-    let via_owned = rayon_factory(WorkersAsked::from(2_u32), NoopInstruments);
-    check(&via_owned);
+fn passes_contract_across_owned_and_default_worker_pools() {
+    let fixed = super::factory::new(WorkersAsked::from(2_u32), NoopInstruments);
+    crate::outbound::scheduler::fixtures::contract::check(&fixed);
 
     // WorkersAsked(0) must respect Rayon's default thread count (not clamp to 1 on multi-core).
-    let shared_default = SharedPoolConnection::new(WorkersAsked::from(0_u32));
-    let via_default = rayon_over_factory(shared_default, NoopInstruments);
-    check(&via_default);
-
-    let shared_two = SharedPoolConnection::new(WorkersAsked::from(2_u32));
-    let via_shared = rayon_over_factory(shared_two, NoopInstruments);
-    check(&via_shared);
+    let default_pool = super::factory::new(WorkersAsked::from(0_u32), NoopInstruments);
+    crate::outbound::scheduler::fixtures::contract::check(&default_pool);
 }
 
 #[test]
 fn on_owner_lands_on_one_thread_and_nested_spread_finishes() {
     let recorder = Recorder::default();
-    let adapter = SchedulerRayonOverAdapter::new(
-        OwnedPoolConnection::new(WorkersAsked::from(2_u32)),
-        recorder.clone(),
-    );
+    let adapter = super::factory::new(WorkersAsked::from(2_u32), recorder.clone());
 
-    let first_owner = adapter
-        .on_owner(|| thread::current().id())
-        .expect("first owner");
+    let first_owner = run_on_owner(&adapter, || thread::current().id()).expect("first owner");
     let second_owner = thread::scope(|scope| {
         scope
-            .spawn(|| {
-                adapter
-                    .on_owner(|| thread::current().id())
-                    .expect("second owner")
-            })
+            .spawn(|| run_on_owner(&adapter, || thread::current().id()).expect("second owner"))
             .join()
             .expect("join caller thread")
     });
@@ -76,16 +114,14 @@ fn on_owner_lands_on_one_thread_and_nested_spread_finishes() {
         "on_owner must always execute on worker zero"
     );
 
-    let nested = adapter
-        .spread(vec![1_u32, 2_u32], |outer, value| {
-            let inner = adapter
-                .spread(vec![10_u32, 20_u32], |inner_idx, item| {
-                    item + u32::from(inner_idx)
-                })
-                .expect("nested spread inside spread succeeds");
-            (u32::from(outer), value, inner.values)
+    let nested = run_spread(&adapter, vec![1_u32, 2_u32], |outer, value| {
+        let inner = run_spread(&adapter, vec![10_u32, 20_u32], |inner_idx, item| {
+            item + u32::from(inner_idx)
         })
-        .expect("outer spread succeeds");
+        .expect("nested spread inside spread succeeds");
+        (u32::from(outer), value, inner.values)
+    })
+    .expect("outer spread succeeds");
     assert_eq!(
         nested.values,
         vec![
@@ -113,26 +149,33 @@ fn refused_pool_and_panicking_job_abort_remaining_work_and_keep_spans_balanced()
         NoopInstruments,
     );
     assert!(matches!(
-        refused.spread(vec![1_u32], |_idx, val| val),
+        run_spread(&refused, vec![1_u32], |_idx, val| val),
         Err(SchedulerError::Unavailable { .. })
     ));
     assert!(matches!(
-        refused.on_owner(|| 1_u32),
+        run_on_owner(&refused, || 1_u32),
         Err(SchedulerError::Unavailable { .. })
     ));
 
     let recorder = Recorder::default();
-    let adapter = SchedulerRayonOverAdapter::new(
-        OwnedPoolConnection::new(WorkersAsked::from(2_u32)),
-        recorder.clone(),
-    );
+    let notifier = JobLeaveNotifier::new(recorder.clone());
+    let adapter = super::factory::new(WorkersAsked::from(2_u32), notifier.clone());
     let executed = AtomicUsize::new(0_usize);
+    let start_barrier = Barrier::new(2_usize);
     let jobs: Vec<u32> = (0_u32..200_u32).collect();
-    let panicked = catch_unwind(AssertUnwindSafe(|| {
-        drop(adapter.spread(jobs, |idx, _val| {
-            let _prev = executed.fetch_add(1_usize, Ordering::Relaxed);
-            assert_ne!(u32::from(idx), 0_u32, "intentional job panic");
-            thread::yield_now();
+    let panicked = panic::catch_unwind(AssertUnwindSafe(|| {
+        drop(run_spread(&adapter, jobs, |idx, _val| {
+            let _prev = executed.fetch_add(1_usize, Ordering::AcqRel);
+            let job_id = u32::from(idx);
+            if job_id == 0_u32 {
+                let _wait = start_barrier.wait();
+                panic!("intentional job panic");
+            }
+            if job_id == 1_u32 {
+                let _wait = start_barrier.wait();
+                // Wait until job 0 has unwound past AbortOnUnwind and left scheduler.job.
+                notifier.wait_for_leave(1_usize);
+            }
         }));
     }));
     let panic_payload = panicked.expect_err("job panic must reach caller");
@@ -141,9 +184,10 @@ fn refused_pool_and_panicking_job_abort_remaining_work_and_keep_spans_balanced()
             || panic_payload.downcast_ref::<String>().is_some(),
         "propagated job panic must carry a message"
     );
-    assert!(
-        executed.load(Ordering::Relaxed) < 200_usize,
-        "abort flag should stop sibling workers from draining all 200 queued jobs after panic"
+    assert_eq!(
+        executed.load(Ordering::Acquire),
+        2_usize,
+        "abort flag must deterministically stop sibling worker from pulling job 2..200 after job 0 panics"
     );
     let snapshot = recorder
         .snapshot()

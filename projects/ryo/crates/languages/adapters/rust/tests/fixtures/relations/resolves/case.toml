@@ -1,0 +1,66 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.rs"
+roles = ["input"]
+sha256 = "2fa175cb05378d6e0c3d0553526fe8c98a695bc009be014fda8f9d7490502c18"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "3b12ef2691bddad6d15028a1b27a853c260ea5bde81df30d4d0e1c475409e57f"
+
+[components]
+"rows.resolves" = "src/domain/resolutions/service.rs"
+"fill.resolves" = "src/domain/relations/collections/relations/resolves/item.rs"
+
+[operations]
+"rows.resolves" = 1
+"fill.resolves" = 1
+
+[[points]]
+operation = "fill.resolves"
+point = "ryo_rust::domain::relations::collections::relations::resolves::item::ResolvesItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"rows.resolves" = ["decoded-rows"]
+"fill.resolves" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.resolves" = "ryo_rust::domain::resolutions::service::ResolutionsService.resolves_rows"
+
+[[points]]
+operation = "rows.resolves"
+point = "ryo_rust::domain::resolutions::service::ResolutionsService.resolves_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.resolves"
+point = "ryo_rust::domain::resolutions::service::ResolutionsService.resolves_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.resolves"
+point = "symbols.intern"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "fill.resolves"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
+calls = 4
+counts = {}
+
+[[points]]
+operation = "fill.resolves"
+point = "ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text"
+# Record, Vec, Record, T and Local are single segments. std::string stops the single-segment check.
+calls = 7
+counts = {}

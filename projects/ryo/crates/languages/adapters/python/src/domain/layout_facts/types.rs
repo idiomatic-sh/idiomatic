@@ -1,35 +1,27 @@
-//! The types of the `layout_facts` concept: the line starts of a file, a token of it, and what each of its tokens is linked to.
-
+//! The types of the `layout_facts` concept: the line starts of a file and what each of its tokens is linked to.
 use crate::domain::token_links::types::Pairing;
-use crate::domain::tokens::types::Token;
-use ryo_language::{Offset, Position};
+use ryo_language::ByteSpan;
+use ryo_language::Integer;
+use ryo_language::Offset;
+use ryo_language::Position;
 
 /// Where each line of a file starts, in order: the first line starts at zero, every other after a line feed.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FileLines(pub Vec<Offset>);
 
 /// A place in a file as an editor shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LinePlace {
     /// The line, from one.
-    pub line: ryo_language::Integer,
+    pub line: Integer,
     /// The column: the bytes from the start of the line.
-    pub column: ryo_language::Integer,
-}
-
-/// A token of the file: its id and its kind.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct TokenAt {
-    /// Its id.
-    pub id: Position,
-    /// Its kind.
-    pub token: Token,
+    pub column: Integer,
 }
 
 /// What each token of a file is linked to, by the token's place among the ids after the file's nodes: the answer to "the links
 /// of this token" with no scan of the tokens. Made in one pass over the tokens; a place holds the position of no node where a
 /// token has no such link, and where the id is no token.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LinkIndex {
     /// The id of the first place: the file's node count.
     pub first: Position,
@@ -58,7 +50,6 @@ impl Default for LinkIndex {
     }
 }
 
-use ryo_language::ByteSpan;
 /// One complete lexical region, or an open region held only on the private scan stack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct IndentationRegion {
@@ -70,4 +61,13 @@ pub(crate) struct IndentationRegion {
     pub span: ByteSpan,
     /// End of the raw indentation prefix at the start of the interval.
     pub indentation_end: Offset,
+}
+
+/// Selected layout facts collaborators retained by the worker.
+#[derive(Debug)]
+pub(super) struct LayoutFactsInputs<G, L> {
+    /// Syntax node access selected by the provider.
+    pub(super) nodes: G,
+    /// Worker-bound token scanner.
+    pub(super) links: L,
 }

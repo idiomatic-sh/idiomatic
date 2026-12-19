@@ -1,15 +1,82 @@
 //! Finite recognition of static standard format specs for Python language facts.
-use super::interface::StandardFormatSpec;
+use super::constants::{DYNAMIC, INVALID_TYPE, OTHER_ERROR, RECOGNIZED};
+use super::interface::{StandardFormatSpecProjectionServicePort, StandardFormatSpecServicePort};
+use super::types::StandardFormatSpecInputs;
 use super::types::{
-    Alignment, DecimalDigit, FormatSpecText, NestedFields, PresentationCharacter,
+    Alignment, DecimalDigit, FStringInput, FormatSpecText, NestedFields, PresentationCharacter,
     StandardFormatTarget, StandardSpecOutcome,
 };
+use crate::domain::format_syntax::types::FormatCharacter;
+use crate::domain::literal_facts::interface::LiteralFactsServicePort;
+use crate::domain::literal_facts::types::StringValue;
+use crate::domain::model_names::interface::NameBatchServicePort;
+use crate::domain::node::interface::NodeServicePort;
+use crate::domain::spec_facts::constants::{FSTRING, NO_TEXT};
+use crate::domain::spec_facts::interface::SpecFactsServicePort;
+use crate::domain::unresolved_names::types::Unresolved;
+use ruff_python_ast::AnyNodeRef;
+use ryo_language::Dictionary;
+use ryo_language::FormatSpecificationRow;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::Symbol;
 
-/// The `standard_format_spec` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct StandardFormatSpecService;
+/// Project interpolation rows using the selected field and node readers.
+#[derive(Debug)]
+pub(super) struct StandardFormatSpecService<I, Source, Out = ()> {
+    /// Provider recorder.
+    instruments: I,
+    /// Dependencies of the worker or a reference to that worker for one request.
+    specifications: Source,
+    /// Row destination for one request.
+    rows: Out,
+}
 
-impl StandardFormatSpec for StandardFormatSpecService {
+impl<Voc: NameBatchServicePort, I: Instruments, Lit: LiteralFactsServicePort, G, F>
+    StandardFormatSpecService<I, StandardFormatSpecInputs<G, F, Voc, Lit>>
+{
+    /// Bind the two readers once per worker.
+    pub(super) const fn new(
+        spelling: Voc,
+        nodes: G,
+        facts: F,
+        literals: Lit,
+        instruments: I,
+    ) -> Self {
+        Self {
+            instruments,
+            specifications: StandardFormatSpecInputs {
+                spelling,
+                nodes,
+                literals,
+                facts,
+            },
+            rows: (),
+        }
+    }
+}
+
+impl<
+    Voc: NameBatchServicePort,
+    I: Instruments,
+    Lit: LiteralFactsServicePort,
+    G: NodeServicePort,
+    F: SpecFactsServicePort,
+> StandardFormatSpecServicePort
+    for StandardFormatSpecService<I, StandardFormatSpecInputs<G, F, Voc, Lit>>
+{
+    fn label(&self, outcome: StandardSpecOutcome) -> NameText<'static> {
+        NameText::from(match outcome {
+            StandardSpecOutcome::Recognized => RECOGNIZED,
+            StandardSpecOutcome::Dynamic => DYNAMIC,
+            StandardSpecOutcome::InvalidType(_) => INVALID_TYPE,
+            StandardSpecOutcome::OtherError => OTHER_ERROR,
+        })
+    }
+
     fn recognize(
         &self,
         raw: FormatSpecText<'_>,
@@ -88,5 +155,150 @@ impl StandardFormatSpec for StandardFormatSpecService {
         } else {
             StandardSpecOutcome::Recognized
         }
+    }
+    fn conversion_word(
+        &self,
+        words: &mut Dictionary,
+        conversion: Option<FormatCharacter>,
+    ) -> Symbol {
+        let mut buffer = [0_u8; 4];
+        self.specifications.spelling.word(
+            words,
+            conversion.map_or(NameText::from(NO_TEXT), |each| {
+                NameText::from(&*each.0.encode_utf8(&mut buffer))
+            }),
+        )
+    }
+
+    fn invalid_type_word(&self, words: &mut Dictionary, outcome: StandardSpecOutcome) -> Symbol {
+        let mut buffer = [0_u8; 4];
+        self.specifications.spelling.word(
+            words,
+            match outcome {
+                StandardSpecOutcome::InvalidType(character) => {
+                    NameText::from(&*character.0.encode_utf8(&mut buffer))
+                }
+                StandardSpecOutcome::Recognized
+                | StandardSpecOutcome::Dynamic
+                | StandardSpecOutcome::OtherError => NameText::from(NO_TEXT),
+            },
+        )
+    }
+
+    type Recorder = I;
+    fn instruments(&self) -> &I {
+        &self.instruments
+    }
+    type Projection<'a, Out>
+        = StandardFormatSpecService<&'a I, &'a Self, &'a mut Out>
+    where
+        Self: 'a,
+        Out: 'a;
+}
+impl<'a, Out, I: Instruments, Worker: StandardFormatSpecServicePort<Recorder = I>>
+    From<(&'a Worker, &'a mut Out)> for StandardFormatSpecService<&'a I, &'a Worker, &'a mut Out>
+{
+    fn from((specifications, rows): (&'a Worker, &'a mut Out)) -> Self {
+        Self {
+            specifications,
+            rows,
+            instruments: specifications.instruments(),
+        }
+    }
+}
+impl<
+    Voc: NameBatchServicePort,
+    I: Instruments,
+    Lit: LiteralFactsServicePort,
+    G: NodeServicePort,
+    F: SpecFactsServicePort,
+    Out,
+> StandardFormatSpecProjectionServicePort<Out>
+    for StandardFormatSpecService<
+        &I,
+        &StandardFormatSpecService<I, StandardFormatSpecInputs<G, F, Voc, Lit>>,
+        &mut Out,
+    >
+{
+    fn fstring_rows(&mut self, input: FStringInput<'_, '_>, words: &mut Dictionary)
+    where
+        Out: Rows<FormatSpecificationRow>,
+    {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FStringWriter.fstring_rows)
+        )));
+        let FStringInput {
+            syntax,
+            target,
+            owned,
+            memo,
+            text,
+        } = input;
+        let inputs = &self.specifications.specifications;
+        inputs.facts.owned_fields(syntax, owned);
+        for group in owned.chunk_by(|left, right| left.owner == right.owner) {
+            for (ordinal, each) in group.iter().enumerate() {
+                let Some(AnyNodeRef::InterpolatedElement(interpolation)) =
+                    inputs.nodes.node_at(syntax, each.field)
+                else {
+                    continue;
+                };
+                let Some(spec) = &interpolation.format_spec else {
+                    continue;
+                };
+                let Some(origin) = inputs.nodes.id_of(&**spec) else {
+                    continue;
+                };
+                let (value, outcome) = match inputs
+                    .literals
+                    .format_spec_value(AnyNodeRef::from(&**spec), text)
+                {
+                    Some(StringValue::Known(text)) => (
+                        inputs.spelling.word(words, text),
+                        self.specifications.recognize(
+                            FormatSpecText(<&str>::from(text)),
+                            false.into(),
+                            target,
+                        ),
+                    ),
+                    Some(StringValue::Interpolated) => (
+                        inputs.spelling.unknown(Unresolved::InterpolatedString),
+                        StandardSpecOutcome::Dynamic,
+                    ),
+                    None => continue,
+                };
+                let parent = inputs.facts.parent_place(syntax, group, *each);
+                self.rows.write(FormatSpecificationRow {
+                    id: inputs.nodes.node_cell(syntax, each.owner),
+                    ordinal: Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX)),
+                    parent_ordinal: Integer::from(
+                        parent.map_or(-1, |place| i64::try_from(place.0).unwrap_or(i64::MAX)),
+                    ),
+                    origin: inputs.nodes.node_cell(syntax, origin),
+                    source_kind: inputs
+                        .spelling
+                        .fixed_word(words, memo, NameText::from(FSTRING)),
+                    value,
+                    outcome: inputs.spelling.fixed_word(
+                        words,
+                        memo,
+                        self.specifications.label(outcome),
+                    ),
+                    invalid_type: self.specifications.invalid_type_word(words, outcome),
+                    selector: inputs
+                        .spelling
+                        .fixed_word(words, memo, NameText::from(NO_TEXT)),
+                    conversion: self.specifications.conversion_word(
+                        words,
+                        interpolation.conversion.to_char().map(FormatCharacter),
+                    ),
+                    file: syntax.file,
+                    span: inputs.nodes.span_at(syntax, origin),
+                });
+            }
+        }
+        self.instruments.leave(mark, &[]);
     }
 }

@@ -1,45 +1,45 @@
 //! The scenarios of the group: each runs its subject and records what it observed.
 use super::super::super::{
-    interface::ModuleContext as _,
-    service::ModuleContextService,
+    factory,
+    interface::{InventoryContextServicePort as _, ModuleContextServicePort as _},
     types::{Markers, ModuleDecision},
 };
-use ryo_language::ProjectInventoryCompleteness;
+use crate::fixtures::contract::QuietKit;
+use ryo_language::author::types::ProjectInventoryCompleteness;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
 pub(super) fn disk_requests_every_marker_then_retains_initializer_component() -> String {
+    let context = factory::new(QuietKit);
     let mut observed: Vec<String> = Vec::new();
     let root = Path::new("/boundary");
     let source = Path::new("/boundary/pkg/sub/__init__.py");
     let mut markers = Markers::default();
-    observed.push(slashed(&ModuleContextService.disk(root, source, &markers)));
+    observed.push(slashed(&context.disk(root, source, &markers)));
     let _previous_1 = markers
         .0
         .insert("/boundary/pkg/sub/__init__.py".into(), true);
     let _previous_2 = markers.0.insert("/boundary/pkg/__init__.py".into(), true);
-    observed.push(slashed(&ModuleContextService.disk(root, source, &markers)));
+    observed.push(slashed(&context.disk(root, source, &markers)));
     let _previous_3 = markers.0.insert("/boundary/__init__.py".into(), false);
-    observed.push(format!(
-        "{:?}",
-        ModuleContextService.disk(root, source, &markers)
-    ));
+    observed.push(format!("{:?}", context.disk(root, source, &markers)));
     observed.join("|")
 }
 
 pub(super) fn standalone_is_complete_empty_and_pyi_is_not_a_marker() -> String {
+    let context = factory::new(QuietKit);
     let mut observed: Vec<String> = Vec::new();
     let markers = Markers(BTreeMap::from([("/root/__init__.py".into(), false)]));
     observed.push(format!(
         "{:?}",
-        ModuleContextService.disk(Path::new("/root"), Path::new("/root/mod.py"), &markers)
+        context.disk(Path::new("/root"), Path::new("/root/mod.py"), &markers)
     ));
     let files = BTreeSet::from([PathBuf::from("__init__.pyi"), PathBuf::from("mod.py")]);
     observed.push(format!(
         "{:?}",
-        ModuleContextService.given(
+        context.inventory().given(
             Path::new("mod.py"),
             &files,
             ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
@@ -50,27 +50,15 @@ pub(super) fn standalone_is_complete_empty_and_pyi_is_not_a_marker() -> String {
 
 pub(super) fn given_knows_nested_packages_but_never_an_unnamed_root_package() -> String {
     let mut observed: Vec<String> = Vec::new();
-    let mut files = BTreeSet::from([
-        PathBuf::from("pkg/__init__.py"),
-        PathBuf::from("pkg/mod.py"),
-    ]);
-    observed.push(format!(
-        "{:?}",
-        ModuleContextService.given(
-            Path::new("pkg/mod.py"),
-            &files,
-            ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
-        )
-    ));
-    let _inserted = files.insert("__init__.py".into());
-    observed.push(format!(
-        "{:?}",
-        ModuleContextService.given(
-            Path::new("pkg/mod.py"),
-            &files,
-            ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
-        )
-    ));
+    let resolver = factory::new(QuietKit).inventory();
+    let source = Path::new("pkg/mod.py");
+    let mut files = BTreeSet::from([source.to_path_buf()]);
+    let complete = ProjectInventoryCompleteness::CompleteWithinDeclaredScope;
+    observed.push(format!("{:?}", resolver.given(source, &files, complete)));
+    let _package = files.insert("pkg/__init__.py".into());
+    observed.push(format!("{:?}", resolver.given(source, &files, complete)));
+    let _root = files.insert("__init__.py".into());
+    observed.push(format!("{:?}", resolver.given(source, &files, complete)));
     observed.join("|")
 }
 
@@ -78,7 +66,7 @@ pub(super) fn paths_above_root_remain_real_relative_dependencies() -> String {
     let mut observed: Vec<String> = Vec::new();
     observed.push(format!(
         "{:?}",
-        ModuleContextService.relative_to(
+        factory::new(QuietKit).relative_to(
             Path::new("/boundary/pkg/sub"),
             Path::new("/boundary/pkg/__init__.py")
         )
@@ -87,10 +75,11 @@ pub(super) fn paths_above_root_remain_real_relative_dependencies() -> String {
 }
 
 pub(super) fn raw_basenames_and_directory_components_are_not_filename_stems() -> String {
+    let context = factory::new(QuietKit);
     let mut observed: Vec<String> = Vec::new();
 
     let source = Path::new("/boundary/pkg.with.dot/nested.name/mod.with.dot.pyi");
-    observed.push(format!("{:?}", ModuleContextService.basenames(source)));
+    observed.push(format!("{:?}", context.basenames(source)));
     let markers = Markers(BTreeMap::from([
         (
             "/boundary/pkg.with.dot/nested.name/__init__.py".into(),
@@ -101,20 +90,21 @@ pub(super) fn raw_basenames_and_directory_components_are_not_filename_stems() ->
     ]));
     observed.push(format!(
         "{:?}",
-        ModuleContextService.disk(Path::new("/boundary"), source, &markers)
+        context.disk(Path::new("/boundary"), source, &markers)
     ));
     observed.push(format!(
         "{:?}",
-        ModuleContextService.basenames(Path::new("/boundary/pkg.with.dot/__init__.py"))
+        context.basenames(Path::new("/boundary/pkg.with.dot/__init__.py"))
     ));
     observed.push(format!(
         "{:?}",
-        ModuleContextService.basenames(Path::new("/boundary/pkg/mod.txt"))
+        context.basenames(Path::new("/boundary/pkg/mod.txt"))
     ));
     observed.join("|")
 }
 
 pub(super) fn dotted_nonpackage_directory_does_not_create_module_context() -> String {
+    let context = factory::new(QuietKit);
     let mut observed: Vec<String> = Vec::new();
     let source = Path::new("/boundary/no.package/mod.py");
     let markers = Markers(BTreeMap::from([(
@@ -123,12 +113,12 @@ pub(super) fn dotted_nonpackage_directory_does_not_create_module_context() -> St
     )]));
     observed.push(format!(
         "{:?}",
-        ModuleContextService.disk(Path::new("/boundary"), source, &markers)
+        context.disk(Path::new("/boundary"), source, &markers)
     ));
     let files = BTreeSet::from([PathBuf::from("no.package/mod.py")]);
     observed.push(format!(
         "{:?}",
-        ModuleContextService.given(
+        context.inventory().given(
             Path::new("no.package/mod.py"),
             &files,
             ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
@@ -157,7 +147,7 @@ pub(super) fn root_basename_preserves_contiguous_boundary_and_namespace_prefix()
             ("/boundary/namespace/pkg.root/__init__.py".into(), true),
             ("/boundary/namespace/__init__.py".into(), false),
         ]));
-        match ModuleContextService.disk(Path::new("/boundary"), Path::new(source), &markers) {
+        match factory::new(QuietKit).disk(Path::new("/boundary"), Path::new(source), &markers) {
             ModuleDecision::Known(Some(module)) => {
                 observed.push(format!("{:?}", module.package_root_name.0));
                 observed.push(format!(
@@ -176,7 +166,7 @@ pub(super) fn root_basename_preserves_contiguous_boundary_and_namespace_prefix()
 
 pub(super) fn the_filesystem_root_is_joined_without_a_doubled_separator() -> String {
     let markers = Markers::default();
-    slashed(&ModuleContextService.disk(Path::new("/"), Path::new("/mod.py"), &markers))
+    slashed(&factory::new(QuietKit).disk(Path::new("/"), Path::new("/mod.py"), &markers))
 }
 
 /// A decision's text with its separators written `/`, so one expected row holds on every platform.
@@ -192,7 +182,7 @@ pub(super) fn verbatim_markers_are_joined_with_the_native_separator() -> String 
         Path::new(r"\\?\UNC\server\share\pkg"),
     ] {
         let source = directory.join("mod.py");
-        let decision = ModuleContextService.disk(directory, &source, &Markers::default());
+        let decision = factory::new(QuietKit).disk(directory, &source, &Markers::default());
         observed.push(format!(
             "marker_is_native_join={}",
             decision == ModuleDecision::Need(directory.join("__init__.py"))
@@ -211,7 +201,7 @@ pub(super) fn disk_stops_at_repository_root_when_root_has_init_py() -> String {
     ]));
     format!(
         "disk:{:?}",
-        ModuleContextService.disk(root, source, &markers)
+        factory::new(QuietKit).disk(root, source, &markers)
     )
 }
 
@@ -220,7 +210,7 @@ pub(super) fn given_partial_inventory_returns_unknown_for_unlisted_marker() -> S
     let files = BTreeSet::from([PathBuf::from("pkg/mod.py")]);
     format!(
         "partial:{:?}",
-        ModuleContextService.given(
+        factory::new(QuietKit).inventory().given(
             Path::new("pkg/mod.py"),
             &files,
             ProjectInventoryCompleteness::Partial,

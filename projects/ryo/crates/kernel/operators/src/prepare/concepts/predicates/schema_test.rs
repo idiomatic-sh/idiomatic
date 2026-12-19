@@ -2,16 +2,19 @@
 use crate::compare::types::{
     ExpressionColumn, Function, FunctionCall, PlanConstant, PlanExpression, SourceAlias,
 };
-use crate::operator_catalog::collections::operators::select::types::SelectArguments;
-use crate::operator_catalog::types::{
-    CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
-};
-use crate::prepare::concepts::demands::service::{read_column, source, tests};
-use ryo_symbols::{FrozenDictionary, intern::service::layer};
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
+use crate::operator_catalog::types::SelectArguments;
+use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
+use instrumentation::Off;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 #[test]
 fn extracts_literal_glob_and_prefix_tests_from_select() {
+    let words = crate::kernel_fixture::symbols(Off);
+    let binder = crate::prepare::concepts::demands::factory::new(words, Off);
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("path").into(),
         kind: CellKind::Symbol,
@@ -26,18 +29,10 @@ fn extracts_literal_glob_and_prefix_tests_from_select() {
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     };
-    assert_eq!(
-        read_column(&[&shape], 0.into(), &String::from("path").into()),
-        Some(0.into())
-    );
     let col = ExpressionColumn {
         alias: SourceAlias::Unwritten,
         column: String::from("path").into(),
     };
-    let origin = source(&select, &[&shape], &col).expect("column resolves");
-    assert_eq!(origin.input, 0.into());
-    assert_eq!(origin.column, 0.into());
-
     let expr = PlanExpression::Call(FunctionCall {
         function: Function::StartsWith,
         arguments: vec![
@@ -45,9 +40,11 @@ fn extracts_literal_glob_and_prefix_tests_from_select() {
             PlanExpression::Literal(PlanConstant::Text(String::from("src/").into())),
         ],
     });
-    let mut symbols = layer(&FrozenDictionary::default());
+    let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let mut out = Vec::new();
-    tests(&select, &[&shape], &expr, &mut symbols, &mut out);
+    binder.tests(&select, &[&shape], &expr, &mut symbols, &mut out);
     assert_eq!(out.len(), 1);
+    assert_eq!(out[0].input, 0.into());
+    assert_eq!(out[0].column, 0.into());
     assert_eq!(out[0].function, Function::StartsWith);
 }

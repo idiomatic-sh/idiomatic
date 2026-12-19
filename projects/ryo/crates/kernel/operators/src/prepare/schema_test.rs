@@ -1,12 +1,23 @@
 //! Source-bound prechecks cannot turn a disjunction across two columns into a rejection.
-use super::concepts::demands::service::describe;
+use crate::operator_catalog::concepts::operator_bindings;
+use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
 use crate::{
-    CountMark, ExpressionColumn, ExpressionPair, Function, FunctionCall, OperatorCall,
-    PlanConstant, PlanExpression, ProbeMark, RowCondition, SelectArguments, SelectSource,
-    SelectedColumns, SourceAlias, StepScope,
+    compare::types::ExpressionColumn, compare::types::ExpressionPair, compare::types::Function,
+    compare::types::FunctionCall, compare::types::PlanConstant, compare::types::PlanExpression,
+    compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
+    operands::types::RowCondition, operands::types::SelectSource, operands::types::SelectedColumns,
+    operator_catalog::interface::OperatorCatalogServicePort as _,
+    operator_catalog::types::AntijoinArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::ProjectArguments, operator_catalog::types::SelectArguments,
+    operator_catalog::types::UnionArguments, prepare::types::ColumnOrigin, prepare::types::Gate,
+    prepare::types::StepScope,
 };
-use ryo_symbols::Lookup as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use instrumentation::Off;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+
 fn glob(column: &str, pattern: &str) -> PlanExpression {
     PlanExpression::Call(FunctionCall {
         function: Function::GlobAny,
@@ -21,6 +32,8 @@ fn glob(column: &str, pattern: &str) -> PlanExpression {
 }
 #[test]
 fn same_column_glob_disjunction_retains_the_original_literals() {
+    let dictionaries = crate::kernel_fixture::symbols(Off);
+    let binder = crate::prepare::concepts::demands::factory::new(dictionaries, Off);
     let shape = Shape::from(
         ["file", "name"]
             .map(|name| ShapeColumn {
@@ -50,9 +63,8 @@ fn same_column_glob_disjunction_retains_the_original_literals() {
             probe: ProbeMark::Unmarked,
             count: CountMark::Unmarked,
         });
-        let mut symbols =
-            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
-        let summary = describe(&select, &[&shape], &shape, StepScope::PerFile, &mut symbols);
+        let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
+        let summary = binder.describe(&select, &[&shape], &shape, StepScope::PerFile, &mut symbols);
         if expected {
             let [test] = &*summary.tests else {
                 panic!("expected one scoped disjunction")
@@ -63,7 +75,7 @@ fn same_column_glob_disjunction_retains_the_original_literals() {
             let reads = test
                 .literals
                 .iter()
-                .map(|id| <&[u8]>::from(symbols.text(*id)))
+                .map(|id| <&[u8]>::from(TextBytes::from(&symbols[*id])))
                 .collect::<Vec<_>>();
             assert_eq!(reads, [b"*.py".as_slice(), b"*.pyi".as_slice()]);
         } else {
@@ -74,10 +86,8 @@ fn same_column_glob_disjunction_retains_the_original_literals() {
 
 #[test]
 fn projection_and_exclusion_keep_only_proven_column_origins() {
-    use crate::{
-        AntijoinArguments, ColumnOrigin, Gate, OperatorCatalog as _, OperatorCatalogService,
-        ProjectArguments, UnionArguments,
-    };
+    let dictionaries = crate::kernel_fixture::symbols(Off);
+    let binder = crate::prepare::concepts::demands::factory::new(dictionaries, Off);
     let shape = Shape::from(
         ["first", "second"]
             .map(|name| ShapeColumn {
@@ -86,14 +96,14 @@ fn projection_and_exclusion_keep_only_proven_column_origins() {
             })
             .to_vec(),
     );
-    let catalog = OperatorCatalogService::new(instrumentation::Off);
-    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
+    let mut words = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let project = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec!["second".to_owned().into(), "first".to_owned().into()],
     });
     let output = catalog.shape(&project, &[&shape]).unwrap();
-    let fact = describe(&project, &[&shape], &output, StepScope::PerFile, &mut words);
+    let fact = binder.describe(&project, &[&shape], &output, StepScope::PerFile, &mut words);
     assert!(
         matches!(&*fact.columns,[ColumnOrigin::Input{input,column},ColumnOrigin::Input{input:next,column:last}] if usize::from(*input)==0 && u32::from(*column)==1 && usize::from(*next)==0 && u32::from(*last)==0)
     );
@@ -103,7 +113,7 @@ fn projection_and_exclusion_keep_only_proven_column_origins() {
         left_on: vec![],
         right_on: vec![],
     });
-    let exclusion = describe(
+    let exclusion = binder.describe(
         &inter,
         &[&shape, &shape],
         &shape,
@@ -116,8 +126,9 @@ fn projection_and_exclusion_keep_only_proven_column_origins() {
     let union = OperatorCall::Union(UnionArguments {
         left: 0.into(),
         right: 1.into(),
+        extra: Vec::new(),
     });
-    let union = describe(
+    let union = binder.describe(
         &union,
         &[&shape, &shape],
         &shape,

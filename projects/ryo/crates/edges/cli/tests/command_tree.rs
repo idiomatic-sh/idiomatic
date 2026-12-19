@@ -3,6 +3,8 @@
 //! process. The `cli` spec's `command-tree-contract` template writes this file whole; a
 //! product writes no line of it. It is a test target of its own, which Cargo finds
 //! without a declaration. Its binary is held by `command-line-contract`.
+use clap::builder::Str;
+use clap::{Arg, Command};
 
 /// The binary's name.
 const PRODUCT: &str = "ryo";
@@ -27,14 +29,14 @@ const WRITES: &[&str] = &[];
 const SECRETS: [&str; 4] = ["password", "token", "secret", "key"];
 
 /// The command tree as clap builds it, global flags propagated.
-fn tree() -> clap::Command {
+fn tree() -> Command {
     let mut tree = ryo_cli::resources::command();
     tree.build();
     tree
 }
 
 /// The subcommands of `command`, without clap's own `help`.
-fn children(command: &clap::Command) -> impl Iterator<Item = &clap::Command> {
+fn children(command: &Command) -> impl Iterator<Item = &Command> {
     command
         .get_subcommands()
         .filter(|child| child.get_name() != "help")
@@ -42,7 +44,7 @@ fn children(command: &clap::Command) -> impl Iterator<Item = &clap::Command> {
 
 /// Every command of the tree, the root first, each with its path below the root: `<command>`
 /// when the tree is flat, `<resource>` and `<resource> <command>` when it is nested.
-fn commands(tree: &clap::Command) -> Vec<(Vec<String>, &clap::Command)> {
+fn commands(tree: &Command) -> Vec<(Vec<String>, &Command)> {
     let mut found = vec![(Vec::new(), tree)];
     for first in children(tree) {
         let path = vec![first.get_name().to_owned()];
@@ -56,7 +58,7 @@ fn commands(tree: &clap::Command) -> Vec<(Vec<String>, &clap::Command)> {
 }
 
 /// The commands that run: the ones with no subcommand.
-fn leaves(tree: &clap::Command) -> Vec<(Vec<String>, &clap::Command)> {
+fn leaves(tree: &Command) -> Vec<(Vec<String>, &Command)> {
     commands(tree)
         .into_iter()
         .filter(|(path, command)| !path.is_empty() && children(command).next().is_none())
@@ -103,7 +105,7 @@ fn the_binary_is_named_after_the_product() {
 #[test]
 fn every_command_is_a_verb_with_no_subcommand() {
     let tree = tree();
-    let roots: Vec<&clap::Command> = children(&tree).collect();
+    let roots: Vec<&Command> = children(&tree).collect();
     let resources = roots
         .iter()
         .filter(|root| children(root).next().is_some())
@@ -137,7 +139,7 @@ fn no_command_is_ambiguous_aliased_or_a_catch_all() {
             0_usize,
             "`{PRODUCT} {at}` has one name, no alias"
         );
-        let names: Vec<&str> = children(command).map(clap::Command::get_name).collect();
+        let names: Vec<&str> = children(command).map(Command::get_name).collect();
         for name in &names {
             for other in &names {
                 assert!(
@@ -236,10 +238,7 @@ fn every_root_flag_is_global() {
 fn every_command_takes_the_format_switch_json_quiet_and_no_color() {
     let tree = tree();
     for (path, command) in leaves(&tree) {
-        let longs: Vec<&str> = command
-            .get_arguments()
-            .filter_map(clap::Arg::get_long)
-            .collect();
+        let longs: Vec<&str> = command.get_arguments().filter_map(Arg::get_long).collect();
         for long in ["format", "json", "quiet", "no-color"] {
             assert!(
                 longs.contains(&long),
@@ -302,7 +301,7 @@ fn the_command_surface_is_the_one_checked_in() {
 
 /// The surface of `tree`: each command's path, then each of its arguments under it,
 /// `--long -s <VALUE>` or `<POSITIONAL>`, help and version left out.
-fn surface(tree: &clap::Command) -> String {
+fn surface(tree: &Command) -> String {
     let mut lines = Vec::new();
     for (path, command) in commands(tree) {
         let at = std::iter::once(PRODUCT)
@@ -332,7 +331,7 @@ fn surface(tree: &clap::Command) -> String {
                     (Some(long), None) => format!("  --{long}{values}"),
                     (None, _) => argument
                         .get_value_names()
-                        .and_then(<[clap::builder::Str]>::first)
+                        .and_then(<[Str]>::first)
                         .map_or_else(
                             || format!("  <{}>", argument.get_id()),
                             |name| format!("  <{name}>"),

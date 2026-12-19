@@ -1,0 +1,3 @@
+name = "idiomatic.ryo.language"
+description = "Ryo's language-provider contract, provider crate architecture, and provider linking policies."
+dependencies = [{ package = "idiomatic.arch", path = "../../../../../../tastemaker" }]

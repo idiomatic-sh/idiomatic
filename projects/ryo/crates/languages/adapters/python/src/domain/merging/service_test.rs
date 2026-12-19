@@ -1,12 +1,16 @@
 //! The `merging` service's cases: the manifests of one directory are one package.
-
-use super::interface::Merging as _;
-use super::service::MergingService;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::interface::MergingServicePort;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::packages::types::{
-    Declared, ManifestPath, Naming, Package, PackageName, Reference, Requirement, Written,
+    Checkout, Declared, Interpreter, ManifestPath, Naming, Package, PackageName, Reference,
+    Requirement, Specifier, Written,
 };
-use ryo_language::{DependencyKind, Optionality};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::DependencyKind;
+use ryo_language::DependencyOrigin;
+use ryo_language::Flag;
+use ryo_language::Optionality;
 
 /// The manifests of a repository: each with its path, the name it declares if it declares one, and its requirements.
 type Input = &'static [(&'static str, &'static str, &'static [&'static str])];
@@ -46,8 +50,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(manifests: Input) -> Value {
-    let found = manifests
+fn packages(manifests: Input) -> Vec<Package> {
+    manifests
         .iter()
         .map(|(path, name, requirements)| Package {
             manifest: ManifestPath((*path).into()),
@@ -66,19 +70,23 @@ fn subject(manifests: Input) -> Value {
                         kind: DependencyKind::Normal,
                         optional: Optionality::Required,
                         reference: Reference::Named,
-                        origin: ryo_language::DependencyOrigin::Registry,
-                        specifier: crate::domain::packages::types::Specifier(Box::default()),
-                        exact: ryo_language::Flag::Lowered,
-                        checkout: crate::domain::packages::types::Checkout::default(),
-                        interpreter: crate::domain::packages::types::Interpreter::default(),
+                        origin: DependencyOrigin::Registry,
+                        specifier: Specifier(Box::default()),
+                        exact: Flag::Lowered,
+                        checkout: Checkout::default(),
+                        interpreter: Interpreter::default(),
                     })
                     .collect(),
                 sources: Vec::new(),
                 overrides: Vec::new(),
             },
         })
-        .collect();
-    let lines: Vec<String> = MergingService
+        .collect()
+}
+
+fn subject(manifests: Input) -> Value {
+    let found = packages(manifests);
+    let lines: Vec<String> = super::factory::new(QuietKit)
         .merged(found)
         .iter()
         .map(|package| {
@@ -101,5 +109,21 @@ fn subject(manifests: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// A named declaration takes precedence even when its path sorts after an anonymous one.
+fn check(service: &impl MergingServicePort) {
+    let inputs = packages(&[
+        ("z/pyproject.toml", "other", &["c"]),
+        ("a/Pipfile", "", &["a", "b"]),
+        ("a/pyproject.toml", "app", &["b"]),
+        ("empty/pyproject.toml", "", &[]),
+    ]);
+    let expected = packages(&[
+        ("a/pyproject.toml", "app", &["b", "a"]),
+        ("z/pyproject.toml", "other", &["c"]),
+    ]);
+    assert_eq!(service.merged(inputs), expected);
 }

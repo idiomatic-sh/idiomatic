@@ -1,11 +1,19 @@
 //! The `packages` service's cases: names and requirements.
-
-use super::interface::Packages as _;
-use super::service::PackagesService;
-use super::types::{PackageName, Specifier, Written};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::dependencies::interface::Dependencies as _;
-use crate::domain::dependencies::service::DependenciesService;
+use super::interface::PackagesServicePort;
+use super::types::{
+    Cause, Declared, FilePlacement, ManifestPath, Marker, Naming, Normalized, Package,
+    PackageLocation, PackageName, PackageSet, Parsed, PythonManifestRefusal, Reason, Reference,
+    Specifier, Wired, WorkspaceMembership, Written,
+};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::dependencies::interface::DependenciesServicePort as _;
+use crate::domain::patterns::types::{Directory, PackageMembership, Pattern, PatternPart};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::DependencyOrigin;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::author::types::FilePath;
 
 /// What a row asks: which of the service's questions, and its text.
 type Input = (Question, &'static str);
@@ -115,23 +123,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((question, first): Input) -> Value {
+    let packages = crate::fixtures::contract::packages();
     let text = match question {
-        Question::Normalized => PackagesService
+        Question::Normalized => packages
             .normalized(&PackageName(first.into()))
             .0
             .into_string(),
         Question::Parsed => {
-            let read = PackagesService.parsed(&Written(first.into()));
+            let read = packages.parsed(&Written(first.into()));
             format!("{} | {} | {}", read.written.0, read.name.0, read.marker.0)
         }
         Question::Pep440 => {
-            let specifier = PackagesService.specifier_of(&Written(first.into()));
-            let exact = DependenciesService.pep440_exactness(&specifier);
+            let specifier = packages.specifier_of(&Written(first.into()));
+            let exact = crate::fixtures::contract::dependencies().pep440_exactness(&specifier);
             shown_version(&specifier, exact)
         }
         Question::Poetry => {
             let specifier = Specifier(first.into());
-            let exact = DependenciesService.poetry_exactness(&specifier);
+            let exact = crate::fixtures::contract::dependencies().poetry_exactness(&specifier);
             shown_version(&specifier, exact)
         }
     };
@@ -139,8 +148,8 @@ fn subject((question, first): Input) -> Value {
 }
 
 /// A version and whether it is exact, as a row states them.
-fn shown_version(specifier: &Specifier, exact: ryo_language::Flag) -> String {
-    let admits = if exact == ryo_language::Flag::Raised {
+fn shown_version(specifier: &Specifier, exact: Flag) -> String {
+    let admits = if exact == Flag::Raised {
         "exact"
     } else {
         "a range"
@@ -150,5 +159,121 @@ fn shown_version(specifier: &Specifier, exact: ryo_language::Flag) -> String {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(
+        crate::domain::patterns::factory::new(QuietKit),
+        QuietKit,
+    ));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+fn check(service: &impl PackagesServicePort) {
+    let text = Written("Foo_Bar[fast] (==2) ; os_name == 'nt'".into());
+    assert_eq!(
+        service.normalized(&PackageName("Foo_Bar".into())),
+        Normalized("foo-bar".into())
+    );
+    assert_eq!(
+        service.parsed(&text),
+        Parsed {
+            written: PackageName("Foo_Bar".into()),
+            name: Normalized("foo-bar".into()),
+            marker: Marker("os_name == 'nt'".into())
+        }
+    );
+    assert_eq!(service.specifier_of(&text), Specifier("==2".into()));
+    assert_eq!(
+        service.url_origin(PatternPart("file:../pkg")),
+        DependencyOrigin::Path
+    );
+    assert_eq!(
+        service.origin_of(&Written("pkg @ git+https://repo".into())),
+        DependencyOrigin::Git
+    );
+    assert_eq!(
+        service.locating(Directory("src"), PatternPart("../lib")),
+        Reference::Located(PackageLocation("lib".into()))
+    );
+    assert_eq!(
+        service.locating(Directory("src"), PatternPart("../../lib")),
+        Reference::Unresolvable
+    );
+    let files = ["lib/main.py", "lib/pyproject.toml", "pyproject.toml"]
+        .map(|path| FilePath::from(path.to_owned()));
+    let root = ManifestPath("pyproject.toml".into());
+    let member = ManifestPath("lib/pyproject.toml".into());
+    let set = workspace(root.clone(), member.clone());
+    let refused = vec![Cause("bad/Pipfile: invalid".into())];
+    assert_eq!(service.file_of(&files, &member), Some(FileId::from(1)));
+    assert_eq!(
+        service.file_of(&files, &ManifestPath("missing".into())),
+        None
+    );
+    assert_eq!(service.causes_of(&set), refused);
+    assert_eq!(
+        service.members_of(&set),
+        vec![PackageMembership {
+            workspace: root,
+            package: member
+        }]
+    );
+    assert_eq!(
+        service.holdings_in(&files, &set),
+        Wired {
+            rows: vec![WorkspaceMembership {
+                workspace: FileId::from(2),
+                package: FileId::from(1)
+            }],
+            refused: refused.clone()
+        }
+    );
+    assert_eq!(
+        service.placed_in(&files, &set),
+        Wired {
+            rows: vec![
+                FilePlacement {
+                    path: FileId::from(0),
+                    package: FileId::from(1)
+                },
+                FilePlacement {
+                    path: FileId::from(1),
+                    package: FileId::from(1)
+                },
+                FilePlacement {
+                    path: FileId::from(2),
+                    package: FileId::from(2)
+                },
+            ],
+            refused
+        }
+    );
+}
+
+fn workspace(root: ManifestPath, member: ManifestPath) -> PackageSet {
+    let declared = Declared {
+        name: Naming::Unnamed,
+        members: vec![],
+        excludes: vec![],
+        requirements: vec![],
+        sources: vec![],
+        overrides: vec![],
+    };
+    PackageSet {
+        packages: vec![
+            Package {
+                manifest: root,
+                declared: Declared {
+                    members: vec![Pattern("lib".into())],
+                    ..declared.clone()
+                },
+            },
+            Package {
+                manifest: member,
+                declared,
+            },
+        ],
+        refused: vec![PythonManifestRefusal {
+            manifest: ManifestPath("bad/Pipfile".into()),
+            reason: Reason("invalid".into()),
+        }],
+    }
 }

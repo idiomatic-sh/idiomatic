@@ -1,0 +1,48 @@
+description = "A provider integration test invoking its own support module."
+why = "A public Cargo target is the entry point for one check. The provider owns its proof in the matching support module."
+content = '''
+//! Exercise the provider's {{ target }} contract.
+
+mod support;
+{% if scaffold | default(false) %}
+#[test]
+fn {{ target }}() {
+    assert_eq!(
+        support::run("{{ target }}", support::ManifestDir(env!("CARGO_MANIFEST_DIR"))),
+        Ok(())
+    );
+}
+{% if target == "points" %}
+#[test]
+fn relation_item_contracts() -> Result<(), ryo_replay::ReplayError> {
+    use ryo_replay::rows::{RowProvider as _, check_item_contracts};
+    check_item_contracts(
+        support::relations::item_fixtures(),
+        env!("CARGO_MANIFEST_DIR"),
+        |case| (case.expected.relation, case.relation, case.expected.reading.rows),
+        support::replay::Provider::open,
+        support::replay::Provider::read,
+        support::replay::Provider::expected,
+    )
+}
+{% endif %}
+{% endif %}
+'''
+
+[params]
+target = { type = "identifier", description = "The Cargo test target and support selection." }
+
+[given]
+file = "tests/numbered.rs"
+params = { target = "numbered" }
+
+[[scenarios]]
+id = "main"
+scenario = "A numbered binary imports the common runner."
+given.files."tests/numbered.rs" = 'mod support; fn main() { support::numbered(); }'
+
+[[scenarios]]
+id = "missing-module"
+scenario = "The test must import its provider support."
+given.files."tests/numbered.rs" = 'fn main() {}'
+then.findings = [{ rule = "#template", path = "tests/numbered.rs" }]

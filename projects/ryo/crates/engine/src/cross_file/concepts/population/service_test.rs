@@ -1,34 +1,100 @@
-//! Unit tests for `PopulationService`, `ProjectTables`, and `read_visit_tables`.
+//! Unit tests for `PopulationService`, `ProjectTablesServicePort`, and `read_visit_tables`.
+use super::interface::PopulationReadServicePort as _;
+use super::interface::PopulationServicePort;
+use crate::cross_file::concepts::project_writing::interface::{
+    ProjectWritingServicePort, VisitWriterServicePort as _,
+};
+use crate::cross_file::interface::PopulationReachServicePort as _;
+use crate::project_tables::interface::WitnessServicePort as _;
+use ryo_language::connection::interface::ConnectionServicePort as _;
+use ryo_programs::load::types::{ProgramParts, Programs};
+use ryo_relations::catalog::schema::ProjectNamespaceMembershipRow;
+use ryo_relations::form::interface::FormServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table_fill::interface::TableFillServicePort;
+use std::cell::Cell;
 
-use super::service::ProjectPopulationService;
-use super::types::{PopulationCatalog, ProjectPopulation, VisitContext, VisitReadRequest};
+use super::types::PopulationParts;
+use super::types::ProjectSourceParts;
+use super::types::{PopulationCatalog, VisitContext, VisitReadRequest};
+
 use crate::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot};
-use crate::scan::concepts::crossing_origins::interface::ProjectTables as _;
-use crate::scan::concepts::crossing_origins::types::{ProjectFileRead, WitnessAvailability};
+use crate::project_tables::interface::ProjectTablesServicePort;
+use crate::project_tables::types::ProjectFileRead;
+use crate::project_tables::types::WitnessAvailability;
 use crate::scan::errors::FileRefusal;
-use crate::scan::service_test::fake_store::Store;
+use crate::scan::service_test;
 use crate::scan::types::FileLanguage;
-use instrumentation::Off;
-use rustc_hash::FxHashMap;
-use ryo_language::{
-    Bytes, FilePath, FileProject, GivenProjectInventory, LanguageConnection, LanguageError,
-    LanguagePort, LinkedNames, ManifestReading, NoteRequest, ObservedEntries, ObservedEntryState,
-    ProjectAnswer, ProjectEntries, ProjectRequest, ProjectSearchScope, ProjectToRead, Repository,
-    RootPath, SourcePath, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
-};
-use ryo_operators::RuleOrdinal;
-use ryo_programs::programs;
-use ryo_relations::{
-    Catalog, CatalogService, Column, ColumnKeyness, ColumnLookup, DescriptionService, Expansions,
-    FactForm, FileId, HostKind, KindVocabularies, NameRef, NodeExtent, Relation, RelationLookup,
-    RowScope, RowWriter, TreeCoverage, TreeReading,
-};
-use ryo_symbols::FrozenDictionary;
-use ryo_table::{
-    CellKind, ColumnName, Count, PackTables, Shape, ShapeColumn, StoredRead as _, WorkerShare,
-};
+use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, Off};
+use ryo_relations::description::types::LanguageName;
+use ryo_relations::terms::types::AbsenceCause;
+use service_test::fake_store::Store;
+use service_test::{DummyWalkEngine, PanicOnPerFileProjectEngine};
+
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ManifestName;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ObservedEntryState;
+use ryo_language::author::types::PrimaryFileRole;
+use ryo_language::author::types::ProjectEntries;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
+use ryo_language::connection::concepts::language_port::errors::LanguageError;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::concepts::language_port::types::ManifestReading;
+use ryo_language::connection::concepts::language_port::types::ProjectAnswer;
+use ryo_language::connection::concepts::language_port::types::ProjectToRead;
+use ryo_language::connection::concepts::manifest::types::PerFileSupport;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::concepts::manifest::types::Resolved;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::vocabulary::types::LinkedNames;
+use ryo_language::connection::concepts::vocabulary::types::UnknownReasons;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::LanguageBuild;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
+use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::KindVocabularies;
+use ryo_relations::row_writer::types::Missing;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
+
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use ryo_table::fill_writer::interface::FillWriterServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::path::Path;
 use std::sync::Arc;
+
+fn dictionaries<I>(kit: I) -> impl InternServicePort<Instruments = I>
+where
+    I: Instruments + Clone,
+{
+    let history = ryo_symbols::history::factory::new(kit.clone());
+    let lookup = ryo_symbols::lookup::factory::new(kit.clone(), history);
+    ryo_symbols::factory::new(kit, lookup)
+}
 
 fn catalog_shape<Cat>(catalog: &Cat, relation: Relation) -> Shape
 where
@@ -48,7 +114,10 @@ where
 struct EmptyLang;
 
 impl LanguagePort for EmptyLang {
-    fn connections(&self) -> &[LanguageConnection] {
+    type Instruments = Off;
+    type Walk = DummyWalkEngine;
+    type Project = PanicOnPerFileProjectEngine;
+    fn connections(&self) -> &[LanguageConnection<Self::Walk, Self::Project>] {
         &[]
     }
 
@@ -64,7 +133,7 @@ impl LanguagePort for EmptyLang {
         &self,
         _project: &ProjectToRead<'_>,
         _symbols: &mut Symbols,
-        _rows: &mut dyn RowWriter,
+        _rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer::default())
     }
@@ -98,23 +167,25 @@ impl FileProject for EmptyObs {
     }
 }
 
-#[test]
-fn refused_project_root_answers_whole_project_and_unwanted_notes() {
-    let factory = Arc::new(Store::default());
-    let svc = ProjectPopulationService::new(
-        Arc::new(EmptyLang),
-        Arc::clone(&factory),
-        Arc::new(CatalogService),
-        DescriptionService,
-        Arc::new(SymbolTableService),
-        Off,
+/// Unavailable roots and empty inventory must never start in-visit reads.
+fn refused_population<S>(svc: &S) -> S::Population
+where
+    S: PopulationServicePort<Instruments = Off>,
+{
+    assert_eq!(
+        svc.supports_in_visit(&[], &[Relation::ProjectNamespaceMembership]),
+        ryo_tree::tree_read::types::Presence::Absent
     );
-    let progs = programs(
-        FrozenDictionary::default(),
-        ryo_symbols::TextId::from(0_u32),
-        Vec::new(),
-        Vec::new(),
+    assert_eq!(
+        svc.supports_in_visit(&[FilePath::from("a.py".to_owned())], &[]),
+        ryo_tree::tree_read::types::Presence::Absent
     );
+    let progs = Programs::from(ProgramParts {
+        symbols: FrozenDictionary::default(),
+        absent: TextId::from(0_u32),
+        catalogs: Vec::new(),
+        rules: Vec::new(),
+    });
     let root = RootPath::from("/missing".to_owned());
     let scope = ProjectSearchScope::Undeclared;
     let given = GivenProjectInventory::default();
@@ -126,94 +197,181 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
         inventory: &[],
         scope: &scope,
         given_inventory: &given,
-        observe: &obs,
     };
-    let pop = svc.build_project_population(&progs, &[], &inputs);
+    let pop = S::Session::from((svc, &obs)).build_project_population(&progs, &[], &inputs);
     assert_eq!(pop.reads_in_visit(), NoteRequest::Unwanted);
+    pop
+}
+
+#[test]
+fn refused_project_root_answers_whole_project_and_unwanted_notes() {
+    let factory = Arc::new(Store::default());
+    let selected = ProjectSourceParts {
+        symbols: Arc::new(service_test::symbols(Off)),
+        language: Arc::new(EmptyLang),
+        stores: Arc::clone(&factory),
+        catalog: Arc::new(service_test::catalog(Off)),
+        dictionaries: dictionaries(Off),
+    };
+    let bound = Cell::new(false);
+    let svc = super::factory::new(
+        PopulationParts {
+            sources: selected.clone(),
+            description: ryo_relations::description::factory::new(Off),
+            projector: service_test::catalog(Off).form(),
+        },
+        |parts, kit| {
+            bound.set(true);
+            assert!(Arc::ptr_eq(&parts.catalog, &selected.catalog));
+            crate::cross_file::concepts::project_writing::factory::new(
+                Arc::clone(&parts.catalog),
+                Arc::clone(&parts.symbols),
+                parts.dictionaries.clone(),
+                kit,
+            )
+        },
+        Off,
+    );
+    assert!(bound.get(), "the selected writer factory must run");
+    let shared = svc.sources();
+    assert!(Arc::ptr_eq(&shared.language, &selected.language));
+    assert!(Arc::ptr_eq(&shared.catalog, &selected.catalog));
+    assert!(Arc::ptr_eq(&shared.stores, &selected.stores));
+    assert!(Arc::ptr_eq(&shared.symbols, &selected.symbols));
+    let pop = refused_population(&svc);
     assert_eq!(
         pop.per_file(RuleOrdinal::from(0_u32)),
         ProjectReach::WholeProject
     );
-    let mut buffers =
-        ryo_operators::run::service::open(&*factory, WorkerShare(Count::from(1_usize)));
-    let shape = catalog_shape(&CatalogService, Relation::PackageDependency);
-    let prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
-    let mut fill = ryo_operators::run::service::write_filled(&mut buffers, &prep);
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut buffers = service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
+    let shape = catalog_shape(&service_test::catalog(Off), Relation::PackageDependency);
+    let prep = buffers.writes().prepare(&shape);
+    let mut fill = buffers.writes().write_filled(&prep);
+    let mut words = dictionaries(Off).layer(&FrozenDictionary::default());
     assert_eq!(
-        pop.witness(
+        witness(
+            &pop,
+            &mut fill,
             Relation::PackageDependency,
             SourcePath::from("a.txt"),
             FileId::from(0_u32),
             &mut words,
-            &mut fill,
         ),
         WitnessAvailability::Unavailable
     );
 }
 
-fn sample_visit(files: Vec<FilePath>) -> VisitContext {
+fn witness<P, W>(
+    pop: &P,
+    out: &mut W,
+    rel: Relation,
+    path: SourcePath<'_>,
+    file: FileId,
+    words: &mut Dictionary,
+) -> WitnessAvailability
+where
+    P: ProjectTablesServicePort<Off>,
+    W: TableFillServicePort,
+{
+    P::Witness::from((pop, out)).witness(rel, path, file, words)
+}
+fn sample_visit<Link>(files: Vec<FilePath>) -> VisitContext<Link> {
     VisitContext {
-        request: ProjectRequest {
-            root: RootPath::from("/repo".to_owned()),
-            repository: Repository::Given,
-            search_scope: ProjectSearchScope::Undeclared,
-            given_inventory: GivenProjectInventory::default(),
-            observed_entries: ObservedEntries::default(),
-            manifests: Vec::new(),
-            files,
-            notes: Vec::new(),
-            wanted: vec![Relation::SourceDependency],
-        },
+        root: RootPath::from("/repo".to_owned()),
+        repository: Repository::Given,
+        search_scope: ProjectSearchScope::Undeclared,
+        given_inventory: GivenProjectInventory::default(),
+        files,
+        wanted: vec![Relation::SourceDependency],
         connections: Vec::new(),
     }
 }
 
-fn empty_population(
-    catalog: PopulationCatalog,
-) -> ProjectPopulation<<Store as PackTables>::Packed, Off, SymbolTableService> {
-    ProjectPopulation {
-        reach: FxHashMap::default(),
-        parts: FxHashMap::default(),
-        words: FrozenDictionary::default(),
-        visit: None,
-        catalog,
-        symbols: Arc::new(SymbolTableService),
-        instruments: Off,
+pub(crate) fn writing<I>(kit: I) -> impl ProjectWritingServicePort<Kit = I>
+where
+    I: Instruments,
+{
+    crate::cross_file::concepts::project_writing::factory::new(
+        Arc::new(service_test::catalog(kit.clone())),
+        Arc::new(service_test::symbols(kit.clone())),
+        dictionaries(kit.clone()),
+        kit,
+    )
+}
+fn catalog_snapshot() -> PopulationCatalog {
+    let catalog = service_test::catalog(Off);
+    PopulationCatalog {
+        kinds: catalog
+            .all()
+            .iter()
+            .map(|&rel| (rel, catalog.kinds(rel)))
+            .collect(),
+        names: catalog
+            .all()
+            .iter()
+            .map(|&rel| (rel, catalog.name(rel)))
+            .collect(),
     }
 }
-
+fn read_visit<W, P, R>(
+    writer: &R,
+    (obs, fills, visit, catalog, projector): (
+        &EmptyObs,
+        &mut [W],
+        &VisitContext<P>,
+        &PopulationCatalog,
+        &impl FormServicePort,
+    ),
+    req: &VisitReadRequest<'_>,
+    words: &mut Dictionary,
+    result: &mut ProjectFileRead,
+) -> Result<Count, FileRefusal>
+where
+    R: ProjectWritingServicePort,
+    W: TableFillServicePort,
+    P: ProjectEngine,
+{
+    R::Visit::from((writer, (obs, fills, visit, catalog, projector)))
+        .read_visit_tables(req, words, result)
+}
 #[test]
 fn missing_inventory_path_returns_exact_inventory_refusal() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
-    let shape = catalog_shape(&CatalogService, Relation::SourceDependency);
-    let prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
-    let visit = sample_visit(vec![FilePath::from("a.txt".to_owned())]);
+    let mut buffers = service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
+    let shape = catalog_shape(&service_test::catalog(Off), Relation::SourceDependency);
+    let prep = buffers.writes().prepare(&shape);
+    let visit =
+        sample_visit::<PanicOnPerFileProjectEngine>(vec![FilePath::from("a.txt".to_owned())]);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let mut fills = [ryo_operators::run::service::write_filled(
-        &mut buffers,
-        &prep,
-    )];
+    let mut words = dictionaries(Off).layer(&FrozenDictionary::default());
+    let mut fills = [buffers.writes().write_filled(&prep)];
     let mut res = ProjectFileRead::default();
-    let pop = empty_population(PopulationCatalog::from_catalog(&CatalogService));
+    let catalog = catalog_snapshot();
     let notes = Bytes::default();
     let visit_rels = [Relation::SourceDependency];
     let visit_indices = [Count::from(0_usize)];
     let req = VisitReadRequest {
         file: FileId::from(0_u32),
         path: SourcePath::from("missing.txt"),
-        observe: &obs,
         notes: &notes,
         language: FileLanguage::Unclaimed,
         visit_rels: &visit_rels,
         visit_indices: &visit_indices,
     };
-    let err = pop
-        .read_visit_tables(&visit, &req, &mut words, &mut fills, &mut res)
-        .expect_err("must refuse");
+    let err = read_visit(
+        &writing(Off),
+        (
+            &obs,
+            &mut fills,
+            &visit,
+            &catalog,
+            &service_test::catalog(Off).form(),
+        ),
+        &req,
+        &mut words,
+        &mut res,
+    )
+    .expect_err("must refuse");
     assert!(
         matches!(err, FileRefusal::Project(msg) if msg.as_ref() == "missing.txt is not in the project inventory")
     );
@@ -222,125 +380,69 @@ fn missing_inventory_path_returns_exact_inventory_refusal() {
 #[test]
 fn unclaimed_file_counts_one_successful_in_visit_read() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
-    let shape = catalog_shape(&CatalogService, Relation::SourceDependency);
-    let prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
-    let visit = sample_visit(vec![
+    let mut buffers = service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
+    let shape = catalog_shape(&service_test::catalog(Off), Relation::SourceDependency);
+    let prep = buffers.writes().prepare(&shape);
+    let visit = sample_visit::<PanicOnPerFileProjectEngine>(vec![
         FilePath::from("a.txt".to_owned()),
         FilePath::from("b.txt".to_owned()),
     ]);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let mut fills = [ryo_operators::run::service::write_filled(
-        &mut buffers,
-        &prep,
-    )];
+    let mut words = dictionaries(Off).layer(&FrozenDictionary::default());
+    let mut fills = [buffers.writes().write_filled(&prep)];
     let mut res = ProjectFileRead::default();
-    let pop = empty_population(PopulationCatalog::from_catalog(&CatalogService));
+    let catalog = catalog_snapshot();
     let notes = Bytes::default();
     let visit_rels = [Relation::SourceDependency];
     let visit_indices = [Count::from(0_usize)];
     let req = VisitReadRequest {
         file: FileId::from(1_u32),
         path: SourcePath::from("b.txt"),
-        observe: &obs,
         notes: &notes,
         language: FileLanguage::Unclaimed,
         visit_rels: &visit_rels,
         visit_indices: &visit_indices,
     };
-    let rows = pop
-        .read_visit_tables(&visit, &req, &mut words, &mut fills, &mut res)
-        .expect("unclaimed succeeds");
+    let rows = read_visit(
+        &writing(Off),
+        (
+            &obs,
+            &mut fills,
+            &visit,
+            &catalog,
+            &service_test::catalog(Off).form(),
+        ),
+        &req,
+        &mut words,
+        &mut res,
+    )
+    .expect("unclaimed succeeds");
     assert_eq!(rows, Count::from(0_usize));
     assert_eq!(res.visit_projects, Count::from(1_usize));
     let [filler] = fills;
-    let validated = ryo_operators::run::service::filled(&mut buffers, filler).expect("empty valid");
-    let tbl = ryo_operators::run::service::bound(&buffers, &validated);
-    assert_eq!(
-        usize::from(ryo_operators::run::service::read(&mut buffers, &tbl).rows()),
-        0_usize
-    );
-}
-
-struct SingleColCatalog;
-
-impl Catalog for SingleColCatalog {
-    fn all(&self) -> &'static [Relation] {
-        &[Relation::SourceDependency]
-    }
-    fn name(&self, relation: Relation) -> NameRef<'static> {
-        CatalogService.name(relation)
-    }
-    fn relation_named(&self, text: NameRef<'_>) -> RelationLookup {
-        CatalogService.relation_named(text)
-    }
-    fn relation_of(&self, column: Column) -> Relation {
-        CatalogService.relation_of(column)
-    }
-    fn number_of(&self, relation: Relation) -> Count {
-        CatalogService.number_of(relation)
-    }
-    fn columns(&self, relation: Relation) -> &'static [Column] {
-        CatalogService.columns(relation)
-    }
-    fn column_name(&self, column: Column) -> NameRef<'static> {
-        CatalogService.column_name(column)
-    }
-    fn column_named(&self, relation: Relation, text: NameRef<'_>) -> ColumnLookup {
-        CatalogService.column_named(relation, text)
-    }
-    fn kind(&self, column: Column) -> CellKind {
-        CatalogService.kind(column)
-    }
-    fn kinds(&self, _relation: Relation) -> &'static [CellKind] {
-        &[CellKind::File]
-    }
-    fn fact_form(&self, relation: Relation) -> FactForm {
-        CatalogService.fact_form(relation)
-    }
-    fn scope_of(&self, relation: Relation) -> RowScope {
-        CatalogService.scope_of(relation)
-    }
-    fn key_columns(&self, relation: Relation) -> &'static [Column] {
-        CatalogService.key_columns(relation)
-    }
-    fn is_key(&self, column: Column) -> ColumnKeyness {
-        CatalogService.is_key(column)
-    }
-    fn effective_extent(&self, extent: NodeExtent, expansions: Expansions) -> NodeExtent {
-        CatalogService.effective_extent(extent, expansions)
-    }
-    fn covers_own_tree_for(&self, relation: Relation, expansions: Expansions) -> TreeCoverage {
-        CatalogService.covers_own_tree_for(relation, expansions)
-    }
-    fn tree_reading(&self, relation: Relation) -> TreeReading {
-        CatalogService.tree_reading(relation)
-    }
-    fn host_cell_kind(&self, kind: HostKind) -> CellKind {
-        CatalogService.host_cell_kind(kind)
-    }
+    let validated = FillWriterServicePort::filled(filler).expect("empty valid");
+    let tbl = buffers.as_ref().bound(&validated);
+    assert_eq!(usize::from(buffers.as_ref().read(&tbl).rows()), 0_usize);
 }
 
 #[test]
 fn read_visit_tables_uses_injected_catalog_kinds_not_hardcoded_service() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
     let custom_shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("file".to_owned()),
         kind: CellKind::File,
     }]);
-    let prep = ryo_operators::run::service::prepare(&mut buffers, &custom_shape);
-    let pop = empty_population(PopulationCatalog::from_catalog(&SingleColCatalog));
-    let visit = sample_visit(vec![FilePath::from("a.txt".to_owned())]);
+    let prep = buffers.writes().prepare(&custom_shape);
+    let mut catalog = catalog_snapshot();
+    let _old = catalog
+        .kinds
+        .insert(Relation::SourceDependency, &[CellKind::File]);
+    let visit =
+        sample_visit::<PanicOnPerFileProjectEngine>(vec![FilePath::from("a.txt".to_owned())]);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let mut fills = [ryo_operators::run::service::write_filled(
-        &mut buffers,
-        &prep,
-    )];
+    let mut words = dictionaries(Off).layer(&FrozenDictionary::default());
+    let mut fills = [buffers.writes().write_filled(&prep)];
     let mut res = ProjectFileRead::default();
     let notes = Bytes::default();
     let visit_rels = [Relation::SourceDependency];
@@ -348,24 +450,312 @@ fn read_visit_tables_uses_injected_catalog_kinds_not_hardcoded_service() {
     let req = VisitReadRequest {
         file: FileId::from(0_u32),
         path: SourcePath::from("a.txt"),
-        observe: &obs,
         notes: &notes,
         language: FileLanguage::Unclaimed,
         visit_rels: &visit_rels,
         visit_indices: &visit_indices,
     };
-    let rows = pop
-        .read_visit_tables(&visit, &req, &mut words, &mut fills, &mut res)
-        .expect("injected catalog succeeds");
+    let rows = read_visit(
+        &writing(Off),
+        (
+            &obs,
+            &mut fills,
+            &visit,
+            &catalog,
+            &service_test::catalog(Off).form(),
+        ),
+        &req,
+        &mut words,
+        &mut res,
+    )
+    .expect("injected catalog succeeds");
     assert_eq!(rows, Count::from(0_usize));
-    // SingleColCatalog has 1 column vs CatalogService's multi-column SourceDependency;
+    // The injected snapshot has one column for the usual multi-column SourceDependency.
     // validating against the 1-column shape succeeds only when the injected catalog was used.
     let [filler] = fills;
-    let validated = ryo_operators::run::service::filled(&mut buffers, filler)
-        .expect("matches 1-column injected catalog shape");
-    let tbl = ryo_operators::run::service::bound(&buffers, &validated);
+    let validated =
+        FillWriterServicePort::filled(filler).expect("matches 1-column injected catalog shape");
+    let tbl = buffers.as_ref().bound(&validated);
+    assert_eq!(buffers.as_ref().read(&tbl).width(), Count::from(1_usize));
+}
+
+#[test]
+fn unsupported_per_file_language_skips_file_entries_and_file_rows_without_counting_visit_projects()
+{
+    let factory = Store::default();
+    let mut buffers = service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
+    let shape = catalog_shape(&service_test::catalog(Off), Relation::SourceDependency);
+    let prep = buffers.writes().prepare(&shape);
+    let conn = service_test::test_connection();
+    let mut visit = sample_visit(vec![FilePath::from("a.ts".to_owned())]);
+    visit.connections.push(Arc::clone(&conn.as_ref().project));
+    let obs = EmptyObs(ProjectSearchScope::Undeclared);
+    let mut words = dictionaries(Off).layer(&FrozenDictionary::default());
+    let mut fills = [buffers.writes().write_filled(&prep)];
+    let mut res = ProjectFileRead::default();
+    let catalog = catalog_snapshot();
+    let notes = Bytes::default();
+    let visit_rels = [Relation::SourceDependency];
+    let visit_indices = [Count::from(0_usize)];
+    let req = VisitReadRequest {
+        file: FileId::from(0_u32),
+        path: SourcePath::from("a.ts"),
+        notes: &notes,
+        language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+        visit_rels: &visit_rels,
+        visit_indices: &visit_indices,
+    };
+    let rows = read_visit(
+        &writing(Off),
+        (
+            &obs,
+            &mut fills,
+            &visit,
+            &catalog,
+            &service_test::catalog(Off).form(),
+        ),
+        &req,
+        &mut words,
+        &mut res,
+    )
+    .expect("unsupported per-file language short-circuits cleanly");
+    assert_eq!(rows, Count::from(0_usize));
     assert_eq!(
-        ryo_operators::run::service::read(&mut buffers, &tbl).width(),
-        Count::from(1_usize)
+        res.visit_projects,
+        Count::from(0_usize),
+        "unsupported per-file language must not increment visit_projects"
     );
+    let [filler] = fills;
+    let validated = FillWriterServicePort::filled(filler).expect("empty valid");
+    let tbl = buffers.as_ref().bound(&validated);
+    assert_eq!(usize::from(buffers.as_ref().read(&tbl).rows()), 0_usize);
+}
+
+struct PerFileNamespaceAndWholeAnalyzedProject;
+
+impl ProjectEngine for PerFileNamespaceAndWholeAnalyzedProject {
+    fn coverage(&self, relation: Relation) -> Coverage {
+        if matches!(
+            relation,
+            Relation::ProjectNamespaceMembership | Relation::AnalyzedSource
+        ) {
+            Coverage::Answers
+        } else {
+            Coverage::Absent(AbsenceCause::NoManifests)
+        }
+    }
+
+    fn per_file_support(&self) -> PerFileSupport {
+        PerFileSupport::Supported
+    }
+
+    fn per_file_relations(&self) -> &'static [Relation] {
+        &[Relation::ProjectNamespaceMembership]
+    }
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest<'_>,
+        _file: FileId,
+        _bytes: &Bytes,
+        _entries: &mut ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest<'_>,
+        file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        rows: &mut ProjectFileRows,
+    ) -> Result<Resolved, ProjectError> {
+        Rows::<ProjectNamespaceMembershipRow>::partial_at(
+            rows,
+            file,
+            "incomplete namespace".into(),
+            Missing::Any,
+        );
+        Ok(Resolved::default())
+    }
+
+    fn manifest_names(&self) -> &'static [ManifestName] {
+        &[]
+    }
+
+    fn primary_role(&self, _path: SourcePath<'_>) -> PrimaryFileRole {
+        PrimaryFileRole::Source
+    }
+
+    fn project(
+        &self,
+        _request: &ProjectRequest<'_>,
+        _symbols: &mut Symbols,
+        _out: &mut ProjectFileRows,
+    ) -> Result<Resolved, ProjectError> {
+        Ok(Resolved::default())
+    }
+
+    fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
+}
+
+struct SingleConnLang(
+    Vec<LanguageConnection<DummyWalkEngine, PerFileNamespaceAndWholeAnalyzedProject>>,
+);
+
+impl LanguagePort for SingleConnLang {
+    type Instruments = Off;
+    type Walk = DummyWalkEngine;
+    type Project = PerFileNamespaceAndWholeAnalyzedProject;
+    fn connections(&self) -> &[LanguageConnection<Self::Walk, Self::Project>] {
+        &self.0
+    }
+
+    fn kind_vocabularies(&self) -> KindVocabularies {
+        KindVocabularies(Vec::new())
+    }
+
+    fn linked(&self) -> LinkedNames {
+        LinkedNames(Vec::new())
+    }
+
+    fn project(
+        &self,
+        _project: &ProjectToRead<'_>,
+        _symbols: &mut Symbols,
+        _rows: &mut ProjectFileRows,
+    ) -> Result<ProjectAnswer, LanguageError> {
+        Ok(ProjectAnswer::default())
+    }
+
+    fn project_entries(&self, _project: &ProjectToRead<'_>) -> ProjectEntries {
+        ProjectEntries::default()
+    }
+
+    fn reads_manifest(&self, _path: &FilePath) -> ManifestReading {
+        ManifestReading::NotRead
+    }
+
+    fn unknown_reasons(&self) -> UnknownReasons {
+        UnknownReasons(Vec::new())
+    }
+}
+
+#[test]
+fn per_file_routing_rejects_whole_project_only_relations_like_analyzed_source() {
+    let conn = ryo_language::connection::factory::new(
+        DummyWalkEngine,
+        PerFileNamespaceAndWholeAnalyzedProject,
+        Off,
+    )
+    .connect(
+        LanguageName::from("py-like".to_owned()),
+        LanguageBuild::from("0.1.0".to_owned()),
+    );
+    let factory = Arc::new(Store::default());
+    let svc = super::factory::new(
+        PopulationParts {
+            sources: ProjectSourceParts {
+                symbols: Arc::new(service_test::symbols(Off)),
+                language: Arc::new(SingleConnLang(vec![conn])),
+                stores: factory,
+                catalog: Arc::new(service_test::catalog(Off)),
+                dictionaries: dictionaries(Off),
+            },
+            description: ryo_relations::description::factory::new(Off),
+            projector: service_test::catalog(Off).form(),
+        },
+        |parts, kit| {
+            crate::cross_file::concepts::project_writing::factory::new(
+                Arc::clone(&parts.catalog),
+                Arc::clone(&parts.symbols),
+                parts.dictionaries.clone(),
+                kit,
+            )
+        },
+        Off,
+    );
+    let refused = refused_population(&svc);
+    assert_eq!(
+        refused.per_file(RuleOrdinal::from(0_u32)),
+        ProjectReach::WholeProject
+    );
+    check(&svc);
+}
+
+fn check(svc: &impl PopulationServicePort<Instruments = Off>) {
+    let files = [FilePath::from("a.py".to_owned())];
+    assert_eq!(
+        svc.supports_in_visit(&files, &[Relation::ProjectNamespaceMembership]),
+        ryo_tree::tree_read::types::Presence::Present,
+        "relation declared in per_file_relations is eligible for in-visit routing"
+    );
+    assert_eq!(
+        svc.supports_in_visit(&files, &[Relation::AnalyzedSource]),
+        ryo_tree::tree_read::types::Presence::Absent,
+        "relation answered only whole-project must never route to per-file visit"
+    );
+    assert_eq!(
+        svc.supports_in_visit(
+            &files,
+            &[
+                Relation::ProjectNamespaceMembership,
+                Relation::AnalyzedSource
+            ]
+        ),
+        ryo_tree::tree_read::types::Presence::Absent,
+        "mixed set containing a whole-project-only relation must fall back to whole-project"
+    );
+}
+
+#[test]
+fn visit_delivers_partial_through_the_selected_projector_and_writer() {
+    let kit = Recorder::default();
+    let catalog = catalog_snapshot();
+    let obs = EmptyObs(ProjectSearchScope::Undeclared);
+    let relation = Relation::ProjectNamespaceMembership;
+    let mut visit = sample_visit(vec![FilePath::from("a.py".to_owned())]);
+    visit.wanted = vec![relation];
+    visit
+        .connections
+        .push(Arc::new(PerFileNamespaceAndWholeAnalyzedProject));
+    let mut buffers =
+        service_test::worker(Store::default().worker(WorkerShare(Count::from(1_usize))));
+    let prep = buffers
+        .writes()
+        .prepare(&catalog_shape(&service_test::catalog(Off), relation));
+    let mut fills = [buffers.writes().write_filled(&prep)];
+    let mut result = ProjectFileRead::default();
+    let mut words = dictionaries(kit.clone()).layer(&FrozenDictionary::default());
+    let request = VisitReadRequest {
+        file: FileId::from(7_u32),
+        path: SourcePath::from("a.py"),
+        notes: &Bytes::default(),
+        language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+        visit_rels: &[relation],
+        visit_indices: &[Count::from(0_usize)],
+    };
+    let rows = read_visit(
+        &writing(kit.clone()),
+        (
+            &obs,
+            &mut fills,
+            &visit,
+            &catalog,
+            &service_test::catalog(kit.clone()).form(),
+        ),
+        &request,
+        &mut words,
+        &mut result,
+    )
+    .expect("read namespace reports");
+    assert_eq!(rows, Count::from(0_usize));
+    assert_eq!(result.partial.len(), 1);
+    assert_eq!(result.partial[0].cause.as_ref(), "incomplete namespace");
+
+    let snapshot = kit.snapshot().expect("visit recorded");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["relations.form.project"].calls, 1);
+    assert_eq!(points["relations.row_writer.partial"].calls, 1);
 }

@@ -1,22 +1,34 @@
 //! Check the observable points reached by real public worker and binding calls.
-use crate::{builder, operations, tables::TestTable};
-use instrumentation::{Instruments, Off, recording::Recorder};
-use ryo_operators::{self as ops, Compare as _, OperatorCatalog as _};
-use ryo_symbols::Intern as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
-use std::collections::BTreeSet;
+use crate::scalar_fixtures::SCALARS;
+use crate::tables::TestTable;
+use crate::{operations, run_factory};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_operators as ops;
+use ryo_operators::file_run::interface::FileSessionServicePort as _;
+use ryo_operators::operator_catalog::concepts::operator_bindings;
+use ryo_operators::run::interface::RunServicePort as _;
+use ryo_operators::{
+    compare::interface::CompareServicePort as _, operator_catalog::errors::OperatorFault,
+    operator_catalog::interface::OperatorCatalogServicePort as _,
+    operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
+    prepare::types::PlanInput, run::types::NodeTable, scalar_selection,
+};
+use ryo_replay::{Capture, Suite};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 /// Exercise every typed worker call and require its own preparation and execution points.
 pub(crate) fn operations_observed() {
-    let catalog = ops::OperatorCatalogService::new(Off);
+    let catalog = ops::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let mut visited = BTreeSet::new();
     for call in operations::calls() {
         let kind = catalog.name(&call);
         let word = <&str>::from(catalog.word(kind));
         let kit = Recorder::default();
         let mut worker = operations::workload(kind, 4, kit.clone()).expect("fixture binds");
-        let result = builder::execute(&mut worker).expect("fixture executes");
-        assert!(!matches!(result, ops::NodeTable::Absent), "{word}");
+        let result = run_factory::execute(&mut worker).expect("fixture executes");
+        assert!(!matches!(result, NodeTable::Absent), "{word}");
         let snapshot = kit.snapshot().expect("worker closed its spans");
         let points = &snapshot.threads[&std::thread::current().id()].points;
         for phase in ["prepare", "kernel"] {
@@ -27,7 +39,8 @@ pub(crate) fn operations_observed() {
                     if phase == "prepare"
                         && matches!(
                             kind,
-                            ops::OperatorName::Replace | ops::OperatorName::SourceMatches
+                            ops::operator_catalog::types::OperatorName::Replace
+                                | ops::operator_catalog::types::OperatorName::SourceMatches
                         )
                     {
                         2
@@ -38,47 +51,52 @@ pub(crate) fn operations_observed() {
                 "{point}"
             );
         }
+        let module = word.replace('-', "_");
+        let method = match word {
+            "antijoin" => "run_with_context",
+            "project" => "project",
+            "union" => "union_many",
+            _ => "run",
+        };
+        let point = format!(
+            "ryo_operators::operator_catalog::collections::operators::{module}::item::{method}"
+        );
+        assert_eq!(
+            points.get(point.as_str()).map(|data| data.calls),
+            Some(1),
+            "{point}"
+        );
         assert!(visited.insert(kind), "{word}");
     }
     let mut expected = catalog.operators().iter().copied().collect::<BTreeSet<_>>();
-    assert!(expected.remove(&ops::OperatorName::Join));
-    assert!(expected.insert(ops::OperatorName::Base));
+    assert!(expected.remove(&ops::operator_catalog::types::OperatorName::Join));
+    assert!(expected.insert(ops::operator_catalog::types::OperatorName::Base));
     assert_eq!(visited, expected);
 }
 
 /// Bind each scalar through the real operation and check its declared response.
 pub(crate) fn bindings_observed() {
-    use ops::Function;
     let kit = Recorder::default();
-    let service = ops::CompareService::new(kit.clone());
+    let service = ryo_operators::compare::factory::new(
+        run_factory::evaluation(scalar_selection::factory::new(kit.clone()), &kit),
+        kit.clone(),
+    );
     let mut expected = BTreeSet::new();
-    for (function, word, predicate) in [
-        (Function::Camel, "camel", false),
-        (Function::Concat, "concat", false),
-        (Function::EndsWith, "ends_with", true),
-        (Function::FloatTextGreaterOrEqual, "float_text_gte", true),
-        (Function::GlobAny, "glob_any", true),
-        (Function::IntegerSuccessor, "integer_successor", true),
-        (Function::Kebab, "kebab", false),
-        (Function::Lower, "lower", false),
-        (Function::Matches, "matches", true),
-        (Function::NaturalLess, "natural_lt", true),
-        (Function::NumericGreaterOrEqual, "numeric_gte", true),
-        (Function::Pascal, "pascal", false),
-        (Function::Snake, "snake", false),
-        (Function::StartsWith, "starts_with", true),
-    ] {
+    for (function, word, predicate) in SCALARS {
         let answer = service.bind(function, b"2".as_slice().into());
         if predicate {
             assert!(answer.is_ok(), "{word}");
+            assert!(expected.insert(format!(
+                "ryo_operators::compare::collections::functions::{word}::item::bind"
+            )));
         } else {
-            assert!(
-                matches!(answer, Err(ops::OperatorFault::WrongTest)),
-                "{word}"
-            );
+            assert!(matches!(answer, Err(OperatorFault::WrongTest)), "{word}");
         }
         assert!(expected.insert(format!("operators.compare.bind.{word}")));
     }
+    assert!(expected.insert(
+        "ryo_operators::compare::concepts::glob_matching::service::compile_globs".to_owned()
+    ));
     let snapshot = kit.snapshot().expect("binding spans closed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(
@@ -88,87 +106,24 @@ pub(crate) fn bindings_observed() {
     assert!(points.values().all(|point| point.calls == 1));
 }
 
-/// Physical Select corresponding to build 139's four Function rows from one source file.
-fn function_file(kit: &impl Instruments) {
-    // build 139's Function fixture records node, name, file and span for all four rows.
-    let shape = Shape::from(
-        [
-            ("id", CellKind::Node),
-            ("name", CellKind::Symbol),
-            ("file", CellKind::File),
-            ("span", CellKind::Span),
-        ]
-        .map(|(name, kind)| ShapeColumn {
-            name: name.to_owned().into(),
-            kind,
-        })
-        .to_vec(),
+/// Both the bench and contract tests must expose the historical profile selector.
+#[test]
+fn function_file_is_registered_and_runs_by_name() {
+    let mut output = Vec::new();
+    let mut suite =
+        Suite::from_args(["--case", "function-file", "--samples", "1"], &mut output).unwrap();
+    crate::function_file::register(&mut suite).unwrap();
+    suite
+        .finish()
+        .expect("profile selector must match the registered case");
+    let report = String::from_utf8(output).unwrap();
+    assert_eq!(
+        report
+            .lines()
+            .filter(|line| line.starts_with("REPLAY\tfunction-file\t"))
+            .count(),
+        1
     );
-    let text = include_bytes!("../../fixtures/profile/function-file/files/function/input.rs");
-    let lines = text
-        .split_inclusive(|byte| *byte == b'\n')
-        .collect::<Vec<_>>();
-    let absolute = |line: usize, column: usize| -> u64 {
-        (lines[..line - 1]
-            .iter()
-            .map(|line| line.len())
-            .sum::<usize>()
-            + column
-            - 1)
-        .try_into()
-        .unwrap()
-    };
-    let mut symbols =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
-    let rows = [
-        (1, "outer", 1, 1, 29),
-        (14, "inner", 1, 14, 27),
-        (30, "run", 3, 1, 12),
-        (44, "run", 5, 1, 12),
-    ]
-    .map(|(node, name, line, start, end)| {
-        [
-            node,
-            u64::from(u32::from(symbols.intern(name.as_bytes().into()))),
-            0,
-            (absolute(line, start) << u32::BITS) | absolute(line, end),
-        ]
-    });
-    let source = TestTable::from_rows(&shape, &rows.each_ref().map(<[_; 4]>::as_slice));
-    let call = ops::OperatorCall::Select(ops::SelectArguments {
-        sources: vec![ops::SelectSource {
-            step: 0.into(),
-            alias: ops::SourceAlias::Unwritten,
-        }],
-        columns: ops::SelectedColumns::Items(
-            vec![ops::SelectItem {
-                name: "f".to_owned().into(),
-                value: ops::PlanExpression::Column(ops::ExpressionColumn {
-                    column: "file".to_owned().into(),
-                    alias: ops::SourceAlias::Unwritten,
-                }),
-            }]
-            .into(),
-        ),
-        condition: ops::RowCondition::Every,
-        count: ops::CountMark::Unmarked,
-        probe: ops::ProbeMark::Unmarked,
-    });
-    let mut worker = builder::using_dictionary(
-        &[(&call, &[ops::PlanInput::Relation(0.into())])],
-        &[shape],
-        vec![source],
-        kit.clone(),
-        symbols,
-    )
-    .expect("original projection binds");
-    let ops::NodeTable::Materialized(table) =
-        builder::execute(&mut worker).expect("original projection executes")
-    else {
-        panic!("original projection returns one file")
-    };
-    assert!(table.names().eq(["f"]));
-    assert_eq!(table.rows_as_words(), [vec![0]]);
 }
 
 /// Compare the complete request-specific recording, including zero-count stop outcomes.
@@ -180,9 +135,9 @@ fn original_function_file_points() {
             .collect::<Vec<_>>(),
         ["function-file"]
     );
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/profile/function-file");
-    let capture = ryo_replay::Capture::load(&ryo_replay::Capture::manifest(&directory))
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/profile/function-file");
+    let capture = Capture::load(&Capture::manifest(&directory))
         .expect("signed original query, source and point expectations");
     assert_eq!(
         capture
@@ -190,18 +145,69 @@ fn original_function_file_points() {
             .unwrap(),
         1
     );
-    function_file(&Off);
+    let run = |answer: Result<NodeTable<TestTable>, OperatorFault>| {
+        let NodeTable::Materialized(table) = answer.unwrap() else {
+            panic!("original projection returns one file")
+        };
+        assert!(table.names().eq(["f"]));
+        assert_eq!(table.rows_as_words(), [vec![0]]);
+    };
+    let text = capture.file("files/function/input.rs").unwrap();
+    let facts = || crate::function_file::decode(text).unwrap();
+    run(crate::function_file::execute(facts(), Off));
     let kit = Recorder::default();
-    function_file(&kit);
+    run(crate::function_file::execute(facts(), kit.clone()));
     let captured = kit.snapshot().expect("all service spans closed");
     let points = &captured.threads[&std::thread::current().id()].points;
     let names = include_str!("../../fixtures/profile/function-file/points");
     assert_eq!(
         points.keys().copied().collect::<Vec<_>>(),
-        names.lines().collect::<Vec<_>>()
+        names
+            .lines()
+            .chain([
+                "operators.stop.bind",
+                "operators.stop.policy",
+                "operators.worker.run",
+                "ryo_operators::active_kernel::service::kernel",
+                "ryo_operators::compare::concepts::binding::service::bind_select_step",
+                "ryo_operators::kernels::concepts::flat_eval::service::compile_projections",
+                "ryo_operators::kernels::concepts::kernel_execution::service::execute",
+                "ryo_operators::kernels::concepts::select_uniqueness::service::select_multiplicity",
+                "ryo_operators::kernels::concepts::selection_access::service::build_selection",
+                "ryo_operators::kernels::concepts::selection_paths::service::run_select_pair",
+                "ryo_operators::kernels::concepts::selection_scan::service::scan",
+                "ryo_operators::operator_catalog::collections::operators::select::item::run",
+                "ryo_operators::operator_catalog::concepts::candidate_cursor::service::open",
+                "ryo_operators::operator_catalog::concepts::select_execution::service::plan_candidates",
+                "ryo_operators::prepare::concepts::demands::service::collect_demands",
+                "ryo_operators::prepare::concepts::graph_binding::service::build_graph",
+                "ryo_operators::prepare::concepts::prefix::service::compile_program",
+                "ryo_operators::prepare::concepts::stop_meta::service::populate_stop_metadata",
+                "ryo_operators::prepare::concepts::subgraph::service::precompute_partition_subgraphs",
+                "ryo_operators::run::concepts::inputs::service::resolve_input",
+                "ryo_operators::run::concepts::native_keyed::service::select_bucket",
+                "ryo_operators::run::concepts::writers::service::finish_lazy",
+                "ryo_operators::run::service::install",
+                "ryo_operators::worker::service::prefix",
+            ])
+            .collect::<Vec<_>>()
     );
-    let stops: std::collections::BTreeMap<String, u64> = serde_json::from_str(include_str!(
-        "../../fixtures/profile/function-file/stops.json"
+    assert_eq!(points["operators.stop.bind"].calls, 1);
+    assert_eq!(points["operators.stop.policy"].calls, 1);
+    assert_eq!(points["operators.worker.run"].calls, 1);
+    assert_eq!(points["ryo_operators::worker::service::prefix"].calls, 1);
+    let active = &points["ryo_operators::active_kernel::service::kernel"];
+    assert_eq!(active.calls, 1);
+    assert_eq!(active.outcomes["Succeeded"], 1);
+    let pair =
+        &points["ryo_operators::kernels::concepts::selection_paths::service::run_select_pair"];
+    assert_eq!(pair.calls, 1);
+    assert_eq!(pair.outcomes["Succeeded"], 1);
+    let scan = &points["ryo_operators::kernels::concepts::selection_scan::service::scan"];
+    assert_eq!(scan.calls, 1);
+    assert_eq!(scan.outcomes["Succeeded"], 1);
+    let stops: BTreeMap<String, u64> = serde_json::from_str(include_str!(
+        "../../fixtures/profile/function-file/stops.capture"
     ))
     .unwrap();
     for (outcome, count) in stops {
@@ -220,39 +226,39 @@ fn original_function_file_points() {
 
 /// A downstream projection can stop after the already evaluated upstream input yielded no rows.
 pub(crate) fn empty_observed() {
-    use ops::Stops as _;
     let shape = operations::schema();
-    let call = ops::OperatorCall::Project(ops::ProjectArguments {
+    let call = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec!["node".to_owned().into()],
     });
     let kit = Recorder::default();
-    let mut worker = builder::restore_graph(
+    let mut worker = run_factory::restore_graph(
+        run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
         &[
-            (&call, &[ops::PlanInput::Relation(0.into())]),
-            (&call, &[ops::PlanInput::Node(0.into())]),
+            (&call, &[PlanInput::Relation(0.into())]),
+            (&call, &[PlanInput::Node(0.into())]),
         ],
         std::slice::from_ref(&shape),
         vec![TestTable::from_rows(&shape, &[])],
-        Off,
+        kit.clone(),
     )
     .expect("both projections bind");
     assert!(matches!(
-        builder::at(&mut worker, 0.into()).unwrap(),
-        ops::NodeTable::Empty
+        run_factory::at(&mut worker, 0.into()).unwrap(),
+        NodeTable::Empty
     ));
-    let service = ops::StopsService::new(kit.clone());
-    let answer = service.stopped(
-        &worker.plan,
-        worker.node,
-        &mut worker.worker,
-        &mut worker.input,
-        &mut worker.context,
-    );
-    assert_eq!(answer, ops::StopAnswer::Empty);
+    let first = kit.snapshot().expect("producer span closed");
+    let producer = &first.threads[&std::thread::current().id()].points["operators.stop"];
+    assert_eq!(producer.calls, 1);
+    assert_eq!(producer.outcomes.get("Proceed"), Some(&1));
+    assert!(!producer.outcomes.contains_key("Empty"));
+    let answer = worker.worker.file()(&mut worker.input, &mut worker.context)
+        .stopped(&worker.plan, worker.node);
+    assert_eq!(answer, ops::stops::types::StopAnswer::Empty);
     let capture = kit.snapshot().expect("stop span closed");
     let stop = &capture.threads[&std::thread::current().id()].points["operators.stop"];
-    assert_eq!(stop.calls, 1);
+    assert_eq!(stop.calls, 2);
     assert_eq!(stop.outcomes.get("Empty"), Some(&1));
-    assert!(!stop.outcomes.contains_key("Proceed"));
+    assert_eq!(stop.outcomes.get("Proceed"), Some(&1));
 }

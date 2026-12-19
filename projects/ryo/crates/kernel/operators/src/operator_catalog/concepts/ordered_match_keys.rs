@@ -1,7 +1,9 @@
 //! Borrowed equality and semantic keys for ordered-match partitions.
+pub mod factory;
+pub mod interface;
 pub(crate) mod schema;
 #[cfg(test)]
 mod schema_test;
-pub(crate) mod service;
+mod service;
 #[cfg(test)]
 mod service_test;

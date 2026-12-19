@@ -2,7 +2,7 @@
 // The unprojected nodes are the formal parameters of `f(x)` and `e(y)`, which the projection writes no element for: they have
 // no row, and the module's own row (node 0) is the only one at position 0.
 
-use super::super::contract::{Expected, FlowMemberExpectedRow, expected_rows, file, node, number};
+use super::super::reading::{Expected, FlowMemberExpectedRow, expected_rows, file, node, number};
 
 /// The rows, in the order the language gives them.
 const ROWS: &[FlowMemberExpectedRow] = &[

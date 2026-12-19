@@ -1,21 +1,28 @@
 //! Self-contained pooled `Tables` / `TableFill` mock for `ryo_language` tests and benchmarks.
-
-mod builder;
-
-use instrumentation::{Instruments, PointName, point_literal};
-use ryo_table::table::service::columns;
-use ryo_table::{
-    AnswerLocation, AnswerWrite, CellKind, CellWord, ColumnNumber, ColumnRead, Count, MatchedRows,
-    RowCount, RowHit, RowNumber, Shape, StoreFactory, StoredRead, TableColumns, TableFill,
-    TableRead, TableWrite, WorkerShare,
+use instrumentation::{Instruments, PointName};
+use ryo_table::answer_write::interface::AnswerWriteServicePort as AnswerWrite;
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::pack_tables::interface::PackTablesServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    AnswerLocation, CellKind, CellWord, Count, DirectSlice, MatchedRows, RowCount, RowNumber,
 };
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use ryo_table::table_write::interface::TableWriteServicePort as TableWrite;
+use ryo_table::tables::interface::TablesServicePort as StoreFactory;
+use ryo_table::tables::types::WorkerShare;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+mod factory;
+
 /// Stable store fill take point name observed by unit tests.
-const POINT_FILL_TAKE: PointName = point_literal(b"store.fill.take");
+const POINT_FILL_TAKE: PointName = instrumentation::point_literal(b"store.fill.take");
 /// Stable store fill column point name observed by unit tests.
-const POINT_FILL_COLUMN: PointName = point_literal(b"store.fill.column");
+const POINT_FILL_COLUMN: PointName = instrumentation::point_literal(b"store.fill.column");
 
 /// Panics loudly with `message` when an unimplemented fake operation or broken invariant is hit.
 pub(crate) fn fail_fake(message: &'static str) -> ! {
@@ -49,13 +56,13 @@ pub(crate) struct PreparedShape(pub usize);
 #[derive(Debug)]
 pub(crate) struct Contents {
     /// Declared order, names, and kinds of the columns.
-    pub shape: Arc<Shape>,
+    shape: Arc<Shape>,
     /// One value vector per column.
-    pub columns: Vec<Vec<CellWord>>,
+    columns: Vec<Vec<CellWord>>,
     /// Logical row count.
-    pub rows: usize,
+    rows: usize,
     /// Lazy equality postings for each column.
-    pub indices: OnceLock<Vec<OnceLock<Postings>>>,
+    indices: OnceLock<Vec<OnceLock<Postings>>>,
 }
 
 /// Shared handle to a table stored in the local mock.
@@ -80,6 +87,9 @@ impl ColumnRead for TestCursor<'_> {
             .copied()
             .unwrap_or_else(|| fail_fake("TestCursor::at row out of bounds"))
     }
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
+    }
 }
 
 /// Borrowed table reader (`Copy`, zero allocations).
@@ -100,12 +110,12 @@ impl TestReader<'_> {
 
 impl StoredRead for TestReader<'_> {
     fn width(&self) -> Count {
-        Count::from(columns(&self.0.shape).len())
+        Count::from(self.0.shape.as_ref().as_ref().len())
     }
 
     fn kind(&self, column: ColumnNumber) -> CellKind {
         let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        let declared = columns(&self.0.shape);
+        let declared = self.0.shape.as_ref().as_ref();
         assert!(
             index < declared.len(),
             "TestReader::kind column {index} out of bounds for width {}",
@@ -178,22 +188,8 @@ impl TableRead for TestReader<'_> {
         MatchedRows(table.get(&key).map_or(&[], Vec::as_slice))
     }
 
-    fn find(
-        &self,
-        column: ColumnNumber,
-        key: CellWord,
-        mut hit: impl FnMut(RowNumber) -> RowHit,
-    ) -> RowHit {
-        if self
-            .rows_of(column, key)
-            .0
-            .iter()
-            .any(|&row| hit(row) == RowHit::Hit)
-        {
-            RowHit::Hit
-        } else {
-            RowHit::Miss
-        }
+    fn find(&self, column: ColumnNumber, key: CellWord) -> impl Iterator<Item = RowNumber> + '_ {
+        self.rows_of(column, key).0.iter().copied()
     }
 }
 
@@ -392,51 +388,31 @@ impl<I: Instruments> TableWrite for TestWriter<I> {
         TableFill::column(self, cells);
     }
 
-    fn gather(&mut self, from: &impl TableColumns, rows: &[RowNumber], columns: &[ColumnNumber]) {
-        assert_eq!(
-            columns.len(),
-            self.width,
-            "TestWriter::gather width {} does not match shape width {}",
-            columns.len(),
-            self.width,
-        );
+    fn gather(
+        &mut self,
+        columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        rows: RowCount,
+    ) {
+        self.append(columns, rows);
+    }
+    fn append(
+        &mut self,
+        columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        rows: RowCount,
+    ) {
+        assert_eq!(columns.len(), self.width, "writer width differs");
         if self.columns.is_empty() {
             for _ in 0..self.width {
                 let buf = self.take();
                 self.columns.push(buf);
             }
         }
-        for (dst, &col) in self.columns.iter_mut().zip(columns.iter()) {
-            let cursor = from.column(col);
-            dst.extend(rows.iter().map(|&row| cursor.at(row)));
+        for (dst, source) in self.columns.iter_mut().zip(columns) {
+            dst.extend(source);
+            assert_eq!(dst.len(), self.rows + usize::from(rows), "uneven column");
         }
-        self.rows = self.rows.saturating_add(rows.len());
+        self.rows = self.rows.saturating_add(usize::from(rows));
     }
-
-    fn append(&mut self, from: &impl TableColumns) {
-        let width = usize::from(from.width());
-        let rows = usize::from(from.rows());
-        assert_eq!(
-            width, self.width,
-            "TestWriter::append width {width} does not match shape width {}",
-            self.width,
-        );
-        if self.columns.is_empty() {
-            for _ in 0..width {
-                let buf = self.take();
-                self.columns.push(buf);
-            }
-        }
-        for (col_idx, dst) in self.columns.iter_mut().enumerate() {
-            let col = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
-            let cursor = from.column(col);
-            dst.extend((0..rows).map(|row_idx| {
-                cursor.at(RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX)))
-            }));
-        }
-        self.rows = self.rows.saturating_add(rows);
-    }
-
     fn finish(mut self) -> Self::Table {
         let mut cols = std::mem::take(&mut self.columns);
         if cols.is_empty() {
@@ -518,7 +494,7 @@ impl<I: Instruments> Store<I> {
             );
             shapes.get(shape.0).map_or_else(
                 || fail_fake("prepared shape missing"),
-                |entry| columns(entry).len(),
+                |entry| entry.as_ref().as_ref().len(),
             )
         };
         let mut recycled = lock_mutex(&self.pool, "Store::open_writer pool mutex poisoned").pop();
@@ -550,6 +526,13 @@ impl<I: Instruments> Store<I> {
 
 impl<I: Instruments> StoreFactory for Store<I> {
     type Store = Self;
+
+    fn packed<'a>(&self, packed: &'a TestTable) -> impl StoredRead + 'a + use<'a, I>
+    where
+        Self: 'a,
+    {
+        PackTablesServicePort::packed(self, packed)
+    }
 
     fn worker(&self, _share: WorkerShare) -> Self {
         Self {

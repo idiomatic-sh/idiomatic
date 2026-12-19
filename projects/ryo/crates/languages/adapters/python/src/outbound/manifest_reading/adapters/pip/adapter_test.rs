@@ -1,12 +1,14 @@
 //! The `pip` adapter of the manifest reading port: the port's contract rows run through it, and the shapes of path it claims.
-
-use super::adapter::ManifestReadingPipAdapter;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::factory;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract;
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use crate::outbound::manifest_reading::fixtures::contract::{Sample, check};
-use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
-use crate::outbound::manifest_reading::types::Claim;
-use ryo_language::FilePath;
+use crate::outbound::manifest_reading::fixtures::contract::Sample;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
+use crate::outbound::manifest_reading::types::{AvailableManifests, Claim};
+use ryo_language::author::types::FilePath;
 
 /// The path of a file.
 type Input = &'static str;
@@ -49,13 +51,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(path: Input) -> Value {
-    ManifestReadingPipAdapter::new(Vec::new()).claims(&FilePath::from(String::from(path)))
+    factory::new(
+        contract::requirement_ports(),
+        QuietKit,
+        AvailableManifests(Vec::new()),
+    )
+    .claims(&FilePath::from(String::from(path)))
 }
 
 #[test]
 fn succeeds() {
-    check(
-        ManifestReadingPipAdapter::new,
+    crate::outbound::manifest_reading::fixtures::contract::check(
+        |available| {
+            factory::new(
+                contract::requirement_ports(),
+                QuietKit,
+                AvailableManifests(available),
+            )
+        },
         Sample {
             path: "requirements.txt",
             readable: "requests>=2\n",
@@ -63,5 +76,5 @@ fn succeeds() {
             others: &[],
         },
     );
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

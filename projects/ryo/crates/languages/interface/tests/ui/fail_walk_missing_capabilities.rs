@@ -1,68 +1,100 @@
 //! walk_missing_capabilities: the compiler rejects this.
-
-use ryo_language::walk::interface::WalkUseCase;
-use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Count, Coverage, Dictionary, Expansions, FileCompleteness,
-    FileRelation, FileRows, FileTreeWriter, FileVisit, FillCompleteness, Fillers, KindBits,
-    LanguageNaming, NamedRequest, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
-    RelationNeeds, RenderOutcome, RenderRequest, SkippedDirectory, SourcePath, SourceWords,
-    SyntaxCompleteness, TableFill, TextCarriage, UnknownName, WalkError, WalkRequest,
-    WalkVocabulary,
+use instrumentation::Off;
+use ryo_language::author::types::{SourcePath, SyntaxCompleteness};
+use ryo_language::connection::concepts::fillers::interface::{
+    FileNotes, FillersServicePort as Fillers, NamedFills,
 };
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::{
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary, WordForm,
+};
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::{
+    Coverage, FileCompleteness, FileRelation, FillCompleteness, ProjectUse, Recognition,
+    WalkRequest,
+};
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort;
+use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::types::{Expansions, Relation};
+use ryo_relations::terms::types::{AbsenceCause, UnknownName};
+use ryo_table::table::types::{Count, NameText};
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
+use ryo_tree::tree_read::types::KindBits;
 
 struct MissingCapabilities;
 
 impl Fillers for MissingCapabilities {
+    type Instruments = Off;
+    fn instruments(&self) -> &Self::Instruments {
+        &Off
+    }
     type File<'f> = ();
+    type Renderer = NoSyntaxRenderer;
 
-    ryo_language::each_relation!(ryo_language::no_fillers);
+    ryo_relations::each_relation!(ryo_language::no_fillers);
 
-    fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
         }
     }
 
-    fn coverage(_: Relation) -> Coverage {
+    fn coverage(&self, _: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
-    fn fills_are_complete(_: &mut Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, _: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
-    fn named(
-        _: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        _: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        request.relations.iter().map(|_| Err(WalkError::Unsupported)).collect()
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
+    where
+        Sink: TableFill + ?Sized,
+    {
+        NamedFills::Unsupported
     }
 
-    fn notes(_: &mut Self::File<'_>, _: &ryo_language::FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
-
-    fn render(
-        _: &mut Self::File<'_>,
-        _: RenderRequest<'_>,
-        _: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
+    fn notes(&self) -> FileNotes<Self> {
+        FileNotes::Absent
     }
 
-    fn spells(_: KindBits) -> TextCarriage {
+    fn spells(&self, _: KindBits) -> TextCarriage {
         TextCarriage::Omitted
     }
 
-    fn vocabulary() -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary::default()
     }
 }
 
-impl WalkUseCase for MissingCapabilities {
-    type Scratch = ();
+/// Scoped fixture binding for one provider, writer, scratch buffer and visitor.
+pub(crate) struct WalkUseCaseImpl<T>(
+    /// Dependencies borrowed for this operation.
+    T,
+);
 
-    const KIND_COUNT: Count = ryo_language::FLOAT_TEXT_BYTES;
+impl<T> From<T> for WalkUseCaseImpl<T> {
+    fn from(parts: T) -> Self {
+        Self(parts)
+    }
+}
+
+impl WalkProviderServicePort for MissingCapabilities {
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
+
+    type Scratch = EmptyScratchReader;
+    fn parser_scratch(&self) -> Self::Scratch {
+        EmptyScratchReader
+    }
+
+    const KIND_COUNT: Count = ryo_language::author::concepts::decoded::constants::FLOAT_TEXT_BYTES;
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
         ParseConfigurationIdentity::literal(b"")
@@ -76,7 +108,7 @@ impl WalkUseCase for MissingCapabilities {
         &[]
     }
 
-    fn recognizes(&self, _: SourcePath<'_>, _: LanguageNaming) -> Recognition {
+    fn recognizes(&self, _: SourcePath<'_>) -> Recognition {
         Recognition::Declines
     }
 
@@ -88,6 +120,12 @@ impl WalkUseCase for MissingCapabilities {
         SourceWords::Undeclared
     }
 
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
+    }
+
     fn unknown_reasons(&self) -> &'static [UnknownName] {
         &[]
     }
@@ -95,15 +133,17 @@ impl WalkUseCase for MissingCapabilities {
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Ignores
     }
+}
 
-    fn walk(
-        &self,
-        _: WalkRequest<'_>,
-        _: RelationNeeds<'_>,
-        _: &mut FileTreeWriter<'_>,
-        _: &mut Self::Scratch,
-        _: &mut impl FileVisit,
-    ) -> Result<(), WalkError> {
+impl<Tree: TreeRead, V: ParsedVisitServicePort<MissingCapabilities>> WalkServicePort
+    for WalkUseCaseImpl<(
+        &MissingCapabilities,
+        &mut Tree,
+        &mut EmptyScratchReader,
+        &mut V,
+    )>
+{
+    fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
 }

@@ -1,46 +1,62 @@
-//! The `spec_facts` service: free functions over the interpolations of a walked file. An interpolation belongs to the f-string
+//! The `spec_facts` service: queries over the interpolations of a walked file. An interpolation belongs to the f-string
 //! that holds it, through any format spec it stands in; the interpolations of one f-string are numbered in the order they are
 //! written, and one that stands in the format spec of another has that one for its parent.
-
-use super::interface::SpecFacts;
+use super::interface::SpecFactsServicePort;
 use crate::domain::labels::types::Field;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
-use crate::domain::spec_facts::types::{OwnedField, SpecOrdinal};
-
+use crate::domain::node::interface::NodeIndexServicePort;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{kind_bits, kind_of};
+use crate::domain::spec_facts::types::{OwnedField, SpecOrdinal};
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{Position, TreeRead as _};
+use ryo_language::Element;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
 
 /// The `spec_facts` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct SpecFactsService;
+#[derive(Debug)]
+pub(super) struct SpecFactsService<I, G> {
+    /// The kit selected by the worker.
+    instruments: I,
+    /// Selected field index.
+    nodes: G,
+}
 
-impl SpecFacts for SpecFactsService {
+impl<I: Instruments, G: NodeIndexServicePort> SpecFactsService<I, G> {
+    /// Bind the worker kit without copying it into any field record.
+    pub(super) const fn new(nodes: G, instruments: I) -> Self {
+        Self { instruments, nodes }
+    }
+}
+
+impl<I: Instruments, G: NodeIndexServicePort> SpecFactsServicePort for SpecFactsService<I, G> {
     fn owner(&self, file: &SyntaxFile<'_>, at: Position) -> Option<Position> {
         let mut below = at;
-        let mut above = (file.table).parent_of(at);
+        let mut above = Element::from((file.table, at)).parent;
         while above != below {
-            if kind_of((file.table).kind_of(above)) == Kind::Node(Node::JoinedStr)
-                && (file.table).field_of(above) != NodeService.field_code(Field::FormatSpec)
+            if syntax_types::kind_of(Element::from((file.table, above)).kind)
+                == Kind::Node(Node::JoinedStr)
+                && Element::from((file.table, above)).field
+                    != self.nodes.field_code(Field::FormatSpec)
             {
                 return Some(above);
             }
             below = above;
-            above = (file.table).parent_of(above);
+            above = Element::from((file.table, above)).parent;
         }
         None
     }
 
     fn owned_fields(&self, file: &SyntaxFile<'_>, owned: &mut Vec<OwnedField>) {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(SpecFactsService.owned_fields)
+        )));
         owned.clear();
-        for field in file
-            .table
-            .ids_of_kind(kind_bits(Kind::Node(Node::FormattedValue)))
-        {
-            if let Some(owner) = SpecFactsService.owner(file, *field) {
+        for field in &file.table[syntax_types::kind_bits(Kind::Node(Node::FormattedValue))] {
+            if let Some(owner) = self.owner(file, *field) {
                 owned.push(OwnedField {
                     owner,
                     field: *field,
@@ -48,6 +64,7 @@ impl SpecFacts for SpecFactsService {
             }
         }
         owned.sort_unstable();
+        self.instruments.leave(mark, &[]);
     }
 
     fn parent_place(
@@ -56,7 +73,7 @@ impl SpecFacts for SpecFactsService {
         group: &[OwnedField],
         field: OwnedField,
     ) -> Option<SpecOrdinal> {
-        let mut above = (file.table).parent_of(field.field);
+        let mut above = Element::from((file.table, field.field)).parent;
         loop {
             if above == field.owner {
                 return None;
@@ -64,7 +81,7 @@ impl SpecFacts for SpecFactsService {
             if let Some(found) = group.iter().position(|each| each.field == above) {
                 return Some(SpecOrdinal(found));
             }
-            let next = (file.table).parent_of(above);
+            let next = Element::from((file.table, above)).parent;
             if next == above {
                 return None;
             }

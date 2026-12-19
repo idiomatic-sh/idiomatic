@@ -1,0 +1,31 @@
+corpus_revision = "8d6390c794e925d319cd70ebb251a6aa98572ab3"
+engine_revision = "8d6390c794e925d319cd70ebb251a6aa98572ab3"
+producer = "Hand-authored Go traversal fixture. The file root encloses itself. No function introduces a nested scope."
+
+[[files]]
+path = "input.go"
+roles = ["input"]
+sha256 = "0ad6261536f6380b14ade1a508ac911b8c48230731746e0c76abd26bf3e3a15d"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "0a6ce0a2a0504f08ad3e7e1224183c56e88be9e8b2dc39bda7a67aa9582afa37"
+
+[components]
+"scope_lookup.scope_owner" = "src/domain/scope_lookup/service.rs"
+
+[operations]
+"scope_lookup.scope_owner" = 1
+
+[entry_clocks]
+"scope_lookup.scope_owner" = "ryo_go::domain::scope_lookup::service::ScopeLookupService.scope_owner"
+
+[expected_outputs]
+"scope_lookup.scope_owner" = ["decoded-rows"]
+
+[[points]]
+operation = "scope_lookup.scope_owner"
+point = "ryo_go::domain::scope_lookup::service::ScopeLookupService.scope_owner"
+calls = 1
+counts = {}

@@ -1,16 +1,13 @@
-//! Read a finished syntax tree and lazily build its indexes.
-
-pub mod constants;
+//! The `tree_read` concept.
+pub(crate) mod constants;
+pub mod factory;
 pub mod interface;
-pub(crate) mod schema;
-pub mod service;
-pub mod types;
-
-#[cfg(test)]
-mod service_test;
-
-#[cfg(test)]
-mod types_test;
-
+pub mod schema;
 #[cfg(test)]
 mod schema_test;
+mod service;
+#[cfg(test)]
+mod service_test;
+pub mod types;
+#[cfg(test)]
+mod types_test;

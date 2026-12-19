@@ -1,51 +1,54 @@
 //! Data contracts for worker-owned frontier, state changes, and transition emission.
 use crate::operator_catalog::concepts::worklist_lattice::schema::StateId;
-use ryo_table::{CellKind, CellWord, RowNumber};
+use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_table::table::types::{CellWord, RowNumber};
 use std::collections::VecDeque;
 
 /// Source location of a scheduled vertex; the worker reads the word from the relation.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Scheduled {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scheduled {
     /// Initial root from the root table.
     Root(RowNumber),
     /// Target reached through this input edge.
     Target(RowNumber),
+    /// No more vertices remain in this root.
+    Complete,
 }
 
 /// One emitted transition. The validated physical edge uniquely fixes its source, prior state and rank.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Transition {
     /// Physical transition in this partition.
-    pub edge: RowNumber,
+    pub(crate) edge: RowNumber,
     /// State actually reached, which can increase on a later visit.
-    pub reached: StateId,
+    pub(crate) reached: StateId,
 }
 
 /// Reusable state for a root's monotone traversal through the input transitions.
 #[derive(Default, Debug)]
-pub(crate) struct Traversal {
+pub struct Traversal {
     /// Current state at each reached vertex.
-    pub held: rustc_hash::FxHashMap<CellWord, StateId>,
+    pub(crate) held: FxHashMap<CellWord, StateId>,
     /// Vertices to revisit after their state increases.
-    pub queue: VecDeque<Scheduled>,
+    pub(crate) queue: VecDeque<Scheduled>,
     /// Transitions already reported for the current root.
-    pub emitted: rustc_hash::FxHashSet<Transition>,
+    pub(crate) emitted: FxHashSet<Transition>,
 }
 
-/// One output transition, borrowing its partition prefix directly from the input row.
-pub(crate) struct TransitionOutput {
-    /// Root vertex of this traversal.
-    pub origin: CellWord,
-    /// Current edge's source.
-    pub from: CellWord,
-    /// Current edge's destination.
-    pub to: CellWord,
-    /// Authored edge ordering cell.
-    pub rank: CellWord,
-    /// Entering lattice state.
-    pub before: CellWord,
-    /// State after this transition.
-    pub reached: CellWord,
-    /// Vertex and state kinds from the two original root columns.
-    pub kinds: [CellKind; 2],
+/// State remembered for the vertex under the current root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeldState {
+    /// First visit starts at the least state.
+    Unvisited,
+    /// Saved join of all earlier visits.
+    Known(StateId),
+}
+
+/// Distinctness decision for a physical transition and its joined state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Emission {
+    /// The same edge and joined state have already been reported.
+    Duplicate,
+    /// Write one transition with this state.
+    Emit(StateId),
 }

@@ -1,0 +1,54 @@
+description = "Checks for a domain concept with either general or specialized files."
+why = "Apply the same contract, service, data and proof rules regardless of which spec writes the files. The placing spec owns counts, layout and any grouped tests."
+closed = false
+rules = [
+  { rule = "idiomatic.arch/kind-suffix@0.2.1", include = ["interface.rs"], params = { kind = "concept", exposed = [] }, description = "A method-bearing interface is named <Concept>ServicePort. A marker or associated data trait may use <Concept>." },
+  { rule = "idiomatic.arch/interface-shape@0.2.0", include = ["interface.rs"], description = "The interface file holds one trait plus the handles it names, no free function and no default body." },
+  { rule = "service-shape", include = ["service.rs"], description = "The service holds its interface's implementation, its struct and its environment, nothing else." },
+  { rule = "fns-only-in-service", include = ["types.rs", "errors.rs"], description = "A concept declares its functions in service.rs or a value's value.rs, never in its data." },
+  { rule = "idiomatic.arch/value-companions@0.2.0", include = ["*/value.rs", "*/value_test.rs"], description = "Every behaviour value has its module, implementation and adjacent proof." },
+  { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "Every Rust file of the concept is a module the crate reaches." },
+  { rule = "idiomatic.arch/no-vacuous-tests@0.1.0", include = ["*_test.rs", "*/value_test.rs"], description = "Proofs execute a real subject over nonempty cases." },
+  { rule = "idiomatic.arch/no-inherent-impls@0.1.0", include = ["types.rs"], description = "The concept's types.rs is its data and its trait impls: no `impl Type { }` block." },
+  { rule = "idiomatic.arch/hollow-types@0.1.0", include = ["types.rs", "*/value.rs"], description = "The concept owns a nominal type directly or through a value." },
+  { rule = "idiomatic.arch/public-fields@0.3.0", include = ["types.rs"], description = "Every field of a struct in a types.rs is public: a type is its data." },
+  { rule = "idiomatic.arch/no-domain-aliases@0.1.0", include = ["types.rs", "errors.rs"], description = "The concept's types and errors are nominal types, never type aliases." },
+  { rule = "idiomatic.arch/error-name@0.1.0", include = ["errors.rs", "*/errors.rs"], description = "An errors.rs, the concept's or a value's, declares exactly one enum named <Name>Error and no other type." },
+  { rule = "idiomatic.arch/unit-cases@0.2.0", include = ["*.rs", "*_test/**/*.rs"], description = "The concept's test has a `succeeds` row, and a `refuses` row where its errors.rs has a variant of its own." },
+  { rule = "idiomatic.arch/hollow-artifacts@0.1.0", include = ["*.rs"], description = "No file of the concept is only comments and imports." },
+  { rule = "idiomatic.arch/validation-at-edges@0.1.0", include = ["*.rs"], exclude = ["schemas.rs", "*_test.rs"], description = "A `TryFrom`, an `impl FromStr` or a fallible constructor is never written in the concept's own files; a value's checked construction is its value.rs." },
+  { rule = "idiomatic.arch/no-runtime-fixtures@0.2.0", include = ["*.rs", "*/value.rs"], exclude = ["*_test.rs", "fixtures.rs"], description = "Nothing in the concept but its tests and its fixtures reads a `fixtures` module." },
+  { rule = "idiomatic.arch/factory-calls@0.1.0", include = ["*.rs"], exclude = ["fixtures.rs", "*_test.rs"], description = "A concept names no `factory` module: only an edge builds an adapter." },
+  { rule = "idiomatic.arch/test-shape@0.1.0", include = ["*_test.rs"], description = "Every test of the concept is a runner named for a case word over a `CASES` table." },
+  { rule = "idiomatic.arch/test-runners-match-rows@0.1.0", include = ["*_test.rs"], description = "A test file has a runner for each case word its `CASES` table has rows of." },
+  { rule = "idiomatic.arch/case-expectation@0.1.0", include = ["*_test.rs"], description = "A row expects a value or an error variant, never any success." },
+  { alias = "service-test-form", rule = "idiomatic.arch/test-group-namespace@0.1.0", include = ["service_test.rs"], params = { case-table = "exempt" }, description = "The service's proof is a case table, or the namespace of its groups." },
+]
+
+[given]
+at = "src/domain/measure"
+
+[[scenarios]]
+id = "injected-service"
+scenario = "A custom implementation can supply its own constructor while following the concept contract."
+given.files.'src/domain/measure/interface.rs' = 'pub trait MeasureServicePort { fn scale(&self, value: usize) -> usize; }'
+given.files.'src/domain/measure/service.rs' = '''
+pub struct MeasureService { factor: usize }
+impl MeasureService { pub fn new(factor: usize) -> Self { Self { factor } } }
+impl super::interface::MeasureServicePort for MeasureService {
+    fn scale(&self, value: usize) -> usize { value * self.factor }
+}
+'''
+then.only = ["idiomatic.arch/kind-suffix", "idiomatic.arch/interface-shape", "idiomatic.arch/concept-checks/service-shape"]
+then.findings = []
+
+[[scenarios]]
+id = "misplaced-roles"
+scenario = "Service declarations and data functions are checked independently of the files’ templates."
+given.files.'src/domain/measure/service.rs' = 'pub struct Wrong;'
+given.files.'src/domain/measure/types.rs' = 'pub fn scale(value: usize) -> usize { value * 2 }'
+then.only = ["idiomatic.arch/concept-checks/service-shape", "idiomatic.arch/concept-checks/fns-only-in-service"]
+then.findings = [
+  { rule = "idiomatic.arch/concept-checks/service-shape", path = "src/domain/measure/service.rs", line = 1 },
+  { rule = "idiomatic.arch/concept-checks/fns-only-in-service", path = "src/domain/measure/types.rs", line = 1 },
+]

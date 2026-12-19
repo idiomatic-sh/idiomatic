@@ -1,34 +1,33 @@
 //! The `scope` relation, read from the HTML DOM.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::HtmlWalk;
-use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, Rootness, Section};
-use crate::domain::walked_values::interface::WalkedValues as _;
-use crate::domain::walked_values::service::WalkedValuesService;
-use ryo_language::{Scope, ScopeRow};
+use crate::domain::file_view::types::HtmlFile;
+use crate::domain::walked_values::interface::WalkedValuesServicePort;
+use ryo_language::Scope;
 
 /// The item the engine's fill of the `scope` relation is registered on.
-pub(crate) struct ScopeItem;
+pub(super) struct ScopeItem<I, V> {
+    /// Measuring kit bound once for this worker.
+    instruments: I,
+    /// Read the walked file through the selected service.
+    values: V,
+}
+
+impl<I, V> ScopeItem<I, V> {
+    /// Bind the measuring kit selected by the provider.
+    pub(super) const fn new(instruments: I, values: V) -> Self {
+        Self {
+            instruments,
+            values,
+        }
+    }
+}
 
 ryo_language::fills! {
-    ScopeItem => Scope, walk(HtmlWalk) |file, _words, rows| {
-        let tree = file.tree;
-        for at in FileViewService.elements(tree) {
-            if matches!(
-                FileViewService.kind(tree, at),
-                Kind::Node(Node::SourceFile | Node::Element)
-            ) && (WalkedValuesService.is_root(tree, at) == Rootness::Root
-                || WalkedValuesService.section(tree, at) == Section::Section)
-            {
-                rows.write(ScopeRow {
-                    parent: FileViewService.node_cell(file.file, WalkedValuesService.owner(tree, at)),
-                    child: FileViewService.node_cell(file.file, at),
-                    file: file.file,
-                    span: FileViewService.span_at(tree, at),
-                });
-            }
+    ScopeItem<I, V: WalkedValuesServicePort<I>> => Scope,
+    file<'f>(HtmlFile<'f>) |file, _words, rows, _kit, owner| {
+        for row in owner.values.scope_rows(file) {
+            rows.write(row);
         }
+
     }
 }

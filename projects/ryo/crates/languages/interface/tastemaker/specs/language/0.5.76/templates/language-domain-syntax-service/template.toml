@@ -1,0 +1,248 @@
+description = "The service.rs of the `syntax` concept: the kind of an element of a tree, its number and its name: the service implements its operations on an injected owner."
+why = "The language is complete or says what it lacks: this file is placed at count 1 for every language, so a language added by its directory has it from the first scaffold, in the shape every other language has, and a language that lacks it is a finding at the language. The template asks for the declarations the file makes; the bodies and the language's words are the author's."
+content = '''
+//! Bind the provider vocabulary and its node encoder.
+
+use super::types::{kind_name, kind_of, kinds};
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
+use ryo_language::{ByteSlice, Cells, FileColumns, FileId, Instruments, NameText, NodeId, Position, WalkVocabulary};
+
+ryo_language::kinds!(@names pub(super));
+
+pub(super) struct SyntaxService<I, C> {
+    instruments: I,
+    cells: C,
+}
+
+impl<I: Instruments, C: Cells> SyntaxService<I, C> {
+    pub(super) const fn new(instruments: I, cells: C) -> Self {
+        Self { instruments, cells }
+    }
+}
+
+impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary {
+            kinds: kind_names(&self.instruments),
+            fields: compile_error!("TM: list the grammar fields in code order"),
+            fixed: compile_error!("TM: list the fixed spellings in code order"),
+        }
+    }
+
+    fn node(&self, file: FileId, at: Position) -> NodeId {
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.node)).into(),
+            || self.cells.node_id(file, at),
+        )
+    }
+
+    fn kind(&self, table: &FileColumns, at: Position) -> NameText<'static> {
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.kind)).into(),
+            || kind_name(kind_of(ryo_language::Element::from((table, at)).kind)),
+        )
+    }
+
+    fn token_text<'a>(&self, table: &FileColumns, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.token_text)).into(),
+            || compile_error!("TM: return the checked token span in the original bytes"),
+        )
+    }
+}
+'''
+
+[given]
+file = 'src/domain/syntax/service.rs'
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'src/domain/syntax/service.rs' = '''
+//! The syntax service reads kinds and text from the language's syntax tree.
+
+use super::types::{kind_name, kind_of, kinds};
+ryo_language::kinds!(@names pub(super));
+
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
+use ryo_language::{ByteSlice, Cells, FileId, FileColumns, Instruments, NodeId, Position, WalkVocabulary};
+
+/// Reads syntax using the provider's node encoding and kit.
+pub(super) struct SyntaxService<I, C> {
+    instruments: I,
+    cells: C,
+}
+
+impl<I: Instruments, C: Cells> SyntaxService<I, C> {
+    /// Bind the provider kit and cell encoder.
+    pub(super) const fn new(instruments: I, cells: C) -> Self {
+        Self { instruments, cells }
+    }
+}
+
+impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary { kinds: kind_names(&self.instruments), ..WalkVocabulary::default() }
+    }
+
+    fn node(&self, file: FileId, at: Position) -> NodeId {
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.node)).into(),
+            || self.cells.node_id(file, at),
+        )
+    }
+
+    fn kind(&self, table: &FileColumns, at: Position) -> ryo_language::NameText<'static> {
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.kind)).into(),
+            || kind_name(kind_of(ryo_language::Element::from((table, at)).kind)),
+        )
+    }
+
+    fn token_text<'a>(&self, table: &FileColumns, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.token_text)).into(),
+            || {
+                let summary = ryo_language::FileSummary::from(table);
+                let slot = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+                if (usize::from(summary.nodes)..usize::from(summary.elements)).contains(&slot) {
+                    let span = ryo_language::Element::from((table, at)).span;
+                    let (Ok(from), Ok(to)) = (usize::try_from(u32::from(span.start)), usize::try_from(u32::from(span.end))) else {
+                        return ByteSlice::default();
+                    };
+                    ByteSlice::from(<&[u8]>::from(source).get(from..to).unwrap_or_default())
+                } else {
+                    ByteSlice::from([].as_slice())
+                }
+            },
+        )
+    }
+}
+
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'src/domain/syntax/service.rs' = '''
+//! The syntax service reads kinds and text from the language's syntax tree.
+
+use super::types::{kind_name, kind_of, kinds};
+ryo_language::kinds!(@names pub(super));
+
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
+use ryo_language::{ByteSlice, Cells, FileId, FileColumns, Instruments, NodeId, Position, WalkVocabulary};
+
+/// Reads syntax using the provider's node encoding and kit.
+pub(super) struct SyntaxService<I, C> {
+    instruments: I,
+    cells: C,
+}
+
+impl<I: Instruments, C: Cells> SyntaxService<I, C> {
+    /// Bind the provider kit and cell encoder.
+    pub(super) const fn new(instruments: I, cells: C) -> Self {
+        Self { instruments, cells }
+    }
+}
+
+impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary { kinds: kind_names(&self.instruments), ..WalkVocabulary::default() }
+    }
+
+    fn node(&self, file: FileId, at: Position) -> NodeId {
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.node)).into(),
+            || self.cells.node_id(file, at),
+        )
+    }
+
+    fn kind(&self, table: &FileColumns, at: Position) -> ryo_language::NameText<'static> {
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.kind)).into(),
+            || kind_name(kind_of(ryo_language::Element::from((table, at)).kind)),
+        )
+    }
+
+    fn token_text<'a>(&self, table: &FileColumns, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.token_text)).into(),
+            || {
+                let summary = ryo_language::FileSummary::from(table);
+                let slot = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+                if (usize::from(summary.nodes)..usize::from(summary.elements)).contains(&slot) {
+                    let span = ryo_language::Element::from((table, at)).span;
+                    let (Ok(from), Ok(to)) = (usize::try_from(u32::from(span.start)), usize::try_from(u32::from(span.end))) else {
+                        return ByteSlice::default();
+                    };
+                    ByteSlice::from(<&[u8]>::from(source).get(from..to).unwrap_or_default())
+                } else {
+                    ByteSlice::from([].as_slice())
+                }
+            },
+        )
+    }
+}
+
+
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-domain-syntax-service#count', path = '.' },
+]
+
+[[scenarios]]
+id = "renamed-operation"
+scenario = "The service must retain its operation declaration."
+given.files.'src/domain/syntax/service.rs' = '''
+pub(super) struct SyntaxService;
+impl SyntaxService { pub(super) const fn new() -> Self { Self } }
+impl SyntaxServicePort for SyntaxService {
+    fn vocabulary(&self) {}
+    fn changed(&self) {}
+    fn kind(&self) {}
+    fn token_text(&self) {}
+}
+'''
+then.findings = [{ rule = "language-domain-syntax-service#template", path = "src/domain/syntax/service.rs" }]
+
+[[scenarios]]
+id = "renamed-constructor"
+scenario = "The service must retain its constructor declaration."
+given.files.'src/domain/syntax/service.rs' = '''
+pub(super) struct SyntaxService;
+impl SyntaxService { pub(super) const fn bind() -> Self { Self } }
+impl SyntaxServicePort for SyntaxService {
+    fn vocabulary(&self) {}
+    fn node(&self) {}
+    fn kind(&self) {}
+    fn token_text(&self) {}
+}
+'''
+then.findings = [{ rule = "language-domain-syntax-service#template", path = "src/domain/syntax/service.rs" }]
+
+[[scenarios]]
+id = "renamed-port"
+scenario = "The service must retain its port declaration."
+given.files.'src/domain/syntax/service.rs' = '''
+pub(super) struct SyntaxService;
+impl SyntaxService { pub(super) const fn new() -> Self { Self } }
+impl OtherServicePort for SyntaxService {
+    fn vocabulary(&self) {}
+    fn node(&self) {}
+    fn kind(&self) {}
+    fn token_text(&self) {}
+}
+'''
+then.findings = [
+  { rule = "language-domain-syntax-service#template", path = "src/domain/syntax/service.rs" },
+  { rule = "language-domain-syntax-service#template", path = "src/domain/syntax/service.rs" },
+  { rule = "language-domain-syntax-service#template", path = "src/domain/syntax/service.rs" },
+  { rule = "language-domain-syntax-service#template", path = "src/domain/syntax/service.rs" },
+  { rule = "language-domain-syntax-service#template", path = "src/domain/syntax/service.rs" },
+]

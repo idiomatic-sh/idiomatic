@@ -1,49 +1,14 @@
 //! Unit tests for control-flow catalog vocabulary words and graph clearing.
+use super::interface::FlowServicePort;
 
-use super::interface::Flow as _;
-use super::service::{FlowService, clear_flow};
-use super::types::{
-    BlockNumber, EdgeOrdinal, FlowBlockFact, FlowEdgeFact, FlowEdgeKind, FlowGraph, FlowMemberFact,
-    FlowStepFact, FlowStepKind, StepOrdinal,
-};
-use ryo_relations::Flag;
-use ryo_table::Position;
-
-#[test]
-fn a_cleared_graph_writes_no_row() {
-    let mut graph = FlowGraph {
-        blocks: vec![FlowBlockFact {
-            reachable: Flag::Raised,
-            live: Flag::Raised,
-            implicit_return: Flag::Lowered,
-        }],
-        edges: vec![FlowEdgeFact {
-            source: BlockNumber::from(0_u32),
-            target: BlockNumber::from(0_u32),
-            kind: FlowEdgeKind::Backedge,
-            ordinal: EdgeOrdinal::from(0_u32),
-        }],
-        steps: vec![FlowStepFact {
-            block: BlockNumber::from(0_u32),
-            ordinal: StepOrdinal::from(0_u32),
-            kind: FlowStepKind::Statement,
-            node: Position::from(1_u32),
-        }],
-        members: vec![FlowMemberFact {
-            node: Position::from(1_u32),
-            block: BlockNumber::from(0_u32),
-        }],
-    };
-    clear_flow(&mut graph);
-    assert_eq!(
-        graph.blocks.len() + graph.edges.len() + graph.steps.len() + graph.members.len(),
-        0_usize,
-        "clearing empties every flow vector"
-    );
-}
+use super::types::{FlowEdgeKind, FlowStepKind};
+use instrumentation::Off;
 
 #[test]
 fn each_edge_kind_has_its_catalog_word() {
+    check(&super::factory::new(Off));
+}
+fn check(service: &impl FlowServicePort) {
     let kinds = [
         FlowEdgeKind::Normal,
         FlowEdgeKind::Jump,
@@ -55,7 +20,12 @@ fn each_edge_kind_has_its_catalog_word() {
         FlowEdgeKind::ErrorExplicit,
         FlowEdgeKind::ErrorImplicit,
     ];
-    let words = kinds.map(|kind| <&str>::from(FlowService.flow_edge_word(kind)));
+    let vocabulary = service;
+    let words = kinds.map(|kind| {
+        let measured = vocabulary.flow_edge_word(kind);
+
+        <&str>::from(measured)
+    });
     assert_eq!(
         words,
         [
@@ -88,7 +58,12 @@ fn each_step_kind_has_its_catalog_word() {
         FlowStepKind::IterationOf,
         FlowStepKind::IterationIn,
     ];
-    let words = kinds.map(|kind| <&str>::from(FlowService.flow_step_word(kind)));
+    let vocabulary = super::factory::new(Off);
+    let words = kinds.map(|kind| {
+        let measured = vocabulary.flow_step_word(kind);
+
+        <&str>::from(measured)
+    });
     assert_eq!(
         words,
         [

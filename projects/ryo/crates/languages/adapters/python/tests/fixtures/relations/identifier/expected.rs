@@ -1,5 +1,5 @@
 // Unicode source spelling and canonical lexical identity are independently specified.
-use super::super::contract::{
+use super::super::reading::{
     Expected, IdentifierExpectedRow, expected_rows, file, name, node, span,
 };
 /// Independently specified relation rows for the fixture.

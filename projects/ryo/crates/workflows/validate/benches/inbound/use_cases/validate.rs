@@ -1,63 +1,63 @@
 //! Replay the `validate` inbound use case across all four corpora and measure paired N/4N growth.
-
 use instrumentation::{Instruments, Off};
-use ryo_language::{
-    AbsenceCause, Bytes, Coverage, Expansions, FileColumn, FileId, FilePath, FileRelation,
-    FileTree, KindBits, LanguageBuild, LanguageConnection, LanguageError, LanguageNaming,
-    LanguagePort, LinkedNames, ManifestName, ManifestReading, NameRef, NumberedFile,
-    NumberedReader, ObservedEntries, OptionalCapability, ParseConfigurationIdentity,
-    PrimaryFileRole, ProjectAnswer, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
-    ProjectRequest, ProjectToRead, ProjectUse, Recognition, Relation, Resolved, SkippedDirectory,
-    SourcePath, SourceWords, Symbols, TextCarriage, UnknownName, UnknownReasons, VisitRequest,
-    WalkEngine, WalkError, WalkVocabulary,
+use ryo_language::KindBits;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::{
+    Bytes, FilePath, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
-use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::lower::service::LowerEnv;
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
-use ryo_plan::{LowerParts, LowerService};
-use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
-    RelationName, RowWriter, TermsService,
+use ryo_language::connection as language_connection;
+use ryo_language::connection::concepts::language_port::errors::LanguageError;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
+use ryo_language::connection::concepts::language_port::types::{
+    ManifestReading, ProjectAnswer, ProjectToRead,
 };
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_ryoql::syntax::service::{
-    query_module_catalog_try_new, query_module_source_try_new, with_modules,
+use ryo_language::connection::concepts::manifest::types::{
+    PerFileSupport, ProjectRequest, Resolved,
 };
-use ryo_ryoql::{
-    CheckEnv, CheckService, NamedRelationSchema, QueryModuleCatalog, QueryRequest, QueryView,
-    RyoQlQuery, SyntaxEnv, SyntaxService,
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort, VisitServicePort,
 };
-use ryo_table::{CellKind, Count, ShapeColumn};
+use ryo_language::connection::concepts::vocabulary::types::{
+    LinkedNames, ParseConfigurationIdentity, SkippedDirectory, UnknownReasons, WalkVocabulary,
+    WordForm,
+};
+use ryo_language::connection::concepts::walk_engine::interface::{
+    NumberedReaderServicePort, WalkEngineServicePort,
+};
+use ryo_language::connection::errors::{ProjectError, WalkError};
+use ryo_language::connection::interface::ConnectionServicePort as _;
+use ryo_language::connection::types::{
+    Coverage, FileColumn, FileRelation, LanguageBuild, LanguageConnection, ProjectUse, Recognition,
+    RenderSupport, VisitRequest,
+};
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_operators::run::types::TextCarriage;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_relations::catalog::types::{Expansions, NameRef, OptionalCapability, Relation};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::{
+    KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName,
+};
+use ryo_relations::terms::types::{AbsenceCause, UnknownName};
+use ryo_replay::{
+    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
+    ReplayCase, ReplayError,
+};
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::{NamedRelationSchema, QueryRequest};
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::schema::{
+    QueryBundle, QueryModuleCatalog, QueryModuleSource, RyoQlQuery,
+};
+use ryo_ryoql::ryo_ql_syntax::types::QueryModuleText;
+use ryo_table::table::types::{CellKind, Count, NameText, ShapeColumn};
+use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
-use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
-use ryo_validate::outbound::check::factory::ryoql as check_adapter;
-use ryo_validate::outbound::judge::factory::plan as judge_adapter;
-use ryo_validate::{ValidateError, ValidateReport, ValidateRequest};
-use std::hint::black_box;
+use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, ValidateRequest};
 use std::marker::PhantomData;
-use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
-
-/// Base iteration count for paired Divan growth benchmarks; large size is `4 * BASE_INPUTS`.
-pub(crate) const BASE_INPUTS: u16 = 4;
-
-/// Distinct syntax kinds populated for paired N/4N growth benchmarks.
-const GROWTH_KINDS: &[&str] = &[
-    "function_item",
-    "struct_item",
-    "enum_item",
-    "trait_item",
-    "impl_item",
-    "call_expression",
-    "field_expression",
-    "let_declaration",
-];
-
-/// Locate the multi-corpus replay subject directory.
-pub(crate) fn subject_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/validate")
-}
 
 /// Borrow the UTF-8 text of one verified capture file.
 pub(crate) fn text<'a>(capture: &'a Capture, name: &str) -> Result<&'a str, ReplayError> {
@@ -94,87 +94,50 @@ pub(crate) fn matches_rows(
     );
 }
 
-/// Zero-cost syntax environment for inner `CheckService`.
-pub(crate) struct BenchSyntaxEnv;
-
-impl SyntaxEnv for BenchSyntaxEnv {
-    type Instruments = Off;
+/// Build an uninstrumented production checker.
+pub(crate) fn check_service() -> impl CheckServicePort {
+    crate::runtime_factory::check_service(Off)
 }
 
-/// Zero-cost check environment for inner `CheckService`.
-pub(crate) struct BenchCheckEnv;
-
-impl CheckEnv for BenchCheckEnv {
-    type Syntax = SyntaxService<BenchSyntaxEnv>;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Instruments = Off;
+/// Build an uninstrumented production lowerer.
+pub(crate) fn lower_service() -> impl LowerServicePort {
+    crate::runtime_factory::lower_service(Off)
 }
 
-/// Zero-cost lowering environment for inner `LowerService`.
-pub(crate) struct BenchLowerEnv;
+/// Minimal `NumberedReaderServicePort` stub for corpus language connections.
+pub(crate) struct CorpusReader;
 
-impl LowerEnv for BenchLowerEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Off>;
-    type Passes = PassesService<Off>;
-    type Partition = PartitionService<Off>;
-    type Instruments = Off;
+/// Visit session stub produced from [`CorpusReader`].
+pub(crate) struct CorpusSession;
+
+impl NumberedReaderServicePort for CorpusReader {
+    type Session<'a, C>
+        = CorpusSession
+    where
+        C: NumberedConsumerServicePort + 'a;
+    fn release_tree(&mut self) {}
 }
 
-/// Build an uninstrumented production [`CheckService`].
-pub(crate) fn check_service() -> CheckService<BenchCheckEnv> {
-    CheckService::new(
-        SyntaxService::new(Off),
-        CatalogService,
-        OperatorCatalogService::new(Off),
-        Off,
-    )
+impl<C: NumberedConsumerServicePort> From<(&mut CorpusReader, &mut C)> for CorpusSession {
+    fn from(_: (&mut CorpusReader, &mut C)) -> Self {
+        Self
+    }
 }
 
-/// Build an uninstrumented production [`LowerService`].
-pub(crate) fn lower_service() -> LowerService<BenchLowerEnv> {
-    LowerService::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
-        expand: ryo_plan::ExpansionService::new(
-            CatalogService,
-            OperatorCatalogService::new(Off),
-            Off,
-        ),
-        kind_check: ryo_plan::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
-        typing: ryo_plan::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
-        passes: PassesService::new(Off),
-        partition: PartitionService::new(Off),
-        instruments: Off,
-    })
-}
-
-/// Minimal `NumberedReader` stub for corpus language connections.
-struct CorpusReader;
-
-impl NumberedReader for CorpusReader {
-    fn visit(
-        &mut self,
-        _visit: VisitRequest<'_>,
-        _tree: &mut FileTree,
-        _symbols: &mut Symbols,
-        _consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
-    ) -> Result<(), WalkError> {
+impl VisitServicePort for CorpusSession {
+    fn visit(&mut self, _visit: VisitRequest<'_>, _symbols: &mut Symbols) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
 }
 
 /// Walk engine stub publishing corpus-declared named relations via `named_declarations()`.
-struct CorpusWalk {
+pub(crate) struct CorpusWalk {
     /// Declared named relations loaded from `named-schema.capture`.
     declarations: &'static [FileRelation],
 }
 
-impl WalkEngine for CorpusWalk {
+impl WalkEngineServicePort for CorpusWalk {
+    type Reader<'a> = CorpusReader;
     fn capabilities(&self) -> Vec<OptionalCapability> {
         Vec::new()
     }
@@ -199,16 +162,20 @@ impl WalkEngine for CorpusWalk {
         self.declarations
     }
 
-    fn open(&self) -> Box<dyn NumberedReader + '_> {
-        Box::new(CorpusReader)
+    fn open(&self) -> Self::Reader<'_> {
+        CorpusReader
     }
 
     fn projections(&self) -> &'static [Relation] {
         &[]
     }
 
-    fn recognizes(&self, _path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
         Recognition::Declines
+    }
+
+    fn render_support(&self) -> RenderSupport {
+        RenderSupport::Unsupported
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {
@@ -217,6 +184,12 @@ impl WalkEngine for CorpusWalk {
 
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
+    }
+
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
     }
 
     fn spells(&self, _kind: KindBits) -> TextCarriage {
@@ -236,17 +209,25 @@ impl WalkEngine for CorpusWalk {
     }
 }
 
-/// Minimal `ProjectEngine` stub for corpus language connections.
-struct CorpusProject;
+/// Minimal `LinkedServicePort` stub for corpus language connections.
+pub(crate) struct CorpusProject;
 
-impl ProjectEngine for CorpusProject {
+impl LinkedServicePort for CorpusProject {
     fn coverage(&self, _relation: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoManifests)
     }
 
+    fn per_file_support(&self) -> PerFileSupport {
+        PerFileSupport::Unsupported
+    }
+
+    fn per_file_relations(&self) -> &'static [Relation] {
+        &[]
+    }
+
     fn file_entries(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _file: FileId,
         _bytes: &Bytes,
         _entries: &mut ProjectEntries,
@@ -255,7 +236,7 @@ impl ProjectEngine for CorpusProject {
 
     fn file_rows(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
@@ -275,14 +256,14 @@ impl ProjectEngine for CorpusProject {
 
     fn project(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _symbols: &mut Symbols,
-        _out: &mut dyn RowWriter,
+        _out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
     }
 
-    fn project_entries(&self, _request: &ProjectRequest, _entries: &mut ProjectEntries) {}
+    fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
 }
 
 /// Cached mapping from schema lists to interned static [`FileRelation`] slices.
@@ -331,38 +312,52 @@ fn intern_file_relations(schemas: &[NamedRelationSchema]) -> &'static [FileRelat
 }
 
 /// Language port carrying one corpus's syntax kind vocabulary and declared named relations.
-pub(crate) struct CorpusLanguage {
+pub(crate) struct CorpusLanguage<I> {
+    /// Recorder type bound by this replay.
+    worker: PhantomData<I>,
     /// Linked syntax kind vocabulary for the corpus.
     kinds: KindVocabularies,
     /// Linked language connections exposing corpus-declared named relations.
-    connections: Vec<LanguageConnection>,
+    connections: Vec<LanguageConnection<CorpusWalk, CorpusProject>>,
 }
 
-impl CorpusLanguage {
-    /// Wrap `kinds` and optional declared named schemas as a [`LanguagePort`].
+impl<I: Instruments> CorpusLanguage<I> {
+    /// Wrap `kinds` and optional declared named schemas as a [`LanguagePortServicePort`].
     pub(crate) fn new(kinds: KindVocabularies, declared: &[NamedRelationSchema]) -> Self {
         let connections = if declared.is_empty() {
             Vec::new()
         } else {
-            vec![LanguageConnection::new(
-                LanguageName::from(String::from("corpus")),
-                LanguageBuild::from(String::from("replay")),
-                CorpusWalk {
-                    declarations: intern_file_relations(declared),
-                },
-                CorpusProject,
-            )]
+            vec![
+                language_connection::factory::new(
+                    CorpusWalk {
+                        declarations: intern_file_relations(declared),
+                    },
+                    CorpusProject,
+                    Off,
+                )
+                .connect(
+                    LanguageName::from(String::from("corpus")),
+                    LanguageBuild::from(String::from("replay")),
+                ),
+            ]
         };
-        Self { kinds, connections }
+        Self {
+            kinds,
+            connections,
+            worker: PhantomData,
+        }
     }
 }
 
-impl LanguagePort for CorpusLanguage {
+impl<I: Instruments> LanguagePortServicePort for CorpusLanguage<I> {
+    type Walk = CorpusWalk;
+    type Project = CorpusProject;
+    type Instruments = I;
     fn kind_vocabularies(&self) -> KindVocabularies {
         self.kinds.clone()
     }
 
-    fn connections(&self) -> &[LanguageConnection] {
+    fn connections(&self) -> &[LanguageConnection<CorpusWalk, CorpusProject>] {
         &self.connections
     }
 
@@ -374,7 +369,7 @@ impl LanguagePort for CorpusLanguage {
         &self,
         _read: &ProjectToRead<'_>,
         _symbols: &mut Symbols,
-        _writer: &mut dyn RowWriter,
+        _writer: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer {
             refused: Vec::new(),
@@ -412,7 +407,7 @@ pub(crate) struct CorpusInputs {
 /// Load a module catalog from a tab-separated inventory file, or `-` for empty.
 fn catalog_from(capture: &Capture, list_path: &str) -> Result<QueryModuleCatalog, ReplayError> {
     if list_path == "-" {
-        return query_module_catalog_try_new([])
+        return QueryModuleCatalog::try_from(Vec::new())
             .map_err(|error| ReplayError::new(error.to_string()));
     }
     let inventory = text(capture, list_path)?;
@@ -424,11 +419,14 @@ fn catalog_from(capture: &Capture, list_path: &str) -> Result<QueryModuleCatalog
                 .split_once('\t')
                 .ok_or_else(|| ReplayError::new("missing fragment identity or path"))?;
             let body = text(capture, path)?;
-            query_module_source_try_new(QueryView::from(id), QueryView::from(body))
-                .map_err(|error| ReplayError::new(error.to_string()))
+            QueryModuleSource::try_from(QueryModuleText {
+                id: QueryView::from(id),
+                text: QueryView::from(body),
+            })
+            .map_err(|error| ReplayError::new(error.to_string()))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    query_module_catalog_try_new(fragments).map_err(|error| ReplayError::new(error.to_string()))
+    QueryModuleCatalog::try_from(fragments).map_err(|error| ReplayError::new(error.to_string()))
 }
 
 /// Load optional declared named relation schemas dynamically from `named-schema.capture`.
@@ -519,8 +517,12 @@ pub(crate) fn load_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError
             .ok_or_else(|| ReplayError::new("missing root fragment list"))?;
         let catalog = catalog_from(capture, frags)?;
         let body = text(capture, file)?;
-        let query = with_modules(QueryView::from(file), QueryView::from(body), &catalog)
-            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let query = RyoQlQuery::try_from(QueryBundle {
+            id: QueryView::from(file),
+            text: QueryView::from(body),
+            catalog: &catalog,
+        })
+        .map_err(|error| ReplayError::new(error.to_string()))?;
         rule_ids.push(id.to_owned());
         check_requests.push(QueryRequest {
             text: query,
@@ -541,31 +543,58 @@ pub(crate) fn load_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError
 pub(crate) struct ValidateReplay<I>(PhantomData<I>);
 
 /// Prepared state for [`ValidateReplay`], keeping all collaborators concrete for static dispatch.
-pub(crate) struct ValidateInput<I: Instruments> {
+pub(crate) struct ValidateInput<I: Instruments, C, L> {
     /// Concrete front-check service handed to `factory::ryoql` without trait-object boxing.
-    check: Option<CheckService<BenchCheckEnv>>,
+    check: Option<C>,
     /// Concrete plan lowering service handed to `factory::plan` without trait-object boxing.
-    lower: Option<LowerService<BenchLowerEnv>>,
+    lower: Option<L>,
     /// Corpus language port supplying kinds and linked named declarations.
-    language: Option<CorpusLanguage>,
+    language: Option<CorpusLanguage<I>>,
     /// Active measurement kit.
     kit: I,
     /// Requests moved into `validate` without cloning inside the timed region.
     requests: Vec<ValidateRequest>,
 }
 
-/// Expected oracle rows for [`ValidateReplay`].
-pub(crate) struct ValidateExpected {
-    /// Expected `VALIDATE` rows.
-    rows: Vec<String>,
+impl<I: Instruments, C, L> ValidateInput<I, C, L> {
+    /// Bind corpus inputs and instruments before the replay starts.
+    pub(crate) fn new(
+        language: CorpusLanguage<I>,
+        kit: I,
+        requests: Vec<ValidateRequest>,
+        check: C,
+        lower: L,
+    ) -> Self {
+        Self {
+            check: Some(check),
+            lower: Some(lower),
+            language: Some(language),
+            kit,
+            requests,
+        }
+    }
+}
+/// One independently captured output row per requested validation rule.
+#[derive(Eq, PartialEq)]
+pub(crate) struct RuleAnswers {
+    /// Ordered rows for the current validation stage.
+    pub(crate) rows: Vec<String>,
     /// Rule identifiers in request order.
-    rule_ids: Vec<String>,
+    pub(crate) rule_ids: Vec<String>,
 }
 
-impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
+impl<Owner: ?Sized> Counterexample<Owner> for RuleAnswers {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        Counterexample::<Owner>::change(&mut self.rows)
+    }
+}
+
+impl<I: Instruments + 'static, C: CheckServicePort + 'static, L: LowerServicePort + 'static>
+    ReplayCase<I, (I, C, L)> for ValidateReplay<I>
+{
     const OPERATION: OperationId = OperationId::new("validate.validate");
-    type Prepared = ValidateInput<I>;
-    type Expected = ValidateExpected;
+    type Prepared = ValidateInput<I, C, L>;
+    type Expected = RuleAnswers;
     type Output<'a>
         = Vec<Result<ValidateReport, ValidateError>>
     where
@@ -573,7 +602,7 @@ impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        (kit, check, lower): (I, C, L),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let inputs = load_inputs(capture)?;
         // Named declarations arrive through `CorpusLanguage::connections()` so replay covers the merge path.
@@ -587,7 +616,9 @@ impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
                 hosted: req.hosted,
             })
             .collect();
-        if u64::try_from(requests.len()).ok() != Some(capture.operation_count(Self::OPERATION)?) {
+        if u64::try_from(requests.len()).ok()
+            != Some(capture.operation_count(<Self as ReplayCase<I, (I, C, L)>>::OPERATION)?)
+        {
             return Err(ReplayError::new(
                 "validate query count differs from capture",
             ));
@@ -595,14 +626,8 @@ impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
         let rows = expected_lines(capture, "VALIDATE\t")?;
         let language = CorpusLanguage::new(inputs.kinds, &inputs.declared);
         Ok(Preparation {
-            prepared: ValidateInput {
-                check: Some(check_service()),
-                lower: Some(lower_service()),
-                language: Some(language),
-                kit,
-                requests,
-            },
-            expected: ValidateExpected {
+            prepared: ValidateInput::new(language, kit, requests, check, lower),
+            expected: RuleAnswers {
                 rows,
                 rule_ids: inputs.rule_ids,
             },
@@ -617,12 +642,7 @@ impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
         ) else {
             return Vec::new();
         };
-        let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
-            check_adapter(check, state.kit.clone()),
-            judge_adapter(lower, state.kit.clone()),
-            language,
-            state.kit.clone(),
-        );
+        let validator = ryo_validate::factory::new(check, lower, language, state.kit.clone());
         std::mem::take(&mut state.requests)
             .into_iter()
             .map(|request| validator.validate(request))
@@ -633,6 +653,13 @@ impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
     where
         Self::Prepared: 'a,
     {
+        if actual.len() != expected.rule_ids.len() {
+            checks.check(
+                "validate-verdicts",
+                Err(ReplayError::new("wrong number of validation results")),
+            );
+            return;
+        }
         let mut found = Vec::with_capacity(actual.len());
         for (rule_id, verdict) in expected.rule_ids.iter().zip(actual) {
             match verdict {
@@ -661,50 +688,47 @@ impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
     }
 }
 
-/// Measure [`ValidateUseCaseImpl::validate`] across `size` distinct queries for paired N/4N growth.
-pub(crate) fn validate_growth(
-    bencher: divan::Bencher<'_, '_>,
-    size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut template_requests = Vec::with_capacity(usize::from(size));
-    for index in 0..usize::from(size) {
-        let kind = GROWTH_KINDS
-            .get(index % GROWTH_KINDS.len())
-            .copied()
-            .ok_or("GROWTH_KINDS is non-empty")?;
-        let source = format!(
-            "let nodes_{index} = select id, kind from \"syntax-tree\" where kind = \"{kind}\";\nemit nodes_{index} subject id key(id);",
-        );
-        let query = RyoQlQuery::try_from(QueryView::from(source.as_str()))?;
-        template_requests.push(ValidateRequest {
-            observations: Vec::new(),
-            text: query,
-            named: Vec::new(),
-            hosted: Vec::new(),
-        });
+/// Isolate the first complete validation call, retaining the multi-query workflow separately.
+pub(crate) struct SingleValidationReplay;
+
+impl<C: CheckServicePort + 'static, L: LowerServicePort + 'static>
+    ReplayCase<RecordingKit, (RecordingKit, C, L)> for SingleValidationReplay
+{
+    const OPERATION: OperationId = OperationId::new("validate.single");
+    type Prepared = ValidateInput<ComponentKit, C, L>;
+    type Expected = RuleAnswers;
+    type Output<'a> = Vec<Result<ValidateReport, ValidateError>>;
+
+    fn prepare(
+        capture: &Capture,
+        (kit, check, lower): (RecordingKit, C, L),
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let mut case =
+            ValidateReplay::prepare(capture, (kit.at_point("validate.validate"), check, lower))?;
+        if case.prepared.requests.is_empty()
+            || case.expected.rows.len() != case.prepared.requests.len()
+            || case.expected.rule_ids.len() != case.prepared.requests.len()
+        {
+            return Err(ReplayError::new(
+                "validation reference must cover every query",
+            ));
+        }
+        case.prepared.requests.truncate(1);
+        case.expected.rows.truncate(1);
+        case.expected.rule_ids.truncate(1);
+        Ok(case)
     }
-    let kinds = KindVocabularies(vec![KindVocabulary {
-        language: LanguageName::from(String::from("growth")),
-        kinds: GROWTH_KINDS
-            .iter()
-            .map(|word| KindWord::from((*word).to_owned()))
-            .collect(),
-        fields: Vec::new(),
-        fixed: Vec::new(),
-    }]);
-    let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
-        check_adapter(check_service(), Off),
-        judge_adapter(lower_service(), Off),
-        CorpusLanguage::new(kinds, &[]),
-        Off,
-    );
-    bencher
-        .with_inputs(|| template_requests.clone())
-        .bench_local_values(|requests| {
-            for request in requests {
-                let verdict = validator.validate(black_box(request));
-                drop(black_box(verdict));
-            }
-        });
-    Ok(())
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        ValidateReplay::run(state)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        <ValidateReplay<ComponentKit> as ReplayCase<ComponentKit, (ComponentKit, C, L)>>::verify(
+            expected, actual, checks,
+        );
+    }
 }

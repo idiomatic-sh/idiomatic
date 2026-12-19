@@ -1,0 +1,77 @@
+description = "The module beside a flat domain concept."
+why = "Expose only this concept's present contract roles. Each service stays private behind its factory."
+content = '''
+//! The `{{ concept }}` concept.
+{%- if present["concepts-module"] | default(false) or subconcept is defined %}
+{% if scaffold | default(false) %}pub {% endif %}mod concepts;
+{%- endif %}
+{%- if scaffold | default(false) %}
+{%- if present["collections"] | default(false) or collection is defined %}
+pub mod collections;
+{%- endif %}
+{%- if present.constants | default(false) %}
+pub(crate) mod constants;
+{%- endif %}
+{%- if present.errors | default(false) %}
+pub mod errors;
+{%- endif %}
+{%- if present.interface | default(false) or present.service | default(false) %}
+pub mod interface;
+{%- endif %}
+{%- if present.schema | default(false) %}
+pub mod schema;
+{%- endif %}
+{%- if present.service | default(false) %}
+// tastemaker-delete: Keep the entry internal. Expose the factory for a separately injected sibling.
+pub(crate) mod factory;
+mod service;
+{%- endif %}
+{%- if present.types | default(false) %}
+pub mod types;
+{%- endif %}
+{%- if present["constants-test"] | default(false) %}
+#[cfg(test)]
+mod constants_test;
+{%- endif %}
+{%- if present["errors-test"] | default(false) %}
+#[cfg(test)]
+mod errors_test;
+{%- endif %}
+{%- if present["interface-test"] | default(false) %}
+#[cfg(test)]
+mod interface_test;
+{%- endif %}
+{%- if present["schema-test"] | default(false) %}
+#[cfg(test)]
+mod schema_test;
+{%- endif %}
+{%- if present["service-test"] | default(false) %}
+#[cfg(test)]
+mod service_test;
+{%- endif %}
+{%- if present["types-test"] | default(false) %}
+#[cfg(test)]
+mod types_test;
+{%- endif %}
+{%- endif %}
+'''
+
+[params]
+concept = { type = "identifier", description = "The flat concept named by the module file." }
+
+[given]
+file = 'src/prism.rs'
+params = { concept = 'prism' }
+
+[[scenarios]]
+id = "authored-concept"
+scenario = "Authored visibility and role selection stay with the concept."
+given.files.'src/prism.rs' = '''
+//! A data-only concept.
+pub(crate) mod types;
+'''
+
+[[scenarios]]
+id = "missing-concept"
+scenario = "The module beside a placed concept is required."
+then.findings = [{ rule = "#count", path = "tastemaker.toml" }]

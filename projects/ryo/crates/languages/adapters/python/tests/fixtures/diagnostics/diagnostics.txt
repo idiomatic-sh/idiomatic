@@ -1,0 +1,4 @@
+from __future__ import annotations
+x: (name := int)
+global x
+from __future__ import division

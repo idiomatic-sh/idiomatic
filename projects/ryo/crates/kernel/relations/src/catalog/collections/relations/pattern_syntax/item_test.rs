@@ -1,9 +1,9 @@
 //! Typed item contract for pattern elements.
-use super::super::interface::RelationsItem as _;
-use super::item::{PatternSyntax, PatternSyntaxRow};
-use crate::Symbol;
-use crate::{FileId, Integer, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::PatternSyntaxRow;
+use crate::cells::types::{FileId, Integer, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn pattern_syntax_preserves_typed_columns() {
@@ -16,7 +16,7 @@ fn pattern_syntax_preserves_typed_columns() {
         CellWord::from(6_u64),
         CellWord::from((0x7_u64 << 32_u32) | 0x8),
     ];
-    let actual = PatternSyntax::words(PatternSyntaxRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(PatternSyntaxRow {
         id: NodeId::from(1_u64),
         carrier: NodeId::from(2_u64),
         kind: Symbol::from(3_u32),

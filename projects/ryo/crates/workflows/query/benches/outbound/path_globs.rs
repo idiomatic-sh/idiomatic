@@ -1,32 +1,39 @@
-//! Replay the `path_globs` outbound port adapter across all four corpora.
-
-use crate::outbound::corpus::memory::{CorpusFixture, expected_lines, load_corpus, matches_rows};
-use instrumentation::Instruments;
-use ryo_language::FilePath;
-use ryo_query::outbound::path_globs::factory::globset as globset_globs;
-use ryo_query::outbound::path_globs::interface::PathGlobsPort as _;
-use ryo_query::outbound::path_globs::types::SortedPaths;
-use ryo_query::{Glob, GlobSchema};
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use std::marker::PhantomData;
+//! Replay the `path_globs` outbound port adapter across all four corpora via
+//! `ryo_query::factory::new`.
+use crate::fixtures;
+use crate::fixtures::ReplayProgramsLoad;
+use crate::outbound::corpus::memory;
+use crate::outbound::corpus::memory::CorpusFixture;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_plan::lower::errors::WrittenText;
+use ryo_plan::lower::schema::RuleId;
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
+use ryo_query::inbound::use_cases::query::types::{
+    CacheSelection, CorpusSelection, QueryConfig, QueryGlob, SchedulerSelection,
+    SessionReportSelection,
+};
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Prepared state for [`PathGlobsReplay`].
-pub(crate) struct PathGlobsState<I> {
+pub(crate) struct PathGlobsState {
     /// Decoded corpus fixture.
     fixture: CorpusFixture,
-    /// Recording measurement kit.
-    kit: I,
+    /// Component-selected kit observing `path_globs.select`.
+    kit: ComponentKit,
 }
 
-/// Replay case for `PathGlobsPort::{parse, compile, select}`.
-pub(crate) struct PathGlobsReplay<I>(PhantomData<I>);
+/// Replay case for the `path_globs/globset` outbound adapter executed via `ryo_query::factory::new`.
+pub(crate) struct PathGlobsReplay;
 
-impl<I> ReplayCase<I> for PathGlobsReplay<I>
-where
-    I: Instruments + 'static,
-{
+impl ReplayCase<RecordingKit> for PathGlobsReplay {
     const OPERATION: OperationId = OperationId::new("query.path_globs");
-    type Prepared = PathGlobsState<I>;
+    type Prepared = PathGlobsState;
     type Expected = Vec<String>;
     type Output<'a>
         = Result<Vec<String>, ReplayError>
@@ -35,64 +42,64 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.path_globs\t")?;
+        let fixture = memory::load_corpus(capture)?;
+        let expected = memory::expected_lines(capture, "query.path_globs\t")?;
         Ok(Preparation {
-            prepared: PathGlobsState { fixture, kit },
+            prepared: PathGlobsState {
+                fixture,
+                kit: kit.at_point("path_globs.select"),
+            },
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let adapter = globset_globs(state.kit.clone());
-        let mut globs = Vec::new();
-        for pattern in &state.fixture.globs {
-            let glob = Glob::try_from(GlobSchema::from(pattern.clone()))
-                .map_err(|err| ReplayError::new(format!("{err:?}")))?;
-            adapter
-                .parse(&glob)
-                .map_err(|err| ReplayError::new(err.to_string()))?;
-            globs.push(glob);
-        }
-        let mut excludes = Vec::new();
-        for pattern in &state.fixture.excludes {
-            let glob = Glob::try_from(GlobSchema::from(pattern.clone()))
-                .map_err(|err| ReplayError::new(format!("{err:?}")))?;
-            adapter
-                .parse(&glob)
-                .map_err(|err| ReplayError::new(err.to_string()))?;
-            excludes.push(glob);
-        }
-        let compiled = adapter
-            .compile(&globs)
-            .map_err(|err| ReplayError::new(err.to_string()))?;
-        let compiled_exclude = adapter
-            .compile(&excludes)
-            .map_err(|err| ReplayError::new(err.to_string()))?;
-        let paths = SortedPaths::from(
-            state
-                .fixture
-                .files
-                .iter()
-                .map(|file| FilePath::from(file.path.clone()))
-                .collect::<Vec<_>>(),
+        let config = QueryConfig {
+            cache: CacheSelection::Discard,
+            corpus: CorpusSelection::Memory {
+                files: memory::memory_corpus_files(&state.fixture),
+                inventory: GivenProjectInventory::default(),
+            },
+            scheduler: SchedulerSelection::Sequential,
+            session_report: SessionReportSelection::Off,
+            ..QueryConfig::default()
+        };
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let (uc, _scans) = fixtures::build_replay_use_case(
+            ReplayProgramsLoad::new(),
+            config,
+            Some(Arc::clone(&observed)),
+            state.kit.clone(),
         );
-        let mut selected = Vec::new();
-        adapter.select(&paths, &[&compiled], &compiled_exclude, &mut selected);
-        let selected_paths: Vec<&str> = selected
+        let id = RuleId::try_from(WrittenText::from("glob_probe".to_owned()))
+            .map_err(|err| ReplayError::new(format!("{err:?}")))?;
+        let mut rule = memory::make_query_rule("filesystem.line-count")?;
+        rule.path_filter.include = state.fixture.globs.iter().cloned().map(QueryGlob).collect();
+        rule.path_filter.exclude = state
+            .fixture
+            .excludes
             .iter()
-            .filter_map(|ord| {
-                usize::try_from(ord.0)
-                    .ok()
-                    .and_then(|idx| paths.as_ref().get(idx))
-                    .map(AsRef::as_ref)
-            })
+            .cloned()
+            .map(QueryGlob)
             .collect();
+        let mut rules = BTreeMap::new();
+        let _prev = rules.insert(id, rule);
+        let request = memory::walked_request(PathBuf::from("globs"), rules);
+        let _report = uc
+            .query(request)
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let mut selected_paths: Vec<String> = observed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|entry| entry.path.clone())
+            .collect();
+        selected_paths.sort();
         Ok(vec![format!(
             "query.path_globs\tmatched={}\tpaths={}",
-            selected.len(),
+            selected_paths.len(),
             selected_paths.join(",")
         )])
     }
@@ -102,7 +109,7 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(checks, "query.path_globs summary", expected, &rows),
+            Ok(rows) => memory::matches_rows(checks, "query.path_globs summary", expected, &rows),
             Err(err) => checks.check("query.path_globs summary", Err(err)),
         }
     }

@@ -1,0 +1,183 @@
+description = "Supply adapter configuration through its constructor. Keep port methods focused on call data."
+why = "The crate factory passes client handles, settings and storage to the adapter once. Repeating an adapter constructor input on a method of the same port can indicate misplaced configuration. Check named configuration types independently. Matching type names can also denote ordinary request data."
+
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let token-edges = select l."parent" as "parent", l."file" as "file", r."span" as "span", r."text" as "text" from "syntax-child" as l join tree-tokens as r on l."child" = r."id";
+let param-lists = select * from tree-nodes where kind = "param-list";
+let method-lists = capture(from=param-lists, path="file", pattern="{*hex}/interface.rs", captures=["hex"]);
+let constructors = select id from "defines" where name = "new" and glob_any(kind, "{function,method}");
+let children = select r.child as id from constructors as l join "syntax-child" as r on l.id = r.parent;
+let arguments = select l.id as id, l.file as file from param-lists as l join children as r on l.id = r.id;
+let adapter-lists = capture(from=arguments, path="file", pattern="{*hex}/adapters/{implementation}/adapter.rs", captures=["hex", "implementation"]);
+let factory-lists = capture(from=arguments, path="file", pattern="{*hex}/adapters/{implementation}/factory.rs", captures=["hex", "implementation"]);
+let constructor-lists = union(left=adapter-lists, right=factory-lists);
+let method-parts = axis(from=method-lists, relation="syntax-child", direction=descendant, domain=tree-nodes);
+let method-part-rows = project(from=method-parts, columns=["hex", "related"]);
+let method-words = select l."hex" as "hex", r."file" as "file", r."span" as "span", r."text" as "text" from method-part-rows as l join token-edges as r on l."related" = r."parent";
+let method-named = select * from method-words where glob_any(text, "{A*,B*,C*,D*,E*,F*,G*,H*,I*,J*,K*,L*,M*,N*,O*,P*,Q*,R*,S*,T*,U*,V*,W*,X*,Y*,Z*}");
+let method-types = select * from method-named where not glob_any(text, "{?,Option,Vec,Box,Arc,Rc,Cow,Result,Self}");
+let constructor-parts = axis(from=constructor-lists, relation="syntax-child", direction=descendant, domain=tree-nodes);
+let constructor-part-rows = project(from=constructor-parts, columns=["hex", "related"]);
+let constructor-words = select l."hex" as "hex", r."text" as "text" from constructor-part-rows as l join token-edges as r on l."related" = r."parent";
+let constructor-named = select * from constructor-words where glob_any(text, "{A*,B*,C*,D*,E*,F*,G*,H*,I*,J*,K*,L*,M*,N*,O*,P*,Q*,R*,S*,T*,U*,V*,W*,X*,Y*,Z*}");
+let constructor-types = select * from constructor-named where not glob_any(text, "{?,Option,Vec,Box,Arc,Rc,Cow,Result,Self}");
+let shared = select l."file" as "file", l."span" as "span", l."text" as "text" from method-types as l join constructor-types as r on l."hex" = r."hex" and l."text" = r."text";
+let shared-found = extend(from=shared, values={"problem": "is already injected through this port's adapter constructor"});
+let named-config = select * from method-types where glob_any(text, "{PathBuf,Directory,Settings,Budget,*Directory,*Settings,*Budget}");
+let config-rows = project(from=named-config, columns=["file", "span", "text"]);
+let config-found = extend(from=config-rows, values={"problem": "looks like adapter configuration and belongs on its constructor"});
+let findings = union(left=shared-found, right=config-found);
+emit findings subject "file" key("span", "text", "problem");
+'''
+
+[diagnostic]
+primary = "span"
+message = "`{text}` {problem}"
+help = "Depend on the port (DIP). The composition root supplies configuration and clients to the factory (DI). Keep operation inputs on port methods. Check whether a matching name denotes ordinary call data before changing it."
+
+[given]
+include = ['src/outbound/*/interface.rs', 'src/outbound/*/adapters/*/adapter.rs', 'src/outbound/*/adapters/*/factory.rs']
+files.'src/outbound/facts/adapters/memory/adapter.rs' = '''
+impl FactsMemoryAdapter {
+    pub(super) fn new(client: Client) -> Self { Self }
+}
+'''
+
+[[scenarios]]
+id = 'constructor-injects'
+scenario = 'Configuration in the constructor and data in the method passes.'
+given.files.'src/outbound/facts/adapters/memory/adapter.rs' = '''
+impl FactsMemoryAdapter {
+    pub(super) fn new(directory: ImageDirectory) -> Self { Self }
+}
+'''
+given.files.'src/outbound/facts/interface.rs' = '''
+//! The facts port.
+
+/// What every `facts` adapter implements.
+pub trait FactsOutboundPort {
+    /// The method.
+    fn rows(&self, query: Query) -> Rows;
+}
+'''
+
+[[scenarios]]
+id = 'wrappers-are-not-types'
+scenario = 'A shared wrapper name is not a shared type.'
+given.files.'src/outbound/facts/adapters/memory/adapter.rs' = '''
+impl FactsMemoryAdapter {
+    pub(super) fn new(client: Arc<Client>) -> Self { Self }
+}
+'''
+given.files.'src/outbound/facts/interface.rs' = '''
+//! The facts port.
+
+/// What every `facts` adapter implements.
+pub trait FactsOutboundPort {
+    /// The method.
+    fn rows(&self, query: Arc<Query>) -> Vec<Rows>;
+}
+'''
+
+[[scenarios]]
+id = 'same-type'
+scenario = "The same type among the constructor's and a method's parameters."
+given.files.'src/outbound/facts/adapters/memory/adapter.rs' = '''
+impl FactsMemoryAdapter {
+    pub(super) fn new(window: Window) -> Self { Self }
+}
+'''
+given.files.'src/outbound/facts/interface.rs' = '''
+//! The facts port.
+
+/// What every `facts` adapter implements.
+pub trait FactsOutboundPort {
+    /// The method.
+    fn rows(&self, window: Window) -> Rows;
+}
+'''
+then.findings = [
+  { path = 'src/outbound/facts/interface.rs', line = 6 },
+]
+
+[[scenarios]]
+id = 'path-parameter'
+scenario = 'A method taking a PathBuf.'
+given.files.'src/outbound/facts/interface.rs' = '''
+//! The facts port.
+
+/// What every `facts` adapter implements.
+pub trait FactsOutboundPort {
+    /// The method.
+    fn scan(&self, root: PathBuf) -> Rows;
+}
+'''
+then.findings = [
+  { path = 'src/outbound/facts/interface.rs', line = 6 },
+]
+
+[[scenarios]]
+id = 'budget-parameter'
+scenario = 'A method taking a type named for a budget.'
+given.files.'src/outbound/facts/interface.rs' = '''
+//! The facts port.
+
+/// What every `facts` adapter implements.
+pub trait FactsOutboundPort {
+    /// The method.
+    fn run(&self, budget: MemoryBudget) -> Rows;
+}
+'''
+then.findings = [
+  { path = 'src/outbound/facts/interface.rs', line = 6 },
+]
+
+[[scenarios]]
+id = 'settings-parameter'
+scenario = 'A method taking a type named for settings.'
+given.files.'src/outbound/facts/interface.rs' = '''
+//! The facts port.
+
+/// What every `facts` adapter implements.
+pub trait FactsOutboundPort {
+    /// The method.
+    fn run(&self, settings: RowsSettings) -> Rows;
+}
+'''
+then.findings = [
+  { path = 'src/outbound/facts/interface.rs', line = 6 },
+]
+
+[[scenarios]]
+id = "adapter-operation"
+scenario = "The adapter implementation repeats the port method's request type."
+given.files.'src/outbound/facts/adapters/memory/adapter.rs' = '''
+impl FactsMemoryAdapter {
+    pub(super) fn new(client: Client) -> Self { Self }
+}
+impl FactsOutboundPort for FactsMemoryAdapter {
+    fn rows(&self, query: Query) -> Rows { todo!() }
+}
+'''
+given.files.'src/outbound/facts/interface.rs' = '''
+pub trait FactsOutboundPort {
+    fn rows(&self, query: Query) -> Rows;
+}
+'''
+
+[[scenarios]]
+id = "factory-input"
+scenario = "Keep inputs already passed to the adapter factory out of operation requests."
+given.files.'src/outbound/facts/adapters/memory/factory.rs' = '''
+pub(crate) fn new(window: Window) -> impl FactsOutboundPort {
+    super::adapter::FactsMemoryAdapter::new(window)
+}
+'''
+given.files.'src/outbound/facts/interface.rs' = '''
+pub trait FactsOutboundPort {
+    fn rows(&self, window: Window) -> Rows;
+}
+'''
+then.findings = [{ path = 'src/outbound/facts/interface.rs', line = 2 }]

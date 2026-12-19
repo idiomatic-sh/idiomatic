@@ -1,76 +1,93 @@
 //! Unit tests for `file_relations`: catalog snapshot, engine classification, extent checks,
 //! host tables, line counting, and named reads.
-
-use super::interface::HostTables;
-use super::service::{
-    check_column_extent, count_lines, fill_engine_relation, fill_job_host_tables, read_named_tables,
+use super::interface::{
+    FileRelationsServicePort, JobHostServicePort as _, NamedReadServicePort as _,
+    RelationWriteServicePort as _,
 };
 use super::types::{
-    CatalogSnapshot, EngineFillRequest, EngineRelationKind, ExtentBounds, NamedReadBuffers,
+    EngineFillPartial, EngineFillRequest, EngineRelationKind, ExtentBounds, NamedReadBuffers,
     NamedReadContext, WordTranslationCache,
 };
+use crate::host_tables::interface::HostTablesServicePort;
+use crate::host_tables::types::HostValue;
+use crate::scan::concepts::catalog_snapshot::types::{CapturedShape, CatalogView};
 use crate::scan::errors::{FileRefusal, ProviderFault};
+use crate::scan::service_test;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{ExecutablePermission, FileBytes, FileRead, HostSource, InputReadFailure};
-use ryo_language::{
-    ByteSlice, Bytes, Demand, FactAnswer, FactSource, FileColumn, FileCompleteness, FilePath,
-    FileProject, FileRelation, FileRows, FillCompleteness, LanguageNaming, NamedRequest,
-    NoteRequest, ObservedEntries, ObservedEntryState, ProjectSearchScope, RenderOutcome,
-    RenderRequest, SourcePath, Symbols, SyntaxCompleteness, WalkError, WalkRequest,
+use instrumentation::Off;
+use ryo_language::Demand;
+use ryo_language::RenderOutcome;
+use ryo_language::RenderRequest;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::SyntaxCompleteness;
+use ryo_language::connection::concepts::facts::interface::{
+    CatalogFillServicePort, FileFactsServicePort as FactSource, NamedFillServicePort,
 };
-use ryo_operators::HostedNumber;
-use ryo_relations::{Catalog as _, CatalogService, FileId, LanguageName, Relation, RelationName};
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
-use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape, ShapeColumn,
-    StoredRead as _, TableFill, TableWrite as _, WorkerShare,
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FileColumn;
+use ryo_language::connection::types::FileCompleteness;
+use ryo_language::connection::types::FileRelation;
+use ryo_language::connection::types::FileRows;
+use ryo_language::connection::types::FillCompleteness;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::NamedRequest;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::catalog::types::{NameRef, Relation};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::{LanguageName, RelationName};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn,
 };
-use ryo_tree::FileTree;
-use std::path::Path;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_tree::tree_read::types::FileColumns;
 
 struct StaticHost {
     shapes: Vec<Shape>,
     fail_second: bool,
 }
 
-impl HostTables for StaticHost {
+impl HostTablesServicePort for StaticHost {
     fn shapes(&self) -> &[Shape] {
         &self.shapes
     }
 
-    fn fill<W>(
+    fn columns(
         &self,
         relation: HostedNumber,
-        words: &mut Dictionary,
-        fill: &mut W,
-    ) -> Result<(), FileRefusal>
-    where
-        W: TableFill,
+    ) -> Result<impl Iterator<Item = impl ExactSizeIterator<Item = HostValue<'_>>>, FileRefusal>
     {
         if u32::from(relation) == 1_u32 && self.fail_second {
             return Err(FileRefusal::Project("bad host".to_owned().into()));
         }
-        let id = words.intern(TextBytes::from(&b"hello"[..]));
-        let mut col = fill.take();
-        col.push(CellWord::from(u64::from(u32::from(id))));
-        fill.column(col);
-        Ok(())
+        Ok(std::iter::once(std::iter::once(HostValue::Text(
+            TextBytes::from(&b"hello"[..]),
+        ))))
     }
 }
 
-struct NoopProject {
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for NoopProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Unknown
-    }
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
+struct TestOutput<'a, F, W>(&'a mut F, W);
+impl<'a, F, W> From<(&'a mut F, W)> for TestOutput<'a, F, W> {
+    fn from((source, out): (&'a mut F, W)) -> Self {
+        Self(source, out)
     }
 }
 
@@ -78,31 +95,16 @@ struct MockFacts {
     wrong_count: bool,
 }
 
-impl FactSource for MockFacts {
-    fn completeness(&self) -> FileCompleteness {
-        FileCompleteness {
-            syntax: SyntaxCompleteness::Complete,
-            lexical: SyntaxCompleteness::Complete,
-        }
+impl<T: TableFill> CatalogFillServicePort for TestOutput<'_, MockFacts, &mut T> {
+    fn fill(self, _relation: Relation, _demand: &Demand, _words: &mut Dictionary) -> FactAnswer {
+        let Self(_source, _out) = self;
+        FactAnswer::Answered(FillExtent::Whole)
     }
-    fn fill(
-        &mut self,
-        _relation: Relation,
-        _demand: &Demand,
-        _words: &mut Dictionary,
-        _out: &mut dyn TableFill,
-    ) -> FactAnswer {
-        FactAnswer::Answered(ryo_language::FillExtent::Whole)
-    }
-    fn fills_are_complete(&mut self) -> FillCompleteness {
-        FillCompleteness::Complete
-    }
-    fn named(
-        &mut self,
-        _request: NamedRequest<'_, '_>,
-        out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        if self.wrong_count {
+}
+impl<T: TableFill> NamedFillServicePort for TestOutput<'_, MockFacts, &mut [&mut T]> {
+    fn named(self, _request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+        let Self(source, out) = self;
+        if source.wrong_count {
             return Vec::new();
         }
         for sink in out {
@@ -112,7 +114,29 @@ impl FactSource for MockFacts {
         }
         vec![Ok(FileRows::Complete)]
     }
-    fn notes(&mut self, _tree: &FileTree, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
+}
+impl FactSource for MockFacts {
+    type Fill<'a, T>
+        = TestOutput<'a, Self, &'a mut T>
+    where
+        Self: 'a,
+        T: TableFill + 'a;
+    type Named<'a, 'b, T>
+        = TestOutput<'a, Self, &'a mut [&'b mut T]>
+    where
+        Self: 'a,
+        'b: 'a,
+        T: TableFill + 'b;
+    fn completeness(&self) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        }
+    }
+    fn fills_are_complete(&self) -> FillCompleteness {
+        FillCompleteness::Complete
+    }
+    fn notes(&mut self, _tree: &FileColumns, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
     fn render(
         &mut self,
         _request: RenderRequest<'_>,
@@ -124,25 +148,30 @@ impl FactSource for MockFacts {
 
 #[test]
 fn line_counting_handles_empty_trailing_newline_and_final_line() {
-    assert_eq!(count_lines(FileBytes::from(&b""[..])), Count::from(0_usize));
     assert_eq!(
-        count_lines(FileBytes::from(&b"a\n"[..])),
+        relations().count_lines(FileBytes::from(&b""[..])),
+        Count::from(0_usize)
+    );
+    assert_eq!(
+        relations().count_lines(FileBytes::from(&b"a\n"[..])),
         Count::from(1_usize)
     );
     assert_eq!(
-        count_lines(FileBytes::from(&b"a\nb"[..])),
+        relations().count_lines(FileBytes::from(&b"a\nb"[..])),
         Count::from(2_usize)
     );
 }
 
 #[test]
 fn catalog_snapshot_discovers_all_five_engine_relations_and_shapes() {
-    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
     let mut kinds = Vec::new();
-    for &rel in CatalogService.all() {
-        if let Some(kind) = snapshot.engine_kind(rel) {
-            let shape = snapshot.shape(rel).expect("captured shape");
-            assert_ne!(ryo_table::table::service::columns(shape), []);
+    for &rel in service_test::catalog(Off).all() {
+        if let Some(kind) = CatalogView::from((&snapshot, rel)).engine_kind {
+            let shape = CapturedShape::from((&snapshot, rel))
+                .0
+                .expect("captured shape");
+            assert_ne!(Shape::as_ref(shape), []);
             kinds.push(kind);
         }
     }
@@ -155,32 +184,34 @@ fn catalog_snapshot_discovers_all_five_engine_relations_and_shapes() {
 
 #[test]
 fn engine_relations_classify_and_fill_without_naming_variants() {
-    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
     let mut found = Vec::new();
-    for &rel in CatalogService.all() {
-        if let Some(kind) = snapshot.engine_kind(rel) {
+    for &rel in service_test::catalog(Off).all() {
+        if let Some(kind) = CatalogView::from((&snapshot, rel)).engine_kind {
             found.push((rel, kind));
         }
     }
     assert_eq!(found.len(), 5_usize);
-    assert_eq!(count_lines(FileBytes::from(&b""[..])), Count::from(0_usize));
     assert_eq!(
-        count_lines(FileBytes::from(&b"a\nb"[..])),
+        relations().count_lines(FileBytes::from(&b""[..])),
+        Count::from(0_usize)
+    );
+    assert_eq!(
+        relations().count_lines(FileBytes::from(&b"a\nb"[..])),
         Count::from(2_usize)
     );
     assert_eq!(
-        count_lines(FileBytes::from(&b"a\nb\n"[..])),
+        relations().count_lines(FileBytes::from(&b"a\nb\n"[..])),
         Count::from(2_usize)
     );
 
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut buffers = service_test::runner(factory.worker(WorkerShare(Count::from(1_usize))), Off);
+    let mut dict = service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let missing_err = InputReadFailure::from("gone".to_owned());
 
     for (rel, kind) in found {
-        let missing_res = fill_engine_relation(
+        let missing_res = write(&relations(), &mut buffers.writes()).fill_engine_relation(
             &snapshot,
             EngineFillRequest {
                 kind,
@@ -189,24 +220,23 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
                 read: FileRead::Missing(&missing_err),
                 executable: Err(&missing_err),
             },
-            &mut buffers,
             &mut dict,
         );
-        let reader = ryo_operators::run::service::read(&mut buffers, &missing_res.table);
+        let reader = buffers.as_ref().read(&missing_res.table);
         match kind {
             EngineRelationKind::ReadFailure => {
                 assert_eq!(reader.rows(), RowCount::from(1_usize));
-                assert!(missing_res.partial.is_none());
+                assert!(matches!(missing_res.partial, EngineFillPartial::Whole));
             }
             EngineRelationKind::File
             | EngineRelationKind::Executable
             | EngineRelationKind::Line
             | EngineRelationKind::LineCount => {
                 assert_eq!(reader.rows(), RowCount::from(0_usize));
-                assert!(missing_res.partial.is_some());
+                assert!(matches!(missing_res.partial, EngineFillPartial::Partial(_)));
             }
         }
-        let present_res = fill_engine_relation(
+        let present_res = write(&relations(), &mut buffers.writes()).fill_engine_relation(
             &snapshot,
             EngineFillRequest {
                 kind,
@@ -218,10 +248,9 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
                 },
                 executable: Ok(ExecutablePermission::Executable),
             },
-            &mut buffers,
             &mut dict,
         );
-        let present_reader = ryo_operators::run::service::read(&mut buffers, &present_res.table);
+        let present_reader = buffers.as_ref().read(&present_res.table);
         match kind {
             EngineRelationKind::ReadFailure => {
                 assert_eq!(present_reader.rows(), RowCount::from(0_usize));
@@ -235,18 +264,18 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
                 assert_eq!(present_reader.rows(), RowCount::from(1_usize));
             }
         }
-        assert!(present_res.partial.is_none());
+        assert!(matches!(present_res.partial, EngineFillPartial::Whole));
     }
 }
 
 #[test]
 fn filesystem_line_handles_lf_crlf_missing_trailing_newline_blank_and_empty_files() {
     type ExpectedLine = (u64, u32, u32, &'static [u8]);
-    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut buffers = service_test::runner(factory.worker(WorkerShare(Count::from(1_usize))), Off);
+    let dict_service = service_test::dictionaries(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
 
     let cases: &[(&[u8], &[ExpectedLine])] = &[
         (b"", &[]),
@@ -284,7 +313,7 @@ fn filesystem_line_handles_lf_crlf_missing_trailing_newline_blank_and_empty_file
     ];
 
     for &(input, expected) in cases {
-        let res = fill_engine_relation(
+        let res = write(&relations(), &mut buffers.writes()).fill_engine_relation(
             &snapshot,
             EngineFillRequest {
                 kind: EngineRelationKind::Line,
@@ -296,11 +325,10 @@ fn filesystem_line_handles_lf_crlf_missing_trailing_newline_blank_and_empty_file
                 },
                 executable: Ok(ExecutablePermission::NotExecutable),
             },
-            &mut buffers,
             &mut dict,
         );
-        assert!(res.partial.is_none());
-        let reader = ryo_operators::run::service::read(&mut buffers, &res.table);
+        assert!(matches!(res.partial, EngineFillPartial::Whole));
+        let reader = buffers.as_ref().read(&res.table);
         assert_eq!(reader.rows(), RowCount::from(expected.len()));
         for (row_idx, &(exp_line, exp_start, exp_end, exp_text)) in expected.iter().enumerate() {
             let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
@@ -314,7 +342,10 @@ fn filesystem_line_handles_lf_crlf_missing_trailing_newline_blank_and_empty_file
             assert_eq!(span_raw, expected_span);
             let sym_raw = u32::try_from(u64::from(reader.cell(rn, ColumnNumber::from(3_u32))))
                 .unwrap_or(u32::MAX);
-            assert_eq!(<&[u8]>::from(dict.text(TextId::from(sym_raw))), exp_text);
+            assert_eq!(
+                <&[u8]>::from(dict_service.text(&dict, TextId::from(sym_raw))),
+                exp_text
+            );
         }
     }
 }
@@ -322,8 +353,7 @@ fn filesystem_line_handles_lf_crlf_missing_trailing_newline_blank_and_empty_file
 #[test]
 fn extent_validation_detects_all_four_provider_faults() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = service_test::runner(factory.worker(WorkerShare(Count::from(1_usize))), Off);
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("node".to_owned()),
@@ -338,90 +368,91 @@ fn extent_validation_detects_all_four_provider_faults() {
             kind: CellKind::File,
         },
     ]);
-    let prepared = ryo_operators::run::service::prepare(&mut buffers, &shape);
-    let mut writer =
-        ryo_operators::run::service::write(&mut buffers, &prepared, RowCount::from(1_usize));
+    let prepared = buffers.writes().prepare(&shape);
+    let mut writer = buffers.writes().write(&prepared, RowCount::from(1_usize));
     writer.row(&[
         CellWord::from((2_u64 << 32_u32) | 1_u64),
         CellWord::from((10_u64 << 32_u32) | 5_u64),
         CellWord::from(9_u64),
     ]);
     let table = writer.finish();
-    let reader = ryo_operators::run::service::read(&mut buffers, &table);
+    let reader = buffers.as_ref().read(&table);
     let bounds = ExtentBounds {
         home: FileId::from(1_u32),
         elements: Count::from(4_usize),
         bytes: Count::from(8_usize),
     };
-    let node_name = ryo_relations::catalog::service::name_ref_literal(b"node");
-    let span_name = ryo_relations::catalog::service::name_ref_literal(b"span");
-    let file_name = ryo_relations::catalog::service::name_ref_literal(b"file");
+    let node_name = NameRef::literal("node");
+    let span_name = NameRef::literal("span");
+    let file_name = NameRef::literal("file");
     assert_eq!(
-        check_column_extent(
+        relations().check_column_extent(
             CellKind::Node,
             node_name,
-            &reader,
-            ColumnNumber::from(0_u32),
+            std::iter::once(
+                reader
+                    .column(ColumnNumber::from(0_u32))
+                    .at(RowNumber::from(0_u32))
+            ),
             bounds
         ),
-        Some(ProviderFault::NodeOfAnotherFile)
+        Err(ProviderFault::NodeOfAnotherFile)
     );
     assert_eq!(
-        check_column_extent(
+        relations().check_column_extent(
             CellKind::Span,
             span_name,
-            &reader,
-            ColumnNumber::from(1_u32),
+            std::iter::once(
+                reader
+                    .column(ColumnNumber::from(1_u32))
+                    .at(RowNumber::from(0_u32))
+            ),
             bounds
         ),
-        Some(ProviderFault::SpanOutsideFile)
+        Err(ProviderFault::SpanOutsideFile)
     );
     assert_eq!(
-        check_column_extent(
+        relations().check_column_extent(
             CellKind::File,
             file_name,
-            &reader,
-            ColumnNumber::from(2_u32),
+            std::iter::once(
+                reader
+                    .column(ColumnNumber::from(2_u32))
+                    .at(RowNumber::from(0_u32))
+            ),
             bounds
         ),
-        Some(ProviderFault::FileNotVisited)
+        Err(ProviderFault::FileNotVisited)
     );
 
-    let mut out_of_range =
-        ryo_operators::run::service::write(&mut buffers, &prepared, RowCount::from(1_usize));
+    let mut out_of_range = buffers.writes().write(&prepared, RowCount::from(1_usize));
     out_of_range.row(&[
         CellWord::from((1_u64 << 32_u32) | 0x0063_u64),
         CellWord::from(0_u64),
         CellWord::from(1_u64),
     ]);
     let oor_table = out_of_range.finish();
-    let oor_reader = ryo_operators::run::service::read(&mut buffers, &oor_table);
+    let oor_reader = buffers.as_ref().read(&oor_table);
     assert_eq!(
-        check_column_extent(
+        relations().check_column_extent(
             CellKind::Node,
             node_name,
-            &oor_reader,
-            ColumnNumber::from(0_u32),
+            std::iter::once(
+                oor_reader
+                    .column(ColumnNumber::from(0_u32))
+                    .at(RowNumber::from(0_u32))
+            ),
             bounds
         ),
-        Some(ProviderFault::NodeOutsideTable)
+        Err(ProviderFault::NodeOutsideTable)
     );
 }
 
 #[test]
 fn host_tables_and_named_reads_retain_per_source_outcomes() {
-    static COLS: [FileColumn; 1] = [FileColumn {
-        name: ryo_relations::catalog::service::name_ref_literal(b"file"),
-        kind: CellKind::File,
-    }];
-    static SCHEMA: FileRelation = FileRelation {
-        name: ryo_relations::catalog::service::name_ref_literal(b"custom.rel"),
-        columns: &COLS,
-    };
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut buffers = service_test::runner(factory.worker(WorkerShare(Count::from(1_usize))), Off);
+    let mut dict = service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("word".to_owned()),
         kind: CellKind::Symbol,
@@ -438,9 +469,10 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
         supplier: Count::from(0_usize),
         table: HostedNumber::from(1_u32),
     };
-    let loaded = fill_job_host_tables(&[good, bad], &suppliers, &mut buffers, &mut dict);
+    let loaded = job(&relations(), &mut buffers.writes(), &suppliers)
+        .fill_job_host_tables(&[good, bad], &mut dict);
     let good_table = loaded.get(&good).expect("good host").as_ref().expect("ok");
-    let reader = ryo_operators::run::service::read(&mut buffers, good_table);
+    let reader = buffers.as_ref().read(good_table);
     assert_eq!(reader.rows(), RowCount::from(1_usize));
     let bad_err = loaded
         .get(&bad)
@@ -452,29 +484,13 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
         "host error message must be non-empty"
     );
 
-    let tree = FileTree::default();
-    let project = NoopProject {
-        scope: ProjectSearchScope::Undeclared,
-    };
-    let mut named_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let mut symbols = Symbols::default();
-    let reserved = ryo_table::table::service::reserved_words(CellWord::from(0_u64));
+    let mut named_dict = service_test::dictionaries(Off).layer(&FrozenDictionary::default());
+    let reserved = service_test::fake_store::table(Off).reserved_words(CellWord::from(0_u64));
     let mut cache = WordTranslationCache::default();
     let lang = LanguageName::from("mock-lang".to_owned());
-    let walk = WalkRequest {
-        path: SourcePath::from("a.src"),
-        file: FileId::from(1_u32),
-        source: ByteSlice::from(&b"x"[..]),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
-        fields: ryo_language::FieldRequest::Unwanted,
-    };
     let ctx = NamedReadContext {
         language: &lang,
         schemas: &[&SCHEMA],
-        tree: &tree,
-        walk,
-        observe: &project,
         bounds: ExtentBounds {
             home: FileId::from(1_u32),
             elements: Count::from(0_usize),
@@ -484,13 +500,12 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
     let mut mismatch = MockFacts { wrong_count: true };
     let mut state = NamedReadBuffers {
         named_words: &mut named_dict,
-        symbols: &mut symbols,
         run_words: &mut dict,
         reserved: &reserved,
         named_cache: &mut cache,
-        buffers: &mut buffers,
     };
-    let bad_len = read_named_tables(&mut mismatch, &ctx, &mut state);
+    let bad_len = named(&relations(), &mut buffers.writes(), &mut mismatch)
+        .read_named_tables(&ctx, &mut state);
     assert!(
         bad_len
             .errors
@@ -499,7 +514,8 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
     );
 
     let mut wrong_file = MockFacts { wrong_count: false };
-    let faulted = read_named_tables(&mut wrong_file, &ctx, &mut state);
+    let faulted = named(&relations(), &mut buffers.writes(), &mut wrong_file)
+        .read_named_tables(&ctx, &mut state);
     assert!(matches!(
         faulted
             .errors
@@ -511,4 +527,57 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
             ..
         })
     ));
+}
+
+fn relations() -> impl FileRelationsServicePort {
+    super::factory::new(
+        service_test::dictionaries(Off),
+        service_test::fake_store::table(Off),
+        Off,
+    )
+}
+fn write<'a, R, W>(policy: &'a R, writes: &'a mut W) -> R::Write<'a, W>
+where
+    R: FileRelationsServicePort,
+    W: WorkerWriteServicePort,
+{
+    R::Write::from((policy, writes))
+}
+fn job<'a, R, W, H>(policy: &'a R, writes: &'a mut W, suppliers: &'a [H]) -> R::Job<'a, W, H>
+where
+    R: FileRelationsServicePort,
+    W: WorkerWriteServicePort,
+    H: HostTablesServicePort,
+{
+    R::Job::from((policy, writes, suppliers))
+}
+fn named<'a, R, W>(
+    policy: &'a R,
+    writes: &'a mut W,
+    facts: &'a mut MockFacts,
+) -> R::Named<'a, W, MockFacts>
+where
+    R: FileRelationsServicePort,
+    W: WorkerWriteServicePort,
+{
+    R::Named::from((policy, writes, facts))
+}
+
+static COLS: [FileColumn; 1] = [FileColumn {
+    name: NameRef::literal("file"),
+    kind: CellKind::File,
+}];
+static SCHEMA: FileRelation = FileRelation {
+    name: NameRef::literal("custom.rel"),
+    columns: &COLS,
+};
+
+fn check(service: &impl FileRelationsServicePort) {
+    let shape = service.named_shape(&SCHEMA);
+    assert_eq!(shape.as_ref().len(), SCHEMA.columns.len());
+    assert_eq!(shape.as_ref()[0].kind, CellKind::File);
+}
+#[test]
+fn named_shape_preserves_provider_columns() {
+    check(&relations());
 }

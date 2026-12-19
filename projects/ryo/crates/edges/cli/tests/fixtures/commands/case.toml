@@ -1,0 +1,130 @@
+corpus_revision = "c660be482a59213a3f8f1518641b5a85cc822ddb"
+engine_revision = "c660be482a59213a3f8f1518641b5a85cc822ddb"
+producer = "Single-file query contract. Validation lists one relation and one operator. Quiet mode suppresses the entire answer."
+workload = "Run the public CLI with a new directory, a single file and a redirected output."
+schema = "Expected files begin with success and a newline, followed by the exact output bytes, including any trailing newline."
+
+[[files]]
+path = "example.txt"
+roles = ["input"]
+sha256 = "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"
+
+[[files]]
+path = "files.ryoql"
+roles = ["input"]
+sha256 = "ccbd910b6707af4b7baa07848e0e4f5a6ff540cba642a8eb264deba7f5111a2e"
+
+[[files]]
+path = "validation.json.expected"
+roles = ["expected"]
+sha256 = "dbb7e94a3b2c9340142235ca74889b835ab878e90e14e6385e7888a8ed28844c"
+
+[[files]]
+path = "validation.text.expected"
+roles = ["expected"]
+sha256 = "eec507bdff6cef2e1f39a9201f5a4d5e978c20a4ed2cdcd2f32a5894ee49860d"
+
+[[files]]
+path = "quiet.expected"
+roles = ["expected"]
+sha256 = "81b2bd4ea98c8db66554fbc8d7637a1a69a130f331feb732b75caab4c4868fd5"
+
+[[files]]
+path = "run.expected"
+roles = ["expected"]
+sha256 = "fb41871c4e354016e7d470e855a4738c4f0064ad720fed05f56d4e8eb5d839ee"
+
+[[files]]
+path = "lines.expected.capture"
+roles = ["expected"]
+sha256 = "5942bcc6d71df80e791eef902729c4ea576890239b5c2033d7a75042d9f0463a"
+
+[entry_clocks]
+"cli.render.rows.lines" = "cli.render.rows"
+
+[components]
+"cli.runner" = "src/resources/service.rs"
+"cli.render.rows.lines" = "src/output/schemas.rs"
+"cli.render.rows" = "src/output/schemas.rs"
+"cli.render.json" = "src/output/render/adapters/json/adapter.rs"
+"cli.render.markdown" = "src/output/render/adapters/markdown/adapter.rs"
+"cli.render.terminal" = "src/output/render/adapters/terminal/adapter.rs"
+"cli.render.quiet" = "src/output/render/adapters/quiet/adapter.rs"
+"cli.query.validate" = "src/resources/query/validate/command.rs"
+"cli.query.run" = "src/resources/query/run/command.rs"
+
+[operations]
+"cli.runner" = 1
+"cli.render.rows.lines" = 1
+"cli.render.rows" = 1
+"cli.render.json" = 1
+"cli.render.markdown" = 1
+"cli.render.terminal" = 1
+"cli.render.quiet" = 1
+"cli.query.validate" = 1
+"cli.query.run" = 1
+
+[[points]]
+operation = "cli.render.rows"
+point = "cli.render.rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "cli.render.json"
+point = "cli.render.json"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "cli.render.markdown"
+point = "cli.render.markdown"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "cli.render.terminal"
+point = "cli.render.terminal"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "cli.render.quiet"
+point = "cli.render.quiet"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "cli.query.validate"
+point = "cli.query.validate"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "cli.query.run"
+point = "cli.query.run"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "cli.render.rows.lines"
+point = "cli.render.rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "cli.runner"
+point = "cli.runner"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"cli.runner" = ["exit-and-output"]
+"cli.render.rows.lines" = ["exit-and-output"]
+"cli.render.rows" = ["exit-and-output"]
+"cli.render.json" = ["exit-and-output"]
+"cli.render.markdown" = ["exit-and-output"]
+"cli.render.terminal" = ["exit-and-output"]
+"cli.render.quiet" = ["exit-and-output"]
+"cli.query.validate" = ["exit-and-output"]
+"cli.query.run" = ["exit-and-output"]

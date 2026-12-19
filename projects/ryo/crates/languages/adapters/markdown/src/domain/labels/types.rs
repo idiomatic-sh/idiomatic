@@ -1,5 +1,7 @@
 //! The types of the `labels` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
+use ryo_language::Position;
+
 /// Raw HTML, or the part of it still to be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct HtmlText<'a>(pub &'a str);
@@ -36,6 +38,15 @@ pub(crate) struct Attribute<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AnchorText<'a>(pub &'a str);
 
+/// A named anchor with its originating HTML position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HtmlAnchor<'a> {
+    /// The source HTML occurrence.
+    pub id: Position,
+    /// Text naming the target.
+    pub name: AnchorText<'a>,
+}
+
 /// The name of a place a definition gives: the label of a definition of a link reference or of a footnote.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LabelText<'a>(pub &'a str);
@@ -47,8 +58,15 @@ pub(crate) enum Defined<'a> {
     Section,
     /// A label the element names: the definition of a link reference or of a footnote.
     Label(LabelText<'a>),
-    /// The anchors the raw HTML of the element gives, if it gives any.
-    Html(HtmlText<'a>),
     /// Nothing.
     Nothing,
+}
+
+/// The raw text of a single HTML occurrence in the syntax tree.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HtmlSpan<'a> {
+    /// Originating syntax position.
+    pub id: Position,
+    /// Tag text as written.
+    pub html: HtmlText<'a>,
 }

@@ -1,0 +1,26 @@
+description = "The entry interface."
+why = "Expose the operation through its contract. Only its component factory names the implementation."
+content = '''
+{% if scaffold | default(false) %}
+compile_error!("TM: expose the SDK request, report, inputs and error for {{ part | pascal }}");
+{% endif %}
+pub trait {{ part | pascal }}EntryServicePort {
+    fn {{ part }}(&self, request: {{ part | pascal }}Request) -> Result<{{ part | pascal }}Report, {{ part | pascal }}Error>;
+}
+'''
+[params]
+part = { type = "identifier", from = "directory-name", description = "The operation name." }
+
+[[scenarios]]
+id = "present"
+scenario = "A discovered operation owns its interface."
+given.file = "src/resources/greeting/show/interface.rs"
+given.params = { part = "show" }
+given.files.'src/resources/greeting/show/interface.rs' = "pub trait ShowEntryServicePort { fn show(&self); }"
+
+[[scenarios]]
+id = "missing"
+scenario = "The operation cannot omit this role."
+given.file = "src/resources/greeting/show/interface.rs"
+given.params = { part = "show" }
+then.findings = [{ rule = "interface#count", path = "." }]

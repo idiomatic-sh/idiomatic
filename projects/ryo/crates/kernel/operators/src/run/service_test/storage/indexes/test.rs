@@ -1,13 +1,21 @@
 //! Exchange real worker handles and probe their posting lists across release and reuse.
 #![cfg(test)]
-use crate::cases::check;
-use crate::run::service::{ended, open, release, rows, write};
-use crate::test_dispatch::numeric_shape;
-use crate::test_streams::{all_selected, file, output, relation};
+use crate::cases;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::plan_inputs::interface::PlanInputsServicePort as _;
+use crate::run::types::FactRows;
+use crate::run::types::FileBuffers;
+use crate::run::types::NodeRows;
+use crate::test_dispatch;
+use crate::test_streams;
+use crate::test_streams::{node, relation};
 use crate::test_tables::{Store, TestTable};
-use crate::{FactRows, NodeRows, OperatorFault, PlanInputs as _};
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;
-use ryo_table::{StoredRead as _, TableRead as _, TableWrite as _, WorkerShare};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table_read::interface::TableReadServicePort as _;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
 const BUFFER: &str =
     "crates/ryo/crates/operators/src/domain/physical_plan/types/file_buffers/value_test.rs";
@@ -20,18 +28,20 @@ const METER: &str =
 
 #[test]
 fn lent_and_refused() {
-    let mut work = file(
-        &[(all_selected(), vec![relation()])],
+    let mut work = test_streams::file(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
+        &[(test_streams::all_selected(), vec![relation()])],
         &["one"],
         [("one", 1)],
         Off,
     )
     .unwrap();
-    work.input.tables = vec![TestTable::from_rows(&numeric_shape(0), &[])];
+    work.input.tables = vec![TestTable::from_rows(&test_dispatch::numeric_shape(0), &[])];
     let FactRows::Lent(empty) = work.input.facts(0.into()) else {
         panic!("zero-width table was refused")
     };
-    check(
+    cases::check(
         FACT,
         "lent_rows_answer_their_columns",
         &0,
@@ -40,7 +50,7 @@ fn lent_and_refused() {
     let FactRows::Refused(reason) = work.input.facts(1.into()) else {
         panic!("missing lender supplied rows")
     };
-    check(
+    cases::check(
         FACT,
         "refused_rows_answer_no_columns",
         &OperatorFault::NotRun,
@@ -50,44 +60,46 @@ fn lent_and_refused() {
 
 #[test]
 fn file_disposes_materialized_nodes() {
-    let mut work = file(
-        &[(all_selected(), vec![relation()])],
+    let mut work = test_streams::file(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
+        &[(test_streams::all_selected(), vec![relation()])],
         &["one"],
         [("one", 1)],
         Off,
     )
     .unwrap();
-    check(
+    cases::check(
         BUFFER,
         "a_node_never_run_has_no_rows",
         &true,
-        &matches!(rows(&work.worker, 0.into()), NodeRows::Absent),
+        &matches!(work.worker.rows(0.into()), NodeRows::Absent),
     );
-    assert_eq!(output(&mut work, 0).unwrap().len(), 1);
+    assert_eq!(test_streams::output(&mut work, 0).unwrap().len(), 1);
     assert!(matches!(
-        rows(&work.worker, 0.into()),
+        work.worker.rows(0.into()),
         NodeRows::Materialized(_)
     ));
-    let before = work.worker.as_ref().store.pooled_tables();
-    ended(&mut work.worker);
-    check(
+    let before = work.worker.as_ref().pooled_tables();
+    work.worker.ended();
+    cases::check(
         BUFFER,
         "a_released_node_has_no_rows",
         &true,
-        &matches!(rows(&work.worker, 0.into()), NodeRows::Absent),
+        &matches!(work.worker.rows(0.into()), NodeRows::Absent),
     );
-    check(
+    cases::check(
         BUFFER,
         "a_released_nodes_table_goes_to_the_pool",
         &1,
-        &(work.worker.as_ref().store.pooled_tables() - before),
+        &(work.worker.as_ref().pooled_tables() - before),
     );
 }
 
 fn exchange(size: usize, room: usize) -> (usize, usize, usize) {
-    let shape = numeric_shape(1);
-    let mut worker = open(&Store::<false>::default(), WorkerShare(1.into()));
-    let mut before = write(&mut worker, &shape, room.into());
+    let shape = test_dispatch::numeric_shape(1);
+    let mut worker = FileBuffers::from(Store::<false>::default());
+    let mut before = worker.store.write(&shape, room.into());
     for _ in 0..size {
         before.row(&[1.into()]);
     }
@@ -95,16 +107,16 @@ fn exchange(size: usize, room: usize) -> (usize, usize, usize) {
     assert!(first.first_column_capacity() >= room);
     assert_eq!(first.reader().rows_of(0.into(), 1.into()).0.len(), size);
     let visible = first.clone();
-    release(&mut worker, first);
+    worker.store.release(first);
     assert_eq!(
-        worker.as_ref().store.pooled_tables(),
+        worker.store.pooled_tables(),
         0,
         "aliased index must stay attached to original rows"
     );
     assert_eq!(visible.reader().rows_of(0.into(), 1.into()).0.len(), size);
-    release(&mut worker, visible);
-    assert_eq!(worker.as_ref().store.pooled_tables(), 1);
-    let mut fresh = write(&mut worker, &shape, 1.into());
+    worker.store.release(visible);
+    assert_eq!(worker.store.pooled_tables(), 1);
+    let mut fresh = worker.store.write(&shape, 1.into());
     fresh.row(&[2.into()]);
     let rebuilt = fresh.finish();
     let prior = rebuilt
@@ -155,23 +167,23 @@ fn reissued_table_rebuilds_its_indices() {
             1 << 9_u32,
         ),
     ] {
-        check(source, label, &(0, 0, 1), &exchange(size, room));
+        cases::check(source, label, &(0, 0, 1), &exchange(size, room));
     }
 }
 
 #[test]
 fn simultaneous_index_owners_release_independently() {
-    let mut worker = open(&Store::<false>::default(), WorkerShare(1.into()));
-    let shape = numeric_shape(1);
+    let mut worker = FileBuffers::from(Store::<false>::default());
+    let shape = test_dispatch::numeric_shape(1);
     let kept: Vec<_> = (0..1_000_u64)
         .map(|key| {
             let value = TestTable::from_rows(&shape, &[&[key]]);
             assert_eq!(value.reader().rows_of(0.into(), key.into()).0.len(), 1);
-            release(&mut worker, value.clone());
+            worker.store.release(value.clone());
             value
         })
         .collect();
-    assert_eq!(worker.as_ref().store.pooled_tables(), 0);
+    assert_eq!(worker.store.pooled_tables(), 0);
     let found_before_release = kept
         .into_iter()
         .enumerate()
@@ -181,11 +193,11 @@ fn simultaneous_index_owners_release_independently() {
                 .rows_of(0.into(), u64::try_from(key).unwrap().into())
                 .0
                 .len();
-            release(&mut worker, value);
+            worker.store.release(value);
             len
         })
         .sum::<usize>();
-    check(
+    cases::check(
         BUFFER,
         "a_worker_keeps_at_most_pool_indexes_past_a_file",
         &1_000,
@@ -195,7 +207,6 @@ fn simultaneous_index_owners_release_independently() {
 
 #[test]
 fn whole_chain_and_end() {
-    use crate::test_streams::{node, project};
     for (size, label) in [
         (
             1 << 16_u32,
@@ -208,11 +219,19 @@ fn whole_chain_and_end() {
         ),
     ] {
         let calls = [
-            (all_selected(), vec![relation()]),
-            (project(&["node"]), vec![node(0)]),
+            (test_streams::all_selected(), vec![relation()]),
+            (test_streams::project(&["node"]), vec![node(0)]),
         ];
-        let mut work = file(&calls, &["one"], std::iter::repeat_n(("one", 1), size), Off).unwrap();
-        let answer = output(&mut work, 1).unwrap();
+        let mut work = test_streams::file(
+            crate::run_factory::empty_tree(),
+            crate::kernel_fixture::symbols(Off),
+            &calls,
+            &["one"],
+            std::iter::repeat_n(("one", 1), size),
+            Off,
+        )
+        .unwrap();
+        let answer = test_streams::output(&mut work, 1).unwrap();
         assert_eq!(answer.len(), size);
         assert!(
             answer
@@ -220,16 +239,16 @@ fn whole_chain_and_end() {
                 .zip(0_u64..)
                 .all(|(row, expected)| row.as_slice() == [expected])
         );
-        ended(&mut work.worker);
-        let absent = [0, 1].map(|n| matches!(rows(&work.worker, n.into()), NodeRows::Absent));
-        check(SCRATCH, label, &[true, true], &absent);
+        work.worker.ended();
+        let absent = [0, 1].map(|n| matches!(work.worker.rows(n.into()), NodeRows::Absent));
+        cases::check(SCRATCH, label, &[true, true], &absent);
     }
 }
 
 #[test]
 fn released_worker_tables_leave_no_phantom_rows() {
     // Observe held contents directly. The legacy mutable peak meter has no public successor.
-    let shape = numeric_shape(1);
+    let shape = test_dispatch::numeric_shape(1);
     for (actions, label, expected) in [
         (
             &[3_i32, 2_i32, -3_i32, 1_i32][..],
@@ -242,7 +261,7 @@ fn released_worker_tables_leave_no_phantom_rows() {
             (1, 0, 2),
         ),
     ] {
-        let mut worker = open(&Store::<false>::default(), WorkerShare(1.into()));
+        let mut worker = FileBuffers::from(Store::<false>::default());
         let mut held = Vec::<TestTable>::new();
         let mut formed = 0_usize;
         let mut peak = 0;
@@ -254,7 +273,9 @@ fn released_worker_tables_leave_no_phantom_rows() {
         };
         for &action in actions {
             if action > 0_i32 {
-                let mut out = write(&mut worker, &shape, usize::try_from(action).unwrap().into());
+                let mut out = worker
+                    .store
+                    .write(&shape, usize::try_from(action).unwrap().into());
                 for _ in 0_i32..action {
                     out.row(&[1.into()]);
                 }
@@ -265,11 +286,11 @@ fn released_worker_tables_leave_no_phantom_rows() {
                 while dropping > 0 && !held.is_empty() {
                     let value = held.remove(0);
                     dropping = dropping.saturating_sub(usize::from(value.rows()));
-                    release(&mut worker, value);
+                    worker.store.release(value);
                 }
             }
             peak = peak.max(live(&held));
         }
-        check(METER, label, &expected, &(formed, live(&held), peak));
+        cases::check(METER, label, &expected, &(formed, live(&held), peak));
     }
 }

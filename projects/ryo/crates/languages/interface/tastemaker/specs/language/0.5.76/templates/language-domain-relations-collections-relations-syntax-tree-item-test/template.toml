@@ -1,0 +1,172 @@
+description = "A file of the `relations` collection (the syntax_tree item): item_test.rs."
+why = "The syntax tree uses the same worker-bound streaming contract and independent local cases as every selected relation."
+content = '''
+//! Check `syntax_tree` through the same reader used by the worker.
+
+use super::super::fixtures::contract::check;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::Reading;
+use crate::fixtures::reading::BoundReader;
+
+type Input = &'static str;
+type Value = Reading;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the_source_emits_the_expected_syntax_tree_rows"),
+        word: Word::Succeeds,
+        input: || compile_error!("TM: supply source that exercises syntax_tree"),
+        expect: Expect::Value(compile_error!("TM: give each expected row and cause independently")),
+    },
+    Case {
+        name: CaseName("the_boundary_source_reports_the_expected_syntax_tree_coverage"),
+        word: Word::Succeeds,
+        input: || compile_error!("TM: supply a boundary case for syntax_tree"),
+        expect: Expect::Value(compile_error!("TM: specify the boundary rows and any partial reading causes")),
+    },
+];
+
+#[test]
+fn succeeds() {
+    let point = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::relations::collections::relations::syntax_tree::item::",
+        stringify!(SyntaxTreeItem),
+        ".fill"
+    ));
+    let item = super::factory::new(
+        point.worker(),
+        compile_error!("TM: supply the direct dependencies for syntax_tree"),
+    );
+    let reader = BoundReader::new(
+        item,
+        ryo_provider_fixtures::trees(point.storage()),
+        ryo_provider_fixtures::dictionaries(point.storage()),
+    );
+    check(&reader);
+    run(CASES, Word::Succeeds, |source| {
+        Ok(point.verify_once(|| reader.reading(source)).expect("one worker fill"))
+    });
+}
+'''
+
+[given]
+file = 'src/domain/relations/collections/relations/syntax_tree/item_test.rs'
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'src/domain/relations/collections/relations/syntax_tree/item_test.rs' = '''
+//! Check `syntax_tree` through the same reader used by the worker.
+
+use super::super::fixtures::contract::check;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::Reading;
+use crate::fixtures::reading::BoundReader;
+
+type Input = &'static str;
+type Value = Reading;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the_source_emits_the_expected_syntax_tree_rows"),
+        word: Word::Succeeds,
+        input: || compile_error!("TM: supply source that exercises syntax_tree"),
+        expect: Expect::Value(compile_error!("TM: give each expected row and cause independently")),
+    },
+    Case {
+        name: CaseName("the_boundary_source_reports_the_expected_syntax_tree_coverage"),
+        word: Word::Succeeds,
+        input: || compile_error!("TM: supply a boundary case for syntax_tree"),
+        expect: Expect::Value(compile_error!("TM: specify the boundary rows and any partial reading causes")),
+    },
+];
+
+#[test]
+fn succeeds() {
+    let point = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::relations::collections::relations::syntax_tree::item::",
+        stringify!(SyntaxTreeItem),
+        ".fill"
+    ));
+    let item = super::factory::new(
+        point.worker(),
+        compile_error!("TM: supply the direct dependencies for syntax_tree"),
+    );
+    let reader = BoundReader::new(
+        item,
+        ryo_provider_fixtures::trees(point.storage()),
+        ryo_provider_fixtures::dictionaries(point.storage()),
+    );
+    check(&reader);
+    run(CASES, Word::Succeeds, |source| {
+        Ok(point.verify_once(|| reader.reading(source)).expect("one worker fill"))
+    });
+}
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'src/domain/relations/collections/relations/syntax_tree/item_test.rs' = '''
+//! Check `syntax_tree` through the same reader used by the worker.
+
+use super::super::fixtures::contract::check;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::Reading;
+use crate::fixtures::reading::BoundReader;
+
+type Input = &'static str;
+type Value = Reading;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the_source_emits_the_expected_syntax_tree_rows"),
+        word: Word::Succeeds,
+        input: || compile_error!("TM: supply source that exercises syntax_tree"),
+        expect: Expect::Value(compile_error!("TM: give each expected row and cause independently")),
+    },
+    Case {
+        name: CaseName("the_boundary_source_reports_the_expected_syntax_tree_coverage"),
+        word: Word::Succeeds,
+        input: || compile_error!("TM: supply a boundary case for syntax_tree"),
+        expect: Expect::Value(compile_error!("TM: specify the boundary rows and any partial reading causes")),
+    },
+];
+
+#[test]
+fn succeeds() {
+    let point = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::relations::collections::relations::syntax_tree::item::",
+        stringify!(SyntaxTreeItem),
+        ".fill"
+    ));
+    let item = super::factory::new(
+        point.worker(),
+        compile_error!("TM: supply the direct dependencies for syntax_tree"),
+    );
+    let reader = BoundReader::new(
+        item,
+        ryo_provider_fixtures::trees(point.storage()),
+        ryo_provider_fixtures::dictionaries(point.storage()),
+    );
+    check(&reader);
+    run(CASES, Word::Succeeds, |source| {
+        Ok(point.verify_once(|| reader.reading(source)).expect("one worker fill"))
+    });
+}
+
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-domain-relations-collections-relations-syntax-tree-item-test#count', path = '.' },
+]

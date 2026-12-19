@@ -1,8 +1,31 @@
 //! Schema for position-indexed storage shared by the reader and writer.
-use ryo_table::{ByteSpan, ColumnIndex, Count, IndexSpare, Position};
-use std::sync::{Mutex, OnceLock};
+use ryo_table::row_lookup::types::ColumnIndex;
+use ryo_table::table::types::{ByteSpan, Count, Position};
+use std::ops::Range;
+use std::sync::OnceLock;
 /// Native address of an item within a contiguous storage column.
 type StorageIndex = usize;
+/// Start offset into the flattened kind-posting array.
+type PostingOffset = u32;
+/// Whether the flat per-kind CSR index matches the current `kind` column.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum PostingState {
+    /// New elements were written since the last CSR build.
+    #[default]
+    Stale,
+    /// The CSR offsets and positions match every written element.
+    Ready,
+}
+/// Flat per-kind compressed sparse row posting index reused across files.
+#[derive(Default)]
+pub(crate) struct KindPostings {
+    /// Exclusive prefix sums per kind; bucket `k` spans `offsets[k]..offsets[k + 1]`.
+    pub offsets: Vec<PostingOffset>,
+    /// Element positions grouped by kind in ascending pre-order within each bucket.
+    pub positions: Vec<Position>,
+    /// Synchronization state between `offsets`/`positions` and the `kind` column.
+    pub state: PostingState,
+}
 /// Borrowed bytes of a written UTF-8 spelling.
 pub(crate) type Spelling<'a> = &'a str;
 /// One appended embedded tree in host/child order.
@@ -20,8 +43,6 @@ pub(crate) struct Topology {
     pub by_start: OnceLock<ColumnIndex>,
     /// Lazily built posting list by source end offset.
     pub by_end: OnceLock<ColumnIndex>,
-    /// Reusable buffers shared by the two lazy indexes.
-    pub spare: Mutex<IndexSpare>,
     /// Attached roots indexed by host then position.
     pub attached: OnceLock<Vec<AttachedChild>>,
 
@@ -32,11 +53,11 @@ pub(crate) struct Topology {
     /// Original byte range by element.
     pub span: Vec<ByteSpan>,
     /// Range in the flattened source-order child column.
-    pub child_range: Vec<std::ops::Range<Position>>,
+    pub child_range: Vec<Range<Position>>,
     /// Children of each node in source order.
     pub children: Vec<Position>,
-    /// Posting lists for each encountered grammar kind.
-    pub by_kind: Vec<Vec<Position>>,
+    /// Flat per-kind CSR posting lists for each encountered grammar kind.
+    pub by_kind: KindPostings,
     /// Posting lists for each encountered field.
     pub by_field: Vec<Vec<Position>>,
     /// Number of nodes before the file’s own token segment.
@@ -60,18 +81,8 @@ pub(crate) struct ImpliedPositions {
 /// Native representation of one static diagnostic spelling.
 pub(crate) type DiagnosticCodeStorage = &'static str;
 
-/// Little-endian storage for a child ordinal.
-pub(crate) type EncodedOrdinal = [u8; 4];
-
-/// Little-endian storage for a kind bits.
-pub(crate) type EncodedKind = [u8; 2];
-
-/// Little-endian storage for a field code.
-pub(crate) type EncodedField = [u8; 2];
-
-/// Little-endian storage for a property id.
-pub(crate) type EncodedProperty = [u8; 2];
 /// Numbering boundaries for an embedded segment.
+#[derive(Debug)]
 pub(crate) struct SegmentRange {
     /// Position of the host in the outer tree.
     pub host: Position,
@@ -84,9 +95,10 @@ pub(crate) struct SegmentRange {
 }
 
 /// Range of UTF-8 bytes within one file text arena.
-type ArenaRange = std::ops::Range<StorageIndex>;
+type ArenaRange = Range<StorageIndex>;
 
 /// A decoded value indexed by its parser identity and kept in the common UTF-8 arena.
+#[derive(Debug)]
 pub(crate) struct TextRecord<Key> {
     /// Element position alone for token text; element and property for named values.
     pub key: Key,
@@ -102,6 +114,3 @@ pub(crate) struct DecodedTokens {
     /// Relative token positions in the single segment currently being written.
     pub pending: Vec<TextRecord<Position>>,
 }
-
-/// Checked UTF-8 bytes of one static parser diagnostic identifier.
-pub(crate) type EncodedCode<const N: usize> = [u8; N];

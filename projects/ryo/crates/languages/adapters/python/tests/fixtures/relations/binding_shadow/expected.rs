@@ -1,6 +1,6 @@
 // A second module assignment replaces the first declaration in the same namespace.
 
-use super::super::contract::{
+use super::super::reading::{
     BindingShadowExpectedRow, Expected, expected_rows, file, name, node,
 };
 

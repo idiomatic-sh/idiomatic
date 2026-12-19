@@ -1,0 +1,82 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "a3a28af54a37aca6ed8088ca1463bb10e5b4b2bb432187b3f753fa2d10baea59"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "f4cb8a4733bc281ee67e5b5a51eeaab5906e199f422a0ded6659d41212d8e1bc"
+
+[components]
+"rows.bytes_literal" = "src/domain/literal_facts/service.rs"
+"fill.bytes_literal" = "src/domain/relations/collections/relations/bytes_literal/item.rs"
+
+[operations]
+"rows.bytes_literal" = 1
+"fill.bytes_literal" = 1
+
+[[points]]
+operation = "fill.bytes_literal"
+point = "ryo_python::domain::relations::collections::relations::bytes_literal::item::BytesLiteralItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"rows.bytes_literal" = ["decoded-rows"]
+"fill.bytes_literal" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.bytes_literal"
+point = "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.bytes_literal"
+point = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.bytes_literal"
+point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.bytes_literal"
+point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[entry_clocks]
+"rows.bytes_literal" = "ryo_python::domain::literal_facts::service::LiteralWriter.bytes_literal_rows"
+
+[[points]]
+operation = "rows.bytes_literal"
+point = "ryo_python::domain::literal_facts::service::LiteralWriter.bytes_literal_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.bytes_literal"
+point = "ryo_python::domain::literal_facts::service::LiteralWriter.bytes_literal_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.bytes_literal"
+point = "symbols.intern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.bytes_literal"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

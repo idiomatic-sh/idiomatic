@@ -1,6 +1,7 @@
 //! The `fact_notes` service: the facts of one file as the notes the parse leaves for the project to read, and the facts a note holds. The
 //! bytes the notes are written as are the port `notes`'s.
-
+use super::interface::FactNotesServicePort;
+use super::types::{Note, NoteName, NotePath};
 use crate::domain::module_tree::constants::{CRATE, SELF, SUPER};
 use crate::domain::module_tree::types::{
     Body, Cleanliness, EnclosingBlock, Exposure, ModDeclaration, ModuleFacts, ModuleSegment,
@@ -8,13 +9,16 @@ use crate::domain::module_tree::types::{
 };
 use crate::domain::paths::types::Section;
 use crate::domain::rust_targets::types::WrittenPath;
+use ryo_language::Instruments;
 use ryo_language::Offset;
+use ryo_language::PointName;
+use std::collections::BTreeSet;
+
 #[cfg(test)]
 use std::borrow::Cow;
 
 #[cfg(test)]
 use super::types::{DeclaredNote, NoteFlag, NoteOffset, StepNote, WrittenNote};
-use super::types::{Naming, Note, NoteName, NotePath};
 
 /// The facts of a file as notes.
 #[cfg(test)]
@@ -75,7 +79,7 @@ fn note_of(facts: &ModuleFacts) -> Note<'_> {
 /// The facts a note holds, with the paths written that start with a name `names` does not hold left out: a path that starts with
 /// a name no module of the repository bears, and no `crate`, `self` or `super`, names nothing of it.
 #[must_use = "discarding the returned value drops computed data"]
-fn facts_of(note: &Note<'_>, names: &impl Fn(&ModuleSegment) -> Naming) -> ModuleFacts {
+fn facts_of(note: &Note<'_>, names: &BTreeSet<ModuleSegment>) -> ModuleFacts {
     let path = |path: &Option<NotePath>| {
         path.as_ref().map_or(Section::Absent, |path| {
             Section::Present(WrittenPath(path.0.as_str().into()))
@@ -114,7 +118,7 @@ fn facts_of(note: &Note<'_>, names: &impl Fn(&ModuleSegment) -> Naming) -> Modul
         })
         .collect();
     // A name a `use` of the file binds names what that `use` names: a path that starts with it is kept to be resolved through it.
-    let bound: std::collections::BTreeSet<&NoteName<'_>> = note
+    let bound: BTreeSet<&NoteName<'_>> = note
         .written
         .iter()
         .filter_map(|each| each.bound.as_ref())
@@ -122,7 +126,7 @@ fn facts_of(note: &Note<'_>, names: &impl Fn(&ModuleSegment) -> Naming) -> Modul
     let keeps = |first: &NoteName<'_>| {
         [CRATE, SELF, SUPER].contains(&&*first.0)
             || bound.contains(first)
-            || names(&segment(first)) == Naming::Known
+            || names.contains(&segment(first))
     };
     // A `use` leaf that binds a name is kept wherever it is rooted: rooted outside the repository (`use std::fmt as helper`), it
     // names nothing, and still shadows the dependency of that name.
@@ -151,17 +155,35 @@ fn facts_of(note: &Note<'_>, names: &impl Fn(&ModuleSegment) -> Naming) -> Modul
     }
 }
 
-/// Stateless service implementing `FactNotes`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FactNotesService;
+/// Reconstructs one file's module facts from its retained note.
+#[derive(Debug)]
+pub(super) struct FactNotesService<I> {
+    /// Provider kit shared across files.
+    instruments: I,
+}
 
-impl super::interface::FactNotes for FactNotesService {
+impl<I: Instruments> FactNotesService<I> {
+    /// Bind the provider kit before project resolution.
+    #[must_use = "returns the fact reader"]
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> FactNotesServicePort for FactNotesService<I> {
     #[cfg(test)]
     fn note_of<'a>(&self, facts: &'a ModuleFacts) -> Note<'a> {
         note_of(facts)
     }
 
-    fn facts_of(&self, note: &Note<'_>, names: &impl Fn(&ModuleSegment) -> Naming) -> ModuleFacts {
-        facts_of(note, names)
+    fn facts_of(&self, note: &Note<'_>, names: &BTreeSet<ModuleSegment>) -> ModuleFacts {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FactNotesService.facts_of)
+        )));
+        let facts = facts_of(note, names);
+        self.instruments.leave(mark, &[]);
+        facts
     }
 }

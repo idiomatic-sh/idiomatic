@@ -1,52 +1,123 @@
-//! Implementation of `NameFacts`: names, bindings, parameters, and heritage from TypeScript trees.
-
+//! Implementation of `NameFactsServicePort`: names, bindings, parameters, and heritage from TypeScript trees.
 use super::constants::{
     BLOCK_COMMENT, BLOCK_END, CLOSE_PARAMETERS, CONSTANT, EXTENDS, HASHBANG, LINE_COMMENT,
-    OPEN_COMPUTED, OPEN_PARAMETERS, SELECTION, USING,
+    OPEN_COMPUTED, OPEN_PARAMETERS, USING,
 };
-use super::interface::NameFacts;
+use super::interface::AnnotatesRowsServicePort;
+use super::interface::InheritsRowsServicePort;
+use super::interface::NameFactsServicePort;
+use super::interface::ParameterRowsServicePort;
 use super::types::{Assignment, NameReference, TokenSpelling};
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    DeclarationKind, NameText, Position, Symbol, Terms as _, TermsService,
-    unknown_reason_from_le_bytes,
-};
+use crate::domain::word_assembly::interface::WordAssemblyServicePort;
+use ryo_language::AnnotatesRow;
+use ryo_language::DeclarationKind;
+use ryo_language::Dictionary;
+use ryo_language::InheritsRow;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::NameText;
+use ryo_language::ParameterRow;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::RowsServicePort;
+use ryo_language::Symbol;
+use ryo_language::TermsServicePort;
+use ryo_language::UnknownReason;
 
-/// Stateless service implementing `NameFacts`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct NameFactsService;
-
-/// No-substitution template literal's cooked value, decoded on its token.
-fn template(tree: &TypeScriptFile<'_>, symbols: &mut WordSink<'_>, at: Position) -> Option<Symbol> {
-    let mut parts = NameFactsService.nodes(tree, at);
-    let quasi = parts.next().filter(|_| parts.next().is_none())?;
-    let token = SyntaxReadingService
-        .children(tree, quasi)
-        .find(|child| SyntaxReadingService.kind(tree, *child) == Kind::Token(Token::Template))?;
-    SyntaxReadingService
-        .decoded_of(tree, token)
-        .map(|value| SyntaxReadingService.derived(symbols, value))
+/// Reads name facts with the dependencies selected for this worker.
+#[derive(Clone, Debug)]
+pub(super) struct NameFactsService<Owner, V = (), S = (), A = (), Terms = (), Output = ()> {
+    /// The worker owns its recorder. A projection borrows the entire worker.
+    owner: Owner,
+    /// A bound projection borrows one concrete destination for its entire lifetime.
+    output: Output,
+    /// Worker-bound file view operations.
+    views: V,
+    /// Worker-bound syntax reading operations.
+    syntax: S,
+    /// Composite name operations for this worker.
+    assembly: A,
+    /// Selected language term encoding.
+    terms: Terms,
 }
 
-impl NameFacts for NameFactsService {
-    fn nodes<'a>(
+impl<I, V, S, A, Terms> NameFactsService<I, V, S, A, Terms>
+where
+    Terms: TermsServicePort + Clone + Send + Sync + 'static,
+    I: Instruments,
+{
+    /// Bind the worker's inputs without touching file storage.
+    pub(super) const fn new(
+        instruments: I,
+        views: V,
+        syntax: S,
+        assembly: A,
+        terms: Terms,
+    ) -> Self {
+        Self {
+            owner: instruments,
+            output: (),
+            views,
+            syntax,
+            assembly,
+            terms,
+        }
+    }
+}
+
+impl<I, V, S, A, Terms> NameFactsService<I, V, S, A, Terms>
+where
+    Terms: TermsServicePort + Clone + Send + Sync + 'static,
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+    A: WordAssemblyServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+{
+    /// No-substitution template literal's cooked value, decoded on its token.
+    fn template(
         &self,
+        tree: &TypeScriptFile<'_>,
+        symbols: &mut WordSink<'_>,
+        at: Position,
+    ) -> Option<Symbol> {
+        let mut parts = self.nodes(tree, at);
+        let quasi = parts.next().filter(|_| parts.next().is_none())?;
+        let token = self
+            .syntax
+            .children(tree, quasi)
+            .find(|child| self.syntax.kind(tree, *child) == Kind::Token(Token::Template))?;
+        self.syntax
+            .decoded_of(tree, token)
+            .map(|value| self.syntax.derived(symbols, value))
+    }
+}
+impl<I, V, S, A, Terms> NameFactsServicePort for NameFactsService<I, V, S, A, Terms>
+where
+    Terms: TermsServicePort + Clone + Send + Sync + 'static,
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+    A: WordAssemblyServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+{
+    type Instruments = I;
+
+    fn nodes<'a>(
+        &'a self,
         tree: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        SyntaxReadingService
-            .children(tree, at)
-            .filter(|child| matches!(SyntaxReadingService.kind(tree, *child), Kind::Node(_)))
+        self.syntax.nodes(tree, at)
     }
 
     fn text<'a>(&self, tree: &TypeScriptFile<'a>, at: Position) -> TokenSpelling<'a> {
-        TokenSpelling(<&str>::from(SyntaxReadingService.written(tree, at)))
+        TokenSpelling(<&str>::from(self.syntax.written(tree, at)))
     }
 
     fn written(
@@ -55,11 +126,12 @@ impl NameFacts for NameFactsService {
         symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
-        SyntaxReadingService.derived(symbols, NameText::from(self.text(tree, at).0))
+        self.syntax
+            .derived(symbols, NameText::from(self.text(tree, at).0))
     }
 
     fn unknown(&self) -> Symbol {
-        TermsService.unknown_symbol(unknown_reason_from_le_bytes((0_u8).to_le_bytes()))
+        self.terms.unknown_symbol(UnknownReason::from(0_u8))
     }
 
     fn identifier(
@@ -68,22 +140,22 @@ impl NameFacts for NameFactsService {
         symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
-        if SyntaxReadingService.kind(tree, at) == Kind::Node(Node::Literal)
+        if self.syntax.kind(tree, at) == Kind::Node(Node::Literal)
             && let Some(value) = self.string(tree, symbols, at)
         {
             return value;
         }
-        let token = SyntaxReadingService.children(tree, at).find(|child| {
+        let token = self.syntax.children(tree, at).find(|child| {
             matches!(
-                SyntaxReadingService.kind(tree, *child),
+                self.syntax.kind(tree, *child),
                 Kind::Token(Token::Identifier | Token::PrivateIdentifier | Token::Keyword)
             )
         });
         match token {
             None => self.written(tree, symbols, at),
-            Some(token) => match SyntaxReadingService.decoded_of(tree, token) {
-                None => SyntaxReadingService.spelling(tree, symbols, token),
-                Some(value) => SyntaxReadingService.derived(symbols, value),
+            Some(token) => match self.syntax.decoded_of(tree, token) {
+                None => self.syntax.spelling(tree, symbols, token),
+                Some(value) => self.syntax.derived(symbols, value),
             },
         }
     }
@@ -94,18 +166,18 @@ impl NameFacts for NameFactsService {
         symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Option<Symbol> {
-        if SyntaxReadingService.kind(tree, at) == Kind::Node(Node::TemplateLiteral) {
-            return template(tree, symbols, at);
+        if self.syntax.kind(tree, at) == Kind::Node(Node::TemplateLiteral) {
+            return self.template(tree, symbols, at);
         }
-        let token = SyntaxReadingService.children(tree, at).find(|child| {
+        let token = self.syntax.children(tree, at).find(|child| {
             matches!(
-                SyntaxReadingService.kind(tree, *child),
+                self.syntax.kind(tree, *child),
                 Kind::Token(Token::String | Token::JsxText)
             )
         })?;
-        Some(SyntaxReadingService.decoded_of(tree, token).map_or_else(
+        Some(self.syntax.decoded_of(tree, token).map_or_else(
             || self.unknown(),
-            |value| SyntaxReadingService.derived(symbols, value),
+            |value| self.syntax.derived(symbols, value),
         ))
     }
 
@@ -129,7 +201,7 @@ impl NameFacts for NameFactsService {
         at: Position,
         spelling: TokenSpelling<'_>,
     ) -> Option<Position> {
-        SyntaxReadingService
+        self.syntax
             .children(tree, at)
             .find(|child| self.text(tree, *child).0 == spelling.0)
     }
@@ -141,10 +213,9 @@ impl NameFacts for NameFactsService {
         before: Option<Position>,
     ) -> Option<Position> {
         self.nodes(tree, at).find(|child| {
-            SyntaxReadingService.kind(tree, *child) == Kind::Node(Node::Identifier)
+            self.syntax.kind(tree, *child) == Kind::Node(Node::Identifier)
                 && before.is_none_or(|limit| {
-                    SyntaxReadingService.start_of(tree, *child)
-                        < SyntaxReadingService.start_of(tree, limit)
+                    self.syntax.start_of(tree, *child) < self.syntax.start_of(tree, limit)
                 })
         })
     }
@@ -155,7 +226,7 @@ impl NameFacts for NameFactsService {
         symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
-        let element_kind = SyntaxReadingService.kind(tree, at);
+        let element_kind = self.syntax.kind(tree, at);
         if matches!(
             element_kind,
             Kind::Node(Node::Identifier | Node::PrivateIdentifier)
@@ -182,11 +253,7 @@ impl NameFacts for NameFactsService {
             if left == unknown || right == unknown {
                 return unknown;
             }
-            let mark = SyntaxReadingService.begin_name(symbols);
-            SyntaxReadingService.push_name(symbols, left);
-            SyntaxReadingService.push_text(symbols, NameText::from(SELECTION));
-            SyntaxReadingService.push_name(symbols, right);
-            return SyntaxReadingService.end_name(symbols, mark);
+            return self.assembly.selection(symbols, left, right);
         }
         if matches!(
             element_kind,
@@ -208,12 +275,12 @@ impl NameFacts for NameFactsService {
     }
 
     fn parameters<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let callable = matches!(
-            SyntaxReadingService.kind(tree, at),
+            self.syntax.kind(tree, at),
             Kind::Node(
                 Node::FunctionDeclaration
                     | Node::FunctionExpression
@@ -228,33 +295,31 @@ impl NameFacts for NameFactsService {
             )
         );
         callable.then_some(at).into_iter().flat_map(move |at| {
-            let open = NameFactsService
+            let open = self
                 .token(tree, at, TokenSpelling(OPEN_PARAMETERS))
-                .map(|child| SyntaxReadingService.end_of(tree, child));
+                .map(|child| self.syntax.end_of(tree, child));
             let mut depth = 0_i32;
-            let close = SyntaxReadingService
+            let close = self
+                .syntax
                 .children(tree, at)
                 .filter(|child| {
-                    [OPEN_PARAMETERS, CLOSE_PARAMETERS]
-                        .contains(&NameFactsService.text(tree, *child).0)
+                    [OPEN_PARAMETERS, CLOSE_PARAMETERS].contains(&self.text(tree, *child).0)
                 })
                 .find(|child| {
-                    let opening = NameFactsService.text(tree, *child).0 == OPEN_PARAMETERS;
+                    let opening = self.text(tree, *child).0 == OPEN_PARAMETERS;
                     depth += if opening { 1_i32 } else { -1_i32 };
                     depth == 0_i32
                 })
-                .map(|child| SyntaxReadingService.start_of(tree, child));
-            let first = NameFactsService.nodes(tree, at).next();
-            NameFactsService
-                .nodes(tree, at)
+                .map(|child| self.syntax.start_of(tree, child));
+            let first = self.nodes(tree, at).next();
+            self.nodes(tree, at)
                 .filter(move |child| match (open, close) {
                     (Some(open), Some(close)) => {
-                        SyntaxReadingService.start_of(tree, *child) >= open
-                            && SyntaxReadingService.end_of(tree, *child) <= close
+                        self.syntax.start_of(tree, *child) >= open
+                            && self.syntax.end_of(tree, *child) <= close
                     }
                     (Some(_) | None, None) | (None, Some(_)) => {
-                        SyntaxReadingService.kind(tree, at)
-                            == Kind::Node(Node::ArrowFunctionExpression)
+                        self.syntax.kind(tree, at) == Kind::Node(Node::ArrowFunctionExpression)
                             && Some(*child) == first
                     }
                 })
@@ -267,7 +332,7 @@ impl NameFacts for NameFactsService {
         symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
-        let element_kind = SyntaxReadingService.kind(tree, at);
+        let element_kind = self.syntax.kind(tree, at);
         if element_kind == Kind::Node(Node::Identifier) {
             return self.identifier(tree, symbols, at);
         }
@@ -284,32 +349,32 @@ impl NameFacts for NameFactsService {
     }
 
     fn bindings<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        (u32::from(at)..=u32::from(SyntaxReadingService.last(tree, at)))
+        (u32::from(at)..=u32::from(self.syntax.last(tree, at)))
             .map(Position::from)
             .filter(move |candidate| {
                 if !matches!(
-                    SyntaxReadingService.kind(tree, *candidate),
+                    self.syntax.kind(tree, *candidate),
                     Kind::Node(Node::Identifier | Node::PrivateIdentifier | Node::Literal)
                 ) {
                     return false;
                 }
                 let mut child = *candidate;
                 while child != at {
-                    let enclosing = SyntaxReadingService.parent(tree, child);
-                    let enc_kind = SyntaxReadingService.kind(tree, enclosing);
+                    let enclosing = self.syntax.parent(tree, child);
+                    let enc_kind = self.syntax.kind(tree, enclosing);
                     let valid = if matches!(
                         enc_kind,
                         Kind::Node(
                             Node::RestElement | Node::AssignmentPattern | Node::TSParameterProperty
                         )
                     ) {
-                        NameFactsService.nodes(tree, enclosing).next() == Some(child)
+                        self.nodes(tree, enclosing).next() == Some(child)
                     } else if enc_kind == Kind::Node(Node::Property) {
-                        NameFactsService.nodes(tree, enclosing).last() == Some(child)
+                        self.nodes(tree, enclosing).last() == Some(child)
                     } else {
                         matches!(
                             enc_kind,
@@ -326,14 +391,14 @@ impl NameFacts for NameFactsService {
     }
 
     fn declared<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let mut children = self
             .nodes(tree, at)
-            .filter(|child| SyntaxReadingService.kind(tree, *child) != Kind::Node(Node::Decorator));
-        let element_kind = SyntaxReadingService.kind(tree, at);
+            .filter(|child| self.syntax.kind(tree, *child) != Kind::Node(Node::Decorator));
+        let element_kind = self.syntax.kind(tree, at);
         let named = if element_kind == Kind::Node(Node::ImportSpecifier) {
             children.last()
         } else if matches!(
@@ -369,11 +434,11 @@ impl NameFacts for NameFactsService {
         };
         named
             .into_iter()
-            .flat_map(move |child| NameFactsService.bindings(tree, child))
+            .flat_map(move |child| self.bindings(tree, child))
     }
 
     fn declaration_kind(&self, tree: &TypeScriptFile<'_>, at: Position) -> DeclarationKind {
-        let element_kind = SyntaxReadingService.kind(tree, at);
+        let element_kind = self.syntax.kind(tree, at);
         if matches!(
             element_kind,
             Kind::Node(
@@ -434,13 +499,13 @@ impl NameFacts for NameFactsService {
             return DeclarationKind::Property;
         }
         if element_kind == Kind::Node(Node::VariableDeclarator)
-            && SyntaxReadingService
-                .children(tree, SyntaxReadingService.parent(tree, at))
+            && self
+                .syntax
+                .children(tree, self.syntax.parent(tree, at))
                 .any(|child| {
-                    (SyntaxReadingService.kind(tree, child) == Kind::Token(Token::Keyword)
+                    (self.syntax.kind(tree, child) == Kind::Token(Token::Keyword)
                         && self.text(tree, child).0 == CONSTANT)
-                        || (SyntaxReadingService.kind(tree, child)
-                            == Kind::Token(Token::Identifier)
+                        || (self.syntax.kind(tree, child) == Kind::Token(Token::Identifier)
                             && self.text(tree, child).0 == USING)
                 })
         {
@@ -450,8 +515,8 @@ impl NameFacts for NameFactsService {
     }
 
     fn referenced(&self, tree: &TypeScriptFile<'_>, at: Position) -> NameReference {
-        let enclosing = SyntaxReadingService.parent(tree, at);
-        let parent_kind = SyntaxReadingService.kind(tree, enclosing);
+        let enclosing = self.syntax.parent(tree, at);
+        let parent_kind = self.syntax.kind(tree, enclosing);
         if matches!(
             parent_kind,
             Kind::Node(
@@ -475,7 +540,7 @@ impl NameFacts for NameFactsService {
         let mut ancestor = enclosing;
         loop {
             if matches!(
-                SyntaxReadingService.kind(tree, ancestor),
+                self.syntax.kind(tree, ancestor),
                 Kind::Node(
                     Node::VariableDeclarator
                         | Node::FunctionDeclaration
@@ -505,10 +570,10 @@ impl NameFacts for NameFactsService {
             {
                 return NameReference::Binding;
             }
-            if ancestor == SyntaxReadingService.parent(tree, ancestor) {
+            if ancestor == self.syntax.parent(tree, ancestor) {
                 break;
             }
-            ancestor = SyntaxReadingService.parent(tree, ancestor);
+            ancestor = self.syntax.parent(tree, ancestor);
         }
         NameReference::Use
     }
@@ -517,35 +582,195 @@ impl NameFacts for NameFactsService {
         let mut children = self.nodes(tree, at);
         let binding = children.next()?;
         let value = children.last()?;
-        let has_string = SyntaxReadingService
+        let has_string = self
+            .syntax
             .children(tree, value)
-            .any(|child| SyntaxReadingService.kind(tree, child) == Kind::Token(Token::String));
+            .any(|child| self.syntax.kind(tree, child) == Kind::Token(Token::String));
         has_string.then_some(Assignment { binding, value })
     }
 
     fn bases<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        let interface =
-            SyntaxReadingService.kind(tree, at) == Kind::Node(Node::TSInterfaceDeclaration);
+        let interface = self.syntax.kind(tree, at) == Kind::Node(Node::TSInterfaceDeclaration);
         let extends = self
             .token(tree, at, TokenSpelling(EXTENDS))
-            .map(|child| SyntaxReadingService.end_of(tree, child));
+            .map(|child| self.syntax.end_of(tree, child));
         self.nodes(tree, at).filter(move |child| {
             if interface {
-                return SyntaxReadingService.kind(tree, *child)
-                    == Kind::Node(Node::TSInterfaceHeritage);
+                return self.syntax.kind(tree, *child) == Kind::Node(Node::TSInterfaceHeritage);
             }
             matches!(
-                SyntaxReadingService.kind(tree, *child),
+                self.syntax.kind(tree, *child),
                 Kind::Node(Node::TSClassImplements)
-            ) || (extends.is_some_and(|from| SyntaxReadingService.start_of(tree, *child) >= from)
+            ) || (extends.is_some_and(|from| self.syntax.start_of(tree, *child) >= from)
                 && !matches!(
-                    SyntaxReadingService.kind(tree, *child),
+                    self.syntax.kind(tree, *child),
                     Kind::Node(Node::ClassBody | Node::TSTypeParameterInstantiation)
                 ))
         })
+    }
+    type ParameterRows<'a, Out: RowsServicePort<ParameterRow> + 'a>
+        = NameFactsService<&'a Self, (), (), (), (), &'a mut Out>
+    where
+        Self: 'a;
+    type AnnotatesRows<'a, Out: RowsServicePort<AnnotatesRow> + 'a>
+        = NameFactsService<&'a Self, (), (), (), (), &'a mut Out>
+    where
+        Self: 'a;
+    type InheritsRows<'a, Out: RowsServicePort<InheritsRow> + 'a>
+        = NameFactsService<&'a Self, (), (), (), (), &'a mut Out>
+    where
+        Self: 'a;
+}
+
+impl<I, V, S, A, Terms, Out: RowsServicePort<ParameterRow>> ParameterRowsServicePort
+    for NameFactsService<&NameFactsService<I, V, S, A, Terms>, (), (), (), (), &mut Out>
+where
+    Terms: TermsServicePort + Clone + Send + Sync + 'static,
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+    A: WordAssemblyServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+{
+    fn parameter_rows(&mut self, file: &TypeScriptFile<'_>, words: &mut Dictionary) {
+        let reader = self.owner;
+        let rows = &mut *self.output;
+
+        let start = reader.owner.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(NameWriter.parameter_rows)
+        )));
+        {
+            let mut word_buf = file.model.word_buf.borrow_mut();
+            let mut words = reader.syntax.word_sink(words, &mut word_buf);
+            for at in reader.views.of_kinds(
+                file,
+                &[
+                    Kind::Node(Node::FunctionDeclaration),
+                    Kind::Node(Node::FunctionExpression),
+                    Kind::Node(Node::ArrowFunctionExpression),
+                    Kind::Node(Node::TSDeclareFunction),
+                    Kind::Node(Node::TSEmptyBodyFunctionExpression),
+                ],
+            ) {
+                for (ordinal, parameter) in reader.parameters(file, at).enumerate() {
+                    rows.write(ParameterRow {
+                        id: reader.views.node_cell(file, parameter),
+                        kind: reader.syntax.parameter_kind(file, parameter),
+                        refinement: reader.syntax.kind_symbol(file, &mut words, parameter),
+                        name: reader.parameter_name(file, &mut words, parameter),
+                        ordinal: Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX)),
+                        owner: reader.views.node_cell(file, at),
+                        file: file.file,
+                        span: reader.views.span_at(file, parameter),
+                    });
+                }
+            }
+        }
+        reader.owner.leave(start, &[]);
+    }
+}
+
+impl<I, V, S, A, Terms, Out: RowsServicePort<AnnotatesRow>> AnnotatesRowsServicePort
+    for NameFactsService<&NameFactsService<I, V, S, A, Terms>, (), (), (), (), &mut Out>
+where
+    Terms: TermsServicePort + Clone + Send + Sync + 'static,
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+    A: WordAssemblyServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+{
+    fn annotates_rows(&mut self, file: &TypeScriptFile<'_>, words: &mut Dictionary) {
+        let reader = self.owner;
+        let rows = &mut *self.output;
+
+        let start = reader.owner.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(NameWriter.annotates_rows)
+        )));
+        {
+            let mut word_buf = file.model.word_buf.borrow_mut();
+            let mut words = reader.syntax.word_sink(words, &mut word_buf);
+            for at in reader
+                .views
+                .of_kinds(file, &[Kind::Node(Node::TSTypeAnnotation)])
+            {
+                let Some(annotation) = reader.nodes(file, at).next() else {
+                    continue;
+                };
+                rows.write(AnnotatesRow {
+                    occurrence: reader.views.node_cell(file, at),
+                    owner: reader.views.node_cell(file, reader.syntax.parent(file, at)),
+                    annotation: reader.written(file, &mut words, annotation),
+                    file: file.file,
+                    span: reader.views.span_at(file, annotation),
+                });
+            }
+        }
+        reader.owner.leave(start, &[]);
+    }
+}
+
+impl<I, V, S, A, Terms, Out: RowsServicePort<InheritsRow>> InheritsRowsServicePort
+    for NameFactsService<&NameFactsService<I, V, S, A, Terms>, (), (), (), (), &mut Out>
+where
+    Terms: TermsServicePort + Clone + Send + Sync + 'static,
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+    A: WordAssemblyServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+{
+    fn inherits_rows(&mut self, file: &TypeScriptFile<'_>, words: &mut Dictionary) {
+        let reader = self.owner;
+        let rows = &mut *self.output;
+
+        let start = reader.owner.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(NameWriter.inherits_rows)
+        )));
+        {
+            let mut word_buf = file.model.word_buf.borrow_mut();
+            let mut words = reader.syntax.word_sink(words, &mut word_buf);
+            for at in reader.views.of_kinds(
+                file,
+                &[
+                    Kind::Node(Node::ClassDeclaration),
+                    Kind::Node(Node::ClassExpression),
+                    Kind::Node(Node::TSInterfaceDeclaration),
+                ],
+            ) {
+                for base in reader.bases(file, at) {
+                    rows.write(InheritsRow {
+                        occurrence: reader.views.node_cell(file, base),
+                        declaration: reader.views.node_cell(file, at),
+                        target: reader.target(file, &mut words, base),
+                        file: file.file,
+                        span: reader.views.span_at(file, base),
+                    });
+                }
+            }
+        }
+        reader.owner.leave(start, &[]);
+    }
+}
+
+impl<'a, Worker, Out> From<(&'a Worker, &'a mut Out)>
+    for NameFactsService<&'a Worker, (), (), (), (), &'a mut Out>
+{
+    fn from((owner, output): (&'a Worker, &'a mut Out)) -> Self {
+        Self {
+            owner,
+            output,
+            views: (),
+            syntax: (),
+            assembly: (),
+            terms: (),
+        }
     }
 }

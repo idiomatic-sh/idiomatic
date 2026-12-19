@@ -1,6 +1,13 @@
-//! Adapter bridging `ryo_programs::Load` to `LoadPort`.
+//! `ryo_programs::load::interface::LoadServicePort` adapter with optional fail-closed on-disk `.ryopack` rule-pack caching.
 
-pub(crate) mod adapter;
+mod adapter;
+mod constants;
+pub(crate) mod factory;
+mod schemas;
+mod types;
+mod writer;
 
 #[cfg(test)]
 mod adapter_test;
+#[cfg(test)]
+mod fixtures;

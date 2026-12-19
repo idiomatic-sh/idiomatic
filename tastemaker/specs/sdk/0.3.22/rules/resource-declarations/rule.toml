@@ -1,0 +1,59 @@
+description = "A resource or operation module declares its child modules and exports. A macro file holds macro_rules declarations."
+why = "Callers need a public vocabulary. The declared operation owns the behavior behind that vocabulary, and helpers cannot use a macro filename to bypass the operation."
+query = '''
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let roots = select id, file, span from nodes where kind = "source-file";
+let children = select l.file as file, r.child as child from roots as l join "syntax-child" as r on l.id = r.parent;
+let items = select l.file as file, r.kind as kind, r.id as id from children as l join nodes as r on l.child = r.id;
+let macros = select id, file, kind from items where glob_any(file, "**/src/resources/*/macros/*.rs");
+let modules = antijoin(left=items, right=macros, left-on=["id"], right-on=["id"]);
+let declared = select file from modules where kind = "module";
+let definitions = select file from macros where kind = "macro-rules";
+let present = union(left=declared, right=definitions);
+let extra = select file from modules where not glob_any(kind, "{attr,module,use}");
+let helpers = select file from macros where not glob_any(kind, "{attr,macro-rules}");
+let inline = select file from nodes where kind = "item-list";
+let misplaced = union(left=extra, right=helpers);
+let invalid = union(left=misplaced, right=inline);
+let valid = antijoin(left=present, right=invalid, left-on=["file"], right-on=["file"]);
+let failures = antijoin(left=roots, right=valid, left-on=["file"], right-on=["file"]);
+emit failures subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "SDK module files declare modules and exports. Macro files define macro_rules."
+help = "Move executable items into their owning operation's fixed role files."
+
+[given]
+include = ["src/resources/maps.rs", "src/resources/maps/locate.rs", "src/resources/maps/macros/*.rs"]
+
+[[scenarios]]
+id = "resource"
+scenario = "The SDK exposes a resource contract through its declarations."
+given.files."src/resources/maps.rs" = "pub(crate) mod locate; pub use locate::interface::Locate;"
+given.files."src/resources/maps/locate.rs" = "mod entry; pub(crate) mod interface;"
+given.files."src/resources/maps/macros/point.rs" = '''
+//! A constructor for the public point value.
+#[macro_export]
+macro_rules! point { ($x:expr, $y:expr) => { ($x, $y) }; }
+'''
+
+[[scenarios]]
+id = "hidden-behavior"
+scenario = "Neither a resource nor an operation can define a function beside its module declarations."
+given.files."src/resources/maps.rs" = "mod locate; pub fn double(x: u32) -> u32 { x * 2 }"
+given.files."src/resources/maps/locate.rs" = "mod entry; mod hidden { pub fn answer() -> u32 { 42 } }"
+then.findings = [
+  { path = "src/resources/maps.rs", line = 1 },
+  { path = "src/resources/maps/locate.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "macro-helper"
+scenario = "A real macro cannot shelter a sibling function."
+given.files."src/resources/maps/macros/point.rs" = '''
+macro_rules! point { ($x:expr, $y:expr) => { ($x, $y) }; }
+fn project(x: u32) -> u32 { x + 1 }
+'''
+then.findings = [{ path = "src/resources/maps/macros/point.rs", line = 1 }]

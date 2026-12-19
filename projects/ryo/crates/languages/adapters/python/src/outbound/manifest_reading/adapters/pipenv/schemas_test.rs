@@ -1,10 +1,13 @@
 //! The `Pipfile`'s cases: each table gives its kind, a table form its marker and its directory.
-
-use super::declared;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::super::factory;
+use super::PackageTableSchema;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract;
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use crate::outbound::manifest_reading::fixtures::shown::{Files, declared_with};
-use crate::selects;
+use crate::outbound::manifest_reading::fixtures;
+use crate::outbound::manifest_reading::fixtures::Files;
+use crate::{cases, selects};
 
 /// The manifests of a case: the first is read.
 type Input = Files;
@@ -72,16 +75,29 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Result<Value, Failure> {
-    declared_with(|path, text, _| declared(path, text), files)
-        .map(|line| &*Box::leak(line.into_boxed_str()))
+    fixtures::declared_by(
+        |_| factory::new(contract::requirement_ports(), QuietKit),
+        files,
+    )
+    .map(|line| &*Box::leak(line.into_boxed_str()))
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    let package: PackageTableSchema =
+        toml::from_str("git = 'https://example.org/demo.git'\nref = 'v2'\nversion = '==2.*'")
+            .expect("a Pipfile table can select a git ref and constrain its version");
+    assert_eq!(package.revision, Some(super::PipenvTextSchema("v2".into())));
+    assert_eq!(
+        package
+            .version
+            .map(crate::domain::packages::types::Specifier::from),
+        Some(crate::domain::packages::types::Specifier("==2.*".into()))
+    );
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

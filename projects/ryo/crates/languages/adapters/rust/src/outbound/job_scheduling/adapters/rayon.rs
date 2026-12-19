@@ -1,6 +1,7 @@
 //! The job scheduling port, implemented with rayon.
 
-pub(crate) mod adapter;
+mod adapter;
+pub(crate) mod factory;
 
 #[cfg(test)]
 mod adapter_test;

@@ -72,6 +72,22 @@ fn reach<const BYTES: usize>(target: usize, divan: &divan::Divan) -> io::Result<
     Ok(true)
 }
 
+/// Select the stock `root::subject::size` registrations. Nested groups such as
+/// `root::provider::operation::variant` are timed independently by the caller.
+/// Unexpected top-level subjects still reach the strict growth report.
+#[must_use = "Run the paired registrations with the requested sample count."]
+pub fn paired_benches() -> divan::Divan {
+    // A named leaf (including an argument-free provider operation) or a
+    // deeper path cannot be a top-level numeric input size.
+    divan::Divan::default().skip_regex("::[^:]+::[0-9]*[^0-9]")
+}
+
+/// Select the remaining registrations without renaming them or timing a pair twice.
+#[must_use = "Run the provider registrations separately from the paired report."]
+pub fn variant_benches() -> divan::Divan {
+    divan::Divan::default().skip_regex("^[^:]+::[^:]+::[0-9]+$")
+}
+
 /// Run the native subject/size/iterations/samples/position requests until the explicit end marker.
 /// The caller's stock registrations own input preparation, timing and result destruction.
 ///
@@ -122,9 +138,7 @@ pub fn run(subjects: &[&str], size: u32, root: &str, input: impl io::BufRead) ->
                 "invalid stock workload dimensions or position",
             ));
         }
-        let mut divan = divan::Divan::default()
-            .sample_count(samples)
-            .sample_size(batch);
+        let mut divan = paired_benches().sample_count(samples).sample_size(batch);
         for other in subjects {
             for other_size in [size, large] {
                 if (*other, other_size) != (name, requested) {

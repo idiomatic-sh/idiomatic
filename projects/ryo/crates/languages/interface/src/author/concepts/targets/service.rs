@@ -1,14 +1,14 @@
-//! Stateless service implementing `Targets` reach classification and path normalization.
-
+//! Services implementing `Targets` reach classification and path normalization.
 use super::constants::{
     EMPTY, FRAGMENT, HERE, HOST, QUERY, SCHEME_CHARACTERS, SCHEME_END, SEPARATOR, UP,
 };
-use super::interface::Targets;
+use super::interface::TargetsServicePort;
 use super::types::{
     PathPart, ResolvedTarget, ResolvedTargetText, Scheme, TargetReach, WrittenTarget,
 };
 use crate::author::types::SourcePath;
-use ryo_table::Count;
+use instrumentation::{Instruments, PointName};
+use ryo_table::table::types::Count;
 
 impl ResolvedTarget {
     /// Creates an empty `ResolvedTarget` with preallocated byte capacity.
@@ -19,24 +19,30 @@ impl ResolvedTarget {
 
     /// Appends a path segment or suffix text onto this resolved target.
     #[inline]
-    pub(super) fn push_part(&mut self, part: PathPart<'_>) {
-        let storage: &mut ResolvedTargetText = self.as_mut();
-        storage.0.push_str(part.0);
+    fn push_part(&mut self, part: PathPart<'_>) {
+        self.0.0.push_str(part.0);
     }
 
     /// Appends the canonical `/` path separator onto this resolved target.
     #[inline]
-    pub(super) fn push_separator(&mut self) {
-        let storage: &mut ResolvedTargetText = self.as_mut();
-        storage.0.push(SEPARATOR);
+    fn push_separator(&mut self) {
+        self.0.0.push(SEPARATOR);
     }
 }
 
-/// Stateless unit service for `Targets` operations.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct TargetsService;
-
-impl Targets for TargetsService {
+/// Records targets operations on the caller's worker.
+#[derive(Clone, Debug)]
+pub(super) struct TargetsService<I: Instruments> {
+    /// The recorder selected at composition.
+    instruments: I,
+}
+impl<I: Instruments> TargetsService<I> {
+    /// Bind the recorder for reach classification and path normalization.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+impl<I: Instruments> TargetsServicePort for TargetsService<I> {
     fn reach_of(&self, written: WrittenTarget<'_>) -> TargetReach {
         if scheme_of(written) == Scheme::Present || <&str>::from(written.0).starts_with(HOST) {
             TargetReach::Outside
@@ -50,32 +56,42 @@ impl Targets for TargetsService {
         located: SourcePath<'_>,
         written: WrittenTarget<'_>,
     ) -> ResolvedTarget {
-        let located_str = <&str>::from(located);
-        let text = <&str>::from(written.0);
-        let mut out = ResolvedTarget::with_capacity(Count::from(located_str.len() + text.len()));
-        if text.is_empty() || self.reach_of(written) == TargetReach::Outside {
-            out.push_part(PathPart(text));
-            return out;
-        }
-        if text.starts_with(FRAGMENT) {
-            out.push_part(PathPart(located_str));
-            out.push_part(PathPart(text));
-            return out;
-        }
-        let split = text.find([FRAGMENT, QUERY]).unwrap_or(text.len());
-        let (path, rest) = text.split_at(split);
-        if let Some(from_root) = path.strip_prefix(SEPARATOR) {
-            normalize(PathPart(from_root), &mut out);
-        } else {
-            let directory = directory_of(located).0;
-            let mut joined = String::with_capacity(directory.len() + 1_usize + path.len());
-            joined.push_str(directory);
-            joined.push(SEPARATOR);
-            joined.push_str(path);
-            normalize(PathPart(&joined), &mut out);
-        }
-        out.push_part(PathPart(rest));
-        out
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(TargetsService.resolve_target)
+        )));
+        let resolved = (|| {
+            let located_str = <&str>::from(located);
+            let text = <&str>::from(written.0);
+            let mut out =
+                ResolvedTarget::with_capacity(Count::from(located_str.len() + text.len()));
+            if text.is_empty() || self.reach_of(written) == TargetReach::Outside {
+                out.push_part(PathPart(text));
+                return out;
+            }
+            if text.starts_with(FRAGMENT) {
+                out.push_part(PathPart(located_str));
+                out.push_part(PathPart(text));
+                return out;
+            }
+            let split = text.find([FRAGMENT, QUERY]).unwrap_or(text.len());
+            let (path, rest) = text.split_at(split);
+            if let Some(from_root) = path.strip_prefix(SEPARATOR) {
+                normalize(PathPart(from_root), &mut out);
+            } else {
+                let directory = directory_of(located).0;
+                let mut joined = String::with_capacity(directory.len() + 1_usize + path.len());
+                joined.push_str(directory);
+                joined.push(SEPARATOR);
+                joined.push_str(path);
+                normalize(PathPart(&joined), &mut out);
+            }
+            out.push_part(PathPart(rest));
+            out
+        })();
+        self.instruments.leave(start, &[]);
+        resolved
     }
 }
 
@@ -123,5 +139,12 @@ fn normalize(path: PathPart<'_>, out: &mut ResolvedTarget) {
             out.push_separator();
         }
         out.push_part(PathPart(part));
+    }
+}
+
+impl From<String> for ResolvedTarget {
+    #[inline]
+    fn from(value: String) -> Self {
+        Self(ResolvedTargetText(value))
     }
 }

@@ -1,4 +1,5 @@
 //! The names of the `syntax` concept: the reasons no relation models a kind of the trees, which `sample` gives.
+use ryo_language::PropertyId;
 
 /// A string occurring within an explicit annotation field.
 pub(crate) const ANNOTATION_SEED: &str = "annotation";
@@ -7,20 +8,15 @@ pub(crate) const ANNOTATION_SEED: &str = "annotation";
 pub(crate) const IDENTIFIERS_INCOMPLETE: &str = "identifiers require a complete syntax tree";
 
 /// Literal category preserved from the parser's typed scalar payload.
-pub(crate) const SCALAR_KIND: ryo_language::PropertyId =
-    ryo_language::property_id_from_le_bytes((2_u16).to_le_bytes());
+pub(crate) const SCALAR_KIND: PropertyId = PropertyId(2_u16);
 /// Parser-owned scalar payload used by structural equality.
-pub(crate) const SCALAR_VALUE: ryo_language::PropertyId =
-    ryo_language::property_id_from_le_bytes((3_u16).to_le_bytes());
+pub(crate) const SCALAR_VALUE: PropertyId = PropertyId(3_u16);
 /// The imaginary component of a complex scalar, as IEEE bits.
-pub(crate) const SCALAR_IMAGINARY: ryo_language::PropertyId =
-    ryo_language::property_id_from_le_bytes((4_u16).to_le_bytes());
+pub(crate) const SCALAR_IMAGINARY: PropertyId = PropertyId(4_u16);
 /// Meaningful debug text retained by a formatted/template interpolation.
-pub(crate) const INTERPOLATION_DEBUG: ryo_language::PropertyId =
-    ryo_language::property_id_from_le_bytes((5_u16).to_le_bytes());
+pub(crate) const INTERPOLATION_DEBUG: PropertyId = PropertyId(5_u16);
 /// Explicit interpolation conversion, distinct from no conversion.
-pub(crate) const INTERPOLATION_CONVERSION: ryo_language::PropertyId =
-    ryo_language::property_id_from_le_bytes((6_u16).to_le_bytes());
+pub(crate) const INTERPOLATION_CONVERSION: PropertyId = PropertyId(6_u16);
 /// Typed numeric payload categories; these are AST identity, not runtime equality.
 /// Parser-derived integer payload category.
 pub(crate) const INTEGER_SCALAR: &str = "integer";
@@ -39,8 +35,7 @@ pub(crate) const NONE_SCALAR: &str = "none";
 pub(crate) const ELLIPSIS_SCALAR: &str = "ellipsis";
 
 /// Compiler future-annotations activation from a validated module prefix.
-pub(crate) const MODULE_FUTURE_ANNOTATIONS: ryo_language::PropertyId =
-    ryo_language::property_id_from_le_bytes((8_u16).to_le_bytes());
+pub(crate) const MODULE_FUTURE_ANNOTATIONS: PropertyId = PropertyId(8_u16);
 
 /// A valid module-prefix future directive enabled postponed annotations.
 pub(crate) const MODULE_FUTURE_ANNOTATIONS_ENABLED: &str = "enabled";
@@ -49,8 +44,7 @@ pub(crate) const MODULE_FUTURE_ANNOTATIONS_DISABLED: &str = "disabled";
 
 /// When the module's annotations are evaluated: never where they stand under the future import or in a stub (a stub is never
 /// run), else where they stand.
-pub(crate) const MODULE_ANNOTATION_TIMING: ryo_language::PropertyId =
-    ryo_language::property_id_from_le_bytes((9_u16).to_le_bytes());
+pub(crate) const MODULE_ANNOTATION_TIMING: PropertyId = PropertyId(9_u16);
 /// The module's annotations are postponed.
 pub(crate) const MODULE_ANNOTATIONS_DEFERRED: &str = "deferred";
 /// The module's annotations are evaluated where they stand.
@@ -58,8 +52,7 @@ pub(crate) const MODULE_ANNOTATIONS_IMMEDIATE: &str = "immediate";
 
 /// What a declaration `x: T` without a value does to `x` in the module: binds it in a stub (the typing specification reads it as
 /// the declaration of `x`), gives it no value in a module that runs.
-pub(crate) const MODULE_ANNOTATED_DECLARATIONS: ryo_language::PropertyId =
-    ryo_language::property_id_from_le_bytes((10_u16).to_le_bytes());
+pub(crate) const MODULE_ANNOTATED_DECLARATIONS: PropertyId = PropertyId(10_u16);
 /// A declaration without a value binds the name it declares.
 pub(crate) const MODULE_DECLARATIONS_DECLARED: &str = "declared";
 /// A declaration without a value gives the name no value.
@@ -139,3 +132,6 @@ pub(crate) const TRIVIA: &str =
 #[cfg(test)]
 pub(crate) const UNREAD_TEXT: &str =
     "text the lexer could not read as any token: `syntax_error` reads what the library said of it";
+
+/// What an import of every name of a module writes in place of a name.
+pub(crate) const EVERYTHING: &str = "*";

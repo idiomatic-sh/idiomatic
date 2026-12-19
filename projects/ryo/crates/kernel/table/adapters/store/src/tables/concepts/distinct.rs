@@ -1,7 +1,9 @@
-//! Row deduplication (`Tables::distinct`) and sorted unique-key iteration (`DistinctKeys`).
+//! Row deduplication (`WorkerTablesServicePort::distinct`) and sorted unique-key iteration (`DistinctKeys`).
 
-pub(crate) mod service;
-pub(crate) mod types;
+pub mod factory;
+pub mod interface;
+mod service;
+pub mod types;
 
 #[cfg(test)]
 mod service_test;

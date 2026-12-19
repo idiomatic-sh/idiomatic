@@ -1,5 +1,12 @@
 //! Declare catalog-wide relation and column identities from the closed membership list.
 
+use crate::cells::types::{FileId, Flag, Integer, NodeId};
+use crate::terms::types::{
+    DeclarationKind, DependencyKind, DependencyOrigin, MappingKind, Optionality, ParameterKind,
+    Symbol, ValueKind,
+};
+use ryo_table::table::types::ByteSpan;
+
 /// Hands the catalog to `$callback`, which is a macro that takes the three groups, each relation as its variant, module, row and column.
 /// `@declared` hands the same list with each relation's capability word after its column, to `$callback`, followed by `$forward` and a
 /// `;` when one is given.
@@ -117,11 +124,8 @@ macro_rules! relation_names {
     };
 }
 
-/// Declare the row record and its column identities in their public item module.
+/// Declare the row and column vocabulary at the catalog boundary.
 macro_rules! row_types {
-    (@for $declared:ident ; $($rest:tt)*) => {
-        row_types!($($rest)*);
-    };
     (item $item:ident, row { $( #[$row_doc:meta] )* $row:ident }, column { $( #[$column_doc:meta] )* $column:ident },
      expected $expected:tt, class $class:ident, scope $scope:ident, notes $notes:ident, form $($tail:tt)*) => {
         row_types!(@form [$(#[$row_doc])*] $row [$(#[$column_doc])*] $column; $($tail)*);
@@ -143,6 +147,18 @@ macro_rules! row_types {
     };
 }
 
+/// Declare each member’s marker, row and column from its descriptor.
+macro_rules! relation_members {
+    ($( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )*) => {
+        $($(
+            $crate::$module!(@marker);
+            $crate::$module!(row_types);
+        )*)*
+    };
+}
+
+each_relation!(relation_members);
+
 /// Define the relation and column identities from the admitted catalog.
 macro_rules! catalog_types {
     ($( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )*) => {
@@ -152,6 +168,6 @@ macro_rules! catalog_types {
         pub enum Relation { $( $( #[doc = stringify!($module)] $item, )* )* }
         /// Each relation and its typed column.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub enum Column { $( $( #[doc = stringify!($module)] $item(crate::$module::$column), )* )* }
+        pub enum Column { $( $( #[doc = stringify!($module)] $item(crate::catalog::schema::$column), )* )* }
     };
 }

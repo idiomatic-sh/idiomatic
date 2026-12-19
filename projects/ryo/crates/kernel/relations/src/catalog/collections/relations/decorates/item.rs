@@ -1,17 +1,23 @@
 //! The `decorates` relation: an attribute of a declaration that carries one, by the path it names and the arguments it passes, in its place.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::Decorates;
 
-use crate::cells::types::{FileId, Integer, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `decorates`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct Decorates;
+impl RelationDeclaration for Declaration {
+    type Item = Decorates;
+}
 
 /// The declaration of `decorates`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! decorates {
+    (@marker) => {
+        /// `decorates`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Decorates;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -54,5 +60,3 @@ macro_rules! decorates {
         }
     };
 }
-
-decorates!(row_types);

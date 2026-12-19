@@ -1,20 +1,17 @@
-//! Failures returned per request slot by [`super::interface::QueryUseCase`].
+//! Failures returned by [`super::interface::QueryUseCase`].
 
+use super::constants::MISSING_PARAMETER_MESSAGE;
+use super::types::{Boundary, FailedPort, RuleIdList};
 use crate::application::pipeline::errors::PipelineError;
-use crate::application::pipeline::types::Port;
-use crate::domain::admit::types::HostRowNumber;
-use crate::outbound::corpus::types::{FileSize, ReadFailure};
-use crate::outbound::memory::types::MemoryBytes;
-use crate::outbound::query_headings::types::Message;
-use ryo_engine::ProviderFault;
-use ryo_language::FilePath;
-use ryo_plan::RuleId;
-use ryo_relations::{HostColumnName, HostKind, HostRelationName, LanguageName};
-use ryo_ryoql::RefusedQuery;
-use ryo_table::Count;
+use crate::domain::decode::types::QueryPlurality;
+use crate::outbound::memory::errors::MemoryError;
+use ryo_plan::lower::schema::RuleId;
+use ryo_relations::description::types::{HostColumnName, HostKind, HostRelationName, LanguageName};
+use ryo_ryoql::check::types::RefusedQuery;
+use ryo_table::table::types::Count;
 use std::path::PathBuf;
 
-/// Why a single request in a `query` call was refused; other requests in the batch still answer.
+/// Why a query or tabular rows request was refused or failed during execution.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum QueryError {
     /// Two host relations share a name.
@@ -27,7 +24,7 @@ pub enum QueryError {
     #[error("{reason}")]
     Execution {
         /// Failure diagnostic text.
-        reason: Message,
+        reason: String,
     },
     /// A host cell has the wrong kind.
     #[error(
@@ -39,7 +36,7 @@ pub enum QueryError {
         /// Relation name.
         relation: HostRelationName,
         /// Zero-based row ordinal.
-        row: HostRowNumber,
+        row: usize,
         /// Column name.
         column: HostColumnName,
         /// Expected host kind.
@@ -56,7 +53,7 @@ pub enum QueryError {
         /// Relation name.
         relation: HostRelationName,
         /// Zero-based row ordinal.
-        row: HostRowNumber,
+        row: usize,
         /// Expected column count.
         expected: Count,
         /// Supplied cell count.
@@ -66,17 +63,26 @@ pub enum QueryError {
     #[error("{what}: {reason}")]
     Io {
         /// Port that failed.
-        what: Port,
+        what: FailedPort,
         /// Original failure diagnostic.
-        reason: ReadFailure,
+        reason: String,
     },
-    /// The run outgrew its memory budget.
-    #[error("memory budget exceeded: {used} bytes used, budget {budget} bytes")]
+    /// Language or admission setup refusal reported during tabular row execution.
+    #[error("{reason}")]
+    Language {
+        /// Diagnostic text.
+        reason: String,
+    },
+    /// The run outgrew its resident-memory budget.
+    #[error(
+        "the run holds {used} bytes and the budget is {budget}, in the rules {}",
+        RuleIdList(plans)
+    )]
     MemoryBudgetExceeded {
-        /// Measured resident memory.
-        used: MemoryBytes,
-        /// Configured budget.
-        budget: MemoryBytes,
+        /// Measured resident memory in bytes.
+        used: u64,
+        /// Configured budget in bytes.
+        budget: u64,
         /// Rule identifiers running when exceeded.
         plans: Vec<RuleId>,
     },
@@ -90,13 +96,7 @@ pub enum QueryError {
     #[error("{reason}")]
     ObservationBindings {
         /// Diagnostic text.
-        reason: Message,
-    },
-    /// An observation failed during execution.
-    #[error("{reason}")]
-    ObservationExecution {
-        /// Diagnostic text.
-        reason: Message,
+        reason: String,
     },
     /// A filesystem path is not valid UTF-8 text.
     #[error("path `{}` is not valid UTF-8 text", path.display())]
@@ -104,21 +104,13 @@ pub enum QueryError {
         /// Offending path.
         path: PathBuf,
     },
-    /// A project path is not usable.
-    #[error("unusable project path `{}`", path.as_ref())]
-    ProjectPath {
-        /// Offending path.
-        path: FilePath,
+    /// A query was refused during heading check or rows-mode rule lowering.
+    #[error("{reason}")]
+    Query {
+        /// Diagnostic text (prefixed with the rule identifier when several queries were run).
+        reason: String,
     },
-    /// A language provider failed.
-    #[error("language provider `{}` fault: {code}", provider.as_ref())]
-    Provider {
-        /// Producing language name.
-        provider: LanguageName,
-        /// Provider fault code.
-        code: ProviderFault,
-    },
-    /// Refusal port attributed a source span to the refused rule query.
+    /// Refusal attribution supplied a source span for a refused rule query.
     #[error("rule `{id}`: {}", error.message)]
     Rule {
         /// Rule identifier.
@@ -132,37 +124,73 @@ pub enum QueryError {
         /// Requested language name.
         name: LanguageName,
     },
-    /// A file or repository exceeded the size budget.
-    #[error("size {size} bytes exceeds budget {budget} bytes")]
-    TooLarge {
-        /// Observed byte size.
-        size: FileSize,
-        /// Permitted byte budget.
-        budget: FileSize,
-    },
     /// A rule cannot run and no span was attributed.
     #[error("rule `{id}`: {reason}")]
     Unrunnable {
         /// Rule identifier.
         id: RuleId,
         /// Diagnostic text.
-        reason: Message,
+        reason: String,
     },
 }
 
-impl From<PipelineError> for QueryError {
-    fn from(value: PipelineError) -> Self {
-        match value {
-            PipelineError::DuplicateHostRelation { name } => Self::DuplicateHostRelation { name },
-            PipelineError::Execution { reason } => Self::Execution { reason },
+impl From<(PipelineError, QueryPlurality)> for Boundary<QueryError> {
+    fn from((error, plurality): (PipelineError, QueryPlurality)) -> Self {
+        Self(match error {
+            PipelineError::Rule { id, error: refused } => {
+                let reason = match plurality {
+                    QueryPlurality::One => String::from(refused.message),
+                    QueryPlurality::Several => format!("rule `{id}`: {}", refused.message),
+                };
+                QueryError::Query { reason }
+            }
+            PipelineError::MissingParameter { id } => {
+                let reason = match plurality {
+                    QueryPlurality::One => MISSING_PARAMETER_MESSAGE.to_owned(),
+                    QueryPlurality::Several => format!("rule `{id}`: missing parameter"),
+                };
+                QueryError::Query { reason }
+            }
+            PipelineError::Execution { reason } => QueryError::Execution {
+                reason: reason.as_ref().to_owned(),
+            },
+            PipelineError::Io { what, reason } => QueryError::Io {
+                what: Boundary::from(what).0,
+                reason: String::from(reason),
+            },
+            PipelineError::PathNotText { path } => QueryError::PathNotText { path },
+            PipelineError::Unrunnable { id, reason } => QueryError::Unrunnable {
+                id,
+                reason: reason.as_ref().to_owned(),
+            },
+            other @ (PipelineError::DuplicateHostRelation { .. }
+            | PipelineError::HostCellKind { .. }
+            | PipelineError::HostRowWidth { .. }
+            | PipelineError::ObservationBindings { .. }
+            | PipelineError::SourceLanguage { .. }) => QueryError::Language {
+                reason: other.to_string(),
+            },
+        })
+    }
+}
+
+impl From<PipelineError> for Boundary<QueryError> {
+    fn from(error: PipelineError) -> Self {
+        Self(match error {
+            PipelineError::DuplicateHostRelation { name } => {
+                QueryError::DuplicateHostRelation { name }
+            }
+            PipelineError::Execution { reason } => QueryError::Execution {
+                reason: reason.as_ref().to_owned(),
+            },
             PipelineError::HostCellKind {
                 relation,
                 row,
                 column,
                 expected,
-            } => Self::HostCellKind {
+            } => QueryError::HostCellKind {
                 relation,
-                row,
+                row: usize::from(row),
                 column,
                 expected,
             },
@@ -171,32 +199,36 @@ impl From<PipelineError> for QueryError {
                 row,
                 expected,
                 given,
-            } => Self::HostRowWidth {
+            } => QueryError::HostRowWidth {
                 relation,
-                row,
+                row: usize::from(row),
                 expected,
                 given,
             },
-            PipelineError::Io { what, reason } => Self::Io { what, reason },
-            PipelineError::MemoryBudgetExceeded {
-                used,
-                budget,
-                plans,
-            } => Self::MemoryBudgetExceeded {
-                used,
-                budget,
-                plans,
+            PipelineError::Io { what, reason } => QueryError::Io {
+                what: Boundary::from(what).0,
+                reason: String::from(reason),
             },
-            PipelineError::MissingParameter { id } => Self::MissingParameter { id },
-            PipelineError::ObservationBindings { reason } => Self::ObservationBindings { reason },
-            PipelineError::ObservationExecution { reason } => Self::ObservationExecution { reason },
-            PipelineError::PathNotText { path } => Self::PathNotText { path },
-            PipelineError::ProjectPath { path } => Self::ProjectPath { path },
-            PipelineError::Provider { provider, code } => Self::Provider { provider, code },
-            PipelineError::Rule { id, error } => Self::Rule { id, error },
-            PipelineError::SourceLanguage { name } => Self::SourceLanguage { name },
-            PipelineError::TooLarge { size, budget } => Self::TooLarge { size, budget },
-            PipelineError::Unrunnable { id, reason } => Self::Unrunnable { id, reason },
-        }
+            PipelineError::MissingParameter { id } => QueryError::MissingParameter { id },
+            PipelineError::ObservationBindings { reason } => QueryError::ObservationBindings {
+                reason: reason.as_ref().to_owned(),
+            },
+            PipelineError::PathNotText { path } => QueryError::PathNotText { path },
+            PipelineError::Rule { id, error } => QueryError::Rule { id, error },
+            PipelineError::SourceLanguage { name } => QueryError::SourceLanguage { name },
+            PipelineError::Unrunnable { id, reason } => QueryError::Unrunnable {
+                id,
+                reason: reason.as_ref().to_owned(),
+            },
+        })
+    }
+}
+
+impl From<MemoryError> for Boundary<QueryError> {
+    fn from(error: MemoryError) -> Self {
+        Self(QueryError::Io {
+            what: FailedPort::Memory,
+            reason: error.to_string(),
+        })
     }
 }

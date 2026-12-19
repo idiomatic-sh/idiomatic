@@ -1,0 +1,93 @@
+description = "Prove replacement through the production build."
+why = "Each row checks the entire observable outcome."
+content = '''
+//! Prove replacement through the production build.
+
+compile_error!("TM: import Case, CaseName, Expect, Word and run for the case table");
+
+{% if scaffold | default(false) %}
+use super::interface::{ {{- part | pascal }}EntryServicePort, {{ part | pascal }}Inputs, {{ part | pascal }}Request};
+
+struct Fixture<W> {
+    workflow: W,
+    inputs: {{ part | pascal }}Inputs,
+    request: {{ part | pascal }}Request,
+}
+{% endif %}
+type Input = Fixture<compile_error!("TM: supply a replaceable {{ part | pascal }}UseCase")>;
+type Value = compile_error!("TM: supply the expected value type");
+type Failure = compile_error!("TM: supply the failure type");
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("uses the supplied workflow"),
+        word: Word::Succeeds,
+        input: compile_error!("TM: provide a baseline workflow and request"),
+        expect: Expect::Value(compile_error!("TM: specify the exact baseline answer")),
+    },
+    Case {
+        name: CaseName("replacing the workflow changes the answer"),
+        word: Word::Succeeds,
+        input: compile_error!("TM: replace only the workflow and repeat the same request"),
+        expect: Expect::Value(compile_error!("TM: specify the different answer from the replacement")),
+    },
+];
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    let entry = super::composition::build(input.workflow, input.inputs);
+    entry.{{ part }}(input.request)
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource captured from the entry path." }
+part = { type = "identifier", from = "directory-name", description = "The operation name." }
+
+[given]
+file = "src/resources/maps/locate/composition_test.rs"
+params = { resource = "maps", part = "locate" }
+
+[[scenarios]]
+id = "completed"
+scenario = "The entry supplies the required declarations."
+given.files."src/resources/maps/locate/composition_test.rs" = '''
+struct Fixture<W> { workflow: W, inputs: LocateInputs, request: LocateRequest }
+type Input = Fixture<Replacement>;
+type Value = LocateReport;
+type Failure = LocateError;
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { name: CaseName("baseline"), word: Word::Succeeds, input: baseline, expect: Expect::Value(ORIGINAL) },
+    Case { name: CaseName("replacement"), word: Word::Succeeds, input: replacement, expect: Expect::Value(CHANGED) },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    let entry = super::composition::build(input.workflow, input.inputs);
+    entry.locate(input.request)
+}
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "missing-declaration"
+scenario = "The entry omits required declarations."
+given.files."src/resources/maps/locate/composition_test.rs" = '''
+struct Fixture<W> { workflow: W, inputs: LocateInputs, request: LocateRequest }
+type Input = Fixture<Replacement>;
+type Value = LocateReport;
+type Failure = LocateError;
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    let entry = super::composition::build(input.workflow, input.inputs);
+    entry.locate(input.request)
+}
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [
+  { rule = "composition-test#template", path = "src/resources/maps/locate/composition_test.rs" },
+]

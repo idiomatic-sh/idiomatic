@@ -1,75 +1,71 @@
-//! Semantic cell ordering and validation helpers for ordered-match and as-of keys.
-use super::schema::{Key, SemanticKey};
+//! Merge ordered keys, rejecting duplicates before yielding the first pair.
+use super::interface::OrderedMatchKeysServicePort;
+use super::schema::MergeOutcome;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
-    Part, SignedWord, Spelling,
+    OrderedKey, OrderedMatchRows,
 };
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_symbols::{Dictionary, Lookup as _};
-use ryo_table::{CellKind, CellWord, ColumnRead};
-use std::cmp::Ordering;
+use instrumentation::Instruments;
 
-/// Borrow the semantic value of an already validated cell.
-pub(crate) fn part(dictionary: &Dictionary, kind: CellKind, word: CellWord) -> Part<'_> {
-    match kind {
-        CellKind::Symbol => Part::Text(Spelling(
-            dictionary
-                .text(crate::operator_catalog::concepts::columns::service::low_ordinal(word))
-                .into(),
-        )),
-        CellKind::Number => Part::Number(SignedWord(u64::from(word).cast_signed())),
-        CellKind::File | CellKind::Node | CellKind::Span | CellKind::Flag => Part::Word(word),
+/// Worker-selected merger with one measurement per complete merge.
+#[derive(Clone)]
+pub(super) struct OrderedMatchKeysService<I> {
+    /// Recorder selected at composition.
+    kit: I,
+}
+impl<I: Instruments> OrderedMatchKeysService<I> {
+    /// Retain this recorder across input pairs.
+    pub(super) const fn new(kit: I) -> Self {
+        Self { kit }
     }
 }
-
-/// Every input symbol must be valid, even when no other key requires comparison.
-pub(crate) fn checked_semantic_key<'a, Cursor>(
-    key: Key<'a, Cursor>,
-    symbols: &'a Dictionary,
-    kinds: &'a [CellKind],
-) -> Result<SemanticKey<'a, Cursor>, OperatorFault>
-where
-    Cursor: ColumnRead,
-{
-    for (&column, &kind) in key.columns.iter().zip(kinds) {
-        if kind == CellKind::Symbol && u64::from(column.at(key.row)) >= u64::from(symbols.count()) {
-            return Err(OperatorFault::ShapeMismatch);
+impl<I: Instruments> OrderedMatchKeysServicePort for OrderedMatchKeysService<I> {
+    fn merge_keys<'a, K>(
+        &'a self,
+        left: &'a [OrderedKey<K>],
+        right: &'a [OrderedKey<K>],
+    ) -> Result<impl Iterator<Item = OrderedMatchRows> + 'a, OperatorFault>
+    where
+        K: Ord + 'a,
+    {
+        let point = concat!(module_path!(), stringify!(::merge_keys)).into();
+        let span = self.kit.span(point);
+        for side in [right, left] {
+            if side.windows(2).any(|pair| {
+                matches!(pair, [first, second] if first.key == second.key
+                    && first.point.order == second.point.order)
+            }) {
+                self.kit.outcome(point, MergeOutcome::Failed.into());
+                return Err(OperatorFault::DuplicateOrder);
+            }
         }
-    }
-    Ok(SemanticKey {
-        key,
-        symbols,
-        kinds,
-    })
-}
-
-impl<Cursor: ColumnRead> Ord for SemanticKey<'_, Cursor> {
-    fn cmp(&self, other: &Self) -> Ordering {
-        let left = self
-            .key
-            .columns
-            .iter()
-            .zip(self.kinds)
-            .map(|(&column, &kind)| part(self.symbols, kind, column.at(self.key.row)));
-        let right = other
-            .key
-            .columns
-            .iter()
-            .zip(other.kinds)
-            .map(|(&column, &kind)| part(other.symbols, kind, column.at(other.key.row)));
-        left.cmp(right)
-    }
-}
-
-impl<Cursor: ColumnRead> PartialOrd for SemanticKey<'_, Cursor> {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl<Cursor: ColumnRead> PartialEq for SemanticKey<'_, Cursor> {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other).is_eq()
+        let mut remaining = right.iter().peekable();
+        let mut matches = left.iter().filter_map(move |entry| {
+            while remaining
+                .next_if(|candidate| {
+                    candidate.key < entry.key
+                        || (candidate.key == entry.key
+                            && candidate.point.order <= entry.point.order)
+                })
+                .is_some()
+            {}
+            remaining
+                .next_if(|candidate| candidate.key == entry.key)
+                .map(|matched| OrderedMatchRows {
+                    left: entry.point.row,
+                    right: matched.point.row,
+                })
+        });
+        let mut span = Some(span);
+        let kit = &self.kit;
+        Ok(std::iter::from_fn(move || {
+            let pair = matches.next();
+            if pair.is_none()
+                && let Some(_span) = span.take()
+            {
+                kit.outcome(point, MergeOutcome::Succeeded.into());
+            }
+            pair
+        }))
     }
 }
-
-impl<Cursor: ColumnRead> Eq for SemanticKey<'_, Cursor> {}

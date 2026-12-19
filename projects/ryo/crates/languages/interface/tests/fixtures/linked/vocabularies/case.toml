@@ -1,0 +1,31 @@
+format = 1
+corpus = "Language interface linked grammar contracts"
+corpus_revision = "ab504d00c1e4f0c009e71bdf7c09f51979401d31"
+engine_revision = "ab504d00c1e4f0c009e71bdf7c09f51979401d31"
+workload = "Export a numbered grammar followed by a file-facts grammar with no declared slots."
+producer = "Two language registrations using the numbered and connection test adapters. The handwritten slot list preserves the empty field and the second language."
+
+[components]
+"language.linked_vocabularies" = "src/connection/concepts/languages/service.rs"
+
+[operations]
+"language.linked_vocabularies" = 1
+
+[expected_outputs]
+"language.linked_vocabularies" = ["ordered-grammars"]
+
+[[points]]
+operation = "language.linked_vocabularies"
+point = "language.linked_vocabularies"
+calls = 1
+counts = { languages = 2 }
+
+[[files]]
+path = "registrations.txt"
+roles = ["input"]
+sha256 = "16a941d1ac9d5ae8e0a847a0b36ac84b44a8917e5415ab8a101a88f1ea709231"
+
+[[files]]
+path = "grammar.txt"
+roles = ["expected"]
+sha256 = "8da211ee1159594acbf6c80b5cce175778867aa7099c4f4bf2132c9b74076d3c"

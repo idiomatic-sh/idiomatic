@@ -65,7 +65,22 @@ const COUNTED_PROBE: Probe<Counted> = Probe::new(Counted);
 
 #[inline(never)]
 fn off_step(value: u64) -> u64 {
-    OFF_PROBE.step(value)
+    OFF_PROBE
+        .instruments
+        .measure_result(POINT, || {
+            Ok::<_, std::convert::Infallible>(OFF_PROBE.step(value))
+        })
+        .unwrap_or_else(|never| match never {})
+}
+
+#[inline(never)]
+fn span_step(value: u64) -> u64 {
+    let guard = OFF_PROBE.instruments.span(POINT);
+    let mut items = (1..=2).map(move |offset| {
+        let _guard = &guard;
+        value.wrapping_add(offset)
+    });
+    items.next().unwrap()
 }
 
 #[inline(never)]
@@ -96,10 +111,16 @@ fn off_probe(size: u64) -> u64 {
     probe_region(black_box(off_step), size)
 }
 
+#[divan::bench(args = [SIZE, 4 * SIZE])]
+fn span_probe(size: u64) -> u64 {
+    probe_region(black_box(span_step), size)
+}
+
 fn step(name: &str) -> io::Result<Step> {
     match name {
         "bare" => Ok(bare_step),
         "off" => Ok(off_step),
+        "span" => Ok(span_step),
         "counted" => Ok(counted_step),
         "allocating" => Ok(allocating_step),
         _ => Err(io::Error::other("unknown instruction/allocation control")),
@@ -124,11 +145,8 @@ fn main() -> io::Result<()> {
             let blocks = dhat::HeapStats::get().total_blocks - before;
             println!("answer={answer} allocations={blocks}");
         }
-        [flag] if flag == "--same-code" => {
-            println!(
-                "{}",
-                std::ptr::fn_addr_eq(bare_step as Step, off_step as Step)
-            );
+        [flag, mode] if flag == "--same-code" => {
+            println!("{}", std::ptr::fn_addr_eq(bare_step as Step, step(mode)?));
         }
         _ => divan::main(),
     }

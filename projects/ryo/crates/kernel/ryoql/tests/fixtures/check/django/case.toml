@@ -9,7 +9,59 @@ source_sha256 = "3a3a1b115c2ce3d5f9d0dd3fc9fe8c5d08ca68d061c9c7eefa6fee74b4120b0
 workload = "Django Ruff gate (413 rules, Python 3.10). LOG009 and 12 imported sources plus E902 were observed at the original root/fragment reader in the checked image. The build-139 public Rust compiler separately recorded step ranges, fragment signatures, admission and ordered summary on those exact bytes."
 request_sha256 = "919b6bfc8ebd409a0bb1b451e87bb6d56195c38920289aaf0e6d60739489d3ef"
 findings_sha256 = "1858fb82ef872d808bd25673c55cf01d1a457624b37c0c0a3bf91667a4bce45b"
+[entry_clocks]
+"ryoql.local-input" = "ryo_ryoql::observation_inputs::service::validate_local_input"
+"ryoql.condition-site" = "ryoql.check.locate"
+"ryoql.validate-linked" = "ryoql.check.validate"
+"ryoql.syntax.read" = "ryoql.syntax.read"
+
+[components]
+"ryoql.module-program" = "src/program_text/service.rs"
+"ryoql.validate-linked" = "src/validation/service.rs"
+"ryoql.call-tokens" = "src/query_tokens/service.rs"
+"ryoql.expression" = "src/query_syntax/service.rs"
+"ryoql.emit-line" = "src/program_line/service.rs"
+"ryoql.identities" = "src/program/service.rs"
+"ryoql.root-program" = "src/program_text/service.rs"
+"ryoql.select-remap" = "src/remapping/service.rs"
+"ryoql.arguments" = "src/fragment_binding/service.rs"
+"ryoql.call-link" = "src/linking/service.rs"
+"ryoql.first-use" = "src/operation_shapes/service.rs"
+"ryoql.missing-emit" = "src/validation/service.rs"
+"ryoql.root-link" = "src/expanding/service.rs"
+"ryoql.root-sites" = "src/rooting/service.rs"
+"ryoql.fragment-signature" = "src/checking/service.rs"
+"ryoql.input-columns" = "src/observation_inputs/service.rs"
+"ryoql.local-input" = "src/observation_inputs/service.rs"
+"ryoql.parse.rules" = "src/parse/service.rs"
+"ryoql.syntax.read" = "src/ryo_ql_syntax/service.rs"
+"ryoql.summary" = "src/check/service.rs"
+"ryoql.locate" = "src/kind_conditions/service.rs"
+"ryoql.condition-site" = "src/kind_conditions/service.rs"
+
 [operations]
+"ryoql.module-program" = 1
+"ryoql.validate-linked" = 1
+"ryoql.call-tokens" = 1
+"ryoql.expression" = 1
+"ryoql.emit-line" = 1
+"ryoql.identities" = 1
+"ryoql.root-program" = 1
+"ryoql.select-remap" = 1
+"ryoql.arguments" = 1
+"ryoql.call-link" = 1
+"ryoql.first-use" = 1
+"ryoql.missing-emit" = 1
+"ryoql.root-link" = 1
+"ryoql.root-sites" = 1
+"ryoql.fragment-signature" = 1
+"ryoql.input-columns" = 1
+"ryoql.local-input" = 1
+"ryoql.parse.rules" = 1
+"ryoql.syntax.read" = 1
+"ryoql.summary" = 1
+"ryoql.locate" = 1
+"ryoql.condition-site" = 1
 "ryoql.query_tokens" = 2
 "ryoql.query_syntax" = 2
 "ryoql.program" = 2
@@ -39,6 +91,26 @@ findings_sha256 = "1858fb82ef872d808bd25673c55cf01d1a457624b37c0c0a3bf91667a4bce
 # operations.rs.in ef79588d50a97ad36d0fb13cadd11c0c4f0d6f7adc096405b4678c17ce8f3514
 # phases.rs.in 09df06b9a11c1d0b70beb90d7fb12acf225c43592f8981e30258ee79784f1a77
 [[files]]
+path = "controls/module.list"
+roles = ["input"]
+sha256 = "46a08c59cd2c96a717d0356185cd2b2abbf1c58a0d802fbf012e62dfd5dfffec"
+
+[[files]]
+path = "controls/keep.ryoql"
+roles = ["input"]
+sha256 = "b16046defcbd0ebcb3394b8e495dfa05993db6b7848625a249d96e5ebb1cb412"
+
+[[files]]
+path = "controls/invoke.ryoql"
+roles = ["input"]
+sha256 = "e5642786406c13661fa71e02be418c485c7ab9a8dab3e3672f44b723d5992514"
+
+[[files]]
+path = "controls/locate.word"
+roles = ["input"]
+sha256 = "ba5af93e304eafe09c14120d809004171052cbfa25421d44fa44f04ad3c04a65"
+
+[[files]]
 path = "controls/front-refusals.capture"
 roles = ["expected"]
 sha256 = "35fb530a9b44f02833adf9a5c8acb55c1552db759edbec541316deb7f349db6c"
@@ -47,6 +119,11 @@ sha256 = "35fb530a9b44f02833adf9a5c8acb55c1552db759edbec541316deb7f349db6c"
 path = "controls/E902.ryoql"
 roles = ["input"]
 sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
+
+[[files]]
+path = "bindings.capture"
+roles = ["expected"]
+sha256 = "2b5f66be9bd2da03cf361880305ecd02f850d18c7fe656f4a36a434914b1e816"
 
 [[files]]
 path = "expected.capture"
@@ -178,6 +255,12 @@ point = "ryoql.syntax.fragment"
 calls = 12
 counts = {}
 
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::program_text::service::fragment_program"
+calls = 12
+counts = {}
+
 [[files]]
 path = "named-schema.capture"
 roles = ["input"]
@@ -208,10 +291,16 @@ point = "ryoql.syntax.fragment"
 calls = 12
 counts = {}
 
+[[points]]
+operation = "ryoql.parse.modules"
+point = "ryo_ryoql::program_text::service::fragment_program"
+calls = 12
+counts = {}
+
 [[files]]
 path = "front.capture"
 roles = ["expected"]
-sha256 = "07394b38273f329abe128da322f96cd60d53bf5a5ca0895b2c6c025fde171ae0"
+sha256 = "30601a2f86448b3d931ea2be840edfedecb649e70c097376181398a1d4dbf72d"
 
 [[points]]
 operation = "ryoql.binding"
@@ -263,6 +352,12 @@ calls = 24
 counts = {}
 
 [[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::program_text::service::fragment_program"
+calls = 24
+counts = {}
+
+[[points]]
 operation = "ryoql.checking"
 point = "ryoql.check"
 calls = 3
@@ -308,6 +403,12 @@ counts = {}
 [[points]]
 operation = "ryoql.checking"
 point = "ryoql.syntax.fragment"
+calls = 24
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::program_text::service::fragment_program"
 calls = 24
 counts = {}
 
@@ -357,6 +458,12 @@ counts = {}
 [[points]]
 operation = "ryoql.conditions"
 point = "ryoql.syntax.fragment"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::program_text::service::fragment_program"
 calls = 12
 counts = {}
 
@@ -416,6 +523,12 @@ calls = 12
 counts = {}
 
 [[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::program_text::service::fragment_program"
+calls = 12
+counts = {}
+
+[[points]]
 operation = "ryoql.linking"
 point = "ryoql.check"
 calls = 2
@@ -461,6 +574,12 @@ counts = {}
 [[points]]
 operation = "ryoql.linking"
 point = "ryoql.syntax.fragment"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::program_text::service::fragment_program"
 calls = 12
 counts = {}
 
@@ -547,6 +666,12 @@ counts = {}
 [[points]]
 operation = "ryoql.operation_shapes"
 point = "ryoql.syntax.fragment"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::program_text::service::fragment_program"
 calls = 12
 counts = {}
 
@@ -606,6 +731,12 @@ calls = 12
 counts = {}
 
 [[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::program_text::service::fragment_program"
+calls = 12
+counts = {}
+
+[[points]]
 operation = "ryoql.program_text"
 point = "ryoql.syntax.read"
 calls = 1
@@ -661,6 +792,12 @@ calls = 12
 counts = {}
 
 [[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::program_text::service::fragment_program"
+calls = 12
+counts = {}
+
+[[points]]
 operation = "ryoql.rooting"
 point = "ryoql.check"
 calls = 2
@@ -706,6 +843,12 @@ counts = {}
 [[points]]
 operation = "ryoql.rooting"
 point = "ryoql.syntax.fragment"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::program_text::service::fragment_program"
 calls = 12
 counts = {}
 
@@ -801,6 +944,12 @@ point = "ryoql.syntax.fragment"
 calls = 12
 counts = {}
 
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::program_text::service::fragment_program"
+calls = 12
+counts = {}
+
 
 [[points]]
 operation = "ryoql.query_syntax"
@@ -848,6 +997,12 @@ counts = {}
 [[points]]
 operation = "ryoql.query_syntax"
 point = "ryoql.syntax.fragment"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::program_text::service::fragment_program"
 calls = 12
 counts = {}
 
@@ -901,3 +1056,1305 @@ point = "ryoql.syntax.fragment"
 calls = 12
 counts = {}
 
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::program_text::service::fragment_program"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "ryoql.locate"
+point = "ryoql.check.locate"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.summary"
+point = "ryoql.check.summary"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.read"
+point = "ryoql.syntax.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.parse.rules"
+point = "ryoql.parse.rules"
+calls = 1
+counts = { rows_in = 2, rows_out = 2 }
+outcomes = { parsed = 2 }
+
+[[points]]
+operation = "ryoql.input-columns"
+point = "ryo_ryoql::observation_inputs::service::validate_local_input"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.fragment-signature"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.root-sites"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.root-link"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.missing-emit"
+point = "ryo_ryoql::validation::service::check_program_outputs"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::validation::service::check_program_outputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::validation::service::check_program_outputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::validation::service::check_program_outputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::validation::service::check_program_outputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::validation::service::check_program_outputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::validation::service::check_program_outputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::validation::service::check_program_outputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::validation::service::check_program_outputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::validation::service::check_program_outputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::validation::service::check_program_outputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::validation::service::check_program_outputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::validation::service::check_program_outputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::validation::service::check_program_outputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.first-use"
+point = "ryo_ryoql::operation_shapes::service::operators_used"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::operation_shapes::service::operators_used"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::operation_shapes::service::operators_used"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.call-link"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 16
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.arguments"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
+calls = 16
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "ryoql.select-remap"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.module-program"
+point = "ryo_ryoql::program_text::service::fragment_program"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.root-program"
+point = "ryo_ryoql::program_text::service::program"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.root"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::program_text::service::program"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::program_text::service::program"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryo_ryoql::program_text::service::program"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_text"
+point = "ryo_ryoql::program_text::service::program"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryo_ryoql::program_text::service::program"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.read"
+point = "ryo_ryoql::program_text::service::program"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.identities"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.root"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.read"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.emit-line"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.root"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.read"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_text"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.expression"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.root"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "ryoql.parse.modules"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 240
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 491
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 491
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.read"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 5
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.program_text"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.call-tokens"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 116
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.root"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.parse.modules"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 114
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 232
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 232
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.read"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 116
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 116
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 116
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 116
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 116
+counts = {}
+
+[[points]]
+operation = "ryoql.program_text"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 116
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 116
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 116
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 116
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 116
+counts = {}
+
+[expected_outputs]
+"ryoql.module-program" = ["written-module-signature", "written-module-output-columns"]
+"ryoql.validate-linked" = ["linked-admission-and-parameters"]
+"ryoql.call-tokens" = ["written-call-expression"]
+"ryoql.expression" = ["written-call-expression"]
+"ryoql.emit-line" = ["written-emit-subject-key-range"]
+"ryoql.identities" = ["step-identities"]
+"ryoql.root-program" = ["parsed-roots", "step-names-and-source-offsets"]
+"ryoql.select-remap" = ["bound-input-and-scalar"]
+"ryoql.arguments" = ["bound-input-and-scalar"]
+"ryoql.call-link" = ["import-and-call-sites"]
+"ryoql.first-use" = ["first-use-operator-roles"]
+"ryoql.missing-emit" = ["missing-emit-location"]
+"ryoql.root-link" = ["ordered-expanded-step-names", "linked-origin-and-trace-depth"]
+"ryoql.root-sites" = ["root-emit-attribution", "linked-origin-and-trace-depth"]
+"ryoql.fragment-signature" = ["duplicate-output-column-and-declaration-origin"]
+"ryoql.input-columns" = ["duplicate-column"]
+"ryoql.local-input" = ["local-column-refusal"]
+"ryoql.parse.rules" = ["parsed-roots", "step-names-and-source-offsets"]
+"ryoql.syntax.read" = ["parsed-roots", "step-names-and-source-offsets"]
+"ryoql.summary" = ["relation-summary", "operator-summary"]
+"ryoql.locate" = ["comparison-location"]
+"ryoql.condition-site" = ["comparison-location"]
+"ryoql.query_tokens" = ["written-call-argument-labels"]
+"ryoql.query_syntax" = ["root-select-and-call-expressions"]
+"ryoql.program" = ["fragment-identity-boundaries"]
+"ryoql.validation" = ["reject-unregistered-source"]
+"ryoql.rooting" = ["root-emit-attribution"]
+"ryoql.remapping" = ["hygienic-step-identities"]
+"ryoql.program_text" = ["truncated-captured-statement"]
+"ryoql.program_line" = ["written-emit-subject-key-range"]
+"ryoql.operation_shapes" = ["first-use-operator-roles"]
+"ryoql.observation_inputs" = ["reject-shadowed-observation-source"]
+"ryoql.linking" = ["linked-origin-and-trace-depth"]
+"ryoql.expanding" = ["ordered-expanded-step-names"]
+"ryoql.conditions" = ["unique-and-ambiguous-kind-sites"]
+"ryoql.checking" = ["duplicate-output-column-and-declaration-origin", "checked-fragment-output-columns"]
+"ryoql.binding" = ["missing-required-scalar-and-call-origin", "bound-fragment-input-spans"]
+"ryoql.check" = ["parsed-roots", "step-names-and-source-offsets", "all-imported-signatures", "checked-admission", "relation-summary", "operator-summary"]
+"ryoql.parse.modules" = ["all-imported-signatures"]
+"ryoql.syntax.root" = ["parsed-roots", "step-names-and-source-offsets"]
+
+[[points]]
+operation = "ryoql.validate-linked"
+point = "ryoql.check.validate"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.validate-linked"
+point = "ryo_ryoql::validation::service::check_program_outputs"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.condition-site"
+point = "ryoql.check.locate"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.local-input"
+point = "ryo_ryoql::observation_inputs::service::validate_local_input"
+calls = 1
+counts = {}

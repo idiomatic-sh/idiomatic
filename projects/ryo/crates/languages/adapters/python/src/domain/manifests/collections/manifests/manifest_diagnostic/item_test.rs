@@ -1,9 +1,12 @@
 //! The `manifest_diagnostic` item's cases, every row in full: where a manifest the tool cannot read or whose metadata it refuses is
 //! wrong, and why.
-
 use super::item::ManifestDiagnosticItem;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::projects::{Reading, Show, Shown, WITH_A_BROKEN_MANIFEST, WORKSPACE, reading};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::project;
+use crate::fixtures::project::{Reading, Show, Shown, WITH_A_BROKEN_MANIFEST, WORKSPACE};
+use ryo_language::ManifestDiagnosticRow;
+use ryo_language::Relation;
 
 /// The manifests and files of a repository: each file with its path and its text.
 type Input = &'static [(&'static str, &'static str)];
@@ -50,7 +53,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-impl Show for ryo_language::ManifestDiagnosticRow {
+impl Show for ManifestDiagnosticRow {
     /// The file and span, then each column of text.
     fn show(&self, shown: &Shown<'_>) -> String {
         format!(
@@ -68,10 +71,16 @@ impl Show for ryo_language::ManifestDiagnosticRow {
 }
 
 fn subject(files: Input) -> Value {
-    reading::<ManifestDiagnosticItem>(files)
+    project::reading::<ManifestDiagnosticItem, _>(&crate::fixtures::manifest::worker(), files)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(
+        &crate::fixtures::manifest::worker(),
+        &ManifestDiagnosticItem,
+        Relation::ManifestDiagnostic,
+        CASES,
+    );
 }

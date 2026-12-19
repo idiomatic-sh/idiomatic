@@ -1,15 +1,23 @@
 //! Original comparison operands use the typed expression evaluator with build-139 verdicts.
 #![cfg(test)]
 use super::fixtures::{Unread, Worker};
-use crate::compare::{
-    concepts::binding::service::bind_pure,
-    service::{CompareService, projected_pure, selected_pure},
-    types::Scalar,
-};
-use crate::{Comparator, Function, Resources as _};
+use crate::compare::concepts::binding::service_test::PureBinder;
+use crate::compare::interface::CompareServicePort as _;
+use crate::compare::service_test::comparators::fixtures::PureComparison;
+use crate::compare::types::Comparator;
+use crate::compare::types::Function;
+use crate::compare::types::PlanConstant;
+use crate::compare::types::PlanExpression;
+use crate::compare::types::PlanNumber;
+use crate::compare::types::PredicateOutcome;
+use crate::compare::types::{Membership, Scalar};
+use crate::file_resources::interface::FileResourcesServicePort as _;
+use Cell::{Flag, Text, Whole};
+use Comparator::{Equal, Greater, GreaterOrEqual, Less, NotEqual};
 use instrumentation::Off;
-use ryo_symbols::Intern as _;
-use ryo_table::CellKind;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::table::types::{CellKind, CellWord, DirectSlice, RowNumber};
 
 /// Original operand type before the caller interns and binds it.
 #[derive(Clone, Copy)]
@@ -21,23 +29,26 @@ pub(super) enum Cell<'a> {
     /// Boolean cell.
     Flag(bool),
 }
-pub(super) fn operand(cell: Cell<'_>, worker: &mut Worker) -> Scalar {
+pub(super) fn operand(cell: Cell<'_>, worker: &mut Worker<impl InternServicePort>) -> Scalar {
     match cell {
         Text(text) => Scalar::Value(
             CellKind::Symbol,
-            u64::from(u32::from(worker.symbols().intern(text.as_bytes().into()))).into(),
+            u64::from(u32::from(worker.intern_word(text.as_bytes().into()))).into(),
         ),
         Whole(number) => Scalar::Value(CellKind::Number, number.cast_unsigned().into()),
         Flag(state) => Scalar::Value(CellKind::Flag, u64::from(state).into()),
     }
 }
-pub(super) fn verdict(expr: &Scalar, worker: &mut Worker) -> bool {
-    selected_pure::<Unread>(expr, &[], &[], worker).expect("valid scalar operands")
-        == crate::PredicateOutcome::Holds
+pub(super) fn verdict(expr: &Scalar, worker: &mut Worker<impl InternServicePort>) -> bool {
+    PureComparison(crate::compare::factory::new(
+        crate::run_factory::native_evaluation(&Off),
+        Off,
+    ))
+    .selected_pure::<Unread>(expr, &[], &[], worker)
+    .expect("valid scalar operands")
+        == PredicateOutcome::Holds
 }
 
-use Cell::{Flag, Text, Whole};
-use Comparator::{Equal, Greater, GreaterOrEqual, Less, NotEqual};
 const EQUALITY: &str = "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/equality/item_test.rs";
 const ORDERING: &str = "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/ordering/item_test.rs";
 const MEMBERSHIP: &str = "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/membership/item_test.rs";
@@ -151,7 +162,7 @@ const EXAMPLES: &[Example] = &[
 ];
 #[test]
 fn original_equality_order_and_membership() {
-    let mut worker = Worker::empty();
+    let mut worker = Worker::empty(crate::kernel_fixture::symbols(Off));
     for &(source, label, op, left, right, expected) in EXAMPLES {
         let expr = Scalar::Compare(
             op,
@@ -168,9 +179,9 @@ fn original_equality_order_and_membership() {
             Box::new(operand(left, &mut worker)),
             vec![operand(right, &mut worker)],
             if negated {
-                crate::compare::types::Membership::Outside
+                Membership::Outside
             } else {
-                crate::compare::types::Membership::Inside
+                Membership::Inside
             },
         );
         crate::cases::check(MEMBERSHIP, label, &true, &verdict(&expr, &mut worker));
@@ -179,7 +190,7 @@ fn original_equality_order_and_membership() {
 
 #[test]
 fn integer_successor_crosses_the_whole_number_range() {
-    let mut worker = Worker::empty();
+    let mut worker = Worker::empty(crate::kernel_fixture::symbols(Off));
     let mut observations = Vec::new();
     for (number, text) in [
         (i64::MAX, "9223372036854775808"),
@@ -207,20 +218,23 @@ fn integer_successor_crosses_the_whole_number_range() {
 
 /// A column whose original captured words are selected by the actual row ordinal.
 #[derive(Clone, Copy)]
-struct Words<'a>(&'a [ryo_table::CellWord]);
-impl ryo_table::ColumnRead for Words<'_> {
-    fn at(&self, row: ryo_table::RowNumber) -> ryo_table::CellWord {
+struct Words<'a>(&'a [CellWord]);
+impl ColumnReadServicePort for Words<'_> {
+    fn at(&self, row: RowNumber) -> CellWord {
         self.0[usize::try_from(u32::from(row)).expect("fixture ordinal fits")]
+    }
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
     }
 }
 
 #[test]
 fn compares_with_the_current_rows_pattern() {
     const SOURCE: &str = "crates/ryo/crates/operators/src/domain/comparing/service_test.rs";
-    let mut worker = Worker::empty();
+    let mut worker = Worker::empty(crate::kernel_fixture::symbols(Off));
     let [main, glob_m, glob_o, bracket] = ["main", "m*", "o*", "["].map(|text| {
-        ryo_table::CellWord::from(u64::from(u32::from(
-            worker.symbols().intern(text.as_bytes().into()),
+        CellWord::from(u64::from(u32::from(
+            worker.intern_word(text.as_bytes().into()),
         )))
     });
     let column = |index: u32| Scalar::Column(0.into(), index.into(), CellKind::Symbol);
@@ -229,8 +243,13 @@ fn compares_with_the_current_rows_pattern() {
     let patterns = [glob_m, glob_o];
     let rows = [vec![Words(&names), Words(&patterns)]];
     let verdicts = [0_u32, 1].map(|row| {
-        selected_pure(&dynamic, &rows, &[row.into()], &mut worker).expect("valid glob")
-            == crate::PredicateOutcome::Holds
+        PureComparison(crate::compare::factory::new(
+            crate::run_factory::native_evaluation(&Off),
+            Off,
+        ))
+        .selected_pure(&dynamic, &rows, &[row.into()], &mut worker)
+        .expect("valid glob")
+            == PredicateOutcome::Holds
     });
     crate::cases::check(
         SOURCE,
@@ -241,13 +260,17 @@ fn compares_with_the_current_rows_pattern() {
     let invalid = Scalar::Call(Function::Matches, vec![column(0), column(0)]);
     let invalid_column = [bracket];
     let refused = matches!(
-        selected_pure(
+        PureComparison(crate::compare::factory::new(
+            crate::run_factory::native_evaluation(&Off),
+            Off
+        ))
+        .selected_pure(
             &invalid,
             &[vec![Words(&invalid_column)]],
             &[0.into()],
             &mut worker
         ),
-        Err(crate::OperatorFault::InvalidPattern { .. })
+        Err(crate::operator_catalog::errors::OperatorFault::InvalidPattern(_))
     );
     crate::cases::check(
         SOURCE,
@@ -261,10 +284,10 @@ fn compares_with_the_current_rows_pattern() {
 fn compares_a_fixed_name_to_the_original_three_rows() {
     const SOURCE: &str =
         "crates/ryo/crates/operators/src/domain/comparing/service_test/names_test.rs";
-    let mut worker = Worker::empty();
+    let mut worker = Worker::empty(crate::kernel_fixture::symbols(Off));
     let words = ["main", "maiX", "other"].map(|text| {
-        ryo_table::CellWord::from(u64::from(u32::from(
-            worker.symbols().intern(text.as_bytes().into()),
+        CellWord::from(u64::from(u32::from(
+            worker.intern_word(text.as_bytes().into()),
         )))
     });
     let rows = [vec![Words(&words)]];
@@ -276,8 +299,13 @@ fn compares_a_fixed_name_to_the_original_three_rows() {
         );
         (0..3_u32)
             .filter(|row| {
-                selected_pure(&expr, &rows, &[(*row).into()], &mut worker).expect("valid name row")
-                    == crate::PredicateOutcome::Holds
+                PureComparison(crate::compare::factory::new(
+                    crate::run_factory::native_evaluation(&Off),
+                    Off,
+                ))
+                .selected_pure(&expr, &rows, &[(*row).into()], &mut worker)
+                .expect("valid name row")
+                    == PredicateOutcome::Holds
             })
             .count()
     });
@@ -291,11 +319,13 @@ fn compares_a_fixed_name_to_the_original_three_rows() {
 
 #[test]
 fn a_number_the_query_wrote_is_that_number() {
-    let mut worker = Worker::empty();
-    let authored = crate::PlanExpression::Literal(crate::PlanConstant::Number(
-        crate::PlanNumber::Whole(7.into()),
-    ));
-    let bound = bind_pure(
+    let mut worker = Worker::empty(crate::kernel_fixture::symbols(Off));
+    let authored = PlanExpression::Literal(PlanConstant::Number(PlanNumber::Whole(7.into())));
+    let bound = PureBinder::new(
+        crate::kernel_fixture::symbols(Off),
+        crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off),
+    )
+    .bind_pure(
         &authored,
         &[],
         std::iter::empty(),
@@ -303,8 +333,12 @@ fn a_number_the_query_wrote_is_that_number() {
         &mut None,
     )
     .expect("literal number binds");
-    let value =
-        projected_pure::<Unread>(&bound, &[], &[], &mut worker).expect("literal number projects");
+    let value = PureComparison(crate::compare::factory::new(
+        crate::run_factory::native_evaluation(&Off),
+        Off,
+    ))
+    .projected_pure::<Unread>(&bound, &[], &[], &mut worker)
+    .expect("literal number projects");
     crate::cases::check(
         "crates/ryo/crates/operators/src/domain/operands/service_test.rs",
         "a_number_the_query_wrote_is_that_number",
@@ -316,9 +350,8 @@ fn a_number_the_query_wrote_is_that_number() {
 /// Original `float_text_gte` uses stored text on both sides; numeric coercion is a different function.
 #[test]
 fn finite_text_keeps_the_original_cell_domains() {
-    use crate::Compare as _;
-    let mut worker = Worker::empty();
-    let compare = CompareService::new(Off);
+    let mut worker = Worker::empty(crate::kernel_fixture::symbols(Off));
+    let compare = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     for (left, right, expected) in [
         (Text("2"), Text("1"), true),
         (Whole(2), Text("1"), false),

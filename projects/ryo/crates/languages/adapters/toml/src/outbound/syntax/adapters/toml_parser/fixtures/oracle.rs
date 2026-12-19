@@ -1,10 +1,10 @@
 //! The library's own semantic model of a file, `toml::Value`, compared with the document the rows rebuild: every entry under the
 //! mapping its owner is, in the order of its ordinal, and every sequence's elements in the order of theirs. What the oracle rail of
 //! the conformance holds `mapping`, `entry` and `sequence_element` to.
-
 use crate::fixtures::contract::{Cell, OracleRows};
 use ryo_language::Relation;
 use std::collections::BTreeMap;
+use toml::{Table, Value};
 
 /// A document, as the oracle compares it: tables by key, arrays in order, and values.
 #[derive(Debug, PartialEq)]
@@ -16,25 +16,25 @@ enum Document {
     /// A float that is not a number: equal to another, as both readings of `nan` are, and to nothing of another kind.
     Nan,
     /// Any other scalar, compared as the library reads it.
-    Value(toml::Value),
+    Value(Value),
 }
 
 /// A value as the oracle compares it: a float that is not a number stays a float, equal to another such float.
-fn compared(value: toml::Value) -> Document {
+fn compared(value: Value) -> Document {
     match value {
-        toml::Value::Float(float) if float.is_nan() => Document::Nan,
-        toml::Value::Table(table) => Document::Table(
+        Value::Float(float) if float.is_nan() => Document::Nan,
+        Value::Table(table) => Document::Table(
             table
                 .into_iter()
                 .map(|(key, each)| (key, compared(each)))
                 .collect(),
         ),
-        toml::Value::Array(array) => Document::Array(array.into_iter().map(compared).collect()),
-        kept @ (toml::Value::String(_)
-        | toml::Value::Integer(_)
-        | toml::Value::Float(_)
-        | toml::Value::Boolean(_)
-        | toml::Value::Datetime(_)) => Document::Value(kept),
+        Value::Array(array) => Document::Array(array.into_iter().map(compared).collect()),
+        kept @ (Value::String(_)
+        | Value::Integer(_)
+        | Value::Float(_)
+        | Value::Boolean(_)
+        | Value::Datetime(_)) => Document::Value(kept),
     }
 }
 
@@ -117,9 +117,9 @@ struct OracleTable {
 /// A scalar the rows say: a string by what it decodes to, any other by its text, read as the library reads a value.
 fn scalar(said: &Said) -> Result<Document, String> {
     if said.kind == "string" {
-        return Ok(Document::Value(toml::Value::String(said.decoded.clone())));
+        return Ok(Document::Value(Value::String(said.decoded.clone())));
     }
-    let table = toml::from_str::<toml::Table>(&format!("v = {}", said.text)).map_err(|error| {
+    let table = toml::from_str::<Table>(&format!("v = {}", said.text)).map_err(|error| {
         format!(
             "the {} at node {} is no value: {:?}: {error}",
             said.kind, said.at, said.text
@@ -187,7 +187,7 @@ fn sequence(rows: &OracleTable, owner: u32) -> Result<Document, String> {
 /// the library reads no document.
 #[must_use = "returns any discrepancies between Ryo rows and toml::Value"]
 pub(crate) fn oracle(text: &str, rows: &OracleRows) -> Vec<String> {
-    let Ok(wanted) = toml::from_str::<toml::Table>(text) else {
+    let Ok(wanted) = toml::from_str::<Table>(text) else {
         return Vec::new();
     };
     let mut said = OracleTable {
@@ -233,7 +233,7 @@ pub(crate) fn oracle(text: &str, rows: &OracleRows) -> Vec<String> {
         }
     }
     match table(&said, 0) {
-        Ok(document) if document == compared(toml::Value::Table(wanted)) => Vec::new(),
+        Ok(document) if document == compared(Value::Table(wanted)) => Vec::new(),
         Ok(_) => vec!["the document the rows say is not the one toml reads".to_owned()],
         Err(why) => vec![why],
     }

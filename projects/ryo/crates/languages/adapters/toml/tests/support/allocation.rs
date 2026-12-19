@@ -6,20 +6,45 @@
 //!   a negative control with a non-reusing sink,
 //! - per-column crossing verification (`column()` called once per column, never per row),
 //! - retained heap freedom (`curr_bytes`, `curr_blocks`) and linear total allocation scaling.
-
-use super::contract::{EmptyProject, QuietKit, all_columns};
-use super::growth::generated_lockfile;
+use super::contract::QuietKit;
+use super::observe::Observe as _;
+use super::tables_fake::CheckFile;
 use super::tables_fake::ColumnSink;
-use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, CellWord, Coverage, FactAnswer, FieldRequest, FileId,
-    FileTree, LanguageConnection, LanguageNaming, NoteRequest, NumberedReader, Relation,
-    RelationNeeds, SourcePath, Symbols, TableFill, VisitRequest, WalkRequest,
-};
+use super::{contract, growth};
+use dhat::{HeapStats, Profiler};
+use ryo_language::CatalogServicePort as _;
+use ryo_language::CellWord;
+use ryo_language::Demand;
+use ryo_language::FileId;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+use ryo_language::connection::concepts::walk_engine::interface::NumberedReaderServicePort as NumberedReader;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::{FactAnswer, FillExtent};
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::walk::concepts::parse_memory::interface::ParseMemoryServicePort as _;
+use ryo_language::walk::concepts::parse_memory::types::HeapBytes;
+use ryo_language::walk::concepts::parse_memory::types::ParseMemoryMultiplier;
+use ryo_language::walk::concepts::parse_memory::types::ParseMemorySample;
+
+use ryo_language::Relation;
+use ryo_language::TableFillServicePort as TableFill;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
+use ryo_language::walk::concepts::parse_memory::types::ScratchShrinkSample;
 use std::path::{Path, PathBuf};
+use toml::Table;
 use toml::de::DeTable;
-use toml_parser::decoder::Encoding;
-use toml_parser::parser::{EventReceiver, parse_document};
-use toml_parser::{ErrorSink, ParseError, Source, Span};
+use toml_parser::parser::{Event, RecursionGuard};
+use toml_parser::{ParseError, Source, Span, parser};
 
 /// Number of paired warm-up iterations before each measurement window (spec decision 11).
 const WARMUP_RUNS: usize = 3;
@@ -42,78 +67,6 @@ impl DiscardReceiver {
     }
 }
 
-impl EventReceiver for DiscardReceiver {
-    fn std_table_open(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn std_table_close(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn array_table_open(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn array_table_close(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn inline_table_open(&mut self, span: Span, _error: &mut dyn ErrorSink) -> bool {
-        self.record(span);
-        true
-    }
-
-    fn inline_table_close(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn array_open(&mut self, span: Span, _error: &mut dyn ErrorSink) -> bool {
-        self.record(span);
-        true
-    }
-
-    fn array_close(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn simple_key(&mut self, span: Span, _encoding: Option<Encoding>, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn key_sep(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn key_val_sep(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn scalar(&mut self, span: Span, _encoding: Option<Encoding>, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn value_sep(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn whitespace(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn comment(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn newline(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn error(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-}
-
 /// Non-reusing `TableFill` sink used as a negative control: `take()` always returns `Vec::new()`.
 #[derive(Default)]
 struct NonReusingSink {
@@ -131,71 +84,41 @@ impl TableFill for NonReusingSink {
     }
 }
 
-/// Collects all non-tree catalog relations answered by `linked`.
-fn non_tree_answered(linked: &LanguageConnection) -> Vec<Relation> {
-    let walk = linked.walk();
-    CatalogService
-        .all()
-        .iter()
-        .copied()
-        .filter(|rel| {
-            walk.coverage(*rel) == Coverage::Answers
-                && !matches!(
-                    rel,
-                    Relation::SyntaxTree
-                        | Relation::SyntaxChild
-                        | Relation::SemanticSyntax
-                        | Relation::SemanticChild
-                )
-        })
-        .collect()
-}
-
 /// Runs one file walk + full catalog fill reusing `reader`, `tree`, `symbols`, and `sink`.
 fn walk_and_fill<R>(
     reader: &mut R,
-    answered: &[Relation],
-    tree: &mut FileTree,
+    answered: &[(Relation, Demand)],
     symbols: &mut Symbols,
     sink: &mut ColumnSink,
     path: &str,
     source: &[u8],
 ) -> Result<usize, String>
 where
-    R: NumberedReader + ?Sized,
+    R: NumberedReader,
 {
-    let project = EmptyProject::default();
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from(path),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(answered),
-        named: &[],
-        project: &project,
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        words: WordRequest::Unwanted,
     };
-    let mut called = false;
     let mut rows_written = 0_usize;
-    reader
-        .visit(visit, tree, symbols, &mut |file, _syms| {
-            called = true;
-            for &rel in answered {
-                sink.recycle();
-                let demand = all_columns(CatalogService.kinds(rel).len());
-                let answer = file.facts.fill(rel, &demand, file.fact_words, sink);
-                assert!(
-                    !matches!(answer, FactAnswer::Refused(_)),
-                    "allocation fill unexpectedly refused {rel:?}: {answer:?}"
-                );
-                rows_written += sink.columns.first().map_or(0, Vec::len);
-            }
-        })
-        .map_err(|err| format!("allocation walk failed for {path}: {err:?}"))?;
-    assert!(called, "visit callback did not run for {path}");
+    super::tables_fake::check_file(
+        reader,
+        visit,
+        symbols,
+        Batch {
+            answered,
+            sink,
+            rows_written: &mut rows_written,
+        },
+    )
+    .map_err(|err| format!("allocation walk failed for {path}: {err:?}"))?;
     Ok(rows_written)
 }
 
@@ -234,14 +157,13 @@ fn allocation_samples(fixtures_dir: &Path) -> Result<Vec<(String, Vec<u8>)>, Str
 /// recoverable and value parse) vs full `WalkUseCase` comparison (REQ-LANGUAGES-4, decision 11):
 /// 3 paired warm-ups followed by two separate windows of 20 traversals per sample.
 fn paired_allocation_comparison(
-    linked: &LanguageConnection,
+    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
     samples: &[(String, Vec<u8>)],
 ) -> Result<(), String> {
-    let walk = linked.walk();
+    let walk = linked.as_ref().walk.as_ref();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
 
     for (name, bytes) in samples {
         let text = std::str::from_utf8(bytes)
@@ -251,19 +173,17 @@ fn paired_allocation_comparison(
                 path: SourcePath::from(name.as_str()),
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(bytes.as_slice()),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Unwanted,
             },
-            needs: RelationNeeds(&[]),
-            named: &[],
-            project: &project,
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
         };
 
         let mut run_walk = || -> Result<(), String> {
             let mut visited = false;
             reader
-                .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+                .visit(visit, &mut symbols, &mut |file, _syms| {
                     visited = true;
                     let _tree = std::hint::black_box(file.tree);
                 })
@@ -276,10 +196,12 @@ fn paired_allocation_comparison(
             let source = Source::new(text);
             let tokens = source.lex().into_vec();
             let mut discard = DiscardReceiver::default();
-            parse_document(&tokens, &mut discard, &mut |_: ParseError| {});
+            let mut receive = |event: Event| discard.record(event.span());
+            let mut guard = RecursionGuard::new(&mut receive, 80);
+            parser::parse_document(&tokens, &mut guard, &mut |_: ParseError| {});
             let (_, errors) = DeTable::parse_recoverable(text);
             if errors.is_empty() {
-                let _parsed = std::hint::black_box(toml::from_str::<toml::Table>(text));
+                let _parsed = std::hint::black_box(toml::from_str::<Table>(text));
             }
             let _seen = std::hint::black_box(discard.events);
         };
@@ -289,17 +211,17 @@ fn paired_allocation_comparison(
             run_parser();
         }
 
-        let before_walk = dhat::HeapStats::get();
+        let before_walk = HeapStats::get();
         for _ in 0..WINDOW_RUNS {
             run_walk()?;
         }
-        let after_walk = dhat::HeapStats::get();
+        let after_walk = HeapStats::get();
 
-        let before_parser = dhat::HeapStats::get();
+        let before_parser = HeapStats::get();
         for _ in 0..WINDOW_RUNS {
             run_parser();
         }
-        let after_parser = dhat::HeapStats::get();
+        let after_parser = HeapStats::get();
 
         let walk_blocks = after_walk
             .total_blocks
@@ -320,10 +242,8 @@ fn paired_allocation_comparison(
             walk_retained_blocks, 0,
             "paired walk retained {walk_retained_blocks} blocks on {name}"
         );
-        // `FileTreeWriter` allocates O(log N) staging Vecs (`open`, `written`, `pending`) per
-        // visit inside `ryo_tree`; `ryo_toml` itself adds zero per-file allocations over the
-        // underlying `toml_parser` + `toml` parse. Assert tightly bounded block overhead and
-        // exact zero retained bytes/blocks.
+        // The tree worker now reuses staging buffers across visits. Keep the
+        // bounded overhead over the parser and require no retained storage.
         let max_allowed = parser_blocks
             .saturating_add(u64::try_from(WINDOW_RUNS).unwrap_or(20).saturating_mul(16));
         assert!(
@@ -334,111 +254,104 @@ fn paired_allocation_comparison(
     Ok(())
 }
 
-/// Walks one file and fills a single catalog `rel`, optionally measuring fill-only DHAT stats.
+/// Input parameters for one single-relation reuse measurement.
+#[derive(Clone, Copy)]
+struct FillSample<'a> {
+    /// Target relation to fill.
+    rel: Relation,
+    /// Full-column selection planned outside the measured walk.
+    demand: &'a Demand,
+    /// Virtual TOML path supplied to the parser.
+    path: &'a str,
+    /// Source text to walk.
+    src: &'a str,
+}
+
+/// Walks one file and fills a single catalog relation, optionally measuring fill-only DHAT stats.
 fn fill_one_relation<R>(
     reader: &mut R,
-    tree: &mut FileTree,
     symbols: &mut Symbols,
     sink: &mut ColumnSink,
-    rel: Relation,
-    src: &str,
+    sample: FillSample<'_>,
     measure: bool,
 ) -> Result<(usize, u64, usize), String>
 where
-    R: NumberedReader + ?Sized,
+    R: NumberedReader,
 {
-    let project = EmptyProject::default();
-    let needs = [rel];
+    let rel = sample.rel;
     let visit = VisitRequest {
         request: WalkRequest {
-            path: SourcePath::from("reuse.toml"),
+            path: SourcePath::from(sample.path),
             file: FileId::from(0_u32),
-            source: ByteSlice::from(src.as_bytes()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
+            source: ByteSlice::from(sample.src.as_bytes()),
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        words: WordRequest::Unwanted,
     };
-    let demand = all_columns(CatalogService.kinds(rel).len());
-    let mut called = false;
     let mut rows = 0_usize;
     let mut fill_blocks = 0_u64;
     let mut fill_retained = 0_usize;
-    reader
-        .visit(visit, tree, symbols, &mut |file, _syms| {
-            called = true;
-            sink.recycle();
-            let before = dhat::HeapStats::get();
-            let answer = file.facts.fill(rel, &demand, file.fact_words, sink);
-            let after = dhat::HeapStats::get();
-            assert!(
-                !matches!(answer, FactAnswer::Refused(_)),
-                "column reuse fill refused {rel:?}: {answer:?}"
-            );
-            if measure {
-                fill_blocks = after.total_blocks.saturating_sub(before.total_blocks);
-                fill_retained = after.curr_bytes.saturating_sub(before.curr_bytes);
-            }
-            rows = sink.columns.first().map_or(0, Vec::len);
-        })
-        .map_err(|err| format!("reuse visit failed for {rel:?}: {err:?}"))?;
-    assert!(called, "reuse visit callback did not run for {rel:?}");
+    super::tables_fake::check_file(
+        reader,
+        visit,
+        symbols,
+        Reuse {
+            sink,
+            rel,
+            demand: sample.demand,
+            measure,
+            rows: &mut rows,
+            fill_blocks: &mut fill_blocks,
+            fill_retained: &mut fill_retained,
+        },
+    )
+    .map_err(|err| format!("reuse visit failed for {rel:?}: {err:?}"))?;
     Ok((rows, fill_blocks, fill_retained))
 }
 
 /// Negative control: a sink whose `take()` returns `Vec::new()` must allocate blocks on fill.
 fn check_non_reusing_negative_control<R>(
     reader: &mut R,
-    tree: &mut FileTree,
     symbols: &mut Symbols,
     source: &str,
 ) -> Result<(), String>
 where
-    R: NumberedReader + ?Sized,
+    R: NumberedReader,
 {
-    let project = EmptyProject::default();
-    let needs = [Relation::Entry];
-    let demand = all_columns(CatalogService.kinds(Relation::Entry).len());
+    let demand = contract::all_columns(
+        ryo_provider_fixtures::catalog(QuietKit)
+            .kinds(Relation::Entry)
+            .len(),
+    );
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from("negative_control.toml"),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_bytes()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        words: WordRequest::Unwanted,
     };
-    let mut control_called = false;
     let mut control_blocks = 0_u64;
     let mut control_rows = 0_usize;
-    reader
-        .visit(visit, tree, symbols, &mut |file, _syms| {
-            control_called = true;
-            let mut non_reusing = NonReusingSink::default();
-            let before = dhat::HeapStats::get();
-            let answer =
-                file.facts
-                    .fill(Relation::Entry, &demand, file.fact_words, &mut non_reusing);
-            let after = dhat::HeapStats::get();
-            assert!(
-                matches!(answer, FactAnswer::Answered(_)),
-                "negative control fill must answer: {answer:?}"
-            );
-            control_blocks = after.total_blocks.saturating_sub(before.total_blocks);
-            control_rows = non_reusing.columns.first().map_or(0, Vec::len);
-        })
-        .map_err(|err| format!("negative control visit failed: {err:?}"))?;
-    assert!(control_called, "negative control callback did not run");
+    super::tables_fake::check_file(
+        reader,
+        visit,
+        symbols,
+        Negative {
+            demand: &demand,
+            control_blocks: &mut control_blocks,
+            control_rows: &mut control_rows,
+        },
+    )
+    .map_err(|err| format!("negative control visit failed: {err:?}"))?;
     assert!(
         control_rows > 0,
-        "negative control should emit positive Entry rows"
+        "negative control must emit positive entry rows"
     );
     assert!(
         control_blocks > 0,
@@ -450,23 +363,26 @@ where
 /// Checks that filling a second, strictly larger file reuses pooled column buffers with zero
 /// retained heap growth and zero extra column allocations across all 7 non-tree catalog relations,
 /// and verifies a non-reusing sink fails the zero-allocation invariant.
-fn a_second_files_fill_allocates_no_column(linked: &LanguageConnection) -> Result<(), String> {
-    let walk = linked.walk();
-    let answered = non_tree_answered(linked);
+fn a_second_files_fill_allocates_no_column(
+    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
+) -> Result<(), String> {
+    let walk = linked.as_ref().walk.as_ref();
+    let answered = contract::full_demands(linked);
 
-    let warmup_source = generated_lockfile(48);
-    let first_source = generated_lockfile(16);
-    let second_source = generated_lockfile(32);
+    let warmup_source = growth::generated_lockfile(48);
+    let first_source = growth::generated_lockfile(16);
+    let second_source = growth::generated_lockfile(32);
     let syntax_err_warmup = "[a\n[b\n[c\n[d\n";
     let syntax_err_first = "[a\n";
     let syntax_err_second = "[a\n[b\n";
 
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
 
-    for &rel in &answered {
+    for (rel, demand) in &answered {
+        let rel = *rel;
         let (warm, first, second) = if rel == Relation::SyntaxError {
             (syntax_err_warmup, syntax_err_first, syntax_err_second)
         } else {
@@ -477,30 +393,39 @@ fn a_second_files_fill_allocates_no_column(linked: &LanguageConnection) -> Resul
             )
         };
         let (warm_rows, _, _) = fill_one_relation(
-            &mut *reader,
-            &mut tree,
+            &mut reader,
             &mut symbols,
             &mut sink,
-            rel,
-            warm,
+            FillSample {
+                rel,
+                demand,
+                path: "reuse.toml",
+                src: warm,
+            },
             false,
         )?;
         let (first_rows, _, _) = fill_one_relation(
-            &mut *reader,
-            &mut tree,
+            &mut reader,
             &mut symbols,
             &mut sink,
-            rel,
-            first,
+            FillSample {
+                rel,
+                demand,
+                path: "reuse.toml",
+                src: first,
+            },
             false,
         )?;
         let (second_rows, fill_blocks, fill_retained) = fill_one_relation(
-            &mut *reader,
-            &mut tree,
+            &mut reader,
             &mut symbols,
             &mut sink,
-            rel,
-            second,
+            FillSample {
+                rel,
+                demand,
+                path: "reuse.toml",
+                src: second,
+            },
             true,
         )?;
         assert!(
@@ -517,53 +442,35 @@ fn a_second_files_fill_allocates_no_column(linked: &LanguageConnection) -> Resul
         );
     }
 
-    check_non_reusing_negative_control(&mut *reader, &mut tree, &mut symbols, &second_source)?;
+    check_non_reusing_negative_control(&mut reader, &mut symbols, &second_source)?;
     Ok(())
 }
 
 /// Checks that `TableFill::column` is crossed once per requested column and never once per row.
 fn a_fill_crosses_once_per_column_and_never_per_row(
-    linked: &LanguageConnection,
+    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
 ) -> Result<(), String> {
-    let source = generated_lockfile(40);
-    let walk = linked.walk();
-    let needs = [Relation::Entry];
+    let source = growth::generated_lockfile(40);
+    let walk = linked.as_ref().walk.as_ref();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
-    let project = EmptyProject::default();
-    let expected_cols = CatalogService.kinds(Relation::Entry).len();
-    let demand = all_columns(expected_cols);
-    let visit = VisitRequest {
-        request: WalkRequest {
-            path: SourcePath::from("Cargo.lock"),
-            file: FileId::from(0_u32),
-            source: ByteSlice::from(source.as_bytes()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
-            fields: FieldRequest::Wanted,
+    let expected_cols = ryo_provider_fixtures::catalog(QuietKit)
+        .kinds(Relation::Entry)
+        .len();
+    let (row_count, _, _) = fill_one_relation(
+        &mut reader,
+        &mut symbols,
+        &mut sink,
+        FillSample {
+            rel: Relation::Entry,
+            demand: &contract::all_columns(expected_cols),
+            path: "Cargo.lock",
+            src: &source,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
-    };
-    let mut called = false;
-    reader
-        .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
-            called = true;
-            sink.recycle();
-            let answer = file
-                .facts
-                .fill(Relation::Entry, &demand, file.fact_words, &mut sink);
-            assert!(
-                matches!(answer, FactAnswer::Answered(_)),
-                "column crossing fill must answer: {answer:?}"
-            );
-        })
-        .map_err(|err| format!("column crossing check failed: {err:?}"))?;
-    assert!(called, "column crossing callback did not run");
-    let row_count = sink.columns.first().map_or(0, Vec::len);
+        false,
+    )?;
     assert!(
         row_count > expected_cols * 10,
         "expected many Entry rows to distinguish per-column from per-row crossing (got {row_count})"
@@ -577,10 +484,10 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
 
 /// Asserts zero retained heap growth and linear total allocation scaling between small and large walks.
 fn assert_leak_free_and_linear(
-    before_small: &dhat::HeapStats,
-    after_small: &dhat::HeapStats,
-    before_large: &dhat::HeapStats,
-    after_large: &dhat::HeapStats,
+    before_small: &HeapStats,
+    after_small: &HeapStats,
+    before_large: &HeapStats,
+    after_large: &HeapStats,
 ) {
     let leaked_bytes_small = after_small
         .curr_bytes
@@ -633,29 +540,99 @@ fn assert_leak_free_and_linear(
     );
 }
 
+/// Maximum permitted syntax-only peak heap multiplier over a ~262 KB TOML document
+/// (measured ~41.7x; pinned with ~25% headroom).
+const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 53;
+
+/// Enforces the uniform syntax-only parse-memory multiplier contract on a ~250 KB TOML lockfile.
+fn check_parse_memory_budget() -> Result<(), String> {
+    let source = growth::generated_lockfile(1_050);
+    let linked = contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_toml::factory::new failed: {err}"))?;
+    let report = {
+        let _peak_profiler = Profiler::builder().testing().build();
+        ryo_language::walk::concepts::parse_memory::factory::new(QuietKit, &linked, |_| {
+            HeapBytes::from(HeapStats::get().max_bytes)
+        })
+        .check_multiplier(ParseMemorySample {
+            path: SourcePath::from("parse_memory.toml"),
+            source: ByteSlice::from(source.as_bytes()),
+            max_multiplier: ParseMemoryMultiplier::from(PARSE_MEMORY_MAX_MULTIPLIER),
+        })
+    }
+    .map_err(|err| format!("toml parse-memory multiplier contract failed: {err}"))?;
+    assert!(
+        usize::from(report.element_count) > 0,
+        "toml parse-memory sample must project non-empty syntax tree"
+    );
+    Ok(())
+}
+
+/// Maximum retained live scratch heap bytes after walking a large file followed by a tiny file.
+const SCRATCH_SHRINK_MAX_RETAINED_BYTES: usize = 512 * 1024;
+
+/// Verifies the Shield C high-water scratch shrink contract and C2 naming routing contract.
+fn check_scratch_shrink_and_naming() -> Result<(), String> {
+    let large_source = growth::generated_lockfile(1_050);
+    let tiny_source = b"[package]\nname = \"ryo\"\nversion = \"0.1.0\"\n";
+    let linked = contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_toml::factory::new failed: {err}"))?;
+    let mut heap_reads = 0_usize;
+    let routing =
+        ryo_language::walk::concepts::parse_memory::factory::new(QuietKit, &linked, |_| {
+            heap_reads += 1;
+            HeapBytes::from(0_usize)
+        })
+        .check_naming_routing(
+            SourcePath::from("routing.toml"),
+            SourcePath::from("routing.unknown"),
+            ByteSlice::from(tiny_source.as_slice()),
+        );
+    assert_eq!(heap_reads, 0, "routing must not measure heap usage");
+    routing.map_err(|err| format!("toml naming routing contract failed: {err}"))?;
+    let report = {
+        let _shrink_profiler = Profiler::builder().testing().build();
+        ryo_language::walk::concepts::parse_memory::factory::new(QuietKit, &linked, |_| {
+            HeapBytes::from(HeapStats::get().curr_bytes)
+        })
+        .check_scratch_high_water_shrink(ScratchShrinkSample {
+            path: SourcePath::from("shrink.toml"),
+            large_source: ByteSlice::from(large_source.as_bytes()),
+            tiny_source: ByteSlice::from(tiny_source.as_slice()),
+            max_retained_bytes: HeapBytes::from(SCRATCH_SHRINK_MAX_RETAINED_BYTES),
+        })
+    }
+    .map_err(|err| format!("toml scratch high-water shrink contract failed: {err}"))?;
+    assert!(
+        usize::from(report.large_elements) > 0,
+        "toml scratch high-water shrink sample must project non-empty syntax tree: {report:?}"
+    );
+    Ok(())
+}
+
 /// Runs all DHAT paired parser comparison, column reuse, crossing, leak-freedom, and linear
 /// allocation scaling checks.
 pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let profiler = Profiler::builder().testing().build();
     let fixtures_dir = Path::new(manifest_dir).join("tests/fixtures/allocation");
     let samples = allocation_samples(&fixtures_dir)?;
     {
-        let linked =
-            ryo_toml::linked(QuietKit).map_err(|err| format!("ryo_toml::linked failed: {err}"))?;
+        let linked = contract::provider(QuietKit)
+            .map_err(|err| format!("ryo_toml::factory::new failed: {err}"))?;
         a_second_files_fill_allocates_no_column(&linked)?;
         a_fill_crosses_once_per_column_and_never_per_row(&linked)?;
     }
 
-    let before_lifecycle = dhat::HeapStats::get();
+    let before_lifecycle = HeapStats::get();
     {
-        let linked =
-            ryo_toml::linked(QuietKit).map_err(|err| format!("ryo_toml::linked failed: {err}"))?;
-        let walk = linked.walk();
-        let answered = non_tree_answered(&linked);
-        let small_source = generated_lockfile(32);
-        let large_source = generated_lockfile(128);
+        let linked = contract::provider(QuietKit)
+            .map_err(|err| format!("ryo_toml::factory::new failed: {err}"))?;
+        let walk = linked.as_ref().walk.as_ref();
+        let answered = contract::full_demands(&linked);
+        let small_source = growth::generated_lockfile(32);
+        let large_source = growth::generated_lockfile(128);
         let mut reader = walk.open();
-        let mut tree = FileTree::default();
+
         let mut symbols = Symbols::default();
         let mut sink = ColumnSink::default();
 
@@ -665,40 +642,31 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
             ("warmup_large2.toml", large_source.as_bytes()),
             ("warmup_small2.toml", small_source.as_bytes()),
         ] {
-            let _: usize = walk_and_fill(
-                &mut *reader,
-                &answered,
-                &mut tree,
-                &mut symbols,
-                &mut sink,
-                name,
-                bytes,
-            )?;
+            let _: usize =
+                walk_and_fill(&mut reader, &answered, &mut symbols, &mut sink, name, bytes)?;
         }
 
-        let before_small = dhat::HeapStats::get();
+        let before_small = HeapStats::get();
         let small_rows = walk_and_fill(
-            &mut *reader,
+            &mut reader,
             &answered,
-            &mut tree,
             &mut symbols,
             &mut sink,
             "small.toml",
             small_source.as_bytes(),
         )?;
-        let after_small = dhat::HeapStats::get();
+        let after_small = HeapStats::get();
 
-        let before_large = dhat::HeapStats::get();
+        let before_large = HeapStats::get();
         let large_rows = walk_and_fill(
-            &mut *reader,
+            &mut reader,
             &answered,
-            &mut tree,
             &mut symbols,
             &mut sink,
             "large.toml",
             large_source.as_bytes(),
         )?;
-        let after_large = dhat::HeapStats::get();
+        let after_large = HeapStats::get();
 
         assert!(
             small_rows > 0 && large_rows > small_rows,
@@ -706,7 +674,7 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
         );
         assert_leak_free_and_linear(&before_small, &after_small, &before_large, &after_large);
     }
-    let after_lifecycle = dhat::HeapStats::get();
+    let after_lifecycle = HeapStats::get();
     assert!(
         after_lifecycle.total_blocks > before_lifecycle.total_blocks,
         "lifecycle walk must perform non-zero measured allocations"
@@ -728,8 +696,137 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
             .saturating_sub(before_lifecycle.curr_bytes)
     );
 
-    let linked =
-        ryo_toml::linked(QuietKit).map_err(|err| format!("ryo_toml::linked failed: {err}"))?;
+    let linked = contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_toml::factory::new failed: {err}"))?;
     paired_allocation_comparison(&linked, &samples)?;
+    drop(profiler);
+    check_parse_memory_budget()?;
+    check_scratch_shrink_and_naming()?;
     Ok(())
+}
+
+/// Inspect a complete set of answered relations.
+struct Batch<'a> {
+    /// Catalog relations advertised by this worker.
+    answered: &'a [(Relation, Demand)],
+    /// Reusable column buffers for this series of fills.
+    sink: &'a mut ColumnSink,
+    /// Total rows emitted across all requested relations.
+    rows_written: &'a mut usize,
+}
+impl CheckFile for Batch<'_> {
+    fn inspect(
+        self,
+        file: NumberedFile<'_>,
+        _symbols: &mut Symbols,
+        facts: &mut impl FileFactsServicePort,
+    ) {
+        let Self {
+            answered,
+            sink,
+            rows_written,
+        } = self;
+
+        for (rel, demand) in answered {
+            let rel = *rel;
+            sink.recycle();
+            let answer = super::tables_fake::fill(facts, rel, demand, file.fact_words, sink);
+            assert!(
+                matches!(answer, FactAnswer::Answered(FillExtent::Asked)),
+                "incomplete allocation fill for {rel:?}: {answer:?}"
+            );
+            *rows_written += sink.columns.first().map_or(0, Vec::len);
+        }
+    }
+}
+
+/// Inspect one file with the selected worker's bound facts.
+struct Reuse<'a> {
+    /// Reusable column buffers for this series of fills.
+    sink: &'a mut ColumnSink,
+    /// Relation under test.
+    rel: Relation,
+    /// Columns requested from this relation.
+    demand: &'a Demand,
+    /// Whether to measure the allocations in this fill.
+    measure: bool,
+    /// Rows emitted by the last fill.
+    rows: &'a mut usize,
+    /// Allocations during the measured fill.
+    fill_blocks: &'a mut u64,
+    /// Bytes retained by the measured fill.
+    fill_retained: &'a mut usize,
+}
+impl CheckFile for Reuse<'_> {
+    fn inspect(
+        self,
+        file: NumberedFile<'_>,
+        _symbols: &mut Symbols,
+        facts: &mut impl FileFactsServicePort,
+    ) {
+        let Self {
+            sink,
+            rel,
+            demand,
+            measure,
+            rows,
+            fill_blocks,
+            fill_retained,
+        } = self;
+
+        sink.recycle();
+        let before = measure.then(HeapStats::get);
+        let answer = super::tables_fake::fill(facts, rel, demand, file.fact_words, sink);
+        assert!(
+            matches!(answer, FactAnswer::Answered(FillExtent::Asked)),
+            "incomplete column reuse fill for {rel:?}: {answer:?}"
+        );
+        if let Some(before) = before {
+            let after = HeapStats::get();
+            *fill_blocks = after.total_blocks.saturating_sub(before.total_blocks);
+            *fill_retained = after.curr_bytes.saturating_sub(before.curr_bytes);
+        }
+        *rows = sink.columns.first().map_or(0, Vec::len);
+    }
+}
+
+/// Inspect one file with the selected worker's bound facts.
+struct Negative<'a> {
+    /// Columns requested from this relation.
+    demand: &'a Demand,
+    /// Allocations counted with column reuse disabled.
+    control_blocks: &'a mut u64,
+    /// Rows seen by the non-reusing sink.
+    control_rows: &'a mut usize,
+}
+impl CheckFile for Negative<'_> {
+    fn inspect(
+        self,
+        file: NumberedFile<'_>,
+        _symbols: &mut Symbols,
+        facts: &mut impl FileFactsServicePort,
+    ) {
+        let Self {
+            demand,
+            control_blocks,
+            control_rows,
+        } = self;
+
+        let mut non_reusing = NonReusingSink::default();
+        let before = HeapStats::get();
+        let answer = super::tables_fake::fill(
+            facts,
+            Relation::Entry,
+            demand,
+            file.fact_words,
+            &mut non_reusing,
+        );
+        let after = HeapStats::get();
+        assert!(
+            matches!(answer, FactAnswer::Answered(FillExtent::Asked)),
+            "negative control fill must answer: {answer:?}"
+        );
+        *control_blocks = after.total_blocks.saturating_sub(before.total_blocks);
+        *control_rows = non_reusing.columns.first().map_or(0, Vec::len);
+    }
 }

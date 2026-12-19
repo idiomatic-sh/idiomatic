@@ -1,0 +1,124 @@
+description = "Selects each use case body that names no trait of its own interface, so a condition it answers holds when the use case implements a trait another crate declares."
+why = "The placement condition selects external contracts without emitting a lint. Local use cases import super::interface directly or in a grouped import. A private constructor or a sibling helper can also name super. Neither determines who owns the trait, request or error."
+
+query = '''
+let listed-files = select l."path" as "file" from "filesystem.file" as l;
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let files = project(from=listed-files, columns=["file"]);
+let bodies = select * from files where glob_any(file, "{use_case.rs,**/use_case.rs}");
+let paths = select * from tree-nodes where kind = "path";
+let path-edges = select l."id" as "id", l."file" as "file", r."child" as "child" from paths as l join "syntax-child" as r on l."id" = r."parent";
+let segments = select * from tree-nodes where kind = "path-segment";
+let to-segment = select l."id" as "id", l."file" as "file", r."id" as "segment" from path-edges as l join segments as r on l."child" = r."id";
+let segment-edges = select l."id" as "id", l."file" as "file", r."child" as "child" from to-segment as l join "syntax-child" as r on l."segment" = r."parent";
+let name-refs = select * from tree-nodes where kind = "name-ref";
+let to-name = select l."id" as "id", l."file" as "file", r."id" as "name" from segment-edges as l join name-refs as r on l."child" = r."id";
+let name-edges = select l."id" as "id", l."file" as "file", r."child" as "token" from to-name as l join "syntax-child" as r on l."name" = r."parent";
+let last-segment = select l."id" as "id", l."file" as "file", r."text" as "text" from name-edges as l join tree-tokens as r on l."token" = r."id";
+let qualifier = select l."id" as "id", r."id" as "inner" from path-edges as l join paths as r on l."child" = r."id";
+let interfaces = select * from last-segment where text = "interface";
+let parent-paths = select l."file" as "file", r."inner" as "inner" from interfaces as l join qualifier as r on l."id" = r."id";
+let parents = select * from last-segment where text = "super";
+let direct = select l."file" as "file" from parent-paths as l join parents as r on l."inner" = r."id";
+let roots = antijoin(left=interfaces, right=qualifier, left-on=["id"], right-on=["id"]);
+let uses = select * from tree-nodes where kind = "use-tree";
+let lists = select * from tree-nodes where kind = "use-tree-list";
+let use-edges = select l."id" as "tree", r."child" as "child" from uses as l join "syntax-child" as r on l."id" = r."parent";
+let super-uses = select l."tree" as "tree" from use-edges as l join parents as r on l."child" = r."id";
+let siblings = select l."child" as "id" from use-edges as l join super-uses as r on l."tree" = r."tree";
+let groups = select r."id" as "id" from siblings as l join lists as r on l."id" = r."id";
+let members = select r."child" as "tree" from groups as l join "syntax-child" as r on l."id" = r."parent";
+let member-children = select r."child" as "id" from members as l join use-edges as r on l."tree" = r."tree";
+let member-paths = select r."id" as "id" from member-children as l join paths as r on l."id" = r."id";
+let nested = axis(from=member-paths, relation="syntax-child", direction=descendant, domain=roots);
+let nested-local = select r."file" as "file" from nested as l join roots as r on l."related" = r."id";
+let top-local = select r."file" as "file" from member-paths as l join roots as r on l."id" = r."id";
+let grouped = union(left=nested-local, right=top-local);
+let local = union(left=direct, right=grouped);
+let local-paths = project(from=local, columns=["file"]);
+let implemented = antijoin(left=bodies, right=local-paths, left-on=["file"], right-on=["file"]);
+emit implemented subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "`{file}` implements a trait another crate declares"
+help = "Nothing to fix: this rule only answers a condition, and its rows are never reported as findings."
+
+[given]
+include = ['app/src/inbound/use_cases/parse/use_case.rs']
+
+[[scenarios]]
+id = 'body-no-super-path-answers-yes'
+scenario = 'A body with no `super` path answers yes.'
+given.files.'app/src/inbound/use_cases/parse/use_case.rs' = '''
+struct ParseUseCaseImpl;
+
+impl example_api::ParseUseCase for ParseUseCaseImpl {}
+'''
+then.findings = [
+  { path = 'app/src/inbound/use_cases/parse/use_case.rs' },
+]
+
+[[scenarios]]
+id = 'body-reads-trait-through-super-answers-no'
+scenario = 'A body that reads its trait through `super` answers no.'
+given.files.'app/src/inbound/use_cases/parse/use_case.rs' = '''
+use super::interface::ParseUseCase;
+
+struct ParseUseCaseImpl;
+
+impl ParseUseCase for ParseUseCaseImpl {}
+'''
+
+[[scenarios]]
+id = 'external-trait-with-private-constructor'
+scenario = 'Factory visibility and another sibling import do not declare a local interface.'
+given.files.'app/src/inbound/use_cases/parse/use_case.rs' = '''
+use super::{constants::LIMIT, helpers::parse};
+
+pub(super) struct ParseUseCaseImpl;
+
+impl ParseUseCaseImpl {
+    pub(super) fn new() -> Self { Self }
+}
+
+impl example_api::ParseUseCase for ParseUseCaseImpl {}
+'''
+then.findings = [
+  { path = 'app/src/inbound/use_cases/parse/use_case.rs' },
+]
+
+[[scenarios]]
+id = 'grouped-local-0'
+scenario = 'A grouped import of the local interface keeps the contract with the use case.'
+given.files.'app/src/inbound/use_cases/parse/use_case.rs' = '''
+use super::{types::ParseRequest, interface::ParseUseCase};
+
+pub(super) struct ParseUseCaseImpl;
+
+impl ParseUseCase for ParseUseCaseImpl {}
+'''
+
+[[scenarios]]
+id = 'grouped-local-1'
+scenario = 'A grouped import of the local interface keeps the contract with the use case.'
+given.files.'app/src/inbound/use_cases/parse/use_case.rs' = '''
+use super::interface::{self, ParseUseCase};
+
+pub(super) struct ParseUseCaseImpl;
+
+impl ParseUseCase for ParseUseCaseImpl {}
+'''
+
+[[scenarios]]
+id = 'grouped-local-2'
+scenario = 'A grouped import of the local interface keeps the contract with the use case.'
+given.files.'app/src/inbound/use_cases/parse/use_case.rs' = '''
+use super::{interface::{self, ParseUseCase}, types::ParseRequest};
+
+pub(super) struct ParseUseCaseImpl;
+
+impl ParseUseCase for ParseUseCaseImpl {}
+'''

@@ -1,14 +1,15 @@
 //! Project request, manifest reader, and support types.
-
-use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
-    Bytes, EntryObservation, FilePath, GivenProjectInventory, ObservedEntries, ProjectDependency,
-    ProjectSearchScope, Repository, RootPath, ToolMessage,
+    ByteSlice, EntryObservation, FilePath, GivenProjectInventory, ObservedEntries,
+    ProjectDependency, ProjectSearchScope, Repository, RootPath, ToolMessage,
 };
-use crate::connection::concepts::declared::types::Manifest;
-use core::fmt;
+
 use core::marker::PhantomData;
-use ryo_relations::{AbsenceCause, CatalogMembership, Relation, RelationsItem, Rows};
+use ryo_relations::catalog::types::{CatalogMembership, Relation};
+use ryo_relations::cells::interface::RelationsItem;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::row_writer::types::{Missing, ReportText};
+use ryo_relations::terms::types::AbsenceCause;
 
 /// Owned text of a repository manifest file.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -44,27 +45,36 @@ pub struct ManifestFile {
     pub text: ManifestText,
 }
 
-/// Inputs passed to a language's project reader for a repository.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProjectRequest {
+/// Whether a language supports per-file project resolution (`file_entries` / `file_rows`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PerFileSupport {
+    /// The language answers project relations for one file alone during a file visit.
+    Supported,
+    /// The language only resolves project relations across the whole repository.
+    Unsupported,
+}
+
+/// Borrowed inputs passed to a language's project reader for a repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProjectRequest<'a> {
     /// Repository root directory where language tools run.
-    pub root: RootPath,
+    pub root: &'a RootPath,
     /// Whether repository files live on disk or in a host-supplied snapshot.
     pub repository: Repository,
     /// Declared search roots in resolution order.
-    pub search_scope: ProjectSearchScope,
+    pub search_scope: &'a ProjectSearchScope,
     /// Host-supplied inventory for an in-memory repository request.
-    pub given_inventory: GivenProjectInventory,
+    pub given_inventory: &'a GivenProjectInventory,
     /// Candidate observations collected once by the engine.
-    pub observed_entries: ObservedEntries,
+    pub observed_entries: &'a ObservedEntries,
     /// Manifest files supplied to the project reader.
-    pub manifests: Vec<ManifestFile>,
+    pub manifests: &'a [ManifestFile],
     /// Files listed in the run in file-id order.
-    pub files: Vec<FilePath>,
+    pub files: &'a [FilePath],
     /// Per-file notes written by this language, in `files` order.
-    pub notes: Vec<Bytes>,
+    pub notes: &'a [ByteSlice<'a>],
     /// Project relations requested by the run.
-    pub wanted: Vec<Relation>,
+    pub wanted: &'a [Relation],
 }
 
 /// A manifest that a language's project tools could not parse.
@@ -94,66 +104,32 @@ pub struct Resolved<D = ()> {
 /// Borrowed inputs handed to a manifest relation reader.
 pub struct ManifestInput<'a, D = ()> {
     /// Project request for the current run.
-    pub request: &'a ProjectRequest,
+    pub request: &'a ProjectRequest<'a>,
     /// Derived state computed by `ProjectUseCase::resolve`.
     pub derived: &'a D,
 }
 
-impl<D> Clone for ManifestInput<'_, D> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<D> Copy for ManifestInput<'_, D> {}
-
-impl<D> fmt::Debug for ManifestInput<'_, D> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct(stringify!(ManifestInput))
-            .field(stringify!(request), &self.request)
-            .finish_non_exhaustive()
-    }
-}
-
-/// Function pointer reader for one manifest relation `R` with derived state `D`.
-pub struct ManifestReader<R, D = ()>
+/// A single emission restricted to the selected relation.
+#[derive(Debug)]
+pub enum ManifestEmission<'a, R: RelationsItem>
 where
-    R: RelationsItem,
     CatalogMembership: From<[R; 0]>,
 {
-    /// Emits rows of relation `R` and interns names into `Symbols`.
-    // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-    pub read: fn(&ManifestInput<'_, D>, &mut Symbols, &mut dyn Rows<<R as RelationsItem>::Row>),
-    /// Phantom marker tying this reader to catalog relation `R`.
-    pub relation: PhantomData<fn() -> R>,
+    /// One complete row.
+    Write(R::Row),
+    /// A project-wide partial result.
+    Partial(ReportText<'a>, Missing),
+    /// A partial result restricted to one file.
+    PartialAt(FileId, ReportText<'a>, Missing),
 }
 
-impl<R, D> Clone for ManifestReader<R, D>
-where
-    R: RelationsItem,
-    CatalogMembership: From<[R; 0]>,
-{
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<R, D> Copy for ManifestReader<R, D>
-where
-    R: RelationsItem,
-    CatalogMembership: From<[R; 0]>,
-{
-}
-
-impl<R, D> fmt::Debug for ManifestReader<R, D>
-where
-    R: RelationsItem,
-    CatalogMembership: From<[R; 0]>,
-{
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct(stringify!(ManifestReader))
-            .finish_non_exhaustive()
-    }
+/// A borrowed view exposing only the declared relation, even on a multi-relation destination.
+#[derive(Debug)]
+pub struct ManifestSink<'a, R, Out> {
+    /// Destination borrowed for one invocation.
+    pub(super) out: &'a mut Out,
+    /// Restricts the available writer to one relation.
+    pub(super) relation: PhantomData<fn() -> R>,
 }
 
 /// Internal representation of whether a language supports a manifest reader.
@@ -168,18 +144,3 @@ pub(crate) enum SupportAnswer<T> {
 /// Opaque support verdict returned by manifest relation methods on `ProjectUseCase`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Support<T>(pub(super) SupportAnswer<T>);
-
-/// Collection-member item implemented by `reads!` for a manifest relation.
-pub trait ManifestItem: Manifest
-where
-    CatalogMembership: From<[Self::Relation; 0]>,
-{
-    /// Catalog relation filled from manifests by this item.
-    type Relation: RelationsItem;
-
-    /// Derived project state produced by `ProjectUseCase::resolve`.
-    type Derived: Send + Sync + 'static;
-
-    /// Static reader binding `Self::Derived` to `Self::Relation`.
-    const READER: ManifestReader<Self::Relation, Self::Derived>;
-}

@@ -1,6 +1,8 @@
 //! The types of the `annotation_evaluation` concept.
 
-use ryo_language::{Flag, NameText, Position};
+use ryo_language::Flag;
+use ryo_language::NameText;
+use ryo_language::Position;
 
 /// Whether the module states `from __future__ import annotations`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -38,6 +40,15 @@ pub(crate) struct Target {
 /// Bitmask of annotation evaluation classes attached to an annotation root.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct EvalBits(pub u8);
+
+/// An enclosing or direct annotation with its evaluation classes.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct EvaluationRoot {
+    /// Position of the annotation expression.
+    pub(super) root: Position,
+    /// Evaluation classes selected for that expression.
+    pub(super) bits: EvalBits,
+}
 
 /// One row: an element inside an annotation, the annotation, when it is evaluated and in which mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,8 +1,9 @@
 //! Text vocabulary at the Python type-fact boundary.
 use super::types::BasicType;
+use ryo_language::NameText;
 
 /// Decode the closed literal-provider vocabulary, retaining its unrecognized label.
-pub(crate) fn literal_type(name: ryo_language::NameText<'_>) -> BasicType {
+pub(crate) fn literal_type(name: NameText<'_>) -> BasicType {
     match <&str>::from(name) {
         "boolean" => BasicType::Boolean,
         "integer" => BasicType::Integer,
@@ -37,24 +38,35 @@ pub(crate) const fn label(kind: BasicType) -> &'static str {
 }
 
 /// Name emitted by the expression-type relation; strings do not flow through inference.
-pub(crate) fn name(kind: BasicType) -> ryo_language::NameText<'static> {
-    ryo_language::NameText::from(label(kind))
+pub(crate) fn name(kind: BasicType) -> NameText<'static> {
+    NameText::from(label(kind))
 }
 
 /// The name of every basic type, as a filler writes it: the same in every file, so fixed names of the run.
-pub(crate) const FIXED_NAMES: &[&str] = &[
-    label(BasicType::Boolean),
-    label(BasicType::Integer),
-    label(BasicType::Float),
-    label(BasicType::Complex),
-    label(BasicType::String),
-    label(BasicType::Bytes),
-    label(BasicType::List),
-    label(BasicType::Tuple),
-    label(BasicType::Set),
-    label(BasicType::Dict),
-    label(BasicType::Generator),
-    label(BasicType::Null),
-    label(BasicType::Ellipsis),
-    label(BasicType::Unrecognized),
+pub(crate) const FIXED_NAMES: &[NameText<'static>] = &[
+    NameText(label(BasicType::Boolean)),
+    NameText(label(BasicType::Integer)),
+    NameText(label(BasicType::Float)),
+    NameText(label(BasicType::Complex)),
+    NameText(label(BasicType::String)),
+    NameText(label(BasicType::Bytes)),
+    NameText(label(BasicType::List)),
+    NameText(label(BasicType::Tuple)),
+    NameText(label(BasicType::Set)),
+    NameText(label(BasicType::Dict)),
+    NameText(label(BasicType::Generator)),
+    NameText(label(BasicType::Null)),
+    NameText(label(BasicType::Ellipsis)),
+    NameText(label(BasicType::Unrecognized)),
 ];
+
+/// The `atom` relation label.
+pub(crate) const ATOM: &str = "atom";
+/// The `union` relation label.
+pub(crate) const UNION: &str = "union";
+/// The `unknown` relation label.
+pub(crate) const UNKNOWN: &str = crate::domain::language::constants::UNKNOWN;
+/// The `type-error` relation label.
+pub(crate) const TYPE_ERROR: &str = "type-error";
+/// The `empty` relation label.
+pub(crate) const NO_TYPE: &str = "";

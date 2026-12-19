@@ -1,9 +1,17 @@
 //! Exercise the two original public typecheck scenarios through the real front checker.
 
+use ::cucumber::World;
+use ::cucumber::event::ScenarioFinished;
+use ::cucumber::feature::Ext;
+use ::cucumber::gherkin::{Feature, GherkinEnv};
+use ::cucumber::writer::Stats;
+use ::std::io::{Result as IoResult, Write as _};
+use ::std::path::{Path, PathBuf};
 mod check;
+mod support;
 
 /// State of one public typecheck scenario.
-#[derive(Debug, Default, cucumber::World)]
+#[derive(Debug, Default, World)]
 struct Behavior {
     /// Query supplied by the original scenario.
     source: String,
@@ -12,9 +20,9 @@ struct Behavior {
 }
 
 /// Discover every feature under the package's tests directory without following directory symlinks.
-fn features() -> std::io::Result<Vec<std::path::PathBuf>> {
-    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let mut directories = vec![tests];
+fn features() -> IoResult<Vec<PathBuf>> {
+    let tests = Path::new(::std::env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut directories = ::std::vec![tests];
     let mut features = Vec::new();
     while let Some(directory) = directories.pop() {
         for entry in std::fs::read_dir(directory)? {
@@ -35,18 +43,12 @@ fn features() -> std::io::Result<Vec<std::path::PathBuf>> {
 
 /// Fails unless every feature parses, every scenario and outline carries exactly one case word,
 /// and the features state a success and a refusal.
-fn check(features: &[::std::path::PathBuf]) -> ::std::vec::Vec<usize> {
+fn check(features: &[PathBuf]) -> Vec<usize> {
     ::std::assert!(!features.is_empty(), "no acceptance features discovered");
     let parsed = features
         .iter()
-        .map(|feature| {
-            ::cucumber::gherkin::Feature::parse_path(
-                feature,
-                ::cucumber::gherkin::GherkinEnv::default(),
-            )
-            .map_err(::std::boxed::Box::new)
-        })
-        .collect::<::std::result::Result<::std::vec::Vec<_>, _>>();
+        .map(|feature| Feature::parse_path(feature, GherkinEnv::default()).map_err(Box::new))
+        .collect::<Result<Vec<_>, _>>();
     ::std::assert!(parsed.is_ok(), "every feature parses");
     let scenarios = parsed
         .iter()
@@ -57,14 +59,14 @@ fn check(features: &[::std::path::PathBuf]) -> ::std::vec::Vec<usize> {
                 .iter()
                 .chain(feature.rules.iter().flat_map(|rule| rule.scenarios.iter()))
         })
-        .collect::<::std::vec::Vec<_>>();
+        .collect::<Vec<_>>();
     ::std::assert!(
         scenarios.iter().all(|scenario| !scenario.steps.is_empty()),
         "every scenario has executable steps"
     );
     ::std::assert!(
         scenarios.iter().all(|scenario| {
-            (!matches!(
+            (!::std::matches!(
                 scenario.keyword.as_str(),
                 "Scenario Outline" | "Scenario Template"
             ) || !scenario.examples.is_empty())
@@ -100,7 +102,7 @@ fn check(features: &[::std::path::PathBuf]) -> ::std::vec::Vec<usize> {
         .iter()
         .flatten()
         .map(|source| {
-            let expanded = ::cucumber::feature::Ext::expand_examples(source.clone());
+            let expanded = Ext::expand_examples(source.clone());
             ::std::assert!(expanded.is_ok(), "every outline expands");
             expanded
                 .iter()
@@ -138,35 +140,34 @@ fn check(features: &[::std::path::PathBuf]) -> ::std::vec::Vec<usize> {
 }
 
 /// Runs one feature, failing on a skipped step, on a failed step and when no step passed.
-async fn run(feature: ::std::path::PathBuf, expected_steps: usize) {
-    let result = <Behavior as ::cucumber::World>::cucumber()
+async fn run(feature: PathBuf, expected_steps: usize) {
+    let result = <Behavior as World>::cucumber()
         .with_default_cli()
         .after(|_, _, scenario, finished, _| {
             Box::pin(async move {
-                if matches!(finished, ::cucumber::event::ScenarioFinished::StepPassed) {
-                    use std::io::Write as _;
+                if ::std::matches!(finished, ScenarioFinished::StepPassed) {
                     let recorded =
-                        writeln!(std::io::stdout().lock(), "OP_SCENARIO\t{}", scenario.name);
-                    assert!(recorded.is_ok(), "write complete scenario receipt");
+                        ::std::writeln!(std::io::stdout().lock(), "OP_SCENARIO\t{}", scenario.name);
+                    ::std::assert!(recorded.is_ok(), "write complete scenario receipt");
                 }
             })
         })
         .fail_on_skipped()
         .run(feature)
         .await;
-    let failed = ::cucumber::writer::Stats::<Behavior>::execution_has_failed(&result);
-    let some_passed = ::cucumber::writer::Stats::<Behavior>::passed_steps(&result) != 0;
+    let failed = Stats::<Behavior>::execution_has_failed(&result);
+    let some_passed = Stats::<Behavior>::passed_steps(&result) != 0;
     ::std::assert!(!failed, "a step failed or was skipped");
     ::std::assert!(some_passed, "no step passed");
     ::std::assert_eq!(
-        ::cucumber::writer::Stats::<Behavior>::passed_steps(&result),
+        Stats::<Behavior>::passed_steps(&result),
         expected_steps,
         "every discovered scenario and example must execute"
     );
 }
 
 #[::tokio::main(flavor = "current_thread")]
-async fn main() -> std::io::Result<()> {
+async fn main() -> IoResult<()> {
     let features = features()?;
     let expected = check(&features);
     for (feature, expected_steps) in features.into_iter().zip(expected) {

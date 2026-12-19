@@ -1,0 +1,63 @@
+description = "CI helper scripts must not duplicate Tastemaker's crate-role/AST checks or scrape rustdoc JSON or cargo-test contract receipts."
+why = "Crate-architecture enforcement belongs in Tastemaker rules and native Rust/Cargo checks. Python scripts under ci/scripts/ are limited to minimal CI/release/reporting glue and must never import tree-sitter, parse tastemaker.toml or tastemaker.lock, invoke rustdoc --output-format=json / --document-private-items, or scrape RYO_CONTRACT_RECEIPTS / CONTRACT\\t lines from cargo test stderr."
+
+query = '''
+let imports = select file, span, target from "static-import" where matches(target, "^tree_sitter($|[._])");
+let import-hits = select file, span, target as token from imports;
+
+let strings = select file, span, text from "syntax-tree" where text != "" and matches(text, "(tastemaker[.]toml|tastemaker[.]lock|--output-format(=json|[[:space:]]+json)?|--document-private-items|RYO_CONTRACT_RECEIPTS|CONTRACT\\t|CONTRACT\t)");
+let string-hits = select file, span, text as token from strings;
+
+let hits = union(left=import-hits, right=string-hits);
+emit hits subject "file" key("span", "token");
+'''
+
+[diagnostic]
+primary = "span"
+message = "CI script contains forbidden crate-auditing logic (`{token}`)"
+help = "Enforce Rust crate boundaries and contracts with Tastemaker rules or native Rust/Cargo checks instead of Python side-checkers."
+
+[given]
+include = ["scripts/**/*.py"]
+exclude = ["scripts/checks/sdk_api.py"]
+
+[[scenarios]]
+id = "minimal-ci-glue-passes"
+scenario = "A minimal CI reporting or test-selection glue script passes."
+given.files."scripts/checks/junit_run.py" = '''
+import subprocess
+import sys
+
+def main() -> int:
+    return subprocess.run(["pytest", *sys.argv[1:]]).returncode
+'''
+
+[[scenarios]]
+id = "crate-auditing-python-rejected"
+scenario = "Importing tree-sitter variants, parsing tastemaker.toml/lock, invoking rustdoc JSON (joined or split args), or scraping contract receipts is rejected even in test files."
+given.files."scripts/checks/audit.py" = '''
+import tree_sitter_rust
+import tree_sitter_language_pack
+MANIFEST = "tastemaker.toml"
+LOCK = "tastemaker.lock"
+RUSTDOC = ["--output-format=json", "--output-format", "json", "--document-private-items"]
+RUSTDOC_SPACED = "--output-format json"
+RECEIPT_ENV = "RYO_CONTRACT_RECEIPTS"
+RECEIPT_PREFIX = "CONTRACT\t"
+'''
+given.files."scripts/checks/audit_test.py" = '''
+import tree_sitter_languages
+'''
+then.findings = [
+  { path = "scripts/checks/audit.py", line = 1 },
+  { path = "scripts/checks/audit.py", line = 2 },
+  { path = "scripts/checks/audit.py", line = 3 },
+  { path = "scripts/checks/audit.py", line = 4 },
+  { path = "scripts/checks/audit.py", line = 5 },
+  { path = "scripts/checks/audit.py", line = 5 },
+  { path = "scripts/checks/audit.py", line = 5 },
+  { path = "scripts/checks/audit.py", line = 6 },
+  { path = "scripts/checks/audit.py", line = 7 },
+  { path = "scripts/checks/audit.py", line = 8 },
+  { path = "scripts/checks/audit_test.py", line = 1 },
+]

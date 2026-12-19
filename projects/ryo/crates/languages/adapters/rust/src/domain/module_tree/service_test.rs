@@ -1,21 +1,23 @@
 //! The `module_tree` service's cases, on values alone.
-
-use crate::domain::module_tree::interface::ModuleTree as _;
-use crate::domain::module_tree::service::ModuleTreeService;
-use std::collections::{BTreeMap, BTreeSet};
-
+use super::types::ModuleSources;
 use super::types::{
     Body, Cleanliness, EnclosingBlock, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling,
     WrittenPathRef,
 };
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::paths::types::RepoPath;
-use crate::domain::paths::types::Section;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::module_tree::interface::ModuleTreeServicePort;
+use crate::domain::module_tree::types::{Exposure, TestGate};
+use crate::domain::paths::types::{RepoPath, Section};
 use crate::domain::rust_targets::types::WrittenPath;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::project::RestrictedPaths;
 use ryo_language::Offset;
+use ryo_language::author::types::FilePath;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A scenario: a repository of files with their facts, and the crate to draw the tree of.
-type Input = fn() -> Repository;
+type Fixture = fn() -> Repository;
 /// The modules of the tree as `module=files`, then the gaps.
 type Value = &'static str;
 type Failure = ();
@@ -30,8 +32,8 @@ fn declares(names: &[&str]) -> Vec<ModDeclaration> {
     names
         .iter()
         .map(|name| ModDeclaration {
-            gate: crate::domain::module_tree::types::TestGate::Always,
-            reach: crate::domain::module_tree::types::Exposure::Dependents,
+            gate: TestGate::Always,
+            reach: Exposure::Dependents,
             around: Vec::new(),
             name: ModuleSegment((*name).into()),
             body: Body::File,
@@ -104,8 +106,8 @@ fn a_path_attribute_names_the_file() -> Repository {
 
 fn an_inline_block_has_its_children_in_a_directory_of_its_name() -> Repository {
     let inside = vec![ModDeclaration {
-        gate: crate::domain::module_tree::types::TestGate::Always,
-        reach: crate::domain::module_tree::types::Exposure::Dependents,
+        gate: TestGate::Always,
+        reach: Exposure::Dependents,
         around: vec![EnclosingBlock {
             name: ModuleSegment("outer".into()),
             path: Section::Absent,
@@ -115,8 +117,8 @@ fn an_inline_block_has_its_children_in_a_directory_of_its_name() -> Repository {
         path: Section::Absent,
     }];
     let mut declared = vec![ModDeclaration {
-        gate: crate::domain::module_tree::types::TestGate::Always,
-        reach: crate::domain::module_tree::types::Exposure::Dependents,
+        gate: TestGate::Always,
+        reach: Exposure::Dependents,
         around: Vec::new(),
         name: ModuleSegment("outer".into()),
         body: Body::Inline,
@@ -167,24 +169,41 @@ fn a_module_loaded_in_a_cycle() -> Repository {
     )
 }
 
-/// The rows of this part's cases.
+/// The production worker and its substitution control.
+#[derive(Clone, Copy)]
+enum Scenario {
+    /// Original project fixtures.
+    Original(Fixture),
+    /// Swap one project collaborator and compare outcomes.
+    Injected,
+}
+
+/// Case input for the worker fixtures and substitution control.
+type Input = Scenario;
+
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("directory_lookup_uses_the_module_workers_paths"),
+        word: Word::Succeeds,
+        input: || Scenario::Injected,
+        expect: Expect::Value("selected"),
+    },
     Case {
         name: CaseName("a_module_file_owns_its_directory"),
         word: Word::Succeeds,
-        input: || a_module_file_owns_its_directory,
+        input: || Scenario::Original(a_module_file_owns_its_directory),
         expect: Expect::Value("crate=p/src/lib.rs net=p/src/net/mod.rs net::tcp=p/src/net/tcp.rs"),
     },
     Case {
         name: CaseName("a_path_attribute_names_the_file_of_the_module"),
         word: Word::Succeeds,
-        input: || a_path_attribute_names_the_file,
+        input: || Scenario::Original(a_path_attribute_names_the_file),
         expect: Expect::Value("crate=p/src/lib.rs elsewhere=p/shared/x.rs"),
     },
     Case {
         name: CaseName("an_inline_block_has_its_children_in_a_directory_of_its_name"),
         word: Word::Succeeds,
-        input: || an_inline_block_has_its_children_in_a_directory_of_its_name,
+        input: || Scenario::Original(an_inline_block_has_its_children_in_a_directory_of_its_name),
         expect: Expect::Value(
             "crate=p/src/lib.rs outer=p/src/lib.rs outer::leaf=p/src/outer/leaf.rs",
         ),
@@ -192,7 +211,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_module_with_no_file_is_a_gap_in_the_tree"),
         word: Word::Succeeds,
-        input: || a_module_with_no_file,
+        input: || Scenario::Original(a_module_with_no_file),
         expect: Expect::Value(
             "crate=p/src/lib.rs | p/src/lib.rs declares module `b` with no source files",
         ),
@@ -200,7 +219,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_module_with_two_files_is_a_gap_in_the_tree"),
         word: Word::Succeeds,
-        input: || a_module_with_two_files,
+        input: || Scenario::Original(a_module_with_two_files),
         expect: Expect::Value(
             "crate=p/src/lib.rs | p/src/lib.rs declares module `b` with two source files",
         ),
@@ -208,14 +227,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_module_loaded_in_a_cycle_is_a_gap_in_the_tree"),
         word: Word::Succeeds,
-        input: || a_module_loaded_in_a_cycle,
+        input: || Scenario::Original(a_module_loaded_in_a_cycle),
         expect: Expect::Value(
             "crate=p/src/lib.rs again=p/src/lib.rs | p/src/lib.rs declares module `again` as p/src/lib.rs, which is already being loaded",
         ),
     },
 ];
 
-fn subject(made: Input) -> Value {
+fn subject(made: Fixture) -> Value {
     let made = made();
     let files: BTreeSet<RepoPath> = made
         .files
@@ -227,11 +246,23 @@ fn subject(made: Input) -> Value {
         .into_iter()
         .map(|(path, each)| (RepoPath(path.into()), each))
         .collect();
-    let drawn = ModuleTreeService.tree(
+    let listed: Vec<_> = facts
+        .keys()
+        .map(|file| FilePath::from(file.0.to_string()))
+        .collect();
+    let indexed: Vec<_> = facts.into_values().map(Some).collect();
+    let drawn = crate::domain::module_tree::factory::new(
+        crate::domain::paths::factory::new(QuietKit),
+        QuietKit,
+    )
+    .tree(
         &files,
         &RepoPath("p".into()),
         &RepoPath("p/src/lib.rs".into()),
-        &|path| facts.get(path),
+        ModuleSources {
+            files: &listed,
+            facts: &indexed,
+        },
     );
     let modules: Vec<String> = drawn
         .modules
@@ -260,7 +291,51 @@ fn subject(made: Input) -> Value {
     Box::leak(shown.into_boxed_str())
 }
 
+fn check(service: &impl ModuleTreeServicePort) {
+    let file = RepoPath("src/lib.rs".into());
+    let owner = RepoPath("crate".into());
+    let tree = service.tree(
+        &BTreeSet::from([file.clone()]),
+        &owner,
+        &file,
+        ModuleSources {
+            files: &[],
+            facts: &[],
+        },
+    );
+    assert_eq!(tree.package, owner);
+    assert_eq!(tree.files.len(), 1);
+}
+
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let service = super::factory::new(crate::domain::paths::factory::new(QuietKit), QuietKit);
+    check(&service);
+    cases::run(CASES, Word::Succeeds, |input| {
+        Ok(match input {
+            Scenario::Original(fixture) => subject(fixture),
+            Scenario::Injected => directory_lookup_uses_the_module_workers_paths(),
+        })
+    });
+}
+
+fn directory_lookup_uses_the_module_workers_paths() -> Value {
+    let ordinary = crate::domain::paths::factory::new(QuietKit);
+    let root = RepoPath("p/src/lib.rs".into());
+    let child = RepoPath("p/src/leaf.rs".into());
+    let files = BTreeSet::from([root.clone(), child.clone()]);
+    let package = RepoPath("p".into());
+    let known = facts(declares(&["leaf"]), Vec::new());
+    let lookup = ModuleSources {
+        files: &[FilePath::from(root.0.to_string())],
+        facts: &[Some(known)],
+    };
+    let complete = crate::domain::module_tree::factory::new(ordinary.clone(), QuietKit)
+        .tree(&files, &package, &root, lookup);
+    let missing = crate::domain::module_tree::factory::new(RestrictedPaths(ordinary), QuietKit)
+        .tree(&files, &package, &root, lookup);
+    assert!(complete.files.contains_key(&child));
+    assert!(!missing.files.contains_key(&child));
+    assert_eq!(missing.gaps.len(), 1);
+    "selected"
 }

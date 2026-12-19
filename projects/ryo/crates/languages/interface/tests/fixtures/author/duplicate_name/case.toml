@@ -1,0 +1,69 @@
+format = 1
+corpus = "Complete a staged composite spelling already interned after a distinct prefix"
+corpus_revision = "ae48ec9c5eeb5b126cecf40c586c9ba2f91816ba"
+engine_revision = "ae48ec9c5eeb5b126cecf40c586c9ba2f91816ba"
+workload = "Complete a staged composite spelling already interned after a distinct prefix"
+producer = "Handwritten author request with independent expected answers."
+
+[components]
+"language.symbol_table.commit" = "src/author/concepts/symbol_table/service.rs"
+"language.names.complete" = "src/author/concepts/names/service.rs"
+
+[entry_clocks]
+"language.symbol_table.commit" = "ryo_language::author::concepts::symbol_table::service::SymbolTableService.commit_name"
+"language.names.complete" = "ryo_language::author::concepts::names::service::NamesService.end_name"
+
+[operations]
+"language.symbol_table.commit" = 1
+"language.names.complete" = 1
+
+[expected_outputs]
+"language.symbol_table.commit" = ["symbol-and-count", "spelling", "retained-bytes"]
+"language.names.complete" = ["symbol-and-count", "spelling", "retained-bytes"]
+
+[[points]]
+operation = "language.symbol_table.commit"
+point = "ryo_language::author::concepts::symbol_table::service::SymbolTableService.commit_name"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.names.complete"
+point = "ryo_language::author::concepts::names::service::NamesService.end_name"
+calls = 1
+counts = {}
+
+[[files]]
+path = "source.txt.capture"
+literal_path = "source.txt"
+roles = ["input"]
+sha256 = "d5a9c2430264360d0e7e57b83bbba303565fa98b6ff5ddcd80d4272ceb59ba7e"
+
+[[files]]
+path = "prefix.txt.capture"
+literal_path = "prefix.txt"
+roles = ["input"]
+sha256 = "79f076abdd19a752db7267bfff2f9022161d120dea919fdaca2ffdfc24ca8c96"
+
+[[files]]
+path = "existing.txt.capture"
+literal_path = "existing.txt"
+roles = ["input"]
+sha256 = "61074630ff374ceee50023e43ff613fff9481536bf6e079cfd4e93628a35dd4a"
+
+[[files]]
+path = "result.bin"
+roles = ["expected"]
+sha256 = "a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222"
+
+[[files]]
+path = "spelling.txt.capture"
+literal_path = "spelling.txt"
+roles = ["expected"]
+sha256 = "61074630ff374ceee50023e43ff613fff9481536bf6e079cfd4e93628a35dd4a"
+
+[[files]]
+path = "retained.txt.capture"
+literal_path = "retained.txt"
+roles = ["expected"]
+sha256 = "11e49f0689e0901be51c4f5556c47ea00e4262212aa379051b8ba0c52aa7f7fa"

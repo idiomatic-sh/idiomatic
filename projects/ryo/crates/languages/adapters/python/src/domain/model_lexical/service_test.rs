@@ -1,14 +1,20 @@
 //! The `lexical` service's cases: what a class of node is to the name rules, on values, and the scope a node of a parsed
 //! source is evaluated in.
+use super::interface::{BuildLexicalServicePort as _, ModelLexicalServicePort};
+use super::types::{LexicalModel, NodeClass, ScopeForm, SyntaxForm};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::model_names::interface::InternNamesServicePort;
+use crate::domain::model_names::types::{NameCode, NameTable};
 
-use super::interface::ModelLexical as _;
-use super::service::ModelLexicalService;
-use super::types::{NodeClass, ScopeForm, SyntaxForm};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::model_view::interface::SemanticsAccess as _;
 use crate::domain::model_view::types::ModelPart;
-use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
-use ryo_language::{FileId, Position};
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::fixtures::library as model_view;
+use crate::outbound::syntax::fixtures::library::ModelFixture;
+use ryo_language::FileId;
+use ryo_language::NameText;
+use ryo_language::Position;
+use std::cell::RefCell;
 
 /// What a row asks.
 type Input = Question;
@@ -22,6 +28,8 @@ enum Question {
     Class(NodeClass),
     /// The class of the scope each name expression of the source is evaluated in, in source order.
     Scopes(&'static str),
+    /// Import facts and interner order when supplied with a replacement interner.
+    Wildcard,
 }
 
 /// What the class is, or the classes of the scopes.
@@ -31,6 +39,8 @@ enum Answer {
     Class(Option<ScopeForm>, SyntaxForm),
     /// The classes of the scopes.
     Scopes(&'static [NodeClass]),
+    /// Module, imported name, head, and the matching hazard's name.
+    Wildcard(NameCode, NameCode, NameCode, NameCode),
 }
 type Failure = ();
 
@@ -79,25 +89,76 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             NodeClass::ListComp,
         ])),
     },
+    Case {
+        name: CaseName("a_wildcard_uses_the_linked_interner_and_records_its_hazard"),
+        word: Word::Succeeds,
+        input: || Question::Wildcard,
+        expect: Expect::Value(Answer::Wildcard(
+            NameCode(41),
+            NameCode(42),
+            NameCode(42),
+            crate::domain::model_names::constants::NO_NAME,
+        )),
+    },
 ];
 
-fn subject(input: Input) -> Value {
+/// Gives the module and star distinguishable codes, recording their order.
+#[derive(Clone)]
+struct ImportNames<'a>(&'a RefCell<Vec<String>>);
+
+impl InternNamesServicePort for ImportNames<'_> {
+    fn intern(&self, _table: &mut NameTable, text: NameText<'_>) -> NameCode {
+        let value = <&str>::from(text);
+        self.0.borrow_mut().push(value.to_owned());
+        match value {
+            "source" => NameCode(41),
+            "*" => NameCode(42),
+            _ => NameCode(43),
+        }
+    }
+}
+
+fn subject(service: &impl ModelLexicalServicePort, input: Input) -> Value {
     match input {
-        Question::Class(class) => Answer::Class(
-            ModelLexicalService.scope_form(class),
-            ModelLexicalService.syntax_form(class),
-        ),
+        Question::Class(class) => {
+            Answer::Class(service.scope_form(class), service.syntax_form(class))
+        }
+        Question::Wildcard => {
+            let calls = RefCell::new(Vec::new());
+            let builder = super::factory::new(ImportNames(&calls), QuietKit);
+            let mut model = LexicalModel::default();
+            let mut names = NameTable::default();
+            model_view::viewed(
+                &mut ModelFixture::new(&ryo_provider_fixtures::trees(QuietKit)),
+                "from source import *\n",
+                FileId::from(0),
+                &mut |view| {
+                    builder.build(&mut model, &mut names, view.tree);
+                },
+            );
+            assert!(
+                calls
+                    .borrow()
+                    .windows(3)
+                    .any(|slice| slice == ["source", "*", "*"])
+            );
+            let ([origin], [hazard]) = (model.imports.as_slice(), model.hazards.as_slice()) else {
+                panic!("expected a single wildcard import and hazard");
+            };
+            assert_eq!(origin.at, hazard.at);
+            Answer::Wildcard(origin.module, origin.name, origin.head, hazard.name)
+        }
         Question::Scopes(source) => {
             let mut scopes = Vec::new();
-            viewed(
-                &mut ModelFixture::default(),
+            model_view::viewed(
+                &mut ModelFixture::new(&ryo_provider_fixtures::trees(QuietKit)),
                 source,
                 FileId::from(0),
                 &mut |view| {
                     let lexical = &view.semantics(ModelPart::Lexical).model.lexical;
                     for (number, class) in lexical.class.iter().enumerate() {
                         if *class == NodeClass::Name {
-                            let scope = ModelLexicalService.scope_at(
+                            let scope = service.scope_at(
                                 lexical,
                                 Position::from(u32::try_from(number).unwrap_or(u32::MAX)),
                             );
@@ -117,7 +178,27 @@ fn subject(input: Input) -> Value {
     }
 }
 
+fn check(service: &impl ModelLexicalServicePort) {
+    assert_eq!(
+        service.scope_form(NodeClass::ClassDef),
+        Some(ScopeForm::Class)
+    );
+    assert_eq!(
+        service.syntax_form(NodeClass::ClassDef),
+        SyntaxForm::Statement
+    );
+    assert_eq!(
+        service.scope_form(NodeClass::Lambda),
+        Some(ScopeForm::Lambda)
+    );
+    assert_eq!(
+        service.syntax_form(NodeClass::Lambda),
+        SyntaxForm::Expression
+    );
+}
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let service = crate::fixtures::contracts::scopes();
+    check(&service);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }

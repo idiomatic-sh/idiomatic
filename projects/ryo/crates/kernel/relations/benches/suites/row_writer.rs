@@ -1,24 +1,28 @@
 //! Write real tree edges through a typed caller and report a token-kind partial.
-use super::catalog::{check_length, edges, lines, verdict};
+use super::catalog;
 use instrumentation::Instruments;
-use ryo_relations::{
-    Cells as _, CellsService, FileId, Missing, RelationsItem as _, ReportText, Rows,
-    row_writer::service::row_kind_literal,
-    syntax_child::{SyntaxChild, SyntaxChildRow},
-};
+use ryo_relations::catalog::schema::{SyntaxChild, SyntaxChildRow};
+use ryo_relations::cells::interface::CellsServicePort;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::row_writer::types::{Missing, ReportText};
+use ryo_relations::rows::interface::RowsServicePort;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+
 /// Stable row kind used for the independent partial-row check.
-const TOKEN: ryo_relations::RowKind = row_kind_literal(b"token");
+const TOKEN: &str = "token";
 /// A consumer that retains only the emitted records, outside the production crate.
-pub(crate) struct Sink {
+pub(crate) struct Sink<C> {
+    /// Encodes each emitted row with the replay recorder.
+    cells: C,
     /// Encoded row words in column order.
     words: Vec<[u64; 5]>,
     /// Partial row kinds reported during the operation.
     reports: Vec<Missing>,
 }
-impl Rows<SyntaxChildRow> for Sink {
+impl<C: CellsServicePort> RowsServicePort<SyntaxChildRow> for Sink<C> {
     fn write(&mut self, row: SyntaxChildRow) {
-        self.words.push(SyntaxChild::words(row).map(u64::from));
+        self.words
+            .push(self.cells.encode_row::<SyntaxChild>(row).map(u64::from));
     }
     fn partial(&mut self, _report: ReportText<'_>, missing: Missing) {
         self.reports.push(missing);
@@ -31,51 +35,57 @@ impl Rows<SyntaxChildRow> for Sink {
 /// Replay workload for row writer.
 pub(crate) struct RowWriterReplay;
 /// Prepared workload and output storage for one measured sample.
-pub(crate) struct Input {
+pub(crate) struct Input<C> {
     /// The typed rows reconstructed from the reference edges.
     rows: Vec<SyntaxChildRow>,
     /// The caller that receives emitted rows and partials.
-    sink: Sink,
+    sink: Sink<C>,
 }
-impl<I: Instruments> ReplayCase<I> for RowWriterReplay {
+impl<I: Instruments, C: CellsServicePort + 'static> ReplayCase<I, C> for RowWriterReplay {
     const OPERATION: OperationId = OperationId::new("relations.row_writer");
-    type Prepared = Input;
+    type Prepared = Input<C>;
     type Expected = Vec<[u64; 5]>;
-    type Output<'a> = &'a Sink;
+    type Output<'a> = &'a Sink<C>;
     fn prepare(
         capture: &Capture,
-        _kit: I,
+        kit: C,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let edges = edges(capture)?;
-        check_length(capture, <Self as ReplayCase<I>>::OPERATION, edges.len())?;
+        let cells = kit;
+        let edges = catalog::edges(capture)?;
+        catalog::check_length(capture, <Self as ReplayCase<I, C>>::OPERATION, edges.len())?;
         let file = FileId::from(13);
         let rows = edges
             .iter()
             .map(|row| SyntaxChildRow {
-                parent: CellsService.node_id(file, row[0].into()),
-                child: CellsService.node_id(file, row[1].into()),
+                parent: cells.node_id(file, row[0].into()),
+                child: cells.node_id(file, row[1].into()),
                 ordinal: i64::from(row[2]).into(),
                 field: row[3].into(),
                 file,
             })
             .collect();
-        let expected = lines(capture, "row-words.capture")?
+        let expected = catalog::lines(capture, "row-words.capture")?
             .map(|line| {
                 let words = line
                     .split('\t')
                     .map(str::parse::<u64>)
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(|error| ReplayError::new(error.to_string()))?;
-                words.try_into().map_err(|cells: Vec<u64>| {
+                words.try_into().map_err(|captured: Vec<u64>| {
                     ReplayError::new(format!(
                         "reference syntax-child row has {} cells; expected five",
-                        cells.len()
+                        captured.len()
                     ))
                 })
             })
             .collect::<Result<Vec<[u64; 5]>, _>>()?;
-        check_length(capture, <Self as ReplayCase<I>>::OPERATION, expected.len())?;
+        catalog::check_length(
+            capture,
+            <Self as ReplayCase<I, C>>::OPERATION,
+            expected.len(),
+        )?;
         let sink = Sink {
+            cells,
             words: Vec::with_capacity(edges.len()),
             reports: Vec::with_capacity(1),
         };
@@ -90,15 +100,15 @@ impl<I: Instruments> ReplayCase<I> for RowWriterReplay {
         }
         state
             .sink
-            .partial("missing token".into(), Missing::Kind(TOKEN));
+            .partial("missing token".into(), Missing::Kind(TOKEN.into()));
         &state.sink
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        verdict(checks, "ordered-tree-edges", &actual.words == expected);
-        verdict(
+        catalog::verdict(checks, "ordered-tree-edges", &actual.words == expected);
+        catalog::verdict(
             checks,
             "typed-partial-kind",
             actual.reports == [Missing::Kind("token".into())],

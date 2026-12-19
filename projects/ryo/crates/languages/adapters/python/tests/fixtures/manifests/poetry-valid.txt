@@ -1,0 +1,2 @@
+[File("pyproject.toml"), File(""), Name("requests"), Name("requests"), Name("normal"), Name(""), Flag(Lowered), Name("registry"), Name("^2.31"), Flag(Lowered), Name(""), Name(""), Name(""), Name(""), Name(""), Name("")]
+partials []

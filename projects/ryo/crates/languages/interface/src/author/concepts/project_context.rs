@@ -1,6 +1,7 @@
 //! Querying immutable host-observed project entry batches.
 
+pub mod factory;
 pub mod interface;
-pub mod service;
+mod service;
 #[cfg(test)]
 mod service_test;

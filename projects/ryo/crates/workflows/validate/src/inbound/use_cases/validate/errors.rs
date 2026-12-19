@@ -1,7 +1,9 @@
 //! Failures returned by the `validate` use case.
-
-use super::types::{LocatedSuffix, RefusedDisplay};
-use ryo_ryoql::{Attribution, QuerySpan, RefusalMessage, RefusedQuery};
+use super::constants::ANONYMOUS_SOURCE;
+use super::types::{AttributedOrigin, RefusedDisplay};
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use ryo_ryoql::check::types::{RefusedKind, RefusedQuery};
+use ryo_ryoql::query_tokens::types::{Attribution, QuerySpan, RefusalMessage};
 
 /// Why a query is not valid; each refusal has its own variant.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -19,7 +21,7 @@ pub enum ValidateError {
         error: RefusedQuery,
     },
     /// The query compares a kind no linked language has.
-    #[error("{reason}{}", LocatedSuffix(origin))]
+    #[error("{reason}{}", AttributedOrigin::from(origin))]
     UnknownKind {
         /// The plan's message for the unknown kind: `PlanError::UnknownKind`'s Display.
         reason: RefusalMessage,
@@ -28,4 +30,46 @@ pub enum ValidateError {
         /// Named or traced comparison span, otherwise the whole root in bytes.
         span: QuerySpan,
     },
+}
+
+impl Display for RefusedDisplay<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        let error = self.0;
+        let origin = AttributedOrigin::from(&error.origin);
+        // Syntax errors already include the byte offset. A located suffix supplies it once.
+        if origin.0.is_some() && error.kind == RefusedKind::Syntax {
+            Display::fmt(&error.message, f)?;
+        } else {
+            Display::fmt(error, f)?;
+        }
+        Display::fmt(&origin, f)
+    }
+}
+
+impl Display for AttributedOrigin<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        match self.0 {
+            Some(origin) => write!(
+                f,
+                " in query source `{}` at byte {}",
+                origin.source_id.as_ref(),
+                usize::from(origin.span.start),
+            ),
+            None => Ok(()),
+        }
+    }
+}
+
+impl<'a> From<&'a Attribution> for AttributedOrigin<'a> {
+    fn from(attribution: &'a Attribution) -> Self {
+        Self(match attribution {
+            Attribution::Located(origin)
+                if origin.source_id.as_ref().as_bytes() != ANONYMOUS_SOURCE
+                    || !origin.trace.as_ref().is_empty() =>
+            {
+                Some(origin)
+            }
+            Attribution::Located(_) | Attribution::Unlocated => None,
+        })
+    }
 }

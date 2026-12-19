@@ -1,17 +1,38 @@
 //! A worker can copy a column cursor while it keeps its underlying cells borrowed.
-use crate::{
-    AnswerLocation, AnswerWrite, CellKind, CellWord, ColumnNumber, ColumnRead, Count,
-    FileRenumbering, Half, KeyReach, MatchedRows, PackTables, PackedColumn, PopulationEquality,
-    RowCount, RowHit, RowNumber, Shape, StoreFactory, StoredRead, TableColumns, TableError,
-    TableFill, TableRead, TableWrite, Tables, WordMap, WordRenumbering, WorkerShare,
+use super::interface::TableServicePort as _;
+use super::types::{RowHit, WordBinding};
+use crate::answer_write::interface::AnswerWriteServicePort;
+use crate::column_read::interface::ColumnReadServicePort;
+use crate::fill_writer::interface::FillWriterServicePort;
+use crate::pack_tables::interface::PackTablesServicePort;
+use crate::row_lookup::types::IndexSpare;
+use crate::stored_read::interface::StoredReadServicePort;
+use crate::table::errors::TableError;
+use crate::table::schema::{ColumnNumber, Shape};
+use crate::table::types::{
+    AnswerLocation, CellKind, CellWord, Count, DirectSlice, FileRenumbering, Half, KeyReach,
+    MatchedRows, PackedColumn, PopulationEquality, RowCount, RowNumber, WordMap, WordRenumbering,
 };
+use crate::table_columns::interface::TableColumnsServicePort;
+use crate::table_fill::interface::TableFillServicePort;
+use crate::table_read::interface::TableReadServicePort;
+use crate::table_write::interface::TableWriteServicePort;
+use crate::tables::interface::TablesServicePort;
+use crate::tables::types::WorkerShare;
+use crate::worker_tables::interface::WorkerTablesServicePort;
+use core::iter::Empty;
+use instrumentation::Off;
+use std::iter::Empty as IterEmpty;
 
 #[derive(Clone, Copy)]
 struct Cursor<'a>(&'a [CellWord]);
 
-impl ColumnRead for Cursor<'_> {
+impl ColumnReadServicePort for Cursor<'_> {
     fn at(&self, row: RowNumber) -> CellWord {
         self.0[usize::try_from(u32::from(row)).expect("fixture ordinal")]
+    }
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Contiguous(self.0)
     }
 }
 
@@ -21,13 +42,16 @@ struct NullHandle;
 #[derive(Clone, Copy)]
 struct NullReader;
 
-impl ColumnRead for NullReader {
+impl ColumnReadServicePort for NullReader {
     fn at(&self, _: RowNumber) -> CellWord {
         0.into()
     }
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
+    }
 }
 
-impl StoredRead for NullReader {
+impl StoredReadServicePort for NullReader {
     fn width(&self) -> Count {
         0.into()
     }
@@ -42,7 +66,7 @@ impl StoredRead for NullReader {
     }
 }
 
-impl TableColumns for NullReader {
+impl TableColumnsServicePort for NullReader {
     type Cursor<'c>
         = Self
     where
@@ -52,41 +76,57 @@ impl TableColumns for NullReader {
     }
 }
 
-impl TableRead for NullReader {
+impl TableReadServicePort for NullReader {
     fn matching(&self, _: ColumnNumber, _: CellWord, into: &mut Vec<RowNumber>) {
         into.clear();
     }
     fn rows_of(&self, _: ColumnNumber, _: CellWord) -> MatchedRows<'_> {
         MatchedRows(&[])
     }
-    fn find(&self, _: ColumnNumber, _: CellWord, _: impl FnMut(RowNumber) -> RowHit) -> RowHit {
-        RowHit::Miss
+    fn find(&self, _: ColumnNumber, _: CellWord) -> impl Iterator<Item = RowNumber> + '_ {
+        std::iter::empty()
     }
 }
 
 struct NullWriter;
 
-impl TableFill for NullWriter {
+impl TableFillServicePort for NullWriter {
     fn take(&mut self) -> Vec<CellWord> {
         Vec::new()
     }
     fn column(&mut self, _: Vec<CellWord>) {}
 }
 
-impl TableWrite for NullWriter {
+impl TableWriteServicePort for NullWriter {
     type Table = NullHandle;
     fn row(&mut self, _: &[CellWord]) {}
     fn column(&mut self, _: Vec<CellWord>) {}
-    fn gather(&mut self, _: &impl TableColumns, _: &[RowNumber], _: &[ColumnNumber]) {}
-    fn append(&mut self, _: &impl TableColumns) {}
+    fn gather(
+        &mut self,
+        _: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        _: RowCount,
+    ) {
+    }
+    fn append(
+        &mut self,
+        _: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        _: RowCount,
+    ) {
+    }
     fn finish(self) -> Self::Table {
         NullHandle
     }
 }
 
+impl FillWriterServicePort for NullWriter {
+    type Validated = NullHandle;
+    fn filled(self) -> Result<Self::Validated, TableError> {
+        Ok(NullHandle)
+    }
+}
 struct NullAnswers;
 
-impl AnswerWrite for NullAnswers {
+impl AnswerWriteServicePort for NullAnswers {
     type Table = NullReader;
     fn answer(&mut self, _: Box<[CellWord]>, _: AnswerLocation) {}
     fn finish(self) -> Self::Table {
@@ -96,10 +136,16 @@ impl AnswerWrite for NullAnswers {
 
 struct NullStore;
 
-impl PackTables for NullStore {
+impl PackTablesServicePort for NullStore {
     type Table = NullHandle;
     type Packed = NullReader;
-    fn columns<'t>(&self, _: &'t Self::Table) -> impl TableColumns + Copy + 't + use<'t>
+    fn packed<'a>(&self, packed: &'a Self::Packed) -> impl StoredReadServicePort + 'a + use<'a>
+    where
+        Self: 'a,
+    {
+        *packed
+    }
+    fn columns<'t>(&self, _: &'t Self::Table) -> impl TableColumnsServicePort + Copy + 't + use<'t>
     where
         Self: 't,
     {
@@ -115,7 +161,7 @@ impl PackTables for NullStore {
     }
 }
 
-impl Tables for NullStore {
+impl WorkerTablesServicePort for NullStore {
     type Reader<'t>
         = NullReader
     where
@@ -126,11 +172,11 @@ impl Tables for NullStore {
     type Answers = NullReader;
     type AnswerWriter = NullAnswers;
     type Pieces<'t>
-        = core::iter::Empty<NullReader>
+        = Empty<NullReader>
     where
         Self: 't;
     type Validated = NullHandle;
-    type DistinctKeys = core::iter::Empty<CellWord>;
+    type DistinctKeys = Empty<CellWord>;
     fn read<'t>(&self, _: &'t Self::Table) -> Self::Reader<'t>
     where
         Self: 't,
@@ -143,7 +189,7 @@ impl Tables for NullStore {
     fn write(&mut self, _: &Self::Prepared, _: RowCount) -> Self::Writer {
         NullWriter
     }
-    fn write_prefix(&mut self, _: &Self::Prepared, _: &impl StoredRead) -> Self::Writer {
+    fn write_prefix(&mut self, _: &Self::Prepared, _: Count, _: RowCount) -> Self::Writer {
         NullWriter
     }
     fn write_retained(&mut self, _: &Self::Prepared, _: RowCount) -> Self::Writer {
@@ -152,16 +198,17 @@ impl Tables for NullStore {
     fn write_filled(&mut self, _: &Self::Prepared) -> Self::Filler {
         NullWriter
     }
-    fn filled(&mut self, _: Self::Filler) -> Result<Self::Validated, TableError> {
-        Ok(NullHandle)
-    }
-    fn raw<'t>(&self, _: &'t Self::Validated) -> impl TableColumns + Copy + 't + use<'t>
+
+    fn raw<'t>(&self, _: &'t Self::Validated) -> impl TableColumnsServicePort + Copy + 't + use<'t>
     where
         Self: 't,
     {
         NullReader
     }
-    fn bind_words(&mut self, _: &Self::Validated, _: impl FnOnce() -> WordMap) {}
+    fn words_bound(&self, _: &Self::Validated) -> WordBinding {
+        WordBinding::Unbound
+    }
+    fn bind_words(&mut self, _: &Self::Validated, _: WordMap) {}
     fn bound(&self, _: &Self::Validated) -> Self::Table {
         NullHandle
     }
@@ -206,8 +253,14 @@ impl Tables for NullStore {
 
 struct NullFactory;
 
-impl StoreFactory for NullFactory {
+impl TablesServicePort for NullFactory {
     type Store = NullStore;
+    fn packed<'a>(&self, packed: &'a NullReader) -> impl StoredReadServicePort + 'a + use<'a>
+    where
+        Self: 'a,
+    {
+        *packed
+    }
     fn worker(&self, _: WorkerShare) -> Self::Store {
         NullStore
     }
@@ -236,10 +289,21 @@ fn table_ports_compose_on_one_worker() {
     assert_eq!(reader.rows_of(0.into(), 0.into()).0, []);
     let mut rows = Vec::new();
     reader.matching(0.into(), 0.into(), &mut rows);
-    assert_eq!(
-        reader.find(0.into(), 0.into(), |_| RowHit::Hit),
-        RowHit::Miss
-    );
+    assert!(matches!(
+        Cursor(&[1.into()]).direct_slice(),
+        DirectSlice::Contiguous([w]) if *w == 1.into()
+    ));
+    assert!(matches!(
+        reader.column(0.into()).direct_slice(),
+        DirectSlice::Translated
+    ));
+    assert_eq!(reader.find(0.into(), 0.into()).next(), None);
+
+    let absent = reader
+        .find(0.into(), 0.into())
+        .next()
+        .map_or(RowHit::Miss, |_| RowHit::Hit);
+    assert_eq!(absent, RowHit::Miss);
     let packed = store
         .pack(&table, 0.into(), [PackedColumn::Constant(0.into())])
         .expect("pack");
@@ -259,23 +323,27 @@ fn table_ports_compose_on_one_worker() {
     assert_eq!(usize::from(answers.finish().rows()), 0);
     let mut filler = store.write_filled(&prepared);
     let spare = filler.take();
-    TableFill::column(&mut filler, spare);
-    let validated = store.filled(filler).expect("filled");
+    TableFillServicePort::column(&mut filler, spare);
+    let validated = filler.filled().expect("filled");
     assert_eq!(usize::from(store.raw(&validated).rows()), 0);
-    store.bind_words(&validated, || {
-        crate::table::service::word_map(
-            WordRenumbering(&[]),
-            crate::table::service::reserved_words(0.into()),
-        )
+
+    let service = crate::factory::new(
+        Off,
+        crate::row_key::factory::new(Off),
+        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+    );
+    store.bind_words(&validated, {
+        service.word_map(WordRenumbering(&[]), service.reserved_words(0.into()))
     });
+    assert_eq!(store.words_bound(&validated), WordBinding::Unbound);
     let bound = store.bound(&validated);
     let distinct = store.distinct(bound);
     assert_eq!(store.each_key(&distinct, 0.into()).len(), 0);
     assert_eq!(usize::from(store.columns(&distinct).rows()), 0);
-    let mut prefix = store.write_prefix(&prepared, &renumbered);
-    prefix.gather(&reader, &[], &[]);
-    prefix.append(&reader);
-    TableWrite::column(&mut prefix, Vec::new());
+    let mut prefix = store.write_prefix(&prepared, renumbered.width(), renumbered.rows());
+    prefix.gather(std::iter::empty::<IterEmpty<CellWord>>(), 0.into());
+    prefix.append(std::iter::empty::<IterEmpty<CellWord>>(), 0.into());
+    TableWriteServicePort::column(&mut prefix, Vec::new());
     let retained = store.write_retained(&prepared, 0.into()).finish();
     store.release(prefix.finish());
     store.release(retained);

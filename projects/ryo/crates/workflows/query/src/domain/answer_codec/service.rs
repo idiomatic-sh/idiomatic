@@ -1,27 +1,33 @@
 //! Pure binary framing for cached scope/file answer payloads and pure SHA-256 key derivation.
-
 use super::constants::{
     CODEC_HEADER, DIGEST_KEY_BYTES, FILE_KEY_DOMAIN, SCOPE_KEY_DOMAIN, SHA256_INIT, SHA256_K,
     TAG_CELL_FILE, TAG_CELL_FLAG, TAG_CELL_NODE, TAG_CELL_NUMBER, TAG_CELL_SPAN, TAG_CELL_SYMBOL,
-    TAG_OBSERVED_DIRECTORY, TAG_OBSERVED_FILE, TAG_OBSERVED_MISSING, TAG_OBSERVED_OTHER,
-    TAG_OBSERVED_UNKNOWN, TAG_PLACE_AT, TAG_PLACE_MISSING, TAG_SKIP_EXCLUDED, TAG_SKIP_OTHER,
-    TAG_SKIP_SYNTAX, TAG_SKIP_UNCLAIMED, TAG_SLOT_NOTHING,
+    TAG_DEP_MISSING, TAG_DEP_PRESENT, TAG_OBSERVED_DIRECTORY, TAG_OBSERVED_FILE,
+    TAG_OBSERVED_MISSING, TAG_OBSERVED_OTHER, TAG_OBSERVED_UNKNOWN, TAG_PLACE_AT,
+    TAG_PLACE_MISSING, TAG_SKIP_EXCLUDED, TAG_SKIP_OTHER, TAG_SKIP_SYNTAX, TAG_SKIP_UNCLAIMED,
+    TAG_SLOT_NOTHING,
 };
 use super::errors::AnswerCodecError;
+use super::interface::AnswerCodecServicePort;
 use super::types::{
-    ContentDigest, DigestKey, DiscriminantTag, EncodedPayload, EncodedSlice, FileKeySeed,
+    ContentDigest, DigestKey, DiscriminantTag, EncodedPayload, EncodedSlice, FileKeySeed, KeyPoint,
     ScopeKeySeed, ScopePayload, SeedText, UnreadRecord,
 };
 use crate::domain::admit::types::FlagState;
 use crate::domain::decode::types::{
-    Cell, CellNode, CellNumber, CellSymbol, EmittedColumn, EmittedRow, NodeFile, RowKey,
+    CellNode, CellNumber, CellSymbol, DecodedCell, EmittedColumn, EmittedRow, NodeFile, RowKey,
     SkipDetail, SkipReason, Skipped, Slot, Unknown, UnknownExplanation,
 };
-use ryo_language::{EntryObservation, FilePath, ObservedEntryState};
-use ryo_plan::{RuleId, WrittenText};
-use ryo_relations::NodeId;
-use ryo_table::{ByteSpan, ColumnName, Offset, RowCount};
-use ryo_tree::{Line, LineColumn, Place};
+use instrumentation::Instruments;
+use ryo_language::author::types::{
+    DependencyFingerprint, EntryObservation, FilePath, ObservedEntryState, ProjectDependency,
+    ProjectDependencyState,
+};
+use ryo_plan::lower::errors::WrittenText;
+use ryo_plan::lower::schema::RuleId;
+use ryo_relations::cells::types::NodeId;
+use ryo_table::table::types::{ByteSpan, ColumnName, Offset, RowCount};
+use ryo_tree::locate::types::{Line, LineColumn, Place};
 
 /// Framed byte cursor tracking the remaining unread slice.
 struct FrameCursor<'a> {
@@ -29,12 +35,13 @@ struct FrameCursor<'a> {
     rest: EncodedSlice<'a>,
 }
 
-impl<'a> FrameCursor<'a> {
-    /// Wraps `bytes` in a fresh cursor.
-    const fn new(bytes: EncodedSlice<'a>) -> Self {
+impl<'a> From<EncodedSlice<'a>> for FrameCursor<'a> {
+    fn from(bytes: EncodedSlice<'a>) -> Self {
         Self { rest: bytes }
     }
+}
 
+impl<'a> FrameCursor<'a> {
     /// Reads one [`DiscriminantTag`] byte.
     fn read_tag(&mut self) -> Result<DiscriminantTag, AnswerCodecError> {
         let Some((&first, tail)) = self.rest.0.split_first() else {
@@ -153,11 +160,11 @@ impl FrameWriter {
         match slot {
             Slot::Nothing => self.write_tag(DiscriminantTag(TAG_SLOT_NOTHING)),
             Slot::Value(cell) => match cell {
-                Cell::File(path) => {
+                DecodedCell::File(path) => {
                     self.write_tag(DiscriminantTag(TAG_CELL_FILE));
                     self.write_bytes(EncodedSlice(path.as_ref().as_bytes()));
                 }
-                Cell::Node(node) => {
+                DecodedCell::Node(node) => {
                     self.write_tag(DiscriminantTag(TAG_CELL_NODE));
                     self.write_node_id(node.id);
                     match &node.file {
@@ -168,20 +175,20 @@ impl FrameWriter {
                         }
                     }
                 }
-                Cell::Span(span) => {
+                DecodedCell::Span(span) => {
                     self.write_tag(DiscriminantTag(TAG_CELL_SPAN));
                     self.write_offset(span.start);
                     self.write_offset(span.end);
                 }
-                Cell::Symbol(text) => {
+                DecodedCell::Symbol(text) => {
                     self.write_tag(DiscriminantTag(TAG_CELL_SYMBOL));
                     self.write_bytes(EncodedSlice(text.as_ref().as_bytes()));
                 }
-                Cell::Number(number) => {
+                DecodedCell::Number(number) => {
                     self.write_tag(DiscriminantTag(TAG_CELL_NUMBER));
                     self.write_number(*number);
                 }
-                Cell::Flag(flag) => {
+                DecodedCell::Flag(flag) => {
                     self.write_tag(DiscriminantTag(TAG_CELL_FLAG));
                     self.write_tag(DiscriminantTag(u8::from(*flag == FlagState::Raised)));
                 }
@@ -232,9 +239,9 @@ fn decode_slot(cursor: &mut FrameCursor<'_>) -> Result<Slot, AnswerCodecError> {
     let tag = cursor.read_tag()?;
     match tag.0 {
         TAG_SLOT_NOTHING => Ok(Slot::Nothing),
-        TAG_CELL_FILE => Ok(Slot::Value(Cell::File(FilePath::from(String::from(
-            cursor.read_text()?,
-        ))))),
+        TAG_CELL_FILE => Ok(Slot::Value(DecodedCell::File(FilePath::from(
+            String::from(cursor.read_text()?),
+        )))),
         TAG_CELL_NODE => {
             let id = cursor.read_node_id()?;
             let has_file = cursor.read_tag()?;
@@ -243,22 +250,22 @@ fn decode_slot(cursor: &mut FrameCursor<'_>) -> Result<Slot, AnswerCodecError> {
                 1_u8 => NodeFile::Known(FilePath::from(String::from(cursor.read_text()?))),
                 _ => return Err(AnswerCodecError::InvalidTag { tag: has_file }),
             };
-            Ok(Slot::Value(Cell::Node(CellNode { id, file })))
+            Ok(Slot::Value(DecodedCell::Node(CellNode { id, file })))
         }
         TAG_CELL_SPAN => {
             let start = cursor.read_offset()?;
             let end = cursor.read_offset()?;
-            Ok(Slot::Value(Cell::Span(ByteSpan { start, end })))
+            Ok(Slot::Value(DecodedCell::Span(ByteSpan { start, end })))
         }
-        TAG_CELL_SYMBOL => Ok(Slot::Value(Cell::Symbol(CellSymbol::from(String::from(
-            cursor.read_text()?,
-        ))))),
-        TAG_CELL_NUMBER => Ok(Slot::Value(Cell::Number(cursor.read_number()?))),
+        TAG_CELL_SYMBOL => Ok(Slot::Value(DecodedCell::Symbol(CellSymbol::from(
+            String::from(cursor.read_text()?),
+        )))),
+        TAG_CELL_NUMBER => Ok(Slot::Value(DecodedCell::Number(cursor.read_number()?))),
         TAG_CELL_FLAG => {
             let flag_tag = cursor.read_tag()?;
             match flag_tag.0 {
-                0_u8 => Ok(Slot::Value(Cell::Flag(FlagState::Lowered))),
-                1_u8 => Ok(Slot::Value(Cell::Flag(FlagState::Raised))),
+                0_u8 => Ok(Slot::Value(DecodedCell::Flag(FlagState::Lowered))),
+                1_u8 => Ok(Slot::Value(DecodedCell::Flag(FlagState::Raised))),
                 _ => Err(AnswerCodecError::InvalidTag { tag: flag_tag }),
             }
         }
@@ -317,7 +324,7 @@ fn decode_rule_id(cursor: &mut FrameCursor<'_>) -> Result<RuleId, AnswerCodecErr
 
 /// Encodes a complete [`ScopePayload`] into a self-contained deterministic byte payload.
 #[must_use = "store or transmit the encoded scope payload bytes"]
-pub fn encode_payload(payload: &ScopePayload) -> EncodedPayload {
+fn encode_payload_bytes(payload: &ScopePayload) -> EncodedPayload {
     let mut writer = FrameWriter::default();
     writer.buf.0.extend_from_slice(&CODEC_HEADER);
 
@@ -363,18 +370,29 @@ pub fn encode_payload(payload: &ScopePayload) -> EncodedPayload {
         writer.write_observed_state(obs.state);
     }
 
+    writer.write_count(RowCount::from(payload.consulted_dependencies.len()));
+    for dep in &payload.consulted_dependencies {
+        writer.write_bytes(EncodedSlice(dep.path.as_ref().as_bytes()));
+        match dep.state {
+            ProjectDependencyState::Missing => {
+                writer.write_tag(DiscriminantTag::from(TAG_DEP_MISSING));
+            }
+            ProjectDependencyState::Present(fp) => {
+                writer.write_tag(DiscriminantTag::from(TAG_DEP_PRESENT));
+                writer
+                    .buf
+                    .0
+                    .extend_from_slice(&u128::from(fp).to_le_bytes());
+            }
+        }
+    }
+
     writer.buf
 }
 
-/// Decodes a [`ScopePayload`] previously produced by [`encode_payload`].
-///
-/// # Errors
-///
-/// Returns [`AnswerCodecError`] if the byte buffer is truncated, has an invalid header or version,
-/// contains invalid discriminant tags, invalid UTF-8, an invalid rule identifier, or leftover
-/// trailing bytes.
-pub fn decode_payload(bytes: EncodedSlice<'_>) -> Result<ScopePayload, AnswerCodecError> {
-    let mut cursor = FrameCursor::new(bytes);
+/// Decodes a [`ScopePayload`] previously produced by [`encode_payload_bytes`].
+fn decode_payload_bytes(bytes: EncodedSlice<'_>) -> Result<ScopePayload, AnswerCodecError> {
+    let mut cursor = FrameCursor::from(bytes);
     let header = cursor.read_exact(RowCount::from(CODEC_HEADER.len()))?;
     if header.0 != CODEC_HEADER {
         return Err(AnswerCodecError::InvalidHeader);
@@ -445,6 +463,28 @@ pub fn decode_payload(bytes: EncodedSlice<'_>) -> Result<ScopePayload, AnswerCod
         observed_entries.push(EntryObservation { path, state });
     }
 
+    let dep_count = usize::from(cursor.read_count()?);
+    let mut consulted_dependencies = Vec::with_capacity(dep_count.min(1024_usize));
+    for _ in 0_usize..dep_count {
+        let path = FilePath::from(String::from(cursor.read_text()?));
+        let state_tag = cursor.read_tag()?;
+        let state = match state_tag.0 {
+            TAG_DEP_MISSING => ProjectDependencyState::Missing,
+            TAG_DEP_PRESENT => {
+                let raw = cursor.read_exact(RowCount::from(16_usize))?;
+                let fp_bytes: [u8; 16] = raw
+                    .0
+                    .try_into()
+                    .map_err(|_len| AnswerCodecError::Truncated)?;
+                ProjectDependencyState::Present(DependencyFingerprint::from(u128::from_le_bytes(
+                    fp_bytes,
+                )))
+            }
+            _ => return Err(AnswerCodecError::InvalidTag { tag: state_tag }),
+        };
+        consulted_dependencies.push(ProjectDependency { path, state });
+    }
+
     if !cursor.rest.0.is_empty() {
         return Err(AnswerCodecError::TrailingBytes);
     }
@@ -455,6 +495,7 @@ pub fn decode_payload(bytes: EncodedSlice<'_>) -> Result<ScopePayload, AnswerCod
         partial_unknowns,
         unread_files,
         observed_entries,
+        consulted_dependencies,
     })
 }
 
@@ -476,9 +517,8 @@ struct Sha256Hasher {
     total_len: NodeId,
 }
 
-impl Sha256Hasher {
-    /// Creates a fresh SHA-256 hasher.
-    fn new() -> Self {
+impl Default for Sha256Hasher {
+    fn default() -> Self {
         Self {
             state: DigestWords(SHA256_INIT),
             block: MessageBlock([0_u8; 64]),
@@ -486,7 +526,9 @@ impl Sha256Hasher {
             total_len: NodeId::from(0_u64),
         }
     }
+}
 
+impl Sha256Hasher {
     /// Compresses the current 64-byte `self.block` into `self.state`.
     fn compress_current(&mut self) {
         let mut schedule = [0_u32; 64];
@@ -637,16 +679,16 @@ impl Sha256Hasher {
 
 /// Computes a full 32-byte deterministic content digest of `bytes`.
 #[must_use = "store or compare the computed 32-byte content digest"]
-pub fn digest_bytes(bytes: EncodedSlice<'_>) -> ContentDigest {
-    let mut hasher = Sha256Hasher::new();
+fn digest_slice(bytes: EncodedSlice<'_>) -> ContentDigest {
+    let mut hasher = Sha256Hasher::default();
     hasher.update(bytes);
     hasher.finalize()
 }
 
 /// Derives a deterministic 16-byte file key from a [`FileKeySeed`].
 #[must_use = "use the derived file digest key for per-file cache lookups"]
-pub fn derive_file_key(seed: &FileKeySeed) -> DigestKey {
-    let mut hasher = Sha256Hasher::new();
+fn derive_file_key_digest(seed: &FileKeySeed) -> DigestKey {
+    let mut hasher = Sha256Hasher::default();
     hasher.update_field(EncodedSlice(FILE_KEY_DOMAIN));
     hasher.update_field(EncodedSlice(seed.path.as_ref().as_bytes()));
     hasher.update_field(EncodedSlice(&seed.mode.0.to_le_bytes()));
@@ -658,7 +700,7 @@ pub fn derive_file_key(seed: &FileKeySeed) -> DigestKey {
 
 /// Derives a deterministic 16-byte scope key from a [`ScopeKeySeed`].
 #[must_use = "use the derived scope digest key for scope cache lookups"]
-pub fn derive_scope_key(seed: &ScopeKeySeed) -> DigestKey {
+fn hash_scope_seed_digest(seed: &ScopeKeySeed) -> DigestKey {
     let ScopeKeySeed {
         languages,
         source_language,
@@ -667,10 +709,12 @@ pub fn derive_scope_key(seed: &ScopeKeySeed) -> DigestKey {
         globs,
         hosted,
         project_digest,
+        row_keeping,
+        unclaimed,
         files,
     } = seed;
 
-    let mut hasher = Sha256Hasher::new();
+    let mut hasher = Sha256Hasher::default();
     hasher.update_field(EncodedSlice(SCOPE_KEY_DOMAIN));
 
     let lang_count = u64::try_from(languages.len()).unwrap_or(u64::MAX);
@@ -699,21 +743,55 @@ pub fn derive_scope_key(seed: &ScopeKeySeed) -> DigestKey {
     for glob in globs {
         hasher.update_field(EncodedSlice(glob.as_ref().as_bytes()));
     }
-
     let hosted_count = u64::try_from(hosted.len()).unwrap_or(u64::MAX);
     hasher.update_field(EncodedSlice(&hosted_count.to_le_bytes()));
     for relation_digest in hosted {
         hasher.update_field(EncodedSlice(&relation_digest.0));
     }
-
     hasher.update_field(EncodedSlice(&project_digest.0));
-
+    hasher.update_field(EncodedSlice(&[row_keeping.0]));
+    hasher.update_field(EncodedSlice(&[unclaimed.0]));
     let file_count = u64::try_from(files.len()).unwrap_or(u64::MAX);
     hasher.update_field(EncodedSlice(&file_count.to_le_bytes()));
     for file in files {
-        let file_key = derive_file_key(file);
-        hasher.update_field(EncodedSlice(&file_key.0));
+        hasher.update_field(EncodedSlice(&derive_file_key_digest(file).0));
     }
-
     hasher.finalize_key()
+}
+
+/// Pure answer framing and deterministic key derivation service.
+#[derive(Clone, Debug)]
+pub(super) struct AnswerCodecService<I> {
+    /// Recorder injected by the composing root.
+    instruments: I,
+}
+
+impl<I: Instruments> AnswerCodecService<I> {
+    /// Bind the recorder at construction.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> AnswerCodecServicePort for AnswerCodecService<I> {
+    fn encode_payload(&self, payload: &ScopePayload) -> EncodedPayload {
+        encode_payload_bytes(payload)
+    }
+    fn decode_payload(&self, bytes: EncodedSlice<'_>) -> Result<ScopePayload, AnswerCodecError> {
+        decode_payload_bytes(bytes)
+    }
+    fn digest_bytes(&self, bytes: EncodedSlice<'_>) -> ContentDigest {
+        digest_slice(bytes)
+    }
+    #[cfg(test)]
+    fn derive_file_key(&self, seed: &FileKeySeed) -> DigestKey {
+        derive_file_key_digest(seed)
+    }
+    fn hash_scope_seed(&self, seed: &ScopeKeySeed) -> DigestKey {
+        hash_scope_seed_digest(seed)
+    }
+    fn derive_scope_key(&self, seed: &ScopeKeySeed) -> DigestKey {
+        self.instruments
+            .measure(KeyPoint::ScopeKey.into(), || hash_scope_seed_digest(seed))
+    }
 }

@@ -1,11 +1,31 @@
 //! Contract for inspecting a walked Markdown file view, resolving link targets, and interning cells.
-
-use super::types::{Decodings, JoinedTarget, MarkdownSyntax, RowText, TextSlice};
+use super::types::{
+    Decodings, JoinedTarget, MarkdownFile, MarkdownScratch, MarkdownSyntax, RowText, TextSlice,
+};
 use crate::domain::syntax::types::{Kind, Level};
-use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Offset, Position, SourcePath, Symbol};
+use ryo_language::ByteSpan;
+use ryo_language::Dictionary;
+use ryo_language::FileColumns;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::WalkRequest;
 
 /// Operations over a walked Markdown file view and its decoded token store.
-pub(crate) trait FileView {
+pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
+    /// Instrumentation selected when constructing this view.
+    type Instruments: Instruments;
+
+    /// Borrows the worker and its scratch for one file.
+    type Reader<'worker, 'f>: FileViewReadServicePort<'f, Self::Instruments>
+        + From<(&'worker Self, &'f mut MarkdownScratch)>
+    where
+        Self: 'worker;
+
     /// The kind of the element at `at`.
     fn kind(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Kind;
 
@@ -14,7 +34,7 @@ pub(crate) trait FileView {
         &self,
         syntax: &MarkdownSyntax<'f>,
         at: Position,
-    ) -> std::iter::Copied<std::slice::Iter<'f, Position>>;
+    ) -> impl Iterator<Item = Position> + use<'f, Self>;
 
     /// The element `at` is in; the root is its own.
     fn parent(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Position;
@@ -55,4 +75,10 @@ pub(crate) trait FileView {
         joined: &mut JoinedTarget,
         parts: &mut Vec<TextSlice>,
     );
+}
+
+/// Opens one file with the worker and reusable buffers bound at construction.
+pub(crate) trait FileViewReadServicePort<'f, I: Instruments> {
+    /// Bind the completed syntax tree to the file's reusable side tables.
+    fn open(self, table: &'f FileColumns, request: &WalkRequest<'f>) -> MarkdownFile<'f>;
 }

@@ -13,6 +13,9 @@ categories = ["development-tools"]
 [lib]
 name = "ryo_language"
 
+[features]
+testing = []
+
 [dependencies]
 hashbrown.workspace = true
 idiomatic-instrumentation = { path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
@@ -37,7 +40,8 @@ harness = true
 
 [[test]]
 name = "allocations"
-harness = true
+path = "tests/allocations.rs"
+harness = false
 
 [[test]]
 name = "compile_fail"

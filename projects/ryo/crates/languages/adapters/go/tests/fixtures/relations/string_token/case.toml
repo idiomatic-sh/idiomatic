@@ -1,0 +1,31 @@
+corpus_revision = "8d6390c794e925d319cd70ebb251a6aa98572ab3"
+engine_revision = "8d6390c794e925d319cd70ebb251a6aa98572ab3"
+producer = "Hand-authored Go traversal fixture. One quoted import path has an import flag and unquoted text."
+
+[[files]]
+path = "input.go"
+roles = ["input"]
+sha256 = "531a57d5044cf7976a1b15d025e54c7ca51fd9b0a4c28f38704000f671e00a1b"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "00029e26c9164e279f79e3d4f58fa318056c61426edb07cab5f2beffae9a8cc1"
+
+[components]
+"string_token.string_token" = "src/domain/string_token/service.rs"
+
+[operations]
+"string_token.string_token" = 1
+
+[entry_clocks]
+"string_token.string_token" = "ryo_go::domain::string_token::service::StringTokenService.string_token"
+
+[expected_outputs]
+"string_token.string_token" = ["decoded-rows"]
+
+[[points]]
+operation = "string_token.string_token"
+point = "ryo_go::domain::string_token::service::StringTokenService.string_token"
+calls = 1
+counts = {}

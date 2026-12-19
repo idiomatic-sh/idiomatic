@@ -1,8 +1,26 @@
 //! Replay frozen Django inputs and measure the public per-element operations.
-mod suites;
-use std::io::{self, Write as _};
+use divan::Divan;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_replay::{Capture, ReplayError, Suite};
+use std::io;
+use std::io::{Error, Result as IoResult, Write as _};
+use std::path::Path;
 use std::process::{Command, Stdio};
-use suites::catalog::BASE_INPUTS;
+use suites::catalog::{BASE_INPUTS, CatalogReplay, ResolveReplay};
+use suites::cells::CellsReplay;
+use suites::description::{ColumnsReplay, DescriptionReplay};
+use suites::form::{EncodeReplay, FormReplay, PartialReplay, ProjectReplay};
+use suites::row_writer::RowWriterReplay;
+use suites::terms::{
+    DeclarationReplay, DependencyReplay, DispatchReplay, MappingReplay, OriginReplay,
+    ParameterReplay, TermsReplay, ValueReplay,
+};
+/// Assemble the production graph for this external caller.
+#[path = "../tests/support/composition/factory.rs"]
+mod composition;
+
+mod suites;
+
 /// All measured method IDs expected from the Divan run.
 const SUBJECTS: &[&str] = &[
     "catalog_name",
@@ -94,36 +112,92 @@ bench!(terms, terms_term_symbol);
 bench!(terms, terms_reason_name);
 bench!(terms, terms_declared_terms);
 /// Run every selected replay across the standard four-corpus matrix and check all independent observations.
-fn replay() -> Result<(), ryo_replay::ReplayError> {
-    let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
+fn replay() -> Result<(), ReplayError> {
+    let mut suite = Suite::from_env(io::stdout())?;
     let subject_dir = suites::catalog::subject_dir();
-    suite.run_corpus_matrix::<suites::catalog::CatalogReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::cells::CellsReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::description::DescriptionReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::form::FormReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::row_writer::RowWriterReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::terms::TermsReplay>(&subject_dir)?;
+    suite.run_corpus_matrix_with::<CatalogReplay, _>(&subject_dir, composition::catalog)?;
+    suite.run_corpus_matrix_with::<CellsReplay, _>(&subject_dir, |kit| {
+        composition::catalog(kit).cells()
+    })?;
+    suite.run_corpus_matrix_with::<DescriptionReplay, _>(&subject_dir, |kit| {
+        composition::catalog(kit).description()
+    })?;
+    suite.run_corpus_matrix_with::<FormReplay, _>(&subject_dir, composition::catalog)?;
+    suite.run_corpus_matrix_with::<RowWriterReplay, _>(&subject_dir, |kit| {
+        composition::catalog(kit).cells()
+    })?;
+    suite.run_corpus_matrix_with::<TermsReplay, _>(&subject_dir, |kit| {
+        composition::catalog(kit).terms()
+    })?;
+    let project = Capture::manifest(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project/typed-dependency"),
+    );
+    suite.run_with::<EncodeReplay, _>(&project, |kit| {
+        composition::catalog(kit.at_point(EncodeReplay::POINT)).cells()
+    })?;
+    suite.run_with::<ProjectReplay, _>(&project, |kit| {
+        composition::catalog(kit.at_batch_point(ProjectReplay::POINT)).form()
+    })?;
+    suite.run_with::<PartialReplay, _>(&project, |kit| {
+        let catalog = composition::catalog(kit.at_point(PartialReplay::POINT));
+        (catalog.row_writer(), catalog.cells())
+    })?;
+    let schemas = Capture::manifest(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/schemas/bind"),
+    );
+    suite.run_with::<ResolveReplay, _>(&schemas, |kit| {
+        composition::catalog(kit.at_point(ResolveReplay::POINT))
+    })?;
+    suite.run_with::<ColumnsReplay, _>(&schemas, |kit| {
+        let catalog = composition::catalog(kit.at_point(ColumnsReplay::POINT));
+        let reader = catalog.description();
+        (catalog, reader)
+    })?;
+    let vocabulary = Capture::manifest(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/terms/closed-vocabularies"),
+    );
+    suite.run_with::<DispatchReplay, _>(&vocabulary, |kit| {
+        composition::catalog(kit.at_point(DispatchReplay::POINT)).terms()
+    })?;
+    suite.run_with::<DeclarationReplay, _>(&vocabulary, |kit| {
+        composition::catalog(kit.at_point(DeclarationReplay::POINT)).terms()
+    })?;
+    suite.run_with::<ParameterReplay, _>(&vocabulary, |kit| {
+        composition::catalog(kit.at_point(ParameterReplay::POINT)).terms()
+    })?;
+    suite.run_with::<ValueReplay, _>(&vocabulary, |kit| {
+        composition::catalog(kit.at_point(ValueReplay::POINT)).terms()
+    })?;
+    suite.run_with::<MappingReplay, _>(&vocabulary, |kit| {
+        composition::catalog(kit.at_point(MappingReplay::POINT)).terms()
+    })?;
+    suite.run_with::<DependencyReplay, _>(&vocabulary, |kit| {
+        composition::catalog(kit.at_point(DependencyReplay::POINT)).terms()
+    })?;
+    suite.run_with::<OriginReplay, _>(&vocabulary, |kit| {
+        composition::catalog(kit.at_point(OriginReplay::POINT)).terms()
+    })?;
     suite.finish()
 }
 /// Use the dev runner's common parser to price the existing N/4N growth checks.
-fn divan_report(program: &std::path::Path, samples: u32) -> io::Result<String> {
+fn divan_report(program: &Path, samples: u32) -> IoResult<String> {
     let child = Command::new(program)
         .arg("--divan-samples")
         .arg(samples.to_string())
         .stderr(Stdio::inherit())
         .output()?;
     if !child.status.success() {
-        return Err(io::Error::other(format!(
+        return Err(Error::other(format!(
             "{} failed: {}",
             program.display(),
             child.status
         )));
     }
-    String::from_utf8(child.stdout).map_err(io::Error::other)
+    String::from_utf8(child.stdout).map_err(Error::other)
 }
 
 /// Print both the original Divan table and its per-element costs.
-fn growth(samples: u32) -> io::Result<()> {
+fn growth(samples: u32) -> IoResult<()> {
     let table = divan_report(&std::env::current_exe()?, samples)?;
     let mut output = io::stdout().lock();
     output.write_all(table.as_bytes())?;
@@ -142,15 +216,15 @@ fn comparable_subjects() -> Vec<&'static str> {
         .collect()
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> IoResult<()> {
     let args: Vec<_> = std::env::args()
         .skip(1)
         .filter(|arg| arg != "--bench")
         .collect();
     match args.as_slice() {
         [flag, count] if flag == "--divan-samples" => {
-            divan::Divan::default()
-                .sample_count(count.parse()?)
+            Divan::default()
+                .sample_count(count.parse::<u32>().map_err(Error::other)?)
                 .run_benches();
         }
         [flag] if flag == "--stock-worker" => {
@@ -163,9 +237,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         [flag, reference] if flag == "--compare-growth" => {
             let program = std::env::current_exe()?.canonicalize()?;
-            let reference = std::path::Path::new(reference).canonicalize()?;
+            let reference = Path::new(reference).canonicalize()?;
             if reference == program {
-                return Err(io::Error::other("choose a separate reference bench").into());
+                return Err(Error::other("choose a separate reference bench"));
             }
             writeln!(
                 io::stdout().lock(),
@@ -190,15 +264,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )?;
         }
         [flag, ..] if flag == "--compare-growth" || flag.starts_with("--compare-growth=") => {
-            return Err(io::Error::other("--compare-growth needs one reference bench path").into());
+            return Err(Error::other(
+                "--compare-growth needs one reference bench path",
+            ));
         }
-        [flag, count] if flag == "--sample-count" => growth(count.parse()?)?,
+        [flag, count] if flag == "--sample-count" => {
+            growth(count.parse::<u32>().map_err(Error::other)?)?;
+        }
         [] => {
-            let cases = replay().map_err(io::Error::other);
+            let cases = replay().map_err(Error::other);
             let measurements = growth(3);
             cases.and(measurements)?;
         }
-        _ => replay()?,
+        _ => replay().map_err(Error::other)?,
     }
     Ok(())
 }

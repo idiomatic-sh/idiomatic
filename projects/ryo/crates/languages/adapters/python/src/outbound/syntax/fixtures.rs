@@ -3,4 +3,3 @@
 pub(crate) mod contract;
 pub(crate) mod fake;
 pub(crate) mod library;
-pub(crate) mod model_view;

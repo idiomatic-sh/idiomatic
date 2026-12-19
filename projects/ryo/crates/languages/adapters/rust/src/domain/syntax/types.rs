@@ -2,10 +2,11 @@
 //! and no inherent impl. A kind of node or token is a node, a token or an extra: the Rust grammar's names as
 //! rust-analyzer's parser spells them, in kebab case (`fn`, `path-segment`, `for-kw`,
 //! `whitespace`); the element table holds its number.
-
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use ryo_language::Count;
+use ryo_language::Flags;
 
 /// What a node or a token of a Rust syntax tree is: a node or a token of rust-analyzer's parser, or an extra it lacks. The element table
 /// holds its number: the nodes first, then the tokens, then the extras, each in the order of its enum.
@@ -19,6 +20,8 @@ pub(crate) enum Kind {
     Extra(Extra),
 }
 
+ryo_language::kinds!(@codes pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Other));
+
 /// Whether an element is a token, a leaf, or a node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Leaf {
@@ -26,6 +29,16 @@ pub(crate) enum Leaf {
     Token,
     /// A node.
     Node,
+}
+
+impl From<Flags> for Leaf {
+    fn from(flags: Flags) -> Self {
+        if u16::from(flags) & u16::from(Flags::TOKEN) == 0 {
+            Self::Node
+        } else {
+            Self::Token
+        }
+    }
 }
 
 /// Whether an element is the root of its tree.
@@ -77,4 +90,27 @@ pub(crate) enum Gap {
     Joined,
     /// Some: one space goes between them.
     Space,
+}
+
+/// The names of the built-in macros whose arguments are never code (`stringify!`, `concat!`, `env!`, `cfg!`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OpaqueMacros<'a>(pub &'a [&'a str]);
+
+/// Reusable scratch buffer for decoded string literals and formatted node properties.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TapeTexts(pub(crate) String);
+
+/// One 64-element bitmask word recording which written `FileColumns` elements are token leaves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TokenBitWord(pub(crate) u64);
+
+/// Parser state kept by each worker between walks.
+#[derive(Debug, Default)]
+pub(crate) struct ParserScratch {
+    /// Buffer for decoded strings and formatted numeric values.
+    pub(crate) scratch_text: TapeTexts,
+    /// Token positions used by field classification and lazy hydration.
+    pub(crate) token_bits: Vec<TokenBitWord>,
+    /// Number of emitted nodes and tokens including macro expansions.
+    pub(crate) written: Count,
 }

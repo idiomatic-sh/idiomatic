@@ -1,0 +1,321 @@
+description = "The conformance binary dispatches selected component replays."
+why = "A passing ordinary test does not answer a replay request. Pass selected invocations through the provider's support module."
+query = '''
+let nodes = select id, file, kind from "syntax-tree" where text = "";
+let edges = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let files = select file, id from nodes where kind = "source-file";
+let targets = select file from files where glob_any(file, "**/tests/conformance.rs");
+let support = select file from files where glob_any(file, "**/tests/support.rs");
+let top = select r.id as id from files as l join edges as r on l.id = r.parent where r.kind = "fn";
+let guarded = select declaration as id from "decorates" where glob_any(target, "{cfg,cfg_attr}");
+let active = antijoin(left=top, right=guarded, left-on=["id"], right-on=["id"]);
+let functions = select l.id as id, r.name as name, r.file as file from active as l join "function" as r on l.id = r.id;
+let bodies = select l.id as owner, l.name as name, l.file as file, r.id as id from functions as l join edges as r on l.id = r.parent where r.kind = "block-expr";
+let lists = select l.owner as owner, l.name as name, l.file as file, r.id as id from bodies as l join edges as r on l.id = r.parent where r.kind = "stmt-list";
+let stmts = select l.owner as owner, l.name as name, l.file as file, r.id as id, r.kind as kind from lists as l join edges as r on l.id = r.parent;
+let branches = select l.owner as owner, l.file as file, r.id as id from stmts as l join edges as r on l.id = r.parent where l.name = "main" and l.kind = "expr-stmt" and r.kind = "if-expr";
+let calls = select id from nodes where kind = "call-expr";
+let selectors = select owner, occurrence as id from "static-call" where target = "ryo_replay::selected_from_args";
+let conditions = axis(from=selectors, relation="syntax-child", direction=nearest-ancestor, domain=calls);
+let direct = select l.owner as owner, r.parent as id from conditions as l join edges as r on l.related = r.id;
+let selected = select l.file as file, l.owner as owner, l.id as id from branches as l join direct as r on l.owner = r.owner and l.id = r.id;
+let choices = select l.file as file, l.owner as owner, l.id as branch, r.id as id from selected as l join edges as r on l.id = r.parent where r.kind = "block-expr";
+let ordered = select l.file as file, l.owner as owner, l.branch as branch, l.id as id, r.ordinal as order from choices as l join "syntax-child" as r on l.id = r.child;
+let alternatives = select l.id as id from ordered as l join ordered as r on l.branch = r.branch where l.order > r.order;
+let blocks = antijoin(left=ordered, right=alternatives, left-on=["id"], right-on=["id"]);
+let inside = select l.file as file, l.owner as owner, r.id as id from blocks as l join edges as r on l.id = r.parent where r.kind = "stmt-list";
+let lines = select l.file as file, l.owner as owner, r.id as id from inside as l join edges as r on l.id = r.parent where r.kind = "expr-stmt";
+let expressions = select l.file as file, l.owner as owner, r.id as id, r.kind as kind from lines as l join edges as r on l.id = r.parent;
+let returns = select file, owner, id from expressions where kind = "return-expr";
+let values = select l.file as file, l.owner as owner, r.id as id from returns as l join edges as r on l.id = r.parent where r.kind = "call-expr";
+let dispatch = select owner, occurrence as id from "static-call" where target = "support::run";
+let sites = axis(from=dispatch, relation="syntax-child", direction=nearest-ancestor, domain=calls);
+let routed = select l.file as file, l.owner as owner, r.id as call from values as l join sites as r on l.id = r.related and l.owner = r.owner;
+let args = select l.file as file, l.owner as owner, r.expression as id from routed as l join "call-argument" as r on l.call = r.call where r.position = 0;
+let replay = select id from "syntax-tree" where matches(text, "\A\x22replay\x22\z");
+let values-replay = select l.file as file, l.owner as owner, r.child as id from args as l join "syntax-child" as r on l.id = r.parent;
+let labels = select l.file as file, l.owner as owner from values-replay as l join replay as r on l.id = r.id;
+let listed = select owner from "static-call" where target = "ryo_replay::list_conformance";
+let enabled = select l.file as file from labels as l join listed as r on l.owner = r.owner;
+let missing = antijoin(left=targets, right=enabled, left-on=["file"], right-on=["file"]);
+
+let matches = select file, id from stmts where name = "run" and kind = "match-expr";
+let arm-lists = select l.file as file, r.id as id from matches as l join edges as r on l.id = r.parent where r.kind = "match-arm-list";
+let arms = select l.file as file, r.id as id from arm-lists as l join edges as r on l.id = r.parent where r.kind = "match-arm";
+let patterns = select l.file as file, l.id as arm, r.id as id from arms as l join edges as r on l.id = r.parent where r.kind = "literal-pat";
+let chosen = axis(from=patterns, relation="syntax-child", direction=descendant, domain=replay);
+let results = select l.file as file, r.id as id from chosen as l join edges as r on l.arm = r.parent where r.kind = "method-call-expr";
+let identifiers = select id, text from "syntax-tree" where kind = "ident";
+let conversions = select l.file as file, l.id as method, r.id as id from results as l join edges as r on l.id = r.parent where r.kind = "name-ref";
+let refs = axis(from=conversions, relation="syntax-child", direction=descendant, domain=identifiers);
+let mapped = select l.file as file, l.method as method from refs as l join identifiers as r on l.related = r.id where r.text = "map_err";
+let receivers = select l.file as file, r.id as id from mapped as l join edges as r on l.method = r.parent where r.kind = "call-expr";
+let paths = select occurrence as id from "static-call" where target = "replay::run";
+let replay-calls = axis(from=paths, relation="syntax-child", direction=nearest-ancestor, domain=calls);
+let delegated = select l.file as file from receivers as l join replay-calls as r on l.id = r.related;
+let dropped = antijoin(left=support, right=delegated, left-on=["file"], right-on=["file"]);
+let failed = union(left=missing, right=dropped);
+let registrations = select file from files where glob_any(file, "**/tests/support/replay.rs");
+let opened = select l.id as owner, l.file as file from functions as l join "static-call" as r on l.id = r.owner where l.name = "run" and r.target = "Suite::from_env";
+let final-methods = select l.owner as owner, l.file as file, l.id as id from stmts as l join opened as r on l.owner = r.owner where l.kind = "method-call-expr";
+let finals = select l.file as file, r.id as id from final-methods as l join edges as r on l.id = r.parent where r.kind = "name-ref";
+let endings = axis(from=finals, relation="syntax-child", direction=descendant, domain=identifiers);
+let finished = select l.file as file from endings as l join identifiers as r on l.related = r.id where r.text = "finish";
+let dispatched = select l.file as file, l.id as id from stmts as l join opened as r on l.owner = r.owner where l.kind = "expr-stmt";
+let tries = select l.file as file, r.id as id from dispatched as l join edges as r on l.id = r.parent where r.kind = "try-expr";
+let registered = select l.file as file, r.id as id from tries as l join edges as r on l.id = r.parent where r.kind = "method-call-expr";
+let registration-receivers = select l.id as id, r.id as node from registered as l join edges as r on l.id = r.parent where r.kind = "path-expr";
+let registration-paths = select l.id as id, r.id as path from registration-receivers as l join edges as r on l.node = r.parent where r.kind = "path";
+let suite-calls = select l.id as id from registration-paths as l join "reference" as r on l.path = r.occurrence where r.target = "suite";
+let registered-cases = select l.id as id, l.file as file from registered as l join suite-calls as r on l.id = r.id;
+let methods = select l.file as file, r.id as id from registered-cases as l join edges as r on l.id = r.parent where r.kind = "name-ref";
+let names = axis(from=methods, relation="syntax-child", direction=descendant, domain=identifiers);
+let cases = select l.file as file from names as l join identifiers as r on l.related = r.id where glob_any(r.text,"{run,run_with}");
+let complete = select l.file as file from cases as l join finished as r on l.file = r.file;
+let unfinished = antijoin(left=registrations, right=complete, left-on=["file"], right-on=["file"]);
+let found = union(left=failed, right=unfinished);
+emit found subject file key(file);
+'''
+
+[diagnostic]
+primary = "file"
+message = "The provider's conformance target lacks a replay route."
+help = "Handle test discovery and selected replay arguments in main. Use return support::run in the selected branch and replay::run(...).map_err(...) in the replay arm. Register a case with suite.run(...)? or suite.run_with(...)? and return suite.finish()."
+
+[given]
+files.'demo/tests/support/replay.rs' = '''
+use ryo_replay::{ReplayError, Suite};
+
+pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
+    let mut suite = Suite::from_env(std::io::stdout())?;
+    suite.run::<ReadCase>(std::path::Path::new(manifest_dir).join("tests/fixtures/read/case.toml"))?;
+    suite.finish()
+}
+'''
+include = ["**/tests/conformance.rs", "**/tests/support.rs", "**/tests/support/replay.rs"]
+files.'demo/tests/conformance.rs' = '''
+//! The conformance row of the language contract: every relation the language answers `Reads` is shown by a fixture and written as expected, every one it answers `NotInThisLanguage` has no fixture with the construct in it and says why, every manifest relation it reads gives rows from a project fixture, and every kind of its trees is shown or marked unread.
+
+/// Test support owned by this provider.
+mod support;
+
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout())
+        .map_err(|error| error.to_string())?
+    {
+        return Ok(());
+    }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
+    assert_eq!(
+        support::run(
+            "conformance",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "conformance checks must pass"
+    );
+    Ok(())
+}
+'''
+files.'demo/tests/support.rs' = '''
+mod allocation;
+mod conformance;
+pub(crate) mod replay;
+mod routes;
+pub(crate) struct ManifestDir(pub(crate) &'static str);
+
+pub(crate) fn run(check: &str, root: ManifestDir) -> Result<(), String> {
+    match check {
+        "replay" => replay::run(root.0).map_err(|error| error.to_string()),
+        "allocation" => allocation::check_allocations(root.0),
+        "conformance" => conformance::run(root.0),
+        "routes" => routes::run(root.0),
+        _ => Err(format!("unknown target {check}")),
+    }
+}
+'''
+
+[[scenarios]]
+id = "production"
+scenario = "A provider dispatches selected arguments to its replay suite."
+
+[[scenarios]]
+id = "absent"
+scenario = "Ordinary conformance alone cannot answer a replay."
+given.files.'demo/tests/conformance.rs' = '''
+fn main() {
+    support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
+        .expect("conformance checks must pass");
+}
+'''
+then.findings = [{ path = "demo/tests/conformance.rs" }]
+
+[[scenarios]]
+id = "unsupported"
+scenario = "A default arm cannot silently handle the replay."
+given.files.'demo/tests/support.rs' = '''
+mod allocation;
+mod conformance;
+pub(crate) mod replay;
+mod routes;
+pub(crate) struct ManifestDir(pub(crate) &'static str);
+
+pub(crate) fn run(check: &str, root: ManifestDir) -> Result<(), String> {
+    match check {
+        "unused" => replay::run(root.0).map_err(|error| error.to_string()),
+        "allocation" => allocation::check_allocations(root.0),
+        "conformance" => conformance::run(root.0),
+        "routes" => routes::run(root.0),
+        _ => Err(format!("unknown target {check}")),
+    }
+}
+'''
+then.findings = [{ path = "demo/tests/support.rs" }]
+
+[[scenarios]]
+id = "discarded"
+scenario = "Calling the selected replay and returning unconditional success discards the verdict."
+given.files.'demo/tests/conformance.rs' = '''
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+        return Ok(());
+    }
+    support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
+}
+'''
+then.findings = [{ path = "demo/tests/conformance.rs" }]
+
+[[scenarios]]
+id = "overridden"
+scenario = "A fallback success cannot replace the suite verdict."
+given.files.'demo/tests/support.rs' = '''
+pub(crate) fn run(target: &str, dir: &str) -> Result<(), String> {
+    match target {
+        "replay" => replay::run(dir).or(Ok(())),
+        _ => Err(format!("unknown target {target}")),
+    }
+}
+'''
+then.findings = [{ path = "demo/tests/support.rs" }]
+
+[[scenarios]]
+id = "wrong-route"
+scenario = "The selector cannot forward to ordinary conformance."
+given.files.'demo/tests/conformance.rs' = '''
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
+    support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
+}
+'''
+then.findings = [{ path = "demo/tests/conformance.rs" }]
+
+[[scenarios]]
+id = "unselected"
+scenario = "An unrelated condition cannot choose the replay."
+given.files.'demo/tests/conformance.rs' = '''
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if other(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
+    support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
+}
+'''
+then.findings = [{ path = "demo/tests/conformance.rs" }]
+
+[[scenarios]]
+id = "ignored"
+scenario = "An empty answer cannot replace replay execution."
+given.files.'demo/tests/support.rs' = '''
+mod allocation;
+mod conformance;
+pub(crate) mod replay;
+mod routes;
+pub(crate) struct ManifestDir(pub(crate) &'static str);
+
+pub(crate) fn run(check: &str, root: ManifestDir) -> Result<(), String> {
+    match check {
+        "replay" => Ok(()),
+        "allocation" => allocation::check_allocations(root.0),
+        "conformance" => conformance::run(root.0),
+        "routes" => routes::run(root.0),
+        _ => Err(format!("unknown target {check}")),
+    }
+}
+'''
+then.findings = [{ path = "demo/tests/support.rs" }]
+
+[[scenarios]]
+id = "unverified"
+scenario = "Run the final checks on the replay suite."
+given.files.'demo/tests/support/replay.rs' = '''
+use ryo_replay::{ReplayError, Suite};
+
+pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
+    let mut suite = Suite::from_env(std::io::stdout())?;
+    suite.run::<ReadCase>(std::path::Path::new(manifest_dir).join("tests/fixtures/read/case.toml"))?;
+    Ok(())
+}
+'''
+then.findings = [{ path = "demo/tests/support/replay.rs" }]
+
+[[scenarios]]
+id = "unregistered"
+scenario = "Opening and closing an empty suite cannot replay a capture."
+given.files.'demo/tests/support/replay.rs' = '''
+use ryo_replay::{ReplayError, Suite};
+
+pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
+    let mut suite = Suite::from_env(std::io::stdout())?;
+    suite.finish()
+}
+'''
+then.findings = [{ path = "demo/tests/support/replay.rs" }]
+
+[[scenarios]]
+id = "backwards"
+scenario = "Only the true branch handles selected arguments."
+given.files.'demo/tests/conformance.rs' = '''
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) { } else {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
+    support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
+}
+'''
+then.findings = [{ path = "demo/tests/conformance.rs" }]
+
+[[scenarios]]
+id = "bound-case"
+scenario = "A selected case binds its worker through the suite."
+given.files.'demo/tests/support/replay.rs' = '''
+use ryo_replay::{ReplayError, Suite};
+
+pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
+    let mut suite = Suite::from_env(std::io::stdout())?;
+    suite.run_with::<ReadCase, _>(std::path::Path::new(manifest_dir).join("tests/fixtures/read/case.toml"), case_input)?;
+    suite.finish()
+}
+'''
+
+[[scenarios]]
+id = "wrong-suite"
+scenario = "A different receiver cannot stand in for a suite registration."
+given.files.'demo/tests/support/replay.rs' = '''
+use ryo_replay::{ReplayError, Suite};
+
+pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
+    let mut suite = Suite::from_env(std::io::stdout())?;
+    other.run_with::<ReadCase, _>(std::path::Path::new(manifest_dir).join("tests/fixtures/read/case.toml"), case_input)?;
+    suite.finish()
+}
+'''
+then.findings = [{ path = "demo/tests/support/replay.rs" }]

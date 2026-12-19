@@ -1,6 +1,6 @@
 // The rows `relations/scope/input.py` must give.
 
-use super::super::contract::{Expected, ScopeExpectedRow, expected_rows, file, node, span};
+use super::super::reading::{Expected, ScopeExpectedRow, expected_rows, file, node, span};
 
 /// The rows the fixture's input must give, as the relations contract compares them.
 pub(super) fn expected() -> Expected {

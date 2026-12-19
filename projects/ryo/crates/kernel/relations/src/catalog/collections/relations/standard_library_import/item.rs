@@ -1,16 +1,24 @@
 //! An imported module whose absolute root belongs to the selected language release's standard library.
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::StandardLibraryImport;
 
-/// Positive membership only. A complete empty answer proves no matching import;
-/// an unavailable answer remains Unknown to consumers.
-#[derive(Clone, Copy, Debug)]
-pub struct StandardLibraryImport;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = StandardLibraryImport;
+}
 
 /// Declare one real import occurrence with its absolute imported path.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! standard_library_import {
+    (@marker) => {
+        /// Positive membership only. A complete empty answer proves no matching import;
+        /// an unavailable answer remains Unknown to consumers.
+        #[derive(Clone, Copy, Debug)]
+        pub struct StandardLibraryImport;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -38,4 +46,3 @@ macro_rules! standard_library_import {
         }
     };
 }
-standard_library_import!(row_types);

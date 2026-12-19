@@ -1,14 +1,23 @@
 //! A canonical identifier occurrence retains its original source extent.
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-/// A lexical identifier, normalized according to its source language.
-#[derive(Clone, Copy, Debug)]
-pub struct Identifier;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::Identifier;
+
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = Identifier;
+}
+
 /// Declare lexical identity separately from source tokens and resolved names.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! identifier {
+    (@marker) => {
+        /// A lexical identifier, normalized according to its source language.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Identifier;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -38,4 +47,3 @@ macro_rules! identifier {
         }
     };
 }
-identifier!(row_types);

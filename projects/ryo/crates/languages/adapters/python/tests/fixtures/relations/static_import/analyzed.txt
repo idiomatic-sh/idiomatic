@@ -1,0 +1,1 @@
+analyzed static_import/input.py

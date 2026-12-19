@@ -2,8 +2,8 @@
 
 use super::super::constants::MAX_KEPT_SCOPES;
 use super::super::errors::CacheError;
-use super::super::interface::CachePort;
-use super::super::types::Kept;
+use super::super::interface::CacheOutboundPort;
+use super::super::types::{BuildIdentity, CachePersistence, Kept};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -32,7 +32,7 @@ enum Fault {
     OnKeep(CacheError),
 }
 
-/// Genuine in-memory fake implementing [`CachePort`] with optional fault injection.
+/// Genuine in-memory fake implementing [`CacheOutboundPort`] with optional fault injection.
 #[derive(Clone, Debug)]
 pub(crate) struct CacheFake {
     /// Retained snapshot guarded for concurrent test access.
@@ -84,7 +84,11 @@ impl CacheFake {
     }
 }
 
-impl CachePort for CacheFake {
+impl CacheOutboundPort for CacheFake {
+    fn persistence(&self) -> CachePersistence {
+        CachePersistence::Active
+    }
+
     fn read(&self) -> Result<Kept, CacheError> {
         if let Fault::OnRead(err) = &self.fault {
             return Err(err.clone());
@@ -119,6 +123,10 @@ impl CachePort for CacheFake {
         }
         drop(guard);
         Ok(())
+    }
+
+    fn build_identity(&self) -> Result<Option<BuildIdentity>, CacheError> {
+        Ok(None)
     }
 }
 

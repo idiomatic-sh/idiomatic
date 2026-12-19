@@ -1,23 +1,37 @@
 //! The `name_facts` service: free functions over the names the parser's nodes write. The dotted name of an expression, what an import binds and names, what a decorator and a class base name, the name an argument hands on, and
 //! how a parameter takes its argument.
-
-use super::constants::EVERYTHING;
-use super::interface::NameFacts;
+use super::interface::{CallArgumentServicePort, NameFactsServicePort, NameSyntaxServicePort};
+use super::types::NameFactsInputs;
 use super::types::{Decoration, ImportedName};
 use crate::domain::model::types::TextBuffer;
+use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::name_facts::constants::{
     KEYWORD_ONLY, POSITIONAL_ONLY, POSITIONAL_OR_KEYWORD, VAR_KEYWORD, VAR_POSITIONAL,
 };
 use crate::domain::name_facts::types::{ParameterPlace, Refinement};
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::NodeServicePort;
+use crate::domain::node::types::{Numbered, SyntaxFile};
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::constants::EVERYTHING;
+use crate::domain::syntax::types::Kind;
 use crate::domain::unresolved_names::constants::DOT;
 use crate::domain::unresolved_names::types::{Dottedness, Unresolved};
-
-use crate::domain::node::types::SyntaxFile;
-use ruff_python_ast::{AnyNodeRef, Expr, Parameter};
+use ruff_python_ast::{AnyNodeRef, ArgOrKeyword, Expr, Parameter};
 use ruff_text_size::Ranged as _;
-use ryo_language::{Integer, NameText, Offset, ParameterKind, Position, TreeRead as _};
+use ryo_language::CallArgument;
+use ryo_language::CallArgumentRow;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::ParameterKind;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::RelationsItem;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::Symbol;
 
 /// The place of a parameter that takes its argument one way.
 const fn place(
@@ -34,17 +48,13 @@ const fn place(
     }
 }
 
-/// The `name_facts` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct NameFactsService;
-
-impl NameFacts for NameFactsService {
+impl<I, Source, O> NameSyntaxServicePort for NameFactsService<I, Source, O> {
     fn dotted(&self, expression: &Expr, dotted_name: &mut TextBuffer) -> Dottedness {
         if let Expr::Name(name) = expression {
             dotted_name.0.push_str(name.id.as_str());
             Dottedness::Dotted
         } else if let Expr::Attribute(attribute) = expression {
-            if NameFactsService.dotted(&attribute.value, dotted_name) == Dottedness::Other {
+            if self.dotted(&attribute.value, dotted_name) == Dottedness::Other {
                 return Dottedness::Other;
             }
             dotted_name.0.push_str(DOT);
@@ -55,16 +65,80 @@ impl NameFacts for NameFactsService {
         }
     }
 
+    fn base(&self, expression: &Expr, dotted_name: &mut TextBuffer) -> Option<Unresolved> {
+        dotted_name.0.clear();
+        let named = if matches!(expression, Expr::Starred(_)) {
+            return Some(Unresolved::StarBase);
+        } else if let Expr::Subscript(subscript) = expression {
+            if matches!(&*subscript.slice, Expr::NumberLiteral(_)) {
+                Dottedness::Other
+            } else {
+                self.dotted(&subscript.value, dotted_name)
+            }
+        } else {
+            self.dotted(expression, dotted_name)
+        };
+        match named {
+            Dottedness::Dotted => None,
+            Dottedness::Other => {
+                dotted_name.0.clear();
+                Some(Unresolved::DynamicBase)
+            }
+        }
+    }
+
+    fn passed<'a>(&self, argument: &'a Expr) -> Option<NameText<'a>> {
+        let mut current = argument;
+        while let Expr::Starred(starred) = current {
+            current = &starred.value;
+        }
+        if let Expr::Name(name) = current {
+            Some(NameText::from(name.id.as_str()))
+        } else {
+            None
+        }
+    }
+}
+
+/// Projects name facts with the worker's node reader and instruments.
+#[derive(Debug)]
+pub(super) struct NameFactsService<I, Source, O = ()> {
+    /// Selected inputs or a borrow of the worker owning them.
+    arguments: Source,
+    /// Worker-selected recorder.
+    instruments: I,
+    /// Bound row destination for the requested projection.
+    rows: O,
+}
+
+impl<Voc: NameBatchServicePort, I: Instruments, G> NameFactsService<I, NameFactsInputs<G, Voc>> {
+    /// Bind the projection at worker construction.
+    pub(super) const fn new(spelling: Voc, nodes: G, instruments: I) -> Self {
+        Self {
+            arguments: NameFactsInputs { spelling, nodes },
+            instruments,
+            rows: (),
+        }
+    }
+}
+
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> NameFactsServicePort
+    for NameFactsService<I, NameFactsInputs<G, Voc>>
+{
     fn imported<'b>(
         &self,
         file: &SyntaxFile<'_>,
         id: Position,
         names: &'b mut TextBuffer,
     ) -> Option<ImportedName<'b>> {
-        let AnyNodeRef::Alias(alias) = NodeService.node_at(file, id)? else {
+        let AnyNodeRef::Alias(alias) = self.arguments.nodes.node_at(file, id)? else {
             return None;
         };
-        let from = match NodeService.node_at(file, (file.table).parent_of(id)) {
+        let from = match self
+            .arguments
+            .nodes
+            .node_at(file, Element::from((file.table, id)).parent)
+        {
             Some(AnyNodeRef::StmtImportFrom(statement)) => Some(statement),
             Some(_) | None => None,
         };
@@ -109,7 +183,7 @@ impl NameFacts for NameFactsService {
         id: Position,
         names: &'b mut TextBuffer,
     ) -> Option<Decoration<'b>> {
-        let AnyNodeRef::Decorator(decorator) = NodeService.node_at(file, id)? else {
+        let AnyNodeRef::Decorator(decorator) = self.arguments.nodes.node_at(file, id)? else {
             return None;
         };
         names.0.clear();
@@ -119,7 +193,7 @@ impl NameFacts for NameFactsService {
             None
         };
         let target = called.map_or(&decorator.expression, |call| call.func.as_ref());
-        let known = NameFactsService.dotted(target, names) == Dottedness::Dotted;
+        let known = self.dotted(target, names) == Dottedness::Dotted;
         if !known {
             names.0.clear();
         }
@@ -129,9 +203,9 @@ impl NameFacts for NameFactsService {
             let open = Offset::from(call.arguments.start().to_u32().saturating_add(1));
             let close = Offset::from(call.arguments.end().to_u32().saturating_sub(1));
             if close >= open {
-                names
-                    .0
-                    .push_str(<&str>::from(NodeService.text_between(file, open, close)));
+                names.0.push_str(<&str>::from(
+                    self.arguments.nodes.text_between(file, open, close),
+                ));
             }
         }
         let (name, arguments) = names.0.split_at_checked(split)?;
@@ -141,53 +215,19 @@ impl NameFacts for NameFactsService {
         })
     }
 
-    fn base(&self, expression: &Expr, dotted_name: &mut TextBuffer) -> Option<Unresolved> {
-        dotted_name.0.clear();
-        let named = if matches!(expression, Expr::Starred(_)) {
-            return Some(Unresolved::StarBase);
-        } else if let Expr::Subscript(subscript) = expression {
-            if matches!(&*subscript.slice, Expr::NumberLiteral(_)) {
-                Dottedness::Other
-            } else {
-                NameFactsService.dotted(&subscript.value, dotted_name)
-            }
-        } else {
-            NameFactsService.dotted(expression, dotted_name)
-        };
-        match named {
-            Dottedness::Dotted => None,
-            Dottedness::Other => {
-                dotted_name.0.clear();
-                Some(Unresolved::DynamicBase)
-            }
-        }
-    }
-
-    fn passed<'a>(&self, argument: &'a Expr) -> Option<NameText<'a>> {
-        let mut current = argument;
-        while let Expr::Starred(starred) = current {
-            current = &starred.value;
-        }
-        if let Expr::Name(name) = current {
-            Some(NameText::from(name.id.as_str()))
-        } else {
-            None
-        }
-    }
-
     fn parameter_place(&self, file: &SyntaxFile<'_>, id: Position) -> Option<ParameterPlace> {
-        let mut holder = (file.table).parent_of(id);
+        let mut holder = Element::from((file.table, id)).parent;
         if matches!(
-            NodeService.node_at(file, holder),
+            self.arguments.nodes.node_at(file, holder),
             Some(AnyNodeRef::ParameterWithDefault(_))
         ) {
-            holder = (file.table).parent_of(holder);
+            holder = Element::from((file.table, holder)).parent;
         }
-        let AnyNodeRef::Parameters(parameters) = NodeService.node_at(file, holder)? else {
+        let AnyNodeRef::Parameters(parameters) = self.arguments.nodes.node_at(file, holder)? else {
             return None;
         };
-        let callable = (file.table).parent_of(holder);
-        let is = |parameter: &Parameter| NodeService.id_of(parameter) == Some(id);
+        let callable = Element::from((file.table, holder)).parent;
+        let is = |parameter: &Parameter| self.arguments.nodes.id_of(parameter) == Some(id);
         let mut ordinal = 0_i64;
         for each in &parameters.posonlyargs {
             if is(&each.parameter) {
@@ -250,15 +290,86 @@ impl NameFacts for NameFactsService {
     }
 
     fn decorator_ordinal(&self, file: &SyntaxFile<'_>, id: Position) -> Integer {
-        let decorators = match NodeService.node_at(file, (file.table).parent_of(id)) {
+        let decorators = match self
+            .arguments
+            .nodes
+            .node_at(file, Element::from((file.table, id)).parent)
+        {
             Some(AnyNodeRef::StmtFunctionDef(function)) => function.decorator_list.as_slice(),
             Some(AnyNodeRef::StmtClassDef(class)) => class.decorator_list.as_slice(),
             Some(_) | None => &[],
         };
         let ordinal = decorators
             .iter()
-            .position(|each| NodeService.id_of(each) == Some(id))
+            .position(|each| self.arguments.nodes.id_of(each) == Some(id))
             .unwrap_or(0);
         Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX))
+    }
+
+    type Recorder = I;
+    fn instruments(&self) -> &I {
+        &self.instruments
+    }
+    type Arguments<'a, O: Rows<CallArgumentRow> + 'a>
+        = NameFactsService<&'a I, &'a Self, &'a mut O>
+    where
+        Self: 'a;
+}
+impl<'a, I: Instruments, Worker: NameFactsServicePort<Recorder = I>, O>
+    From<(&'a Worker, &'a mut O)> for NameFactsService<&'a I, &'a Worker, &'a mut O>
+{
+    fn from((worker, rows): (&'a Worker, &'a mut O)) -> Self {
+        Self {
+            arguments: worker,
+            instruments: worker.instruments(),
+            rows,
+        }
+    }
+}
+
+impl<I: Instruments, G: NodeServicePort, V: NameBatchServicePort, O: Rows<CallArgumentRow>>
+    CallArgumentServicePort
+    for NameFactsService<&I, &NameFactsService<I, NameFactsInputs<G, V>>, &mut O>
+{
+    fn call_argument_rows(&mut self, syntax: &SyntaxFile<'_>, words: &mut Dictionary) {
+        /// One row of the relation.
+        type Row = <CallArgument as RelationsItem>::Row;
+        let worker = self.arguments;
+        let inputs = &worker.arguments;
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(CallArgumentWriter.call_argument_rows)
+        )));
+        for Numbered { id, node } in inputs
+            .nodes
+            .semantic_nodes_of_kind(syntax, Kind::Node(Node::Call))
+        {
+            let AnyNodeRef::ExprCall(call) = node else {
+                continue;
+            };
+            for (position, argument) in call.arguments.iter_source_order().enumerate() {
+                let expression = match argument {
+                    ArgOrKeyword::Arg(expression) => expression,
+                    ArgOrKeyword::Keyword(keyword) => &keyword.value,
+                };
+                let Some(place) = inputs.nodes.id_of(expression) else {
+                    continue;
+                };
+                let at = inputs.nodes.table_id(syntax.tree.segments, place);
+                self.rows.write(Row {
+                    call: inputs.nodes.node_cell(syntax, id),
+                    position: Integer::from(i64::try_from(position).unwrap_or(i64::MAX)),
+                    expression: inputs.nodes.node_cell(syntax, at),
+                    passes: self
+                        .passed(expression)
+                        .map_or(Symbol::NO_SYMBOL, |name| inputs.spelling.word(words, name)),
+                    file: syntax.file,
+                    span: inputs.nodes.span_at(syntax, at),
+                });
+            }
+        }
+
+        self.instruments.leave(mark, &[]);
     }
 }

@@ -1,13 +1,23 @@
 //! Explicit compiler-language modes computed by a language provider.
-use crate::cells::types::{FileId, Flag};
-use crate::terms::types::Symbol;
-/// The optional `compiler-feature` relation.
-#[derive(Clone, Copy, Debug)]
-pub struct CompilerFeature;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::CompilerFeature;
+
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = CompilerFeature;
+}
+
 /// Declare the shared feature row without interpreting language-specific feature names.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! compiler_feature {
+    (@marker) => {
+        /// The optional `compiler-feature` relation.
+        #[derive(Clone, Copy, Debug)]
+        pub struct CompilerFeature;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -35,4 +45,3 @@ macro_rules! compiler_feature {
         }
     };
 }
-compiler_feature!(row_types);

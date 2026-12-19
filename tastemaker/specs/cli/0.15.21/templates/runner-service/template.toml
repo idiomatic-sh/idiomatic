@@ -1,0 +1,87 @@
+description = "Implement the two CLI destinations with one private runner."
+why = "The runner binds the caller's choices once and sends both output destinations through the same command tree."
+content = '''
+use super::{CliRunnerServicePort, CommandLine};
+compile_error!("TM: import the instruments contract as Instruments");
+
+pub(super) struct CliRunnerService<I> {
+    kit: I,
+    start: super::StartDirectory,
+{% if scaffold | default(false) %}    build: super::BuildIdentity,
+{%- for part in instances.command | default([]) %}
+    {{ part.resource }}_{{ part.name }}: compile_error!("TM: bind the selected {{ part.resource }} {{ part.name }} collaborators"),
+{%- endfor %}
+{% endif -%}
+}
+
+impl<I: Instruments> CliRunnerService<I> {
+    pub(super) fn new(
+        kit: I,
+        start: super::StartDirectory,
+{% if scaffold | default(false) %}        build: super::BuildIdentity,
+{%- for part in instances.command | default([]) %}
+        {{ part.resource }}_{{ part.name }}: compile_error!("TM: name the selected {{ part.resource }} {{ part.name }} collaborators"),
+{%- endfor %}
+{% endif %}    ) -> Self {
+        Self {
+            kit,
+            start,
+{% if scaffold | default(false) %}            build,
+{%- for part in instances.command | default([]) %}
+            {{ part.resource }}_{{ part.name }},
+{%- endfor %}
+{% endif %}        }
+    }
+
+    fn dispatch(&self, arguments: CommandLine, destination: compile_error!("TM: name the answer destination")) -> std::process::ExitCode {
+        self.kit.measure(compile_error!("TM: select the runner point"), || {
+            compile_error!("TM: parse, apply global flags, construct the edge and dispatch the selected command")
+        })
+    }
+}
+
+impl<I: Instruments> CliRunnerServicePort for CliRunnerService<I> {
+    fn run(&self, arguments: CommandLine) -> std::process::ExitCode {
+        self.dispatch(arguments, compile_error!("TM: select console output"))
+    }
+    fn run_captured(&self, arguments: CommandLine) -> (std::process::ExitCode, Vec<u8>) {
+        let output = compile_error!("TM: allocate a fresh answer buffer");
+        let status = self.dispatch(arguments, compile_error!("TM: select the buffered destination"));
+        (status, compile_error!("TM: take the captured bytes from output"))
+    }
+}
+'''
+
+[given]
+file = "src/resources/service.rs"
+
+[[scenarios]]
+id = "placed"
+scenario = "The component owns the required declaration."
+given.files.'src/resources/service.rs' = '''
+pub(super) struct CliRunnerService<I> { kit: I, start: StartDirectory }
+impl<I: Instruments> CliRunnerService<I> {
+    pub(super) fn new(kit: I, start: StartDirectory) -> Self { Self { kit, start } }
+    fn dispatch(&self, args: CommandLine, dest: Destination) -> ExitCode { self.kit.measure(point, || execute(&self.start, args, dest)) }
+}
+impl<I: Instruments> CliRunnerServicePort for CliRunnerService<I> {
+    fn run(&self, args: CommandLine) -> ExitCode { self.dispatch(args, Console) }
+    fn run_captured(&self, args: CommandLine) -> (ExitCode, Vec<u8>) { self.dispatch(args, Buffer) }
+}
+'''
+
+[[scenarios]]
+id = "wrong-name"
+scenario = "A renamed declaration cannot replace the required one."
+given.files.'src/resources/service.rs' = '''
+pub(super) struct CliRunnerService<I> { kit: I, start: StartDirectory }
+impl<I: Instruments> CliRunnerService<I> {
+    pub(super) fn new(kit: I, start: StartDirectory) -> Self { Self { kit, start } }
+    fn dispatch(&self, args: CommandLine, dest: Destination) -> ExitCode { self.kit.measure(point, || execute(&self.start, args, dest)) }
+}
+impl<I: Instruments> CliRunnerServicePort for CliRunnerService<I> {
+    fn run(&self, args: CommandLine) -> ExitCode { self.dispatch(args, Console) }
+    fn capture(&self, args: CommandLine) -> (ExitCode, Vec<u8>) { self.dispatch(args, Buffer) }
+}
+'''
+then.findings = [{ rule = "runner-service#template", path = "src/resources/service.rs" }]

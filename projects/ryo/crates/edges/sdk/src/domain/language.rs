@@ -1,4 +1,3 @@
-//! Language registration bundle shared across SDK query and validate entries.
+//! Shared internal worker factory bundle carried across SDK entries.
 
-pub(crate) mod errors;
 pub(crate) mod types;

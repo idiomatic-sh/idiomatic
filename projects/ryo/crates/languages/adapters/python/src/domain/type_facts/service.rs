@@ -1,22 +1,34 @@
 //! The `type_facts` service: free functions over the parser's own expressions. The basic type of an expression is read from its
 //! own syntax and the types of its operands: a literal's from its payload, a display's and a comprehension's from what it
 //! builds, an operation's from Python's numeric tower, a conditional's and a boolean operation's as the union of its branches.
-//! The type algebra (inclusion, union, binary operations) is the `expression_types` concept's.
-
-use super::interface::TypeFacts;
-use crate::domain::expression_types::constants::literal_type;
-use crate::domain::expression_types::interface::ExpressionTypes as _;
-use crate::domain::expression_types::service::ExpressionTypesService;
-use crate::domain::literal_facts::interface::LiteralFacts as _;
-use crate::domain::literal_facts::service::LiteralFactsService;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
-
-use crate::domain::expression_types::types::{BasicType, Resolution};
-
+use super::interface::TypeFactsServicePort;
+use crate::domain::expression_types::constants as expression_types_constants;
+use crate::domain::expression_types::types::{BasicType, Resolution, TypeInclusion};
+use crate::domain::literal_facts::interface::LiteralFactsServicePort;
+use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Node;
 use ruff_python_ast::{AnyNodeRef, Expr, Operator, UnaryOp};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+
+/// Check whether the left type is included in the right type.
+fn subtype(left: BasicType, right: BasicType) -> TypeInclusion {
+    if left == right
+        || matches!(
+            (left, right),
+            (
+                BasicType::Boolean,
+                BasicType::Integer | BasicType::Float | BasicType::Complex
+            ) | (BasicType::Integer, BasicType::Float | BasicType::Complex)
+                | (BasicType::Float, BasicType::Complex)
+        )
+    {
+        TypeInclusion::Included
+    } else {
+        TypeInclusion::Separate
+    }
+}
 
 /// The operator of a binary operation, as the standard names it.
 const fn operator(written: Operator) -> Node {
@@ -62,15 +74,174 @@ fn unary(written: UnaryOp, operand: &Resolution) -> Resolution {
 }
 
 /// The `type_facts` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct TypeFactsService;
+#[derive(Debug)]
+pub(super) struct TypeFactsService<I, G, Lit> {
+    /// Syntax node access selected by the provider.
+    nodes: G,
+    /// Selected literal classification.
+    literals: Lit,
+    /// Kit selected by the provider.
+    instruments: I,
+}
+impl<I: Instruments, G: NodeServicePort, Lit: LiteralFactsServicePort> TypeFactsService<I, G, Lit> {
+    /// Bind one file pass at provider construction.
+    #[must_use = "returns the bound expression pass"]
+    pub(super) const fn new(nodes: G, literals: Lit, instruments: I) -> Self {
+        Self {
+            nodes,
+            literals,
+            instruments,
+        }
+    }
+}
 
-impl TypeFacts for TypeFactsService {
+impl<I: Instruments, G: NodeServicePort, Lit: LiteralFactsServicePort> TypeFactsServicePort
+    for TypeFactsService<I, G, Lit>
+{
+    /// Combine branch results while preserving known subtype relationships.
+    fn union(&self, left: Resolution, right: Resolution) -> Resolution {
+        match (left, right) {
+            (Resolution::TypeError, _) | (_, Resolution::TypeError) => Resolution::TypeError,
+            (Resolution::Unknown, _) | (_, Resolution::Unknown) => Resolution::Unknown,
+            (Resolution::Atom(left_kind), Resolution::Atom(right_kind)) => {
+                if subtype(left_kind, right_kind) == TypeInclusion::Included {
+                    Resolution::Atom(right_kind)
+                } else if subtype(right_kind, left_kind) == TypeInclusion::Included {
+                    Resolution::Atom(left_kind)
+                } else {
+                    Resolution::Union(vec![left_kind, right_kind])
+                }
+            }
+            (Resolution::Atom(left_kind), Resolution::Union(mut right_types)) => {
+                if !right_types
+                    .iter()
+                    .any(|candidate| subtype(left_kind, *candidate) == TypeInclusion::Included)
+                {
+                    right_types.push(left_kind);
+                }
+                Resolution::Union(right_types)
+            }
+            (Resolution::Union(mut left_types), Resolution::Atom(right_kind)) => {
+                if !left_types
+                    .iter()
+                    .any(|candidate| subtype(right_kind, *candidate) == TypeInclusion::Included)
+                {
+                    left_types.push(right_kind);
+                }
+                Resolution::Union(left_types)
+            }
+            (Resolution::Union(mut left_types), Resolution::Union(right_types)) => {
+                for candidate in right_types {
+                    if !left_types
+                        .iter()
+                        .any(|known| subtype(candidate, *known) == TypeInclusion::Included)
+                    {
+                        left_types.push(candidate);
+                    }
+                }
+                Resolution::Union(left_types)
+            }
+        }
+    }
+
+    /// Infer a result for the supported binary operations.
+    fn binary(&self, op: Node, left: &Resolution, right: &Resolution) -> Resolution {
+        if op == Node::Mod {
+            match left {
+                Resolution::Atom(BasicType::String) => return Resolution::Atom(BasicType::String),
+                Resolution::Atom(BasicType::Bytes) => return Resolution::Atom(BasicType::Bytes),
+                Resolution::Atom(_)
+                | Resolution::Union(_)
+                | Resolution::Unknown
+                | Resolution::TypeError => {}
+            }
+        }
+        let (Resolution::Atom(left_kind), Resolution::Atom(right_kind)) = (left, right) else {
+            return Resolution::Unknown;
+        };
+        let numeric_a = matches!(
+            *left_kind,
+            BasicType::Boolean | BasicType::Integer | BasicType::Float | BasicType::Complex
+        );
+        let numeric_b = matches!(
+            *right_kind,
+            BasicType::Boolean | BasicType::Integer | BasicType::Float | BasicType::Complex
+        );
+        let coerced = if *left_kind == BasicType::Complex || *right_kind == BasicType::Complex {
+            BasicType::Complex
+        } else if *left_kind == BasicType::Float || *right_kind == BasicType::Float {
+            BasicType::Float
+        } else {
+            BasicType::Integer
+        };
+        if op == Node::Add {
+            return match (*left_kind, *right_kind) {
+                (BasicType::String, BasicType::String) => Resolution::Atom(BasicType::String),
+                (BasicType::Bytes, BasicType::Bytes) => Resolution::Atom(BasicType::Bytes),
+                (BasicType::List, BasicType::List) => Resolution::Atom(BasicType::List),
+                (BasicType::Tuple, BasicType::Tuple) => Resolution::Atom(BasicType::Tuple),
+                _ if numeric_a && numeric_b => Resolution::Atom(coerced),
+                _ => Resolution::TypeError,
+            };
+        }
+        if op == Node::Sub {
+            return match (*left_kind, *right_kind) {
+                (BasicType::Set, BasicType::Set) => Resolution::Atom(BasicType::Set),
+                _ if numeric_a && numeric_b => Resolution::Atom(coerced),
+                _ => Resolution::TypeError,
+            };
+        }
+        if op == Node::Mod {
+            return if numeric_a && numeric_b {
+                Resolution::Atom(coerced)
+            } else {
+                Resolution::Unknown
+            };
+        }
+        if op == Node::Mult {
+            return match (*left_kind, *right_kind) {
+                (BasicType::String, BasicType::Integer)
+                | (BasicType::Integer, BasicType::String) => Resolution::Atom(BasicType::String),
+                _ if numeric_a && numeric_b => Resolution::Atom(coerced),
+                _ => Resolution::TypeError,
+            };
+        }
+        if op == Node::FloorDiv || op == Node::Pow {
+            return if numeric_a && numeric_b {
+                Resolution::Atom(coerced)
+            } else {
+                Resolution::TypeError
+            };
+        }
+        if op == Node::Div {
+            return if numeric_a && numeric_b {
+                Resolution::Atom(if coerced == BasicType::Integer {
+                    BasicType::Float
+                } else {
+                    coerced
+                })
+            } else {
+                Resolution::TypeError
+            };
+        }
+        if matches!(
+            op,
+            Node::BitAnd | Node::BitOr | Node::BitXor | Node::LShift | Node::RShift
+        ) {
+            return if numeric_a && numeric_b && coerced == BasicType::Integer {
+                Resolution::Atom(BasicType::Integer)
+            } else {
+                Resolution::TypeError
+            };
+        }
+        Resolution::Unknown
+    }
+
     fn resolution(&self, node: AnyNodeRef<'_>, known: &[Resolution]) -> Resolution {
         let of = |operand: &Expr| {
-            NodeService
+            self.nodes
                 .id_of(operand)
-                .and_then(|id| known.get(usize::from(NodeService.index_of(id))))
+                .and_then(|id| known.get(usize::from(self.nodes.index_of(id))))
                 .cloned()
                 .unwrap_or(Resolution::Unknown)
         };
@@ -92,42 +263,46 @@ impl TypeFacts for TypeFactsService {
         } else if let AnyNodeRef::ExprNamed(named) = node {
             of(&named.value)
         } else if let AnyNodeRef::ExprIf(conditional) = node {
-            ExpressionTypesService.union(of(&conditional.body), of(&conditional.orelse))
+            self.union(of(&conditional.body), of(&conditional.orelse))
         } else if let AnyNodeRef::ExprBoolOp(operation) = node {
             let mut values = operation.values.iter().map(of);
             values.next().map_or(Resolution::Unknown, |first| {
-                values.fold(first, |left, right| {
-                    ExpressionTypesService.union(left, right)
-                })
+                values.fold(first, |left, right| self.union(left, right))
             })
         } else if let AnyNodeRef::ExprUnaryOp(operation) = node {
             unary(operation.op, &of(&operation.operand))
         } else if let AnyNodeRef::ExprBinOp(operation) = node {
-            ExpressionTypesService.binary(
+            self.binary(
                 operator(operation.op),
                 &of(&operation.left),
                 &of(&operation.right),
             )
         } else {
-            LiteralFactsService
+            self.literals
                 .properties(node)
                 .map_or(Resolution::Unknown, |literal| {
-                    Resolution::Atom(literal_type(literal.kind))
+                    Resolution::Atom(expression_types_constants::literal_type(literal.kind))
                 })
         }
     }
 
     fn resolutions(&self, file: &SyntaxFile<'_>, types: &mut Vec<Resolution>) {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(TypeFactsService.resolutions)
+        )));
         // By place: the file's own nodes, whose place is their id, then the nodes of each embedded segment (the expression of a
         // string read as a type), as today's reading types them.
         let nodes = file.tree.nodes;
         types.clear();
         types.resize(nodes.len(), Resolution::Unknown);
         for (id, node) in nodes.iter().enumerate().rev() {
-            let found = TypeFactsService.resolution(*node, types);
+            let found = self.resolution(*node, types);
             if let Some(slot) = types.get_mut(id) {
                 *slot = found;
             }
         }
+        self.instruments.leave(mark, &[]);
     }
 }

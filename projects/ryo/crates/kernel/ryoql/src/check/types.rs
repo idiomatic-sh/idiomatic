@@ -2,8 +2,20 @@
 use crate::parse::types::ParsedModules;
 use crate::program::types::WrittenProgram;
 use crate::query_tokens::types::Attribution;
-use crate::query_tokens::types::OwnedSpelling;
-use crate::syntax::types::{ParameterType, QuerySourceId, QuerySpan, RyoQlQuery};
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::RefusalMessage;
+use crate::ryo_ql_syntax::schema::RyoQlQuery;
+use crate::ryo_ql_syntax::types::ParameterType;
+use ryo_operators::operands::types::ParameterName;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::prepare::types::StepScope;
+use ryo_relations::description::types::HostedRelation;
+use ryo_relations::description::types::RelationName;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::ShapeColumn;
+
 /// Checked Query.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CheckedQuery {
@@ -20,7 +32,7 @@ pub struct CheckedQuery {
     /// Observations.
     pub observations: Vec<BoundObservationInput>,
     /// Hosted.
-    pub hosted: Vec<ryo_relations::HostedRelation>,
+    pub hosted: Vec<HostedRelation>,
     /// Named.
     pub named: Vec<NamedRelationSchema>,
 }
@@ -30,7 +42,7 @@ pub struct QueryRequest {
     /// Text.
     pub text: RyoQlQuery,
     /// Hosted.
-    pub hosted: Vec<ryo_relations::HostedRelation>,
+    pub hosted: Vec<HostedRelation>,
     /// Observations.
     pub observations: Vec<BoundObservationInput>,
     /// Named.
@@ -40,17 +52,17 @@ pub struct QueryRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedRelationSchema {
     /// Name.
-    pub name: ryo_relations::RelationName,
+    pub name: RelationName,
     /// Columns.
-    pub columns: Vec<ryo_table::ShapeColumn>,
+    pub columns: Vec<ShapeColumn>,
 }
 /// Query Summary.
 #[derive(Debug)]
 pub struct QuerySummary {
     /// Relations.
-    pub relations: Vec<ryo_relations::RelationName>,
+    pub relations: Vec<RelationName>,
     /// Operators.
-    pub operators: Vec<ryo_operators::OperatorName>,
+    pub operators: Vec<OperatorName>,
 }
 /// Bound Observation Input.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -60,21 +72,21 @@ pub struct BoundObservationInput {
     /// Columns.
     pub columns: Vec<ObservationColumn>,
     /// Scope.
-    pub scope: ryo_operators::StepScope,
+    pub scope: StepScope,
 }
 /// Observation Column.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ObservationColumn {
     /// Name.
-    pub name: ryo_table::ColumnName,
+    pub name: ColumnName,
     /// Kind.
-    pub kind: ryo_table::CellKind,
+    pub kind: CellKind,
 }
 /// Plan Parameter.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PlanParameter {
     /// Name.
-    pub name: ryo_operators::ParameterName,
+    pub name: ParameterName,
     /// Kind.
     pub kind: ParameterType,
 }
@@ -92,20 +104,10 @@ pub struct RefusedQuery {
 }
 /// The external source to bind in this request.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ObservationBindingName(OwnedSpelling);
-impl AsRef<OwnedSpelling> for ObservationBindingName {
-    fn as_ref(&self) -> &OwnedSpelling {
+pub struct ObservationBindingName(pub(crate) Box<str>);
+impl AsRef<str> for ObservationBindingName {
+    fn as_ref(&self) -> &str {
         &self.0
-    }
-}
-impl From<OwnedSpelling> for ObservationBindingName {
-    fn from(value: OwnedSpelling) -> Self {
-        Self(value)
-    }
-}
-impl From<ObservationBindingName> for OwnedSpelling {
-    fn from(value: ObservationBindingName) -> Self {
-        value.0
     }
 }
 
@@ -121,4 +123,47 @@ pub enum RefusedKind {
     /// Other invalid query.
     Invalid,
 }
-pub use crate::query_tokens::types::{ObservationName, RefusalMessage};
+
+/// Relation metadata, operator resolution and shape discovery.
+#[derive(Debug)]
+pub struct CheckCatalogs<C, O, L> {
+    /// Resolve built-in relation descriptions.
+    pub catalog: C,
+    /// Look up registered operations.
+    pub operators: O,
+    /// Inspect operator input and output shapes.
+    pub operation_shapes: L,
+}
+
+/// Comparison lookup, observation input checks and validation.
+#[derive(Debug)]
+pub struct InputChecks<T, V, A> {
+    /// Locate bound comparison sites.
+    pub conditions: T,
+    /// Validate observation inputs.
+    pub inputs: V,
+    /// Check references and argument types.
+    pub validation: A,
+}
+
+/// Import validation, expansion, linking and attribution.
+#[derive(Debug)]
+pub struct ModuleChecks<D, F, G, R> {
+    /// Check fragment names and imports.
+    pub checking: D,
+    /// Expand hygienic fragment calls.
+    pub expanding: F,
+    /// Resolve module targets and traces.
+    pub linking: G,
+    /// Attribute the root and assign identities.
+    pub rooting: R,
+}
+
+/// Fragment argument binding and substitution.
+#[derive(Debug)]
+pub struct CallBinding<B, M> {
+    /// Bind fragment arguments to parameters.
+    pub binding: B,
+    /// Rewrite references after expansion.
+    pub remapping: M,
+}

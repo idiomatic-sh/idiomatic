@@ -1,15 +1,29 @@
 //! The `source_location` relation of the language: where every element of a walked file is, by
 //! its lines, its columns and its bytes.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::JsonWalk;
-use ryo_language::{
-    ByteSlice, Integer, Offset, Position, RelationsItem, SourceLocation, TreeRead as _,
-};
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::JsonFile;
+use ryo_language::Integer;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::RelationsItem;
+use ryo_language::SourceLocation;
+use ryo_language::author::types::ByteSlice;
 
 /// Fills the `source_location` rows of one JSON file from its finished tree.
-pub(crate) struct SourceLocationItem;
+pub(super) struct SourceLocationItem<I, V> {
+    /// Measuring kit bound once for this worker.
+    instruments: I,
+    /// Syntax operations.
+    view: V,
+}
+
+impl<I, V> SourceLocationItem<I, V> {
+    /// Bind the collaborators selected by the provider.
+    pub(super) const fn new(instruments: I, view: V) -> Self {
+        Self { instruments, view }
+    }
+}
 
 /// One-based line and zero-based byte column for a single offset in a file.
 #[derive(Clone, Copy, Debug)]
@@ -50,7 +64,8 @@ fn place(starts: &[Offset], offset: Offset) -> LinePlace {
 }
 
 ryo_language::fills! {
-    SourceLocationItem => SourceLocation, walk(JsonWalk) |file, _words, rows| {
+    SourceLocationItem<I, V: FileViewServicePort<Instruments = I>> => SourceLocation,
+    file<'f>(JsonFile<'f>) |file, _words, rows, _kit, owner| {
         /// One row of the relation.
         type Row = <SourceLocation as RelationsItem>::Row;
         let syntax = file.syntax;
@@ -58,14 +73,14 @@ ryo_language::fills! {
             fill_line_starts(syntax.text, &mut file.model.line_starts);
         }
         let starts = &file.model.line_starts;
-        let count = u32::try_from(usize::from(syntax.table.element_count())).unwrap_or(u32::MAX);
+        let count = u32::try_from(usize::from(ryo_language::FileSummary::from(syntax.table).elements)).unwrap_or(u32::MAX);
         for raw in 0..count {
             let id = Position::from(raw);
-            let span = FileViewService.span_at(&syntax, id);
+            let span = owner.view.span_at(&syntax, id);
             let begin = place(starts, span.start);
             let finish = place(starts, span.end);
             rows.write(Row {
-                id: FileViewService.node_cell(&syntax, id),
+                id: owner.view.node_cell(&syntax, id),
                 file: syntax.file,
                 span,
                 start_line: begin.line,

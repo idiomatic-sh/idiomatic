@@ -1,17 +1,16 @@
 //! The project configuration's shape (JSONC) and its conversion to references between packages, the configurations it extends, and
 //! the paths its imports are found under.
-
-use std::collections::BTreeMap;
-
+use super::adapter::ManifestReadingTsconfigAdapter;
 use super::constants::{CONFIGURATION_EXTENSION, CURRENT, JSON_SUFFIX};
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
+use crate::domain::packages::interface::ManifestPathsServicePort;
 use crate::domain::packages::types::{
     AliasPattern, Declared, Directory, PathAlias, RepositoryPath,
 };
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use ryo_language::ManifestFile;
+use jsonc_parser::ParseOptions;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 /// A string value read from `tsconfig.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -74,12 +73,6 @@ struct ConfigSchema {
     compiler_options: CompilerOptionsSchema,
 }
 
-/// The configuration to read, as the adapter hands it over.
-pub(super) struct TsconfigManifestSchema<'a> {
-    /// The configuration's path and text.
-    pub manifest: &'a ManifestFile,
-}
-
 /// Whether `path` ends with the exact lowercase `.json` suffix, as TypeScript matches configuration filenames.
 fn json_suffix(path: RepositoryPath<'_>) -> JsonSuffixSchema {
     if matches!(path.0.rsplit_once('.'), Some((_, JSON_SUFFIX))) {
@@ -89,13 +82,16 @@ fn json_suffix(path: RepositoryPath<'_>) -> JsonSuffixSchema {
     }
 }
 
-impl TryFrom<TsconfigManifestSchema<'_>> for Declared {
-    type Error = ManifestReadingError;
+impl From<TsconfigKeySchema> for AliasPattern {
+    fn from(pattern: TsconfigKeySchema) -> Self {
+        Self(pattern.0.into())
+    }
+}
 
-    fn try_from(input: TsconfigManifestSchema<'_>) -> Result<Self, Self::Error> {
-        let manifest = input.manifest;
-        let base = PackagesService.directory(RepositoryPath(manifest.path.as_ref()));
-        let options = jsonc_parser::ParseOptions {
+impl<I, P: ManifestPathsServicePort> ManifestReadingTsconfigAdapter<I, P> {
+    /// Decode a manifest and apply the provider's package rules.
+    pub(super) fn read(&self, manifest: &ManifestFile) -> Result<Declared, ManifestReadingError> {
+        let options = ParseOptions {
             allow_comments: true,
             allow_trailing_commas: true,
             allow_loose_object_property_names: false,
@@ -110,10 +106,13 @@ impl TryFrom<TsconfigManifestSchema<'_>> for Declared {
         let config: ConfigSchema =
             jsonc_parser::parse_to_serde_value(manifest.text.as_ref(), &options)
                 .map_err(|error| ManifestReadingError::Unreadable(error.to_string().into()))?;
+        let base = self
+            .packages
+            .directory(RepositoryPath(manifest.path.as_ref()));
         let base_url = config
             .compiler_options
             .base_url
-            .map(|url| PackagesService.relative(base, RepositoryPath(&url.0)));
+            .map(|url| self.packages.relative(base, RepositoryPath(&url.0)));
         let from = base_url.as_ref().map_or(base, |url| Directory(&url.0));
         let extended = match config.extends {
             Some(ExtendsSchema::One(one)) => vec![one],
@@ -129,7 +128,7 @@ impl TryFrom<TsconfigManifestSchema<'_>> for Declared {
                         JsonSuffixSchema::Present => reference.path.0,
                         JsonSuffixSchema::Absent => format!("{}/tsconfig.json", reference.path.0),
                     };
-                    PackagesService.relative(base, RepositoryPath(&path))
+                    self.packages.relative(base, RepositoryPath(&path))
                 })
                 .collect(),
             aliases: config
@@ -137,10 +136,10 @@ impl TryFrom<TsconfigManifestSchema<'_>> for Declared {
                 .paths
                 .into_iter()
                 .map(|(pattern, targets)| PathAlias {
-                    pattern: AliasPattern(pattern.0.into()),
+                    pattern: AliasPattern::from(pattern),
                     targets: targets
                         .iter()
-                        .map(|target| PackagesService.relative(from, RepositoryPath(&target.0)))
+                        .map(|target| self.packages.relative(from, RepositoryPath(&target.0)))
                         .collect(),
                 })
                 .collect(),
@@ -153,7 +152,7 @@ impl TryFrom<TsconfigManifestSchema<'_>> for Declared {
                         JsonSuffixSchema::Present => path.0,
                         JsonSuffixSchema::Absent => format!("{}{CONFIGURATION_EXTENSION}", path.0),
                     };
-                    PackagesService.relative(base, RepositoryPath(&path))
+                    self.packages.relative(base, RepositoryPath(&path))
                 })
                 .collect(),
             base_url,
@@ -162,7 +161,6 @@ impl TryFrom<TsconfigManifestSchema<'_>> for Declared {
     }
 }
 
-/// Read the project configuration into the domain's declaration: its references, as the configuration files they point at.
-pub(super) fn read(manifest: &ManifestFile) -> Result<Declared, ManifestReadingError> {
-    Declared::try_from(TsconfigManifestSchema { manifest })
-}
+#[cfg(test)]
+#[path = "schemas_test.rs"]
+mod tests;

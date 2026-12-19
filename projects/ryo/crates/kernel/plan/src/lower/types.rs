@@ -1,20 +1,46 @@
 //! Request, plan, rule, and measuring-point types owned by lowering.
 
-pub use crate::lower::concepts::refusal::types::{
-    PackAlias, PlanLoweringError, UnknownKind, UnplannedLine, UnplannedPack, WrittenText,
-};
+use super::schema::RuleId;
+use crate::expansion::types::PlanRelation;
+use crate::expansion::types::RuleEmit;
+use crate::expansion::types::RuleRole;
+use crate::expansion::types::Steps;
+use crate::lower::concepts::projection_bases::types::LogicalEmitRecord;
+use crate::lower::concepts::projection_bases::types::LogicalSubjectRecord;
+use crate::lower::concepts::projection_bases::types::MergedNode;
+use crate::lower::concepts::projection_bases::types::OwnedDeclaration;
 use crate::lower::errors::PlanError;
-use crate::partition::types::{RuleCut, RuleSlice};
-use ryo_operators::{
-    HostedNumber, ObservationBindingId, OperatorCall, ParameterName, PlanConstant, PlanNodeId,
-    RelationInput, RuleOrdinal, StepCount, StepNumber, StepScope,
-};
-use ryo_relations::{HostedRelation, KindVocabularies, Relation, RelationName};
-use ryo_ryoql::{ObservationName, ParsedModules, QuerySourceId, RuleProgram};
-use ryo_table::{ColumnName, ColumnNumber, Count, Shape};
-use std::collections::{BTreeMap, HashMap};
+use crate::partition::types::RuleCut;
+use crate::partition::types::RuleSlice;
+use rustc_hash::FxHashMap;
+use rustc_hash::FxHashSet;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::SharedExpression;
+use ryo_operators::operands::types::ParameterName;
+use ryo_operators::operands::types::SharedItems;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::SharedRows;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::run::types::StepCount;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
+use ryo_relations::description::types::HostedRelation;
+use ryo_relations::description::types::KindVocabularies;
+use ryo_relations::description::types::RelationName;
+use ryo_ryoql::parse::types::ParsedModules;
+use ryo_ryoql::parse::types::RuleProgram;
+use ryo_ryoql::query_tokens::types::ObservationName;
+use ryo_ryoql::query_tokens::types::QuerySourceId;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::NameText;
+use std::collections::BTreeMap;
+use std::collections::HashMap;
 
-/// What one load hands to [`crate::Lower::lower`].
+/// What one load hands to [`crate::lower::interface::LowerServicePort::lower`].
 #[derive(Clone, Copy, Debug)]
 pub struct LowerRequest<'a> {
     /// One batch per compatible catalog; each lowers once with its producers and observers.
@@ -51,15 +77,6 @@ pub struct PackRule {
     pub ordinal: RuleOrdinal,
     /// Tables, observations, and parameters belonging to this consuming rule.
     pub context: RuleContext,
-}
-
-/// Whether a rule is reported or lowered solely as an observed producer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum RuleRole {
-    /// Reported; its emit counts in the marking passes.
-    Emits,
-    /// Lowered only because another rule observes it; left out of marking passes.
-    Observed,
 }
 
 /// Caller-supplied parameters, tables, and observations for one consuming rule.
@@ -142,39 +159,7 @@ pub struct DeclaredShape {
     pub shape: Shape,
 }
 
-/// Private backing storage for [`RuleId`].
-#[derive(Clone, Debug, PartialOrd, Ord, PartialEq, Eq, Hash)]
-pub(crate) struct RuleIdText(String);
-
-impl From<String> for RuleIdText {
-    fn from(value: String) -> Self {
-        Self(value)
-    }
-}
-
-impl AsRef<str> for RuleIdText {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-/// A validated non-blank rule identifier.
-#[derive(Clone, Debug, PartialOrd, Ord, PartialEq, Eq, Hash)]
-pub struct RuleId(RuleIdText);
-
-impl From<RuleIdText> for RuleId {
-    fn from(value: RuleIdText) -> Self {
-        Self(value)
-    }
-}
-
-impl AsRef<RuleIdText> for RuleId {
-    fn as_ref(&self) -> &RuleIdText {
-        &self.0
-    }
-}
-
-/// What [`crate::Lower::lower`] returns for one load.
+/// What [`crate::lower::interface::LowerServicePort::lower`] returns for one load.
 #[derive(Clone, Debug)]
 pub struct Plan {
     /// Each relation input, its source, and its schema: input `n` reads `relations[n]`.
@@ -185,30 +170,6 @@ pub struct Plan {
     pub unplanned: Vec<UnplannedRule>,
     /// Original load ordinal to position in `rules`.
     pub indices: HashMap<RuleOrdinal, Count>,
-}
-
-/// One relation input of a [`Plan`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PlanRelation {
-    /// The relation's name as written in the rule.
-    pub name: RelationName,
-    /// Where its rows come from.
-    pub source: RelationSource,
-    /// Its columns and kinds.
-    pub shape: Shape,
-}
-
-/// Where a [`PlanRelation`]'s rows originate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum RelationSource {
-    /// A built-in catalog relation.
-    Catalog(Relation),
-    /// A relation declared by a linked language.
-    Declared,
-    /// A caller-supplied hosted relation.
-    Hosted(HostedNumber),
-    /// A rule-local observation input.
-    Observation(ObservationBindingId),
 }
 
 /// One rule bound for a worker merge, with its supplied base aliases.
@@ -282,51 +243,7 @@ pub struct PlannedRule {
     pub scopes: Vec<StepScope>,
 }
 
-/// Whether a rule writes an emit statement.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RuleEmit {
-    /// No emit statement written.
-    Unwritten,
-    /// Written emit metadata.
-    Written(PlanEmit),
-}
-
-/// Metadata for a rule's emit step.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PlanEmit {
-    /// Step number that emits findings.
-    pub step: StepNumber,
-    /// Written subject column name.
-    pub subject: EmitSubject,
-    /// Written deduplication key column names.
-    pub key: Vec<ColumnName>,
-    /// Resolved subject column position in the emit step's output shape.
-    pub subject_column: ColumnNumber,
-}
-
-/// The subject column name written on an emit statement.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct EmitSubject(String);
-
-impl From<String> for EmitSubject {
-    fn from(value: String) -> Self {
-        Self(value)
-    }
-}
-
-impl From<EmitSubject> for String {
-    fn from(value: EmitSubject) -> Self {
-        value.0
-    }
-}
-
-impl AsRef<str> for EmitSubject {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-/// A rule that [`crate::Lower::lower`] could not plan.
+/// A rule that [`crate::lower::interface::LowerServicePort::lower`] could not plan.
 #[derive(Clone, Debug)]
 pub struct UnplannedRule {
     /// Original load ordinal.
@@ -335,7 +252,7 @@ pub struct UnplannedRule {
     pub reason: PlanError,
 }
 
-/// Result of [`crate::Lower::judge`] for a valid query.
+/// Result of [`crate::lower::interface::LowerServicePort::judge`] for a valid query.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JudgedQuery {
     /// Typed checked step count (with observations) or runnable lowered step count.
@@ -344,25 +261,126 @@ pub struct JudgedQuery {
     pub headings: Vec<ColumnName>,
 }
 
-/// Private backing storage for [`StepNodes`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct StepNodesData {
-    /// Mapping from binding number to merged logical node identifiers.
-    pub bindings: BTreeMap<BindingNumber, Vec<PlanNodeId>>,
-}
+/// Map each binding and local step number to its merged logical node.
+///
+/// Indexing requires a known binding and a step in range. For a potentially
+/// missing binding use [`BindingNodes::from`] and inspect the returned slice.
+///
+/// ```
+/// use ryo_operators::steps::types::{PlanNodeId, StepNumber};
+/// use ryo_plan::lower::types::{BindingNumber, StepNodes};
+/// use std::collections::BTreeMap;
+///
+/// let first = BindingNumber(0.into());
+/// let second = BindingNumber(1.into());
+/// let shared = PlanNodeId::from(0);
+/// let nodes = StepNodes::from(BTreeMap::from([(first, vec![shared]), (second, vec![shared])]));
+/// let start = StepNumber::from(0_usize);
+/// assert_eq!(nodes[(first, start)], nodes[(second, start)]);
+/// ```
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct StepNodes(BTreeMap<BindingNumber, Vec<PlanNodeId>>);
 
-/// Map from `(BindingNumber, StepNumber)` to the merged logical program's [`PlanNodeId`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StepNodes(StepNodesData);
-
-impl From<StepNodesData> for StepNodes {
-    fn from(value: StepNodesData) -> Self {
+impl From<BTreeMap<BindingNumber, Vec<PlanNodeId>>> for StepNodes {
+    fn from(value: BTreeMap<BindingNumber, Vec<PlanNodeId>>) -> Self {
         Self(value)
     }
 }
 
-impl AsRef<StepNodesData> for StepNodes {
-    fn as_ref(&self) -> &StepNodesData {
+impl AsRef<BTreeMap<BindingNumber, Vec<PlanNodeId>>> for StepNodes {
+    fn as_ref(&self) -> &BTreeMap<BindingNumber, Vec<PlanNodeId>> {
         &self.0
     }
+}
+
+/// Lookup result for a binding's merged plan nodes inside [`StepNodes`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindingNodes<'a> {
+    /// The binding is present with its ordered merged plan node identifiers.
+    Present(&'a [PlanNodeId]),
+    /// The binding has no entry in [`StepNodes`].
+    Absent,
+}
+
+/// Native keys retained between normalization passes for one pack.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct MergeKeys(pub(crate) Vec<Option<NameText<'static>>>);
+
+/// Intermediate owned logical graph built inside [`crate::lower::interface::LowerServicePort::logical`]'s frame.
+#[derive(Debug, Default)]
+pub struct PreparedLogical<'p> {
+    /// Declared external inputs in first-seen order.
+    pub(crate) declarations: Vec<OwnedDeclaration>,
+    /// Merged logical nodes in dense order.
+    pub(crate) nodes: Vec<MergedNode<'p>>,
+    /// Per-binding local-step to merged-node mappings.
+    pub(crate) bindings: StepNodes,
+    /// Emitted outputs.
+    pub(crate) emits: Vec<LogicalEmitRecord>,
+    /// Subject restrictions for crossings.
+    pub(crate) subjects: Vec<LogicalSubjectRecord>,
+}
+
+/// Load-wide interning pools for shared literal rows, expressions, and select items.
+#[derive(Default, Debug)]
+pub struct SharedPlanData {
+    /// Interned constant row tables.
+    pub(crate) rows: FxHashSet<SharedRows>,
+    /// Interned select predicates.
+    pub(crate) conditions: FxHashSet<SharedExpression>,
+    /// Interned select projection lists.
+    pub(crate) projections: FxHashSet<SharedItems>,
+}
+
+/// Per-rule extracted [`Steps`] paired with its remapped [`RuleEmit`].
+#[derive(Debug)]
+pub struct SplitRuleSteps {
+    /// Steps reachable from the rule's emit, densely renumbered from 0.
+    pub steps: Steps,
+    /// Emit pointing at the renumbered step.
+    pub emit: RuleEmit,
+}
+
+/// Projected output names paired with the base columns they represent.
+#[derive(Debug)]
+pub struct ProjectedColumns(pub(crate) FxHashMap<ColumnName, ColumnName>);
+
+impl AsRef<FxHashMap<ColumnName, ColumnName>> for ProjectedColumns {
+    fn as_ref(&self) -> &FxHashMap<ColumnName, ColumnName> {
+        &self.0
+    }
+}
+/// Collaborator bundle passed to [`crate::factory::new`].
+#[derive(Debug)]
+pub struct LowerParts<S, X, K, T, P, R> {
+    /// Merge operations selected by the caller.
+    pub merge: S,
+    /// Pack expansion seam.
+    pub expand: X,
+    /// Syntax kind check seam.
+    pub kind_check: K,
+    /// Typed query checking seam.
+    pub typing: T,
+    /// Marking passes seam.
+    pub passes: P,
+    /// Partition seam.
+    pub partition: R,
+}
+
+/// Ordered input slices borrowing the nodes in one prepared logical graph.
+#[derive(Debug)]
+pub struct LogicalInputs<'a> {
+    /// Graph whose nodes own these inputs.
+    pub(crate) prepared: &'a PreparedLogical<'a>,
+    /// One ordered list per node, assembled together with the graph borrow.
+    pub(crate) lists: Vec<Vec<PlanInput<'a>>>,
+}
+
+/// A fact the planner can infer from the available schema and expressions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SchemaResolution<T> {
+    /// The referenced item has a unique meaning in this scope.
+    Resolved(T),
+    /// No binding is established. Conservative passes must keep the original operation.
+    Unresolved,
 }

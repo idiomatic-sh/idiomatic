@@ -1,11 +1,10 @@
-//! The `merging` service: free functions named by verb that make the packages of a repository from what each manifest declared, with no IO
-//! and no ports.
-
-use super::interface::Merging;
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
-
+//! Combines manifest declarations into packages grouped by directory.
+use super::interface::MergingServicePort;
 use crate::domain::packages::types::{Declared, Naming, Package};
+use crate::domain::patterns::types::Directory;
+use ryo_language::DependencyKind;
+use ryo_language::Instruments;
+use ryo_language::PointName;
 
 /// The one package the manifests of a directory declare together, `group` being in the order of their paths; none for a group with no
 /// manifest.
@@ -54,19 +53,35 @@ where
 }
 
 /// The `merging` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct MergingService;
+#[derive(Debug)]
+pub(super) struct MergingService<I> {
+    /// The provider's measuring kit.
+    instruments: I,
+}
 
-impl Merging for MergingService {
+impl<I: Instruments> MergingService<I> {
+    /// Binds the kit once when linking the provider.
+    #[must_use = "returns the package merger"]
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> MergingServicePort for MergingService<I> {
     fn merged(&self, mut found: Vec<Package>) -> Vec<Package> {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(MergingService.merged)
+        )));
         found.sort_by(|left, right| left.manifest.cmp(&right.manifest));
         let mut groups: Vec<Vec<Package>> = Vec::new();
         for package in found {
-            let directory = PackagesService.directory_of(&package.manifest).0.to_owned();
+            let directory = Directory::from(&package.manifest);
             match groups.iter_mut().find(|group| {
-                group.first().is_some_and(|first| {
-                    PackagesService.directory_of(&first.manifest).0 == directory
-                })
+                group
+                    .first()
+                    .is_some_and(|first| Directory::from(&first.manifest) == directory)
             }) {
                 Some(group) => group.push(package),
                 None => groups.push(vec![package]),
@@ -80,9 +95,10 @@ impl Merging for MergingService {
                     .declared
                     .requirements
                     .iter()
-                    .any(|requirement| requirement.kind != ryo_language::DependencyKind::Build)
+                    .any(|requirement| requirement.kind != DependencyKind::Build)
         });
         packages.sort_by(|left, right| left.manifest.cmp(&right.manifest));
+        self.instruments.leave(mark, &[]);
         packages
     }
 }

@@ -1,379 +1,239 @@
-//! `ConnectionService`, `FileSource`, and `link!`.
+//! Constructor and accessors for `LanguageConnection`.
+use super::concepts::points::constants as ids;
+use super::concepts::points::types::{LanguageCount, LanguageOutcome};
+use super::types::NamedRequest;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
+use instrumentation as perf;
+use instrumentation::{CountName, OutcomeName};
+use ryo_relations::catalog::types::Relation;
 
-use super::concepts::filler_writer::types::FillResult;
-use super::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
-use super::constants::{
-    IMPACT_INCOMPLETE, IMPACT_LEXICALLY_COMPLETE, IMPACT_PRESERVED, PHASE_PARSE, PHASE_VALIDATION,
-};
-use super::errors::WalkError;
-use super::interface::{Connection, FactSource, FillItem, Fillers, KeyedFillItem};
-use super::types::{
-    FactAnswer, FileCompleteness, FileRows, Fill, FillCompleteness, FillExtent, NamedRequest,
-};
-use crate::author::types::{ByteSlice, Bytes, FixedNames, FixedWord};
-use instrumentation::{
-    CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
-};
-use ryo_operators::{Demand, RenderOutcome, RenderRequest};
-use ryo_relations::syntax_error::SyntaxErrorRow;
-use ryo_relations::{
-    AbsenceCause, Catalog as _, CatalogMembership, CatalogService, Cells as _, CellsService,
-    FileId, Relation, RelationsItem, Rows, Symbol,
-};
-use ryo_symbols::{Dictionary, Intern as _, TextBytes, TextId};
-use ryo_table::{ByteSpan, TableFill};
-use ryo_tree::{ChildOrdinal, DiagnosticPhase, FileTree, TreeImpact, TreeText as _};
+use super::interface::ConnectionServicePort;
+use super::types::{LanguageConnection, LanguageIdentity, Registration};
+use crate::connection::concepts::points::types::LanguagePoint;
+use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use crate::connection::types::LanguageBuild;
+use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
+use instrumentation::{Instruments, PointName};
+use ryo_relations::description::types::LanguageName;
+use std::sync::Arc;
 
-/// Unit service implementing `Connection` for language crates and macro expansions.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ConnectionService;
-
-/// Interns `text` into the per-file `Dictionary` and converts the resulting `TextId` to `Symbol`.
-#[inline]
-fn intern_symbol(words: &mut Dictionary, text: TextBytes<'_>) -> Symbol {
-    Symbol::from(u32::from(words.intern(text)))
+/// Builds shared language registrations on the requesting worker.
+pub(super) struct ConnectionService<W, P, I> {
+    /// Worker for single-file requests.
+    walk: W,
+    /// Provider for repository requests.
+    project: P,
+    /// Recorder shared by this worker.
+    instruments: I,
 }
 
-/// Stable query vocabulary spelling for a diagnostic phase.
-#[inline]
-fn phase_text(phase: DiagnosticPhase) -> TextBytes<'static> {
-    match phase {
-        DiagnosticPhase::Parse => TextBytes::from(PHASE_PARSE),
-        DiagnosticPhase::Validation => TextBytes::from(PHASE_VALIDATION),
-    }
-}
-
-/// Stable query vocabulary spelling for a diagnostic tree impact.
-#[inline]
-fn impact_text(impact: TreeImpact) -> TextBytes<'static> {
-    match impact {
-        TreeImpact::Preserved => TextBytes::from(IMPACT_PRESERVED),
-        TreeImpact::LexicallyComplete => TextBytes::from(IMPACT_LEXICALLY_COMPLETE),
-        TreeImpact::Incomplete => TextBytes::from(IMPACT_INCOMPLETE),
-    }
-}
-
-impl Connection for ConnectionService {
-    fn file_source<'a, 'f, W, I>(
-        &self,
-        file: &'a mut W::File<'f>,
-        instruments: &'a I,
-    ) -> impl FactSource + 'a
-    where
-        W: Fillers,
-        I: Instruments,
-        'f: 'a,
-    {
-        FileSource::<W, I> { file, instruments }
-    }
-
-    fn fixed(&self, names: &FixedNames, word: FixedWord) -> TextId {
-        let place = u32::from(word);
-        debug_assert!(
-            usize::try_from(place).is_ok_and(|index| index < names.0.len()),
-            "the handle {word:?} is past the {} fixed names the base words were made with",
-            names.0.len(),
-        );
-        TextId::from(place.saturating_add(1_u32))
-    }
-
-    fn syntax_error_rows(
-        &self,
-        tree: &FileTree,
-        file: FileId,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<SyntaxErrorRow>,
-    ) {
-        for (number, diagnostic) in tree.diagnostics().enumerate() {
-            let ordinal = ChildOrdinal::from(u32::try_from(number).unwrap_or(u32::MAX));
-            rows.write(SyntaxErrorRow {
-                id: CellsService.diagnostic_id(file, ordinal),
-                message: intern_symbol(
-                    words,
-                    TextBytes::from(<&str>::from(diagnostic.message).as_bytes()),
-                ),
-                phase: intern_symbol(words, phase_text(diagnostic.metadata.phase)),
-                impact: intern_symbol(words, impact_text(diagnostic.metadata.impact)),
-                code: intern_symbol(
-                    words,
-                    TextBytes::from(<&str>::from(diagnostic.metadata.code).as_bytes()),
-                ),
-                file,
-                span: ByteSpan {
-                    start: diagnostic.start,
-                    end: diagnostic.end,
-                },
-            });
+impl<W: WalkEngineServicePort, P: ProjectEngine, I: Instruments> ConnectionService<W, P, I> {
+    /// Select the walk and project engines before linking.
+    pub(super) fn new(walk: W, project: P, instruments: I) -> Self {
+        Self {
+            walk,
+            project,
+            instruments,
         }
     }
+}
 
-    fn filled<I>(
-        &self,
-        file: &mut <I::Walk as Fillers>::File<'_>,
-        words: &mut Dictionary,
-        demand: &Demand,
-        rows: &mut impl Rows<<I::Relation as RelationsItem>::Row>,
-    ) -> Fill
-    where
-        I: FillItem,
-        CatalogMembership: From<[I::Relation; 0]>,
-    {
-        I::fill(file, words, rows);
-        Fill::Written(match demand {
-            Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
-            Demand::Key { .. } => FillExtent::Whole,
+impl<W: WalkEngineServicePort, P: ProjectEngine, I: Instruments> ConnectionServicePort
+    for ConnectionService<W, P, I>
+{
+    type Walk = W;
+    type Project = P;
+
+    fn connect(self, name: LanguageName, build: LanguageBuild) -> LanguageConnection<W, P> {
+        let start = self
+            .instruments
+            .enter(PointName::from(LanguagePoint::Connection));
+        let connection = LanguageConnection(Registration {
+            identity: LanguageIdentity { name, build },
+            walk: Arc::new(self.walk),
+            project: Arc::new(self.project),
+        });
+        self.instruments.leave(start, &[]);
+        connection
+    }
+}
+
+impl Debug for NamedRequest<'_, '_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(NamedRequest))
+            .field(stringify!(relations), &self.relations)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<W, P> AsRef<Registration<W, P>> for LanguageConnection<W, P> {
+    fn as_ref(&self) -> &Registration<W, P> {
+        &self.0
+    }
+}
+
+impl<W, P> Clone for LanguageConnection<W, P> {
+    fn clone(&self) -> Self {
+        Self(Registration {
+            identity: self.0.identity.clone(),
+            walk: Arc::clone(&self.0.walk),
+            project: Arc::clone(&self.0.project),
         })
     }
+}
 
-    fn filled_keyed<I>(
-        &self,
-        file: &mut <I::Walk as Fillers>::File<'_>,
-        words: &mut Dictionary,
-        demand: &Demand,
-        rows: &mut impl Rows<<I::Relation as RelationsItem>::Row>,
-    ) -> Fill
-    where
-        I: KeyedFillItem,
-        CatalogMembership: From<[I::Relation; 0]>,
-    {
-        match demand {
-            Demand::Key { column, key } => {
-                let relation_columns = CatalogService.columns(I::Relation::relation());
-                let matched = match usize::try_from(u32::from(*column)) {
-                    Ok(ordinal) => relation_columns
-                        .get(ordinal)
-                        .copied()
-                        .filter(|col| I::KEYS.contains(col)),
-                    Err(_) => None,
-                };
-                if let Some(col) = matched {
-                    I::fill_key(file, words, col, *key, rows);
-                    Fill::Written(FillExtent::Asked)
-                } else {
-                    I::fill(file, words, rows);
-                    Fill::Written(FillExtent::Whole)
-                }
+impl<W, P> Debug for LanguageConnection<W, P> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(LanguageConnection))
+            .field(stringify!(name), &self.0.identity.name)
+            .field(stringify!(build), &self.0.identity.build)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Generate the relation-specific names used by the point conversion.
+macro_rules! relation_point_fns {
+    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
+        /// Resolve each fill through the declared relation vocabulary.
+        const fn fill_point_name(relation: Relation) -> PointName {
+            match relation {
+                $( $( Relation::$variant => const {
+                    perf::point_literal(ids::fill_bytes(Relation::$variant))
+                }, )* )*
             }
-            Demand::Columns(_) | Demand::Exists => {
-                I::fill(file, words, rows);
-                Fill::Written(FillExtent::Asked)
+        }
+        /// Resolve projection names in the same relation order.
+        #[cfg(test)]
+        const fn projection_point_name(relation: Relation) -> PointName {
+            match relation {
+                $( $( Relation::$variant => const {
+                    perf::point_literal(ids::projection_bytes(Relation::$variant))
+                }, )* )*
+            }
+        }
+    };
+}
+ryo_relations::each_relation!(relation_point_fns);
+
+impl From<LanguagePoint> for PointName {
+    fn from(point: LanguagePoint) -> Self {
+        match point {
+            LanguagePoint::Connection => const { perf::point_literal(ids::POINT_CONNECTION) },
+            LanguagePoint::LinkedVocabularies => {
+                const { perf::point_literal(ids::POINT_LINKED_VOCABULARIES) }
+            }
+            LanguagePoint::Vocabulary => const { perf::point_literal(ids::POINT_VOCABULARY) },
+            LanguagePoint::VocabularyFreeze => {
+                const { perf::point_literal(ids::POINT_VOCABULARY_FREEZE) }
+            }
+            LanguagePoint::Open => const { perf::point_literal(ids::POINT_OPEN) },
+            LanguagePoint::OpenLayer => const { perf::point_literal(ids::POINT_OPEN_LAYER) },
+            LanguagePoint::Walk => const { perf::point_literal(ids::POINT_WALK) },
+            LanguagePoint::WalkClear => const { perf::point_literal(ids::POINT_WALK_CLEAR) },
+            LanguagePoint::WalkWriter => const { perf::point_literal(ids::POINT_WALK_WRITER) },
+            #[cfg(test)]
+            LanguagePoint::WalkSyntax => const { perf::point_literal(ids::POINT_WALK_SYNTAX) },
+            #[cfg(test)]
+            LanguagePoint::WalkTree => const { perf::point_literal(ids::POINT_WALK_TREE) },
+            #[cfg(test)]
+            LanguagePoint::WalkModel => const { perf::point_literal(ids::POINT_WALK_MODEL) },
+            #[cfg(test)]
+            LanguagePoint::WalkRecognize => {
+                const { perf::point_literal(ids::POINT_WALK_RECOGNIZE) }
+            }
+            #[cfg(test)]
+            LanguagePoint::WalkFinished => const { perf::point_literal(ids::POINT_WALK_FINISHED) },
+            LanguagePoint::NumberedVisit => {
+                const { perf::point_literal(ids::POINT_NUMBERED_VISIT) }
+            }
+            LanguagePoint::Consume => const { perf::point_literal(ids::POINT_CONSUME) },
+            LanguagePoint::ReadPrefix => const { perf::point_literal(ids::POINT_READ_PREFIX) },
+            LanguagePoint::KeyClasses => const { perf::point_literal(ids::POINT_KEY_CLASSES) },
+            LanguagePoint::ShapeIndex => const { perf::point_literal(ids::POINT_SHAPE_INDEX) },
+            LanguagePoint::DiagnosticRows => {
+                const { perf::point_literal(ids::POINT_DIAGNOSTIC_ROWS) }
+            }
+            LanguagePoint::SubmitColumns => {
+                const { perf::point_literal(ids::POINT_SUBMIT_COLUMNS) }
+            }
+            LanguagePoint::TokenWords => const { perf::point_literal(ids::POINT_TOKEN_WORDS) },
+            LanguagePoint::Notes => const { perf::point_literal(ids::POINT_NOTES) },
+            LanguagePoint::Fill(relation) => fill_point_name(relation),
+            LanguagePoint::Named => const { perf::point_literal(ids::POINT_NAMED) },
+            #[cfg(test)]
+            LanguagePoint::Projection(relation) => projection_point_name(relation),
+            LanguagePoint::Project => const { perf::point_literal(ids::POINT_PROJECT) },
+            LanguagePoint::ProjectDelivery => {
+                const { perf::point_literal(ids::POINT_PROJECT_DELIVERY) }
+            }
+            LanguagePoint::ProjectAppend => {
+                const { perf::point_literal(ids::POINT_PROJECT_APPEND) }
+            }
+            LanguagePoint::ManifestDemand => {
+                const { perf::point_literal(ids::POINT_MANIFEST_DEMAND) }
+            }
+            LanguagePoint::ProjectCandidates => {
+                const { perf::point_literal(ids::POINT_PROJECT_CANDIDATES) }
+            }
+            LanguagePoint::ProjectEntries => {
+                const { perf::point_literal(ids::POINT_PROJECT_ENTRIES) }
+            }
+            LanguagePoint::ProjectResolve => {
+                const { perf::point_literal(ids::POINT_PROJECT_RESOLVE) }
+            }
+            LanguagePoint::ProjectFileRows => {
+                const { perf::point_literal(ids::POINT_PROJECT_FILE_ROWS) }
+            }
+            LanguagePoint::ProjectFileEntries => {
+                const { perf::point_literal(ids::POINT_PROJECT_FILE_ENTRIES) }
+            }
+            #[cfg(test)]
+            LanguagePoint::ProjectContext => {
+                const { perf::point_literal(ids::POINT_PROJECT_CONTEXT) }
+            }
+            #[cfg(test)]
+            LanguagePoint::ProjectManifest => {
+                const { perf::point_literal(ids::POINT_PROJECT_MANIFEST) }
+            }
+            #[cfg(test)]
+            LanguagePoint::ProjectSpread => {
+                const { perf::point_literal(ids::POINT_PROJECT_SPREAD) }
             }
         }
     }
 }
 
-/// Concrete `FactSource` lent by `Connection::file_source`.
-struct FileSource<'a, 'f, W, I>
-where
-    W: Fillers,
-    'f: 'a,
-{
-    /// Language's per-file state lent for the visit.
-    file: &'a mut W::File<'f>,
-    /// Measuring kit held by the language walk.
-    instruments: &'a I,
+impl From<LanguageCount> for CountName {
+    fn from(count: LanguageCount) -> Self {
+        match count {
+            LanguageCount::Languages => const { perf::count_literal(ids::COUNT_LANGUAGES) },
+            LanguageCount::Consulted => const { perf::count_literal(ids::COUNT_CONSULTED) },
+            LanguageCount::Entries => const { perf::count_literal(ids::COUNT_ENTRIES) },
+            LanguageCount::Rows => const { perf::count_literal(ids::COUNT_ROWS) },
+            LanguageCount::Relations => const { perf::count_literal(ids::COUNT_RELATIONS) },
+            LanguageCount::Refused => const { perf::count_literal(ids::COUNT_REFUSED) },
+            LanguageCount::Elements => const { perf::count_literal(ids::COUNT_ELEMENTS) },
+            LanguageCount::Bytes => const { perf::count_literal(ids::COUNT_BYTES) },
+        }
+    }
 }
 
-/// Emits one monomorphized `Fillers` dispatch arm for a `Filled` catalog relation.
-macro_rules! fill_arm {
-    (
-        $module:ident, $walk:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident
-        item $item:ident, row $row:tt, column $column:tt, expected $expected:tt,
-        class $class:ident, scope $scope:ident, notes $notes:ident, form NodeTable $nodes:tt,
-        columns $columns:tt
-    ) => {};
-    (
-        $module:ident, $walk:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident
-        item $item:ident, row $row:tt, column $column:tt, expected $expected:tt,
-        class $class:ident, scope $scope:ident, notes $notes:ident, form Filled $key:tt,
-        size $size:ident, keys $keys:tt,
-        columns { $( $( #[$col_doc:meta] )* $field:ident $col_variant:ident : $ty:ty => $kind:ident $(($convert:path))? ; )* }
-    ) => {
-        if $relation == Relation::$item {
-            type Item = crate::$item;
-            const WIDTH: usize = [ $( ::core::stringify!($field) ),* ].len();
-            struct Arm<'a, 'f, W: Fillers> {
-                file: &'a mut W::File<'f>,
-                words: &'a mut Dictionary,
-                demand: &'a Demand,
+impl From<LanguageOutcome> for OutcomeName {
+    fn from(outcome: LanguageOutcome) -> Self {
+        match outcome {
+            LanguageOutcome::Written => const { perf::outcome_literal(ids::OUTCOME_WRITTEN) },
+            LanguageOutcome::Absent => const { perf::outcome_literal(ids::OUTCOME_ABSENT) },
+            LanguageOutcome::Resolved => const { perf::outcome_literal(ids::OUTCOME_RESOLVED) },
+            LanguageOutcome::Context => const { perf::outcome_literal(ids::OUTCOME_CONTEXT) },
+            LanguageOutcome::Manifest => const { perf::outcome_literal(ids::OUTCOME_MANIFEST) },
+            LanguageOutcome::Unsupported => {
+                const { perf::outcome_literal(ids::OUTCOME_UNSUPPORTED) }
             }
-            impl<W: Fillers> crate::connection::concepts::filler_writer::service::FillRunner<Item>
-                for Arm<'_, '_, W>
-            {
-                #[inline]
-                fn call(
-                    self,
-                    rows: &mut impl ryo_relations::Rows<<Item as ryo_relations::RelationsItem>::Row>,
-                ) -> Fill {
-                    W::$module(self.file, self.words, self.demand, rows)
-                }
+            LanguageOutcome::Walked => const { perf::outcome_literal(ids::OUTCOME_WALKED) },
+            LanguageOutcome::WorkerMismatch => {
+                const { perf::outcome_literal(ids::OUTCOME_WORKER_MISMATCH) }
             }
-            return crate::connection::concepts::filler_writer::service::ColumnFill::new($out)
-                .run::<Item, WIDTH>(Arm::<$walk> {
-                    file: $file,
-                    words: $words,
-                    demand: $demand,
-                });
+            LanguageOutcome::Library => const { perf::outcome_literal(ids::OUTCOME_LIBRARY) },
         }
-    };
-}
-
-/// Generates `FactSource` dispatch for every `Filled` catalog relation.
-macro_rules! file_source_answers {
-    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
-        impl<W, I> FileSource<'_, '_, W, I>
-        where
-            W: Fillers,
-            I: Instruments,
-        {
-            /// Dispatches one catalog relation fill to its generated `Fillers` method.
-            fn answered(
-                &mut self,
-                relation: Relation,
-                demand: &Demand,
-                words: &mut Dictionary,
-                out: &mut (impl TableFill + ?Sized),
-            ) -> FillResult {
-                let file = &mut *self.file;
-                $( $( ::ryo_relations::$module!(fill_arm, $module, W, file, relation, demand, words, out); )* )*
-                FillResult {
-                    answer: FactAnswer::Refused(AbsenceCause::NoSuchConstruct),
-                    rows: CountAmount::from(0_u64),
-                }
-            }
-        }
-
-        impl<W, I> FactSource for FileSource<'_, '_, W, I>
-        where
-            W: Fillers,
-            I: Instruments,
-        {
-            fn completeness(&self) -> FileCompleteness {
-                W::completeness(self.file)
-            }
-
-            fn fill(
-                &mut self,
-                relation: Relation,
-                demand: &Demand,
-                words: &mut Dictionary,
-                out: &mut dyn TableFill,
-            ) -> FactAnswer {
-                let point = PointName::from(LanguagePoint::Fill(relation));
-                let start = self.instruments.enter(point);
-                let outcome = self.answered(relation, demand, words, out);
-                let verdict = match &outcome.answer {
-                    FactAnswer::Answered(_) | FactAnswer::Partial(_) => {
-                        OutcomeName::from(LanguageOutcome::Written)
-                    }
-                    FactAnswer::Refused(_) => OutcomeName::from(LanguageOutcome::Absent),
-                };
-                self.instruments.outcome(point, verdict);
-                self.instruments.leave(
-                    start,
-                    &[MeasurementCount {
-                        name: CountName::from(LanguageCount::Rows),
-                        value: outcome.rows,
-                    }],
-                );
-                outcome.answer
-            }
-
-            fn fills_are_complete(&mut self) -> FillCompleteness {
-                W::fills_are_complete(self.file)
-            }
-
-            fn named(
-                &mut self,
-                request: NamedRequest<'_, '_>,
-                out: &mut [&mut dyn TableFill],
-            ) -> Vec<Result<FileRows, WalkError>> {
-                let point = PointName::from(LanguagePoint::Named);
-                let start = self.instruments.enter(point);
-                let expected = request.relations.len();
-                let raw_replies = W::named(self.file, request, out);
-                let replies = if raw_replies.len() == expected {
-                    raw_replies
-                } else {
-                    vec![Err(WalkError::Library); expected]
-                };
-                let count = u64::try_from(expected).unwrap_or(u64::MAX);
-                self.instruments.leave(
-                    start,
-                    &[MeasurementCount {
-                        name: CountName::from(LanguageCount::Relations),
-                        value: CountAmount::from(count),
-                    }],
-                );
-                replies
-            }
-
-            fn notes(&mut self, tree: &FileTree, bytes: ByteSlice<'_>, out: &mut Bytes) {
-                W::notes(self.file, tree, bytes, out);
-            }
-
-            fn render(
-                &mut self,
-                request: RenderRequest<'_>,
-                words: &mut Dictionary,
-            ) -> Result<RenderOutcome, WalkError> {
-                W::render(self.file, request, words)
-            }
-        }
-    };
-}
-
-ryo_relations::each_relation!(file_source_answers);
-
-/// Links a language's walk and project engines into a `LanguageConnection` or custom registrar.
-#[macro_export]
-macro_rules! link {
-    ($name:expr, walk: $walk:expr, project: $project:expr, instruments: $instruments:expr, register: $registrar:expr $(,)?) => {
-        {
-            let instruments = $instruments;
-            $crate::NumberedWalk::new($walk, ::core::clone::Clone::clone(&instruments)).map(
-                |walk| {
-                    $crate::LanguageRegistration::register(
-                        $registrar,
-                        $crate::LanguageName::from(::std::string::ToString::to_string(&$name)),
-                        $crate::LanguageBuild::from(::std::string::ToString::to_string(
-                            $crate::language_crate_version!(),
-                        )),
-                        walk,
-                        $crate::LinkedProject::new($project, instruments),
-                    )
-                },
-            )
-        }
-    };
-    ($name:expr, walk: $walk:expr, project: $project:expr, instruments: $instruments:expr $(,)?) => {
-        {
-            struct OrdinaryRegistration;
-            impl $crate::LanguageRegistration for OrdinaryRegistration {
-                type Registered = $crate::LanguageConnection;
-
-                fn register<W, I, P>(
-                    &mut self,
-                    name: $crate::LanguageName,
-                    build: $crate::LanguageBuild,
-                    walk: $crate::NumberedWalk<W, I>,
-                    project: P,
-                ) -> Self::Registered
-                where
-                    W: $crate::walk::interface::WalkUseCase,
-                    I: $crate::Instruments,
-                    P: $crate::ProjectEngine + 'static,
-                {
-                    $crate::LanguageConnection::new(name, build, walk, project)
-                }
-            }
-            $crate::link!(
-                $name,
-                walk: $walk,
-                project: $project,
-                instruments: $instruments,
-                register: &mut OrdinaryRegistration,
-            )
-        }
-    };
+    }
 }

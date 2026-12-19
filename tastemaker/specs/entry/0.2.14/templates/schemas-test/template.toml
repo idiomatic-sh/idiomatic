@@ -1,0 +1,78 @@
+description = "Exercise accepted and refused wire inputs."
+why = "Each row checks the entire observable outcome."
+content = '''
+//! Exercise accepted and refused wire inputs.
+
+compile_error!("TM: import Case, CaseName, Expect, Word and run for the case table");
+
+type Input = compile_error!("TM: supply the input type");
+type Value = compile_error!("TM: supply the expected value type");
+type Failure = compile_error!("TM: supply the failure type");
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName(compile_error!("TM: name the successful case")),
+        word: Word::Succeeds,
+        input: compile_error!("TM: construct a valid input"),
+        expect: Expect::Value(compile_error!("TM: specify the exact expected value")),
+    },
+    Case {
+        name: CaseName(compile_error!("TM: name the refusal case")),
+        word: Word::Refuses,
+        input: compile_error!("TM: construct a rejected input"),
+        expect: Expect::Error(compile_error!("TM: specify the exact refusal")),
+    },
+];
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    compile_error!("TM: convert input through the real schema")
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+{% if scaffold | default(false) %}
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
+}
+{% endif %}
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource captured from the entry path." }
+part = { type = "identifier", from = "directory-name", description = "The operation name." }
+
+[given]
+file = "src/resources/maps/locate/schemas_test.rs"
+params = { resource = "maps", part = "locate" }
+
+[[scenarios]]
+id = "completed"
+scenario = "The entry supplies the required declarations."
+given.files."src/resources/maps/locate/schemas_test.rs" = '''
+type Input = String;
+type Value = Point;
+type Failure = LocateSchemaError;
+const CASES: &[Case<Input, Value, Failure>] = &[VALID];
+fn subject(input: Input) -> Result<Value, Failure> { Point::try_from(input) }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "missing-declaration"
+scenario = "The entry omits required declarations."
+given.files."src/resources/maps/locate/schemas_test.rs" = '''
+type Input = String;
+type Value = Point;
+type Failure = LocateSchemaError;
+
+fn subject(input: Input) -> Result<Value, Failure> { Point::try_from(input) }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [
+  { rule = "schemas-test#template", path = "src/resources/maps/locate/schemas_test.rs" },
+]

@@ -1,16 +1,23 @@
 //! A decoded format string's grammar outcome and consumption summary.
-use crate::cells::types::{FileId, Flag, Integer, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::FormatParse;
 
-/// `format-parse`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct FormatParse;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = FormatParse;
+}
 
 /// The declaration of `format-parse`.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! format_parse {
+    (@marker) => {
+        /// `format-parse`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct FormatParse;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -58,4 +65,3 @@ macro_rules! format_parse {
         }
     };
 }
-format_parse!(row_types);

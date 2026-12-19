@@ -1,0 +1,16 @@
+description = "One named workload exposes its benchmark."
+why = "The runner relies on the compiler’s normal file layout."
+content = 'pub(crate) mod bench;'
+
+[[scenarios]]
+id = "module"
+scenario = "The workload declares the benchmark."
+given.file = 'provider/performance/example.rs'
+given.files.'provider/performance/example.rs' = 'pub(crate) mod bench;'
+
+[[scenarios]]
+id = 'missing-module'
+scenario = 'A required workload module must be present.'
+given.file = 'provider/performance/{workload}.rs'
+given.count = { min = 1 }
+then.findings = [{ rule = 'workload-module#count', path = '.' }]

@@ -70,12 +70,6 @@ pub(crate) const POINT_EXECUTE_RULE_CARRY: &[u8] = b"execute.rule.carry";
 /// Wire name for gathering one crossing step's rows.
 pub(crate) const POINT_EXECUTE_CARRY_GATHER: &[u8] = b"execute.carry.gather";
 
-/// Wire name for filtering reachable partial reads on a cut rule.
-pub(crate) const POINT_EXECUTE_RULE_REACHABLE_PARTIALS: &[u8] = b"execute.rule.reachable_partials";
-
-/// Wire name for checking whether an empty rule is covered by complete empty inputs.
-pub(crate) const POINT_EXECUTE_RULE_COVERED_EMPTY: &[u8] = b"execute.rule.covered_empty";
-
 /// Wire name for locating published finding rows on lines and columns.
 pub(crate) const POINT_EXECUTE_RULE_LOCATE: &[u8] = b"execute.rule.locate";
 
@@ -163,3 +157,53 @@ pub(crate) const MSG_TARGET_NOT_PREPARED: &str = "target group not prepared";
 
 /// Demand refusal message when a binding is missing from its prepared target group.
 pub(crate) const MSG_BINDING_MISSING: &str = "binding missing from target";
+
+/// Soft capacity retained in `ScanScratchCore::position_words` between files (`16384 × 4 B = 64 KiB`).
+pub(crate) const SOFT_CAP_POSITION_WORDS: usize = 16_384_usize;
+
+/// Soft capacity retained in `ScanScratchCore::file_field_words` between files.
+pub(crate) const SOFT_CAP_FILE_FIELD_WORDS: usize = 1_024_usize;
+
+/// Soft capacity retained in `WordTranslationCache::own_words` between files (`8192 × 4 B = 32 KiB`).
+pub(crate) const SOFT_CAP_OWN_WORD_CACHE: usize = 8_192_usize;
+
+/// Soft capacity retained in `WordTranslationCache::base_words` when reset (`16384 × 4 B = 64 KiB`).
+pub(crate) const SOFT_CAP_BASE_WORD_CACHE: usize = 16_384_usize;
+
+/// Source byte threshold above which `ScanScratchCore::visit_symbols` is replaced after a file visit
+/// so oversized per-file symbol tables are freed immediately without touching small-file reuse.
+pub(crate) const LARGE_FILE_SYMBOLS_SHRINK_BYTES: usize = 64 * 1024;
+
+/// Capture relation metadata once for all workers in a scan.
+pub(crate) const POINT_EXECUTE_SHARE_CATALOG: &[u8] = b"execute.share.catalog";
+
+/// Index the relations needed before group screening.
+pub(crate) const POINT_EXECUTE_SHARE_UPFRONT: &[u8] = b"execute.share.upfront";
+
+/// Register the shared crossing outputs of a split binding.
+pub(crate) const POINT_EXECUTE_SHARE_CROSSINGS: &[u8] = b"execute.share.crossings";
+
+/// Group admitted file entries by load and language before screening.
+pub(crate) const POINT_EXECUTE_SCAN_GROUP_ENTRIES: &[u8] = b"execute.scan.group_entries";
+
+/// No partial reads were reported when carrying a split rule.
+pub(crate) const WIRE_OUTCOME_COMPLETE: &[u8] = b"complete";
+/// A split rule returned partial reads alongside its carried frontier.
+pub(crate) const WIRE_OUTCOME_PARTIAL: &[u8] = b"partial";
+
+/// No materialized emit table was available for row location.
+pub(crate) const WIRE_OUTCOME_NO_TABLE: &[u8] = b"no_table";
+
+/// Release the preceding file tables and reset lazy fill state for this group.
+pub(crate) const POINT_EXECUTE_SCAN_RESET_FACTS: &[u8] = b"execute.scan.reset_facts";
+
+/// First use of a worker selection.
+pub(crate) const WIRE_OUTCOME_COMPUTED: &[u8] = b"computed";
+/// Selection already interned by this worker.
+pub(crate) const WIRE_OUTCOME_REUSED: &[u8] = b"reused";
+
+/// Publish one split rule frontier and account for its local answer.
+pub(crate) const POINT_EXECUTE_RULE_FRONTIER: &[u8] = b"execute.rule.frontier";
+
+/// Fill one uncached catalog relation from a lent fact source.
+pub(crate) const POINT_EXECUTE_FACTS_FILL: &[u8] = b"execute.facts.fill";

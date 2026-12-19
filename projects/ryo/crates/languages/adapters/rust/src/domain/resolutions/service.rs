@@ -1,144 +1,197 @@
-//! The `resolutions` service: free functions named by verb that say which declaration binds a type name where it is written, with no IO and
-//! no ports.
-
-use crate::domain::declarations::interface::Declarations as _;
-use crate::domain::declarations::service::DeclarationsService;
+//! Resolve unqualified type names in the current file.
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::FileParts;
+use crate::domain::file_view::types::VisitScope;
 use crate::domain::nodes::types::Node;
-use crate::domain::references::interface::References as _;
-use crate::domain::references::service::ReferencesService;
-
-use crate::domain::syntax::service::{ancestors, child, kind, last_descendant, name_text};
+use crate::domain::references::interface::ReferencesServicePort;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
-use ryo_language::Tree;
+use ryo_language::ByteSpan;
+use ryo_language::CellsServicePort as Cells;
+use ryo_language::Dictionary;
+use ryo_language::Instruments;
+use ryo_language::NodeId;
 
-/// The one name the path type at `at` writes: a type of a path of a single name, with no qualifier before it.
-#[must_use = "discarding the returned value drops computed data"]
-fn plain_type_name(tree: &Tree<'_>, at: ryo_language::Position) -> Option<ryo_language::Symbol> {
-    let path = child(tree, at, Kind::Node(Node::Path))?;
-    let (mut counted, mut only) = (0_i32, ryo_language::NO_SYMBOL);
-    ReferencesService.segments(tree, path, &mut |segment| {
-        counted += 1_i32;
-        only = segment;
-    });
-    (counted == 1).then_some(only)
+use super::interface::ResolutionsServicePort;
+use crate::domain::declarations::interface::DeclarationsServicePort;
+use crate::domain::navigation::interface::NavigationServicePort;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::ResolvesRow;
+use ryo_language::Symbol;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
+use ryo_language::author::concepts::element_reads::types::Tree;
+/// Rust resolutions and their worker-bound policies.
+#[derive(Clone)]
+pub(super) struct ResolutionsService<I, V, E, C, P, D, A> {
+    /// Worker recorder.
+    instruments: I,
+    /// Visited file and symbol access.
+    view: V,
+    /// Typed syntax element reader.
+    elements: E,
+    /// Catalog cell encoder.
+    cells: C,
+    /// Resolve name references.
+    references: P,
+    /// Rust declaration semantics.
+    declarations: D,
+    /// Syntax navigation selected by the worker.
+    navigation: A,
 }
-
-/// What the scope `scope` binds `name` to, when it does: a type the scope declares, a name a `use` of it brings in, or a type
-/// parameter of the item it is.
-fn binds(
-    tree: &Tree<'_>,
-    scope: ryo_language::Position,
-    name: ryo_language::Symbol,
-) -> Option<ryo_language::Position> {
-    let named = |item: ryo_language::Position| {
-        child(tree, item, Kind::Node(Node::Name)).and_then(|each| name_text(tree, each))
-            == Some(name)
-    };
-    match kind(tree, scope) {
-        Kind::Node(Node::SourceFile | Node::ItemList | Node::StmtList) => {
-            ryo_language::ElementReads::children(
-                &ryo_language::ElementReadsService,
-                tree.elements,
-                scope,
-            )
-            .find_map(|item| match kind(tree, item) {
-                Kind::Node(
-                    Node::Struct | Node::Enum | Node::Union | Node::TypeAlias | Node::Trait,
-                ) => named(item).then_some(item),
-                Kind::Node(Node::Use) => (u32::from(item) + 1
-                    ..=u32::from(last_descendant(tree, item)))
-                    .map(ryo_language::Position::from)
-                    .find(|each| {
-                        kind(tree, *each) == Kind::Node(Node::UseTree)
-                            && DeclarationsService
-                                .imported(tree, *each)
-                                .is_some_and(|bound| bound.name == name)
-                    }),
-                Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
-            })
+impl<
+    I: Instruments,
+    V: FileViewServicePort,
+    E: ElementReads,
+    C: Cells,
+    P: ReferencesServicePort,
+    D: DeclarationsServicePort,
+    A: NavigationServicePort,
+> ResolutionsService<I, V, E, C, P, D, A>
+{
+    /// Bind the worker's reader dependencies once.
+    pub(super) const fn new(
+        instruments: I,
+        view: V,
+        elements: E,
+        cells: C,
+        references: P,
+        declarations: D,
+        navigation: A,
+    ) -> Self {
+        Self {
+            instruments,
+            view,
+            elements,
+            cells,
+            references,
+            declarations,
+            navigation,
         }
-        Kind::Node(
-            Node::Fn
-            | Node::Struct
-            | Node::Enum
-            | Node::Union
-            | Node::Trait
-            | Node::TypeAlias
-            | Node::Impl,
-        ) => {
-            let list = child(tree, scope, Kind::Node(Node::GenericParamList))?;
-            ryo_language::ElementReads::children(
-                &ryo_language::ElementReadsService,
-                tree.elements,
-                list,
-            )
-            .find(|each| kind(tree, *each) == Kind::Node(Node::TypeParam) && named(*each))
-        }
-        Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
     }
 }
-
-/// The declaration, import or type parameter that binds `name` where the element at `at` is written: the innermost scope that binds
-/// it wins.
-#[must_use = "discarding the returned value drops computed data"]
-fn binding_of(
-    tree: &Tree<'_>,
-    at: ryo_language::Position,
-    name: ryo_language::Symbol,
-) -> Option<ryo_language::Position> {
-    ancestors(tree, at).find_map(|scope| binds(tree, scope, name))
-}
-
-/// What holds the element at `at`: the nearest item it is written in, else the file.
-#[must_use = "discarding the returned value drops computed data"]
-fn holder(tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::NodeId {
-    ryo_language::Cells::node_id(
-        &ryo_language::CellsService,
-        tree.file,
-        ancestors(tree, at)
-            .find(|each| {
-                matches!(
-                    kind(tree, *each),
-                    Kind::Node(
-                        Node::Struct
-                            | Node::Enum
-                            | Node::Union
-                            | Node::TypeAlias
-                            | Node::Fn
-                            | Node::Trait
-                            | Node::Impl
-                            | Node::Const
-                            | Node::Static
+impl<
+    I: Instruments,
+    V: FileViewServicePort,
+    E: ElementReads,
+    C: Cells,
+    P: ReferencesServicePort,
+    D: DeclarationsServicePort,
+    A: NavigationServicePort,
+> ResolutionsServicePort for ResolutionsService<I, V, E, C, P, D, A>
+{
+    fn holder(&self, tree: &Tree<'_>, at: Position) -> NodeId {
+        self.cells.node_id(
+            tree.file,
+            self.navigation
+                .ancestors(tree, at)
+                .find(|each| {
+                    matches!(
+                        self.navigation.kind(tree, *each),
+                        Kind::Node(
+                            Node::Struct
+                                | Node::Enum
+                                | Node::Union
+                                | Node::TypeAlias
+                                | Node::Fn
+                                | Node::Trait
+                                | Node::Impl
+                                | Node::Const
+                                | Node::Static
+                        )
                     )
-                )
+                })
+                .unwrap_or(Position::from(0)),
+        )
+    }
+    fn resolves_rows(
+        &self,
+        file: FileParts<'_>,
+        words: &mut Dictionary,
+    ) -> impl Iterator<Item = ResolvesRow> {
+        let scope = self.instruments.span(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ResolutionsService.resolves_rows)
+        )));
+        let FileParts { tree, symbols, .. } = file;
+        let path_type_kind = syntax_types::kind_bits(Kind::Node(Node::PathType));
+        self.view
+            .visited(tree.elements, VisitScope::OwnOnly)
+            .filter_map(move |at| {
+                let _span = &scope;
+                if self.elements.kind_at(tree.elements, at) != path_type_kind {
+                    return None;
+                }
+                let name = self.plain_type_name(&tree, at)?;
+                let definition = self.binding_of(&tree, at, name)?;
+                let owner = self.holder(&tree, at);
+                Some(ResolvesRow {
+                    occurrence: self.cells.node_id(tree.file, at),
+                    owner,
+                    name: self.view.cell(name, symbols, tree.source, words),
+                    definition: self.cells.node_id(tree.file, definition),
+                    file: tree.file,
+                    span: ByteSpan {
+                        start: self.navigation.start(&tree, at),
+                        end: self.navigation.end(&tree, at),
+                    },
+                })
             })
-            .unwrap_or(ryo_language::Position::from(0)),
-    )
-}
-
-/// Stateless service implementing `Resolutions`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ResolutionsService;
-
-impl super::interface::Resolutions for ResolutionsService {
-    fn plain_type_name(
-        &self,
-        tree: &Tree<'_>,
-        at: ryo_language::Position,
-    ) -> Option<ryo_language::Symbol> {
-        plain_type_name(tree, at)
     }
-
-    fn binding_of(
-        &self,
-        tree: &Tree<'_>,
-        at: ryo_language::Position,
-        name: ryo_language::Symbol,
-    ) -> Option<ryo_language::Position> {
-        binding_of(tree, at, name)
+    fn plain_type_name(&self, tree: &Tree<'_>, at: Position) -> Option<Symbol> {
+        let path = self.navigation.child(tree, at, Kind::Node(Node::Path))?;
+        let mut parts = self.references.segments(tree, path);
+        let name = parts.next()?;
+        parts.next().is_none().then_some(name)
     }
-
-    fn holder(&self, tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::NodeId {
-        holder(tree, at)
+    fn binding_of(&self, tree: &Tree<'_>, at: Position, name: Symbol) -> Option<Position> {
+        self.navigation.ancestors(tree, at).find_map(|scope| {
+            let named = |item: Position| {
+                self.navigation
+                    .child(tree, item, Kind::Node(Node::Name))
+                    .and_then(|each| self.navigation.name_text(tree, each))
+                    == Some(name)
+            };
+            match self.navigation.kind(tree, scope) {
+                Kind::Node(Node::SourceFile | Node::ItemList | Node::StmtList) => self
+                    .elements
+                    .children(tree.elements, scope)
+                    .find_map(|item| match self.navigation.kind(tree, item) {
+                        Kind::Node(
+                            Node::Struct | Node::Enum | Node::Union | Node::TypeAlias | Node::Trait,
+                        ) => named(item).then_some(item),
+                        Kind::Node(Node::Use) => (u32::from(item) + 1
+                            ..=u32::from(self.navigation.last_descendant(tree, item)))
+                            .map(Position::from)
+                            .find(|each| {
+                                self.navigation.kind(tree, *each) == Kind::Node(Node::UseTree)
+                                    && self
+                                        .declarations
+                                        .imported(tree, *each)
+                                        .is_some_and(|bound| bound.name == name)
+                            }),
+                        Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
+                    }),
+                Kind::Node(
+                    Node::Fn
+                    | Node::Struct
+                    | Node::Enum
+                    | Node::Union
+                    | Node::Trait
+                    | Node::TypeAlias
+                    | Node::Impl,
+                ) => {
+                    let list =
+                        self.navigation
+                            .child(tree, scope, Kind::Node(Node::GenericParamList))?;
+                    self.elements.children(tree.elements, list).find(|each| {
+                        self.navigation.kind(tree, *each) == Kind::Node(Node::TypeParam)
+                            && named(*each)
+                    })
+                }
+                Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
+            }
+        })
     }
 }

@@ -1,7 +1,7 @@
-//! In-memory fake implementation of `PathGlobsPort` for unit tests.
+//! In-memory fake implementation of `PathGlobsOutboundPort` for unit tests.
 
 use super::super::errors::PathGlobsError;
-use super::super::interface::PathGlobsPort;
+use super::super::interface::PathGlobsOutboundPort;
 use crate::outbound::path_globs::types::{
     Glob, GlobPathOrdinal, GlobRefusal, GlobSchema, SortedPaths,
 };
@@ -21,7 +21,7 @@ impl Instruments for NoopInstruments {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-/// Genuine in-memory fake of [`PathGlobsPort`] using a simple path-segment matcher.
+/// Genuine in-memory fake of [`PathGlobsOutboundPort`] using a simple path-segment matcher.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PathGlobsFake;
 
@@ -132,7 +132,7 @@ fn fake_matches(compiled: &FakeCompiledGlobs, path: &str, match_empty: bool) -> 
     })
 }
 
-impl PathGlobsPort for PathGlobsFake {
+impl PathGlobsOutboundPort for PathGlobsFake {
     type Compiled = FakeCompiledGlobs;
 
     fn compile(&self, globs: &[Glob]) -> Result<Self::Compiled, PathGlobsError> {

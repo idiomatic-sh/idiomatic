@@ -1,4 +1,5 @@
 //! Parser-free values retained between literal-expression reads.
+use ryo_language::Position;
 
 /// The syntax requested for a reconstructed source carrier.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -20,4 +21,13 @@ pub(crate) enum LiteralParseOutcome {
     Malformed,
     /// Logical source or reconstruction was unavailable; never a negative parse result.
     Unavailable,
+}
+
+/// The syntactic answer for one literal occurrence, including unavailable input.
+#[derive(Debug)]
+pub(crate) struct LiteralAnswer {
+    /// Position of this occurrence in the file.
+    pub(crate) id: Position,
+    /// Result of reading this literal as an annotation.
+    pub(crate) outcome: LiteralParseOutcome,
 }

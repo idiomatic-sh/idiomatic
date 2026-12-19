@@ -1,17 +1,8 @@
-//! The `labels` concept's interface.
+//! Publish the field names that correspond to the element table's role codes.
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 
-use super::types::Field;
-
-/// The `labels` concept interface.
-pub(crate) trait Labels {
-    /// The number the element table holds for a role.
-    #[must_use = "caller writes this field code into the file tree"]
-    fn field_bits(&self, field: Field) -> ryo_language::FieldCode;
-
-    /// A role's name, in kebab case: text that leaves the engine.
-    #[must_use = "caller registers this field name in the walk vocabulary"]
-    fn field_name(&self, field: Field) -> ryo_language::NameText<'static>;
-
-    /// Every role, in the order of their numbers.
-    fn fields(&self) -> impl Iterator<Item = Field>;
+/// Field vocabulary of the selected Python grammar.
+pub(crate) trait LabelsServicePort {
+    /// Include the no-field role at code zero.
+    fn names(&self) -> FieldNames;
 }

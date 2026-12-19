@@ -1,0 +1,14 @@
+version = 1
+parents = ["8ff2c7680c93b71f1b8aa46bc50cb020a30853acac34d83fd3fcb085a0ca2f46", "a350d8c2f82e1fac0f347f685c23e616cedbbddf79af65a99a067ae68e39d52f"]
+
+[[perf]]
+reasons = ["Shield B: seed deterministic DHAT BMF total-blocks and max-bytes baselines for idiomatic-sh-ryo-engine"]
+records = [
+  { tool = "memory-allocation", benchmark = "cross-file/carried-population", measure = "max-bytes", best = 167464.0 },
+  { tool = "memory-allocation", benchmark = "cross-file/project-relation", measure = "max-bytes", best = 22450.0 },
+  { tool = "memory-allocation", benchmark = "cross-file/project-relation", measure = "total-blocks", best = 742.0 },
+  { tool = "memory-allocation", benchmark = "cross-file/repeat-memo", measure = "max-bytes", best = 23012.0 },
+  { tool = "memory-allocation", benchmark = "cross-file/repeat-memo", measure = "total-blocks", best = 925.0 },
+  { tool = "memory-allocation", benchmark = "scan/filesystem-line", measure = "total-blocks", best = 7720.0 },
+  { tool = "memory-allocation", benchmark = "screen/in-place", measure = "max-bytes", best = 176434.0 },
+]

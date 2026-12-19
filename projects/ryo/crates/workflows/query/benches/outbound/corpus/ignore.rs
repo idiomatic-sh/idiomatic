@@ -1,135 +1,149 @@
-//! Replay the `corpus/ignore` outbound adapter across all four corpora.
-
-use crate::outbound::corpus::memory::{
-    CorpusFixture, expected_lines, load_corpus, matches_rows, materialize_corpus,
+//! Replay the `corpus/ignore` outbound adapter across all four corpora via `ryo_query::factory::new`.
+use crate::fixtures;
+use crate::fixtures::ReplayProgramsLoad;
+use crate::outbound::corpus::memory;
+use crate::outbound::corpus::memory::{CorpusRunEvidence, ExpectedCorpus, ExpectedCorpusFile};
+use instrumentation::Off;
+use ryo_language::author::types::{FilePath, RootPath};
+use ryo_plan::lower::errors::WrittenText;
+use ryo_plan::lower::schema::RuleId;
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
+use ryo_query::inbound::use_cases::query::types::{
+    CacheSelection, CorpusSelection, DiskListing, QueryConfig, QueryCorpus, SchedulerSelection,
+    SessionReportSelection,
 };
-use instrumentation::Instruments;
-use ryo_language::{FilePath, RootPath};
-use ryo_query::outbound::corpus::factory::ignore as ignore_corpus;
-use ryo_query::outbound::corpus::interface::CorpusPort as _;
-use ryo_query::outbound::corpus::types::{
-    CorpusEntry, CorpusInput, CorpusInventory, CorpusListing, FileExecutable, FileStat,
-    OriginatingRoot, OwnedCorpusEntry, RootState, SkippedDirectories,
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
 };
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use std::marker::PhantomData;
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 use tempfile::TempDir;
 
-/// Prepared state for [`IgnoreReplay`].
-pub(crate) struct IgnoreState<I> {
-    /// Decoded corpus fixture.
-    fixture: CorpusFixture,
-    /// Materialized repository directory.
-    repo_dir: TempDir,
-    /// Recording measurement kit.
-    kit: I,
+/// Disk reader helper loading materialized bytes for corpus verification.
+struct DiskReader<'a>(&'a Path);
+
+impl DiskReader<'_> {
+    /// Reads raw bytes from a materialized corpus path relative to the fixture root.
+    fn read_bytes(&self, relative: &str) -> Result<Vec<u8>, ReplayError> {
+        std::fs::read(self.0.join(relative)).map_err(|err| ReplayError::new(err.to_string()))
+    }
 }
 
-/// Replay case for `corpus::factory::ignore` covering all 8 `CorpusPort` methods.
-pub(crate) struct IgnoreReplay<I>(PhantomData<I>);
+/// Prepared state for [`IgnoreReplay`].
+pub(crate) struct IgnoreState {
+    /// Materialized repository directory.
+    repo_dir: TempDir,
+    /// Component-selected kit observing `corpus.inventory`.
+    kit: ComponentKit,
+}
 
-impl<I> ReplayCase<I> for IgnoreReplay<I>
-where
-    I: Instruments + 'static,
-{
+/// Replay case for the `corpus/ignore` outbound adapter executed via `ryo_query::factory::new`.
+pub(crate) struct IgnoreReplay;
+
+impl ReplayCase<RecordingKit> for IgnoreReplay {
     const OPERATION: OperationId = OperationId::new("query.corpus.ignore");
-    type Prepared = IgnoreState<I>;
-    type Expected = Vec<String>;
+    type Prepared = IgnoreState;
+    type Expected = ExpectedCorpus;
     type Output<'a>
-        = Result<Vec<String>, ReplayError>
+        = Result<CorpusRunEvidence, ReplayError>
     where
         Self::Prepared: 'a;
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.corpus.ignore\t")?;
-        let repo_dir = materialize_corpus(&fixture)?;
+        let fixture = memory::load_corpus(capture)?;
+        let expected = memory::expected_lines(capture, "query.corpus.ignore\t")?;
+        let repo_dir = memory::materialize_corpus(&fixture)?;
+        let mut files = Vec::with_capacity(fixture.files.len());
+        let reader = DiskReader(repo_dir.path());
+        for file in &fixture.files {
+            let disk_bytes = reader.read_bytes(&file.path)?;
+            files.push(ExpectedCorpusFile {
+                path: file.path.clone(),
+                bytes: disk_bytes,
+            });
+        }
+        files.sort_by(|left, right| left.path.cmp(&right.path));
         Ok(Preparation {
             prepared: IgnoreState {
-                fixture,
                 repo_dir,
-                kit,
+                kit: kit.at_point("corpus.inventory"),
             },
-            expected,
+            expected: ExpectedCorpus {
+                files,
+                summary: expected,
+            },
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let observed = Arc::new(Mutex::new(Vec::new()));
         let root = RootPath::from(state.repo_dir.path().to_string_lossy().into_owned());
-        let adapter = ignore_corpus(
-            root.clone(),
-            Vec::new(),
-            SkippedDirectories::default(),
+        let config = QueryConfig {
+            cache: CacheSelection::Discard,
+            corpus: CorpusSelection::Disk {
+                root,
+                beside: Vec::new(),
+                skipped_directories: Vec::new(),
+            },
+            scheduler: SchedulerSelection::Sequential,
+            session_report: SessionReportSelection::Off,
+            ..QueryConfig::default()
+        };
+        let (uc, _scans) = fixtures::build_replay_use_case(
+            ReplayProgramsLoad::new(),
+            config.clone(),
+            Some(Arc::clone(&observed)),
             state.kit.clone(),
         );
-        let root_ok = matches!(adapter.root(), RootState::Usable);
-        let inv = adapter
-            .inventory(CorpusListing::Walked)
+        let id = RuleId::try_from(WrittenText::from("corpus_probe".to_owned()))
+            .map_err(|err| ReplayError::new(format!("{err:?}")))?;
+        let mut rules = BTreeMap::new();
+        let _prev = rules.insert(id, memory::make_query_rule("filesystem.line-count")?);
+        let request = memory::walked_request(state.repo_dir.path().to_path_buf(), rules.clone());
+        let walked_report = uc
+            .query(request)
             .map_err(|err| ReplayError::new(err.to_string()))?;
-        let paths: Vec<FilePath> = match inv {
-            CorpusInventory::Walked(entries) => entries
-                .into_iter()
-                .filter_map(|item| match item {
-                    CorpusInput::Available(OwnedCorpusEntry::Stamped(entry)) => Some(entry.path),
-                    CorpusInput::Available(OwnedCorpusEntry::Listed(path)) => Some(path),
-                    CorpusInput::ReadFailed { .. } | CorpusInput::Unreadable { .. } => None,
-                })
-                .collect(),
-            CorpusInventory::Listed { paths, .. } => paths.as_ref().to_vec(),
+        let root_usable = walked_report.unread.is_empty();
+        let mut dynamic_config = config;
+        dynamic_config.corpus = CorpusSelection::DynamicDisk {
+            beside: Vec::new(),
+            skipped_directories: Vec::new(),
         };
-        let mut total_bytes = 0_usize;
-        let mut found_stats = 0_usize;
-        let mut exec_true = 0_usize;
-        let mut present_obs = 0_usize;
-        for path in &paths {
-            let version = adapter
-                .read(CorpusEntry::Listed(path))
-                .map_err(|err| ReplayError::new(err.to_string()))?;
-            total_bytes += version.bytes.as_ref().len();
-            let st = adapter
-                .stat(path)
-                .map_err(|err| ReplayError::new(err.to_string()))?;
-            if matches!(st, FileStat::Found(_)) {
-                found_stats += 1;
-            }
-            let exec = adapter
-                .executable(path)
-                .map_err(|err| ReplayError::new(err.to_string()))?;
-            if matches!(exec, FileExecutable::PosixExecutable) {
-                exec_true += 1;
-            }
-            if !matches!(
-                adapter.observe_entry(Path::new(path.as_ref())),
-                ryo_language::ObservedEntryState::Missing
-            ) {
-                present_obs += 1;
-            }
-        }
-        let missing = adapter.missing_contribution(
-            &OriginatingRoot::from(root),
-            &FilePath::from("missing.absent".to_owned()),
-        );
-        let mut observed_count = 0_usize;
-        adapter.observed(|_p, _s| observed_count += 1);
-        Ok(vec![format!(
-            "query.corpus.ignore\troot_ok={root_ok}\tfiles={}\tbytes={total_bytes}\tstats={found_stats}\texec={exec_true}\tpresent={present_obs}\tobserved={observed_count}\tmissing_nonempty={}\texpected_files={}",
-            paths.len(),
-            !missing.0.is_empty(),
-            state.fixture.files.len()
-        )])
+        let (missing_uc, _missing_scans) =
+            fixtures::build_replay_use_case(ReplayProgramsLoad::new(), dynamic_config, None, Off);
+        let mut missing_request =
+            memory::walked_request(state.repo_dir.path().to_path_buf(), rules);
+        missing_request.corpus = QueryCorpus::Disk(DiskListing::Listed(vec![FilePath::from(
+            "missing.absent".to_owned(),
+        )]));
+        let missing_report = missing_uc
+            .query(missing_request)
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let missing_nonempty = missing_report
+            .unread
+            .iter()
+            .any(|unread| unread.path.as_ref() == "missing.absent" && !unread.reason.0.is_empty());
+        let mut captured = observed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        captured.sort_by(|left, right| left.path.cmp(&right.path));
+        Ok(CorpusRunEvidence {
+            root_usable,
+            files: captured,
+            missing_nonempty,
+        })
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        match actual {
-            Ok(rows) => matches_rows(checks, "query.corpus.ignore summary", expected, &rows),
-            Err(err) => checks.check("query.corpus.ignore summary", Err(err)),
-        }
+        memory::verify_corpus_observations("query.corpus.ignore", true, expected, actual, checks);
     }
 }

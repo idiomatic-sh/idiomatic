@@ -1,0 +1,332 @@
+description = "Expose the provider’s settings to the caller and bind them through the selected worker."
+why = "An empty configuration layer is unnecessary for a fixed grammar. When the provider offers settings, its module, record and constructor must agree. The edge supplies one typed settings value through the worker role. Worker construction separately checks the forwarded input. A separate constructor parameter could diverge from that selection."
+query = '''
+let files = select id, file, span from "syntax-tree" where kind = "source-file";
+let sources = replace(from=files, text="file", pattern="[^/]+[.]rs$", replacement="", output="directory");
+let records = select directory, file, span from sources where glob_any(file, "**/settings.rs");
+let direct = select s.directory as directory, s.file as file, s.span as span, c.child as id from sources as s join "syntax-child" as c on s.id = c.parent;
+let items = select d.directory as directory, d.file as file, d.span as span, d.id as id, n.kind as kind, n.name as name from direct as d join "defines" as n on d.id = n.id;
+let public = select i.directory as directory, i.file as file, i.span as span, i.id as id, i.kind as kind, i.name as name from items as i join "visibility" as v on i.id = v.declaration where v.text = "pub";
+let guarded = select declaration as id from "decorates" where glob_any(target, "{cfg,cfg_attr,path}");
+let exposed = antijoin(left=public, right=guarded, left-on=["id"], right-on=["id"]);
+let declarations = select e.directory as directory, e.file as file, e.span as span, e.id as id from exposed as e join "syntax-tree" as n on e.id = n.id where glob_any(e.file, "**/lib.rs") and e.name = "settings" and n.kind = "module";
+let bodies = select e.parent as id from "syntax-child" as e join "syntax-tree" as n on e.child = n.id where n.kind = "item-list";
+let external = antijoin(left=declarations, right=bodies, left-on=["id"], right-on=["id"]);
+let modules = select directory, file, span from external;
+let constructors = select directory, file, span, id from exposed where glob_any(file, "**/factory.rs") and kind = "function" and name = "new";
+let builders = select directory, file, span, id from items where glob_any(file, "**/factory.rs") and kind = "function" and name = "build_walk";
+let functions = union(left=constructors, right=builders);
+let eligible = antijoin(left=functions, right=guarded, left-on=["id"], right-on=["id"]);
+let registration-ids = select id, name from items where name="new" or name="build_walk";
+let operations = select f.id as id,r.name as name from eligible as f join registration-ids as r on f.id=r.id;
+let inputs = select f.id as owner, p.id as id from operations as f join "parameter" as p on f.id=p.owner where ((p.ordinal=1 and f.name="build_walk") or (p.ordinal=0 and f.name="new")) and p.name="dependencies";
+let patterns = select c.child as id from "syntax-child" as c join guarded as g on c.parent=g.id;
+let gated = select c.child as id from "syntax-child" as c join patterns as p on c.parent=p.id;
+let parameters = antijoin(left=inputs, right=gated, left-on=["id"], right-on=["id"]);
+let selected = select p.owner as owner,a.annotation as generic from parameters as p join "annotates" as a on p.id=a.owner where matches(a.annotation,"^[a-zA-Z_][a-zA-Z_0-9]*$");
+let nodes = select id, kind from "syntax-tree" where text="";
+let children = select c.parent as parent, c.ordinal as pos, n.id as id, n.kind as kind from "syntax-child" as c join nodes as n on c.child=n.id;
+let types = select l.parent as owner,l.id as ty,r.id as path from children as l join children as r on l.id=r.parent where l.kind="path-type" and r.kind="path";
+let paths = select t.owner as owner,t.path as path,r.target as name from types as t join "reference" as r on t.path=r.occurrence;
+let clauses = select a.parent as owner,b.id as pred from children as a join children as b on a.id=b.parent where a.kind="where-clause" and b.kind="where-pred";
+let predicates = select c.owner as owner,c.pred as pred,p.name as worker from clauses as c join paths as p on c.pred=p.owner;
+let generics = select p.owner as owner,p.pred as pred,p.worker as worker,s.generic as generic from predicates as p join selected as s on p.owner=s.owner;
+let workers = select g.owner as owner,g.pred as pred from generics as g join operations as o on g.owner=o.id where (o.name="new" and g.worker=concat(g.generic,"::Worker")) or (o.name="build_walk" and g.worker=g.generic);
+let bounds = select l.parent as pred,r.id as bound from children as l join children as r on l.id=r.parent where l.kind="type-bound-list" and r.kind="type-bound";
+let callable = select b.pred as pred,p.path as path from bounds as b join paths as p on b.bound=p.owner where glob_any(p.name,"{Fn,std::ops::Fn,core::ops::Fn}");
+let results = select s.parent as path,r.id as id from children as s join children as r on s.id=r.parent where s.kind="path-segment" and r.kind="ret-type";
+let output = select c.pred as pred,r.id as id from callable as c join results as r on c.path=r.path;
+let roles = select o.pred as pred,p.path as path from output as o join paths as p on o.id=p.owner where glob_any(p.name,"{TextRoles,ryo_language::project::types::TextRoles}");
+let lists = select s.parent as path,g.id as id from children as s join children as g on s.id=g.parent where s.kind="path-segment" and g.kind="generic-arg-list";
+let arguments = select l.path as path,a.id as id,a.pos as pos from lists as l join children as a on l.id=a.parent where a.kind="type-arg";
+let sizes = group-count(from=arguments,keys=["path"],count="total",distinct="id");
+let settings-uses = select d.id as id,d.file as file,n.span as span from direct as d join "syntax-tree" as n on d.id=n.id where n.kind="use";
+let settings-inputs = source-matches(from=settings-uses,span="span",pattern="\A\s*use\s+crate::settings::Settings\s*;\s*\z",output="input");
+let settings-shadows = select file from "defines" where name="Settings" and kind!="import";
+let settings-other = select file from "static-import" where binding="Settings" and target!="crate::settings::Settings";
+let settings-masks = union(left=settings-shadows,right=settings-other);
+let enabled-settings = antijoin(left=settings-inputs,right=guarded,left-on=["id"],right-on=["id"]);
+let settings-files = antijoin(left=enabled-settings,right=settings-masks,left-on=["file"],right-on=["file"]);
+let settings-refs = select p.owner as owner,r.file as file from paths as p join "reference" as r on p.path=r.occurrence where p.name="Settings";
+let short-settings = select p.owner as owner from settings-refs as p join settings-files as f on p.file=f.file;
+let full-settings = select owner from paths where name="crate::settings::Settings";
+let settings-types = union(left=full-settings,right=short-settings);
+let settings = select a.path as path,a.pos as pos from arguments as a join settings-types as p on a.id=p.owner;
+let earlier = select s.path as path from settings as s join arguments as a on s.path=a.path where a.pos>s.pos;
+let trailing = antijoin(left=settings,right=earlier,left-on=["path"],right-on=["path"]);
+let complete = select t.path as path from trailing as t join sizes as s on t.path=s.path where s.total=6;
+let configured = select r.pred as pred from roles as r join complete as c on r.path=c.path;
+let bound = select w.owner as owner from workers as w join configured as c on w.pred=c.pred;
+let registrations = select f.directory as directory,f.file as file,f.span as span from constructors as f join bound as b on f.id=b.owner;
+let walks = select f.directory as directory from builders as f join bound as b on f.id=b.owner;
+let supplied = select r.directory as directory,r.file as file,r.span as span from registrations as r join walks as w on r.directory=w.directory;
+let extras = select c.directory as directory,c.file as file,c.span as span from constructors as c join "parameter" as p on c.id=p.owner where p.ordinal=6;
+let unpublished = antijoin(left=records, right=modules, left-on=["directory"], right-on=["directory"]);
+let unbound = antijoin(left=records, right=supplied, left-on=["directory"], right-on=["directory"]);
+let dangling = antijoin(left=modules, right=records, left-on=["directory"], right-on=["directory"]);
+let uses = select f.directory as directory,f.file as file,f.span as span from functions as f join bound as b on f.id=b.owner;
+let unresolved = antijoin(left=uses, right=records, left-on=["directory"], right-on=["directory"]);
+let missing = union(left=unpublished, right=unbound);
+let absent = union(left=dangling, right=unresolved);
+let inconsistent = union(left=missing, right=absent);
+let findings = union(left=inconsistent, right=extras);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "The provider must register with six inputs and declare any public settings in its worker selection."
+help = "Declare pub mod settings in src/lib.rs, define Settings in src/settings.rs and require the selected worker to return TextRoles with crate::settings::Settings in the final slot in both new and build_walk. Keep six registration arguments. Omit all three for a fixed grammar."
+
+[given]
+include = ["src/settings.rs", "src/lib.rs", "src/factory.rs"]
+
+[[scenarios]]
+id = "configured"
+scenario = "A selected worker supplies the typed record to registration and walking."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''pub fn new<I, D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+fn build_walk<I, D>(instruments: I, dependencies: D) where D: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
+
+[[scenarios]]
+id = "fixed"
+scenario = "Fixed grammars need no settings."
+given.files.'src/lib.rs' = 'pub mod factory;'
+given.files.'src/factory.rs' = '''pub fn new<I,D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) {}'''
+
+[[scenarios]]
+id = "no-record"
+scenario = "Publishing settings requires a record."
+given.files.'src/lib.rs' = 'pub mod settings;'
+then.findings = [{ path = "src/lib.rs", line = 1 }]
+
+[[scenarios]]
+id = "hidden"
+scenario = "Only a public external settings module exposes the record."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'mod settings;'
+given.files.'src/factory.rs' = '''pub fn new<I, D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+fn build_walk<I, D>(instruments: I, dependencies: D) where D: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "inline"
+scenario = "Only a public external settings module exposes the record."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings {}'
+given.files.'src/factory.rs' = '''pub fn new<I, D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+fn build_walk<I, D>(instruments: I, dependencies: D) where D: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "function-instead-of-module"
+scenario = "Only a public external settings module exposes the record."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub fn settings() {}'
+given.files.'src/factory.rs' = '''pub fn new<I, D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+fn build_walk<I, D>(instruments: I, dependencies: D) where D: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "omitted"
+scenario = "Both bindings are absent."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''pub fn new<I,D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) {}'''
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrapped"
+scenario = "A tuple cannot hide the worker settings."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''pub fn new<I,D>(dependencies: (crate::settings::Settings, D), dictionaries: W, cells: C, catalog: A, description: B, registrar: R) {}'''
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrong-value"
+scenario = "The return slot must name the provider record."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''pub fn new<I, D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, Other> + Send {}
+fn build_walk<I, D>(instruments: I, dependencies: D) where D: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, Other> + Send {}'''
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrong-slot"
+scenario = "The settings cannot replace the diagnostics."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''pub fn new<I, D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), crate::settings::Settings, Diagnostics> + Send {}
+fn build_walk<I, D>(instruments: I, dependencies: D) where D: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), crate::settings::Settings, Diagnostics> + Send {}'''
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrapped-value"
+scenario = "A nested record is not a direct worker selection."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''pub fn new<I, D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, Option<crate::settings::Settings>> + Send {}
+fn build_walk<I, D>(instruments: I, dependencies: D) where D: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, Option<crate::settings::Settings>> + Send {}'''
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrong-owner"
+scenario = "An unrelated trait bound cannot select the worker."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''pub fn new<I, D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where Other::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+fn build_walk<I, D>(instruments: I, dependencies: D) where Other::Worker: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrong-input"
+scenario = "The dependency parameter must own the associated worker."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''pub fn new<I, D>(dependencies: Other, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+fn build_walk<I, D>(instruments: I, dependencies: Other) where D: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrong-output"
+scenario = "A similarly shaped return type cannot stand in for TextRoles."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''pub fn new<I, D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> Other<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+fn build_walk<I, D>(instruments: I, dependencies: D) where D: Fn(I) -> ryo_language::Other<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrong-arity"
+scenario = "A shorter role tuple cannot satisfy the settings contract."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''pub fn new<I, D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, Diagnostics, crate::settings::Settings> + Send {}
+fn build_walk<I, D>(instruments: I, dependencies: D) where D: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, Diagnostics, crate::settings::Settings> + Send {}'''
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "worker-only"
+scenario = "Registration must expose the same requirement."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''pub fn new<I,D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) {}
+fn build_walk<I, D>(instruments: I, dependencies: D) where D: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "factory-only"
+scenario = "The worker must take the selected record too."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''pub fn new<I, D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "shadow"
+scenario = "A private helper cannot satisfy the exported factory."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''pub fn new<I,D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) {}
+fn unrelated<I, D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+fn build_walk<I, D>(instruments: I, dependencies: D) where D: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "duplicate-input"
+scenario = "A separate fifth parameter can diverge from the selected worker."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''pub fn new<I, D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R, settings: crate::settings::Settings) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+fn build_walk<I, D>(instruments: I, dependencies: D) where D: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "legacy-registration"
+scenario = "Passing only the old separate argument does not configure a worker."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''pub fn new<I,D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R, settings: crate::settings::Settings) {}'''
+then.findings = [{ path = "src/factory.rs", line = 1 }, { path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "unresolved-worker"
+scenario = "A worker cannot require a missing record."
+given.files.'src/lib.rs' = 'pub mod factory;'
+given.files.'src/factory.rs' = '''pub fn new<I, D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "renamed-type"
+scenario = "Bind the worker to the actual dependency type, regardless of its name."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''pub fn new<I, Deps>(dependencies: Deps, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where Deps::Worker: std::ops::Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+fn build_walk<I, Deps>(instruments: I, dependencies: Deps) where Deps: std::ops::Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
+
+[[scenarios]]
+id = "gated-builder"
+scenario = "An unavailable builder cannot prove the selected worker."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''pub fn new<I, D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+#[cfg(test)]
+fn build_walk<I, D>(instruments: I, dependencies: D) where D: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "gated-dependency"
+scenario = "An unavailable parameter cannot own the settings."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''pub fn new<I, D>(#[cfg(test)] dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+fn build_walk<I, D>(instruments: I, #[cfg(test)] dependencies: D) where D: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "fixed-extra"
+scenario = "A fixed grammar does not take a fifth argument."
+given.files.'src/lib.rs' = 'pub mod factory;'
+given.files.'src/factory.rs' = '''pub fn new<I,D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R, config: X) {}'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "settings-import-actual"
+scenario = "A selected worker supplies the typed record to registration and walking."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''use crate::settings::Settings;
+pub fn new<I, D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send {}
+fn build_walk<I, D>(instruments: I, dependencies: D) where D: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send {}'''
+
+[[scenarios]]
+id = "settings-import-other"
+scenario = "A different module cannot supply the selected settings."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''use other::Settings;
+pub fn new<I, D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send {}
+fn build_walk<I, D>(instruments: I, dependencies: D) where D: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send {}'''
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "settings-import-guard"
+scenario = "A test-only settings import cannot wire a production worker."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''#[cfg(test)] use crate::settings::Settings;
+pub fn new<I, D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send {}
+fn build_walk<I, D>(instruments: I, dependencies: D) where D: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send {}'''
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "settings-import-shadow"
+scenario = "A local declaration cannot replace the declared settings."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub mod settings;'
+given.files.'src/factory.rs' = '''use crate::settings::Settings; struct Settings;
+pub fn new<I, D>(dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send {}
+fn build_walk<I, D>(instruments: I, dependencies: D) where D: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send {}'''
+then.findings = [{ path = "src/settings.rs", line = 1 }]

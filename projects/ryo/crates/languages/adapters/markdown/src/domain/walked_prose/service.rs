@@ -1,124 +1,235 @@
 //! The `walked_prose` service: reads the text of a run of a walked document, and the code a block or a span holds,
-//! with no IO and no ports. A run is a paragraph, the title of a heading, a cell of a table, or the text an item of a list holds itself.
+//! and streams the requested rows in document order. A run is a paragraph, the title of a heading, a cell of a table, or the text an item of a list holds itself.
 //! Its markup is joined away, its code, math and raw HTML are masked by a space, a break is a space, and the white space between
 //! words is one space.
-
-use super::interface::WalkedProse;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{MarkdownSyntax, RowText};
-use crate::domain::inline_prose::constants::{CODE_FENCE, WORD_SPACE};
-use crate::domain::inline_prose::interface::InlineProse as _;
-use crate::domain::inline_prose::service::InlineProseService;
-use crate::domain::inline_prose::types::{Code, Inline, Spoken, WordGap, Wording};
+use super::interface::WalkedProseServicePort;
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::{MarkdownSyntax, RowText, SectionedFile};
+use crate::domain::inline_prose::interface::InlineProseServicePort;
+use crate::domain::labels::interface::LabelsServicePort;
+use crate::domain::labels::types::{Defined, HtmlSpan, HtmlText, LabelText};
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use crate::domain::walked_model::interface::WalkedModelServicePort;
+use ryo_language::DeclarationKind;
+use ryo_language::DefinesRow;
+use ryo_language::Dictionary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
 use ryo_language::Position;
+use ryo_language::ProseRow;
+use ryo_language::StringLiteralRow;
 
-/// Stateless service implementing `WalkedProse`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct WalkedProseService;
+/// Prose operations for the current worker.
+#[derive(Clone, Debug)]
+pub(super) struct WalkedProseService<I, V, M, A, L> {
+    /// Worker instrumentation.
+    instruments: I,
+    /// Worker-bound view operations.
+    view: V,
+    /// Worker-bound model operations.
+    model: M,
+    /// Worker-bound inline operations.
+    inline: A,
+    /// Worker-bound labels operations.
+    labels: L,
+}
 
-/// Appends the words of the run at `at` to `out`, one space apart.
-fn gather(
-    syntax: &MarkdownSyntax<'_>,
-    at: Position,
-    spoken: &mut Spoken,
-    code: Code,
-    out: &mut RowText,
-) {
-    for child in FileViewService.children(syntax, at) {
-        let of = FileViewService.kind(syntax, child);
-        let inline = if code == Code::Read && of == Kind::Node(Node::InlineCode) {
-            Inline::Words
-        } else {
-            InlineProseService.inline_of(of)
-        };
-        match inline {
-            Inline::Words => {
-                let text = <&str>::from(FileViewService.written(syntax, child));
-                // The code a code span holds: its text inside its backtick strings, one space of padding on each side
-                // left out when both are there and the code is not all spaces (CommonMark 6.1).
-                let text = if of == Kind::Node(Node::InlineCode) {
-                    let inner = text.trim_matches(CODE_FENCE);
-                    inner
-                        .strip_prefix(' ')
-                        .and_then(|rest| rest.strip_suffix(' '))
-                        .filter(|rest| !rest.trim().is_empty())
-                        .unwrap_or(inner)
-                } else {
-                    text
-                };
-                if text.starts_with(char::is_whitespace) {
-                    spoken.gap = WordGap::Open;
-                }
-                for (place, word) in text.split_whitespace().enumerate() {
-                    // Words are one space apart when something came between them: white space, a break, a mask.
-                    if spoken.any == Wording::Words && (place > 0 || spoken.gap == WordGap::Open) {
-                        out.0.push_str(<&str>::from(WORD_SPACE));
-                    }
-                    out.0.push_str(word);
-                    spoken.any = Wording::Words;
-                    spoken.gap = WordGap::Closed;
-                }
-                if text.ends_with(char::is_whitespace) {
-                    spoken.gap = WordGap::Open;
-                }
-            }
-            Inline::Mask => spoken.gap = WordGap::Open,
-            Inline::Holds => gather(syntax, child, spoken, code, out),
-            Inline::Nothing => {}
+impl<
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+    M: WalkedModelServicePort<I>,
+    A: InlineProseServicePort<I>,
+    L: LabelsServicePort,
+> WalkedProseService<I, V, M, A, L>
+{
+    /// Retain the selected inputs across files.
+    pub(super) const fn new(instruments: I, view: V, model: M, inline: A, labels: L) -> Self {
+        Self {
+            instruments,
+            view,
+            model,
+            inline,
+            labels,
         }
     }
 }
 
-impl WalkedProse for WalkedProseService {
-    fn has_words(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Wording {
-        let spoken = FileViewService.children(syntax, at).any(|child| {
-            match InlineProseService.inline_of(FileViewService.kind(syntax, child)) {
-                Inline::Words => !<&str>::from(FileViewService.written(syntax, child))
-                    .trim()
-                    .is_empty(),
-                Inline::Holds => self.has_words(syntax, child) == Wording::Words,
-                Inline::Mask | Inline::Nothing => false,
+impl<
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+    M: WalkedModelServicePort<I>,
+    A: InlineProseServicePort<I>,
+    L: LabelsServicePort,
+> WalkedProseServicePort<I> for WalkedProseService<I, V, M, A, L>
+{
+    fn defines_rows<'a>(
+        &'a self,
+        document: SectionedFile<'a>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = DefinesRow> + 'a {
+        let SectionedFile {
+            sections,
+            syntax,
+            text,
+            ..
+        } = document;
+        let ordinary = [Node::Heading, Node::FootnoteDefinition, Node::Definition]
+            .into_iter()
+            .flat_map(move |held| {
+                syntax.table[syntax_types::kind_bits(Kind::Node(held))]
+                    .iter()
+                    .copied()
+                    .map(move |id| (held, id, self.model.defined(&syntax, id)))
+            });
+        let html = Kind::Node(Node::Html);
+        let anchors = syntax.table[syntax_types::kind_bits(html)]
+            .iter()
+            .copied()
+            .flat_map(move |id| {
+                let span = HtmlSpan {
+                    id,
+                    html: HtmlText(<&str>::from(self.view.written(&syntax, id))),
+                };
+                let mut labels = self.labels.visit_anchors(span).peekable();
+                // Even an unnamed HTML occurrence interns the grammar refinement.
+                let unnamed = labels
+                    .peek()
+                    .is_none()
+                    .then_some((Node::Html, id, Defined::Nothing));
+                unnamed.into_iter().chain(labels.map(|anchor| {
+                    (
+                        Node::Html,
+                        anchor.id,
+                        Defined::Label(LabelText(anchor.name.0)),
+                    )
+                }))
+            });
+        let mut html_refinement = None;
+        let rows = ordinary
+            .chain(anchors)
+            .filter_map(move |(held, id, definition)| {
+                let refinement = if held == Node::Html {
+                    *html_refinement
+                        .get_or_insert_with(|| self.view.word(words, syntax_types::kind_name(html)))
+                } else {
+                    self.view
+                        .word(words, syntax_types::kind_name(Kind::Node(held)))
+                };
+                let (kind, name) = match definition {
+                    Defined::Section => {
+                        self.inline.section_text(&syntax, id, text);
+                        (
+                            DeclarationKind::Section,
+                            self.view.word(words, NameText::from(text.0.as_str())),
+                        )
+                    }
+                    Defined::Label(label) => (
+                        DeclarationKind::Label,
+                        self.view.word(words, NameText::from(label.0)),
+                    ),
+                    Defined::Nothing => return None,
+                };
+                Some(DefinesRow {
+                    id: self.view.node_cell(&syntax, id),
+                    kind,
+                    refinement,
+                    name,
+                    owner: self
+                        .view
+                        .node_cell(&syntax, self.model.owner(&syntax, sections, id)),
+                    file: syntax.file,
+                    span: self.view.span_at(&syntax, id),
+                })
+            });
+        self.instruments.measure_pulls(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(WalkedProseService.defines_rows)
+            )),
+            rows,
+        )
+    }
+    fn prose_rows<'a>(
+        &'a self,
+        document: SectionedFile<'a>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = ProseRow> + 'a {
+        let SectionedFile {
+            sections,
+            syntax,
+            text,
+            ..
+        } = document;
+        let rows = self.inline.visit_runs(syntax).map(move |id| {
+            self.inline.run_text(&syntax, id, text);
+            ProseRow {
+                id: self.view.node_cell(&syntax, id),
+                owner: self
+                    .view
+                    .node_cell(&syntax, self.model.owner(&syntax, sections, id)),
+                text: self.view.word(words, NameText::from(text.0.as_str())),
+                file: syntax.file,
+                span: self.view.span_at(&syntax, id),
             }
         });
-        if spoken {
-            Wording::Words
-        } else {
-            Wording::Silent
-        }
+        self.instruments.measure_pulls(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(WalkedProseService.prose_rows)
+            )),
+            rows,
+        )
     }
-
-    fn run_text(&self, syntax: &MarkdownSyntax<'_>, at: Position, out: &mut RowText) {
-        out.0.clear();
-        let mut spoken = Spoken {
-            any: Wording::Silent,
-            gap: WordGap::Closed,
-        };
-        gather(syntax, at, &mut spoken, Code::Masked, out);
+    fn string_literal_rows<'a>(
+        &'a self,
+        syntax: MarkdownSyntax<'a>,
+        text: &'a mut RowText,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = StringLiteralRow> + 'a {
+        let rows = [Node::InlineCode, Node::Code]
+            .into_iter()
+            .flat_map(move |held| {
+                syntax.table[syntax_types::kind_bits(Kind::Node(held))]
+                    .iter()
+                    .copied()
+            })
+            .map(move |id| {
+                self.code_text(&syntax, id, text);
+                StringLiteralRow {
+                    occurrence: self.view.node_cell(&syntax, id),
+                    owner: self.view.node_cell(&syntax, self.view.parent(&syntax, id)),
+                    value: self.view.word(words, NameText::from(text.0.as_str())),
+                    file: syntax.file,
+                    span: self.view.span_at(&syntax, id),
+                    import: Flag::Lowered,
+                }
+            });
+        self.instruments.measure_pulls(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(WalkedProseService.string_literal_rows)
+            )),
+            rows,
+        )
     }
-
-    fn section_text(&self, syntax: &MarkdownSyntax<'_>, at: Position, out: &mut RowText) {
-        out.0.clear();
-        let mut spoken = Spoken {
-            any: Wording::Silent,
-            gap: WordGap::Closed,
-        };
-        gather(syntax, at, &mut spoken, Code::Read, out);
-    }
-
     fn code_text(&self, syntax: &MarkdownSyntax<'_>, at: Position, out: &mut RowText) {
         out.0.clear();
-        if FileViewService.kind(syntax, at) == Kind::Node(Node::InlineCode) {
-            if let Some(text) = FileViewService.decoded(syntax, at) {
+        if self.view.kind(syntax, at) == Kind::Node(Node::InlineCode) {
+            if let Some(text) = self.view.decoded(syntax, at) {
                 out.0.push_str(<&str>::from(text));
             }
         } else {
-            for child in FileViewService.children(syntax, at) {
-                if FileViewService.kind(syntax, child) == Kind::Token(Token::CodeFlowValue)
-                    && let Some(text) = FileViewService.decoded(syntax, child)
+            for child in self.view.children(syntax, at) {
+                if self.view.kind(syntax, child) == Kind::Token(Token::CodeFlowValue)
+                    && let Some(text) = self.view.decoded(syntax, child)
                 {
                     out.0.push_str(<&str>::from(text));
                 }
@@ -126,7 +237,3 @@ impl WalkedProse for WalkedProseService {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "service_test.rs"]
-mod tests;

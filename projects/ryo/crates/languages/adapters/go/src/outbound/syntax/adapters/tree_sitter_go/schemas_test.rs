@@ -1,12 +1,14 @@
 //! The schemas' cases: every kind of the grammar is mapped, or named as dropped, so a kind a new version of the grammar gains is a
 //! failing test until it is; and a kind the adapter maps is a kind the grammar has.
 
-use super::{FieldSchema, KindSchema, spelling};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::{FieldSchema, KindSchema};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::grammar::types::{GrammarForm, Role};
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-
+use ryo_language::NameText;
+use tree_sitter::{Language, Parser};
 /// What a row asks about the grammar's kinds.
 #[derive(Clone, Copy, Debug)]
 enum Given {
@@ -51,7 +53,7 @@ const DROPPED: &[&str] = &["\"", "`", "\n", "\0", ""];
 
 /// The visible kinds of the grammar: its named nodes and its anonymous ones, with whether each is named.
 fn library_kinds() -> Vec<(String, bool)> {
-    let language: tree_sitter::Language = tree_sitter_go::LANGUAGE.into();
+    let language: Language = tree_sitter_go::LANGUAGE.into();
     (0..u16::try_from(language.node_kind_count()).unwrap_or(u16::MAX))
         .filter(|id| language.node_kind_is_visible(*id))
         .filter_map(|id| {
@@ -257,7 +259,7 @@ fn subject(given: Input) -> Value {
                 .collect(),
         ),
         Given::Kind(kind) => Seen::Form(GrammarForm::try_from(KindSchema(kind)).ok()),
-        Given::Spelling(text) => Seen::Form(Some(spelling(ryo_language::NameText::from(text)))),
+        Given::Spelling(text) => Seen::Form(Some(super::spelling(NameText::from(text)))),
         Given::Field(name) => Seen::Role(Option::<Role>::from(FieldSchema(name))),
         Given::Has(kind) => Seen::Has(library_kinds().iter().any(|(each, _)| each == kind)),
         Given::Every => Seen::Accounted(
@@ -270,5 +272,14 @@ fn subject(given: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |given| Ok(subject(given)));
+    cases::run(CASES, Word::Succeeds, |given| Ok(subject(given)));
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_go::LANGUAGE.into())
+        .expect("Go grammar");
+    let tree = parser.parse("package p", None).expect("Go source tree");
+    let package = super::closing(&tree.root_node()).expect("last declaration");
+    let name = super::closing(&package).expect("package name");
+    assert_eq!(name.kind(), "package_identifier");
+    assert!(super::closing(&name).is_none());
 }

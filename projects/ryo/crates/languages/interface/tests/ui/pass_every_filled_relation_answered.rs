@@ -1,18 +1,46 @@
 //! every_filled_relation_answered: the compiler accepts this.
-
-use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::walk::interface::WalkUseCase;
-use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Count, Coverage, Demand,
-    Dictionary, Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileId, FileRelation, FileRows,
-    FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers, Function, FunctionRow,
-    KindBits, LanguageNaming, ManifestName, ManifestReader, NamedRequest, ObservedEntries,
-    OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole, ProjectEntries, ProjectError,
-    ProjectRequest, ProjectUse, Recognition, Relation, RelationNeeds, RenderOutcome, RenderRequest,
-    Resolved, RowWriter, Rows, SkippedDirectory, SourcePath, SourceWords, Support, Symbols,
-    SyntaxCompleteness, TableFill, TextCarriage, UnknownName, WalkError, WalkRequest,
-    WalkVocabulary, absent,
+use instrumentation::Off;
+use ryo_language::author::concepts::decoded::constants::FLOAT_TEXT_BYTES;
+use ryo_language::author::types::{
+    EntryObservation, ManifestName, ObservedEntries, PrimaryFileRole, SourcePath,
+    SyntaxCompleteness,
 };
+use ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as FillDispatch;
+use ryo_language::connection::concepts::fillers::interface::{
+    FileNotes, FillersServicePort as Fillers, NamedFills,
+};
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::manifest::interface::ManifestReader;
+use ryo_language::connection::concepts::manifest::types::{ProjectRequest, Resolved, Support};
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::{
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary, WordForm,
+};
+use ryo_language::connection::errors::{ProjectError, WalkError};
+use ryo_language::connection::types::{
+    Coverage, FileCompleteness, FileRelation, Fill, FillCompleteness, ProjectUse, Recognition,
+    WalkRequest,
+};
+use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
+use ryo_language::project::concepts::provider::interface::PerFileHandle;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::types::NoPerFileReader;
+use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
+
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort;
+use ryo_operators::prepare::types::Demand;
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::schema::{Function, FunctionRow};
+use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::rows::interface::RowsServicePort as Rows;
+use ryo_relations::terms::types::{AbsenceCause, UnknownName};
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::types::{Count, NameText};
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
+use ryo_tree::tree_read::types::KindBits;
 
 macro_rules! all_but_function_entry {
     (function $row:ident) => {};
@@ -34,8 +62,8 @@ macro_rules! no_manifests {
         engine { $( $engine:tt )* }
     ) => {
         $(
-            fn $module(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived>> {
-                absent(AbsenceCause::NoManifests)
+            fn $module<Worker>(&self) -> Support<ManifestReader<ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort {
+                Support::from(AbsenceCause::NoManifests)
             }
         )*
     };
@@ -43,34 +71,50 @@ macro_rules! no_manifests {
 
 struct CompleteLanguage;
 
-struct FunctionItem;
+struct FunctionItem<I> {
+    instruments: I,
+}
 
 ryo_language::fills! {
-    FunctionItem => Function, walk(CompleteLanguage) |_file, _words, _rows| {}
+    FunctionItem<I> => Function, file<'f>(<CompleteLanguage as ryo_language::connection::concepts::fillers::interface::FillersServicePort>::File<'f>) |_file, _words, _rows| {}
 }
 
 impl Fillers for CompleteLanguage {
+    type Instruments = Off;
+    fn instruments(&self) -> &Self::Instruments {
+        &Off
+    }
     type File<'f> = ();
+    type Renderer = NoSyntaxRenderer;
 
-    ryo_language::each_relation!(all_but_function);
+    ryo_relations::each_relation!(all_but_function);
 
     fn function(
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<FunctionItem>(file, words, demand, rows)
+        let item = FunctionItem {
+            instruments: self.instruments().clone(),
+        };
+        FillDispatch::filled(
+            &mut ryo_language::fills!(@bind &item,rows),
+            file,
+            words,
+            demand,
+        )
     }
 
-    fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
         }
     }
 
-    fn coverage(relation: Relation) -> Coverage {
+    fn coverage(&self, relation: Relation) -> Coverage {
         if relation == Relation::Function {
             Coverage::Answers
         } else {
@@ -78,39 +122,50 @@ impl Fillers for CompleteLanguage {
         }
     }
 
-    fn fills_are_complete(_: &mut Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, _: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
-    fn named(
-        _: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        _: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        request.relations.iter().map(|_| Err(WalkError::Unsupported)).collect()
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
+    where
+        Sink: TableFill + ?Sized,
+    {
+        NamedFills::Unsupported
     }
 
-    fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
-
-    fn render(
-        _: &mut Self::File<'_>,
-        _: RenderRequest<'_>,
-        _: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
+    fn notes(&self) -> FileNotes<Self> {
+        FileNotes::Absent
     }
 
-    fn spells(_: KindBits) -> TextCarriage {
+    fn spells(&self, _: KindBits) -> TextCarriage {
         TextCarriage::Omitted
     }
 
-    fn vocabulary() -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary::default()
     }
 }
 
-impl WalkUseCase for CompleteLanguage {
-    type Scratch = ();
+/// Scoped fixture binding for one provider, writer, scratch buffer and visitor.
+pub(crate) struct WalkUseCaseImpl<T>(
+    /// Dependencies borrowed for this operation.
+    T,
+);
+
+impl<T> From<T> for WalkUseCaseImpl<T> {
+    fn from(parts: T) -> Self {
+        Self(parts)
+    }
+}
+
+impl WalkProviderServicePort for CompleteLanguage {
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
+
+    type Scratch = EmptyScratchReader;
+    fn parser_scratch(&self) -> Self::Scratch {
+        EmptyScratchReader
+    }
 
     const KIND_COUNT: Count = FLOAT_TEXT_BYTES;
 
@@ -130,7 +185,7 @@ impl WalkUseCase for CompleteLanguage {
         &[]
     }
 
-    fn recognizes(&self, _: SourcePath<'_>, _: LanguageNaming) -> Recognition {
+    fn recognizes(&self, _: SourcePath<'_>) -> Recognition {
         Recognition::Declines
     }
 
@@ -142,6 +197,12 @@ impl WalkUseCase for CompleteLanguage {
         SourceWords::Undeclared
     }
 
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
+    }
+
     fn unknown_reasons(&self) -> &'static [UnknownName] {
         &[]
     }
@@ -149,15 +210,17 @@ impl WalkUseCase for CompleteLanguage {
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Ignores
     }
+}
 
-    fn walk(
-        &self,
-        _: WalkRequest<'_>,
-        _: RelationNeeds<'_>,
-        _: &mut FileTreeWriter<'_>,
-        _: &mut Self::Scratch,
-        _: &mut impl FileVisit,
-    ) -> Result<(), WalkError> {
+impl<Tree: TreeRead, V: ParsedVisitServicePort<CompleteLanguage>> WalkServicePort
+    for WalkUseCaseImpl<(
+        &CompleteLanguage,
+        &mut Tree,
+        &mut EmptyScratchReader,
+        &mut V,
+    )>
+{
+    fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
 }
@@ -165,18 +228,14 @@ impl WalkUseCase for CompleteLanguage {
 impl ProjectUseCase for CompleteLanguage {
     type Derived = ();
 
-    fn file_entries(&self, _: &ProjectRequest, _: FileId, _: &Bytes, _: &mut ProjectEntries) {}
+    type PerFile = NoPerFileReader;
 
-    fn file_rows(
-        &self,
-        _: &ProjectRequest,
-        _: FileId,
-        _: &Bytes,
-        _: &ObservedEntries,
-        _: &mut Symbols,
-        _: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
+        observed.as_ref()
+    }
+
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+        PerFileHandle::Unsupported
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -187,13 +246,15 @@ impl ProjectUseCase for CompleteLanguage {
         PrimaryFileRole::Source
     }
 
-    fn project_entries(&self, _: &ProjectRequest, _: &mut ProjectEntries) {}
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
+        ProjectEntrySource::Absent
+    }
 
-    fn resolve(&self, _: &ProjectRequest) -> Result<Resolved<Self::Derived>, ProjectError> {
+    fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
         Ok(Resolved::default())
     }
 
-    ryo_language::each_relation!(no_manifests);
+    ryo_relations::each_relation!(no_manifests);
 }
 
 fn main() {}

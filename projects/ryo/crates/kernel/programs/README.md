@@ -1,13 +1,24 @@
 # idiomatic-sh-ryo-programs
 
-Load compatible rule packs into shared immutable plans and bind selected rules once per language before worker spread.
+This crate prepares compatible rules together and binds them to each language. Workers inherit the same symbol dictionary so they can interpret values in shared plans consistently.
 
-## Domains
+## Usage example
 
-### bind
+```rust
+use instrumentation::Instruments;
+use ryo_programs::load::concepts::assembly::interface::AssemblyServicePort;
+use ryo_programs::load::concepts::catalog_parse::interface::CatalogParseServicePort;
+use ryo_programs::load::interface::LoadServicePort;
+use ryo_programs::selection::interface::SelectionServicePort;
 
-Bind one compatible load and language into a merged prepared program, per-binding file reads, and interned crossing keys.
-
-### load
-
-Parse compatible module catalogs once, lower rule packs, prepare each rule's own plan, and compute admission and coverage.
+fn loader(
+    parse: impl CatalogParseServicePort,
+    assembly: impl AssemblyServicePort,
+    kit: impl Instruments,
+) -> impl LoadServicePort {
+    ryo_programs::factory::new(kit.clone(), move || {
+        ryo_programs::load::factory::new(parse, assembly, kit)
+    })
+    .loader()
+}
+```

@@ -1,0 +1,92 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "eb9f037d0fa2ecddff1b805475dfdb56612be80ba3ade74c6303fee37852a87c"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "1396f7db5619a4cbcd5273624a238e97e5c50a97489f00347b9681924213d41d"
+
+[components]
+"rows.defines" = "src/domain/lexical_facts/service.rs"
+"model.definitions" = "src/domain/model_definitions/service.rs"
+"fill.defines" = "src/domain/relations/collections/relations/defines/item.rs"
+
+[operations]
+"rows.defines" = 1
+"model.definitions" = 1
+"fill.defines" = 1
+
+[[points]]
+operation = "fill.defines"
+point = "ryo_python::domain::relations::collections::relations::defines::item::DefinesItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"rows.defines" = ["decoded-rows"]
+"model.definitions" = ["decoded-rows"]
+"fill.defines" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.defines" = "ryo_python::domain::lexical_facts::service::LexicalWriter.defines_rows"
+"model.definitions" = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
+
+[[points]]
+operation = "model.definitions"
+point = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "rows.defines"
+point = "ryo_python::domain::lexical_facts::service::LexicalWriter.defines_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "ryo_python::domain::lexical_facts::service::LexicalWriter.defines_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "symbols.intern"
+calls = 33
+counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "relations.cells.encode-row"
+calls = 37
+counts = {}

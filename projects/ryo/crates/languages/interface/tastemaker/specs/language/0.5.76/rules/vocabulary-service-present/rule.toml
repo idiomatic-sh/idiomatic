@@ -1,0 +1,25 @@
+description = "Select the vocabulary whose service file is present."
+why = "A declaration-only vocabulary has no executable component to construct."
+query = '''
+let current = select file, span from "syntax-tree" where kind = "source-file" and text = "";
+emit current subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "this vocabulary has a service"
+help = "Provide its factory in the same directory."
+
+[given]
+include = ["*/service.rs"]
+
+[[scenarios]]
+id = "service"
+scenario = "A vocabulary service needs construction."
+given.files.'numbers/service.rs' = 'struct NumbersService;'
+then.findings = [{ path = "numbers/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "data"
+scenario = "A vocabulary containing data alone needs no factory."
+given.files.'numbers/types.rs' = 'struct Ordinal(u32);'

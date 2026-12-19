@@ -8,3 +8,6 @@ pub(super) const FLAG_LOWERED_TEXT: &str = "false";
 
 /// Substring distinguishing a missing-parameter refusal during load classification.
 pub(super) const MISSING_PARAMETER_SUBSTR: &str = "missing parameter";
+
+/// Partition pending slots by their host relation schema.
+pub(super) const POINT_PARTITION_COMPATIBLE_GROUPS: &[u8] = b"query.partition_compatible_groups";

@@ -1,17 +1,23 @@
 //! The `type_bound` relation: a trait bound on a generic parameter or associated type, with its enclosing declaration.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::TypeBound;
 
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `type_bound`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct TypeBound;
+impl RelationDeclaration for Declaration {
+    type Item = TypeBound;
+}
 
 /// The declaration of `type_bound`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! type_bound {
+    (@marker) => {
+        /// `type_bound`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct TypeBound;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -51,5 +57,3 @@ macro_rules! type_bound {
         }
     };
 }
-
-type_bound!(row_types, @for TypeBound;);

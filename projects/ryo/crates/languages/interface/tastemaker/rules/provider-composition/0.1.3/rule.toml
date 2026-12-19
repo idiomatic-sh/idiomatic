@@ -1,0 +1,583 @@
+description = "The provider factory builds one walk and project pair for the caller's registrar."
+why = "The same graph serves ordinary connections and typed registration. Supply the selected use cases, instruments, dictionaries and registrar to the same qualified link macro."
+query = '''
+let files = select file, span from "syntax-tree" where kind = "source-file";
+let functions = project(from="function", columns=["id","name","file","span"]);
+let builders = select * from functions where name = "build_walk" or name = "build_project";
+let sites = project(from="static-call", columns=["occurrence","owner","file","target"]);
+let local-calls = select s.occurrence as occurrence, s.owner as owner, s.file as file, s.target as target from sites as s join builders as b on s.file = b.file and s.target = b.name;
+let counts = group-count(from=local-calls, keys=["owner","target"], count="calls", distinct="occurrence");
+let walk = select owner from counts where target = "build_walk" and calls = 1;
+let project = select owner from counts where target = "build_project" and calls = 1;
+let tree = project(from="syntax-tree", columns=["id","kind","text"]);
+let edges = project(from="syntax-child", columns=["parent","child"]);
+let lets = select id from tree where kind = "let-stmt";
+let parts = select l.id as stmt, e.child as node from lets as l join edges as e on l.id = e.parent;
+let patterns = select p.stmt as stmt, p.node as id from parts as p join tree as t on p.node = t.id where t.kind = "ident-pat";
+let ids = select id, text from tree where kind = "ident";
+let bindings = axis(from=patterns, relation="syntax-child", direction=descendant, domain=ids);
+let symbols = select p.stmt as stmt, b.related as node from patterns as p join bindings as b on p.id = b.id;
+let names = select s.stmt as stmt, t.text as name from symbols as s join ids as t on s.node = t.id;
+let expressions = select p.stmt as stmt, p.node as id from parts as p join tree as t on p.node = t.id where t.kind = "call-expr";
+let callees = select x.stmt as stmt, e.child as node from expressions as x join edges as e on x.id = e.parent;
+let direct = select c.stmt as stmt, s.owner as owner, s.target as target from callees as c join local-calls as s on c.node = s.occurrence;
+let bound = select d.owner as owner, d.target as target, n.name as name from direct as d join names as n on d.stmt = n.stmt;
+let walk-bound = select b.owner as owner from bound as b join walk as w on b.owner = w.owner where b.name = "walk" and b.target = "build_walk";
+let project-bound = select b.owner as owner from bound as b join project as p on b.owner = p.owner where b.name = "project" and b.target = "build_project";
+let both = select w.owner as owner from walk-bound as w join project-bound as p on w.owner = p.owner;
+let roots = select id from tree where kind = "source-file";
+let top = select e.child as id from roots as r join edges as e on r.id = e.parent;
+let entries = select f.id as id from functions as f join top as t on f.id = t.id where f.name = "new";
+let ident-patterns = select id from tree where kind = "ident-pat";
+let ident-names = select p.id as pat, e.child as node from ident-patterns as p join edges as e on p.id = e.parent;
+let binding-names = select p.pat as pat, p.node as id from ident-names as p join tree as n on p.node = n.id where n.kind = "name";
+let name-ids = select n.pat as pat, e.child as node from binding-names as n join edges as e on n.id = e.parent;
+let reserved = select s.pat as pat, t.text as name from name-ids as s join ids as t on s.node = t.id;
+let entry-patterns = axis(from=entries, relation="syntax-child", direction=descendant, domain=ident-patterns);
+let by-owner = select e.id as owner, e.related as pat, n.name as name from entry-patterns as e join reserved as n on e.related = n.pat;
+let uses = group-count(from=by-owner, keys=["owner","name"], count="total", distinct="pat");
+let shadow = select owner from uses where glob_any(name, "{walk,project,selection,dependencies,dictionaries,cells,catalog,description,instruments,registrar}") and total > 1;
+let unshadowed = antijoin(left=both, right=shadow, left-on=["owner"], right-on=["owner"]);
+let slots = select e.parent as owner, e.child as list from edges as e join tree as t on e.child = t.id where t.kind = "param-list";
+let params = select l.owner as owner, e.child as param from slots as l join edges as e on l.list = e.parent;
+let inputs = select p.owner as owner, e.child as pat from params as p join edges as e on p.param = e.parent;
+let mutable = select e.parent as pat from edges as e join tree as t on e.child = t.id where t.kind = "mut-kw";
+let unstable = select b.owner as owner from by-owner as b join mutable as m on b.pat=m.pat where glob_any(b.name,"{selection,instruments,walk,project}");
+let constant = antijoin(left=unshadowed,right=unstable,left-on=["owner"],right-on=["owner"]);
+let fixed = antijoin(left=inputs, right=mutable, left-on=["pat"], right-on=["pat"]);
+let selected = select i.owner as owner, n.name as name from fixed as i join reserved as n on i.pat = n.pat where glob_any(n.name, "{dependencies,dictionaries,cells,catalog,description,registrar}");
+let input-counts = group-count(from=selected, keys=["owner"], count="total", distinct="name");
+let fixed-inputs = select u.owner as owner from constant as u join input-counts as c on u.owner = c.owner where c.total = 6;
+let qualified-extraction = select occurrence as call, owner from sites where target = "ryo_language::project::interface::ProjectServicePort::into_worker";
+let all-use-ids = select occurrence as id from "static-import";
+let gates = select declaration as id from "decorates" where glob_any(target,"{cfg,cfg_attr}");
+let gated-uses = axis(from=gates,relation="syntax-child",direction=descendant,domain=all-use-ids);
+let conditional = select related as id from gated-uses;
+let disabled = union(left=gates,right=conditional);
+let candidates-imported = antijoin(left="static-import",right=disabled,left-on=["occurrence"],right-on=["id"]);
+let binding-counts = group-count(from="static-import",keys=["file","binding"],count="n",distinct="occurrence");
+let actual-imports = select i.file as file,i.binding as binding,i.target as target from candidates-imported as i join binding-counts as c on i.file=c.file and i.binding=c.binding where c.n=1;
+let imported-extraction = select s.occurrence as call,s.owner as owner from "static-call" as s join actual-imports as i on s.file=i.file where i.target="ryo_language::project::interface::ProjectServicePort" and i.binding="ProjectServicePort" and s.target="ProjectServicePort::into_worker";
+let identified = union(left=qualified-extraction,right=imported-extraction);
+let local-types = select file from "defines" where kind!="import" and glob_any(name,"{ProjectServicePort,ryo_language}");
+let sdk-aliases = select file from "static-import" where binding="ryo_language" and target!="ryo_language";
+let named-redirects = union(left=local-types,right=sdk-aliases);
+let wildcard-tokens = select id from "syntax-tree" where text="*";
+let use-items = select id,file from "syntax-tree" where kind="use";
+let wildcard-uses = axis(from=use-items,relation="syntax-child",direction=descendant,domain=wildcard-tokens);
+let root-files = select id,file from "syntax-tree" where kind="source-file";
+let root-items = select c.child as id,r.file as file from "syntax-child" as c join root-files as r on c.parent=r.id;
+let root-globs = select r.file as file from root-items as r join wildcard-uses as w on r.id=w.id;
+let module-blocked = select f.id as owner from "function" as f join root-globs as d on f.file=d.file;
+let imported-stars = select id from wildcard-uses;
+let functions-with-body = select id from "function";
+let local-globs = axis(from=imported-stars,relation="syntax-child",direction=nearest-ancestor,domain=functions-with-body);
+let local-blocked = select related as owner from local-globs;
+let glob-blocked = union(left=module-blocked,right=local-blocked);
+let named-blocked = select f.id as owner from "function" as f join named-redirects as d on f.file=d.file;
+let blocked = union(left=named-blocked,right=glob-blocked);
+let sdk-extractions = antijoin(left=identified,right=blocked,left-on=["owner"],right-on=["owner"]);
+let selected-calls = select l.stmt as stmt,r.owner as owner,r.call as call from callees as l join sdk-extractions as r on l.node=r.call;
+let chosen-calls = select s.owner as owner,s.call as call from selected-calls as s join names as n on s.stmt=n.stmt where n.name="selection";
+let selectors = select c.owner as owner,a.expression as id from chosen-calls as c join "call-argument" as a on c.call=a.call where a.position=0;
+let selector-paths = select s.owner as owner,e.child as node from selectors as s join edges as e on s.id=e.parent;
+let extracted = select s.owner as owner from selector-paths as s join "reference" as r on s.node=r.occurrence where r.target="dependencies";
+let children = select e.parent as parent,t.id as id,t.kind as kind from edges as e join tree as t on e.child=t.id;
+let fields = select id from tree where kind="field-expr";
+let records = select f.id as field,e.id as id from fields as f join children as e on f.id=e.parent where e.kind="path-expr";
+let record-paths = select r.field as field,e.id as id from records as r join children as e on r.id=e.parent where e.kind="path";
+let original = select r.field as field from record-paths as r join "reference" as t on r.id=t.occurrence where t.target="selection";
+let field-names = select r.field as field,e.id as id from original as r join children as e on r.field=e.parent where e.kind="name-ref";
+let field-words = select r.field as field,e.child as id from field-names as r join edges as e on r.id=e.parent;
+let properties = select r.field as field,i.text as name from field-words as r join ids as i on r.id=i.id;
+let kit-lets = select p.stmt as stmt from parts as p join properties as t on p.node=t.field where t.name="instruments";
+let kit-names = select p.id as pat from patterns as p join kit-lets as k on p.stmt=k.stmt;
+let kit-owners = select e.owner as owner from by-owner as e join kit-names as k on e.pat=k.pat where e.name="instruments";
+let walk-arguments = select s.owner as owner, a.expression as id from local-calls as s join "call-argument" as a on s.occurrence=a.call where s.target="build_walk" and a.position=1;
+let worker-owners = select w.owner as owner from walk-arguments as w join properties as p on w.id=p.field where p.name="worker";
+let bindings-used = select k.owner as owner from kit-owners as k join worker-owners as w on k.owner=w.owner;
+let builder-kits = select s.owner as owner, s.target as target,a.expression as id from local-calls as s join "call-argument" as a on s.occurrence=a.call where a.position=0;
+let kit-methods = select b.owner as owner,b.target as target,b.id as call,c.id as id from builder-kits as b join children as c on b.id=c.parent where c.kind="name-ref";
+let kit-tokens = select k.owner as owner,k.target as target,k.call as call,e.child as id from kit-methods as k join edges as e on k.id=e.parent;
+let clones = select k.owner as owner,k.target as target,k.call as call from kit-tokens as k join ids as i on k.id=i.id where i.text="clone";
+let parameters = select k.call as call,c.id as id from clones as k join children as c on k.call=c.parent where c.kind="arg-list";
+let arguments-used = select p.call as call from parameters as p join children as c on p.id=c.parent where glob_any(c.kind,"*-expr");
+let plain = antijoin(left=clones,right=arguments-used,left-on=["call"],right-on=["call"]);
+let receivers = select k.owner as owner,k.target as target,c.id as id from plain as k join children as c on k.call=c.parent where c.kind="path-expr";
+let receiver-paths = select r.owner as owner,r.target as target,c.id as id from receivers as r join children as c on r.id=c.parent where c.kind="path";
+let used-kits = select k.owner as owner,k.target as target from receiver-paths as k join "reference" as r on k.id=r.occurrence where r.target="instruments";
+let kit-totals = group-count(from=used-kits,keys=["owner"],count="total",distinct="target");
+let single-kit = select b.owner as owner from bindings-used as b join kit-totals as t on b.owner=t.owner where t.total=2;
+let matched = select b.owner as owner from single-kit as b join extracted as e on b.owner=e.owner;
+let unique = select f.owner as owner from fixed-inputs as f join matched as m on f.owner=m.owner;
+let macros = select id from tree where kind = "macro-call";
+let in-entry = axis(from=entries, relation="syntax-child", direction=descendant, domain=macros);
+let macro-children = select m.id as site, e.child as node from macros as m join edges as e on m.id = e.parent;
+let paths = select m.site as site, m.node as id from macro-children as m join tree as t on m.node = t.id where t.kind = "path";
+let path-parts = select p.id as path, e.child as node from paths as p join edges as e on p.id = e.parent;
+let terminal = select p.path as path, p.node as id from path-parts as p join tree as t on p.node = t.id where t.kind = "path-segment";
+let path-names = axis(from=terminal, relation="syntax-child", direction=descendant, domain=ids);
+let named-link = select p.id as id from path-names as p join ids as i on p.related = i.id where i.text = "link";
+let link-paths = select t.path as id from terminal as t join named-link as l on t.id = l.id;
+let qualifiers = select p.path as path, p.node as id from path-parts as p join tree as t on p.node = t.id where t.kind = "path";
+let qualifier-parts = select p.path as path, e.child as node from qualifiers as p join edges as e on p.id = e.parent;
+let modules = select p.path as path, p.node as id from qualifier-parts as p join tree as t on p.node = t.id where t.kind = "path-segment";
+let module-names = axis(from=modules, relation="syntax-child", direction=descendant, domain=ids);
+let sdk = select p.id as id from module-names as p join ids as i on p.related = i.id where i.text = "ryo_language";
+let sdk-paths = select m.path as id from modules as m join sdk as s on m.id = s.id;
+let sdk-links = select p.id as id from sdk-paths as p join link-paths as l on p.id = l.id;
+let links = select p.site as site from paths as p join sdk-links as l on p.id = l.id;
+let groups = select m.site as site, m.node as node from macro-children as m join tree as t on m.node = t.id where t.kind = "token-tree";
+let arguments = select g.site as site, g.node as node from groups as g join links as l on g.site = l.site;
+let tokens = select a.site as site, e.ordinal as pos, e.child as child from arguments as a join "syntax-child" as e on a.node = e.parent;
+let words = select t.site as site, t.pos as pos, w.text as text from tokens as t join tree as w on t.child = w.id where w.kind != "whitespace" and w.kind != "comment";
+let earlier = select a.site as site, a.pos as first, a.text as lhs, b.pos as last, b.text as rhs from words as a join words as b on a.site = b.site where a.pos < b.pos;
+let separated = select a.site as site, a.first as first, a.last as last from earlier as a join words as b on a.site = b.site where a.first < b.pos and b.pos < a.last;
+let adjacent = antijoin(left=earlier, right=separated, left-on=["site","first","last"], right-on=["site","first","last"]);
+let labels = select site, first, last, lhs from adjacent where glob_any(lhs, "{walk,project,dictionaries,cells,catalog,description,instruments,register}") and rhs = ":";
+let forwarded = select l.site as site, l.lhs as role, a.last as value from labels as l join adjacent as a on l.site = a.site and l.last = a.first where (l.lhs = a.rhs and l.lhs != "register") or (l.lhs = "register" and a.rhs = "registrar");
+let borrows = select l.site as site, l.lhs as role, a.last as ampersand from labels as l join adjacent as a on l.site = a.site and l.last = a.first where l.lhs = "register" and a.rhs = "&";
+let borrowed = select b.site as site, b.role as role, a.last as value from borrows as b join adjacent as a on b.site = a.site and b.ampersand = a.first where a.rhs = "registrar";
+let passed = union(left=forwarded,right=borrowed);
+let supplied = select p.site as site, p.role as role from passed as p join adjacent as a on p.site = a.site and p.value = a.first where a.rhs = "," or (p.role = "register" and a.rhs = ")");
+let delivered = select e.id as owner, p.site as site, p.role as role from in-entry as e join supplied as p on e.related = p.site;
+let totals = group-count(from=delivered, keys=["owner","site"], count="total", distinct="role");
+let invocations = select e.id as owner, l.site as site from in-entry as e join links as l on e.related = l.site;
+let counts-by-entry = group-count(from=invocations, keys=["owner"], count="total", distinct="site");
+let single = select u.owner as owner from unique as u join counts-by-entry as c on u.owner = c.owner where c.total = 1;
+let wired = select u.owner as owner from single as u join totals as d on u.owner = d.owner where d.total = 8;
+let valid = select f.file as file from functions as f join wired as b on f.id = b.owner;
+let findings = antijoin(left=files, right=valid, left-on=["file"], right-on=["file"]);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "provider `factory::new` must pass both selected use cases and caller inputs to `ryo_language::link!`"
+help = "Call build_walk and build_project once each in new. Forward walk, project, dictionaries, cells, catalog, description, instruments and registrar without shadowing their bindings."
+
+[given]
+include = ["**/src/factory.rs"]
+
+[[scenarios]]
+id = 'shared'
+scenario = 'The provider constructs each use case once.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+
+[[scenarios]]
+id = 'settings'
+scenario = 'The edge supplies settings directly to the constructor.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R, settings: S) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone(), settings); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+
+[[scenarios]]
+id = 'missing-project'
+scenario = 'A direct project constructor bypasses the project builder.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); ProjectContract::new(); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'missing-walk'
+scenario = 'The factory omits the walk builder.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'duplicate'
+scenario = 'Calling a builder twice is a separate violation from a missing builder.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'ignored-builders'
+scenario = 'A discarded call cannot cover for assembling the real walk elsewhere.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; build_walk(instruments.clone(), selection.worker); let walk = Other::new(); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'discarded-result'
+scenario = 'The macro must receive the actual walk chosen by the root.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: Other::new(), project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'shadowed-result'
+scenario = 'A second binding cannot replace a selected project before linking.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); let project = Other::new(); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'never-linked'
+scenario = 'Both selected values are discarded before linking.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); drop((walk, project)); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'other-macro'
+scenario = 'A module named link does not identify the link macro.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); link::other!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'tuple-shadow'
+scenario = 'A destructuring pattern shadows the selected project.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); let (project, _) = substitute(); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'block-shadow'
+scenario = 'A nested block rebinds the reserved walk name.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); { let walk = substitute(); } ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'closure-shadow'
+scenario = 'A closure parameter reuses the selected project name.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); let f = |project| project; ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'pattern-shadow'
+scenario = 'A match arm rebinds the reserved project name.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); match option { Some(project) => (), None => () } ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'conditional-shadow'
+scenario = 'A conditional pattern rebinds the selected walk.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); if let Some(walk) = next() {} ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'loop-shadow'
+scenario = 'An iterator variable rebinds the selected project.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); for project in projects {} ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'field-label'
+scenario = 'A field label in a destructuring pattern is not a binding.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); let Data { project: value } = data; ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+
+[[scenarios]]
+id = 'lookalike-link'
+scenario = 'A different crate also has a link macro.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone());  other::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'bare-link'
+scenario = 'Use the qualified language SDK link macro.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone());  link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+[[scenarios]]
+id = 'swapped-dictionaries'
+scenario = 'The supplied dictionaries cannot be replaced.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: other, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'swapped-registrar'
+scenario = 'The caller chooses the registrar.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: other,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'shadowed-input'
+scenario = 'Shadowing an input changes the provider graph.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let dictionaries = substitute(); let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'old-route'
+scenario = 'A different function cannot supply the provider wiring.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn other(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'local-dictionaries'
+scenario = 'A local value cannot replace caller dictionaries.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let dictionaries = local(); let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'mutable-dictionaries'
+scenario = 'The factory must not overwrite the incoming dictionaries.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, mut dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'two-registrations'
+scenario = 'Only one link invocation consumes the graph.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; ryo_language::link!(OTHER); let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'replace-registrar-policy'
+scenario = 'The supplied registrar binding reaches the registration unchanged.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &other,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'replace-cells'
+scenario = 'The supplied cells binding reaches the registration unchanged.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: other, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'replace-catalog'
+scenario = 'The supplied catalog binding reaches the registration unchanged.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: other, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'replace-description'
+scenario = 'The supplied description binding reaches the registration unchanged.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: other, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+[[scenarios]]
+id = 'redirected-selection'
+scenario = 'Both use cases must use the SDK selection from the caller.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = Fake::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'split-kit'
+scenario = 'Both use cases must use the SDK selection from the caller.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = another_kit; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'split-worker'
+scenario = 'Both use cases must use the SDK selection from the caller.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), other.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'foreign-input'
+scenario = 'Both use cases must use the SDK selection from the caller.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(other); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+[[scenarios]]
+id = "split-walk"
+scenario = "Reject a substituted selection (split-walk)."
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(replacement.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "split-project"
+scenario = "Reject a substituted selection (split-project)."
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(replacement.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "reassignment"
+scenario = "Reject a substituted selection (reassignment)."
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let mut instruments = selection.instruments; instruments = replacement(); let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "extra-argument"
+scenario = "Reject a substituted selection (extra-argument)."
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(other), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "audit"
+scenario = "Another call receiving the kit cannot compensate for a project using another recorder."
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {} fn audit(i: I) {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(replacement.clone()); let _ = audit(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "fake-sdk"
+scenario = "A local module cannot supply the SDK selection."
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {} mod ryo_language {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "second-walk"
+scenario = "A discarded call cannot compensate for a mismatched linked worker."
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let _ = build_walk(instruments.clone(), fake()); let walk = build_walk(other.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "glob-shadow"
+scenario = "A wildcard import can redirect an otherwise qualified SDK selection."
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {} use foreign::*;
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "unrelated-glob"
+scenario = "A nested sibling module does not change how the worker factory resolves names."
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {} mod helpers { use foreign::*; }
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''

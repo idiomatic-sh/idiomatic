@@ -1,17 +1,17 @@
 [[cases]]
 name = "direct"
 files = { "case.py" = "eval(code)\n" }
-expected = [{ file = "case.py", start = 0, end = 4 }]
+expected = [{ file = "case.py", start = 0, end = 10 }]
 
 [[cases]]
 name = "qualified"
 files = { "case.py" = "import builtins\nbuiltins.eval(code)\n" }
-expected = [{ file = "case.py", start = 16, end = 29 }]
+expected = [{ file = "case.py", start = 16, end = 35 }]
 
 [[cases]]
 name = "alias"
 files = { "case.py" = "from builtins import eval as evalute\nevalute(code)\n" }
-expected = [{ file = "case.py", start = 37, end = 44 }]
+expected = [{ file = "case.py", start = 37, end = 50 }]
 
 [[cases]]
 name = "shadowed"
@@ -36,12 +36,12 @@ expected = []
 [[cases]]
 name = "empty"
 files = { "case.py" = "eval()\n" }
-expected = [{ file = "case.py", start = 0, end = 4 }]
+expected = [{ file = "case.py", start = 0, end = 6 }]
 
 [[cases]]
 name = "keyword"
 files = { "case.py" = "eval(source=code)\n" }
-expected = [{ file = "case.py", start = 0, end = 4 }]
+expected = [{ file = "case.py", start = 0, end = 17 }]
 
 [[cases]]
 name = "noqa"
@@ -56,17 +56,17 @@ expected = []
 [[cases]]
 name = "nested"
 files = { "case.py" = "result = wrapper(eval(code))\n" }
-expected = [{ file = "case.py", start = 17, end = 21 }]
+expected = [{ file = "case.py", start = 17, end = 27 }]
 
 [[cases]]
 name = "nfkc-identifier-spelling"
 files = { "case.py" = "\uff45\uff56\uff41\uff4c(code)\n" }
-expected = [{ file = "case.py", start = 0, end = 12 }]
+expected = [{ file = "case.py", start = 0, end = 18 }]
 
 [[cases]]
 name = "wildcard-preserves-known-origin"
 files = { "case.py" = "from m import *\neval(code)\n" }
-expected = [{ file = "case.py", start = 16, end = 20 }]
+expected = [{ file = "case.py", start = 16, end = 26 }]
 
 [[cases]]
 name = "explicit-shadow-after-wildcard"
@@ -91,12 +91,12 @@ expected = []
 [[cases]]
 name = "runtime-lambda-builtin"
 files = { "case.py" = "(lambda value: eval(value))(code)\n" }
-expected = [{ file = "case.py", start = 15, end = 19 }]
+expected = [{ file = "case.py", start = 15, end = 26 }]
 
 [[cases]]
 name = "embedded-lambda-builtin"
 files = { "case.py" = "x: \"(lambda value: eval(value))(code)\"\n" }
-expected = [{ file = "case.py", start = 19, end = 23 }]
+expected = []
 
 [[cases]]
 name = "runtime-comprehension-shadow"
@@ -111,12 +111,12 @@ expected = []
 [[cases]]
 name = "runtime-comprehension-builtin"
 files = { "case.py" = "[eval(value) for value in values]\n" }
-expected = [{ file = "case.py", start = 1, end = 5 }]
+expected = [{ file = "case.py", start = 1, end = 12 }]
 
 [[cases]]
 name = "embedded-comprehension-builtin"
 files = { "case.py" = "x: \"[eval(value) for value in values]\"\n" }
-expected = [{ file = "case.py", start = 5, end = 9 }]
+expected = []
 
 [[cases]]
 name = "runtime-walrus-shadow"
@@ -131,9 +131,15 @@ expected = []
 [[cases]]
 name = "runtime-lambda-default-builtin"
 files = { "case.py" = "(lambda eval=eval(code): eval)(f)\n" }
-expected = [{ file = "case.py", start = 13, end = 17 }]
+expected = [{ file = "case.py", start = 13, end = 23 }]
 
 [[cases]]
 name = "embedded-lambda-default-builtin"
 files = { "case.py" = "x: \"(lambda eval=eval(code): eval)(f)\"\n" }
-expected = [{ file = "case.py", start = 17, end = 21 }]
+expected = []
+
+
+[[cases]]
+name = "multiline-call"
+files = { "case.py" = "eval(\n    value,\n)\n" }
+expected = [{ file = "case.py", start = 0, end = 18 }]

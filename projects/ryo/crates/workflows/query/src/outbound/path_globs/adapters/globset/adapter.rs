@@ -1,5 +1,5 @@
 //! Fast literal binary-search, prefix range, and `globset::GlobSet` implementation of
-//! [`PathGlobsPort`].
+//! [`PathGlobsOutboundPort`].
 
 use super::constants::{
     GLOB_META_CHARS, PATH_SEPARATOR, PREFIX_DISALLOWED_CHARS, PREFIX_STOP_CHARS,
@@ -9,26 +9,26 @@ use super::types::{
     PathPrefix, PrefixCount, SearchCost,
 };
 use crate::outbound::path_globs::errors::PathGlobsError;
-use crate::outbound::path_globs::interface::PathGlobsPort;
+use crate::outbound::path_globs::interface::PathGlobsOutboundPort;
 use crate::outbound::path_globs::types::{
     Glob, GlobPathOrdinal, GlobRefusal, GlobSchema, PathGlobsCount, PathGlobsOutcome,
     PathGlobsPoint, SortedPaths,
 };
 use globset::{GlobBuilder, GlobSetBuilder};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
-use ryo_language::FilePath;
+use ryo_language::author::types::FilePath;
 
-/// `PathGlobsPort` adapter combining literal binary search, prefix narrowing, and `globset`.
+/// `PathGlobsOutboundPort` adapter combining literal binary search, prefix narrowing, and `globset`.
 #[derive(Debug)]
-pub(crate) struct PathGlobsGlobsetAdapter<I> {
+pub(super) struct PathGlobsGlobsetAdapter<I> {
     /// Measuring kit injected at construction.
     instruments: I,
 }
 
 impl<I> PathGlobsGlobsetAdapter<I> {
     /// Builds a `globset` path-globs adapter with measuring `instruments`.
-    #[must_use = "use the constructed globset adapter as a PathGlobsPort"]
-    pub(crate) const fn new(instruments: I) -> Self {
+    #[must_use = "use the constructed globset adapter as a PathGlobsOutboundPort"]
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
@@ -42,23 +42,22 @@ fn range_search_cost(range_count: PrefixCount, path_count: PathCount) -> SearchC
 }
 
 /// Extracts sorted, non-overlapping fixed prefixes when every pattern permits safe prefix bounds.
-fn extract_prefixes(globs: &[Glob]) -> Option<Vec<PathPrefix>> {
+fn extract_prefixes(globs: &[Glob]) -> Vec<PathPrefix> {
     if !cfg!(unix) || globs.is_empty() {
-        return None;
+        return Vec::new();
     }
     let mut prefixes = Vec::<PathPrefix>::with_capacity(globs.len());
     for glob in globs {
         let pattern = glob.as_ref();
         if pattern.contains(PREFIX_DISALLOWED_CHARS) {
-            return None;
+            return Vec::new();
         }
-        let prefix = pattern
-            .split(PREFIX_STOP_CHARS)
-            .next()
-            .unwrap_or_default()
-            .trim_end_matches(PATH_SEPARATOR);
+        let Some(first) = pattern.split(PREFIX_STOP_CHARS).next() else {
+            return Vec::new();
+        };
+        let prefix = first.trim_end_matches(PATH_SEPARATOR);
         if prefix.is_empty() {
-            return None;
+            return Vec::new();
         }
         prefixes.push(PathPrefix(Box::<str>::from(prefix)));
     }
@@ -72,7 +71,7 @@ fn extract_prefixes(globs: &[Glob]) -> Option<Vec<PathPrefix>> {
             distinct.push(prefix);
         }
     }
-    Some(distinct)
+    distinct
 }
 
 /// Returns whether `filter` matches `path` under `empty_policy`.
@@ -251,7 +250,7 @@ fn select_indices(
     }
 }
 
-impl<I: Instruments> PathGlobsPort for PathGlobsGlobsetAdapter<I> {
+impl<I: Instruments> PathGlobsOutboundPort for PathGlobsGlobsetAdapter<I> {
     type Compiled = CompiledPathGlobs;
 
     fn compile(&self, globs: &[Glob]) -> Result<Self::Compiled, PathGlobsError> {
@@ -292,7 +291,7 @@ impl<I: Instruments> PathGlobsPort for PathGlobsGlobsetAdapter<I> {
             match build_result {
                 Ok(()) => match builder.build() {
                     Ok(set) => {
-                        let prefixes = extract_prefixes(globs).unwrap_or_default();
+                        let prefixes = extract_prefixes(globs);
                         Ok(CompiledPathGlobs::Patterns { set, prefixes })
                     }
                     Err(error) => Err(PathGlobsError::BadGlob {

@@ -877,3 +877,9 @@ operation_shapes	deprecated_cfg_attr	select,source-matches,join,axis,antijoin,gr
 observation_inputs	deprecated_cfg_attr	invalid observation inputs: observation input `function` repeats or shadows an existing source
 validation	deprecated_cfg_attr	no relation named `unregistered-capture-source` (from `deprecated_cfg_attr` at byte 59)
 program_text	deprecated_cfg_attr	expected an `import`, `param`, `let`, `observe` or `emit` line at byte 59
+locate	rust/clippy/binary-operands	150	167
+input-columns	invalid observation inputs: observation input `observed` has a blank or repeated column `id`
+invocation	invoke	shared/filter	0	33
+invocation	invoke	shared/filter	45	89
+bound-call	nodes	syntax-tree	hits	syntax-tree	bin-expr
+written-call	keep	nodes	syntax-tree	wanted	bin-expr	45	89

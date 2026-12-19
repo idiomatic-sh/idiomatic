@@ -15,7 +15,7 @@ pub(crate) const POINT_PREPARE_ROWS_AND_SKIPS: &[u8] = b"screen.prepare.rows_and
 /// Wire name for witness root compilation during preparation.
 pub(crate) const POINT_PREPARE_ROOTS: &[u8] = b"screen.prepare.roots";
 
-/// Wire name for witness test-pricing arrangement (`PriceService::arrange`).
+/// Wire name for witness test-pricing arrangement (`CostServicePort::arrange`).
 pub(crate) const POINT_PREPARE_ARRANGE: &[u8] = b"screen.prepare.arrange";
 
 /// Wire name for content-clause requirement derivation during preparation.
@@ -68,3 +68,29 @@ pub(crate) const FLAG_TRUE_BYTES: &[u8] = b"true";
 
 /// Canonical UTF-8 bytes spelling a false `CellKind::Flag` literal.
 pub(crate) const FLAG_FALSE_BYTES: &[u8] = b"false";
+
+/// Reachability compaction after scheduling.
+pub(crate) const POINT_PREPARE_COMPACT: &[u8] = b"screen.prepare.compact";
+/// Compile or retrieve a compiled pattern.
+pub(crate) const POINT_PREPARE_PATTERN: &[u8] = b"screen.prepare.pattern";
+
+/// Match a pattern against words in one fact column.
+pub(crate) const POINT_CHECKS_FACT_WORDS: &[u8] = b"screen.checks.fact_words";
+
+/// Number of rules grouped into each lazily allocated `ScreenRequirements` page.
+pub(crate) const REQUIREMENT_PAGE_RULES: usize = 64_usize;
+
+/// Number of dense rule pages in `ScreenRequirements`, covering rule ordinals `0..4096` in O(1).
+pub(crate) const REQUIREMENT_RULE_PAGES: usize = 64_usize;
+
+/// Inline per-rule target language slots before falling back to sparse overflow storage.
+pub(crate) const REQUIREMENT_LANGUAGE_SLOTS: usize = 16_usize;
+
+/// Radix fan-out per node in wait-free requirement overflow tries (`2^4 = 16`).
+pub(crate) const OVERFLOW_RADIX_SLOTS: usize = 16_usize;
+
+/// Bit shift per radix nibble in wait-free requirement overflow tries.
+pub(crate) const OVERFLOW_RADIX_BITS: u32 = 4_u32;
+
+/// Low-nibble mask selecting one slot inside a radix-16 overflow node.
+pub(crate) const OVERFLOW_RADIX_MASK: u32 = 0xF_u32;

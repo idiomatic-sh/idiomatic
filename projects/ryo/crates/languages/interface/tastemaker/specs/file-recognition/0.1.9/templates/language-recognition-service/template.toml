@@ -1,0 +1,122 @@
+description = "Bind the provider kit once when constructing the path classifier."
+why = "The walk uses LanguageServicePort::recognizes with one path and the same measuring kit on every call."
+content = '''
+{% if scaffold | default(false) -%}
+//! File recognition for {{ lang }}.
+
+use ryo_language::walk::interface::LanguageServicePort;
+compile_error!("TM: import the instrument, source path and recognition types from the shared language interface");
+
+{% endif -%}
+pub(super) struct LanguageService<I> {
+    instruments: I,
+}
+
+impl<I: Instruments> LanguageService<I> {
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> LanguageServicePort for LanguageService<I> {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        compile_error!("TM: classify the path under the supplied instruments using the provider policy")
+    }
+}
+'''
+
+[params]
+lang = { type = "identifier", from = "directory-name", description = "The provider name." }
+
+[given]
+file = 'src/domain/language/service.rs'
+params = { lang = 'demo' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The generated provider declaration satisfies the contract.'
+given.files.'src/domain/language/service.rs' = '''
+//! Native path recognition and file classification.
+
+use super::constants::EXTENSION;
+use ryo_language::walk::interface::LanguageServicePort;
+use ryo_language::{Recognition, SourcePath};
+
+fn reads(path: SourcePath<'_>) -> Recognition {
+    if <&str>::from(path).ends_with(EXTENSION) { Recognition::Reads } else { Recognition::Declines }
+}
+
+/// Native file classification measured by the kit bound when linking the provider.
+#[derive(Debug)]
+pub(super) struct LanguageService<I> {
+    /// The provider's measuring kit.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments> LanguageService<I> {
+    /// Binds the kit once for all path queries.
+    #[must_use = "returns the language service"]
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> LanguageServicePort for LanguageService<I> {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LanguageService.recognizes)
+            )));
+        let answer = reads(path);
+        self.instruments.leave(start, &[]);
+        answer
+    }
+}
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The provider is missing its recognition component.'
+then.findings = [{ rule = 'language-recognition-service#count', path = '.' }]
+
+[[scenarios]]
+id = "renamed-operation"
+scenario = "The service must retain its operation declaration."
+given.files.'src/domain/language/service.rs' = '''
+pub(super) struct LanguageService;
+impl LanguageService { pub(super) const fn new() -> Self { Self } }
+impl LanguageServicePort for LanguageService {
+    fn changed(&self) {}
+}
+'''
+then.findings = [{ rule = "language-recognition-service#template", path = "src/domain/language/service.rs" }]
+
+[[scenarios]]
+id = "renamed-constructor"
+scenario = "The service must retain its constructor declaration."
+given.files.'src/domain/language/service.rs' = '''
+pub(super) struct LanguageService;
+impl LanguageService { pub(super) const fn bind() -> Self { Self } }
+impl LanguageServicePort for LanguageService {
+    fn recognizes(&self) {}
+}
+'''
+then.findings = [{ rule = "language-recognition-service#template", path = "src/domain/language/service.rs" }]
+
+[[scenarios]]
+id = "renamed-port"
+scenario = "The service must retain its port declaration."
+given.files.'src/domain/language/service.rs' = '''
+pub(super) struct LanguageService;
+impl LanguageService { pub(super) const fn new() -> Self { Self } }
+impl OtherServicePort for LanguageService {
+    fn recognizes(&self) {}
+}
+'''
+then.findings = [
+  { rule = "language-recognition-service#template", path = "src/domain/language/service.rs" },
+  { rule = "language-recognition-service#template", path = "src/domain/language/service.rs" },
+]

@@ -1,10 +1,17 @@
 //! Local test support for the CSS language crate: typed fixture expectations, in-memory columnar
 //! sink, and quiet measuring kit.
 
-use ryo_language::{
-    CellWord, Instruments, Integer, KindBits, MeasurementCount, Offset, OutcomeName, PointName,
-    Position, Relation, TableFill, position_from_le_bytes,
-};
+use ryo_language::CellWord;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::KindBits;
+use ryo_language::MeasurementCount;
+use ryo_language::Offset;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::TableFillServicePort as TableFill;
 
 /// Measuring kit that records nothing, for tests that do not inspect points.
 #[derive(Clone, Copy, Debug, Default)]
@@ -183,7 +190,7 @@ pub(crate) struct Count(pub(crate) i64);
 /// Node position expectation.
 #[must_use = "constructs a node expectation cell"]
 pub(crate) const fn node(place: u32) -> Position {
-    position_from_le_bytes(place.to_le_bytes())
+    Position(place)
 }
 
 /// Symbol text expectation.

@@ -1,27 +1,27 @@
-//! The `lexical` service of the model: free functions named by verb, with no IO and no ports. One pass in id order says what each
-//! node is, the scope it is evaluated in (a definition's decorators, defaults, annotations and bases are evaluated around it, a
-//! comprehension's first iterable around the comprehension), the names of the file, and its declarations and hazards.
-
+//! The `model_lexical` pass records each node's class, evaluation scope, names and import hazards.
+//! It visits in tree order, so parents and preceding siblings are available when a node opens.
 use super::constants::{MODULE, WILDCARD};
-use super::interface::ModelLexical;
+use super::interface::{BuildLexicalServicePort, ModelLexicalServicePort};
 use super::types::{
     AnnotationMark, ImportLevel, ImportOrigin, ImportRename, LexicalModel, NameHazard, NameUse,
-    NodeClass, ScopeForm, SyntaxForm, TypedTree, WalkNames,
+    NodeClass, ScopeForm, SyntaxForm, TypedTree,
 };
 use crate::domain::model_names::constants::NO_NAME;
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::model_names::types::NameSlot;
-
-use crate::domain::model_names::types::{NameCode, NameTable};
+use crate::domain::model_names::interface::InternNamesServicePort;
+use crate::domain::model_names::types::{NameCode, NameSlot, NameTable};
 use crate::domain::syntax::constants::DOT;
-use ruff_python_ast::{Alias, AnyNodeRef, ExprContext, HasNodeIndex as _};
+use ruff_python_ast::{AnyNodeRef, Expr, ExprContext, HasNodeIndex as _, NodeKind};
 use ruff_text_size::Ranged as _;
-use ryo_language::{ByteSpan, Count, NameText, Offset, Position};
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::Position;
 
 /// What the parser's node is to the name rules.
 fn class_of(node: AnyNodeRef<'_>) -> NodeClass {
-    use ruff_python_ast::NodeKind;
     const CLASSES: &[(NodeKind, NodeClass)] = &[
         (NodeKind::ModModule, NodeClass::Module),
         (NodeKind::ModExpression, NodeClass::Module),
@@ -78,87 +78,29 @@ fn class_of(node: AnyNodeRef<'_>) -> NodeClass {
     }
 }
 
-/// The scope a child of the scope node `parent` is evaluated in: the scope itself for what runs inside it (a definition's body
-/// and type parameters, a lambda's expressions), the scope around it for the rest.
-fn evaluated(
-    model: &LexicalModel,
-    parent: Position,
-    parent_class: NodeClass,
-    child_class: NodeClass,
-) -> Position {
-    let inside = if matches!(parent_class, NodeClass::FunctionDef | NodeClass::ClassDef) {
-        ModelLexicalService.syntax_form(child_class) == SyntaxForm::Statement
-            || child_class == NodeClass::TypeParams
-    } else if parent_class == NodeClass::Lambda {
-        ModelLexicalService.syntax_form(child_class) == SyntaxForm::Expression
-    } else {
-        true
-    };
-    if inside {
-        parent
-    } else {
-        ModelLexicalService.scope_at(model, parent)
-    }
-}
-
-/// The comprehension whose first clause is `clause`, when `child` is that clause's iterable: it is evaluated around the
-/// comprehension. Read as `child` opens: the owner's children before `clause` are closed, so their subtree ends are final,
-/// and `clause` is itself a comprehension, so the search ends there at the latest.
-fn first_iterable(
-    model: &LexicalModel,
-    nodes: &[AnyNodeRef<'_>],
-    parents: &[Position],
-    ends: &[Position],
-    clause: Position,
-    child: Position,
-) -> Option<Position> {
-    let Some(AnyNodeRef::Comprehension(typed)) = nodes
-        .get(usize::from(ModelLexicalService.index_of(clause)))
-        .copied()
-    else {
-        return None;
-    };
-    if ModelLexicalService.id_of(&typed.iter) != child {
-        return None;
-    }
-    let owner = parents
-        .get(usize::from(ModelLexicalService.index_of(clause)))
-        .copied()
-        .unwrap_or(clause);
-    let mut first = Position::from(u32::from(owner).saturating_add(1));
-    while first <= clause {
-        if ModelLexicalService.entry(&model.class, first) == NodeClass::Comprehension {
-            return (first == clause).then_some(owner);
-        }
-        first = ends
-            .get(usize::from(ModelLexicalService.index_of(first)))
-            .copied()
-            .unwrap_or(Position::from(u32::from(first).saturating_add(1)));
-    }
-    None
-}
-
-/// Makes `model` the lexical part `walked` the walk wrote, keeping `model`'s buffers; the declarations are its own.
-fn copy_walked(model: &mut LexicalModel, walked: &LexicalModel) {
-    model.nodes = walked.nodes;
-    model.class.clone_from(&walked.class);
-    model.scope_of.clone_from(&walked.scope_of);
-    model.name.clone_from(&walked.name);
-    model.usage.clone_from(&walked.usage);
-    model.annotation.clone_from(&walked.annotation);
+/// Clears `model` and `names` while preserving heap capacities for reuse across files.
+fn reset_lexical(model: &mut LexicalModel, names: &mut NameTable) {
+    names.texts.0.clear();
+    names.entries.clear();
+    names.slots.fill(NameSlot(0));
+    model.nodes = Count::from(0);
+    model.class.clear();
+    model.scope_of.clear();
+    model.name.clear();
+    model.usage.clear();
+    model.annotation.clear();
     model.declared.clear();
     model.targets.clear();
-    model.binders.clone_from(&walked.binders);
-    model.deleted.clone_from(&walked.deleted);
-    model.hazards.clone_from(&walked.hazards);
-    model.imports.clone_from(&walked.imports);
+    model.binders.clear();
+    model.deleted.clear();
+    model.hazards.clear();
+    model.imports.clear();
 }
 
 /// Whether the node `child` is the annotation its parent `parent` holds: a function's return annotation, a parameter's or
 /// an annotated assignment's annotation.
 fn annotation_of(parent: AnyNodeRef<'_>, child: AnyNodeRef<'_>) -> AnnotationMark {
-    use ruff_text_size::Ranged as _;
-    let matches_child = |expr: &ruff_python_ast::Expr| {
+    let matches_child = |expr: &Expr| {
         let candidate = AnyNodeRef::from(expr);
         candidate.range() == child.range() && candidate.kind() == child.kind()
     };
@@ -178,127 +120,151 @@ fn annotation_of(parent: AnyNodeRef<'_>, child: AnyNodeRef<'_>) -> AnnotationMar
     }
 }
 
-/// Records where the imported name of `alias` comes from, and interns the names it is read by.
-fn import_origin(
-    model: &mut LexicalModel,
-    names: &mut NameTable,
-    nodes: &[AnyNodeRef<'_>],
-    parents: &[Position],
-    at: Position,
-    alias: &Alias,
-) {
-    let written = alias.name.as_str();
-    let head = written.split(DOT).next().unwrap_or_default();
-    let parent = parents
-        .get(usize::from(ModelLexicalService.index_of(at)))
-        .copied()
-        .unwrap_or(at);
-    let (level, module) = if let Some(AnyNodeRef::StmtImportFrom(from)) = nodes
-        .get(usize::from(ModelLexicalService.index_of(parent)))
-        .copied()
-    {
-        (
-            Some(ImportLevel(from.level)),
-            from.module.as_ref().map_or(NO_NAME, |module| {
-                ModelNamesService.intern(names, NameText::from(module.as_str()))
-            }),
-        )
-    } else {
-        (None, NO_NAME)
-    };
-    model.imports.push(ImportOrigin {
-        at,
-        level,
-        module,
-        name: ModelNamesService.intern(names, NameText::from(written)),
-        head: ModelNamesService.intern(names, NameText::from(head)),
-        rename: if alias.asname.is_some() {
-            ImportRename::Renamed
-        } else {
-            ImportRename::Kept
-        },
-    });
+/// The `model_lexical` concept's implementation.
+#[derive(Clone, Debug)]
+pub(super) struct ModelLexicalService<I, N> {
+    /// Selected spelling index.
+    names: N,
+    /// Recorder shared by all passes.
+    instruments: I,
 }
+impl<I: Instruments, N: InternNamesServicePort> ModelLexicalService<I, N> {
+    /// Bind spelling and measurement for one worker.
+    pub(super) const fn new(names: N, instruments: I) -> Self {
+        Self { names, instruments }
+    }
+    /// The scope a child of the scope node `parent` is evaluated in: the scope itself for what runs inside it (a definition's body
+    /// and type parameters, a lambda's expressions), the scope around it for the rest.
+    fn evaluated(
+        &self,
+        model: &LexicalModel,
+        parent: Position,
+        parent_class: NodeClass,
+        child_class: NodeClass,
+    ) -> Position {
+        let inside = if matches!(parent_class, NodeClass::FunctionDef | NodeClass::ClassDef) {
+            self.syntax_form(child_class) == SyntaxForm::Statement
+                || child_class == NodeClass::TypeParams
+        } else if parent_class == NodeClass::Lambda {
+            self.syntax_form(child_class) == SyntaxForm::Expression
+        } else {
+            true
+        };
+        if inside {
+            parent
+        } else {
+            self.scope_at(model, parent)
+        }
+    }
 
-/// Reads the node `at` into the model: its name, what it does with it, the annotations it holds, and whether it may define a name.
-fn read(
-    model: &mut LexicalModel,
-    names: &mut NameTable,
-    nodes: &[AnyNodeRef<'_>],
-    parents: &[Position],
-    at: Position,
-    scope: Position,
-) {
-    let Some(node) = nodes
-        .get(usize::from(ModelLexicalService.index_of(at)))
-        .copied()
-    else {
-        return;
-    };
-    if let AnyNodeRef::ExprName(name) = node {
-        match name.ctx {
-            ExprContext::Load | ExprContext::Invalid => {}
-            ExprContext::Store => {
-                ModelLexicalService.put(&mut model.usage, at, NameUse::Store);
-                model.binders.push(at);
-            }
-            ExprContext::Del => {
-                ModelLexicalService.put(&mut model.usage, at, NameUse::Delete);
-                model.deleted.push(at);
-            }
+    /// The comprehension whose first clause is `clause`, when `child` is that clause's iterable: it is evaluated around the
+    /// comprehension. Read as `child` opens: the owner's children before `clause` are closed, so their subtree ends are final,
+    /// and `clause` is itself a comprehension, so the search ends there at the latest.
+    fn first_iterable(
+        &self,
+        model: &LexicalModel,
+        nodes: &[AnyNodeRef<'_>],
+        parents: &[Position],
+        ends: &[Position],
+        clause: Position,
+        child: Position,
+    ) -> Option<Position> {
+        let Some(AnyNodeRef::Comprehension(typed)) =
+            nodes.get(usize::from(self.index_of(clause))).copied()
+        else {
+            return None;
+        };
+        if self.id_of(&typed.iter) != child {
+            return None;
         }
-    } else if let AnyNodeRef::ExprAttribute(attribute) = node {
-        match attribute.ctx {
-            ExprContext::Load | ExprContext::Invalid => {}
-            ExprContext::Store => ModelLexicalService.put(&mut model.usage, at, NameUse::Store),
-            ExprContext::Del => ModelLexicalService.put(&mut model.usage, at, NameUse::Delete),
+        let owner = parents
+            .get(usize::from(self.index_of(clause)))
+            .copied()
+            .unwrap_or(clause);
+        let mut first = Position::from(u32::from(owner).saturating_add(1));
+        while first <= clause {
+            if self.entry(&model.class, first) == NodeClass::Comprehension {
+                return (first == clause).then_some(owner);
+            }
+            first = ends
+                .get(usize::from(self.index_of(first)))
+                .copied()
+                .unwrap_or(Position::from(u32::from(first).saturating_add(1)));
         }
-    } else if matches!(
-        node,
-        AnyNodeRef::StmtFunctionDef(_)
-            | AnyNodeRef::Parameter(_)
-            | AnyNodeRef::StmtClassDef(_)
-            | AnyNodeRef::TypeParamTypeVar(_)
-            | AnyNodeRef::TypeParamTypeVarTuple(_)
-            | AnyNodeRef::TypeParamParamSpec(_)
+        None
+    }
+    /// Reads the node `at` into the model: its name, what it does with it, the annotations it holds, and whether it may define a name.
+    fn read(
+        &self,
+        model: &mut LexicalModel,
+        nodes: &[AnyNodeRef<'_>],
+        at: Position,
+        scope: Position,
     ) {
-        model.binders.push(at);
-    } else if let AnyNodeRef::ExceptHandlerExceptHandler(handler) = node
-        && handler.name.is_some()
-    {
-        model.binders.push(at);
-    } else if let AnyNodeRef::PatternMatchAs(pattern) = node
-        && pattern.name.is_some()
-    {
-        model.binders.push(at);
-    } else if let AnyNodeRef::PatternMatchStar(pattern) = node
-        && pattern.name.is_some()
-    {
-        model.binders.push(at);
-    } else if let AnyNodeRef::PatternMatchMapping(pattern) = node
-        && pattern.rest.is_some()
-    {
-        model.binders.push(at);
-    } else if let AnyNodeRef::Alias(alias) = node {
-        if alias.name.as_str() == <&str>::from(WILDCARD) {
-            model.hazards.push(NameHazard {
-                scope,
-                at,
-                name: NO_NAME,
-            });
+        let Some(node) = nodes.get(usize::from(self.index_of(at))).copied() else {
+            return;
+        };
+        if let AnyNodeRef::ExprName(name) = node {
+            match name.ctx {
+                ExprContext::Load | ExprContext::Invalid => {}
+                ExprContext::Store => {
+                    self.put(&mut model.usage, at, NameUse::Store);
+                    model.binders.push(at);
+                }
+                ExprContext::Del => {
+                    self.put(&mut model.usage, at, NameUse::Delete);
+                    model.deleted.push(at);
+                }
+            }
+        } else if let AnyNodeRef::ExprAttribute(attribute) = node {
+            match attribute.ctx {
+                ExprContext::Load | ExprContext::Invalid => {}
+                ExprContext::Store => self.put(&mut model.usage, at, NameUse::Store),
+                ExprContext::Del => self.put(&mut model.usage, at, NameUse::Delete),
+            }
+        } else if matches!(
+            node,
+            AnyNodeRef::StmtFunctionDef(_)
+                | AnyNodeRef::Parameter(_)
+                | AnyNodeRef::StmtClassDef(_)
+                | AnyNodeRef::TypeParamTypeVar(_)
+                | AnyNodeRef::TypeParamTypeVarTuple(_)
+                | AnyNodeRef::TypeParamParamSpec(_)
+        ) {
+            model.binders.push(at);
+        } else if let AnyNodeRef::ExceptHandlerExceptHandler(handler) = node
+            && handler.name.is_some()
+        {
+            model.binders.push(at);
+        } else if let AnyNodeRef::PatternMatchAs(pattern) = node
+            && pattern.name.is_some()
+        {
+            model.binders.push(at);
+        } else if let AnyNodeRef::PatternMatchStar(pattern) = node
+            && pattern.name.is_some()
+        {
+            model.binders.push(at);
+        } else if let AnyNodeRef::PatternMatchMapping(pattern) = node
+            && pattern.rest.is_some()
+        {
+            model.binders.push(at);
+        } else if let AnyNodeRef::Alias(alias) = node {
+            if alias.name.as_str() == <&str>::from(WILDCARD) {
+                model.hazards.push(NameHazard {
+                    scope,
+                    at,
+                    name: NO_NAME,
+                });
+            }
+            model.binders.push(at);
+        } else {
+            // Other node kinds carry no binder, usage, or import hazard.
         }
-        import_origin(model, names, nodes, parents, at, alias);
-        model.binders.push(at);
-    } else {
-        // Other node kinds carry no binder, usage, or import hazard.
     }
 }
-
-/// The `model_lexical` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModelLexicalService;
-
-impl ModelLexical for ModelLexicalService {
+impl<I: Instruments, N: InternNamesServicePort> ModelLexicalServicePort
+    for ModelLexicalService<I, N>
+{
     fn index_of(&self, at: Position) -> Count {
         Count::from(usize::try_from(u32::from(at)).unwrap_or(usize::MAX))
     }
@@ -309,35 +275,32 @@ impl ModelLexical for ModelLexicalService {
 
     fn parent_of(&self, tree: TypedTree<'_, '_>, at: Position) -> Position {
         tree.parents
-            .get(usize::from(ModelLexicalService.index_of(at)))
+            .get(usize::from(self.index_of(at)))
             .copied()
             .unwrap_or(at)
     }
 
     fn subtree_end_of(&self, tree: TypedTree<'_, '_>, at: Position) -> Position {
         tree.ends
-            .get(usize::from(ModelLexicalService.index_of(at)))
+            .get(usize::from(self.index_of(at)))
             .copied()
             .unwrap_or(Position::from(u32::from(at).saturating_add(1)))
     }
 
     fn span_of(&self, tree: TypedTree<'_, '_>, at: Position) -> ByteSpan {
-        let (start, end) = ModelLexicalService.node_at(tree, at).map_or(
-            (Offset::from(0), Offset::from(0)),
-            |node| {
-                (
-                    Offset::from(node.start().to_u32()),
-                    Offset::from(node.end().to_u32()),
-                )
-            },
-        );
+        let (start, end) =
+            self.node_at(tree, at)
+                .map_or((Offset::from(0), Offset::from(0)), |node| {
+                    (
+                        Offset::from(node.start().to_u32()),
+                        Offset::from(node.end().to_u32()),
+                    )
+                });
         ByteSpan { start, end }
     }
 
     fn node_at<'a>(&self, tree: TypedTree<'_, 'a>, at: Position) -> Option<AnyNodeRef<'a>> {
-        tree.nodes
-            .get(usize::from(ModelLexicalService.index_of(at)))
-            .copied()
+        tree.nodes.get(usize::from(self.index_of(at))).copied()
     }
 
     fn entry<T>(&self, column: &[T], at: Position) -> T
@@ -345,13 +308,13 @@ impl ModelLexical for ModelLexicalService {
         T: Copy + Default,
     {
         column
-            .get(usize::from(ModelLexicalService.index_of(at)))
+            .get(usize::from(self.index_of(at)))
             .copied()
             .unwrap_or_default()
     }
 
     fn put<T>(&self, column: &mut [T], at: Position, value: T) {
-        if let Some(slot) = column.get_mut(usize::from(ModelLexicalService.index_of(at))) {
+        if let Some(slot) = column.get_mut(usize::from(self.index_of(at))) {
             *slot = value;
         }
     }
@@ -359,7 +322,7 @@ impl ModelLexical for ModelLexicalService {
     fn scope_at(&self, model: &LexicalModel, at: Position) -> Position {
         model
             .scope_of
-            .get(usize::from(ModelLexicalService.index_of(at)))
+            .get(usize::from(self.index_of(at)))
             .copied()
             .unwrap_or(MODULE)
     }
@@ -367,21 +330,9 @@ impl ModelLexical for ModelLexicalService {
     fn name_of(&self, model: &LexicalModel, at: Position) -> NameCode {
         model
             .name
-            .get(usize::from(ModelLexicalService.index_of(at)))
+            .get(usize::from(self.index_of(at)))
             .copied()
             .unwrap_or(NO_NAME)
-    }
-
-    fn named(&self, names: &mut NameTable, node: AnyNodeRef<'_>) -> NameCode {
-        if let AnyNodeRef::ExprName(name) = node {
-            ModelNamesService.intern(names, NameText::from(name.id.as_str()))
-        } else if let AnyNodeRef::ExprAttribute(attribute) = node {
-            ModelNamesService.intern(names, NameText::from(attribute.attr.as_str()))
-        } else if let AnyNodeRef::Identifier(identifier) = node {
-            ModelNamesService.intern(names, NameText::from(identifier.id.as_str()))
-        } else {
-            NO_NAME
-        }
     }
 
     fn scope_form(&self, class: NodeClass) -> Option<ScopeForm> {
@@ -442,25 +393,29 @@ impl ModelLexical for ModelLexicalService {
     fn opened(
         &self,
         model: &mut LexicalModel,
-        names: &mut NameTable,
-        nodes: &[AnyNodeRef<'_>],
-        parents: &[Position],
-        ends: &[Position],
+        tree: TypedTree<'_, '_>,
         at: Position,
+        name: NameCode,
+        origin: Option<ImportOrigin>,
     ) {
-        let Some(node) = nodes
-            .get(usize::from(ModelLexicalService.index_of(at)))
-            .copied()
-        else {
+        let nodes = tree.nodes;
+        let parents = tree.parents;
+        let ends = tree.ends;
+        let Some(node) = nodes.get(usize::from(self.index_of(at))).copied() else {
             return;
         };
+        debug_assert_eq!(
+            origin.as_ref().map(|import| import.at),
+            matches!(node, AnyNodeRef::Alias(_)).then_some(at),
+            "import origin must identify exactly the opened alias"
+        );
         let class = class_of(node);
         model.class.push(class);
-        model.name.push(ModelLexicalService.named(names, node));
+        model.name.push(name);
         model.usage.push(NameUse::Load);
         model.nodes = Count::from(model.class.len());
         let parent = parents
-            .get(usize::from(ModelLexicalService.index_of(at)))
+            .get(usize::from(self.index_of(at)))
             .copied()
             .unwrap_or(at);
         if at == MODULE {
@@ -468,17 +423,14 @@ impl ModelLexical for ModelLexicalService {
             model.scope_of.push(MODULE);
             return;
         }
-        let held = nodes
-            .get(usize::from(ModelLexicalService.index_of(parent)))
-            .copied();
+        let held = nodes.get(usize::from(self.index_of(parent))).copied();
         let mark = held.map_or(AnnotationMark::Plain, |held| annotation_of(held, node));
         // a function variable's annotation is never evaluated (PEP 526; redo-binding 7ece413c1): the annotated assignment's
         // own scope is a function or a lambda
         let unevaluated = mark == AnnotationMark::Annotation
             && matches!(held, Some(AnyNodeRef::StmtAnnAssign(_)))
             && matches!(
-                ModelLexicalService
-                    .entry(&model.class, ModelLexicalService.scope_at(model, parent)),
+                self.entry(&model.class, self.scope_at(model, parent)),
                 NodeClass::FunctionDef | NodeClass::Lambda
             );
         model.annotation.push(if unevaluated {
@@ -486,44 +438,84 @@ impl ModelLexical for ModelLexicalService {
         } else {
             mark
         });
-        let parent_class = ModelLexicalService.entry(&model.class, parent);
+        let parent_class = self.entry(&model.class, parent);
         let scope = if parent == MODULE {
             MODULE
         } else if let Some(owner) = (parent_class == NodeClass::Comprehension)
-            .then(|| first_iterable(model, nodes, parents, ends, parent, at))
+            .then(|| self.first_iterable(model, nodes, parents, ends, parent, at))
             .flatten()
         {
-            ModelLexicalService.scope_at(model, owner)
-        } else if ModelLexicalService.scope_form(parent_class).is_some() {
-            evaluated(model, parent, parent_class, class)
+            self.scope_at(model, owner)
+        } else if self.scope_form(parent_class).is_some() {
+            self.evaluated(model, parent, parent_class, class)
         } else {
-            ModelLexicalService.scope_at(model, parent)
+            self.scope_at(model, parent)
         };
         model.scope_of.push(scope);
-        read(model, names, nodes, parents, at, scope);
+        self.read(model, nodes, at, scope);
+        if let (AnyNodeRef::Alias(_), Some(import)) = (node, origin)
+            && import.at == at
+        {
+            model.imports.push(import);
+        }
     }
+}
 
+impl<I: Instruments, N: InternNamesServicePort> BuildLexicalServicePort
+    for ModelLexicalService<I, N>
+{
     fn build(&self, model: &mut LexicalModel, names: &mut NameTable, tree: TypedTree<'_, '_>) {
-        ModelNamesService.copy(names, &tree.named.names);
-        copy_walked(model, &tree.named.lexical);
-    }
-
-    fn cleared(&self, walked: &mut WalkNames) {
-        walked.names.texts.0.clear();
-        walked.names.entries.clear();
-        walked.names.slots.fill(NameSlot(0));
-        let lexical = &mut walked.lexical;
-        lexical.nodes = Count::from(0);
-        lexical.class.clear();
-        lexical.scope_of.clear();
-        lexical.name.clear();
-        lexical.usage.clear();
-        lexical.annotation.clear();
-        lexical.declared.clear();
-        lexical.binders.clear();
-        lexical.deleted.clear();
-        lexical.hazards.clear();
-        lexical.imports.clear();
-        walked.of_token.clear();
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LexicalBuilder.build)
+        )));
+        reset_lexical(model, names);
+        for (index, node) in tree.nodes.iter().copied().enumerate() {
+            let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
+            let name = if let AnyNodeRef::ExprName(name) = node {
+                self.names.intern(names, NameText::from(name.id.as_str()))
+            } else if let AnyNodeRef::ExprAttribute(attribute) = node {
+                self.names
+                    .intern(names, NameText::from(attribute.attr.as_str()))
+            } else if let AnyNodeRef::Identifier(identifier) = node {
+                self.names
+                    .intern(names, NameText::from(identifier.id.as_str()))
+            } else {
+                NO_NAME
+            };
+            let origin = if let AnyNodeRef::Alias(alias) = node {
+                let written = alias.name.as_str();
+                let head = written.split(DOT).next().unwrap_or_default();
+                let parent = self.parent_of(tree, at);
+                let (level, module) =
+                    if let Some(AnyNodeRef::StmtImportFrom(from)) = self.node_at(tree, parent) {
+                        (
+                            Some(ImportLevel(from.level)),
+                            from.module.as_ref().map_or(NO_NAME, |module| {
+                                self.names.intern(names, NameText::from(module.as_str()))
+                            }),
+                        )
+                    } else {
+                        (None, NO_NAME)
+                    };
+                Some(ImportOrigin {
+                    at,
+                    level,
+                    module,
+                    name: self.names.intern(names, NameText::from(written)),
+                    head: self.names.intern(names, NameText::from(head)),
+                    rename: if alias.asname.is_some() {
+                        ImportRename::Renamed
+                    } else {
+                        ImportRename::Kept
+                    },
+                })
+            } else {
+                None
+            };
+            self.opened(model, tree, at, name, origin);
+        }
+        self.instruments.leave(mark, &[]);
     }
 }

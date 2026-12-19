@@ -1,6 +1,6 @@
 //! A manifest the project parser cannot read.
 
-use ryo_language::ToolMessage;
+use ryo_language::author::types::ToolMessage;
 
 /// Why a manifest reading adapter could not read a manifest.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

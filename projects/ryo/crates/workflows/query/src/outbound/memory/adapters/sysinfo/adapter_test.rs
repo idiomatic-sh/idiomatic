@@ -1,27 +1,24 @@
-//! Contract, policy-calculation, and live-host tests for [`MemorySysinfoAdapter`].
-
-use super::adapter::{MemorySysinfoAdapter, resolve_budget};
+//! Contract, policy-calculation, and live-host tests for `MemorySysinfoAdapter`.
+use super::adapter;
 use crate::outbound::memory::errors::MemoryError;
-use crate::outbound::memory::factory::sysinfo as sysinfo_factory;
-use crate::outbound::memory::fixtures::contract::check;
 use crate::outbound::memory::fixtures::fake::NoopInstruments;
-use crate::outbound::memory::interface::MemoryPort as _;
+use crate::outbound::memory::interface::MemoryOutboundPort as _;
 use crate::outbound::memory::types::{BudgetBasisPoints, MemoryBudget, MemoryBytes};
 use instrumentation::recording::Recorder;
 
 #[test]
 fn passes_contract() {
-    let adapter = MemorySysinfoAdapter::new(MemoryBudget::Machine, NoopInstruments);
-    check(&adapter);
+    let adapter = super::factory::new(MemoryBudget::Machine, NoopInstruments);
+    crate::outbound::memory::fixtures::contract::check(&adapter);
 
-    let via_factory = sysinfo_factory(MemoryBudget::Unbounded, NoopInstruments);
-    check(&via_factory);
+    let unbounded = super::factory::new(MemoryBudget::Unbounded, NoopInstruments);
+    crate::outbound::memory::fixtures::contract::check(&unbounded);
 }
 
 #[test]
 fn budget_policies_and_error_cases() {
     let recorder = Recorder::default();
-    let fraction = MemorySysinfoAdapter::new(
+    let fraction = super::factory::new(
         MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(2_500_u16)),
         recorder.clone(),
     );
@@ -41,21 +38,21 @@ fn budget_policies_and_error_cases() {
         "recorder must capture memory.budget"
     );
 
-    let unbounded = resolve_budget(
+    let unbounded = adapter::resolve_budget_for_test(
         MemoryBudget::Unbounded,
         MemoryBytes::from(0_u64),
         MemoryBytes::from(0_u64),
     );
     assert_eq!(unbounded, Ok(MemoryBytes::from(u64::MAX)));
 
-    let none_machine = resolve_budget(
+    let none_machine = adapter::resolve_budget_for_test(
         MemoryBudget::Machine,
         MemoryBytes::from(0_u64),
         MemoryBytes::from(1024_u64),
     );
     assert_eq!(none_machine, Err(MemoryError::NoneAvailable));
 
-    let too_much = resolve_budget(
+    let too_much = adapter::resolve_budget_for_test(
         MemoryBudget::Bytes(MemoryBytes::from(2048_u64)),
         MemoryBytes::from(1024_u64),
         MemoryBytes::from(4096_u64),
@@ -68,7 +65,7 @@ fn budget_policies_and_error_cases() {
         })
     );
 
-    let clamped_half = resolve_budget(
+    let clamped_half = adapter::resolve_budget_for_test(
         MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(5_000_u16)),
         MemoryBytes::from(1024_u64),
         MemoryBytes::from(8_000_u64),
@@ -79,7 +76,7 @@ fn budget_policies_and_error_cases() {
         "FractionOfTotal clamps to available memory when fraction exceeds available"
     );
 
-    let unclamped_half = resolve_budget(
+    let unclamped_half = adapter::resolve_budget_for_test(
         MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(5_000_u16)),
         MemoryBytes::from(6_000_u64),
         MemoryBytes::from(8_000_u64),
@@ -90,7 +87,7 @@ fn budget_policies_and_error_cases() {
         "FractionOfTotal returns requested fraction when within available memory"
     );
 
-    let zero_available_fraction = resolve_budget(
+    let zero_available_fraction = adapter::resolve_budget_for_test(
         MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(5_000_u16)),
         MemoryBytes::from(0_u64),
         MemoryBytes::from(8_000_u64),
@@ -101,7 +98,7 @@ fn budget_policies_and_error_cases() {
         "FractionOfTotal rejects zero available memory"
     );
 
-    let over_fraction = resolve_budget(
+    let over_fraction = adapter::resolve_budget_for_test(
         MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(15_000_u16)),
         MemoryBytes::from(1024_u64),
         MemoryBytes::from(8_000_u64),
@@ -113,4 +110,16 @@ fn budget_policies_and_error_cases() {
             available: MemoryBytes::from(8_000_u64),
         })
     );
+}
+
+#[test]
+fn factory_preserves_explicit_and_unbounded_limits() {
+    let bytes = MemoryBytes::from(443_u64);
+    for (policy, expected) in [
+        (MemoryBudget::Bytes(bytes), bytes),
+        (MemoryBudget::Unbounded, MemoryBytes::from(u64::MAX)),
+    ] {
+        let adapter = super::factory::new(policy, NoopInstruments);
+        assert_eq!(adapter.budget(), Ok(expected));
+    }
 }

@@ -1,8 +1,17 @@
 error[E0308]: mismatched types
-  --> tests/ui/fail_manifest_reader_writes_another_relation.rs:16:5
+  --> tests/ui/fail_manifest_reader_writes_another_relation.rs:11:66
    |
-16 |     read,
-   |     ^^^^ expected fn pointer, found fn item
+11 |           out.extend([ManifestEmission::<PackageDependency>::Write(WorkspaceMemberRow {
+   |  _____________________--------------------------------------------_^
+   | |                     |
+   | |                     arguments to this enum variant are incorrect
+12 | |             workspace: FileId::from(1_u32),
+13 | |             package: FileId::from(2_u32),
+14 | |         })]);
+   | |_________^ expected `PackageDependencyRow`, found `WorkspaceMemberRow`
    |
-   = note: expected fn pointer `for<'a, 'b, 'c, 'd> fn(&'a ManifestInput<'b>, &'c mut Symbols, &'d mut (dyn Rows<PackageDependencyRow> + 'd))`
-                 found fn item `for<'a, 'b, 'c, 'd> fn(&'a ManifestInput<'b>, &'c mut Symbols, &'d mut (dyn Rows<WorkspaceMemberRow> + 'd)) {read}`
+note: tuple variant defined here
+  --> src/connection/concepts/manifest/types.rs
+   |
+   |     Write(R::Row),
+   |     ^^^^^

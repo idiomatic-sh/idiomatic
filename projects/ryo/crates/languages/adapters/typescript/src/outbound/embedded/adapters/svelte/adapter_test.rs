@@ -1,10 +1,10 @@
 //! The svelte adapter's cases, and the `embedded` port's contract it runs.
-
-use super::adapter::EmbeddedSvelteAdapter;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::outbound::embedded::fixtures::contract::check;
-use crate::outbound::embedded::interface::EmbeddedPort as _;
-use crate::outbound::embedded::types::{BlockLanguage, Markup};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::syntax::types::Written;
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::embedded::interface::EmbeddedOutboundPort as _;
+use crate::outbound::embedded::types::Markup;
 
 /// What a row asks of the adapter.
 #[derive(Clone, Copy, Debug)]
@@ -13,8 +13,6 @@ enum Ask {
     Found(&'static str),
     /// Whether each block's text is the text of the file at its start.
     Aligned(&'static str),
-    /// The embedded port's contract, which every adapter holds.
-    Contract,
 }
 
 type Input = Ask;
@@ -76,30 +74,26 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Ask::Found("<script src=\"a.js\" />"),
         expect: Expect::Value(""),
     },
-    Case {
-        name: CaseName("the_adapter_holds_the_embedded_contract"),
-        word: Word::Succeeds,
-        input: || Ask::Contract,
-        expect: Expect::Value("held"),
-    },
 ];
 
 fn subject(ask: Input) -> Value {
+    let (Ask::Found(text) | Ask::Aligned(text)) = ask;
+    let mut blocks = Vec::new();
+    super::factory::new(QuietKit).blocks(Markup(text), &mut blocks);
     match ask {
-        Ask::Found(text) => Box::leak(
-            EmbeddedSvelteAdapter
-                .blocks(Markup(text))
-                .0
+        Ask::Found(_) => Box::leak(
+            blocks
                 .iter()
                 .map(|block| {
                     format!(
                         "{}:{}:{}",
-                        block.start.0,
-                        block.text.0,
-                        match block.dialect {
-                            BlockLanguage::Script => "script",
-                            BlockLanguage::TypeScript => "typed",
-                            BlockLanguage::Tsx => "tsx",
+                        usize::from(block.start),
+                        text.get(usize::from(block.start)..usize::from(block.end))
+                            .expect("script range"),
+                        match block.written {
+                            Written::Script => "script",
+                            Written::TypeScript => "typed",
+                            Written::Tsx => "tsx",
                         }
                     )
                 })
@@ -107,19 +101,11 @@ fn subject(ask: Input) -> Value {
                 .join("|")
                 .into_boxed_str(),
         ),
-        Ask::Contract => {
-            check(&EmbeddedSvelteAdapter, ".svelte");
-            "held"
-        }
-        Ask::Aligned(text) => {
-            if EmbeddedSvelteAdapter
-                .blocks(Markup(text))
-                .0
+        Ask::Aligned(_) => {
+            if blocks
                 .iter()
-                .all(|block| {
-                    text.get(block.start.0..block.start.0 + block.text.0.len())
-                        == Some(block.text.0)
-                })
+                .map(|block| text.get(usize::from(block.start)..usize::from(block.end)))
+                .eq([Some("a"), Some("b")])
             {
                 "aligned"
             } else {
@@ -131,5 +117,6 @@ fn subject(ask: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::outbound::embedded::fixtures::contract::check(&super::factory::new(QuietKit), ".svelte");
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

@@ -1,0 +1,403 @@
+description = "Each concrete *Service has an inherent new constructor accepting an Instruments-bound worker kit directly or through typed Parts."
+why = "A constructor must expose a place for the composing edge to supply its chosen kit. A generic name alone says nothing about its type. Check production service structs, receiverless new functions returning the implementing type and the bounds on the particular parameter or field used by that constructor. This check does not prove visibility, storage, wiring or per-call behavior. Environment traits must show their associated type bound locally. This is a syntactic check of written types and bounds in the same module, without macro expansion or compiler type resolution. Test guards are structural. A test atom is mandatory unless negated or inside a multi-branch choice. Feature combinations are not evaluated."
+
+query = '''
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let children = select l.parent as parent, l.ordinal as pos, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let tree = project(from="syntax-tree", columns=["id","kind","text"]);
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=cfg-tests);
+let mandatory-tests = antijoin(left=cfg-tests, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let under-test = axis(from=test-only, relation="syntax-child", direction=descendant, domain=nodes);
+let test-descendants = select related as id from under-test;
+let inactive = union(left=test-only, right=test-descendants);
+let live = antijoin(left=children, right=inactive, left-on=["id"], right-on=["id"]);
+let root = select l.id as id, r.file as file, r.id as scope, l.kind as kind from live as l join nodes as r on l.parent = r.id where glob_any(r.kind, "{source-file,item-list}");
+let structs = select l.id as id, l.file as file, l.scope as scope, r.span as span, r.name as name from root as l join "defines" as r on l.id = r.id where l.kind = "struct";
+let services = select id, file, scope, span, name from structs where glob_any(name, "?*Service");
+let parts = select id, file, scope, name from structs where glob_any(name, "*Parts");
+
+let types = select l.parent as owner, l.id as ty, r.id as path from live as l join live as r on l.id = r.parent where l.kind = "path-type" and r.kind = "path";
+let paths = select l.owner as owner, l.ty as ty, l.path as path, r.target as target from types as l join "reference" as r on l.path = r.occurrence;
+let segments = select l.ty as ty, r.id as segment from paths as l join live as r on l.path = r.parent where r.kind = "path-segment";
+let arg-lists = select l.ty as ty, r.id as list from segments as l join live as r on l.segment = r.parent where r.kind = "generic-arg-list";
+let raw-args = select l.ty as ty, r.id as arg, r.pos as pos from arg-lists as l join live as r on l.list = r.parent where glob_any(r.kind, "{type-arg,const-arg}");
+let arg-prefixes = select l.ty as ty, l.arg as arg, r.arg as prior from raw-args as l join raw-args as r on l.ty = r.ty where r.pos <= l.pos;
+let args = group-count(from=arg-prefixes, keys=["ty","arg"], count="pos", distinct="prior");
+let generic-lists = select parent as owner, id as list from live where kind = "generic-param-list";
+let raw-params = select l.owner as owner, r.id as param, r.pos as pos from generic-lists as l join live as r on l.list = r.parent where glob_any(r.kind, "{type-param,const-param}");
+let param-prefixes = select l.owner as owner, l.param as param, r.param as prior from raw-params as l join raw-params as r on l.owner = r.owner where r.pos <= l.pos;
+let params = group-count(from=param-prefixes, keys=["owner","param"], count="pos", distinct="prior");
+let names = select l.owner as owner, l.param as param, l.pos as pos, r.id as ident from params as l join live as r on l.param = r.parent where r.kind = "name";
+let words = select l.owner as owner, l.param as param, l.pos as pos, r.child as token from names as l join "syntax-child" as r on l.ident = r.parent;
+let generics = select l.owner as owner, l.param as subject, l.pos as pos, r.text as name from words as l join "syntax-tree" as r on l.token = r.id;
+let impls = select id, file, scope from root where kind = "impl";
+let foreign = select l.parent as id from "syntax-child" as l join "syntax-tree" as r on l.child = r.id where r.kind = "for-kw";
+let inherent = antijoin(left=impls, right=foreign, left-on=["id"], right-on=["id"]);
+let targets = select l.id as impl, l.scope as scope, l.file as file, r.target as target from inherent as l join paths as r on l.id = r.owner where matches(r.target, "\A(self::)?[[:word:]]+Service\z");
+let nominal = replace(from=targets, text="target", pattern="^self::", replacement="", output="name");
+let concrete = antijoin(left=nominal, right=generics, left-on=["impl","name"], right-on=["owner","name"]);
+let owners = select l.impl as impl, l.file as file, l.name as name, r.id as service from concrete as l join services as r on l.scope = r.scope and l.name = r.name;
+let lists = select parent as impl, id as list from live where kind = "assoc-item-list";
+let methods = select l.impl as impl, r.id as id from lists as l join live as r on l.list = r.parent where r.kind = "fn";
+let news = select l.impl as impl, l.id as id, r.span as span from methods as l join "defines" as r on l.id = r.id where r.name = "new";
+let candidates = select l.id as id, l.span as span, l.impl as impl, r.service as service, r.file as file, r.name as name from news as l join owners as r on l.impl = r.impl;
+let parameters = select l.parent as id, r.id as slot, r.kind as kind from live as l join live as r on l.id = r.parent where l.kind = "param-list";
+let receivers = select id from parameters where kind = "self-param";
+let static = antijoin(left=candidates, right=receivers, left-on=["id"], right-on=["id"]);
+let results = select l.parent as id, r.ty as ty, r.target as target from live as l join paths as r on l.id = r.owner where l.kind = "ret-type";
+let later = select l.arg as arg from args as l join args as r on l.ty = r.ty where l.pos > r.pos;
+let first = antijoin(left=args, right=later, left-on=["arg"], right-on=["arg"]);
+let wrapped = select l.id as id, r.arg as arg from results as l join first as r on l.ty = r.ty where matches(l.target, "(^|::)(Option|Result)\z");
+let successes = select l.id as id, r.target as target from wrapped as l join paths as r on l.arg = r.owner;
+let direct = select id, target from results;
+let returns = union(left=direct, right=successes);
+let ctors = select l.id as id, l.impl as impl, l.service as service, l.name as name, l.file as file, l.span as span from static as l join returns as r on l.id = r.id where r.target = "Self" or r.target = l.name or r.target = concat("self::",l.name);
+
+let clauses = select l.parent as owner, r.id as subject from live as l join live as r on l.id = r.parent where l.kind = "where-clause" and r.kind = "where-pred";
+let predicates = select l.owner as owner, l.subject as subject, r.target as name from clauses as l join paths as r on l.subject = r.owner;
+let inline = select owner, subject, name from generics;
+let subjects = union(left=inline, right=predicates);
+let bounds = select l.parent as subject, r.id as bound from live as l join live as r on l.id = r.parent where l.kind = "type-bound-list" and r.kind = "type-bound";
+let written = select l.subject as subject, r.target as target from bounds as l join paths as r on l.bound = r.owner;
+let namespaces = select id from nodes where glob_any(kind, "{source-file,item-list,block-expr}");
+let imports = antijoin(left="static-import", right=inactive, left-on=["occurrence"], right-on=["id"]);
+let aliases = select occurrence as id, binding, target from imports;
+let scoped-imports = axis(from=aliases, relation="syntax-child", direction=nearest-ancestor, domain=namespaces);
+let subjects-by-id = select subject as id, target from written;
+let scoped-uses = axis(from=subjects-by-id, relation="syntax-child", direction=nearest-ancestor, domain=namespaces);
+let rewrites = select l.id as subject, r.binding as binding, r.target as target from scoped-uses as l join scoped-imports as r on l.related = r.related and l.target = r.binding;
+let original = antijoin(left=written, right=rewrites, left-on=["subject","target"], right-on=["subject","binding"]);
+let imported = select subject, target from rewrites;
+let traits = union(left=original, right=imported);
+let bound = select l.owner as owner, l.name as name, r.target as target from subjects as l join traits as r on l.subject = r.subject;
+let kits = select owner, name from bound where glob_any(target, "{Instruments,*::Instruments}");
+let env-traits = select l.id as id, l.scope as scope, r.name as name from root as l join "defines" as r on l.id = r.id where l.kind = "trait";
+let env-lists = select l.scope as scope, l.name as name, r.list as list from env-traits as l join lists as r on l.id = r.impl;
+let assoc-types = select l.scope as scope, l.name as name, r.id as id from env-lists as l join live as r on l.list = r.parent where r.kind = "type-alias";
+let named-kits = select l.scope as scope, l.name as name, l.id as id from assoc-types as l join "defines" as r on l.id = r.id where r.name = "Instruments";
+let env-kits = select l.scope as scope, l.name as target from named-kits as l join traits as r on l.id = r.subject where glob_any(r.target, "{Instruments,*::Instruments}");
+let ctor-scopes = select l.id as id, r.scope as scope from methods as l join impls as r on l.impl = r.id;
+let ordinary-scopes = select id, scope from root;
+let env-scopes = union(left=ordinary-scopes, right=ctor-scopes);
+let scoped-bounds = select l.owner as owner, l.name as name, r.scope as scope, l.target as target from bound as l join env-scopes as r on l.owner = r.id;
+let envs = select l.owner as owner, l.name as name from scoped-bounds as l join env-kits as r on l.scope = r.scope and l.target = r.target;
+
+let slots = select l.id as owner, r.slot as slot from ctors as l join parameters as r on l.id = r.id where r.kind = "param";
+let records = select l.id as owner, r.id as list from parts as l join live as r on l.id = r.parent where glob_any(r.kind, "{record-field-list,tuple-field-list}");
+let fields = select l.owner as owner, r.id as slot from records as l join live as r on l.list = r.parent where glob_any(r.kind, "{record-field,tuple-field}");
+let inputs = union(left=slots, right=fields);
+let own = select owner, slot, slot as source from inputs;
+let borrowed = select l.owner as owner, l.slot as slot, r.id as source from inputs as l join live as r on l.slot = r.parent where r.kind = "ref-type";
+let sources = union(left=own, right=borrowed);
+let inputs-typed = select l.owner as owner, l.slot as slot, r.ty as ty, r.target as target from sources as l join paths as r on l.source = r.owner;
+let contexts = select id as owner, impl as scope from ctors;
+let local = select owner, owner as scope from inputs;
+let scopes = union(left=contexts, right=local);
+let resolved = select l.owner as owner, l.slot as slot, l.target as target, r.scope as scope from inputs-typed as l join scopes as r on l.owner = r.owner;
+let measured = select l.owner as owner from resolved as l join kits as r on l.scope = r.owner and l.target = r.name;
+let associated = select l.owner as owner from resolved as l join envs as r on l.scope = r.owner where l.target = concat(r.name,"::Instruments");
+let opaque = select l.owner as owner, r.id as subject from sources as l join live as r on l.source = r.parent where r.kind = "impl-trait-type";
+let opaque-kits = select l.owner as owner from opaque as l join traits as r on l.subject = r.subject where glob_any(r.target, "{Instruments,*::Instruments}");
+let explicit = union(left=measured, right=associated);
+let proven = union(left=explicit, right=opaque-kits);
+
+let bundles = select l.owner as ctor, l.ty as ty, r.file as file, l.target as target from inputs-typed as l join ctors as r on l.owner = r.id where matches(l.target, "\A(self::)?[[:word:]]*Parts\z");
+let parts-names = replace(from=bundles, text="target", pattern="^self::", replacement="", output="name");
+let scoped-parts = select l.ctor as ctor, l.ty as ty, r.scope as scope, l.name as name from parts-names as l join ctor-scopes as r on l.ctor = r.id;
+let matched = select l.ctor as ctor, l.ty as ty, r.id as parts from scoped-parts as l join parts as r on l.scope = r.scope and l.name = r.name;
+let carrying = select l.ctor as owner from matched as l join proven as r on l.parts = r.owner;
+let field-types = select l.owner as parts, r.pos as pos from inputs-typed as l join generics as r on l.owner = r.owner and l.target = r.name;
+let kit-args = select l.ctor as ctor, l.ty as ty, r.pos as pos from matched as l join field-types as r on l.parts = r.parts;
+let selected = select l.ctor as ctor, r.arg as arg from kit-args as l join args as r on l.ty = r.ty and l.pos = r.pos;
+let referenced = select l.ctor as ctor, r.id as arg from selected as l join live as r on l.arg = r.parent where r.kind = "ref-type";
+let argument-types = union(left=selected, right=referenced);
+let supplied = select l.ctor as ctor, r.target as target from argument-types as l join paths as r on l.arg = r.owner;
+let actual = select l.ctor as ctor, l.target as target, r.scope as scope from supplied as l join scopes as r on l.ctor = r.owner;
+let bound-args = select l.ctor as owner from actual as l join kits as r on l.scope = r.owner and l.target = r.name;
+let env-args = select l.ctor as owner from actual as l join envs as r on l.scope = r.owner where l.target = concat(r.name,"::Instruments");
+let typed = union(left=bound-args, right=env-args);
+let bundled = union(left=carrying, right=typed);
+let valid = union(left=proven, right=bundled);
+let missing = antijoin(left=services, right=ctors, left-on=["id"], right-on=["service"]);
+let unmeasured = antijoin(left=ctors, right=valid, left-on=["id"], right-on=["owner"]);
+let no-ctor = select file, span, name from missing;
+let no-kit = select file, span, name from unmeasured;
+let absent = extend(from=no-ctor, values={"problem":"has no production new constructor"});
+let invalid = extend(from=no-kit, values={"problem":"needs an Instruments-bound constructor argument"});
+let findings = union(left=absent, right=invalid);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "`{name}` {problem}"
+help = "Define an inherent new returning the service. Accept the worker kit directly, by reference or through a local Parts field. Bind its generic to Instruments on that constructor or its impl."
+
+[given]
+include = ["**/service.rs"]
+
+[[scenarios]]
+id = "typed-kits"
+scenario = "Owned and borrowed kits work through inline and where bounds of the actual implementation or constructor."
+given.files.'src/service.rs' = '''
+struct ReadService<I>(I);
+impl<I: Instruments> ReadService<I> { fn new(kit: I) -> Self { Self(kit) } }
+struct ScanService<K>(K);
+impl<K> ScanService<K> where K: Clone + instrumentation::Instruments { pub fn new(kit: &K) -> Self { Self(kit.clone()) } }
+struct LoadService;
+impl LoadService { fn new<'a, Worker>(kit: &'a Worker) -> LoadService where Worker: Instruments { Self } }
+struct SaveService;
+impl SaveService { fn new(kit: impl instrumentation::Instruments) -> Result<Self, Error> { Ok(Self) } }
+'''
+
+[[scenarios]]
+id = "missing-and-decoys"
+scenario = "An adjacent service, free new, trait new, receiver, wrong return type and test-only new provide no constructor."
+given.files.'src/service.rs' = '''
+struct ReadService;
+struct WriteService;
+struct ScanService;
+struct BindService;
+struct LinkService;
+struct PlanService;
+impl WriteService { fn new<I: Instruments>(kit: I) -> Self { Self } }
+fn new<I: Instruments>(kit: I) -> ReadService { ReadService }
+impl Make for ReadService { fn new<I: Instruments>(kit: I) -> Self { Self } }
+impl ScanService { fn new<I: Instruments>(&self, kit: I) -> Self { Self } }
+impl BindService { fn new<I: Instruments>(kit: I) -> Result<u32,Self> { Ok(1) } }
+#[cfg(test)] impl LinkService { fn new<I: Instruments>(kit: I) -> Self { Self } }
+impl PlanService { #[cfg(test)] fn new<I: Instruments>(kit: I) -> Self { Self } }
+#[cfg(test)] struct MockService;
+'''
+then.findings = [
+  { path = "src/service.rs", line = 1 },
+  { path = "src/service.rs", line = 3 },
+  { path = "src/service.rs", line = 4 },
+  { path = "src/service.rs", line = 5 },
+  { path = "src/service.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "unbound"
+scenario = "I and K are ordinary names. A bound on another generic, a sibling or a nested wrapper does not qualify the actual argument."
+given.files.'src/service.rs' = '''
+struct ReadService<I>(I);
+impl<I> ReadService<I> { fn new(kit: I) -> Self { Self(kit) } }
+impl<I: Instruments> ReadService<I> { fn other(&self) {} }
+struct WriteService<K>(K);
+impl<K: Iterator> WriteService<K> { fn new(kit: K) -> Self { Self(kit) } }
+struct ScanService<I, K>(I,K);
+impl<I, K> ScanService<I,K> where K: Instruments { fn new(kit: &I) -> Self { todo!() } }
+struct BindService;
+impl BindService { fn new() -> Self { Self } }
+struct RunService;
+impl RunService { fn new<I: Instruments>(unused: &PhantomData<I>) -> Self { Self } }
+struct PlanService;
+impl PlanService { fn new<K: Stores<Instruments>>(kit: K) -> Self { Self } }
+'''
+then.findings = [
+  { path = "src/service.rs", line = 2 },
+  { path = "src/service.rs", line = 5 },
+  { path = "src/service.rs", line = 7 },
+  { path = "src/service.rs", line = 9 },
+  { path = "src/service.rs", line = 11 },
+  { path = "src/service.rs", line = 13 },
+]
+
+[[scenarios]]
+id = "typed-parts"
+scenario = "Destructured Parts, a borrowed generic field and a positional type argument select their actual kit."
+given.files.'src/service.rs' = '''
+trait ReadEnv { type Instruments: Instruments; }
+struct ReadParts<E> where E: ReadEnv { instruments: E::Instruments }
+struct ReadService<E: ReadEnv>(E::Instruments);
+impl<E: ReadEnv> ReadService<E> {
+    pub fn new(ReadParts { instruments }: ReadParts<E>) -> Self { Self(instruments) }
+}
+struct ScanParts<'a, Worker: Instruments> { kit: &'a Worker }
+struct ScanService;
+impl ScanService { fn new<K: Instruments>(parts: &ScanParts<'_, K>) -> Self { Self } }
+struct LoadParts<Data, Kit> { data: Vec<Data>, instruments: Kit }
+struct LoadService<I>(I);
+impl<I> LoadService<I> where I: Instruments {
+    fn new(parts: LoadParts<String, I>) -> Self { Self(parts.instruments) }
+}
+struct EvalService<E: ReadEnv>(E::Instruments);
+impl<E> EvalService<E> where E: ReadEnv { fn new(kit: &E::Instruments) -> Self { todo!() } }
+'''
+
+[[scenarios]]
+id = "wrong-parts"
+scenario = "A phantom, unrelated type argument, sibling Parts or unbound field cannot qualify this constructor."
+given.files.'src/service.rs' = '''
+struct BadParts<I> { marker: PhantomData<I> }
+struct GoodParts<I: Instruments> { kit: I }
+struct ReadService<I>(I);
+impl<I: Instruments> ReadService<I> { fn new(parts: BadParts<I>) -> Self { todo!() } }
+struct SelectParts<Data, Kit> { marker: PhantomData<Data>, actual: Kit }
+struct SelectService<I>(I);
+impl<I: Instruments> SelectService<I> { fn new(parts: SelectParts<I, usize>) -> Self { todo!() } }
+struct RawParts<K> { raw: K }
+struct RawService<K>(K);
+impl<K> RawService<K> { fn new(parts: RawParts<K>) -> Self { Self(parts.raw) } }
+struct MissingService;
+impl MissingService { fn new(parts: OtherParts) -> Self { Self } }
+'''
+given.files.'other/service.rs' = 'struct OtherParts<I: Instruments> { kit: I }'
+then.findings = [
+  { path = "src/service.rs", line = 4 },
+  { path = "src/service.rs", line = 7 },
+  { path = "src/service.rs", line = 10 },
+  { path = "src/service.rs", line = 12 },
+]
+
+[[scenarios]]
+id = "method-boundaries"
+scenario = "Each constructor is measured separately even when another specialization or a different trait impl mentions the same parameter."
+given.files.'src/service.rs' = '''
+struct ReadService<T>(T);
+impl ReadService<u8> { pub fn new<Kit>(kit: &Kit) -> Self where Kit: Instruments { Self(0) } }
+impl ReadService<u16> { pub fn new<Kit>(kit: &Kit) -> Self where Kit: Clone { Self(0) } }
+struct ScanService<T>(T);
+impl<T: Instruments> Execute for ScanService<T> { fn run(&self) {} }
+impl<T> ScanService<T> { pub fn new(kit: T) -> Self { Self(kit) } }
+struct BuildService;
+impl BuildService { fn new<I: Instruments>(#[cfg(test)] kit: I) -> Self { Self } }
+'''
+then.findings = [
+  { path = "src/service.rs", line = 3 },
+  { path = "src/service.rs", line = 6 },
+  { path = "src/service.rs", line = 8 },
+]
+
+[[scenarios]]
+id = "typed-aliases"
+scenario = "Method bounds, imported trait aliases and named lifetime arguments still identify the actual worker kit."
+given.files.'src/service.rs' = '''
+use instrumentation::Instruments as Metrics;
+struct ReadService;
+impl ReadService { fn new<Worker: Metrics>(kit: &Worker) -> Option<Self> { Some(Self) } }
+struct WorkParts<'a, A, T> { data: &'a A, instruments: T }
+struct WorkService;
+impl WorkService {
+    fn new<'b, M>(parts: WorkParts<Vec<u8>, &'b M>) -> Self where M: Metrics { Self }
+}
+'''
+
+[[scenarios]]
+id = "data-only"
+scenario = "Standalone data, interface traits, unowned helpers and a free new elsewhere introduce no service requirement."
+given.files.'src/read/service.rs' = 'struct Options; fn new() -> Options { Options }'
+given.files.'src/read/types.rs' = 'struct DetachedService;'
+given.files.'src/read/interface.rs' = 'trait Read { fn read(&self); }'
+
+[[scenarios]]
+id = "associated-type-proof"
+scenario = "The environment itself must bind the selected type. A same-name trait in a sibling scope cannot supply that proof. Ignore test-only services."
+given.files.'src/service.rs' = '''
+trait ReadEnv { type Instruments; }
+struct ReadService<E: ReadEnv>(E::Instruments);
+impl<E: ReadEnv> ReadService<E> { fn new(kit: E::Instruments) -> Self { Self(kit) } }
+mod other {
+    trait ReadEnv { type Instruments: Instruments; }
+    struct ReadService<E: ReadEnv>(E::Instruments);
+    impl<E: ReadEnv> ReadService<E> { fn new(kit: E::Instruments) -> Self { Self(kit) } }
+}
+mod nested { struct ReadService; }
+#[cfg(test)] mod fixtures { struct FakeService; }
+'''
+then.findings = [
+  { path = "src/service.rs", line = 3 },
+  { path = "src/service.rs", line = 9 },
+]
+
+[[scenarios]]
+id = "test-environment"
+scenario = "A test-only associated type cannot prove the production constructor is measured."
+given.files.'src/service.rs' = '''
+trait ReadEnv {
+    #[cfg(test)]
+    type Instruments: Instruments;
+}
+struct ReadService<E: ReadEnv>(E::Instruments);
+impl<E: ReadEnv> ReadService<E> { fn new(kit: E::Instruments) -> Self { Self(kit) } }
+'''
+then.findings = [{ path = "src/service.rs", line = 6 }]
+
+[[scenarios]]
+id = "nested-test-guards"
+scenario = "A kit must survive nested test guards on the impl, method, parameter and imported bound. Mixed guards can still provide a production constructor."
+given.files.'src/service.rs' = '''
+struct LoadService;
+#[cfg(all(not(miri), test))] impl LoadService { fn new<K: Instruments>(kit: K) -> Self { Self } }
+struct BindService;
+impl BindService { #[cfg(all(not(any(unix, windows)), test))] fn new<K: Instruments>(kit: K) -> Self { Self } }
+struct DrawService;
+impl DrawService { fn new<K: Instruments>(#[cfg(all(any(test), unix))] kit: K) -> Self { Self } }
+struct EditService;
+#[cfg(all(any(test, unix), not(miri)))] impl EditService { fn new<K: Instruments>(kit: K) -> Self { Self } }
+#[cfg(test)] use instrumentation::Instruments as Measure;
+#[cfg(not(test))] use core::fmt::Debug as Measure;
+struct ListService;
+impl ListService { fn new<K: Measure>(kit: K) -> Self { Self } }
+'''
+then.findings = [
+  { path = "src/service.rs", line = 1 },
+  { path = "src/service.rs", line = 3 },
+  { path = "src/service.rs", line = 6 },
+  { path = "src/service.rs", line = 12 },
+]
+
+[[scenarios]]
+id = "sibling-imports"
+scenario = "An import alias identifies the instrument trait only within its declaring module."
+given.files.'src/service.rs' = '''
+mod measured {
+    use instrumentation::Instruments as Meter;
+    struct ReadService<D>(D);
+    impl<D: Meter> ReadService<D> { fn new(kit: D) -> Self { Self(kit) } }
+}
+mod unrelated {
+    use std::fmt::Debug as Meter;
+    struct WriteService<D>(D);
+    impl<D: Meter> WriteService<D> { fn new(value: D) -> Self { Self(value) } }
+}
+mod shadow {
+    use std::fmt::Debug as Instruments;
+    struct SaveService<D>(D);
+    impl<D: Instruments> SaveService<D> { fn new(value: D) -> Self { Self(value) } }
+}
+'''
+then.findings = [
+  { path = "src/service.rs", line = 9 },
+  { path = "src/service.rs", line = 14 },
+]
+
+[[scenarios]]
+id = "adjacent-bounds"
+scenario = "Resolving an alias preserves the other bounds on the same parameter."
+given.files.'src/service.rs' = '''
+use std::fmt::Debug as Trace;
+use instrumentation::Instruments as Meter;
+struct ReadService<D>(D);
+impl<D: Instruments + Trace> ReadService<D> { fn new(kit: D) -> Self { Self(kit) } }
+struct WriteService<D>(D);
+impl<D: Trace + Meter> WriteService<D> { fn new(kit: D) -> Self { Self(kit) } }
+'''
+then.findings = []

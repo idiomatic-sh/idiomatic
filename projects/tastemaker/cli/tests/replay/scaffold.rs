@@ -93,27 +93,33 @@ fn a_captured_nested_item_is_written_and_held() {
     let _: u64 = std::fs::copy(source.join("package.toml"), package.join("package.toml"))
         .expect("package.toml copied");
     for definition in [
-        "specs/collection/0.1.3",
-        "specs/item/0.1.2",
+        "specs/collection/0.1.12",
+        "specs/component-factory/0.1.5",
+        "specs/item/0.1.10",
         "templates/collections/0.1.0",
         "templates/collection/0.1.1",
+        "templates/component-constructor/0.1.3",
         "templates/constants/0.1.0",
         "templates/unit-test/0.1.0",
         "rules/case-expectation/0.1.0",
+        "rules/component-factory-shape/0.1.2",
+        "rules/component-module/0.1.0",
         "rules/error-name/0.1.0",
         "rules/factory-calls/0.1.0",
         "rules/hollow-artifacts/0.1.0",
         "rules/hollow-types/0.1.0",
         "rules/interface-shape/0.1.0",
-        "rules/kind-suffix/0.1.0",
+        "rules/kind-suffix/0.2.1",
         "rules/no-domain-aliases/0.1.0",
         "rules/no-inherent-impls/0.1.0",
         "rules/no-runtime-fixtures/0.2.0",
         "rules/orphan-rust-files/0.1.0",
         "rules/proof-beside/0.1.0",
         "rules/public-fields/0.3.0",
+        "rules/test-group-namespace/0.1.0",
         "rules/test-runners-match-rows/0.1.0",
         "rules/test-shape/0.1.0",
+        "rules/unfilled-scaffold/0.1.1",
         "rules/unit-cases/0.2.0",
         "rules/validation-at-edges/0.1.0",
     ] {
@@ -127,11 +133,13 @@ fn a_captured_nested_item_is_written_and_held() {
         directory.join("tastemaker.toml"),
         r#"workspace = { name = "nested", dependencies = [{ package = "idiomatic.arch", path = "../tastemaker" }] }
 closed = false
-specs = [{ alias = "subject", spec = "idiomatic.arch/collection", include = ["collections/{collection}"], count = 1, params = { item-trait = [] } }]
+specs = [{ alias = "subject", spec = "idiomatic.arch/collection", include = ["collections/{collection}"], count = 1, params = { item-trait = [], macros = [] } }]
 "#,
     )
     .expect("the collection placement");
     let tastemaker = env!("CARGO_BIN_EXE_tm");
+    // Exercise the current collection and item graph throughout the replay.
+    run(Command::new(tastemaker).arg("update"), &directory);
     let scaffold = || {
         run(
             Command::new(tastemaker).args([
@@ -153,11 +161,6 @@ specs = [{ alias = "subject", spec = "idiomatic.arch/collection", include = ["co
     ] {
         assert!(directory.join(path).is_file(), "missing {path}");
     }
-    std::fs::write(
-        directory.join("tastemaker.lock"),
-        "version = 1\ndependencies = [\"idiomatic.arch\"]\n\n[packages.\"idiomatic.arch\"]\npath = \"../tastemaker\"\n\n[packages.\"idiomatic.arch\".rules]\ninterface-shape = \"0.1.0\"\nkind-suffix = \"0.1.0\"\n\n[packages.\"idiomatic.arch\".specs]\ncollection = \"0.1.3\"\n",
-    )
-    .expect("seed tastemaker.lock");
     run(Command::new(tastemaker).arg("validate"), &directory);
     let printed = checked(tastemaker, &["--json", "check", "--fix"], &directory);
     let report: crate::fixes::Report =

@@ -1,27 +1,35 @@
 //! The current public Prepare and Run services and the package's existing store/provider fixture.
 use crate::{
-    builder,
     ordered_study::{Layout, Operation, Phase, SPELLINGS, Study},
+    run_factory,
     tables::TestTable,
     test_operations,
 };
 use instrumentation::Off;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort;
 use ryo_operators::{
-    NodeTable, OperatorCall, OperatorCatalog as _, OperatorCatalogService, OperatorName, PlanInput,
+    operator_catalog::interface::OperatorCatalogServicePort as _,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    prepare::types::PlanInput, run::types::NodeTable,
 };
-use ryo_symbols::{Dictionary, Intern as _};
-use ryo_table::StoredRead as _;
+use ryo_symbols::intern::{interface::InternServicePort as _, types::Dictionary};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use std::io;
 
 /// Restore the same three exact byte strings in both runs.
 fn dictionary() -> (Dictionary, [u64; 3]) {
-    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
-    let ids = SPELLINGS.map(|spelling| u64::from(u32::from(words.intern(spelling.into()))));
+    let dictionaries = crate::kernel_fixture::symbols(Off);
+    let mut words = dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let ids = SPELLINGS
+        .map(|spelling| u64::from(u32::from(dictionaries.intern(&mut words, spelling.into()))));
     (words, ids)
 }
 /// Run the current public preparation and execution against the common row oracle.
 pub(super) fn study(study: &Study) -> io::Result<()> {
-    let catalog = OperatorCatalogService::new(Off);
+    let catalog = ryo_operators::operator_catalog::factory::new(
+        ryo_operators::operator_catalog::concepts::operator_bindings::factory::new(Off),
+        Off,
+    );
     let operation = match study.operation {
         Operation::Dfs => OperatorName::OrderedDfs,
         Operation::Match => OperatorName::OrderedMatch,
@@ -63,7 +71,9 @@ pub(super) fn study(study: &Study) -> io::Result<()> {
     let prepare = || {
         let (words, ids) = dictionary();
         assert_eq!(symbols, ids, "preparation changed symbol identities");
-        builder::using_dictionary(
+        run_factory::using_dictionary(
+            run_factory::empty_tree(),
+            crate::kernel_fixture::symbols(Off),
             &[(&call, &inputs)],
             &[shape.clone(), shape.clone()],
             vec![source.clone(), source.clone()],
@@ -72,8 +82,8 @@ pub(super) fn study(study: &Study) -> io::Result<()> {
         )
         .map_err(io::Error::other)
     };
-    let execute = |work: &mut builder::Work<Off>, verify: bool| {
-        let answer = builder::execute(work).map_err(io::Error::other)?;
+    let execute = |work: &mut run_factory::Work<_, _, _>, verify: bool| {
+        let answer = run_factory::execute(work).map_err(io::Error::other)?;
         let NodeTable::Materialized(table) = &answer else {
             return Err(io::Error::other("ordered study returned no rows"));
         };
@@ -86,7 +96,7 @@ pub(super) fn study(study: &Study) -> io::Result<()> {
         }
         let count = usize::from(table.rows());
         drop(std::hint::black_box(answer));
-        ryo_operators::run::service::ended(&mut work.worker);
+        WorkerFrameServicePort::ended(&mut work.worker);
         Ok(count)
     };
     let mut work = prepare()?;

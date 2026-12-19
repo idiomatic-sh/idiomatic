@@ -1,6 +1,8 @@
 //! File-anchoring rules, base scopes, and per-file slice eligibility.
 
-pub(crate) mod service;
+pub mod factory;
+pub mod interface;
+mod service;
 #[cfg(test)]
 mod service_test;
-pub(crate) mod types;
+pub mod types;

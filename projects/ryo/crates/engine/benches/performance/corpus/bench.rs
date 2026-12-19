@@ -1,10 +1,21 @@
 //! engine's corpus workload.
-
-use ryo_language::{FileTreeWriter, KindBits, NO_FIELD, NameText, Offset, TreeWrite as _};
-use ryo_relations::{Catalog as _, CatalogService, Relation};
-use ryo_replay::{Capture, OperationId, OracleChecks, ReplayError};
-use ryo_table::{ColumnName, Shape, ShapeColumn};
-use ryo_tree::{DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, TreeImpact};
+use crate::graph;
+use core::fmt::Display;
+use core::str::{FromStr, Split};
+use instrumentation::Off;
+use ryo_language::FieldCode;
+use ryo_language::KindBits;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort as IdentifierTest;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::catalog::types::Relation;
+use ryo_replay::{Capture, Counterexample, OperationId, OracleChecks, ReplayError};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{ColumnName, ShapeColumn};
+use ryo_tree::tree_read::types::{DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, TreeImpact};
 
 /// One preorder tree event `(tag, kind, start, end, text)` decoded from `RYOENG01`.
 #[derive(Clone, Debug)]
@@ -55,10 +66,10 @@ fn decode_hex(hex: &str) -> Result<Vec<u8>, ReplayError> {
 }
 
 /// Parses one integer field from `parts`.
-fn next_int<T>(parts: &mut core::str::Split<'_, char>) -> Result<T, ReplayError>
+fn next_int<T>(parts: &mut Split<'_, char>) -> Result<T, ReplayError>
 where
-    T: core::str::FromStr,
-    T::Err: core::fmt::Display,
+    T: FromStr,
+    T::Err: Display,
 {
     parts
         .next()
@@ -154,7 +165,7 @@ pub(crate) fn check_all(checks: &mut OracleChecks, names: &[&str], exp: &[u64], 
 }
 
 /// Writes one corpus file's preorder events into `writer`.
-pub(crate) fn write_file_tree(writer: &mut FileTreeWriter<'_>, events: &[TreeEvent]) {
+pub(crate) fn write_file_tree(writer: &mut impl TreeRead, events: &[TreeEvent]) {
     let meta = DiagnosticMetadata {
         phase: DiagnosticPhase::Parse,
         impact: TreeImpact::Incomplete,
@@ -167,9 +178,15 @@ pub(crate) fn write_file_tree(writer: &mut FileTreeWriter<'_>, events: &[TreeEve
             Offset::from(*end),
         );
         match *tag {
-            0 => writer.enter_node(kb, NO_FIELD, st),
-            1 => writer.token(kb, NO_FIELD, st, en),
-            2 => writer.decoded_token(kb, NO_FIELD, st, en, NameText::from(text.as_str())),
+            0 => writer.enter_node(kb, FieldCode::NO_FIELD, st),
+            1 => writer.token(kb, FieldCode::NO_FIELD, st, en),
+            2 => writer.decoded_token(
+                kb,
+                FieldCode::NO_FIELD,
+                st,
+                en,
+                NameText::from(text.as_str()),
+            ),
             3 => writer.leave_node(en),
             _ => writer.diagnose_with_metadata(st, en, NameText::from(text.as_str()), meta),
         }
@@ -178,12 +195,13 @@ pub(crate) fn write_file_tree(writer: &mut FileTreeWriter<'_>, events: &[TreeEve
 
 /// Builds the catalog [`Shape`] of a built-in relation.
 pub(crate) fn relation_shape(rel: Relation) -> Shape {
-    let cols: Vec<_> = CatalogService
+    let catalog = graph::relations(Off);
+    let cols: Vec<_> = catalog
         .columns(rel)
         .iter()
         .map(|&col| ShapeColumn {
-            name: ColumnName::from(<&str>::from(CatalogService.column_name(col)).to_owned()),
-            kind: CatalogService.kind(col),
+            name: ColumnName::from(<&str>::from(catalog.column_name(col)).to_owned()),
+            kind: catalog.kind(col),
         })
         .collect();
     Shape::from(cols)
@@ -219,3 +237,120 @@ pub(crate) fn synthetic_file(idx: u32, present_word: &str) -> FixtureFile {
         ],
     }
 }
+
+/// Captured totals and the file identity of each scan or join projection.
+#[derive(Eq, PartialEq)]
+pub(crate) struct ProjectionAnswers<T, const N: usize> {
+    /// Aggregate counts checked separately from the projected values.
+    pub(crate) counts: [u64; N],
+    /// File paths with the values expected from each file.
+    pub(crate) rows: Vec<(String, T)>,
+}
+
+impl<Owner: ?Sized, T, const N: usize> Counterexample<Owner> for ProjectionAnswers<T, N> {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        // Change a path without touching its cells, the row count or any totals.
+        Counterexample::<Owner>::change(&mut self.rows)
+    }
+}
+
+/// Each file has an all-token projection, a literal filter, and a carried rule.
+pub(crate) type PublishedRows = [Vec<[u64; 5]>; 3];
+
+/// Derive the two local projections directly from the capture, independently of
+/// the language walker, screen proofs, evaluator and table codecs.
+pub(crate) fn expected_rows(
+    file: &FixtureFile,
+    ordinal: usize,
+    literal: &[u8],
+) -> Result<PublishedRows, ReplayError> {
+    let ordinal = u32::try_from(ordinal).map_err(|err| ReplayError::new(err.to_string()))?;
+    let file_id = u64::from(ordinal);
+    let mut rows = [Vec::new(), Vec::new(), Vec::new()];
+    // Tree positions assign all nodes first, then tokens in capture order.
+    let mut position = u64::try_from(file.events.iter().filter(|event| event.0 == 0).count())
+        .map_err(|err| ReplayError::new(err.to_string()))?;
+    let offset =
+        |value: u32| usize::try_from(value).map_err(|err| ReplayError::new(err.to_string()));
+    for event in &file.events {
+        if matches!(event.0, 1 | 2) {
+            let (start, end) = (event.2, event.3);
+            let text = file
+                .source
+                .get(offset(start)?..offset(end)?)
+                .ok_or_else(|| ReplayError::new("token outside source"))?;
+            let prefix = file
+                .source
+                .get(..offset(start)?)
+                .ok_or_else(|| ReplayError::new("token outside source"))?;
+            let prefix = String::from_utf8_lossy(prefix);
+            let mut lines = prefix.split('\n');
+            let column = lines.next_back().map_or(0, |tail| tail.chars().count()) + 1;
+            let line = lines.count() + 1;
+            let row = [
+                (file_id << u32::BITS) | position,
+                file_id,
+                (u64::from(start) << u32::BITS) | u64::from(end),
+                u64::try_from(line).map_err(|err| ReplayError::new(err.to_string()))?,
+                u64::try_from(column).map_err(|err| ReplayError::new(err.to_string()))?,
+            ];
+            rows[0].push(row);
+            if text == literal {
+                rows[1].push(row);
+            }
+
+            position += 1;
+        }
+    }
+    Ok(rows)
+}
+
+/// Branch selected from the original capture before running the production service.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Branch {
+    /// Whole file with a literal match.
+    Match,
+    /// Whole file with no literal match.
+    Miss,
+    /// Diagnostic forces both direct screen bindings to run.
+    Recovered,
+}
+
+/// Rebase one original file to ordinal zero, preserving its syntax, bytes and links.
+pub(crate) fn select_file(
+    capture: &Capture,
+    branch: Branch,
+) -> Result<(String, FixtureFile), ReplayError> {
+    let fixture = decode_capture(capture)?;
+    for file in fixture.files {
+        let rows = expected_rows(&file, 0, fixture.present_word.as_bytes())?;
+        let actual = if file.events.iter().any(|event| event.0 == 4) {
+            Branch::Recovered
+        } else if rows[1].is_empty() {
+            Branch::Miss
+        } else {
+            Branch::Match
+        };
+        if actual == branch && !rows[0].is_empty() {
+            return Ok((fixture.present_word, file));
+        }
+    }
+    Err(ReplayError::new("capture lacks the selected file branch"))
+}
+
+/// Identifier classifier accepting every non-empty word for word-clause screening.
+pub(crate) struct AllIdentifiers;
+impl IdentifierTest for AllIdentifiers {
+    fn classify(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (text, slot) in texts.iter().zip(out.iter_mut()) {
+            *slot = if <&str>::from(*text).is_empty() {
+                WordForm::NotIdentifier
+            } else {
+                WordForm::Identifier
+            };
+        }
+    }
+}
+
+/// Static identifier classifier reference for screen preparation.
+pub(crate) static ALL_IDENTIFIERS: AllIdentifiers = AllIdentifiers;

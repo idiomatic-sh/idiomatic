@@ -1,9 +1,9 @@
 //! Independent distinct cells guard the public binding fact layout.
-use super::super::interface::RelationsItem as _;
-use super::item::{BindingEvent, BindingEventRow};
-use crate::Symbol;
-use crate::{FileId, Integer, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::BindingEventRow;
+use crate::cells::types::{FileId, Integer, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn distinct_identities_and_state_preserve_their_columns() {
@@ -18,7 +18,7 @@ fn distinct_identities_and_state_preserve_their_columns() {
         CellWord::from(47_244_640_269_u64),
         CellWord::from(17_u64),
     ];
-    let actual = BindingEvent::words(BindingEventRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(BindingEventRow {
         occurrence: NodeId::from(3_u64),
         name: Symbol::from(5_u32),
         scope: NodeId::from(7_u64),

@@ -1,32 +1,40 @@
 #![cfg(test)]
 //! Exercise the public symbols data, traits and service functions from an external crate.
-use ryo_symbols::{
-    BodyMatch, Dictionary, FrozenDictionary, Intern, Lookup, TextBytes, TextCount, TextId,
-    TextLookup,
-};
-use ryo_symbols::{intern::service as intern, lookup::service as lookup};
-use std::collections::HashMap;
 
+use instrumentation::Off;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::{
+    BodyMatch, FrozenDictionary, TextBytes, TextCount, TextId, TextLookup,
+};
+use std::fmt::Debug;
+use std::hash::Hash;
 /// packet.rs:103-119. A layer exposes its base identity and lends spellings for interning in a seeded dictionary.
 fn layered_lookup_and_seeded_intern(words: &mut Dictionary, text: TextBytes<'_>) {
-    let id = words.intern(text);
-    let frozen = intern::share(words);
-    let mut layer = intern::layer(&frozen);
+    let symbols = {
+        let history = ryo_symbols::history::factory::new(Off);
+        let lookup = ryo_symbols::lookup::factory::new(Off, history);
+        ryo_symbols::factory::new(Off, lookup)
+    };
+    let id = symbols.intern(words, text);
+    let frozen = symbols.share(words);
+    let mut layer = symbols.layer(&frozen);
     assert_eq!(
-        lookup::same(intern::base(&layer), &frozen),
+        BodyMatch::from((symbols.base(&layer), &frozen)),
         BodyMatch::Shared,
         "layer retains its base"
     );
-    let mut seeded = intern::seeded(&frozen);
+    let mut seeded = symbols.seeded(&frozen);
     assert_eq!(
-        seeded.intern(layer.text(id)),
+        symbols.intern(&mut seeded, symbols.text(&layer, id)),
         id,
         "seeded caller reuses the frozen ID"
     );
-    intern::clear(&mut layer);
+    symbols.clear(&mut layer);
     assert_eq!(
-        intern::freeze(layer).count(),
-        frozen.count(),
+        symbols.count(&symbols.freeze(layer)),
+        symbols.count(&frozen),
         "cleared layer retains its base"
     );
 }
@@ -35,7 +43,7 @@ fn layered_lookup_and_seeded_intern(words: &mut Dictionary, text: TextBytes<'_>)
 fn root_contract(raw: u32, bytes: &[u8]) {
     fn copied<T>(value: T) -> T
     where
-        T: Copy + std::fmt::Debug + Eq + std::hash::Hash,
+        T: Copy + Debug + Eq + Hash,
     {
         value
     }
@@ -45,12 +53,15 @@ fn root_contract(raw: u32, bytes: &[u8]) {
     {
         value
     }
+    let symbols = {
+        let history = ryo_symbols::history::factory::new(Off);
+        let lookup = ryo_symbols::lookup::factory::new(Off, history);
+        ryo_symbols::factory::new(Off, lookup)
+    };
     let frozen = FrozenDictionary::default();
-    let mut words = intern::layer(&frozen);
+    let mut words = symbols.layer(&frozen);
     let id = ordered(copied(TextId::from(raw)));
-    let count = ordered(copied(lookup::count_from_le_bytes(
-        u64::from(raw).to_le_bytes(),
-    )));
+    let count = ordered(copied(TextCount::from(u64::from(raw).to_le_bytes())));
     assert_eq!(
         u32::from(id),
         raw,
@@ -68,18 +79,18 @@ fn root_contract(raw: u32, bytes: &[u8]) {
         "text conversion retains the bytes"
     );
     assert_eq!(
-        ordered(copied(lookup::same(&frozen, &frozen.clone()))),
+        ordered(copied(BodyMatch::from((&frozen, &frozen.clone())))),
         BodyMatch::Shared,
         "clone shares its snapshot"
     );
     assert_eq!(
-        copied(frozen.find(text)),
+        copied(symbols.find(&frozen, text)),
         TextLookup::Missing,
         "base is empty"
     );
-    let assigned = words.intern(text);
+    let assigned = symbols.intern(&mut words, text);
     assert_eq!(
-        words.find(text),
+        symbols.find(&words, text),
         TextLookup::Found(assigned),
         "caller can query its new ID"
     );
@@ -108,103 +119,15 @@ fn auto_traits() {
 /// Exercise the coordinator's snapshot and worker's seeded layer as a downstream application.
 #[test]
 fn caller_uses_the_public_data_and_service_contracts() {
+    let symbols = {
+        let history = ryo_symbols::history::factory::new(Off);
+        let lookup = ryo_symbols::lookup::factory::new(Off, history);
+        ryo_symbols::factory::new(Off, lookup)
+    };
     auto_traits();
     root_contract(7, b"entry");
-    let mut words = intern::layer(&FrozenDictionary::default());
+    let mut words = symbols.layer(&FrozenDictionary::default());
     layered_lookup_and_seeded_intern(&mut words, TextBytes::from(b"entry".as_slice()));
-}
-
-/// Finding 23, finish.rs:308-309. A separate crate can implement both traits using owned spellings and an ordinary index.
-#[derive(Default)]
-struct LocalWords {
-    /// Owns the bytes lent by text, including reserved spellings.
-    slots: Vec<Box<[u8]>>,
-    /// Contains only ordinary ids.
-    ids: HashMap<Box<[u8]>, TextId>,
-}
-
-impl Lookup for LocalWords {
-    fn count(&self) -> TextCount {
-        TextCount::from(u64::try_from(self.slots.len()).expect("bounded slots"))
-    }
-    fn find(&self, text: TextBytes<'_>) -> TextLookup {
-        let bytes: &[u8] = text.into();
-        self.ids
-            .get(bytes)
-            .copied()
-            .map_or(TextLookup::Missing, TextLookup::Found)
-    }
-    fn text(&self, id: TextId) -> TextBytes<'_> {
-        let slot = usize::try_from(u32::from(id))
-            .ok()
-            .and_then(|index| self.slots.get(index));
-        TextBytes::from(slot.map_or(&[][..], |bytes| bytes.as_ref()))
-    }
-}
-
-impl Intern for LocalWords {
-    fn intern(&mut self, text: TextBytes<'_>) -> TextId {
-        if let TextLookup::Found(id) = self.find(text) {
-            return id;
-        }
-        let id = TextId::from(ordinary_slot(u64::from(self.count())));
-        let bytes: &[u8] = text.into();
-        self.slots.push(bytes.into());
-        assert!(
-            self.ids.insert(bytes.into(), id).is_none(),
-            "only ordinary misses assign an ID"
-        );
-        id
-    }
-    fn reserve(&mut self, text: TextBytes<'_>) -> TextId {
-        let raw = reserved_slot(u64::from(self.count()));
-        let bytes: &[u8] = text.into();
-        self.slots.push(bytes.into());
-        TextId::from(raw)
-    }
-    fn intern_all<B, E>(
-        &mut self,
-        words: impl IntoIterator<Item = Result<B, E>>,
-        mut emit: impl FnMut(TextId),
-    ) -> Result<(), E>
-    where
-        B: AsRef<[u8]>,
-    {
-        for word in words {
-            emit(self.intern(TextBytes::from(word?.as_ref())));
-        }
-        Ok(())
-    }
-}
-
-/// finish.rs:2358-2362. The same caller records poll/emit order on `LocalWords` and the real backend.
-#[test]
-fn generic_dictionary_contract() {
-    fn exercise(words: &mut impl Intern) {
-        let x = TextBytes::from(&b"x"[..]);
-        let reserved = words.reserve(x);
-        assert_eq!(words.find(x), TextLookup::Missing);
-        let events = std::cell::RefCell::new(Vec::new());
-        let mut ids = Vec::new();
-        let input = [Ok(&b"x"[..]), Ok(&b"x"[..]), Err("stop"), Ok(&b"tail"[..])];
-        let result = words.intern_all(
-            input
-                .into_iter()
-                .inspect(|_| events.borrow_mut().push("poll")),
-            |id| {
-                events.borrow_mut().push("emit");
-                ids.push(id);
-            },
-        );
-        assert_eq!(result, Err("stop"));
-        assert_eq!(*events.borrow(), ["poll", "emit", "poll", "emit", "poll"]);
-        assert_eq!(ids.len(), 2);
-        assert_eq!(ids[0], ids[1]);
-        assert_ne!(ids[0], reserved);
-        assert_eq!(words.find(x), TextLookup::Found(ids[0]));
-    }
-    exercise(&mut LocalWords::default());
-    exercise(&mut intern::layer(&FrozenDictionary::default()));
 }
 
 /// U6, finish.rs:471. Ordinary insertion checks the current slot after a membership miss.

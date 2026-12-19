@@ -1,16 +1,23 @@
 //! One parsed brace-format field, preserving order and its format-spec parent.
-use crate::cells::types::{FileId, Flag, Integer, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::BraceFormatField;
 
-/// `brace-format-field`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct BraceFormatField;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = BraceFormatField;
+}
 
 /// The declaration of `brace-format-field`.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! brace_format_field {
+    (@marker) => {
+        /// `brace-format-field`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct BraceFormatField;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -52,4 +59,3 @@ macro_rules! brace_format_field {
         }
     };
 }
-brace_format_field!(row_types);

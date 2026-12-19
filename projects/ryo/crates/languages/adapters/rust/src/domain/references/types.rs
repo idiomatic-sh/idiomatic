@@ -1,21 +1,14 @@
 //! The types of the `references` concept: plain data, public fields and derives, with no constructor and no inherent impl.
+use ryo_language::Position;
+use ryo_language::Symbol;
 
 /// What a call calls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Called {
     /// The element that writes the callee: the path of a call, the name of a method call.
-    pub callee: ryo_language::Position,
+    pub callee: Position,
     /// The name it is called by.
-    pub target: ryo_language::Symbol,
-}
-
-/// Whether a path writes exactly one name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Singleness {
-    /// It writes one.
-    Single,
-    /// It writes none, or several.
-    Several,
+    pub target: Symbol,
 }
 
 /// Whether a path is a use of a name.

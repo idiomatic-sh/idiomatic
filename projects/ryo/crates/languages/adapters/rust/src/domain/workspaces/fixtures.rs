@@ -1,21 +1,20 @@
 //! The test support of the `workspaces` concept: a repository held in memory that answers what a pass of the domain wants, and a
 //! pass run again until it wants nothing.
 
-use crate::domain::paths::interface::Paths as _;
-use crate::domain::paths::service::PathsService;
+use crate::domain::paths::interface::PathsServicePort as _;
 use crate::domain::paths::types::Settlement;
-use crate::domain::workspaces::interface::Workspaces as _;
-use crate::domain::workspaces::service::WorkspacesService;
+use crate::domain::workspaces::interface::WorkspacesServicePort as _;
 
 use crate::domain::workspaces::types::{Looking, Reason};
-use crate::outbound::conditions::factory::cargo_platform;
-use crate::outbound::conditions::interface::ConditionsPort as _;
-use crate::outbound::manifest::factory::toml;
-use crate::outbound::manifest::interface::ManifestPort as _;
-use crate::outbound::pattern_matching::factory::globset;
-use crate::outbound::pattern_matching::interface::PatternMatchingPort as _;
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::conditions::adapters::cargo_platform;
+use crate::outbound::conditions::interface::ConditionsOutboundPort as _;
+use crate::outbound::manifest::adapters::toml;
+use crate::outbound::manifest::interface::ManifestOutboundPort as _;
+use crate::outbound::pattern_matching::adapters::globset;
+use crate::outbound::pattern_matching::interface::PatternMatchingOutboundPort as _;
 use crate::outbound::repository::fixtures::fake::RepositoryFake;
-use crate::outbound::repository::interface::RepositoryPort as _;
+use crate::outbound::repository::interface::RepositoryOutboundPort as _;
 
 /// The files of a repository: path and text.
 pub(crate) type Files = &'static [(&'static str, &'static str)];
@@ -28,18 +27,22 @@ pub(crate) fn answering<T>(files: Files, mut pass: impl FnMut(&mut Looking) -> T
             .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
             .collect(),
     };
+    let workspaces = crate::factory::workspaces(QuietKit);
+    let manifest = toml::factory::new(QuietKit);
+    let matcher = globset::factory::new(QuietKit);
+    let conditions = cargo_platform::factory::new(QuietKit);
     let mut looking = Looking::default();
     loop {
         let result = pass(&mut looking);
-        if WorkspacesService.settled(&looking) == Settlement::Settled {
+        if workspaces.settled(&looking) == Settlement::Settled {
             return result;
         }
         for path in std::mem::take(&mut looking.manifests.wanted) {
-            let told = PathsService
+            let told = crate::domain::paths::factory::new(QuietKit)
                 .present(fake.text(&path))
                 .ok_or_else(|| Reason(path.0.clone()))
                 .and_then(|text| {
-                    toml()
+                    manifest
                         .read(&text)
                         .map_err(|error| Reason(error.to_string().into()))
                 });
@@ -60,7 +63,7 @@ pub(crate) fn answering<T>(files: Files, mut pass: impl FnMut(&mut Looking) -> T
                 std::mem::take(&mut looking.matches.wanted)
                     .into_iter()
                     .map(|comparison| {
-                        let matching = globset()
+                        let matching = matcher
                             .matches(&comparison.pattern, &comparison.name)
                             .map_err(|err| Reason(err.to_string().into()));
                         (comparison, matching)
@@ -75,9 +78,24 @@ pub(crate) fn answering<T>(files: Files, mut pass: impl FnMut(&mut Looking) -> T
             std::mem::take(&mut looking.platforms.wanted)
                 .into_iter()
                 .map(|platform| {
-                    let shown = cargo_platform().show(&platform);
+                    let shown = conditions.show(&platform);
                     (platform, shown)
                 }),
         );
     }
 }
+
+/// Workspace with a member that brings in a second member via a path dependency.
+pub(crate) const PATH_MEMBER: Files = &[
+    ("Cargo.toml", "[workspace]\nmembers = [\"app\"]\n"),
+    (
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nhelper = { path = \"../helper\", optional = true }\n[target.'cfg( all( unix, target_pointer_width = \"64\" ) )'.dev-dependencies]\nhelper = { path = \"../helper\" }\n",
+    ),
+    ("app/src/lib.rs", ""),
+    (
+        "helper/Cargo.toml",
+        "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n",
+    ),
+    ("helper/src/lib.rs", ""),
+];

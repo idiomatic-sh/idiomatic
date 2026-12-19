@@ -1,5 +1,13 @@
-//! The names of the `syntax` concept: the built-in macros whose arguments are never code, and the reasons no relation models a kind of the
-//! trees, which `sample` gives: those only the fixtures read are built with them.
+//! Syntax tree properties, macro expansion policy and coverage reasons.
+
+use ryo_language::PropertyId;
+
+/// Numeric kind stored on a literal node (`integer` or `float`).
+pub(crate) const NUMERIC_KIND: PropertyId = PropertyId(1_u16);
+/// Base-10 digits of an integer or the binary64 spelling of a float.
+pub(crate) const NUMERIC_VALUE: PropertyId = PropertyId(2_u16);
+/// The type suffix written after a literal's digits such as `u8` or `f32`.
+pub(crate) const NUMERIC_SUFFIX: PropertyId = PropertyId(3_u16);
 
 /// The built-in macros whose arguments are never code: they read their tokens as text, a configuration predicate, a path or an
 /// assembly template, so no expression in them is evaluated. The syntax port reads the token tree of a call of any other macro again

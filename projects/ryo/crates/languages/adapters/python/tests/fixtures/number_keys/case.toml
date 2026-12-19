@@ -1,0 +1,31 @@
+corpus_revision = "edf5bf82489c98d1614ddce5a4fd70364ce67f3e"
+engine_revision = "edf5bf82489c98d1614ddce5a4fd70364ce67f3e"
+producer = "Typed Python ConstantKey rows for a single linked ConstantNumbersService.float_key call."
+
+[[files]]
+path = "input.txt"
+roles = ["input"]
+sha256 = "24b4d252ada5291dc359c87c956e9616a2cfc567dc544e3991516400627d9325"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "4c463dfbe0bc03fc9b010e78732428719831fb1b37618ee43cd2948882302b77"
+
+[components]
+"numbers.float_key" = "src/domain/constant_numbers/service.rs"
+
+[operations]
+"numbers.float_key" = 1
+
+[entry_clocks]
+"numbers.float_key" = "ryo_python::domain::constant_numbers::service::ConstantNumbersService.float_key"
+
+[expected_outputs]
+"numbers.float_key" = ["decoded-rows"]
+
+[[points]]
+operation = "numbers.float_key"
+point = "ryo_python::domain::constant_numbers::service::ConstantNumbersService.float_key"
+calls = 1
+counts = {}

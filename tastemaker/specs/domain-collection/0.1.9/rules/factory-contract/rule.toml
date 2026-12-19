@@ -1,0 +1,61 @@
+description = "Keep the collection’s declared item contract and its request and output bindings visible in each opaque return."
+why = "An unrelated Item bound cannot serve the consumer. Rust checks the binding types and the implementation, while this rule checks the written contract name and the associated type equalities a caller needs."
+query = '''
+let nodes = select id, file, kind, span from "syntax-tree" where text = "";
+let children = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let declarations = select id, file, name from "defines" where kind = "trait" and ends_with(name, "Item") and ends_with(file, "interface.rs");
+let contracts = replace(from=declarations, text="file", pattern="interface[.]rs$", replacement="", output="owner");
+let bodies = select l.id as trait, r.id as body from contracts as l join children as r on l.id = r.parent where r.kind = "assoc-item-list";
+let aliases = select l.trait as trait, r.id as id from bodies as l join children as r on l.body = r.parent where r.kind = "type-alias";
+let parameters = select l.trait as trait, r.name as name from aliases as l join "defines" as r on l.id = r.id where glob_any(r.name, "{Request,Output}");
+let constructors = select id, file, span from "function" where name = "new" and ends_with(file, "/factory.rs");
+let factories = replace(from=constructors, text="file", pattern="[^/]+/factory[.]rs$", replacement="", output="owner");
+let expected = select l.id as id, l.file as file, l.span as span, r.id as trait, r.name as name from factories as l join contracts as r on l.owner = r.owner;
+let returns = select l.id as id, r.id as ret from expected as l join children as r on l.id = r.parent where r.kind = "ret-type";
+let handles = select l.id as id, r.id as ty from returns as l join children as r on l.ret = r.parent where r.kind = "impl-trait-type";
+let bounds = select l.id as id, r.id as list from handles as l join children as r on l.ty = r.parent where r.kind = "type-bound-list";
+let traits = select l.id as id, r.id as bound from bounds as l join children as r on l.list = r.parent where r.kind = "type-bound";
+let paths = select l.id as id, r.id as path from traits as l join children as r on l.bound = r.parent where r.kind = "path-type";
+let names = select l.id as id, r.id as path from paths as l join children as r on l.path = r.parent where r.kind = "path";
+let segments = select l.id as id, r.id as segment from names as l join children as r on l.path = r.parent where r.kind = "path-segment";
+let tokens = select l.parent as parent, r.text as text from "syntax-child" as l join "syntax-tree" as r on l.child = r.id where r.text != "";
+let labels = select l.parent as parent, r.text as name from children as l join tokens as r on l.id = r.parent where l.kind = "name-ref";
+let offered = select l.id as id, l.segment as segment, r.name as name from segments as l join labels as r on l.segment = r.parent;
+let correct = select l.id as id, l.segment as segment from offered as l join expected as r on l.id = r.id and l.name = r.name;
+let lists = select l.id as id, r.id as list from correct as l join children as r on l.segment = r.parent where r.kind = "generic-arg-list";
+let args = select l.id as id, r.id as arg from lists as l join children as r on l.list = r.parent where r.kind = "assoc-type-arg";
+let equalities = select l.id as id, l.arg as arg from args as l join tokens as r on l.arg = r.parent where r.text = "=";
+let bound = select l.id as id, r.name as name from equalities as l join labels as r on l.arg = r.parent;
+let needed = select l.id as id, r.name as name from expected as l join parameters as r on l.trait = r.trait;
+let missing = antijoin(left=needed, right=bound, left-on=["id", "name"], right-on=["id", "name"]);
+let wrong = antijoin(left=expected, right=correct, left-on=["id"], right-on=["id"]);
+let incomplete = select l.file as file, l.span as span from expected as l join missing as r on l.id = r.id;
+let mismatch = project(from=wrong, columns=["file", "span"]);
+let violations = union(left=mismatch, right=incomplete);
+emit violations subject file key(span);
+'''
+[diagnostic]
+primary = "span"
+message = "The factory must expose its collection’s item contract and its request and output types."
+help = "For FeesItem with associated Request and Output types, return impl FeesItem<Request = Tier, Output = Fee>."
+
+[given]
+include = ["**/*.rs"]
+files.'fees/interface.rs' = 'pub trait FeesItem { type Request; type Output; fn apply(&self, request: Self::Request) -> Self::Output; }'
+
+[[scenarios]]
+id = "bound"
+scenario = "Qualified paths and explicit bindings preserve the caller’s types."
+given.files.'fees/flat/factory.rs' = 'pub(crate) fn new(schedule: S) -> impl super::super::interface::FeesItem<Request = Tier, Output = Fee> { FlatItem::new(schedule) }'
+
+[[scenarios]]
+id = "wrong"
+scenario = "An unrelated trait, a hidden output and a bound without equality do not expose the contract."
+given.files.'fees/flat/factory.rs' = 'pub(crate) fn new(schedule: S) -> impl OtherItem<Request = Tier, Output = Fee> { FlatItem::new(schedule) }'
+given.files.'fees/level/factory.rs' = 'pub(crate) fn new(schedule: S) -> impl FeesItem<Request = Tier> { LevelItem::new(schedule) }'
+given.files.'fees/other/factory.rs' = 'pub(crate) fn new(schedule: S) -> impl FeesItem<Request: Copy, Output = Fee> { OtherItem::new(schedule) }'
+then.findings = [
+  { path = "fees/flat/factory.rs", line = 1 },
+  { path = "fees/level/factory.rs", line = 1 },
+  { path = "fees/other/factory.rs", line = 1 },
+]

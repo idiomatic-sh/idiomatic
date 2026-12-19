@@ -1,21 +1,23 @@
 //! The types of the `bindings` concept: plain data, public fields and derives, with no constructor and no inherent impl.
+use ryo_language::Position;
+use ryo_language::Symbol;
 
 /// What a parameter binds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Binding {
     /// The element that stands for the parameter: its name, or the parameter when it has none.
-    pub id: ryo_language::Position,
+    pub id: Position,
     /// The name; none for a parameter that binds no name.
-    pub name: ryo_language::Symbol,
+    pub name: Symbol,
 }
 
 /// A type written for something: the element annotated and the type as written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Annotated {
     /// What is annotated: a bound name, a pattern, a parameter or a function.
-    pub owner: ryo_language::Position,
+    pub owner: Position,
     /// The type written for it.
-    pub annotation: ryo_language::Position,
+    pub annotation: Position,
 }
 
 /// Whether a kind of node is a pattern, or a part of one.

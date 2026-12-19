@@ -1,11 +1,11 @@
 //! Five fixed words preserve IDs, symbols and the real source span.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{NumericLiteral, NumericLiteralRow};
-use crate::Symbol;
-use crate::Value as CellValue;
-use crate::{FileId, Flag, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::NumericLiteralRow;
+use crate::cells::types::Value as CellValue;
+use crate::cells::types::{FileId, Flag, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 const CELL_VALUE_BYTES: usize = 16;
 
@@ -23,7 +23,7 @@ fn numeric_payload_is_a_symbol_without_widening_row_values() {
         CELL_VALUE_BYTES,
     );
     let actual = (
-        NumericLiteral::words(NumericLiteralRow {
+        crate::cells::service_test::encode::<Declaration>(NumericLiteralRow {
             id: NodeId::from(3_u64),
             kind: Symbol::from(17_u32),
             value: Symbol::from(23_u32),

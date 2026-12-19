@@ -1,8 +1,10 @@
-//! Resident-memory `RuleBudget` adapter bridging `MemoryPort` to `ryo_engine::RuleBudget`.
+//! Enforce the run's resident-memory cap before each cross-file rule.
 
-pub mod constants;
-pub mod service;
-pub mod types;
+mod constants;
+pub(crate) mod factory;
+pub(crate) mod interface;
+mod service;
+pub(crate) mod types;
 
 #[cfg(test)]
 mod service_test;

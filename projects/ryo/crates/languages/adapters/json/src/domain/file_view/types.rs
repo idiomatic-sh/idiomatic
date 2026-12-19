@@ -4,17 +4,12 @@
 
 use crate::domain::model::types::JsonModel;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{ByteSlice, Count, FileId, FileTree, Offset};
+use ryo_language::Count;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
 use std::collections::HashMap;
-
-/// The JSON language as the engine walks it, over the ports `P` its walk calls. Its fillers call
-/// no port, so a `fills!` item names the language with none (`JsonWalk`), and the same fillers
-/// serve the walk an edge composes over its ports.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct JsonWalk<P = ()> {
-    /// The ports the walk calls.
-    pub(crate) ports: P,
-}
 
 /// Text slice belonging to one syntax element or source span.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -25,7 +20,7 @@ pub(crate) struct ElementText<'f>(pub(crate) &'f str);
 pub(crate) struct DecodedString<'f>(pub(crate) &'f str);
 
 /// Reusable contiguous UTF-8 buffer storing decoded token strings for one walked file.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct DecodedStringArena(pub(crate) String);
 
 /// Start and end byte offsets identifying a decoded token span.
@@ -49,7 +44,7 @@ pub(crate) struct TextSliceBounds {
 /// What the library decoded of the tokens of the file in hand, by where each token is. It is kept
 /// beside the file tree, which holds every token as it is written, so the text the engine reads of
 /// a token is what the file says and what the library decoded is what a filler asks for.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Decodings {
     /// Where each decoded token's text is in `text`, by the token's first and last byte.
     pub(crate) places: HashMap<ByteBounds, TextSliceBounds>,
@@ -76,10 +71,10 @@ pub(crate) struct OpenConstruct {
 }
 
 /// A walked file's syntax: its finished file tree in place, its bytes, its file id, and decoded strings.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct JsonSyntax<'f> {
     /// The finished file tree.
-    pub(crate) table: &'f FileTree,
+    pub(crate) table: &'f FileColumns,
     /// The bytes of the file.
     pub(crate) text: ByteSlice<'f>,
     /// The number the run gave the file.
@@ -101,7 +96,7 @@ pub(crate) struct JsonFile<'f> {
 }
 
 /// Independent immutable view returned once the file's container model has been populated.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct ModelledFile<'a> {
     /// The populated container-ordinal model.
     pub(crate) model: &'a JsonModel,
@@ -120,11 +115,27 @@ pub(crate) enum Modelled {
 
 /// The buffers a worker keeps from file to file: refilled for each file, never reallocated.
 #[derive(Debug, Default)]
-pub(crate) struct JsonScratch {
+pub(crate) struct ParserScratch {
     /// What the library decoded of the tokens of the file in hand.
     pub(crate) decodings: Decodings,
     /// Reusable stack of open constructs used during syntax walking.
     pub(crate) open: Vec<OpenConstruct>,
+}
+
+/// Worker buffers. Only parser storage is lent to the syntax adapter.
+#[derive(Debug, Default)]
+pub(crate) struct JsonScratch {
+    /// Source spellings and the stack of unfinished constructs.
+    pub(crate) parser: ParserScratch,
     /// The model's reusable ordinal and line-start tables.
     pub(crate) model: JsonModel,
+}
+
+/// Collaborators retained by a view worker between files.
+#[derive(Clone, Debug)]
+pub(super) struct ViewPorts<C, D> {
+    /// Worker dictionary operations.
+    pub(super) dictionaries: D,
+    /// Node identity encoding for relation rows.
+    pub(super) grammar: C,
 }

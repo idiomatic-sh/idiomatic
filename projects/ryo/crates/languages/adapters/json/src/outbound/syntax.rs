@@ -1,9 +1,6 @@
-//! The `syntax` outbound port: parses JSON and JSON with comments into a `FileTreeWriter`.
+//! The parser worker lends its configured adapter to one engine writer at a time.
 
 pub(crate) mod adapters;
-pub(crate) mod factory;
-pub(crate) mod interface;
-pub(crate) mod types;
 
 #[cfg(test)]
 pub(crate) mod fixtures;

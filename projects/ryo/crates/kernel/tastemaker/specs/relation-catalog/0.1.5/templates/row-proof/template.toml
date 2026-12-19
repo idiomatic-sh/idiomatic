@@ -1,0 +1,37 @@
+description = "Exercise the registered encoder and check the cells in column order."
+why = "The descriptor, column names and proof refer to one registered marker type."
+content = '''
+//! Check the encoded `{{ entry }}` row in column order.
+{% if scaffold | default(false) %}
+use super::item::Declaration;
+use crate::catalog::schema::{{ entry | pascal }}Row;
+
+#[test]
+fn encodes_row_in_column_order() {
+    let row: {{ entry | pascal }}Row = compile_error!("TM: construct a representative {{ entry }} row");
+    let expected = [compile_error!("TM: state the independent expected {{ entry }} cells")];
+    let actual = crate::cells::service_test::encode::<Declaration>(row);
+    crate::cases::words(&actual, &expected);
+}
+{% endif %}
+'''
+
+[params]
+entry = { type = "identifier", description = "The member directory." }
+
+[given]
+file = 'call/item_test.rs'
+params.entry = 'call'
+
+[[scenarios]]
+id = "present"
+scenario = "The catalog member supplies this role."
+given.files.'call/item_test.rs' = '''
+use super::item::Declaration;
+use crate::catalog::collections::relations::interface::RelationDeclaration; #[test] fn row_order() { let actual = crate::cells::service_test::encode::<Declaration>(row()); crate::cases::words(&actual, &[1, 2]); }
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "A required declaration role cannot disappear."
+then.findings = [{ rule = "#count", path = "." }]

@@ -1,7 +1,8 @@
 //! What every `job_scheduling` adapter must pass.
-
-use super::super::interface::JobSchedulingPort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::super::interface::JobSchedulingOutboundPort;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use ryo_language::Count;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// What a row of the contract is given: how many jobs to run.
@@ -28,10 +29,16 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Runs `count` jobs through one implementation, returning each job's turn order.
-pub(crate) fn turns(adapter: &impl JobSchedulingPort, count: u32) -> Vec<u32> {
+pub(crate) fn turns<S>(adapter: &S, count: u32) -> Vec<u32>
+where
+    S: JobSchedulingOutboundPort,
+{
     let next = AtomicU32::new(0);
     let items: Vec<u32> = (0..count).collect();
-    adapter.run(&items, &|_, _| next.fetch_add(1, Ordering::Relaxed))
+    S::Bound::from((adapter.as_ref(), |_, _: &u32| {
+        next.fetch_add(1, Ordering::Relaxed)
+    }))
+    .run(&items)
 }
 
 /// Runs the contract's rows against one implementation: the fake, or an adapter.
@@ -39,11 +46,28 @@ pub(crate) fn turns(adapter: &impl JobSchedulingPort, count: u32) -> Vec<u32> {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl JobSchedulingPort) {
-    run(CASES, Word::Succeeds, |count| {
+pub(crate) fn check(adapter: &impl JobSchedulingOutboundPort) {
+    cases::run(CASES, Word::Succeeds, |count| {
         let mut ran = turns(adapter, count);
         ran.sort_unstable();
         let leaked: &'static [u32] = Box::leak(ran.into_boxed_slice());
         Ok(leaked)
     });
+    failed_item_keeps_its_index(adapter);
+    ryo_replay::report::contract_subject(module_path!(), adapter);
+}
+
+/// A failed item stays in its input slot without dropping later answers.
+fn failed_item_keeps_its_index<S>(adapter: &S)
+where
+    S: JobSchedulingOutboundPort,
+{
+    let pass = S::Bound::from((adapter.as_ref(), |at: Count, value: &u32| {
+        if *value == 0 {
+            Err(usize::from(at))
+        } else {
+            Ok(*value)
+        }
+    }));
+    assert_eq!(pass.run(&[9_u32, 0, 3]), [Ok(9), Err(1), Ok(3)]);
 }

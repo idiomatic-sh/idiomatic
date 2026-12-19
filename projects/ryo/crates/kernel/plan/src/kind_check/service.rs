@@ -1,17 +1,26 @@
 //! Syntax kind vocabulary checking over lowered steps.
-
+use crate::expansion::types::PlanRelation;
+use crate::expansion::types::RelationSource;
 use crate::kind_check::constants::KIND_COLUMN;
-use crate::kind_check::interface::KindCheck;
+use crate::kind_check::interface::KindCheckServicePort;
 use crate::kind_check::types::{AskedKind, KindTest, KindVerdict};
 use crate::lower::constants::PlanPoint;
-use crate::lower::types::{PlanRelation, RelationSource, UnknownKind};
+use crate::lower::errors::UnknownKind;
 use instrumentation::Instruments;
-use ryo_operators::compare::service::{expression, holds};
-use ryo_operators::{
-    Comparator, Compare, Function, OperatorCall, PlanConstant, PlanExpression, PredicateOutcome,
-    RowCondition, SelectArguments, SourceAlias,
-};
-use ryo_relations::{Catalog, KindVocabularies, KindWord, TreeReading};
+use ryo_operators::compare::interface::CompareServicePort;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::Function;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::PredicateOutcome;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_relations::catalog::interface::CatalogServicePort;
+use ryo_relations::catalog::types::TreeReading;
+use ryo_relations::description::types::KindVocabularies;
+use ryo_relations::description::types::KindWord;
 
 /// Whether an expression reads the `kind` column of a node relation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,10 +40,10 @@ enum VocabularyMatch {
     Unmatched,
 }
 
-/// Default [`KindCheck`] implementation backed by injected collaborators and `Instruments`.
+/// Default [`KindCheckServicePort`] implementation backed by injected collaborators and `Instruments`.
 #[derive(Debug)]
-pub struct KindCheckService<C, M, I> {
-    /// Catalog lookup for built-in relation tree readings.
+pub(super) struct KindCheckService<C, M, I> {
+    /// `CatalogServicePort` lookup for built-in relation tree readings.
     catalog: C,
     /// Comparison binder for pattern kind checks.
     compare: M,
@@ -44,12 +53,13 @@ pub struct KindCheckService<C, M, I> {
 
 impl<C, M, I> KindCheckService<C, M, I>
 where
-    C: Catalog,
-    M: Compare,
+    C: CatalogServicePort,
+    M: CompareServicePort,
+    I: Instruments,
 {
     /// Construct the kind check service with its collaborators and measuring adapter.
     #[must_use = "Constructing KindCheckService has no effect unless the service is used."]
-    pub const fn new(catalog: C, compare: M, instruments: I) -> Self {
+    pub(super) const fn new(catalog: C, compare: M, instruments: I) -> Self {
         Self {
             catalog,
             compare,
@@ -111,7 +121,7 @@ where
                 continue;
             }
             if let RowCondition::Tested(condition) = &select.condition {
-                walk_expression(expression(condition), select, &kinded, &mut found);
+                walk_expression(condition.as_ref(), select, &kinded, &mut found);
             }
         }
         found
@@ -139,7 +149,8 @@ where
                 };
                 vocabularies.0.iter().any(|vocabulary| {
                     vocabulary.kinds.iter().any(|kind| {
-                        holds(&bound, kind.as_ref().as_bytes().into()) == PredicateOutcome::Holds
+                        self.compare.holds(&bound, kind.as_ref().as_bytes().into())
+                            == PredicateOutcome::Holds
                     })
                 })
             }
@@ -152,10 +163,10 @@ where
     }
 }
 
-impl<C, M, I> KindCheck for KindCheckService<C, M, I>
+impl<C, M, I> KindCheckServicePort for KindCheckService<C, M, I>
 where
-    C: Catalog + Send + Sync,
-    M: Compare + Send + Sync,
+    C: CatalogServicePort + Send + Sync,
+    M: CompareServicePort + Send + Sync,
     I: Instruments,
 {
     fn check(

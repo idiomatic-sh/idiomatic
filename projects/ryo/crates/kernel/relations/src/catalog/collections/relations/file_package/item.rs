@@ -1,16 +1,24 @@
 //! The `file_package` relation: the package each file of the repository belongs to, the innermost one whose directory holds it; the
 //! language's `project` use case writes it.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::FilePackage;
 
-use crate::cells::types::FileId;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `file_package`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct FilePackage;
+impl RelationDeclaration for Declaration {
+    type Item = FilePackage;
+}
 
 /// The declaration of `file_package`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! file_package {
+    (@marker) => {
+        /// `file_package`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct FilePackage;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -42,5 +50,3 @@ macro_rules! file_package {
         }
     };
 }
-
-file_package!(row_types);

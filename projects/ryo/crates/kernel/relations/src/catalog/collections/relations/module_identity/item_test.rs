@@ -1,8 +1,8 @@
 //! The real file identity and interned path occupy separate columns.
-use super::super::interface::RelationsItem as _;
-use super::item::{ModuleIdentity, ModuleIdentityRow};
-use crate::{FileId, Symbol};
-use ryo_table::CellWord;
+use super::item::Declaration;
+use crate::catalog::schema::ModuleIdentityRow;
+use crate::{cells::types::FileId, terms::types::Symbol};
+use ryo_table::table::types::CellWord;
 
 #[test]
 fn row_words_preserve_column_order() {
@@ -13,7 +13,7 @@ fn row_words_preserve_column_order() {
         CellWord::from(9_u64),
         CellWord::from(11_u64),
     ];
-    let actual = ModuleIdentity::words(ModuleIdentityRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(ModuleIdentityRow {
         file: FileId::from(3_u32),
         path: Symbol::from(5_u32),
         module_name: Symbol::from(7_u32),

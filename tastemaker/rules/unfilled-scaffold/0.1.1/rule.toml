@@ -1,0 +1,119 @@
+description = "Report unfilled Rust scaffold slots and instructions from legacy scaffolds."
+why = "Tastemaker handles the current deletion directive. This rule keeps older Rust instructions visible during migration. A template names the missing input in a literal starting with TM: so Rust rejects the unfinished scaffold and Tastemaker can point to each slot, even inside a macro argument. The check reads the spelling of compile_error! and the literal, without resolving aliases, expanding macros or evaluating cfg. The owning design must separately require the declaration and its contract if the marker is deleted."
+
+query = '''
+let markers = select id, file, span, text from "syntax-tree" where kind = "string" and matches(text, "^(r#*)?\x22TM:");
+let groups = select e.parent as id, m.file as file, m.span as span, m.text as text from markers as m join "syntax-child" as e on m.id = e.child;
+let arguments = select g.id as id, g.file as file, g.span as span, g.text as text from groups as g join "syntax-tree" as t on g.id = t.id where t.kind = "token-tree";
+let parents = select e.parent as parent from arguments as a join "syntax-child" as e on a.id = e.child;
+let siblings = select e.parent as parent, e.child as id, e.ordinal as ord from parents as p join "syntax-child" as e on p.parent = e.parent;
+let tokens = select s.parent as parent, s.id as id, s.ord as ord, t.text as text from siblings as s join "syntax-tree" as t on s.id = t.id where t.kind != "whitespace" and t.kind != "comment";
+let adjacent = ordered-match(left=tokens, right=tokens, left-on=[parent], right-on=[parent], left-order="ord", right-order="ord", output={before: [left,id], after: [right,id], word: [left,text]});
+let bangs = select before, after from adjacent where word = "!";
+let calls = select n.before as name, b.after as args from adjacent as n join bangs as b on n.after = b.before;
+let names = select id from "syntax-tree" where text = "compile_error";
+let refs = select e.parent as id from names as n join "syntax-child" as e on n.id = e.child;
+let segments = select e.parent as id from refs as n join "syntax-child" as e on n.id = e.child;
+let owners = select e.parent as id from segments as n join "syntax-child" as e on n.id = e.child;
+let paths = select p.id as id from owners as o join "syntax-tree" as p on o.id = p.id where p.kind = "path";
+let callees = union(left=names, right=paths);
+let slots = select c.args as id from calls as c join callees as n on c.name = n.id;
+let blanks = select a.file as file, a.span as span, a.text as text from arguments as a join slots as s on a.id = s.id;
+let guidance = select file, span, text from "syntax-tree" where kind = "comment" and matches(text, "^//[ \t]*TM: remove before review\.");
+let found = union(left=blanks, right=guidance);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Unfinished scaffold or temporary guidance {text}"
+help = "Fill each compile_error! slot and remove each // tastemaker-delete: instruction before review."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "independent-slots"
+scenario = "Each open slot has its own location in a module, type or body."
+given.files."src/lib.rs" = '''
+mod nested {
+    compile_error!("TM: provide the registration");
+    type Input = core::compile_error!("TM: choose the input type");
+    fn run() {
+        compile_error! /* required */ (
+            "TM: supply the handler",
+        );
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/lib.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "nested-macro"
+scenario = "Within another macro's tokens, only the marked compile_error! arguments count."
+given.files."src/lib.rs" = '''
+fn run() {
+    outer!(
+        compile_error!("ordinary error"),
+        other!("TM: unrelated"),
+        inner!(core::compile_error! /* fill */ {r#"TM: supply the value"#}),
+        compile_error!["TM: supply the fallback"],
+    );
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "no-slots"
+scenario = "Completed code, examples, unrelated errors and other macros can mention the marker."
+given.files."src/lib.rs" = '''
+// compile_error!("TM: an example");
+/* compile_error!("TM: another example"); */
+const EXAMPLE: &str = r#"compile_error!("TM: an example")"#;
+#[cfg(any())]
+compile_error!("unsupported TM: feature");
+fn run() {
+    println!("TM: ordinary output");
+    compile_error::other!("TM: another macro");
+    other!(compile_error!("ordinary"), log!("TM: ordinary"));
+}
+'''
+
+[[scenarios]]
+id = "same-line"
+scenario = "Two arguments on one line need distinct findings."
+given.files."src/lib.rs" = '''
+fn run() {
+    pair!(compile_error!("TM: first"), compile_error!("TM: second"));
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "ordinary-comments"
+scenario = "Normal comments and strings can quote the instructions."
+given.files."src/factory.rs" = '''
+// The selected reader owns the buffer.
+// Delete lines that begin with // tastemaker-delete: after wiring the service.
+/// The tastemaker-delete: marker labels temporary instructions.
+const EXAMPLE: &str = "// tastemaker-delete: Retain the selected reader.";
+'''
+then.findings = []
+
+[[scenarios]]
+id = "legacy-instruction"
+scenario = "An instruction from an earlier generated file still needs removal."
+given.files."src/service.rs" = """
+// TM: remove before review. Supply the production dependency.
+"""
+then.findings = [{ path = "src/service.rs", line = 1 }]

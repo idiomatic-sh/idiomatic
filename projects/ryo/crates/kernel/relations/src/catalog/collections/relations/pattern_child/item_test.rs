@@ -1,9 +1,9 @@
 //! Typed item contract for pattern edges.
-use super::super::interface::RelationsItem as _;
-use super::item::{PatternChild, PatternChildRow};
-use crate::Symbol;
-use crate::{FileId, Integer, NodeId};
-use ryo_table::CellWord;
+use super::item::Declaration;
+use crate::catalog::schema::PatternChildRow;
+use crate::cells::types::{FileId, Integer, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::CellWord;
 
 #[test]
 fn pattern_child_preserves_typed_columns() {
@@ -14,7 +14,7 @@ fn pattern_child_preserves_typed_columns() {
         CellWord::from(4_u64),
         CellWord::from(5_u64),
     ];
-    let actual = PatternChild::words(PatternChildRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(PatternChildRow {
         parent: NodeId::from(1_u64),
         child: NodeId::from(2_u64),
         ordinal: Integer::from(3_i64),

@@ -1,18 +1,13 @@
-//! The types of the `file_view` concept: the go language as the engine's walk and its fillers name it, the view of one walked file the
-//! fillers read, and the buffers a worker keeps from file to file.
+//! Per-file Go views and reusable relation buffers.
 
 use crate::domain::language::types::GoFileKind;
-use ryo_language::{ByteSlice, Dictionary, FileId, FileTree, Offset};
+use ryo_language::Dictionary;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Integer;
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
 use std::cell::RefCell;
-
-/// The go language as the engine walks it, over the ports `P` its walk calls. Its fillers call no port, so a `fills!` item names the
-/// language with none (`GoWalk`), and the same fillers serve the walk an edge composes over its ports.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct GoWalk<P = ()> {
-    /// The ports the walk calls.
-    pub(crate) ports: P,
-}
-
 /// Reusable text buffer for assembling dotted Go names across relation fills without heap churn.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DottedBuffer(pub(crate) String);
@@ -27,10 +22,10 @@ pub(crate) struct GoFillScratch {
 }
 
 /// A walked file's syntax: its finished file tree in place, and its bytes.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct WalkedTree<'f> {
     /// The file tree, finished.
-    pub(crate) table: &'f FileTree,
+    pub(crate) table: &'f FileColumns,
     /// The bytes of the file.
     pub(crate) source: ByteSlice<'f>,
     /// The number the run gave the file.
@@ -48,13 +43,11 @@ pub(crate) struct GoFile<'f> {
     pub(crate) scratch: &'f mut GoFillScratch,
 }
 
-/// Walked file lent to `Fillers` for the configured walk, pairing `GoFile` with the injected notes codec.
+/// Walked file lent to `FillersServicePort` for the configured walk.
 #[derive(Debug)]
-pub(crate) struct GoWalkFile<'f, N> {
+pub(crate) struct GoWalkFile<'f> {
     /// Domain view over the walked file tree and reusable fill buffers.
     pub(crate) file: GoFile<'f>,
-    /// Borrowed per-file notes codec composed once at link time.
-    pub(crate) notes: &'f N,
 }
 
 /// The names of a walked file: a text becomes a word of the file, the cell a row holds. Shared, so a lazy answer that holds the file's
@@ -64,4 +57,13 @@ pub(crate) struct WalkWords<'w> {
     pub(crate) dictionary: RefCell<&'w mut Dictionary>,
     /// Reusable buffer for assembling dotted names without per-call heap allocation.
     pub(crate) dotted: RefCell<&'w mut DottedBuffer>,
+}
+
+/// A 1-based line and 0-based byte column within a source file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SourceCoordinate {
+    /// 1-based line number.
+    pub(super) line: Integer,
+    /// 0-based byte offset from the start of the line.
+    pub(super) column: Integer,
 }

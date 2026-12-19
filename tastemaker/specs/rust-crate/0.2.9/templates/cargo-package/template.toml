@@ -1,0 +1,76 @@
+description = "Start a workspace member with the package name used by its README and the targets placed beside it."
+why = "The author chooses the published name and dependencies in Cargo.toml. The cargo-manifest-shape rule checks the finished manifest directly."
+params.name = { type = "identifier", from = "directory-name", description = "Initial package name for a new crate." }
+content = '''
+{% if scaffold | default(false) -%}
+[package]
+name = "{{ name }}"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobenches = false
+# TM: Describe this package and add the dependencies its implementation uses.
+{%- if present["cli-main"] | default(false) and product is defined and library is defined %}
+
+[lib]
+name = "{{ library }}"
+
+[[bin]]
+name = "{{ product }}"
+path = "src/main.rs"
+{%- endif %}
+{%- if present["crate-bench"] | default(false) %}
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
+{%- endif %}
+{%- if present["bdd-runner"] | default(false) %}
+
+[[test]]
+name = "bdd"
+harness = false
+{%- endif %}
+{%- for role, target in [("command-line-contract", "command_line"), ("command-tree-contract", "command_tree"), ("readme-test", "readme"), ("crates-io-smoke", "smoke")] %}
+{%- if present[role] | default(false) %}
+
+[[test]]
+name = "{{ target }}"
+{%- endif %}
+{%- endfor %}
+
+[lints]
+workspace = true
+{% endif -%}
+'''
+
+[given]
+file = "maps/Cargo.toml"
+
+[[scenarios]]
+id = "author-owned-package"
+scenario = "A completed package may use a different name from its directory and name its own library."
+given.files."maps/Cargo.toml" = '''
+[package]
+name = "frost-map"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobenches = false
+
+[lib]
+name = "frost"
+
+[lints]
+workspace = true
+'''
+
+[[scenarios]]
+id = "missing-manifest"
+scenario = "Each workspace member needs a manifest."
+then.findings = [{ rule = "cargo-package#count", path = "." }]

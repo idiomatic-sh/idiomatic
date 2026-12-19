@@ -1,12 +1,12 @@
 //! Constants and closed measuring-vocabulary literals for the `cache` port.
 
 /// Maximum number of request scopes retained in a cache store.
-pub const MAX_KEPT_SCOPES: usize = 8;
+pub(crate) const MAX_KEPT_SCOPES: usize = 8;
 
 /// Byte length of a [`super::types::KeptKey`] digest.
-pub const KEPT_KEY_BYTES: usize = 16;
+pub(crate) const KEPT_KEY_BYTES: usize = 16;
 
-/// Measuring point recorded around [`super::interface::CachePort::read`].
+/// Measuring point recorded around [`super::interface::CacheOutboundPort::read`].
 pub(crate) const CACHE_READ_POINT: &[u8] = b"cache.read";
 
 /// Measuring point recorded around reading the on-disk cache file.
@@ -15,7 +15,7 @@ pub(crate) const CACHE_READ_IO_POINT: &[u8] = b"cache.read.io";
 /// Measuring point recorded around decoding on-disk cache bytes.
 pub(crate) const CACHE_READ_DECODE_POINT: &[u8] = b"cache.read.decode";
 
-/// Measuring point recorded around [`super::interface::CachePort::keep`].
+/// Measuring point recorded around [`super::interface::CacheOutboundPort::keep`].
 pub(crate) const CACHE_KEEP_POINT: &[u8] = b"cache.keep";
 
 /// Measuring point recorded around encoding cache bytes for disk persistence.

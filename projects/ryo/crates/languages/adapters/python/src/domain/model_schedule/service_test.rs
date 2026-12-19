@@ -1,13 +1,14 @@
 //! The `schedule` service's cases: the steps of a parsed source, in the language's evaluation order.
-
-use super::interface::ModelSchedule as _;
-use super::service::ModelScheduleService;
+use super::interface::ModelScheduleServicePort;
 use super::types::ScheduleSource;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::{BindingAction, BindingAnnotationTiming, BindingSchedule};
-use crate::domain::model_view::interface::SemanticsAccess as _;
+
 use crate::domain::model_view::types::ModelPart;
-use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::fixtures::library as model_view;
+use crate::outbound::syntax::fixtures::library::ModelFixture;
 use ryo_language::FileId;
 
 /// The source and when its annotations are evaluated.
@@ -120,16 +121,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject((source, timing): Input) -> Value {
+fn subject(service: &impl ModelScheduleServicePort, (source, timing): Input) -> Value {
     let mut schedule = BindingSchedule::default();
-    viewed(
-        &mut ModelFixture::default(),
+    model_view::viewed(
+        &mut ModelFixture::new(&ryo_provider_fixtures::trees(QuietKit)),
         source,
         FileId::from(0),
         &mut |view| {
             let tree = view.tree;
             let model = view.semantics(ModelPart::Lexical).model;
-            ModelScheduleService.build(
+            service.build(
                 &mut schedule,
                 ScheduleSource {
                     lexical: &model.lexical,
@@ -143,7 +144,21 @@ fn subject((source, timing): Input) -> Value {
     Box::leak(schedule.steps.iter().map(|step| step.action).collect())
 }
 
+fn check(service: &impl ModelScheduleServicePort) {
+    assert_eq!(
+        subject(service, ("x = 1\n", BindingAnnotationTiming::Immediate)),
+        &[
+            BindingAction::BeginPhase,
+            BindingAction::Bind,
+            BindingAction::EndPhase
+        ]
+    );
+}
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let service =
+        crate::fixtures::contracts::model_lookups(crate::fixtures::contracts::scopes(), QuietKit)
+            .schedule();
+    check(&service);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }

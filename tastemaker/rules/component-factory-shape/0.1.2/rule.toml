@@ -1,0 +1,92 @@
+description = "A component factory exposes only new with the owning role’s visibility and opaque contract."
+why = "The implementation and alternate construction must stay inaccessible to consumers. Use the contract selected by the owning role. A command or SDK entry returns its own operation contract, never a neighboring operation with the same suffix."
+query = '''
+param contracts: set<string>;
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let roots = select id, file, span from nodes where kind = "source-file";
+let children = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let direct = select l.file as file, r.id as id, r.kind as kind from roots as l join children as r on l.id = r.parent;
+let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*((?:[^()]|\([^()]*\))*,\s*)?test\s*(,.*)?\))\s*\z");
+let production = antijoin(left=direct, right=test-only, left-on=["id"], right-on=["id"]);
+let vis = select l.file as file, l.id as id, l.kind as kind, r.text as visibility from production as l join "visibility" as r on l.id = r.declaration;
+let domain = select path from "tastemaker.placed" where package = "idiomatic.arch" and template = "domain-constructor";
+let local = select id, file from vis where visibility = "pub(crate)";
+let reachable = select l.id as id, l.file as file from vis as l join domain as r on l.file = r.path where l.visibility = "pub";
+let allowed = union(left=local,right=reachable);
+let functions = select l.id as id, l.file as file from allowed as l join "function" as r on l.id = r.id where r.name = "new";
+let totals = group-count(from=functions, keys=["file"], count="total", distinct="id");
+let single = select l.id as id from functions as l join totals as r on l.file = r.file where r.total = 1;
+let lists = select l.id as id, r.id as list from single as l join children as r on l.id = r.parent where r.kind = "param-list";
+let inputs = select l.id as id from lists as l join children as r on l.list = r.parent where r.kind = "param";
+let returns = select l.id as id, r.id as ret from inputs as l join children as r on l.id = r.parent where r.kind = "ret-type";
+let handles = select l.id as id, r.id as ty from returns as l join children as r on l.ret = r.parent where r.kind = "impl-trait-type";
+let bounds = select l.id as id, r.id as list from handles as l join children as r on l.ty = r.parent where r.kind = "type-bound-list";
+let traits = select l.id as id, r.id as bound from bounds as l join children as r on l.list = r.parent where r.kind = "type-bound";
+let paths = select l.id as id, r.id as path from traits as l join children as r on l.bound = r.parent where r.kind = "path-type";
+let names = select l.id as id, r.id as path from paths as l join children as r on l.path = r.parent where r.kind = "path";
+let segments = select l.id as id, r.id as segment from names as l join children as r on l.path = r.parent where r.kind = "path-segment";
+let tokens = select l.id as id, r.id as node from segments as l join children as r on l.segment = r.parent where r.kind = "name-ref";
+let leaves = select l.id as id, r.child as token from tokens as l join "syntax-child" as r on l.node = r.parent;
+let candidates = select l.id as id, r.file as file, r.text as name from leaves as l join "syntax-tree" as r on l.token = r.id where glob_any(r.text, $contracts);
+let edge-contracts = select id, file, name from candidates where glob_any(file, "{src/resources/*/*/factory.rs,**/src/resources/*/*/factory.rs}") and glob_any(name, "{*CommandServicePort,*EntryServicePort}");
+let operations = capture(from=edge-contracts, path="file", pattern="{*prefix}/resources/{resource}/{part}/factory.rs", captures=["prefix","resource","part"]);
+let ordinary = antijoin(left=candidates, right=operations, left-on=["id"], right-on=["id"]);
+let other-roles = select id from ordinary;
+let owned = select id from operations where name = concat(pascal(part),"CommandServicePort") or name = concat(pascal(part),"EntryServicePort");
+let valid = union(left=other-roles, right=owned);
+let exported = select l.parent as id from children as l where l.kind = "visibility";
+let visible = select l.id as id, l.file as file from production as l join exported as r on l.id = r.id;
+let invalid = antijoin(left=visible, right=valid, left-on=["id"], right-on=["id"]);
+let problems = select l.file as file, l.span as span from nodes as l join invalid as r on l.id = r.id;
+let missing = antijoin(left=roots,right=visible,left-on=["file"],right-on=["file"]);
+let absent = select file, span from missing;
+let failures = union(left=absent,right=problems);
+emit failures subject "file" key("span");
+'''
+[params.contracts]
+type = "set<string>"
+description = "Role-specific opaque contract names."
+[diagnostic]
+primary = "span"
+message = "Expose one fn new with the role’s visibility, typed inputs and an opaque component contract."
+help = "Keep implementation types private. Return impl Trait for the owning role."
+[given]
+include = ["factory.rs"]
+params = { contracts = ["*ServicePort"] }
+
+[[scenarios]]
+id = "accepted"
+scenario = "One crate-private constructor returns the requested contract."
+given.files.'factory.rs' = 'pub(crate) fn new(d: D) -> impl ReadServicePort { ReadService::new(d) }'
+
+[[scenarios]]
+id = "wrong"
+scenario = "A concrete return, a different role and a public constructor are invalid."
+given.files.'factory.rs' = '''
+pub(crate) fn new(d: D) -> ReadService { todo!() }
+pub(crate) fn alternate(d: D) -> impl OtherUseCase { todo!() }
+pub use crate::service::Reader;
+'''
+then.findings = [{ path = "factory.rs", line = 1 }, { path = "factory.rs", line = 2 }, { path = "factory.rs", line = 3 }]
+
+[[scenarios]]
+id = "wrong-role"
+scenario = "The opaque contract must belong to the declared role."
+given.files.'factory.rs' = 'pub(crate) fn new(d: D) -> impl OtherUseCase { todo!() }'
+then.findings = [{ path = "factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "public"
+scenario = "Components cannot expose construction to an external crate."
+given.files.'factory.rs' = 'pub fn new(d: D) -> impl ReadServicePort { todo!() }'
+then.findings = [{ path = "factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "operation-owns-contract"
+scenario = "A neighboring operation cannot supply the contract, even when both return the same kind of port."
+given.include = ["src/resources/*/*/factory.rs"]
+given.files.'src/resources/ships/sail_away/factory.rs' = 'pub(crate) fn new(input: I) -> impl SailAwayCommandServicePort { SailAwayCommand::new(input) }'
+given.files.'src/resources/ships/dock/factory.rs' = 'pub(crate) fn new(input: I) -> impl SailAwayCommandServicePort { SailAwayCommand::new(input) }'
+given.files.'src/resources/ships/reserve/factory.rs' = 'pub(crate) fn new(input: I) -> impl ReserveEntryServicePort { ReserveEntry::new(input) }'
+given.files.'src/resources/ships/release/factory.rs' = 'pub(crate) fn new(input: I) -> impl ReserveEntryServicePort { ReserveEntry::new(input) }'
+then.findings = [{ path = "src/resources/ships/dock/factory.rs", line = 1 }, { path = "src/resources/ships/release/factory.rs", line = 1 }]

@@ -4,7 +4,7 @@ use super::types::{CacheDirectory, CacheFailure};
 
 /// Why a cache store could not be read, written, or bound to a binary build identity.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum CacheError {
+pub(crate) enum CacheError {
     /// The store directory or findings file could not be accessed or read.
     #[error("{reason}")]
     Unreadable {

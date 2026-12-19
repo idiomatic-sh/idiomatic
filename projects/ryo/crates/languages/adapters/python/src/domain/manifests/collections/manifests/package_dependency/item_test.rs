@@ -1,8 +1,10 @@
 //! The `package_dependency` item's cases, every row in full.
-
 use super::item::PackageDependencyItem;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::projects::{MONOREPO, Reading, WITH_A_BROKEN_MANIFEST, WORKSPACE, reading};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::project;
+use crate::fixtures::project::{MONOREPO, Reading, WITH_A_BROKEN_MANIFEST, WORKSPACE};
+use ryo_language::Relation;
 
 /// The manifests and files of a repository: each file with its path and its text.
 type Input = &'static [(&'static str, &'static str)];
@@ -12,6 +14,45 @@ type Failure = ();
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("readers_share_distribution_names_and_keep_format_specific_pin_rules"),
+        word: Word::Succeeds,
+        input: || {
+            &[
+                (
+                    "a/pyproject.toml",
+                    "[project]\nname = 'a'\ndependencies = ['Demo_Lib==2']\n",
+                ),
+                (
+                    "b/pyproject.toml",
+                    "[tool.poetry.dependencies]\nDemo_Lib = '2'\n",
+                ),
+                ("c/Pipfile", "[packages]\nDemo_Lib = '>=2'\n"),
+                ("d/requirements.txt", "Demo_Lib==2\n"),
+            ]
+        },
+        expect: Expect::Value(Reading {
+            rows: &[
+                r#"a/pyproject.toml >  "Demo_Lib" "demo-lib" Normal "" Required Registry <"==2">!"#,
+                r#"b/pyproject.toml >  "Demo_Lib" "demo-lib" Normal "" Required Registry <"2">!"#,
+                r#"c/Pipfile >  "Demo_Lib" "demo-lib" Normal "" Required Registry <">=2">"#,
+                r#"d/requirements.txt >  "Demo_Lib" "demo-lib" Normal "" Required Registry <"==2">!"#,
+            ],
+            causes: &[],
+        }),
+    },
+    Case {
+        name: CaseName("a_direct_path_keeps_the_unknown_term_distinct_from_empty_text"),
+        word: Word::Succeeds,
+        input: || &[("requirements.txt", "./vendor/lib\nrequests==2\n")],
+        expect: Expect::Value(Reading {
+            rows: &[
+                r#"requirements.txt >  <unnamed> <unnamed> Normal "" Required Path"#,
+                r#"requirements.txt >  "requests" "requests" Normal "" Required Registry <"==2">!"#,
+            ],
+            causes: &[],
+        }),
+    },
     Case {
         name: CaseName("a_workspace_and_its_packages"),
         word: Word::Succeeds,
@@ -55,10 +96,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Value {
-    reading::<PackageDependencyItem>(files)
+    project::reading::<PackageDependencyItem, _>(&crate::fixtures::manifest::worker(), files)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(
+        &crate::fixtures::manifest::worker(),
+        &PackageDependencyItem,
+        Relation::PackageDependency,
+        CASES,
+    );
 }

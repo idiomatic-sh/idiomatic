@@ -1,8 +1,9 @@
-//! The `numeric_literals` domain concept: decoding numeric literal tokens and reading stored values.
+//! The `numeric_literals` domain concept: reading stored numeric properties and checking exactness.
 
 pub(crate) mod constants;
+pub(crate) mod factory;
 pub(crate) mod interface;
-pub(crate) mod service;
+mod service;
 pub(crate) mod types;
 
 #[cfg(test)]

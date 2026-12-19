@@ -2,7 +2,10 @@
 
 use crate::domain::model_lexical::types::NamespaceKey;
 use crate::domain::model_names::types::{KeyHasher, NameCode};
-use ryo_language::{ByteSpan, Count, DeclarationKind, Position};
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::DeclarationKind;
+use ryo_language::Position;
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 

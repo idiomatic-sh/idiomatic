@@ -1,104 +1,218 @@
-//! `PackTables` implementation and `PackService` for `Store`.
-
-use super::types::{PackService, Store};
-use crate::column_pool::interface::ColumnPool;
-use crate::tables::concepts::distinct::service::DistinctService;
+//! Worker operations over the caller’s table and dictionary services.
+use super::interface::{ColumnStorage, Operations, StoreServicePort};
+use crate::tables::concepts::answer_rows::interface::AnswerRowsServicePort;
+use crate::tables::concepts::distinct::interface::DistinctServicePort;
+use crate::tables::concepts::distinct::types::DistinctKeys;
+use crate::tables::concepts::packed_population::interface::PackedPopulationServicePort as _;
+use crate::tables::concepts::packed_table::interface::PackedTableServicePort;
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
-use crate::tables::concepts::packed_words::service as words_service;
+use crate::tables::concepts::packed_words::interface::PackedWordsServicePort;
 use crate::tables::concepts::packed_words::types::{StoredWords, Words};
-use crate::tables::concepts::population::service::PopulationService;
-use crate::tables::concepts::worker_column::service::translate_node;
-use crate::tables::concepts::worker_reader::types::WorkerReader;
-use crate::tables::concepts::worker_room::service::RoomService;
-use crate::tables::concepts::worker_room::types::WorkerRoom;
-use crate::tables::concepts::worker_table::service::TableService;
-use crate::tables::concepts::worker_table::types::{TableStorage, WorkerContext, WorkerTable};
-use crate::tables::concepts::worker_writer::service::WriterService;
+use crate::tables::concepts::prepared_shape::interface::PreparedShapeServicePort;
+use crate::tables::concepts::prepared_shape::types::PreparedShape;
+use crate::tables::concepts::worker_column::types::NodeWord;
+use crate::tables::concepts::worker_reader::interface::WorkerReaderServicePort;
+use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
+use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
+use crate::tables::concepts::worker_table::types::TableStorage;
+use crate::tables::concepts::worker_table::types::TableView;
+use crate::tables::concepts::worker_writer::interface::WorkerWriterServicePort;
+use crate::tables::concepts::worker_writer::types::ValidatedFill;
+
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types::{StoreOutcome, StorePoint};
 use instrumentation::Instruments;
-use ryo_table::table::service::{columns as shape_columns, run_word};
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, Count, PackTables, PackedColumn, RowCount, Shape,
-    TableColumns, TableError,
+use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::pack_tables::interface::PackTablesServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, Count, FileRenumbering, KeyReach, PackedColumn, PopulationEquality,
+    RowCount, RowNumber, WordBinding, WordMap, WordRenumbering,
 };
-use std::marker::PhantomData;
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::rc::Rc;
 use std::sync::Arc;
 
-impl<I> PackService<I> {
-    /// Constructs a table packing service from its worker room and population services.
-    #[must_use = "discarding the pack service drops its room and population handles"]
-    pub(crate) const fn new(
-        rooms: Rc<RoomService<I>>,
-        population: Rc<PopulationService<I>>,
-    ) -> Self {
-        Self { rooms, population }
-    }
+/// Pack selected columns of a worker table.
+pub(super) struct StoreService<C, I, D, W, E, T, B, S, A, R, H>
+where
+    C: WorkerTableServicePort<Kit = I>,
+    I: Instruments,
+    D: DistinctServicePort<C, Table = C::Table>,
+    W: WorkerWriterServicePort<C>,
+    E: PackedWordsServicePort,
+    T: TableServicePort,
+    B: PackedTableServicePort,
+    S: PreparedShapeServicePort,
+    A: AnswerRowsServicePort,
+    R: WorkerReaderServicePort<C, Table = C::Table>,
+{
+    /// Injected context.
+    context: Rc<C>,
+    /// Injected instruments.
+    instruments: I,
+    /// Injected distinct.
+    distinct: D,
+    /// Injected writers.
+    writers: W,
+    /// Injected shapes.
+    shapes: S,
+    /// Injected answers.
+    answers: A,
+    /// Injected readers.
+    readers: R,
+    /// Fields drop in declaration order. Restore this thread's share only after
+    /// all store-owned services have released the worker-bound pool.
+    storage: ColumnStorage<E, B, T, H>,
 }
 
-impl<P: ColumnPool, I> Store<P, I> {
-    /// Creates a worker-local `Store` constructing all sub-concept services once from its collaborators.
-    #[must_use = "discarding the store drops its pool share guard"]
-    pub(crate) fn from_parts(pool: P, instruments: I, room: Rc<WorkerRoom>, share: P::Share) -> Self
-    where
-        I: Instruments,
-    {
-        let context = Rc::new(WorkerContext::new(pool, instruments, room));
-        let tables = TableService::new(Rc::clone(&context));
-        let distinct = DistinctService::new(Rc::clone(&context));
-        let writers = WriterService::new(Rc::clone(&context));
-        let packs = PackService::new(Rc::clone(&context.rooms), Rc::clone(&context.population));
+impl<C, I, D, W, E, T, B, S, A, R, H> StoreService<C, I, D, W, E, T, B, S, A, R, H>
+where
+    C: WorkerTableServicePort<Kit = I>,
+    I: Instruments,
+    D: DistinctServicePort<C, Table = C::Table>,
+    W: WorkerWriterServicePort<C>,
+    E: PackedWordsServicePort,
+    T: TableServicePort,
+    B: PackedTableServicePort,
+    S: PreparedShapeServicePort,
+    A: AnswerRowsServicePort,
+    R: WorkerReaderServicePort<C, Table = C::Table>,
+{
+    /// Retain this worker's configured inputs.
+    pub(super) fn new(
+        context: Rc<C>,
+        instruments: I,
+        Operations {
+            distinct,
+            shapes,
+            readers,
+            writers,
+            answers,
+        }: Operations<D, S, R, W, A>,
+        storage: ColumnStorage<E, B, T, H>,
+    ) -> Self {
         Self {
             context,
+            instruments,
             distinct,
             writers,
-            tables,
-            packs,
-            _share: share,
-            _not_send: PhantomData,
+            shapes,
+            answers,
+            readers,
+            storage,
         }
     }
-
-    /// Borrows the measuring adapter.
-    pub(crate) fn instruments(&self) -> &I {
-        &self.context.instruments
+    /// Wraps newly encoded `words` in an `Arc<StoredWords>` carrying a fresh `WordsId`.
+    fn store_words(&self, words: Words) -> Arc<StoredWords> {
+        Arc::new(StoredWords {
+            id: self.context.rooms().next_words_id(),
+            words,
+        })
     }
 
-    /// Borrows the worker room service.
-    pub(crate) fn room_service(&self) -> &RoomService<I> {
-        &self.context.rooms
-    }
-
-    /// Borrows the row deduplication and distinct-key service.
-    pub(crate) const fn distinct_service(&self) -> &DistinctService<P, I> {
-        &self.distinct
-    }
-
-    /// Borrows the writer, filler, and fill-validation service.
-    pub(crate) const fn writer_service(&self) -> &WriterService<P, I> {
-        &self.writers
-    }
-
-    /// Borrows the population assembly and materialization service.
-    pub(crate) fn population_service(&self) -> &PopulationService<I> {
-        &self.context.population
-    }
-
-    /// Borrows the table constructor service.
-    pub(crate) const fn table_service(&self) -> &TableService<P, I> {
-        &self.tables
-    }
-
-    /// Borrows the table packing service.
-    pub(crate) const fn pack_service(&self) -> &PackService<I> {
-        &self.packs
+    /// Adopts an existing `Arc<StoredWords>` backing when `storage` already holds compatible immutable storage,
+    /// or encodes a flat column on first transfer.
+    fn pack_original_column(
+        &self,
+        storage: &TableStorage,
+        column: ColumnNumber,
+        rows: RowCount,
+    ) -> Arc<StoredWords> {
+        let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+        let row_len = usize::from(rows);
+        match storage {
+            TableStorage::Population(pop) if pop.pieces.len() == 1 => pop
+                .pieces
+                .first()
+                .and_then(|piece| piece.columns.get(col_idx))
+                .map_or_else(|| self.store_words(Words::Constant(NULL_WORD)), Arc::clone),
+            TableStorage::Population(pop) => {
+                let full = self.context.population().materialize(pop);
+                full.columns.get(col_idx).map_or_else(
+                    || self.store_words(Words::Constant(NULL_WORD)),
+                    |col| {
+                        self.store_words(
+                            self.storage
+                                .encoder
+                                .encode(col.get(..row_len).unwrap_or(col)),
+                        )
+                    },
+                )
+            }
+            TableStorage::Owned(owned) => owned.columns.get(col_idx).map_or_else(
+                || self.store_words(Words::Constant(NULL_WORD)),
+                |col| {
+                    self.store_words(
+                        self.storage
+                            .encoder
+                            .encode(col.get(..row_len).unwrap_or(col)),
+                    )
+                },
+            ),
+            TableStorage::Filled(filled) => {
+                let Some(col) = filled.columns.get(col_idx) else {
+                    return self.store_words(Words::Constant(NULL_WORD));
+                };
+                let kind = filled
+                    .shape
+                    .as_ref()
+                    .get(col_idx)
+                    .map_or(CellKind::Number, |decl| decl.kind);
+                match kind {
+                    CellKind::Node => {
+                        let translated: Vec<CellWord> = col
+                            .iter()
+                            .take(row_len)
+                            .copied()
+                            .map(|word| CellWord::from(NodeWord(word)))
+                            .collect();
+                        self.store_words(Words::from(translated))
+                    }
+                    CellKind::Symbol => match filled.word_map.get() {
+                        Some(map) => {
+                            let translated = self
+                                .storage
+                                .translator
+                                .translate(map, col.get(..row_len).unwrap_or(col));
+                            self.store_words(Words::from(translated))
+                        }
+                        None => self.store_words(
+                            self.storage
+                                .encoder
+                                .encode(col.get(..row_len).unwrap_or(col)),
+                        ),
+                    },
+                    CellKind::File | CellKind::Span | CellKind::Number | CellKind::Flag => self
+                        .store_words(
+                            self.storage
+                                .encoder
+                                .encode(col.get(..row_len).unwrap_or(col)),
+                        ),
+                }
+            }
+        }
     }
 }
-
-impl<I: Instruments> PackService<I> {
-    /// Packs one descriptor per column of `storage`, checking actual consumed descriptor count and lengths.
-    pub(crate) fn pack_columns(
+impl<C, I, D, W, E, T, B, S, A, R, H> StoreServicePort
+    for StoreService<C, I, D, W, E, T, B, S, A, R, H>
+where
+    C: WorkerTableServicePort<Kit = I>,
+    I: Instruments,
+    D: DistinctServicePort<C, Table = C::Table>,
+    W: WorkerWriterServicePort<C>,
+    E: PackedWordsServicePort,
+    T: TableServicePort,
+    B: PackedTableServicePort,
+    S: PreparedShapeServicePort,
+    A: AnswerRowsServicePort,
+    R: WorkerReaderServicePort<C, Table = C::Table>,
+{
+    fn pack_columns(
         &self,
         storage: &TableStorage,
         shape: &Shape,
@@ -126,7 +240,7 @@ impl<I: Instruments> PackService<I> {
                     shape: width,
                 });
             }
-            return Ok(self.rooms.empty_packed(shape));
+            return Ok(self.context.rooms().empty_packed(shape));
         }
 
         let mut packed_columns: Vec<Arc<StoredWords>> = Vec::with_capacity(expected_width);
@@ -144,7 +258,7 @@ impl<I: Instruments> PackService<I> {
                     if values.len() != row_len {
                         return Err(TableError::UnequalColumnLengths);
                     }
-                    self.store_words(words_service::pack_owned(values))
+                    self.store_words(Words::from(values))
                 }
                 PackedColumn::Original => self.pack_original_column(storage, col_num, rows),
             };
@@ -159,131 +273,75 @@ impl<I: Instruments> PackService<I> {
             });
         }
 
-        let canonical_shape = self.rooms.intern_shape(shape);
+        let canonical_shape = self.context.rooms().intern_shape(shape);
         let home = HomeFile(u32::try_from(u64::from(origin)).unwrap_or(0));
         Ok(PackedTable::from_parts_with_id(
-            self.rooms.next_packed_id(),
+            self.context.rooms().next_packed_id(),
             canonical_shape,
             rows,
             home,
             Arc::from(packed_columns),
         ))
     }
-
-    /// Wraps newly encoded `words` in an `Arc<StoredWords>` carrying a fresh `WordsId`.
-    fn store_words(&self, words: Words) -> Arc<StoredWords> {
-        Arc::new(StoredWords::new(self.rooms.next_words_id(), words))
-    }
-
-    /// Adopts an existing `Arc<StoredWords>` backing when `storage` already holds compatible immutable storage,
-    /// or encodes a flat column on first transfer.
-    fn pack_original_column(
-        &self,
-        storage: &TableStorage,
-        column: ColumnNumber,
-        rows: RowCount,
-    ) -> Arc<StoredWords> {
-        let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        let row_len = usize::from(rows);
-        match storage {
-            TableStorage::Population(pop) if pop.pieces.len() == 1 => pop
-                .pieces
-                .first()
-                .and_then(|piece| piece.columns.get(col_idx))
-                .map_or_else(|| self.store_words(Words::Constant(NULL_WORD)), Arc::clone),
-            TableStorage::Population(pop) => {
-                let full = self.population.materialize(pop);
-                full.columns.get(col_idx).map_or_else(
-                    || self.store_words(Words::Constant(NULL_WORD)),
-                    |col| {
-                        self.store_words(words_service::pack_slice(
-                            col.get(..row_len).unwrap_or(col),
-                        ))
-                    },
-                )
-            }
-            TableStorage::Owned(owned) => owned.columns.get(col_idx).map_or_else(
-                || self.store_words(Words::Constant(NULL_WORD)),
-                |col| {
-                    self.store_words(words_service::pack_slice(col.get(..row_len).unwrap_or(col)))
-                },
-            ),
-            TableStorage::Filled(filled) => {
-                let Some(col) = filled.columns.get(col_idx) else {
-                    return self.store_words(Words::Constant(NULL_WORD));
-                };
-                let kind = shape_columns(&filled.shape)
-                    .get(col_idx)
-                    .map_or(CellKind::Number, |decl| decl.kind);
-                match kind {
-                    CellKind::Node => {
-                        let translated: Vec<CellWord> = col
-                            .iter()
-                            .take(row_len)
-                            .copied()
-                            .map(translate_node)
-                            .collect();
-                        self.store_words(words_service::pack_owned(translated))
-                    }
-                    CellKind::Symbol => match filled.word_map.get() {
-                        Some(map) => {
-                            let translated: Vec<CellWord> = col
-                                .iter()
-                                .take(row_len)
-                                .copied()
-                                .map(|word| run_word(map, word))
-                                .collect();
-                            self.store_words(words_service::pack_owned(translated))
-                        }
-                        None => self.store_words(words_service::pack_slice(
-                            col.get(..row_len).unwrap_or(col),
-                        )),
-                    },
-                    CellKind::File | CellKind::Span | CellKind::Number | CellKind::Flag => self
-                        .store_words(words_service::pack_slice(col.get(..row_len).unwrap_or(col))),
-                }
-            }
-        }
-    }
 }
-
-impl<P: ColumnPool, I: Instruments> PackTables for Store<P, I> {
-    type Table = WorkerTable<P, I>;
+impl<C, I, D, W, E, T, B, S, A, R, H> PackTablesServicePort
+    for StoreService<C, I, D, W, E, T, B, S, A, R, H>
+where
+    C: WorkerTableServicePort<Kit = I>,
+    I: Instruments,
+    D: DistinctServicePort<C, Table = C::Table>,
+    W: WorkerWriterServicePort<C>,
+    E: PackedWordsServicePort,
+    T: TableServicePort,
+    B: PackedTableServicePort,
+    S: PreparedShapeServicePort,
+    A: AnswerRowsServicePort,
+    R: WorkerReaderServicePort<C, Table = C::Table>,
+{
+    type Table = C::Table;
     type Packed = PackedTable;
+    fn packed<'a>(
+        &self,
+        packed: &'a Self::Packed,
+    ) -> impl StoredReadServicePort + 'a + use<'a, C, I, D, W, E, T, B, S, A, R, H>
+    where
+        Self: 'a,
+    {
+        self.storage.receiver.inspect(packed)
+    }
 
     fn columns<'t>(
         &self,
-        table: &'t WorkerTable<P, I>,
-    ) -> impl TableColumns + Copy + 't + use<'t, P, I>
+        table: &'t Self::Table,
+    ) -> impl TableColumnsServicePort + Copy + 't + use<'t, C, I, D, W, E, T, B, S, A, R, H>
     where
         Self: 't,
     {
-        WorkerReader::of_table(table)
+        self.readers.open(table)
     }
 
     fn pack(
         &mut self,
-        table: &WorkerTable<P, I>,
+        table: &Self::Table,
         origin: CellWord,
         columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
     ) -> Result<PackedTable, TableError> {
-        let start = self.instruments().enter(StorePoint::TablesPack.into());
-        let rows = table.row_count();
-        let Some(inner) = table.inner() else {
-            self.instruments()
+        let start = self.instruments.enter(StorePoint::TablesPack.into());
+        let rows = RowCount::from(&**table);
+        let TableView::Attached(inner) = TableView::from(&**table) else {
+            self.instruments
                 .outcome(StorePoint::TablesPack.into(), StoreOutcome::Refused.into());
-            self.room_service()
+            self.context
+                .rooms()
                 .leave_rows(start, RowCount::from(0), RowCount::from(0));
             return Err(TableError::WrongColumnCount {
                 filled: Count::from(0),
                 shape: Count::from(0),
             });
         };
-        let shape = inner.shape();
-        let width = Count::from(shape_columns(shape).len());
-        let result =
-            self.pack_service()
-                .pack_columns(&inner.storage, shape, width, rows, origin, columns);
+        let shape = inner.as_ref();
+        let width = Count::from(shape.as_ref().len());
+        let result = self.pack_columns(&inner.storage, shape, width, rows, origin, columns);
         let outcome = if result.is_ok() {
             StoreOutcome::Ok
         } else {
@@ -294,9 +352,261 @@ impl<P: ColumnPool, I: Instruments> PackTables for Store<P, I> {
         } else {
             RowCount::from(0)
         };
-        self.instruments()
+        self.instruments
             .outcome(StorePoint::TablesPack.into(), outcome.into());
-        self.room_service().leave_rows(start, rows, rows_out);
+        self.context.rooms().leave_rows(start, rows, rows_out);
         result
+    }
+}
+
+impl<C, I, D, W, E, T, B, S, A, R, H> WorkerTablesServicePort
+    for StoreService<C, I, D, W, E, T, B, S, A, R, H>
+where
+    C: WorkerTableServicePort<Kit = I>,
+    I: Instruments,
+    D: DistinctServicePort<C, Table = C::Table>,
+    W: WorkerWriterServicePort<C>,
+    E: PackedWordsServicePort,
+    T: TableServicePort,
+    B: PackedTableServicePort,
+    S: PreparedShapeServicePort,
+    A: AnswerRowsServicePort,
+    R: WorkerReaderServicePort<C, Table = C::Table>,
+{
+    type Reader<'t>
+        = R::Reader<'t>
+    where
+        Self: 't;
+    type Prepared = PreparedShape;
+    type Writer = W::Writer;
+    type Filler = W::Filler;
+    type Answers = A::Answers;
+    type AnswerWriter = A::Writer;
+    type Pieces<'t>
+        = R::Pieces<'t>
+    where
+        Self: 't;
+    type Validated = ValidatedFill<C::Table>;
+    type DistinctKeys = DistinctKeys;
+
+    fn read<'t>(&self, table: &'t Self::Table) -> Self::Reader<'t>
+    where
+        Self: 't,
+    {
+        self.readers.open(table)
+    }
+
+    fn prepare(&mut self, shape: &Shape) -> PreparedShape {
+        self.shapes.open(shape)
+    }
+
+    fn write(&mut self, shape: &PreparedShape, room: RowCount) -> Self::Writer {
+        self.writers.open_pooled(shape, room)
+    }
+
+    fn write_prefix(
+        &mut self,
+        shape: &PreparedShape,
+        width: Count,
+        rows: RowCount,
+    ) -> Self::Writer {
+        let start = self.instruments.enter(StorePoint::TablesWrite.into());
+        let writer = self.writers.open_prefix(shape, width, rows);
+        self.context.rooms().leave_rows(start, rows, rows);
+        writer
+    }
+
+    fn write_retained(&mut self, shape: &PreparedShape, room: RowCount) -> Self::Writer {
+        let start = self
+            .instruments
+            .enter(StorePoint::TablesWriteRetained.into());
+        let writer = self.writers.open_retained(shape, room);
+        self.context.rooms().leave_rows(start, room, room);
+        writer
+    }
+
+    fn write_filled(&mut self, shape: &PreparedShape) -> Self::Filler {
+        let start = self.instruments.enter(StorePoint::TablesWriteFilled.into());
+        let filler = self.writers.open_filler(shape);
+        self.context
+            .rooms()
+            .leave_rows(start, RowCount::from(0), RowCount::from(0));
+        filler
+    }
+
+    fn raw<'t>(
+        &self,
+        slot: &'t Self::Validated,
+    ) -> impl TableColumnsServicePort + Copy + 't + use<'t, C, I, D, W, E, T, B, S, A, R, H>
+    where
+        Self: 't,
+    {
+        self.readers.raw(slot.as_ref())
+    }
+
+    fn words_bound(&self, slot: &Self::Validated) -> WordBinding {
+        if slot.as_ref().word_map.get().is_some() {
+            WordBinding::Bound
+        } else {
+            WordBinding::Unbound
+        }
+    }
+    fn bind_words(&mut self, slot: &Self::Validated, map: WordMap) {
+        let inner = slot.as_ref();
+        let stale_symbol_cache = inner.shape.as_ref().iter().enumerate().any(|(idx, decl)| {
+            decl.kind == CellKind::Symbol
+                && (inner
+                    .indexes
+                    .slots
+                    .get(idx)
+                    .is_some_and(|cell| cell.get().is_some())
+                    || inner
+                        .cache
+                        .cells
+                        .get(idx)
+                        .is_some_and(|cell| cell.get().is_some()))
+        });
+        debug_assert!(
+            inner.word_map.get().is_some() || !stale_symbol_cache,
+            "bind_words called after Symbol column cache or index was built on an unbound fill"
+        );
+        if !stale_symbol_cache {
+            let _map = inner.word_map.get_or_init(|| map);
+        }
+    }
+
+    fn bound(&self, slot: &Self::Validated) -> C::Table {
+        slot.table.clone()
+    }
+
+    fn distinct(&mut self, table: Self::Table) -> C::Table {
+        self.distinct.distinct(table)
+    }
+
+    fn each_key(&self, table: &Self::Table, column: ColumnNumber) -> DistinctKeys {
+        match TableView::from(&**table) {
+            TableView::Attached(inner) => self.distinct.distinct_keys_for(&inner.storage, column),
+            TableView::Released => DistinctKeys::default(),
+        }
+    }
+
+    fn same_rows(&self, left: &Self::Table, right: &Self::Table) -> PopulationEquality {
+        let (left_inner, right_inner) = match (TableView::from(&**left), TableView::from(&**right))
+        {
+            (TableView::Attached(left), TableView::Attached(right)) => (left, right),
+            (TableView::Released, TableView::Released) => return PopulationEquality::Same,
+            _ => return PopulationEquality::Different,
+        };
+        if left_inner.id == right_inner.id {
+            return PopulationEquality::Same;
+        }
+        if let (TableStorage::Population(left_pop), TableStorage::Population(right_pop)) =
+            (&left_inner.storage, &right_inner.storage)
+        {
+            return self
+                .context
+                .population()
+                .same_population(left_pop, right_pop);
+        }
+        if left_inner.as_ref() != right_inner.as_ref() {
+            return PopulationEquality::Different;
+        }
+        let left_reader = self.read(left);
+        let right_reader = self.read(right);
+        let rows = usize::from(left_reader.rows());
+        let width = usize::from(left_reader.width());
+        if rows != usize::from(right_reader.rows()) || width != usize::from(right_reader.width()) {
+            return PopulationEquality::Different;
+        }
+        for col in 0..width {
+            let Ok(col_ord) = u32::try_from(col) else {
+                return PopulationEquality::Different;
+            };
+            let left_col = left_reader.column(ColumnNumber::from(col_ord));
+            let right_col = right_reader.column(ColumnNumber::from(col_ord));
+            for row in 0..rows {
+                let Ok(row_ord) = u32::try_from(row) else {
+                    return PopulationEquality::Different;
+                };
+                if ColumnReadServicePort::at(&left_col, RowNumber::from(row_ord))
+                    != ColumnReadServicePort::at(&right_col, RowNumber::from(row_ord))
+                {
+                    return PopulationEquality::Different;
+                }
+            }
+        }
+        PopulationEquality::Same
+    }
+
+    fn release(&mut self, table: Self::Table) {
+        let rows = RowCount::from(&*table);
+        let start = self.instruments.enter(StorePoint::TablesRelease.into());
+        drop(table);
+        self.context
+            .rooms()
+            .leave_rows(start, rows, RowCount::from(0));
+    }
+
+    fn renumber(
+        &mut self,
+        packed: PackedTable,
+        files: FileRenumbering<'_>,
+        words: WordRenumbering<'_>,
+    ) -> PackedTable {
+        self.storage.receiver.receive(&packed, files, words)
+    }
+
+    fn population(
+        &mut self,
+        shape: &PreparedShape,
+        pieces: &[&PackedTable],
+    ) -> Result<C::Table, TableError> {
+        let start = self.instruments.enter(StorePoint::TablesPopulation.into());
+        let result = self.context.population().assemble(&shape.shape, pieces);
+        match result {
+            Ok(pop) => {
+                let rows = pop.rows;
+                self.instruments
+                    .outcome(StorePoint::TablesPopulation.into(), StoreOutcome::Ok.into());
+                self.context.rooms().leave_rows(start, rows, rows);
+                Ok(self.context.wrap_population(pop))
+            }
+            Err(error) => {
+                self.instruments.outcome(
+                    StorePoint::TablesPopulation.into(),
+                    StoreOutcome::Refused.into(),
+                );
+                self.context
+                    .rooms()
+                    .leave_rows(start, RowCount::from(0), RowCount::from(0));
+                Err(error)
+            }
+        }
+    }
+
+    fn write_answers(&mut self, shape: &PreparedShape, room: RowCount) -> Self::AnswerWriter {
+        self.answers.open(&shape.shape, room)
+    }
+
+    fn pieces<'t>(
+        &self,
+        table: &'t Self::Table,
+        column: ColumnNumber,
+        key: CellWord,
+    ) -> Self::Pieces<'t>
+    where
+        Self: 't,
+    {
+        self.readers.pieces(table, column, key)
+    }
+
+    fn reach(&self, table: &Self::Table, column: ColumnNumber) -> KeyReach {
+        let TableView::Attached(inner) = TableView::from(&**table) else {
+            return KeyReach::EveryPiece;
+        };
+        let TableStorage::Population(pop) = &inner.storage else {
+            return KeyReach::EveryPiece;
+        };
+        self.context.population().reach(pop, column)
     }
 }

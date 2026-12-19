@@ -1,13 +1,30 @@
-//! Native HTML tokenizer and tree-construction diagnostics, retained beside the recovered DOM.
-
-use crate::domain::file_view::types::HtmlWalk;
-use ryo_language::{Connection as _, ConnectionService, SyntaxError};
-
-/// The item the engine's fill of the `syntax_error` relation is registered on.
-pub(crate) struct SyntaxErrorItem;
+//! Project the parser diagnostics recorded alongside the recovered HTML tree.
+use crate::domain::file_view::types::HtmlFile;
+use ryo_language::SyntaxError;
+use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort;
+/// The reader the `walk` use case hands the `syntax_error` relation to, which reads its rows from a file's tree.
+pub(super) struct SyntaxErrorItem<I, D> {
+    /// Worker recorder.
+    instruments: I,
+    /// Projects diagnostics using this worker’s dictionary service.
+    diagnostics: D,
+}
+impl<I, D> SyntaxErrorItem<I, D> {
+    /// Bind the worker inputs.
+    pub(super) const fn new(instruments: I, diagnostics: D) -> Self {
+        Self {
+            instruments,
+            diagnostics,
+        }
+    }
+}
 
 ryo_language::fills! {
-    SyntaxErrorItem => SyntaxError, walk(HtmlWalk) |file, words, rows| {
-        ConnectionService.syntax_error_rows(file.tree, file.file, words, rows);
+    SyntaxErrorItem<I, D: DiagnosticsServicePort> => SyntaxError,
+    file<'f>(HtmlFile<'f>) |file, words, rows, _kit, owner| {
+        let diagnostics = ryo_language::DiagnosticRows::from(file.tree);
+        for row in owner.diagnostics.write_diagnostics(diagnostics, file.file, words) {
+            rows.write(row);
+        }
     }
 }

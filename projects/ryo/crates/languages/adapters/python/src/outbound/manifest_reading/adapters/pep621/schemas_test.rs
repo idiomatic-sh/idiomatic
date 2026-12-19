@@ -1,9 +1,22 @@
 //! The PEP tables' cases: each table of requirements gives its kind, and a table of another package manager gives nothing.
-
-use super::super::adapter::ManifestReadingPep621Adapter;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::super::factory;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::packages::types::{MetadataDemand, Phase};
+use crate::fixtures::contract;
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use crate::outbound::manifest_reading::fixtures::shown::{Files, declared_by};
+use crate::outbound::manifest_reading::fixtures;
+use crate::outbound::manifest_reading::fixtures::Files;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
+use crate::outbound::manifest_reading::types::ManifestRead;
+use pyproject_toml::PyProjectToml;
+use ryo_language::NameText;
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
+use serde::Deserialize as _;
+use toml::de::{DeTable, Deserializer};
 
 /// The manifests of a case: the first is read.
 type Input = Files;
@@ -79,8 +92,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Result<Value, Failure> {
-    declared_by(|_| ManifestReadingPep621Adapter, files)
-        .map(|line| &*Box::leak(line.into_boxed_str()))
+    fixtures::declared_by(
+        |_| factory::new(contract::requirement_ports(), QuietKit),
+        files,
+    )
+    .map(|line| &*Box::leak(line.into_boxed_str()))
 }
 
 /// Which of the file's cases a row runs.
@@ -155,18 +171,26 @@ fn body(given: Body) {
 
 #[test]
 fn succeeds() {
-    run(BODIES, Word::Succeeds, |given| {
+    cases::run(BODIES, Word::Succeeds, |given| {
         body(given);
         Ok(())
     });
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
+}
+
+fn read(text: NameText<'_>, demand: MetadataDemand) -> ManifestRead {
+    factory::new(contract::requirement_ports(), QuietKit).read(
+        &ManifestFile {
+            path: FilePath::from("pyproject.toml".to_owned()),
+            text: ManifestText::from(<&str>::from(text).to_owned()),
+        },
+        demand,
+    )
 }
 
 fn invalid_author_retains_valid_dependency_projection() {
-    use super::super::schemas::read;
-    use crate::domain::packages::types::{MetadataDemand, Phase};
     let text = "[project]\nname = 'example'\nversion = '1.0'\nauthors = [{name = 'author', email = 1}]\ndependencies = ['requests>=2; python_version > \"3.8\"']\n";
-    let result = read(ryo_language::NameText::from(text), MetadataDemand::Both);
+    let result = read(NameText::from(text), MetadataDemand::Both);
     let declaration = result
         .declaration
         .expect("projection requested")
@@ -183,12 +207,8 @@ fn invalid_author_retains_valid_dependency_projection() {
 }
 
 fn invalid_dependency_shape_never_publishes_a_fabricated_requirement() {
-    use super::super::schemas::read;
-    use crate::domain::packages::types::MetadataDemand;
     let result = read(
-        ryo_language::NameText::from(
-            "[project]\nname = 'example'\nversion = '1.0'\ndependencies = [1]\n",
-        ),
+        NameText::from("[project]\nname = 'example'\nversion = '1.0'\ndependencies = [1]\n"),
         MetadataDemand::Both,
     );
     assert!(matches!(
@@ -206,14 +226,12 @@ fn invalid_dependency_shape_never_publishes_a_fabricated_requirement() {
 }
 
 fn cloned_document_preserves_unicode_error_span_without_reparsing() {
-    use serde::Deserialize as _;
     let text = "[project]\nname = 'example'\nversion = '1.0'\nauthors = [{name = 'é\\\\author', email = 1}]\n";
-    let document = toml::de::DeTable::parse(text).expect("valid TOML");
-    let first =
-        pyproject_toml::PyProjectToml::deserialize(toml::de::Deserializer::from(document.clone()))
-            .expect_err("invalid email");
-    let second = pyproject_toml::PyProjectToml::deserialize(toml::de::Deserializer::from(document))
+    let document = DeTable::parse(text).expect("valid TOML");
+    let first = PyProjectToml::deserialize(Deserializer::from(document.clone()))
         .expect_err("invalid email");
+    let second =
+        PyProjectToml::deserialize(Deserializer::from(document)).expect_err("invalid email");
     assert_eq!(first.span(), second.span());
     assert_eq!(first.message(), second.message());
     let span = first
@@ -228,12 +246,8 @@ fn cloned_document_preserves_unicode_error_span_without_reparsing() {
 }
 
 fn invalid_requirement_text_is_not_a_projected_dependency() {
-    use super::super::schemas::read;
-    use crate::domain::packages::types::MetadataDemand;
     let result = read(
-        ryo_language::NameText::from(
-            "[project]\nname = 'example'\nversion = '1.0'\ndependencies = ['...']\n",
-        ),
+        NameText::from("[project]\nname = 'example'\nversion = '1.0'\ndependencies = ['...']\n"),
         MetadataDemand::Both,
     );
     assert!(matches!(
@@ -251,12 +265,8 @@ fn invalid_requirement_text_is_not_a_projected_dependency() {
 }
 
 fn metadata_only_does_not_project_rejected_dependencies() {
-    use super::super::schemas::read;
-    use crate::domain::packages::types::MetadataDemand;
     let result = read(
-        ryo_language::NameText::from(
-            "[project]\nname = 'example'\nversion = '1.0'\ndependencies = [1]\n",
-        ),
+        NameText::from("[project]\nname = 'example'\nversion = '1.0'\ndependencies = [1]\n"),
         MetadataDemand::Diagnostics,
     );
     assert!(result.declaration.is_none());

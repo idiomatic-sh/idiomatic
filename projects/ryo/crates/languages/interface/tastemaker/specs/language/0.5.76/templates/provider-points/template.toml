@@ -1,0 +1,25 @@
+description = "The provider's provider points."
+why = "Every provider owns its measurement names and demonstrates that the injected instrument reaches the linked provider."
+content = '''
+{% if scaffold | default(false) -%}
+pub(crate) enum ProviderPoint {
+    Walk,
+    Project,
+}
+
+compile_error!("TM: map the provider measurement points to their public point names");
+{% endif -%}
+'''
+
+[given]
+file = "src/types.rs"
+
+[[scenarios]]
+id = "present"
+scenario = "The provider declares this role."
+given.files.'src/types.rs' = 'pub(crate) enum ProviderPoint { Walk, Project }'
+
+[[scenarios]]
+id = "absent"
+scenario = "A missing role fails placement."
+then.findings = [{ rule = "provider-points#count", path = "." }]

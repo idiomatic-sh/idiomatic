@@ -1,8 +1,9 @@
 //! In-memory `corpus` adapter over caller-supplied files and project inventory.
 
-pub(crate) mod adapter;
-pub(super) mod constants;
-pub(crate) mod types;
+mod adapter;
+mod constants;
+pub(crate) mod factory;
+mod types;
 
 #[cfg(test)]
 mod adapter_test;

@@ -1,6 +1,6 @@
 //! Project-established membership of imported roots.
 pub(crate) mod constants;
-pub mod item;
+mod item;
 
 #[cfg(test)]
 mod item_test;

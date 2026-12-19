@@ -18,6 +18,14 @@ pub(crate) struct Artifacts {
     pub points: Vec<RecordedPoint>,
     /// Logical operation counts keyed by case identity.
     pub operations: BTreeMap<RecordedOperation, Calls>,
+    /// Required output comparisons for each declared operation.
+    pub expected_outputs: BTreeMap<RecordedOperation, ExpectedOutputs>,
+    /// Canonical production files for independently selected component operations.
+    pub components: BTreeMap<RecordedOperation, PathBuf>,
+    /// Named production clocks whose single span must enclose all measured calls.
+    pub entry_clocks: BTreeMap<RecordedOperation, RecordedName>,
+    /// One sequential production call per logical operation.
+    pub batch_clocks: BTreeMap<RecordedOperation, RecordedName>,
     /// Verified artifact bytes keyed by their relative paths.
     pub files: BTreeMap<PathBuf, VerifiedArtifactBytes>,
     /// Input paths in manifest order.
@@ -69,6 +77,10 @@ impl fmt::Display for ObservationAmount {
         fmt::Display::fmt(&self.0, f)
     }
 }
+
+/// Output comparisons required by one pinned case, independent of the timing points.
+#[derive(Debug)]
+pub(crate) struct ExpectedOutputs(pub std::collections::BTreeSet<String>);
 
 /// Stable case identity read from a capture manifest.
 #[derive(Debug, Ord, PartialOrd, Eq, PartialEq)]

@@ -1,7 +1,8 @@
 //! Caller-supplied Rayon thread-pool adapter for the `scheduler` port.
 
-pub(crate) mod adapter;
-pub(crate) mod connection;
+mod adapter;
+mod connection;
+pub(crate) mod factory;
 
 #[cfg(test)]
 mod adapter_test;

@@ -1,0 +1,64 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.ts"
+roles = ["input"]
+sha256 = "ed2d1af208e5c95eaa84444dd83be12b6e5ff7e78c8bca5eb5168a33ed449427"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "4104b945a63a644654fc08772c7d90518157239a05d90d8902f101c7c061fd78"
+
+[components]
+"rows.numeric_literal" = "src/domain/syntax_reading/service.rs"
+"fill.numeric_literal" = "src/domain/relations/collections/relations/numeric_literal/item.rs"
+
+[operations]
+"rows.numeric_literal" = 1
+"fill.numeric_literal" = 1
+
+[[points]]
+operation = "fill.numeric_literal"
+point = "ryo_typescript::domain::relations::collections::relations::numeric_literal::item::NumericLiteralItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"rows.numeric_literal" = ["decoded-rows"]
+"fill.numeric_literal" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.numeric_literal" = "ryo_typescript::domain::syntax_reading::service::NumericWriter.numeric_literal_rows"
+
+[[points]]
+operation = "rows.numeric_literal"
+point = "ryo_typescript::domain::syntax_reading::service::NumericWriter.numeric_literal_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.numeric_literal"
+point = "ryo_typescript::domain::syntax_reading::service::NumericWriter.numeric_literal_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.numeric_literal"
+point = "symbols.intern"
+calls = 8
+counts = {}
+
+[[points]]
+operation = "fill.numeric_literal"
+point = "tree.text.property"
+calls = 8
+counts = {}
+
+[[points]]
+operation = "fill.numeric_literal"
+point = "relations.cells.encode-row"
+calls = 4
+counts = {}

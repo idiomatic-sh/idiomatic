@@ -1,9 +1,10 @@
 //! The `patterns` service's cases: the globs a workspace names its member directories with.
-
-use super::interface::Patterns as _;
-use super::service::PatternsService;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::interface::PatternsServicePort;
+use super::types::{PackageMembership, WorkspaceEntry};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::patterns::types::{Directory, Matching, Pattern};
+use crate::fixtures::contract::QuietKit;
 
 /// What a row asks: whether the directory, the second text, is named by the pattern, the first.
 type Input = (&'static str, &'static str);
@@ -42,7 +43,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Whether the row's pattern names its directory.
 fn subject((pattern, directory): Input) -> Value {
-    match PatternsService.matches_directory(&Pattern(pattern.into()), Directory(directory)) {
+    match super::factory::new(QuietKit)
+        .matches_directory(&Pattern(pattern.into()), Directory(directory))
+    {
         Matching::Matches => "yes",
         Matching::Differs => "no",
     }
@@ -50,5 +53,52 @@ fn subject((pattern, directory): Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+fn check(service: &impl PatternsServicePort) {
+    let members = [Pattern("libs/*".into())];
+    let excludes = [Pattern("libs/test".into())];
+    let candidates: [WorkspaceEntry<'_, u32>; 4] = [
+        WorkspaceEntry {
+            manifest: &1,
+            directory: Directory("src"),
+            members: &members,
+            excludes: &excludes,
+        },
+        WorkspaceEntry {
+            manifest: &2,
+            directory: Directory("src/libs/a"),
+            members: &[],
+            excludes: &[],
+        },
+        WorkspaceEntry {
+            manifest: &3,
+            directory: Directory("src/libs/test"),
+            members: &[],
+            excludes: &[],
+        },
+        WorkspaceEntry {
+            manifest: &4,
+            directory: Directory("libs/b"),
+            members: &[],
+            excludes: &[],
+        },
+    ];
+    assert_eq!(
+        service.matches_directory(&Pattern("libs/*".into()), Directory("libs/a")),
+        Matching::Matches
+    );
+    assert_eq!(
+        service.matches_directory(&Pattern("libs/*".into()), Directory("libs/a/b")),
+        Matching::Differs
+    );
+    assert_eq!(
+        service.members_of(candidates.into_iter()),
+        vec![PackageMembership {
+            workspace: 1,
+            package: 2
+        }]
+    );
 }

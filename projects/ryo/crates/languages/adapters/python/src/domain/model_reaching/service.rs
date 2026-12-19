@@ -1,104 +1,155 @@
-//! The `reaching` service of the model: free functions named by verb that say which definitions of a name can reach a point of
-//! the schedule, with no IO and no ports. Every definition that can reach is stated; none is preferred.
-
-use super::interface::ModelReaching;
+//! The `reaching` service of the model: determines which definitions of a name can reach a point of
+//! the schedule using the provider’s scope, name and frame operations. Every definition that can reach is stated; none is preferred.
+use super::interface::{ListMutationsServicePort, ModelReachingServicePort};
 use super::types::{
     Binds, FlowCandidate, FlowReadState, FlowSource, MutationList, ReachModel, RegionRepeat,
 };
-use crate::domain::model_declarations::interface::ModelDeclarations as _;
-use crate::domain::model_declarations::service::ModelDeclarationsService;
-use crate::domain::model_definitions::interface::ModelDefinitions as _;
-use crate::domain::model_definitions::service::ModelDefinitionsService;
-use crate::domain::model_frames::interface::ModelFrames as _;
-use crate::domain::model_frames::service::ModelFramesService;
-use crate::domain::model_lexical::interface::ModelLexical as _;
-use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
-
+use crate::domain::model::types::{AnnotatedDeclarations, BindingAction, BindingStep};
+use crate::domain::model_declarations::interface::ModelDeclarationsServicePort;
+use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
+use crate::domain::model_frames::interface::FrameLookupServicePort;
 use crate::domain::model_frames::types::{Doubt, FrameCode, FrameModel, NameAbsence};
 use crate::domain::model_lexical::constants::MODULE;
-
+use crate::domain::model_lexical::interface::ModelLexicalServicePort;
 use crate::domain::model_lexical::types::{NameUse, NamespaceKey, NodeClass, ScopeForm};
 use crate::domain::model_names::constants::NO_NAME;
-
-use crate::domain::model::types::{AnnotatedDeclarations, BindingAction, BindingStep};
+use crate::domain::model_names::interface::ModelNamesServicePort;
 use crate::domain::model_names::types::NameCode;
 use ruff_python_ast::AnyNodeRef;
-use ryo_language::{Count, Position};
+use ryo_language::Count;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
 
-/// A bare annotation declares a name in a stub. In an executable module it leaves the value uninitialized.
-fn binds(source: FlowSource<'_, '_, '_>, at: Position) -> Binds {
-    if source.tree.declarations == AnnotatedDeclarations::Unbound
-        && let Some(AnyNodeRef::StmtAnnAssign(statement)) =
-            ModelLexicalService.node_at(source.tree, ModelLexicalService.parent_of(source.tree, at))
-        && statement.value.is_none()
-    {
-        Binds::Nothing
-    } else {
-        Binds::Value
-    }
+/// Bound reaching pass for a whole file.
+#[derive(Clone, Debug)]
+pub(super) struct ModelReachingService<I, L, D, C, F, N> {
+    /// Lexical operations.
+    lexical: L,
+    /// Definition lookup.
+    definitions: D,
+    /// Scope redirects.
+    declarations: C,
+    /// Control frames shared with reaching definitions.
+    frames: F,
+    /// Interned names.
+    names: N,
+    /// Kit selected by the provider.
+    instruments: I,
 }
-
-/// Whether the region `region` can run `reference` again after a later binding inside the region.
-fn repeats(source: FlowSource<'_, '_, '_>, reference: Position, region: Position) -> RegionRepeat {
-    let tree = source.tree;
-    let Some(node) = ModelLexicalService.node_at(source.tree, region) else {
-        return RegionRepeat::Once;
-    };
-    let repeated = if matches!(node, AnyNodeRef::StmtWhile(_)) {
-        true
-    } else if let AnyNodeRef::StmtFor(statement) = node {
-        let mut at = reference;
-        loop {
-            if at == region || at == MODULE {
-                break false;
-            }
-            let parent = ModelLexicalService.parent_of(tree, at);
-            if parent == region {
-                break ModelLexicalService.id_of(&*statement.iter) != at;
-            }
-            at = parent;
+impl<
+    I: Instruments,
+    L: ModelLexicalServicePort,
+    D: ModelDefinitionsServicePort,
+    C: ModelDeclarationsServicePort,
+    F: FrameLookupServicePort,
+    N: ModelNamesServicePort,
+> ModelReachingService<I, L, D, C, F, N>
+{
+    /// Bind the provider's semantic operations and measuring kit.
+    #[must_use = "returns the bound reaching pass"]
+    pub(super) const fn new(
+        lexical: L,
+        definitions: D,
+        declarations: C,
+        frames: F,
+        names: N,
+        instruments: I,
+    ) -> Self {
+        Self {
+            lexical,
+            definitions,
+            declarations,
+            frames,
+            names,
+            instruments,
         }
-    } else if matches!(
-        node,
-        AnyNodeRef::ExprListComp(_)
-            | AnyNodeRef::ExprSetComp(_)
-            | AnyNodeRef::ExprDictComp(_)
-            | AnyNodeRef::ExprGenerator(_)
-    ) {
-        let scope = ModelLexicalService.scope_at(source.lexical, reference);
-        region <= scope && scope < ModelLexicalService.subtree_end_of(tree, region)
-    } else {
-        false
-    };
-    if repeated {
-        RegionRepeat::Repeats
-    } else {
-        RegionRepeat::Once
+    }
+
+    /// A bare annotation declares a name in a stub. In an executable module it leaves the value uninitialized.
+    fn binds(&self, source: FlowSource<'_, '_, '_>, at: Position) -> Binds {
+        if source.tree.declarations == AnnotatedDeclarations::Unbound
+            && let Some(AnyNodeRef::StmtAnnAssign(statement)) = self
+                .lexical
+                .node_at(source.tree, self.lexical.parent_of(source.tree, at))
+            && statement.value.is_none()
+        {
+            Binds::Nothing
+        } else {
+            Binds::Value
+        }
+    }
+
+    /// Whether the region `region` can run `reference` again after a later binding inside the region.
+    fn repeats(
+        &self,
+        source: FlowSource<'_, '_, '_>,
+        reference: Position,
+        region: Position,
+    ) -> RegionRepeat {
+        let tree = source.tree;
+        let Some(node) = self.lexical.node_at(source.tree, region) else {
+            return RegionRepeat::Once;
+        };
+        let repeated = if matches!(node, AnyNodeRef::StmtWhile(_)) {
+            true
+        } else if let AnyNodeRef::StmtFor(statement) = node {
+            let mut at = reference;
+            loop {
+                if at == region || at == MODULE {
+                    break false;
+                }
+                let parent = self.lexical.parent_of(tree, at);
+                if parent == region {
+                    break self.lexical.id_of(&*statement.iter) != at;
+                }
+                at = parent;
+            }
+        } else if matches!(
+            node,
+            AnyNodeRef::ExprListComp(_)
+                | AnyNodeRef::ExprSetComp(_)
+                | AnyNodeRef::ExprDictComp(_)
+                | AnyNodeRef::ExprGenerator(_)
+        ) {
+            let scope = self.lexical.scope_at(source.lexical, reference);
+            region <= scope && scope < self.lexical.subtree_end_of(tree, region)
+        } else {
+            false
+        };
+        if repeated {
+            RegionRepeat::Repeats
+        } else {
+            RegionRepeat::Once
+        }
+    }
+
+    /// The name and the namespace the binding step at `at` changes.
+    fn mutated(&self, source: FlowSource<'_, '_, '_>, at: Position) -> Option<NamespaceKey> {
+        if let Some(definition) = self.definitions.definition_of(source.definitions, at) {
+            return Some(NamespaceKey {
+                scope: definition.owner,
+                name: definition.name,
+            });
+        }
+        let name = self.lexical.name_of(source.lexical, at);
+        (name != NO_NAME).then(|| NamespaceKey {
+            scope: self
+                .declarations
+                .binding_scope(source.lexical, source.tree, at, name),
+            name,
+        })
     }
 }
-
-/// The name and the namespace the binding step at `at` changes.
-fn mutated(source: FlowSource<'_, '_, '_>, at: Position) -> Option<NamespaceKey> {
-    if let Some(definition) = ModelDefinitionsService.definition_of(source.definitions, at) {
-        return Some(NamespaceKey {
-            scope: definition.owner,
-            name: definition.name,
-        });
-    }
-    let name = ModelLexicalService.name_of(source.lexical, at);
-    (name != NO_NAME).then(|| NamespaceKey {
-        scope: ModelDeclarationsService.binding_scope(source.lexical, source.tree, at, name),
-        name,
-    })
-}
-
-/// The `model_reaching` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModelReachingService;
-
-impl ModelReaching for ModelReachingService {
+impl<
+    I: Instruments,
+    L: ModelLexicalServicePort,
+    D: ModelDefinitionsServicePort,
+    C: ModelDeclarationsServicePort,
+    F: FrameLookupServicePort,
+    N: ModelNamesServicePort,
+> ModelReachingServicePort for ModelReachingService<I, L, D, C, F, N>
+{
     fn clear(&self, model: &mut ReachModel) {
         model.candidates.clear();
         model.mutations.clear();
@@ -129,30 +180,27 @@ impl ModelReaching for ModelReachingService {
                 FlowReadState::Alternatives
             }
         };
-        let deleting =
-            ModelLexicalService.entry(&source.lexical.usage, reference) == NameUse::Delete;
-        let initial = ModelLexicalService.scope_at(source.lexical, reference);
-        let mut scope = ModelDeclarationsService.redirected(source.lexical, initial, name);
+        let deleting = self.lexical.entry(&source.lexical.usage, reference) == NameUse::Delete;
+        let initial = self.lexical.scope_at(source.lexical, reference);
+        let mut scope = self.declarations.redirected(source.lexical, initial, name);
         let mut uncertain = false;
         let mut imported = false;
         loop {
-            let form = ModelLexicalService
-                .scope_form(ModelLexicalService.entry(&source.lexical.class, scope));
+            let form = self
+                .lexical
+                .scope_form(self.lexical.entry(&source.lexical.class, scope));
             let visible = scope == initial || form != Some(ScopeForm::Class);
-            if visible
-                && ModelFramesService
-                    .wildcard_frame(frames, frame, scope)
-                    .is_some()
-            {
+            if visible && self.frames.wildcard_frame(frames, frame, scope).is_some() {
                 imported = true;
             }
             if visible
-                && let Some(found) =
-                    ModelFramesService.lookup(frames, frame, NamespaceKey { scope, name })
+                && let Some(found) = self
+                    .frames
+                    .lookup(frames, frame, NamespaceKey { scope, name })
             {
                 for place in usize::from(found.start)..usize::from(found.end) {
                     if let Some(binding) = frames.arena.get(place).copied()
-                        && binds(source, binding) == Binds::Value
+                        && self.binds(source, binding) == Binds::Value
                     {
                         model.candidates.push(FlowCandidate { binding, scope });
                     }
@@ -197,16 +245,16 @@ impl ModelReaching for ModelReachingService {
             if scope == MODULE {
                 break;
             }
-            scope = ModelDeclarationsService.redirected(
+            scope = self.declarations.redirected(
                 source.lexical,
-                ModelLexicalService.scope_at(source.lexical, scope),
+                self.lexical.scope_at(source.lexical, scope),
                 name,
             );
         }
         if uncertain {
             return FlowReadState::Uncertain;
         }
-        match ModelNamesService.builtin_of(source.names, name) {
+        match self.names.builtin_of(source.names, name) {
             Some(since) if model.candidates.is_empty() => FlowReadState::Builtin(since),
             Some(since) => FlowReadState::DeclarationOrBuiltin(since),
             None => classified(model.candidates.len(), true, imported),
@@ -224,7 +272,9 @@ impl ModelReaching for ModelReachingService {
     ) -> FlowReadState {
         let tree = source.tree;
         let key = NamespaceKey {
-            scope: ModelDeclarationsService.binding_scope(source.lexical, tree, reference, name),
+            scope: self
+                .declarations
+                .binding_scope(source.lexical, tree, reference, name),
             name,
         };
         let Some(list) = model.mutations.get(&key).copied() else {
@@ -238,14 +288,13 @@ impl ModelReaching for ModelReachingService {
             return state;
         };
         let within = |inner: Position, region: Position| {
-            region <= inner && inner < ModelLexicalService.subtree_end_of(tree, region)
+            region <= inner && inner < self.lexical.subtree_end_of(tree, region)
         };
         let mut at = reference;
         let mut uncertain = false;
         loop {
-            let handler =
-                ModelLexicalService.entry(&source.lexical.class, at) == NodeClass::ExceptHandler;
-            let widens = (handler || repeats(source, reference, at) == RegionRepeat::Repeats)
+            let handler = self.lexical.entry(&source.lexical.class, at) == NodeClass::ExceptHandler;
+            let widens = (handler || self.repeats(source, reference, at) == RegionRepeat::Repeats)
                 && !(state == FlowReadState::Unique
                     && model
                         .candidates
@@ -253,8 +302,8 @@ impl ModelReaching for ModelReachingService {
                         .all(|candidate| within(candidate.binding, at)));
             if widens {
                 let protected = if handler {
-                    ModelLexicalService
-                        .node_at(source.tree, ModelLexicalService.parent_of(tree, at))
+                    self.lexical
+                        .node_at(source.tree, self.lexical.parent_of(tree, at))
                 } else {
                     None
                 };
@@ -264,9 +313,10 @@ impl ModelReaching for ModelReachingService {
                     }
                     let inside = if handler {
                         if let Some(AnyNodeRef::StmtTry(statement)) = protected {
-                            statement.body.iter().any(|each| {
-                                within(mutation.occurrence, ModelLexicalService.id_of(each))
-                            })
+                            statement
+                                .body
+                                .iter()
+                                .any(|each| within(mutation.occurrence, self.lexical.id_of(each)))
                         } else {
                             false
                         }
@@ -293,7 +343,7 @@ impl ModelReaching for ModelReachingService {
             if at == phase || at == MODULE {
                 break;
             }
-            at = ModelLexicalService.parent_of(tree, at);
+            at = self.lexical.parent_of(tree, at);
         }
         if let Some(slot) = model.mutation_lists.get_mut(usize::from(list)) {
             *slot = relevant;
@@ -304,8 +354,23 @@ impl ModelReaching for ModelReachingService {
             state
         }
     }
-
+}
+impl<
+    I: Instruments,
+    L: ModelLexicalServicePort,
+    D: ModelDefinitionsServicePort,
+    C: ModelDeclarationsServicePort,
+    F: FrameLookupServicePort,
+    N: ModelNamesServicePort,
+> ListMutationsServicePort for ModelReachingService<I, L, D, C, F, N>
+{
     fn list_mutations(&self, model: &mut ReachModel, source: FlowSource<'_, '_, '_>) {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            // Preserve the published replay identity of the previously separate pass.
+            stringify!(MutationBuilder.list_mutations)
+        )));
         for step in &source.schedule.steps {
             if !matches!(
                 step.action,
@@ -313,7 +378,7 @@ impl ModelReaching for ModelReachingService {
             ) {
                 continue;
             }
-            let Some(key) = mutated(source, step.occurrence) else {
+            let Some(key) = self.mutated(source, step.occurrence) else {
                 continue;
             };
             let next =
@@ -332,5 +397,6 @@ impl ModelReaching for ModelReachingService {
                 found.push(*step);
             }
         }
+        self.instruments.leave(mark, &[]);
     }
 }

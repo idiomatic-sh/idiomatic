@@ -1,17 +1,21 @@
 //! Unit tests for `query::validate`, `query::validate_with`, `ValidateRequestSchema`, and
 //! `query::operator_word`.
-
-use super::entry::operator_word;
-use super::types::Validator;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::language::types::LanguageRegistrations;
-use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use ryo_operators::OperatorName;
-use ryo_ryoql::{QueryText, RefusedKind, RyoQlQuery};
-use ryo_validate::{ValidateError, ValidateRequest};
+use super::super::run::types::LanguageRegistrations;
+use super::errors::ValidateError;
+use super::types::{
+    QueryBundleSchema, QueryCatalogSchema, QueryModuleCatalog, QueryModuleSchema,
+    QueryModuleSource, QueryTextSchema, ValidateRequest, Validator,
+};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::query::types::RyoQlQuery;
+use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_ryoql::check::types::RefusedKind;
+use ryo_ryoql::query_tokens::types::QueryView;
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// Local kit verifying `validate_with` and `&LanguageRegistrations<K>` instrumentation forwarding.
+/// Local kit verifying `validate_with` and language registration instrumentation forwarding.
 #[derive(Clone, Default)]
 struct ValidateKit {
     /// Completed point names.
@@ -38,6 +42,8 @@ impl Instruments for ValidateKit {
 /// Input for one `validate` unit test row.
 #[derive(Clone, Copy, Debug)]
 enum ValidateInput {
+    /// Recorder coverage of the selected root and module grammars.
+    Grammar,
     /// Validate a query string against an uninstrumented bundle.
     Query(&'static str),
     /// Validate a query string against an instrumented `LanguageRegistrations<ValidateKit>` via
@@ -52,6 +58,8 @@ enum ValidateInput {
 /// Summary verdict compared in `CASES`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ValidateVerdict {
+    /// Recorder coverage of the selected root and module grammars.
+    Grammar,
     /// Accepted with exact step count.
     Valid {
         /// Exact reported step count.
@@ -63,6 +71,8 @@ enum ValidateVerdict {
         steps: u64,
         /// Whether `validate` point was recorded on the caller's kit.
         recorded_validate_point: bool,
+        /// Number of nested declaration resolutions observed by the SDK caller.
+        declaration_calls: usize,
     },
     /// `operator_word(Select)` returned `"select"`.
     WordMatches(&'static str),
@@ -85,6 +95,12 @@ type Failure = ValidateFailure;
 /// Rows proving `query::validate`, `query::validate_with`, and `query::operator_word`.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
+        name: CaseName("the_command_recorder_reaches_root_and_module_grammar_stages"),
+        word: Word::Succeeds,
+        input: || ValidateInput::Grammar,
+        expect: Expect::Value(ValidateVerdict::Grammar),
+    },
+    Case {
         name: CaseName(
             "validates a query bundled via query_module_source_try_new and with_modules",
         ),
@@ -103,7 +119,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(ValidateVerdict::Valid { steps: 2_u64 }),
     },
     Case {
-        name: CaseName("validate_with accepts an instrumented LanguageRegistrations<K> bundle"),
+        name: CaseName("validate_with accepts instrumented language registrations"),
         word: Word::Succeeds,
         input: || {
             ValidateInput::InstrumentedQuery(
@@ -113,6 +129,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(ValidateVerdict::InstrumentedValid {
             steps: 2_u64,
             recorded_validate_point: true,
+            declaration_calls: 1,
         }),
     },
     Case {
@@ -142,27 +159,29 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs one validation or operator-word case.
 fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
     match input {
+        ValidateInput::Grammar => {
+            cases::check_grammar(crate::factory::syntax);
+            Ok(ValidateVerdict::Grammar)
+        }
         ValidateInput::OperatorWord => {
-            let word = operator_word(OperatorName::Select);
+            let word = Validator::operator_word(OperatorName::Select);
             Ok(ValidateVerdict::WordMatches(<&str>::from(word)))
         }
         ValidateInput::BundledModules => {
-            let source = crate::resources::query::query_module_source_try_new(
-                "helper/items".into(),
-                "output relation<file: file, span: span>;\nlet x = select file, span from \"syntax-tree\";\nreturn x;"
-                    .into(),
-            )
+            let source = QueryModuleSource::try_from(QueryModuleSchema {
+                id: QueryView::from("helper/items"),
+                text: QueryView::from("output relation<file: file, span: span>;\nlet x = select file, span from \"syntax-tree\";\nreturn x;"),
+            })
             .map_err(|_err| ValidateFailure::Refused(RefusedKind::Invalid))?;
-            let catalog = crate::resources::query::query_module_catalog_try_new([source])
+            let catalog = QueryModuleCatalog::try_from(QueryCatalogSchema(vec![source]))
                 .map_err(|_err| ValidateFailure::Refused(RefusedKind::Invalid))?;
-            let bundled = crate::resources::query::with_modules(
-                "root".into(),
-                "import helper from \"helper/items\";\nlet rows = helper();\nemit rows subject \"file\" key(\"span\");"
-                    .into(),
-                &catalog,
-            )
+            let bundled = RyoQlQuery::try_from(QueryBundleSchema {
+                id: QueryView::from("root"),
+                text: QueryView::from("import helper from \"helper/items\";\nlet rows = helper();\nemit rows subject \"file\" key(\"span\");"),
+                catalog: &catalog,
+            })
             .map_err(|_err| ValidateFailure::Refused(RefusedKind::Invalid))?;
-            let validator = Validator::new(LanguageRegistrations::default());
+            let validator = Validator::new(LanguageRegistrations::instrumented(Off));
             validator
                 .validate(ValidateRequest {
                     text: bundled,
@@ -176,9 +195,9 @@ fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
                 .map_err(|_err| ValidateFailure::Refused(RefusedKind::Invalid))
         }
         ValidateInput::Query(text) => {
-            let languages = LanguageRegistrations::default();
-            let query =
-                RyoQlQuery::try_from(QueryText::from(String::from(text))).expect("non-blank query");
+            let languages = LanguageRegistrations::instrumented(Off);
+            let query = RyoQlQuery::try_from(QueryTextSchema::from(String::from(text)))
+                .expect("non-blank query");
             let request = ValidateRequest {
                 text: query,
                 hosted: Vec::new(),
@@ -200,27 +219,28 @@ fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
         }
         ValidateInput::InstrumentedQuery(text) => {
             let kit = ValidateKit::default();
-            let languages = LanguageRegistrations::<ValidateKit>::default();
-            let query =
-                RyoQlQuery::try_from(QueryText::from(String::from(text))).expect("non-blank query");
+            let languages = LanguageRegistrations::instrumented(kit.clone());
+            let query = RyoQlQuery::try_from(QueryTextSchema::from(String::from(text)))
+                .expect("non-blank query");
             let request = ValidateRequest {
                 text: query,
                 hosted: Vec::new(),
                 observations: Vec::new(),
                 named: Vec::new(),
             };
-            let validator = Validator::instrumented(languages, kit.clone());
+            let validator = Validator::instrumented(languages);
             match validator.validate(request) {
                 Ok(report) => {
-                    let recorded = kit
-                        .points
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
+                    let points = kit.points.lock().unwrap_or_else(PoisonError::into_inner);
+                    let recorded = points.iter().any(|point| point == "validate.validate");
+                    let declaration_calls = points
                         .iter()
-                        .any(|point| point == "validate.validate");
+                        .filter(|point| *point == "validate.declarations")
+                        .count();
                     Ok(ValidateVerdict::InstrumentedValid {
                         steps: u64::from(report.steps),
                         recorded_validate_point: recorded,
+                        declaration_calls,
                     })
                 }
                 Err(ValidateError::Refused { error } | ValidateError::Uncompilable { error }) => {
@@ -236,10 +256,10 @@ fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

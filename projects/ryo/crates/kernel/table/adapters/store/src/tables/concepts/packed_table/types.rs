@@ -2,16 +2,17 @@
 
 use super::super::packed_words::types::{OriginId, SequenceNumber, StoredWords};
 use rustc_hash::FxHashMap;
-use ryo_table::{RowCount, Shape};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::RowCount;
 use std::sync::Arc;
 
 /// Stable domain identifier distinguishing packed table blocks without pointer comparisons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct PackedId {
+pub struct PackedId {
     /// Per-room or standalone 128-bit random origin tag.
-    pub origin: OriginId,
+    pub(crate) origin: OriginId,
     /// Monotonic sequence number within `origin`.
-    pub seq: SequenceNumber,
+    pub(crate) seq: SequenceNumber,
 }
 
 /// Content hash of a `Shape`'s ordered column names and kinds.
@@ -24,27 +25,23 @@ pub(crate) struct HomeFile(pub u32);
 
 /// A table's sendable form (`Send + Sync`): holds the canonical `Shape`, row count,
 /// home file ordinal, and shared compact columns (`Arc<[Arc<StoredWords>]>`).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct PackedTable {
     /// Stable domain identifier for cache lookup and piece equality.
-    pub(super) id: PackedId,
+    pub(crate) id: PackedId,
     /// Interned canonical shape shared across packed blocks.
-    pub(super) shape: Shape,
+    pub(crate) shape: Shape,
     /// Number of rows stored in this block.
-    pub(super) rows: RowCount,
+    pub(crate) rows: RowCount,
     /// Home file ordinal (`0` for empty blocks).
-    pub(super) home: HomeFile,
+    pub(crate) home: HomeFile,
     /// Shared compact per-column word storage with stable `WordsId`s.
-    pub(super) columns: Arc<[Arc<StoredWords>]>,
+    pub(crate) columns: Arc<[Arc<StoredWords>]>,
 }
 
 /// Content-hashed interner so equal `Shape` declarations share one canonical `Shape` allocation.
 #[derive(Debug, Default)]
 pub(crate) struct SchemaInterner {
     /// Hash buckets mapping content hashes to canonical shapes.
-    pub buckets: FxHashMap<SchemaHash, Vec<Shape>>,
-    /// Per-interner random origin for minted renumbered `PackedId`s.
-    pub origin: OriginId,
-    /// Monotonic sequence counter for minted renumbered `PackedId`s.
-    pub next_seq: SequenceNumber,
+    pub(crate) buckets: FxHashMap<SchemaHash, Vec<Shape>>,
 }

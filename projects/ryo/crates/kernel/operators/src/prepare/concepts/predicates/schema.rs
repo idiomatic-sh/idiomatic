@@ -1,6 +1,7 @@
 //! Data contracts for literal source predicates that the screen can evaluate before opening a file.
 use crate::prepare::types::InputNumber;
-use ryo_table::ColumnNumber;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::Count;
 
 /// Where a copied column can be read before the operation is executed.
 pub(crate) struct SourceColumn {
@@ -13,7 +14,7 @@ pub(crate) struct SourceColumn {
 /// Remaining allowance for the bounded build-139 disjunction, shared by its branches.
 pub(crate) struct GlobBudget {
     /// Number of further calls the screen can represent.
-    pub calls: ryo_table::Count,
+    pub calls: Count,
     /// Total remaining bytes including each literal's separator.
-    pub bytes: ryo_table::Count,
+    pub bytes: Count,
 }

@@ -1,74 +1,126 @@
 //! Tests for witness algebra compilation, arrangement, compaction, and B3 provenance.
-
-use super::service::{WitnessCompiler, add_domain_inst, add_need_inst};
+use super::interface::CompileServicePort;
 use super::types::{
-    CompileInput, CompileState, CompileTarget, ConjunctionKind, DOMAIN_ANY, DOMAIN_EMPTY, DomainId,
-    ExactEligibility, FactAvailability, FactSlot, NEED_ANY, NEED_EMPTY, NeedId, ReachMode,
-    ScreenDomain, ScreenNeed, StepDirection, WitnessFact, WitnessProgram,
+    CompileInput, CompileState, CompileTarget, ConjunctionKind, DomainId, ExactEligibility,
+    FactAvailability, FactScalarTest, FactSlot, FlagTarget, InternedNeed, NeedId, ReachMode,
+    ScopeTag, ScreenDomain, ScreenNeed, StepDirection, TargetOffer, WitnessFact, WitnessProgram,
 };
-use crate::screen::concepts::cost::service::default_family_cost;
+use crate::scan::service_test as wiring;
+use crate::screen::concepts::clauses::types::ClauseBinding;
+use crate::screen::concepts::compile::constants::{DOMAIN_ANY, DOMAIN_EMPTY, NEED_ANY, NEED_EMPTY};
+use crate::screen::concepts::cost::interface::CostServicePort as _;
 use crate::screen::concepts::cost::types::WitnessFamily;
+use crate::screen::concepts::exact::interface::{
+    BindingRequirementsServicePort as _, ExactServicePort, RelationFactsServicePort,
+};
+use crate::screen::concepts::exact::types::Proof;
+use crate::screen::concepts::roots::types::AdmittedBinding;
+use crate::screen::concepts::word_patterns::types::PatternText;
+use crate::screen::concepts::{compact, cost};
+use crate::screen::types::{ScreenRequirements, ScreenTarget};
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
-use ryo_operators::{
-    CompareService, CountMark, ExpressionColumn, Function, FunctionCall, KernelsService,
-    LiteralText, LogicalNode, OperatorCall, PlanConstant, PlanExpression, PlanInput, PlanInputList,
-    Prepare as _, PrepareService, PreparedProgram, ProbeMark, RelationInput, RowCondition,
-    SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias, StepNumber, StepScope,
-    TreeForm, TreeInput,
-};
-use ryo_programs::LoadEntry;
-use ryo_relations::{Catalog as _, CatalogService, DescriptionService, Relation};
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
-use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
-use ryo_tree::{KindBits, Presence};
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
+use ryo_operators::compare::types::AliasName;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::Function;
+use ryo_operators::compare::types::FunctionCall;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::PlanNumber;
+use ryo_operators::compare::types::RowComparison;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::compare::types::WholeNumber;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectItem;
+use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operands::types::SharedItems;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use ryo_operators::prepare::interface::PrepareServicePort as _;
+use ryo_operators::prepare::types::LogicalNode;
+
+use ryo_plan::partition::types::{CrossingBound, NodeDemand};
+use ryo_relations::catalog::types::NodeExtent;
+
+use ryo_operators::prepare::types::LogicalProgram;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::prepare::types::TreeForm;
+use ryo_operators::prepare::types::TreeInput;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
+use ryo_programs::bind::types::BoundBindingsView;
+use ryo_programs::load::types::LoadEntry;
+use ryo_programs::load::types::ProgramParts;
+use ryo_programs::load::types::Programs;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::catalog::types::{Expansions, FactForm, Relation, RowScope};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, ColumnName, Count, NameText, ShapeColumn};
+use ryo_tree::tree_read::types::{FieldCode, KindBits, Presence};
 
 #[test]
 fn witness_builder_simplifies_identity_and_empty_combinators() {
     let mut program = WitnessProgram::empty();
-    let kind_dom = add_domain_inst(&mut program, ScreenDomain::Kind(KindBits::from(2_u16)));
+    let kind_dom = DomainId::from((&mut program, ScreenDomain::Kind(KindBits::from(2_u16))));
     assert_eq!(
-        add_domain_inst(
+        DomainId::from((
             &mut program,
             ScreenDomain::Both {
                 left: DOMAIN_ANY,
                 right: kind_dom,
-            },
-        ),
+            }
+        )),
         kind_dom,
         "Both(ANY, d) must simplify to d"
     );
     assert_eq!(
-        add_domain_inst(
+        DomainId::from((
             &mut program,
             ScreenDomain::Both {
                 left: DOMAIN_EMPTY,
                 right: kind_dom,
-            },
-        ),
+            }
+        )),
         DOMAIN_EMPTY,
         "Both(EMPTY, d) must simplify to EMPTY"
     );
-    let some_kind = add_need_inst(&mut program, ScreenNeed::Some(kind_dom));
+    let some_kind = InternedNeed::from((&mut program, ScreenNeed::Some(kind_dom))).0;
     assert_eq!(
-        add_need_inst(
+        InternedNeed::from((
             &mut program,
             ScreenNeed::Either {
                 left: NEED_ANY,
                 right: some_kind,
-            },
-        ),
+            }
+        ))
+        .0,
         NEED_ANY,
         "Either(ANY, n) must simplify to ANY"
     );
     assert_eq!(
-        add_need_inst(
+        InternedNeed::from((
             &mut program,
             ScreenNeed::Both {
                 left: NEED_EMPTY,
                 right: some_kind,
-            },
-        ),
+            }
+        ))
+        .0,
         NEED_EMPTY,
         "Both(EMPTY, n) must simplify to EMPTY"
     );
@@ -77,7 +129,7 @@ fn witness_builder_simplifies_identity_and_empty_combinators() {
 #[test]
 fn arrange_by_orders_cheaper_branch_first_and_compacts_unreachable() {
     let mut program = WitnessProgram::empty();
-    if let Some(&rel) = CatalogService.all().first() {
+    if let Some(&rel) = wiring::relations(Off).all().first() {
         program.facts.push(WitnessFact {
             relation: rel,
             family: WitnessFamily::Fact,
@@ -110,7 +162,7 @@ fn arrange_by_orders_cheaper_branch_first_and_compacts_unreachable() {
     });
     state.roots.push(both_need);
 
-    program.arrange_by(default_family_cost);
+    cost::factory::new(compact::factory::new(Off), Count::from, Off).arrange(&mut program);
     let root_id = program.roots.first().copied().unwrap_or(NeedId(0_usize));
     let ordered = matches!(
         program.needs.get(root_id.0),
@@ -172,7 +224,7 @@ fn arrange_by_groups_associative_chains_and_compiles_lazy_edges() {
     });
     state.roots.push(triple);
 
-    program.arrange_by(default_family_cost);
+    cost::factory::new(compact::factory::new(Off), Count::from, Off).arrange(&mut program);
     let root_id = program.roots.first().copied().unwrap_or(NeedId(0_usize));
     assert!(
         matches!(
@@ -306,12 +358,7 @@ fn b3_operators() -> (OperatorCall, OperatorCall, OperatorCall, OperatorCall) {
     (base_call, reorder_select, lower_call, derived_glob)
 }
 
-fn build_b3_plan() -> (
-    ryo_programs::Programs,
-    PreparedProgram,
-    ryo_operators::PlanNodeId,
-    ryo_operators::PlanNodeId,
-) {
+fn build_b3_plan() -> (Programs, PreparedProgram, PlanNodeId, PlanNodeId) {
     let cols: Vec<ColumnNumber> = (0_u32..5_u32).map(ColumnNumber::from).collect();
     let tree_in = PlanInput::Tree(TreeInput {
         relation: RelationInput::from(0_u32),
@@ -321,10 +368,14 @@ fn build_b3_plan() -> (
         columns: &cols,
     });
     let (base_call, reorder_select, lower_call, derived_glob) = b3_operators();
-    let mut logical = ryo_operators::prepare::service::logical_program();
-    ryo_operators::prepare::service::input(&mut logical, tree_in, syntax_tree_shape());
+    let mut logical = LogicalProgram::default();
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
+        &mut logical,
+        tree_in,
+        syntax_tree_shape(),
+    );
     let base_in = [tree_in];
-    let n0 = ryo_operators::prepare::service::node(
+    let n0 = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &base_call,
@@ -333,7 +384,7 @@ fn build_b3_plan() -> (
         },
     );
     let from_n0 = [PlanInput::Node(n0)];
-    let n_reordered = ryo_operators::prepare::service::node(
+    let n_reordered = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &reorder_select,
@@ -341,7 +392,7 @@ fn build_b3_plan() -> (
             scope: StepScope::PerFile,
         },
     );
-    let n_lower = ryo_operators::prepare::service::node(
+    let n_lower = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &lower_call,
@@ -350,7 +401,7 @@ fn build_b3_plan() -> (
         },
     );
     let from_lower = [PlanInput::Node(n_lower)];
-    let n_derived = ryo_operators::prepare::service::node(
+    let n_derived = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &derived_glob,
@@ -358,16 +409,17 @@ fn build_b3_plan() -> (
             scope: StepScope::PerFile,
         },
     );
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let absent = dict.reserve(TextBytes::from(b"".as_slice()));
+    let prepare = crate::scan::service_test::test_prepare();
+    let dict_service = wiring::dictionaries(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let absent = dict_service.reserve(&mut dict, TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
-    let programs = ryo_programs::programs(
-        ryo_symbols::intern::service::freeze(dict),
+    let programs = Programs::from(ProgramParts {
+        symbols: dict_service.freeze(dict),
         absent,
-        Vec::new(),
-        Vec::<LoadEntry>::new(),
-    );
+        catalogs: Vec::new(),
+        rules: Vec::<LoadEntry>::new(),
+    });
     (programs, plan, n_reordered, n_derived)
 }
 
@@ -379,13 +431,17 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
         kinds: FxHashMap::default(),
         fields: FxHashMap::default(),
     };
-    let compiler = WitnessCompiler::new(
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
-        ryo_operators::OperatorCatalogService::new(Off),
+    let compiler = super::factory::new(
+        crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+        crate::screen::concepts::exact::factory::new(
+            wiring::relations(Off),
+            crate::scan::service_test::test_catalog(),
+            Off,
+        ),
+        ryo_relations::description::factory::new(Off),
+        Off,
     );
-    let mut state = CompileState::with_scope(super::types::ScopeTag(1_u64));
+    let mut state = CompileState::with_scope(ScopeTag(1_u64));
     let input = CompileInput {
         loaded: &programs,
         plan: &plan,
@@ -393,6 +449,10 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
     };
 
     let w_reordered = compiler.compile_node(&mut state, input, n_reordered);
+    assert!(
+        w_reordered.exact.is_some(),
+        "a captured literal filter preserving id, span and file retains exact provenance"
+    );
     assert!(
         matches!(
             state.program.domains.get(w_reordered.domain.0),
@@ -420,11 +480,7 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
     );
 }
 
-fn build_executable_plan() -> (
-    ryo_programs::Programs,
-    PreparedProgram,
-    ryo_operators::PlanNodeId,
-) {
+fn build_executable_plan() -> (Programs, PreparedProgram, PlanNodeId) {
     let shape = Shape::from(vec![
         ShapeColumn {
             name: col("path"),
@@ -438,7 +494,7 @@ fn build_executable_plan() -> (
     let rel_in = PlanInput::Catalog {
         input: RelationInput::from(0_u32),
         relation: Relation::FilesystemExecutable,
-        slot: CatalogService.number_of(Relation::FilesystemExecutable),
+        slot: wiring::relations(Off).number_of(Relation::FilesystemExecutable),
     };
     let base_call = OperatorCall::Base(RelationInput::from(0_u32));
     let filter_call = select_op(
@@ -455,10 +511,14 @@ fn build_executable_plan() -> (
         ),
         RowCondition::Tested(glob_expr("executable", "true").into()),
     );
-    let mut logical = ryo_operators::prepare::service::logical_program();
-    ryo_operators::prepare::service::input(&mut logical, rel_in, shape);
+    let mut logical = LogicalProgram::default();
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
+        &mut logical,
+        rel_in,
+        shape,
+    );
     let base_in = [rel_in];
-    let n0 = ryo_operators::prepare::service::node(
+    let n0 = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &base_call,
@@ -467,7 +527,7 @@ fn build_executable_plan() -> (
         },
     );
     let from_n0 = [PlanInput::Node(n0)];
-    let n1 = ryo_operators::prepare::service::node(
+    let n1 = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &filter_call,
@@ -475,16 +535,17 @@ fn build_executable_plan() -> (
             scope: StepScope::PerFile,
         },
     );
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let absent = dict.reserve(TextBytes::from(b"".as_slice()));
+    let prepare = crate::scan::service_test::test_prepare();
+    let dict_service = wiring::dictionaries(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let absent = dict_service.reserve(&mut dict, TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
-    let programs = ryo_programs::programs(
-        ryo_symbols::intern::service::freeze(dict),
+    let programs = Programs::from(ProgramParts {
+        symbols: dict_service.freeze(dict),
         absent,
-        Vec::new(),
-        Vec::<LoadEntry>::new(),
-    );
+        catalogs: Vec::new(),
+        rules: Vec::<LoadEntry>::new(),
+    });
     (programs, plan, n1)
 }
 
@@ -495,9 +556,9 @@ fn filesystem_executable_stays_available_and_never_attaches_symbol_pattern_to_fl
     let mut offers = FxHashMap::default();
     let _old = offers.insert(
         Relation::FilesystemExecutable,
-        super::types::TargetOffer {
+        TargetOffer {
             available: FactAvailability::Unavailable,
-            expands: ryo_relations::Expansions::Excluded,
+            expands: Expansions::Excluded,
             absent: Presence::Absent,
         },
     );
@@ -506,13 +567,17 @@ fn filesystem_executable_stays_available_and_never_attaches_symbol_pattern_to_fl
         kinds: FxHashMap::default(),
         fields: FxHashMap::default(),
     };
-    let compiler = WitnessCompiler::new(
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
-        ryo_operators::OperatorCatalogService::new(Off),
+    let compiler = super::factory::new(
+        crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+        crate::screen::concepts::exact::factory::new(
+            wiring::relations(Off),
+            crate::scan::service_test::test_catalog(),
+            Off,
+        ),
+        ryo_relations::description::factory::new(Off),
+        Off,
     );
-    let mut state = CompileState::with_scope(super::types::ScopeTag(2_u64));
+    let mut state = CompileState::with_scope(ScopeTag(2_u64));
     let input = CompileInput {
         loaded: &programs,
         plan: &plan,
@@ -543,12 +608,12 @@ fn filesystem_executable_stays_available_and_never_attaches_symbol_pattern_to_fl
 }
 
 struct LiteralDomainPlan {
-    programs: ryo_programs::Programs,
+    programs: Programs,
     plan: PreparedProgram,
-    n_known_kinds: ryo_operators::PlanNodeId,
-    n_absent_kind: ryo_operators::PlanNodeId,
-    n_multi_text: ryo_operators::PlanNodeId,
-    n_field: ryo_operators::PlanNodeId,
+    n_known_kinds: PlanNodeId,
+    n_absent_kind: PlanNodeId,
+    n_multi_text: PlanNodeId,
+    n_field: PlanNodeId,
 }
 
 fn syntax_edge_shape() -> Shape {
@@ -597,11 +662,11 @@ fn glob_many_expr(column: &str, lits: &[&str]) -> PlanExpression {
 }
 
 fn add_per_file_node<'a>(
-    logical: &mut ryo_operators::LogicalProgram<'a>,
+    logical: &mut LogicalProgram<'a>,
     call: &'a OperatorCall,
     inputs: &'a [PlanInput<'a>],
-) -> ryo_operators::PlanNodeId {
-    ryo_operators::prepare::service::node(
+) -> PlanNodeId {
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         logical,
         LogicalNode {
             call,
@@ -652,9 +717,17 @@ fn build_literal_domain_plan() -> LiteralDomainPlan {
         RowCondition::Tested(glob_many_expr("field", &["name"]).into()),
     );
 
-    let mut logical = ryo_operators::prepare::service::logical_program();
-    ryo_operators::prepare::service::input(&mut logical, tree_in, syntax_tree_shape());
-    ryo_operators::prepare::service::input(&mut logical, edge_in, syntax_edge_shape());
+    let mut logical = LogicalProgram::default();
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
+        &mut logical,
+        tree_in,
+        syntax_tree_shape(),
+    );
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
+        &mut logical,
+        edge_in,
+        syntax_edge_shape(),
+    );
     let (base_tree_in, base_edge_in) = ([tree_in], [edge_in]);
     let (n_tree, n_edge) = (
         add_per_file_node(&mut logical, &base_tree, &base_tree_in),
@@ -665,16 +738,17 @@ fn build_literal_domain_plan() -> LiteralDomainPlan {
     let n_absent_kind = add_per_file_node(&mut logical, &sel_absent, &from_tree);
     let n_multi_text = add_per_file_node(&mut logical, &sel_text, &from_tree);
     let n_field = add_per_file_node(&mut logical, &sel_field, &from_edge);
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let absent = dict.reserve(TextBytes::from(b"".as_slice()));
+    let prepare = crate::scan::service_test::test_prepare();
+    let dict_service = wiring::dictionaries(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let absent = dict_service.reserve(&mut dict, TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
-    let programs = ryo_programs::programs(
-        ryo_symbols::intern::service::freeze(dict),
+    let programs = Programs::from(ProgramParts {
+        symbols: dict_service.freeze(dict),
         absent,
-        Vec::new(),
-        Vec::<LoadEntry>::new(),
-    );
+        catalogs: Vec::new(),
+        rules: Vec::<LoadEntry>::new(),
+    });
     LiteralDomainPlan {
         programs,
         plan,
@@ -687,9 +761,6 @@ fn build_literal_domain_plan() -> LiteralDomainPlan {
 
 #[test]
 fn compile_node_emits_kind_field_and_multi_literal_text_domains() {
-    use crate::screen::concepts::patterns::types::PatternText;
-    use ryo_tree::FieldCode;
-
     let built = build_literal_domain_plan();
     let mut kinds = FxHashMap::default();
     let _k1 = kinds.insert(PatternText(Box::from("fn_def")), KindBits::from(1_u16));
@@ -701,13 +772,17 @@ fn compile_node_emits_kind_field_and_multi_literal_text_domains() {
         kinds,
         fields,
     };
-    let compiler = WitnessCompiler::new(
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
-        ryo_operators::OperatorCatalogService::new(Off),
+    let compiler = super::factory::new(
+        crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+        crate::screen::concepts::exact::factory::new(
+            wiring::relations(Off),
+            crate::scan::service_test::test_catalog(),
+            Off,
+        ),
+        ryo_relations::description::factory::new(Off),
+        Off,
     );
-    let mut state = CompileState::with_scope(super::types::ScopeTag(3_u64));
+    let mut state = CompileState::with_scope(ScopeTag(3_u64));
     let input = CompileInput {
         loaded: &built.programs,
         plan: &built.plan,
@@ -754,20 +829,19 @@ fn compile_node_emits_kind_field_and_multi_literal_text_domains() {
                 .program
                 .domains
                 .contains(&ScreenDomain::Text(PatternText(Box::from("beta")))),
-        "multi-literal text predicate must emit ScreenDomain::Text disjunction for LiteralPositions"
+        "multi-literal text predicate must emit ScreenDomain::Text disjunction for LiteralPositionsServicePort"
     );
 }
 
 struct JoinAndScalarPlan {
-    programs: ryo_programs::Programs,
+    programs: Programs,
     plan: PreparedProgram,
-    n_join: ryo_operators::PlanNodeId,
-    n_lines_gte: ryo_operators::PlanNodeId,
-    n_exec_true: ryo_operators::PlanNodeId,
+    n_join: PlanNodeId,
+    n_lines_gte: PlanNodeId,
+    n_exec_true: PlanNodeId,
 }
 
 fn join_and_scalar_operators() -> (OperatorCall, OperatorCall, OperatorCall) {
-    use ryo_operators::{AliasName, Comparator, PlanNumber, RowComparison, WholeNumber};
     let join_eq_id = OperatorCall::Select(SelectArguments {
         sources: vec![
             SelectSource {
@@ -779,7 +853,7 @@ fn join_and_scalar_operators() -> (OperatorCall, OperatorCall, OperatorCall) {
                 alias: SourceAlias::Written(AliasName::from("r".to_owned())),
             },
         ],
-        columns: SelectedColumns::Items(ryo_operators::SharedItems::from(vec![SelectItem {
+        columns: SelectedColumns::Items(SharedItems::from(vec![SelectItem {
             name: col("id"),
             value: PlanExpression::Column(ExpressionColumn {
                 column: col("id"),
@@ -895,10 +969,11 @@ fn build_join_and_scalar_plan() -> JoinAndScalarPlan {
         RowCondition::Tested(glob_many_expr("text", &["target"]).into()),
     );
     let (join_eq_id, sel_lines_gte, sel_exec_true) = join_and_scalar_operators();
-    let mut logical = ryo_operators::prepare::service::logical_program();
-    ryo_operators::prepare::service::input(&mut logical, tree_in, syntax_tree_shape());
-    ryo_operators::prepare::service::input(&mut logical, line_count_in, line_count_shape);
-    ryo_operators::prepare::service::input(&mut logical, exec_in, exec_shape);
+    let graph = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    graph.input(&mut logical, tree_in, syntax_tree_shape());
+    graph.input(&mut logical, line_count_in, line_count_shape);
+    graph.input(&mut logical, exec_in, exec_shape);
     let (tree_inputs, lines_inputs, exec_inputs) = ([tree_in], [line_count_in], [exec_in]);
     let n_tree = add_per_file_node(&mut logical, &base_tree, &tree_inputs);
     let n_lines = add_per_file_node(&mut logical, &base_lines, &lines_inputs);
@@ -914,16 +989,17 @@ fn build_join_and_scalar_plan() -> JoinAndScalarPlan {
     let n_join = add_per_file_node(&mut logical, &join_eq_id, &join_inputs);
     let n_lines_gte = add_per_file_node(&mut logical, &sel_lines_gte, &from_lines);
     let n_exec_true = add_per_file_node(&mut logical, &sel_exec_true, &from_exec);
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let absent = dict.reserve(TextBytes::from(b"".as_slice()));
+    let prepare = crate::scan::service_test::test_prepare();
+    let dict_service = wiring::dictionaries(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let absent = dict_service.reserve(&mut dict, TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
-    let programs = ryo_programs::programs(
-        ryo_symbols::intern::service::freeze(dict),
+    let programs = Programs::from(ProgramParts {
+        symbols: dict_service.freeze(dict),
         absent,
-        Vec::new(),
-        Vec::<LoadEntry>::new(),
-    );
+        catalogs: Vec::new(),
+        rules: Vec::<LoadEntry>::new(),
+    });
     JoinAndScalarPlan {
         programs,
         plan,
@@ -935,10 +1011,6 @@ fn build_join_and_scalar_plan() -> JoinAndScalarPlan {
 
 #[test]
 fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed_needs() {
-    use super::types::{FactScalarTest, FlagTarget};
-    use crate::screen::concepts::patterns::types::PatternText;
-    use ryo_operators::Comparator;
-
     let fixture = build_join_and_scalar_plan();
     let mut kinds = FxHashMap::default();
     let _k = kinds.insert(PatternText(Box::from("fn_def")), KindBits::from(1_u16));
@@ -947,13 +1019,17 @@ fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed
         kinds,
         fields: FxHashMap::default(),
     };
-    let compiler = WitnessCompiler::new(
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
-        ryo_operators::OperatorCatalogService::new(Off),
+    let compiler = super::factory::new(
+        crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+        crate::screen::concepts::exact::factory::new(
+            wiring::relations(Off),
+            crate::scan::service_test::test_catalog(),
+            Off,
+        ),
+        ryo_relations::description::factory::new(Off),
+        Off,
     );
-    let mut state = CompileState::with_scope(super::types::ScopeTag(7_u64));
+    let mut state = CompileState::with_scope(ScopeTag(7_u64));
     let input = CompileInput {
         loaded: &fixture.programs,
         plan: &fixture.plan,
@@ -1005,5 +1081,179 @@ fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed
             .iter()
             .any(|need| matches!(need, ScreenNeed::FactColumnMatches { .. })),
         "flag fact equality must NEVER emit FactColumnMatches (Bug #4 invariant)"
+    );
+}
+
+/// Treat one file relation as project-scoped to distinguish the injected metadata from the catalog.
+struct ProjectFacts(Relation);
+
+impl RelationFactsServicePort for ProjectFacts {
+    fn scope_of(&self, relation: Relation) -> RowScope {
+        if relation == self.0 {
+            RowScope::Project
+        } else {
+            wiring::relations(Off).scope_of(relation)
+        }
+    }
+
+    fn fact_form(&self, relation: Relation) -> FactForm {
+        wiring::relations(Off).fact_form(relation)
+    }
+}
+
+#[test]
+fn compiler_uses_injected_scope_for_provider_fills() {
+    let relation = Relation::CallArgument;
+    let exact = crate::screen::concepts::exact::factory::new(
+        wiring::relations(Off),
+        crate::scan::service_test::test_catalog(),
+        Off,
+    );
+    let compare =
+        || crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off);
+    let file = super::factory::new(
+        compare(),
+        exact,
+        ryo_relations::description::factory::new(Off),
+        Off,
+    );
+    let project = super::factory::new(
+        compare(),
+        ProjectFacts(relation),
+        ryo_relations::description::factory::new(Off),
+        Off,
+    );
+    assert_eq!(
+        file.is_provider_filled_for_file(relation),
+        Presence::Present
+    );
+    assert_eq!(
+        project.is_provider_filled_for_file(relation),
+        Presence::Absent
+    );
+}
+
+#[test]
+fn compiler_contract() {
+    check(&super::factory::new(
+        crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+        crate::screen::concepts::exact::factory::new(
+            wiring::relations(Off),
+            crate::scan::service_test::test_catalog(),
+            Off,
+        ),
+        ryo_relations::description::factory::new(Off),
+        Off,
+    ));
+}
+struct NoWords;
+impl SourceWordsServicePort for NoWords {
+    fn classify(&self, _texts: &[NameText<'_>], _out: &mut [WordForm]) {}
+}
+fn check<C>(service: &C)
+where
+    C: CompileServicePort<Analysis: ExactServicePort>,
+{
+    let (programs, bound, _, _) = crate::screen::service_test::parity_programs();
+    let rule = RuleOrdinal::from(0_u32);
+    let binding = *BoundBindingsView::from((&bound, rule))
+        .0
+        .first()
+        .expect("first rule is bound");
+    let admitted = [AdmittedBinding { rule, binding }];
+    let requirements = ScreenRequirements::for_programs(&programs);
+    assert_eq!(
+        service.is_provider_filled_for_file(Relation::CallArgument),
+        Presence::Present
+    );
+    assert_eq!(
+        C::Requirements::from((service, &NoWords))
+            .derive_binding_requirements(
+                &programs,
+                &requirements,
+                &bound,
+                &[ClauseBinding { rule, binding }],
+                ScreenTarget::Unclaimed
+            )
+            .insertions,
+        Count::from(1_usize)
+    );
+    let target = CompileTarget {
+        offers: FxHashMap::default(),
+        kinds: FxHashMap::default(),
+        fields: FxHashMap::default(),
+    };
+    let scope = ScopeTag(8_u64);
+    let built = build_literal_domain_plan();
+    let mut state = CompileState::with_scope(scope);
+    let input = CompileInput {
+        loaded: &built.programs,
+        plan: &built.plan,
+        target: &target,
+    };
+    // The target declared no kind vocabulary, so even an absent spelling cannot be pruned.
+    assert_eq!(
+        service
+            .compile_node(&mut state, input, built.n_absent_kind)
+            .domain,
+        DOMAIN_ANY
+    );
+    assert_eq!(
+        service
+            .compile_witness_roots(&programs, &bound, &admitted, &target, ScopeTag(7_u64))
+            .scope_tag,
+        ScopeTag(7_u64)
+    );
+    let program = service.compile_witness_roots(&programs, &bound, &admitted, &target, scope);
+    assert_eq!(program.scope_tag, scope);
+    assert!(program.by_binding.contains_key(&binding));
+    assert_eq!(
+        service.collect_asked_first(&program, &bound, &admitted),
+        Box::<[Relation]>::default()
+    );
+}
+
+#[test]
+fn single_domain_step_extracts_unique_origin_and_ignores_ancestor_bound() {
+    let keyed = CrossingBound::KeyedBy {
+        column: ColumnNumber::from(0_u32),
+        nodes: NodeDemand::Column {
+            step: StepNumber::from(4_usize),
+            column: ColumnNumber::from(0_u32),
+            keys: Vec::new(),
+        },
+    };
+    assert_eq!(
+        Option::<StepNumber>::from(Proof::from(&keyed)),
+        Some(StepNumber::from(4_usize)),
+        "KeyedBy over a single step must resolve that step"
+    );
+
+    let union_two = CrossingBound::Reachable(NodeDemand::Union(vec![
+        NodeDemand::Column {
+            step: StepNumber::from(1_usize),
+            column: ColumnNumber::from(0_u32),
+            keys: Vec::new(),
+        },
+        NodeDemand::Below(
+            Box::new(NodeDemand::Column {
+                step: StepNumber::from(2_usize),
+                column: ColumnNumber::from(0_u32),
+                keys: Vec::new(),
+            }),
+            NodeExtent::Own,
+        ),
+    ]));
+    assert_eq!(
+        Option::<StepNumber>::from(Proof::from(&union_two)),
+        None,
+        "Reachable spanning two distinct steps must return None"
+    );
+
+    let ancestor = CrossingBound::BelowAncestorDomain(StepNumber::from(3_usize));
+    assert_eq!(
+        Option::<StepNumber>::from(Proof::from(&ancestor)),
+        None,
+        "BelowAncestorDomain must yield no domain step"
     );
 }

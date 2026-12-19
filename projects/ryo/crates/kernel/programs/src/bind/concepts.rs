@@ -1,6 +1,6 @@
-//! Private sub-concepts of [`crate::bind`].
+//! Selectable components of [`crate::bind`].
 
-/// Classify selected file-phase inputs, tree needs, and ordinary relation sources.
-pub(super) mod classification;
 /// Merge prepared bindings, classify step phases, intern crossing keys, and publish entries.
-pub(super) mod merge;
+pub mod binding_merge;
+/// Classify selected file-phase inputs, tree needs, and ordinary relation sources.
+pub mod classification;

@@ -1,9 +1,8 @@
-//! The go domain's `specs` concept: the parts of what a declaration lists: the names and the type of a constant or variable, the name
-//! and the type of a type, and the name and the path of an import.
+//! Project resolutions in source order from the selected Go traversal.
 
+pub(crate) mod factory;
 pub(crate) mod interface;
-pub(crate) mod service;
-pub(crate) mod types;
+mod service;
 
 #[cfg(test)]
 mod service_test;

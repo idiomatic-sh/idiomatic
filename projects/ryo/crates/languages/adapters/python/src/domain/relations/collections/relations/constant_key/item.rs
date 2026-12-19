@@ -1,90 +1,120 @@
 //! Read supported constant-expression equivalence classes.
-
-use crate::domain::key_facts::interface::KeyFacts as _;
-use crate::domain::key_facts::service::KeyFactsService;
-use crate::domain::model::types::KeyClass;
-use crate::domain::model_view::types::{PythonFile, PythonWalk};
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
-
+use crate::domain::key_facts::constants::{INCOMPLETE, STORAGE_REFUSED};
+use crate::domain::key_facts::interface::KeyFactsServicePort;
 use crate::domain::key_facts::types::KeyBuild;
-use crate::domain::model_view::types::PartState;
+use crate::domain::model::types::KeyTableState;
 
-use crate::domain::key_facts::constants::INCOMPLETE;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::model_view::types::PartState;
+use crate::domain::node::interface::NodeServicePort;
+
+use crate::domain::model_view::types::PythonFile;
+use ryo_language::ConstantKey;
+use ryo_language::ConstantKeyRow;
+use ryo_language::Missing;
+use ryo_language::Position;
+use ryo_language::ReportText;
+use ryo_language::author::types::SyntaxCompleteness;
 
 /// Reads one source's supported constant-expression keys.
-pub(crate) struct ConstantKeyItem;
-
-/// Says the relation is read only in part when the parser did not read the whole file: a constant may be missing.
-fn told_incomplete(
-    file: &PythonFile<'_>,
-    rows: &mut impl ryo_language::Rows<ryo_language::ConstantKeyRow>,
-) {
-    if file.syntax.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {
-        rows.partial(
-            ryo_language::ReportText::from(INCOMPLETE),
-            ryo_language::Missing::Any,
-        );
-    }
+pub(super) struct ConstantKeyItem<I, G, K> {
+    /// Recorder selected by the worker.
+    instruments: I,
+    /// Worker-selected nodes.
+    nodes: G,
+    /// Whole-file key analysis bound to this reader.
+    keys: K,
 }
 
-/// The row of the constant `id`, whose value's class is `class`.
-fn key_row(
-    file: &SyntaxFile<'_>,
-    id: ryo_language::Position,
-    class: KeyClass,
-) -> ryo_language::ConstantKeyRow {
-    let (id, key) = (
-        NodeService.table_id(file.tree.segments, id),
-        NodeService.table_id(file.tree.segments, class.representative),
-    );
-    ryo_language::ConstantKeyRow {
-        id: NodeService.node_cell(file, id),
-        key: NodeService.node_cell(file, key),
-        file: file.file,
-        span: NodeService.span_at(file, id),
-    }
-}
-
-/// Keys the constants of the file, when no fill of the file has yet: a value's class is named by a member of it, so the
-/// constants are keyed whole, once, by the first fill that asks, whole or by key.
-pub(crate) fn keyed_constants(file: &mut PythonFile<'_>, words: &mut ryo_language::Dictionary) {
-    if file.analysed.keys == PartState::Pending {
-        let index = &mut file.buffers.keys;
-        KeyFactsService.keyed(
-            &file.syntax,
-            &mut KeyBuild {
-                index,
-                words,
-                text: &mut file.buffers.text,
-            },
-        );
-        file.analysed.keys = PartState::Ready;
+impl<I, G, K> ConstantKeyItem<I, G, K> {
+    /// Bind the reader at worker construction.
+    pub(super) const fn new(instruments: I, nodes: G, keys: K) -> Self {
+        Self {
+            instruments,
+            nodes,
+            keys,
+        }
     }
 }
 
 // The engine fills `constant-key` from the walked file: every row of the file, or the row of one constant, read from the class
 // the file's keys give it.
 ryo_language::fills! {
-    ConstantKeyItem => ryo_language::ConstantKey, walk(PythonWalk) |file, words, rows| {
-        keyed_constants(file, words);
-        let classes = file.buffers.keys.classes.iter();
-        for (place, class) in classes.enumerate() {
-            if let Some(class) = class {
-                let place = ryo_language::Position::from(u32::try_from(place).unwrap_or(u32::MAX));
-                rows.write(key_row(&file.syntax, place, *class));
+    ConstantKeyItem<I, G: NodeServicePort, K: KeyFactsServicePort> => ConstantKey, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
+            let state = if file.analysed.keys == PartState::Pending {
+                let index = &mut file.buffers.keys;
+                let state = owner.keys.keyed(
+                    &file.syntax,
+                    &mut KeyBuild {
+                        index,
+                        words,
+                        text: &mut file.buffers.text,
+                    },
+                );
+                file.analysed.keys = PartState::Ready;
+                state
+            } else {
+                file.buffers.keys.state
+            };
+            if state == KeyTableState::Partial {
+                rows.partial(ReportText::from(STORAGE_REFUSED), Missing::Any);
+                return;
+            }
+            let classes = file.buffers.keys.classes.iter();
+            for (place, class) in classes.enumerate() {
+                if let Some(class) = class {
+                    let place = Position::from(u32::try_from(place).unwrap_or(u32::MAX));
+                    let (id, key) = (
+                        owner.nodes.table_id(file.syntax.tree.segments, place),
+                        owner.nodes.table_id(file.syntax.tree.segments, class.representative),
+                    );
+                    rows.write(ConstantKeyRow {
+                        id: owner.nodes.node_cell(&file.syntax, id),
+                        key: owner.nodes.node_cell(&file.syntax, key),
+                        file: file.syntax.file,
+                        span: owner.nodes.span_at(&file.syntax, id),
+                    });
+                }
+            }
+            if file.syntax.completeness.syntax == SyntaxCompleteness::Incomplete {
+                rows.partial(ReportText::from(INCOMPLETE), Missing::Any);
             }
         }
-        told_incomplete(file, rows);
-    }
-    key(ryo_language::Column::ConstantKey(ryo_language::ConstantKeyColumn::Id)) |file, words, key, rows| {
-        keyed_constants(file, words);
-        let found = NodeService.keyed_place(file.syntax.file, file.syntax.tree, key)
-            .and_then(|place| Some((place, file.buffers.keys.classes.get(usize::from(NodeService.index_of(place))).copied().flatten()?)));
-        if let Some((place, class)) = found {
-            rows.write(key_row(&file.syntax, place, class));
+        key(ryo_language::Column::ConstantKey(ryo_language::ConstantKeyColumn::Id)) |file, words, key, rows, owner| {
+            let state = if file.analysed.keys == PartState::Pending {
+                let index = &mut file.buffers.keys;
+                let state = owner.keys.keyed(
+                    &file.syntax,
+                    &mut KeyBuild {
+                        index,
+                        words,
+                        text: &mut file.buffers.text,
+                    },
+                );
+                file.analysed.keys = PartState::Ready;
+                state
+            } else {
+                file.buffers.keys.state
+            };
+            if state == KeyTableState::Partial {
+                rows.partial(ReportText::from(STORAGE_REFUSED), Missing::Any);
+                return;
+            }
+            let found = owner.nodes.keyed_place(file.syntax.file, file.syntax.tree, key)
+                .and_then(|place| Some((place, file.buffers.keys.classes.get(usize::from(owner.nodes.index_of(place))).copied().flatten()?)));
+            if let Some((place, class)) = found {
+                let (id, key) = (
+                    owner.nodes.table_id(file.syntax.tree.segments, place),
+                    owner.nodes.table_id(file.syntax.tree.segments, class.representative),
+                );
+                rows.write(ConstantKeyRow {
+                    id: owner.nodes.node_cell(&file.syntax, id),
+                    key: owner.nodes.node_cell(&file.syntax, key),
+                    file: file.syntax.file,
+                    span: owner.nodes.span_at(&file.syntax, id),
+                });
+            }
+            if file.syntax.completeness.syntax == SyntaxCompleteness::Incomplete {
+                rows.partial(ReportText::from(INCOMPLETE), Missing::Any);
+            }
         }
-        told_incomplete(file, rows);
-    }
 }

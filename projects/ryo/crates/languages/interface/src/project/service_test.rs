@@ -1,200 +1,150 @@
-//! Unit tests for `absent`, `reads_manifests`, and the `reads!` macro.
-
-use super::service::{absent, reads_manifests};
-use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author::types::{
-    GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository, RootPath,
+//! Project inputs are selected once, worker inputs are independent per reader.
+use super::interface::ProjectServicePort;
+use crate::author::concepts::builders::interface::BuildersServicePort as _;
+use crate::author::concepts::decoded::interface::DecodedServicePort as _;
+use crate::author::concepts::decoded::types::{FloatBits, FloatBuffer};
+use crate::author::concepts::element_reads::types::Elements;
+use crate::author::concepts::files::interface::FilesServicePort as _;
+use crate::author::concepts::project_context::interface::ProjectContextServicePort as _;
+use crate::author::concepts::shape_classes::interface::ShapeClassesServicePort as _;
+use crate::author::concepts::shapes::interface::ShapesServicePort as _;
+use crate::author::concepts::shapes::types::{
+    PreparedShapes, ShapeClass, ShapeExtent, ShapeIndex, ShapeStep,
 };
-use crate::connection::concepts::manifest::types::{ManifestInput, ProjectRequest, SupportAnswer};
-use ryo_relations::workspace_member::{WorkspaceMember, WorkspaceMemberRow};
-use ryo_relations::{AbsenceCause, FileId, Missing, ReportText, Rows};
+use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::concepts::{decoded, files, keys, project_context, shape_classes, shapes};
+use crate::author::types::ByteSlice;
+use crate::author::types::ProjectDependencies;
+use crate::author::types::{
+    EntryObservation, FilePath, ManifestName, ObservedEntries, ObservedEntryState, PrimaryFileRole,
+    SourcePath,
+};
+use crate::author::types_test::author_fixture;
+use ryo_table::table::types::Position;
 
-struct FilteredMembers;
+use instrumentation::Off;
+use std::cell::Cell;
+use std::sync::atomic::{AtomicU32, Ordering};
 
-struct MemberEntry {
-    workspace: FileId,
-    package: FileId,
-    include: bool,
+/// Independent project and worker observations through both typed contracts.
+fn check(service: &impl ProjectServicePort<Off, Project: Fn() -> ProjectDependencies<u32, u32>>) {
+    let expected = ProjectDependencies {
+        files: 7,
+        context: 41,
+    };
+    assert_eq!(service.project(), expected);
 }
 
-crate::reads! {
-    FilteredMembers => WorkspaceMember, manifests(Vec<MemberEntry>) |input, _symbols|
-    model entries: &[MemberEntry] = (Some(input.derived.as_slice())) {
-        each (entries.iter()) as entry {
-            require entry.include;
-            row {
-                workspace: value(entry.workspace),
-                package: value(entry.package),
+#[test]
+fn reader_bindings_preserve_the_selected_roles() {
+    let projects = Cell::new(0_u32);
+    let next = AtomicU32::new(11);
+    let service = crate::factory::new(
+        Off,
+        || {
+            projects.set(projects.get() + 1);
+            ProjectDependencies {
+                files: 7_u32,
+                context: 41_u32,
             }
-        }
-        partial "partial scan" => Missing::Any;
-    }
-}
-
-#[derive(Default)]
-struct KeptMembers {
-    rows: Vec<WorkspaceMemberRow>,
-    partials: Vec<(String, Missing)>,
-}
-
-impl Rows<WorkspaceMemberRow> for KeptMembers {
-    fn write(&mut self, row: WorkspaceMemberRow) {
-        self.rows.push(row);
-    }
-    fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
-        self.partials
-            .push((<&str>::from(report).to_owned(), missing));
-    }
-    fn partial_at(&mut self, _file: FileId, report: ReportText<'_>, missing: Missing) {
-        self.partials
-            .push((<&str>::from(report).to_owned(), missing));
-    }
-}
-
-#[test]
-fn reads_macro_filters_rows_and_emits_partials() {
-    let support = reads_manifests::<FilteredMembers>();
-    let SupportAnswer::Reads(reader) = support.as_answer() else {
-        panic!("reads_manifests must produce Reads");
-    };
-    let request = ProjectRequest {
-        root: RootPath::from("/repo".to_owned()),
-        repository: Repository::Given,
-        search_scope: ProjectSearchScope::Undeclared,
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
-        manifests: Vec::new(),
-        files: Vec::new(),
-        notes: Vec::new(),
-        wanted: Vec::new(),
-    };
-    let derived = vec![
-        MemberEntry {
-            workspace: FileId::from(1_u32),
-            package: FileId::from(2_u32),
-            include: false,
         },
-        MemberEntry {
-            workspace: FileId::from(1_u32),
-            package: FileId::from(3_u32),
-            include: true,
+        move |_| next.fetch_add(1, Ordering::Relaxed),
+    );
+    assert_eq!(projects.get(), 0);
+    check(&service);
+    let selected = service.into_worker();
+    assert_eq!((selected.worker)(selected.instruments), 11);
+    assert_eq!(projects.get(), 1);
+}
+
+#[test]
+fn selected_services_classify_manifests_resolve_observations_and_index_syntax() {
+    let service = super::factory::new(
+        Off,
+        || ProjectDependencies {
+            files: files::factory::new(Off),
+            context: project_context::factory::new(Off),
         },
-    ];
-    let input = ManifestInput {
-        request: &request,
-        derived: &derived,
-    };
+        |kit| {
+            (
+                shapes::factory::new(kit, keys::factory::new(Off)),
+                decoded::factory::new(kit),
+            )
+        },
+    );
+    let ProjectDependencies {
+        files: classifier,
+        context: observations,
+    } = service.project();
+    let selected = service.into_worker();
+    let (shape_svc, decoder) = (selected.worker)(selected.instruments);
+    let mut buffer = FloatBuffer::default();
+    let bits = FloatBits::from((-0.0_f64).to_bits());
+    assert_eq!(
+        decoder.binary64_text(bits, &mut buffer),
+        ryo_table::table::types::NameText::from("-0.0")
+    );
+
+    let elements = root_elements();
+    let index = ShapeIndex::default();
+
+    assert_eq!(
+        shape_classes::factory::new(
+            Off,
+            keys::factory::new(Off),
+            author_fixture::reads(),
+            |at, key| {
+                let _class = shape_svc.child_class(key, at);
+                ShapeStep::Built
+            }
+        )
+        .prepare_shapes(&index, &elements, ShapeExtent::OwnTree),
+        RootClass
+    );
+
+    let names = [ManifestName::from("manifest.cfg")];
+    assert_eq!(
+        classifier
+            .primary_role_from_manifests(SourcePath::from("pkg/manifest.cfg"), names.into_iter()),
+        PrimaryFileRole::Configuration,
+    );
+
+    let path = FilePath::from("pkg".to_owned());
+    let batch = ObservedEntries::from(vec![EntryObservation {
+        path: path.clone(),
+        state: ObservedEntryState::Directory,
+    }]);
+    assert_eq!(
+        observations.state(&batch, &path),
+        ObservedEntryState::Directory,
+    );
+}
+
+/// Only the single source node belongs to this fixture's root class.
+#[derive(Debug)]
+struct RootClass;
+
+impl PartialEq<RootClass> for PreparedShapes<'_> {
+    fn eq(&self, _: &RootClass) -> bool {
+        let Self::Ready(classes) = self else {
+            return false;
+        };
+        let root = Position::from(0_u32);
+        shapes::factory::new(Off, keys::factory::new(Off)).shape_class_at(classes, root)
+            == ShapeClass::Class(root)
+    }
+}
+
+/// Build a single root independently of the selected shape implementation.
+fn root_elements() -> Elements {
+    let mut elements = Elements::default();
     let mut symbols = Symbols::default();
-    let mut kept = KeptMembers::default();
-    (reader.read)(&input, &mut symbols, &mut kept);
-
-    assert_eq!(
-        kept.rows,
-        vec![WorkspaceMemberRow {
-            workspace: FileId::from(1_u32),
-            package: FileId::from(3_u32),
-        }],
-        "require skips excluded entries and emits matching row"
+    let mut builder = author_fixture::writer(Off).table_builder(
+        &mut elements,
+        &mut symbols,
+        ByteSlice::from(&b"x"[..]),
     );
-    assert_eq!(
-        kept.partials,
-        vec![("partial scan".to_owned(), Missing::Any)],
-        "partial statement records cause and missing scope"
-    );
-}
-
-#[test]
-fn absent_preserves_cause() {
-    let support = absent::<()>(AbsenceCause::NoManifests);
-    assert_eq!(
-        support.as_answer(),
-        &SupportAnswer::NotInThisLanguage(AbsenceCause::NoManifests),
-        "absent wraps the supplied AbsenceCause"
-    );
-}
-
-struct SymbolModelItem;
-
-impl SymbolModelItem {
-    const fn read() -> usize {
-        1_usize
-    }
-
-    const fn rows() -> usize {
-        2_usize
-    }
-}
-
-struct InternedModel {
-    workspace: FileId,
-    package: FileId,
-    interned: ryo_relations::Symbol,
-}
-
-fn build_model_with_symbols(
-    input: &ManifestInput<'_, (FileId, FileId)>,
-    symbols: &mut Symbols,
-) -> InternedModel {
-    use crate::author::concepts::symbol_table::interface::SymbolTable as _;
-    use crate::author::concepts::symbol_table::service::SymbolTableService;
-    use crate::author::types::ByteSlice;
-    let interned = SymbolTableService.intern_derived(
-        symbols,
-        ByteSlice::default(),
-        ryo_table::NameText::from("model-symbol"),
-    );
-    InternedModel {
-        workspace: input.derived.0,
-        package: input.derived.1,
-        interned,
-    }
-}
-
-crate::reads! {
-    SymbolModelItem => WorkspaceMember, manifests((FileId, FileId)) |input, symbols|
-    model built: InternedModel = (Some(build_model_with_symbols(input, symbols))) {
-        require built.interned != ryo_relations::NO_SYMBOL;
-        row {
-            workspace: value(built.workspace),
-            package: value(built.package),
-        }
-    }
-}
-
-#[test]
-fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
-    assert_eq!(SymbolModelItem::read(), 1_usize, "user read does not clash");
-    assert_eq!(SymbolModelItem::rows(), 2_usize, "user rows does not clash");
-
-    let support = reads_manifests::<SymbolModelItem>();
-    let SupportAnswer::Reads(reader) = support.as_answer() else {
-        panic!("reads_manifests must produce Reads");
-    };
-    let request = ProjectRequest {
-        root: RootPath::from("/repo".to_owned()),
-        repository: Repository::Given,
-        search_scope: ProjectSearchScope::Undeclared,
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
-        manifests: Vec::new(),
-        files: Vec::new(),
-        notes: Vec::new(),
-        wanted: Vec::new(),
-    };
-    let derived = (FileId::from(4_u32), FileId::from(9_u32));
-    let input = ManifestInput {
-        request: &request,
-        derived: &derived,
-    };
-    let mut symbols = Symbols::default();
-    let mut kept = KeptMembers::default();
-    (reader.read)(&input, &mut symbols, &mut kept);
-    assert_eq!(
-        kept.rows,
-        vec![WorkspaceMemberRow {
-            workspace: FileId::from(4_u32),
-            package: FileId::from(9_u32),
-        }],
-        "model expression referencing symbols emits expected row"
-    );
+    author_fixture::writer(Off).enter_node(&mut builder, 1_u16.into(), 0_u32.into());
+    author_fixture::writer(Off).leave_node(&mut builder, 1_u32.into());
+    elements
 }

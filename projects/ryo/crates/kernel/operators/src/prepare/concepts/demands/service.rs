@@ -1,13 +1,31 @@
 //! Gather physical demand from each rule's reachable inputs.
+use super::interface::DemandsServicePort;
+use crate::compare::types::{
+    Comparator, ExpressionColumn, Function, LiteralText, PlanConstant, PlanExpression as Expr,
+    PlanExpression, SourceAlias,
+};
+use crate::operands::types::{
+    EdgeKeys, OptionalColumn, OutputColumn, RowCondition, SelectedColumns, Side,
+};
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::{OperatorCall as Call, SelectArguments};
 use crate::prepare::concepts::predicates::schema::{GlobBudget, SourceColumn};
 use crate::prepare::schema::PatternBinding;
+use crate::prepare::types::PreparingGraph;
 use crate::prepare::types::{
-    BoundSource, ColumnSet, Demand, InputDemand, LogicalProgram, PlanNodeId, PreparedProgram,
-    Producer, RuleFault,
+    BoundSource, ColumnOrigin, ColumnSet, Demand, Gate, InputDemand, InputNumber, InputSet,
+    LogicalProgram, PreparedProgram, Producer, RowFailure, RuleFault, StepScope, StepSummary,
+    StepTest,
 };
+use crate::steps::schema::NodeAddress;
+use crate::steps::types::PlanNodeId;
+use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
-use ryo_table::{ColumnNumber, table::service::columns};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, ColumnName, Count};
+
 /// Merge multiple physical projections of the same provider in first-demand order.
 fn merge_columns(prior: &mut InputDemand, another: &InputDemand) {
     if let (Demand::Columns(before), Demand::Columns(after)) = (&mut prior.demand, &another.demand)
@@ -22,132 +40,250 @@ fn merge_columns(prior: &mut InputDemand, another: &InputDemand) {
         before.0 = merged.into();
     }
 }
-/// Traverse demanded predecessors independently for each rule without allocating dense rule IDs.
-pub(crate) fn collect_demands(
-    graph: &mut PreparedProgram,
-    logical: &LogicalProgram<'_>,
-    admission_faults: &FxHashMap<PlanNodeId, OperatorFault>,
-) -> Result<(), OperatorFault> {
-    let graph = graph.as_mut();
-    let mut visited = vec![None; graph.nodes.len()];
-    let mut pending = Vec::new();
-    let mut global = FxHashMap::default();
-    for output in &logical.as_ref().emits {
-        let rule = &output.rule;
-        let node = &output.node;
-        let root = graph
-            .nodes
-            .get(plan_index(*node).0)
-            .ok_or(OperatorFault::MissingInput)?;
-        if let Some(fault) = root.fault.as_ref().or_else(|| admission_faults.get(node)) {
-            graph.refused.push(RuleFault {
-                rule: *rule,
-                fault: fault.clone(),
-            });
-            continue;
-        }
-        let wanted = graph.rule_demands.entry(*rule).or_default();
-        pending.push(*node);
-        while let Some(id) = pending.pop() {
-            let index = plan_index(id).0;
-            if visited
-                .get_mut(index)
-                .ok_or(OperatorFault::MissingInput)?
-                .replace(*rule)
-                == Some(*rule)
-            {
-                continue;
-            }
-            let bound = graph.nodes.get(index).ok_or(OperatorFault::MissingInput)?;
-            for (ordinal, producer) in bound.producers.iter().enumerate() {
-                match producer {
-                    Producer::Node(prior) => pending.push(*prior),
-                    Producer::Relation(relation) => {
-                        let shape = bound
-                            .source_shapes
-                            .get(ordinal)
-                            .ok_or(OperatorFault::MissingInput)?;
-                        let physical = match bound
-                            .sources
-                            .get(ordinal)
-                            .ok_or(OperatorFault::MissingInput)?
-                        {
-                            BoundSource::Tree { columns, .. } => columns.clone(),
-                            BoundSource::Node(_)
-                            | BoundSource::Catalog { .. }
-                            | BoundSource::Other => (0..columns(shape).len())
-                                .map(|offset| u32::try_from(offset).map(ColumnNumber::from))
-                                .collect::<Result<_, _>>()
-                                .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
-                        };
-                        let demand = InputDemand {
-                            input: *relation,
-                            demand: Demand::Columns(ColumnSet(physical)),
-                        };
-                        if let Some(prior) =
-                            wanted.iter_mut().find(|entry| entry.input == *relation)
-                        {
-                            merge_columns(prior, &demand);
-                        } else {
-                            wanted.push(demand.clone());
-                        }
-                        let slot = global
-                            .entry(*relation)
-                            .or_insert_with(|| graph.demands.len());
-                        if let Some(prior) = graph.demands.get_mut(*slot) {
-                            merge_columns(prior, &demand);
-                        } else {
-                            graph.demands.push(demand);
-                        }
-                    }
-                    Producer::Frontier(_)
-                    | Producer::Hosted(_)
-                    | Producer::Supplied(_)
-                    | Producer::Observation(_) => {}
-                }
-            }
+/// Collect physical demands using the selected literal dictionary.
+pub(super) struct DemandsService<I, W> {
+    /// Records planning operations for this worker.
+    instruments: I,
+    /// Interns literal words in the plan dictionary.
+    dictionaries: W,
+}
+impl<I: Instruments, W> DemandsService<I, W> {
+    /// Install the selected planning dependencies.
+    pub(super) fn new(dictionaries: W, instruments: I) -> Self {
+        Self {
+            instruments,
+            dictionaries,
         }
     }
-    Ok(())
 }
-
-/// Convert a prepared node identifier to its offset in worker and plan storage.
-pub(crate) fn plan_index(node: PlanNodeId) -> crate::prepare::concepts::steps::types::NodeAddress {
-    crate::prepare::concepts::steps::types::NodeAddress(
-        usize::try_from(u32::from(node)).unwrap_or(usize::MAX),
-    )
+impl<I: Instruments, W: InternServicePort> DemandsServicePort for DemandsService<I, W> {
+    fn collect_demands(
+        &self,
+        graph: &mut PreparedProgram,
+        logical: &LogicalProgram<'_>,
+        admission_faults: &FxHashMap<PlanNodeId, OperatorFault>,
+    ) -> Result<(), OperatorFault> {
+        self.instruments.measure_result(
+            concat!(module_path!(), stringify!(::collect_demands)).into(),
+            || {
+                let graph = PreparingGraph::from(graph).0;
+                let mut visited = vec![None; graph.nodes.len()];
+                let mut pending = Vec::new();
+                let mut global = FxHashMap::default();
+                for output in &logical.0.emits {
+                    let rule = &output.rule;
+                    let node = &output.node;
+                    let root = graph
+                        .nodes
+                        .get(NodeAddress::from(*node).0)
+                        .ok_or(OperatorFault::MissingInput)?;
+                    if let Some(fault) = root.fault.as_ref().or_else(|| admission_faults.get(node))
+                    {
+                        graph.refused.push(RuleFault {
+                            rule: *rule,
+                            fault: fault.clone(),
+                        });
+                        continue;
+                    }
+                    let wanted = graph.rule_demands.entry(*rule).or_default();
+                    pending.push(*node);
+                    while let Some(id) = pending.pop() {
+                        let index = NodeAddress::from(id).0;
+                        if visited
+                            .get_mut(index)
+                            .ok_or(OperatorFault::MissingInput)?
+                            .replace(*rule)
+                            == Some(*rule)
+                        {
+                            continue;
+                        }
+                        let bound = graph.nodes.get(index).ok_or(OperatorFault::MissingInput)?;
+                        for (ordinal, producer) in bound.producers.iter().enumerate() {
+                            match producer {
+                                Producer::Node(prior) => pending.push(*prior),
+                                Producer::Relation(relation) => {
+                                    let shape = bound
+                                        .source_shapes
+                                        .get(ordinal)
+                                        .ok_or(OperatorFault::MissingInput)?;
+                                    let physical = match bound
+                                        .sources
+                                        .get(ordinal)
+                                        .ok_or(OperatorFault::MissingInput)?
+                                    {
+                                        BoundSource::Tree { columns, .. } => columns.clone(),
+                                        BoundSource::Node(_)
+                                        | BoundSource::Catalog { .. }
+                                        | BoundSource::Other => (0..shape.as_ref().len())
+                                            .map(|offset| {
+                                                u32::try_from(offset).map(ColumnNumber::from)
+                                            })
+                                            .collect::<Result<_, _>>()
+                                            .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+                                    };
+                                    let demand = InputDemand {
+                                        input: *relation,
+                                        demand: Demand::Columns(ColumnSet(physical)),
+                                    };
+                                    if let Some(prior) =
+                                        wanted.iter_mut().find(|entry| entry.input == *relation)
+                                    {
+                                        merge_columns(prior, &demand);
+                                    } else {
+                                        wanted.push(demand.clone());
+                                    }
+                                    let slot = global
+                                        .entry(*relation)
+                                        .or_insert_with(|| graph.demands.len());
+                                    if let Some(prior) = graph.demands.get_mut(*slot) {
+                                        merge_columns(prior, &demand);
+                                    } else {
+                                        graph.demands.push(demand);
+                                    }
+                                }
+                                Producer::Frontier(_)
+                                | Producer::Hosted(_)
+                                | Producer::Supplied(_)
+                                | Producer::Observation(_) => {}
+                            }
+                        }
+                    }
+                    wanted.shrink_to_fit();
+                }
+                graph.demands.shrink_to_fit();
+                graph.refused.shrink_to_fit();
+                Ok(())
+            },
+        )
+    }
+    fn tests(
+        &self,
+        select: &SelectArguments,
+        shapes: &[&Shape],
+        expr: &Expr,
+        symbols: &mut Dictionary,
+        output: &mut Vec<StepTest>,
+    ) {
+        if let PlanExpression::And(pair) = expr {
+            self.tests(select, shapes, &pair.left, symbols, output);
+            self.tests(select, shapes, &pair.right, symbols, output);
+            return;
+        }
+        let mut words = Vec::new();
+        let (function, column) = if let Some(column) = literals(
+            expr,
+            &mut words,
+            &mut GlobBudget {
+                calls: 32.into(),
+                bytes: (16 * 1024).into(),
+            },
+        ) {
+            (Function::GlobAny, column)
+        } else if let PlanExpression::Call(call) = expr
+            && matches!(
+                call.function,
+                Function::StartsWith
+                    | Function::EndsWith
+                    | Function::Matches
+                    | Function::NaturalLess
+                    | Function::NumericGreaterOrEqual
+                    | Function::FloatTextGreaterOrEqual
+                    | Function::IntegerSuccessor
+            )
+            && let [
+                PlanExpression::Column(column),
+                PlanExpression::Literal(PlanConstant::Text(literal)),
+            ] = call.arguments.as_slice()
+        {
+            words.clear();
+            words.push(literal);
+            (call.function, column)
+        } else {
+            return;
+        };
+        if !words.is_empty()
+            && let Some(source) = source(select, shapes, column)
+        {
+            output.push(StepTest {
+                input: source.input,
+                column: source.column,
+                function,
+                literals: words
+                    .into_iter()
+                    .map(|text| {
+                        self.dictionaries
+                            .intern(symbols, text.as_ref().as_bytes().into())
+                    })
+                    .collect(),
+            });
+        }
+    }
+    fn describe(
+        &self,
+        call: &Call,
+        inputs: &[&Shape],
+        output: &Shape,
+        scope: StepScope,
+        symbols: &mut Dictionary,
+    ) -> StepSummary {
+        let mut predicates = Vec::new();
+        if let Call::Select(select) = call
+            && let RowCondition::Tested(expression) = &select.condition
+        {
+            self.tests(
+                select,
+                inputs,
+                expression.as_ref(),
+                symbols,
+                &mut predicates,
+            );
+        }
+        StepSummary {
+            gate: step_gate(call, inputs),
+            fails: failure(call, inputs, scope),
+            columns: output
+                .as_ref()
+                .iter()
+                .enumerate()
+                .map(|(position, field)| {
+                    origin(call, inputs, position.into(), &field.name).map_or(
+                        ColumnOrigin::Made,
+                        |source| ColumnOrigin::Input {
+                            input: source.input,
+                            column: source.column,
+                        },
+                    )
+                })
+                .collect(),
+            tests: predicates.into(),
+        }
+    }
 }
 
 /// Resolve a named input column when its schema is available.
-pub(crate) fn read_column(
-    shapes: &[&ryo_table::Shape],
-    input: crate::prepare::types::InputNumber,
-    name: &ryo_table::ColumnName,
-) -> Option<ColumnNumber> {
-    let Ok(column) = ryo_table::table::service::column_number(
-        shapes.get(usize::from(input))?,
-        name.as_ref().into(),
-    ) else {
+fn read_column(shapes: &[&Shape], input: InputNumber, name: &ColumnName) -> Option<ColumnNumber> {
+    let Ok(column) =
+        ColumnNumber::try_from((*shapes.get(usize::from(input))?, name.as_ref().into()))
+    else {
         return None;
     };
     Some(column)
 }
 
 /// Trace one output column to the input that supplies its values.
-pub(crate) fn source(
-    select: &crate::operator_catalog::collections::operators::select::types::SelectArguments,
-    shapes: &[&ryo_table::Shape],
-    column: &crate::compare::types::ExpressionColumn,
+fn source(
+    select: &SelectArguments,
+    shapes: &[&Shape],
+    column: &ExpressionColumn,
 ) -> Option<SourceColumn> {
     select
         .sources
         .iter()
         .enumerate()
         .filter(|(_, source)| {
-            column.alias == crate::compare::types::SourceAlias::Unwritten
+            column.alias == SourceAlias::Unwritten
                 || source.alias == column.alias
-                || (shapes.len() == 1
-                    && source.alias == crate::compare::types::SourceAlias::Unwritten)
+                || (shapes.len() == 1 && source.alias == SourceAlias::Unwritten)
         })
         .find_map(|(input, _)| {
             read_column(shapes, input.into(), &column.column).map(|column| SourceColumn {
@@ -167,7 +303,7 @@ enum WildcardStatus {
 }
 
 /// Inspect a literal spelling for glob metacharacters so `GlobAny` matches exact equality only.
-fn wildcard_status(text: &crate::compare::types::LiteralText) -> WildcardStatus {
+fn wildcard_status(text: &LiteralText) -> WildcardStatus {
     if text
         .as_ref()
         .as_bytes()
@@ -182,8 +318,8 @@ fn wildcard_status(text: &crate::compare::types::LiteralText) -> WildcardStatus 
 
 /// Charge one literal against the screen byte budget and append it to `result`.
 fn push_literal<'a>(
-    text: &'a crate::compare::types::LiteralText,
-    result: &mut Vec<&'a crate::compare::types::LiteralText>,
+    text: &'a LiteralText,
+    result: &mut Vec<&'a LiteralText>,
     budget: &mut GlobBudget,
 ) -> Option<()> {
     budget.bytes = usize::from(budget.bytes)
@@ -196,11 +332,10 @@ fn push_literal<'a>(
 /// The recorded file predicate is usable only when every branch describes the same source
 /// column. Build 139 bounds both the disjunction (32 calls) and the literal bytes (16 KiB).
 fn literals<'a>(
-    expr: &'a crate::compare::types::PlanExpression,
-    result: &mut Vec<&'a crate::compare::types::LiteralText>,
+    expr: &'a Expr,
+    result: &mut Vec<&'a LiteralText>,
     budget: &mut GlobBudget,
-) -> Option<&'a crate::compare::types::ExpressionColumn> {
-    use crate::compare::types::{Comparator, Function, PlanConstant, PlanExpression};
+) -> Option<&'a ExpressionColumn> {
     match expr {
         PlanExpression::Or(pair) => {
             let left = literals(&pair.left, result, budget)?;
@@ -276,88 +411,18 @@ fn literals<'a>(
     }
 }
 
-/// Retain conservative literal tests for screening an input before execution.
-pub(crate) fn tests(
-    select: &crate::operator_catalog::collections::operators::select::types::SelectArguments,
-    shapes: &[&ryo_table::Shape],
-    expr: &crate::compare::types::PlanExpression,
-    symbols: &mut impl ryo_symbols::Intern,
-    output: &mut Vec<crate::prepare::types::StepTest>,
-) {
-    use crate::compare::types::{Function, PlanConstant, PlanExpression};
-    if let PlanExpression::And(pair) = expr {
-        tests(select, shapes, &pair.left, symbols, output);
-        tests(select, shapes, &pair.right, symbols, output);
-        return;
-    }
-    let mut words = Vec::new();
-    let (function, column) = if let Some(column) = literals(
-        expr,
-        &mut words,
-        &mut GlobBudget {
-            calls: 32.into(),
-            bytes: (16 * 1024).into(),
-        },
-    ) {
-        (Function::GlobAny, column)
-    } else if let PlanExpression::Call(call) = expr
-        && matches!(
-            call.function,
-            Function::StartsWith
-                | Function::EndsWith
-                | Function::Matches
-                | Function::NaturalLess
-                | Function::NumericGreaterOrEqual
-                | Function::FloatTextGreaterOrEqual
-                | Function::IntegerSuccessor
-        )
-        && let [
-            PlanExpression::Column(column),
-            PlanExpression::Literal(PlanConstant::Text(literal)),
-        ] = call.arguments.as_slice()
-    {
-        words.clear();
-        words.push(literal);
-        (call.function, column)
-    } else {
-        return;
-    };
-    if !words.is_empty()
-        && let Some(source) = source(select, shapes, column)
-    {
-        output.push(crate::prepare::types::StepTest {
-            input: source.input,
-            column: source.column,
-            function,
-            literals: words
-                .into_iter()
-                .map(|text| symbols.intern(text.as_ref().as_bytes().into()))
-                .collect(),
-        });
-    }
-}
-
 /// Require the sole producer at the supplied logical position.
-fn only(input: crate::prepare::types::InputNumber) -> crate::prepare::types::InputSet {
-    crate::prepare::types::InputSet(vec![input].into())
+fn only(input: InputNumber) -> InputSet {
+    InputSet(vec![input].into())
 }
 
 /// Return all input positions, in plan order.
-fn all(inputs: &[&ryo_table::Shape]) -> crate::prepare::types::InputSet {
-    crate::prepare::types::InputSet(
-        (0..inputs.len())
-            .map(crate::prepare::types::InputNumber::from)
-            .collect(),
-    )
+fn all(inputs: &[&Shape]) -> InputSet {
+    InputSet((0..inputs.len()).map(InputNumber::from).collect())
 }
 
 /// Determine which empty inputs prove the output is empty.
-fn step_gate(
-    call: &crate::operator_catalog::types::OperatorCall,
-    inputs: &[&ryo_table::Shape],
-) -> crate::prepare::types::Gate {
-    use crate::operator_catalog::types::OperatorCall as Call;
-    use crate::prepare::types::{Gate, InputNumber, InputSet};
+fn step_gate(call: &Call, inputs: &[&Shape]) -> Gate {
     match call {
         Call::Rows(_) => Gate::Always,
         Call::Union(_) => Gate::AnyOf(all(inputs)),
@@ -412,12 +477,7 @@ fn step_gate(
 }
 
 /// Resolve a named result column of a two-sided ordered operation.
-fn side_origin(
-    inputs: &[&ryo_table::Shape],
-    field: &crate::operator_catalog::concepts::arguments::types::OutputColumn,
-) -> Option<SourceColumn> {
-    use crate::operator_catalog::concepts::arguments::types::Side;
-    use crate::prepare::types::InputNumber;
+fn side_origin(inputs: &[&Shape], field: &OutputColumn) -> Option<SourceColumn> {
     let input = match field.side {
         Side::Left => InputNumber::from(0),
         Side::Right => InputNumber::from(1),
@@ -428,17 +488,13 @@ fn side_origin(
 /// Copied values have one physical source. Generated values and a union with two possible
 /// origins cannot be narrowed to a single source by the screen.
 fn origin(
-    call: &crate::operator_catalog::types::OperatorCall,
-    inputs: &[&ryo_table::Shape],
-    position: ryo_table::Count,
-    name: &ryo_table::ColumnName,
+    call: &Call,
+    inputs: &[&Shape],
+    position: Count,
+    name: &ColumnName,
 ) -> Option<SourceColumn> {
-    use crate::compare::types::PlanExpression;
-    use crate::operator_catalog::concepts::arguments::types::{EdgeKeys, SelectedColumns};
-    use crate::operator_catalog::types::OperatorCall as Call;
-    use crate::prepare::types::InputNumber;
     let pos = usize::from(position);
-    let named = |input: InputNumber, spelling: &ryo_table::ColumnName| {
+    let named = |input: InputNumber, spelling: &ColumnName| {
         read_column(inputs, input, spelling).map(|column| SourceColumn { input, column })
     };
     match call {
@@ -447,10 +503,7 @@ fn origin(
                 .iter()
                 .enumerate()
                 .find_map(|(index, _)| named(index.into(), name)),
-            SelectedColumns::Items(items) => match &crate::operator_catalog::service::items(items)
-                .get(pos)?
-                .value
-            {
+            SelectedColumns::Items(items) => match &items.as_ref().get(pos)?.value {
                 PlanExpression::Column(reference) => source(args, inputs, reference),
                 PlanExpression::And(_)
                 | PlanExpression::Call(_)
@@ -533,12 +586,8 @@ fn origin(
 }
 
 /// Appended fields can reuse an existing spelling; only original positions retain their source.
-fn prefix(
-    shape: &ryo_table::Shape,
-    position: ryo_table::Count,
-    name: &ryo_table::ColumnName,
-) -> Option<SourceColumn> {
-    if columns(shape).get(usize::from(position))?.name != *name {
+fn prefix(shape: &Shape, position: Count, name: &ColumnName) -> Option<SourceColumn> {
+    if shape.as_ref().get(usize::from(position))?.name != *name {
         return None;
     }
     let Ok(ordinal) = u32::try_from(usize::from(position)) else {
@@ -551,8 +600,7 @@ fn prefix(
 }
 
 /// Recognize a row-dependent pattern that can fail during evaluation.
-fn pattern_binding(expr: &crate::compare::types::PlanExpression) -> PatternBinding {
-    use crate::compare::types::{Function, PlanConstant, PlanExpression as Expr};
+fn pattern_binding(expr: &Expr) -> PatternBinding {
     let dynamic = |inner: &Expr| pattern_binding(inner) == PatternBinding::PerRow;
     let depends = match expr {
         Expr::Call(call) => {
@@ -579,23 +627,13 @@ fn pattern_binding(expr: &crate::compare::types::PlanExpression) -> PatternBindi
 }
 
 /// Classify which inputs or rows can expose a refusal.
-fn failure(
-    call: &crate::operator_catalog::types::OperatorCall,
-    inputs: &[&ryo_table::Shape],
-    scope: crate::prepare::types::StepScope,
-) -> crate::prepare::types::RowFailure {
-    use crate::operator_catalog::concepts::arguments::types::{
-        OptionalColumn, RowCondition, SelectedColumns,
-    };
-    use crate::operator_catalog::types::OperatorCall as Call;
-    use crate::prepare::types::{RowFailure, StepScope};
-    use ryo_table::{CellKind, ColumnName};
+fn failure(call: &Call, inputs: &[&Shape], scope: StepScope) -> RowFailure {
     let kind = |name: &ColumnName| {
         let ordinal = read_column(inputs, 0.into(), name)?;
         let Ok(index) = usize::try_from(u32::from(ordinal)) else {
             return None;
         };
-        let field = columns(inputs.first()?).get(index)?;
+        let field = inputs.first()?.as_ref().get(index)?;
         Some((ordinal, field.kind))
     };
     match call {
@@ -627,8 +665,8 @@ fn failure(
             RowFailure::OnRows(all(inputs))
         }
         Call::Select(args)
-            if matches!(&args.condition, RowCondition::Tested(test) if pattern_binding(crate::compare::service::expression(test)) == PatternBinding::PerRow)
-                || matches!(&args.columns, SelectedColumns::Items(items) if crate::operator_catalog::service::items(items).iter().any(|item| pattern_binding(&item.value) == PatternBinding::PerRow)) =>
+            if matches!(&args.condition, RowCondition::Tested(test) if pattern_binding(test.as_ref()) == PatternBinding::PerRow)
+                || matches!(&args.columns, SelectedColumns::Items(items) if items.as_ref().iter().any(|item| pattern_binding(&item.value) == PatternBinding::PerRow)) =>
         {
             RowFailure::OnRows(all(inputs))
         }
@@ -657,47 +695,5 @@ fn failure(
         | Call::SubtreeClass(_)
         | Call::Union(_)
         | Call::Words(_) => RowFailure::Never,
-    }
-}
-
-/// Summarize only facts representable by the public screen contract; the screen owns witness algebra.
-pub(crate) fn describe(
-    call: &crate::operator_catalog::types::OperatorCall,
-    inputs: &[&ryo_table::Shape],
-    output: &ryo_table::Shape,
-    scope: crate::prepare::types::StepScope,
-    symbols: &mut impl ryo_symbols::Intern,
-) -> crate::prepare::types::StepSummary {
-    use crate::operator_catalog::concepts::arguments::types::RowCondition;
-    use crate::prepare::types::{ColumnOrigin, StepSummary};
-    let mut predicates = Vec::new();
-    if let crate::operator_catalog::types::OperatorCall::Select(select) = call
-        && let RowCondition::Tested(expression) = &select.condition
-    {
-        tests(
-            select,
-            inputs,
-            crate::compare::service::expression(expression),
-            symbols,
-            &mut predicates,
-        );
-    }
-    StepSummary {
-        gate: step_gate(call, inputs),
-        fails: failure(call, inputs, scope),
-        columns: columns(output)
-            .iter()
-            .enumerate()
-            .map(|(position, field)| {
-                origin(call, inputs, position.into(), &field.name).map_or(
-                    ColumnOrigin::Made,
-                    |source| ColumnOrigin::Input {
-                        input: source.input,
-                        column: source.column,
-                    },
-                )
-            })
-            .collect(),
-        tests: predicates.into(),
     }
 }

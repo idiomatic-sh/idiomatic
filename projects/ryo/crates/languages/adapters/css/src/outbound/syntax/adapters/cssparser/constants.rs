@@ -84,3 +84,19 @@ pub(super) const URL: &str = "url";
 
 /// Empty text fallback for non-token declaration words.
 pub(super) const EMPTY: &str = "";
+
+/// Preserve the original replay clock across the move into the parser adapter.
+pub(super) const POINT_SHEET_INTO: &str =
+    "ryo_css::outbound::syntax::adapters::cssparser::writer::service::SheetWriter.sheet_into";
+
+/// Maximum structural parse event capacity retained by the `cssparser` adapter across files.
+pub(super) const SOFT_CAP_PARSE_EVENTS: usize = 4_096;
+
+/// Maximum diagnostic event capacity retained by the `cssparser` adapter across files.
+pub(super) const SOFT_CAP_PARSE_DIAGNOSTICS: usize = 1_024;
+
+/// Maximum parser worklist vector capacity retained by the `cssparser` adapter across files.
+pub(super) const SOFT_CAP_PARSE_ITEMS: usize = 1_024;
+
+/// Maximum parser text scratch capacity retained by the `cssparser` adapter across files (`4 KiB`).
+pub(super) const SOFT_CAP_PARSE_TEXT_BYTES: usize = 4 * 1024;

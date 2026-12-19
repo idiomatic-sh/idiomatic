@@ -1,30 +1,54 @@
 //! Behavioral tests for the `walk` use case: recognition, coverage, vocabulary, error propagation,
 //! demand handling (`Columns` and `Exists`), and unsupported named relations.
-
-use super::fixtures::{
-    CountingKit, FillSummary, UnsupportedNamedVisitor, all_columns, failing_walk,
-    failing_walk_with, fill_with,
-};
-use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
+use super::fixtures;
+use super::fixtures::{CountingKit, FillProbe, FillSummary, UnsupportedNamedVisitor};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Matched, Word};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::TomlScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{kind_bits, kinds};
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::fixtures::contracts::walk;
-use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::walk::interface::WalkUseCase;
-use ryo_language::{
-    AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
-    FileRelation, FileTree, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition,
-    Relation, RelationNeeds, SourcePath, TextCarriage, WalkError, WalkRequest,
-};
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts;
+use crate::lib_test::observe::Observe as _;
+use ryo_language::AbsenceCause;
+use ryo_language::Count;
+use ryo_language::Demand;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::KindBits;
+use ryo_language::NameRef;
+use ryo_language::Relation;
+use ryo_language::TextCarriage;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::FileRelation;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::Recognition;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
 use std::sync::atomic::Ordering;
 
 /// Scenarios exercised against `WalkUseCase` and `Fillers`.
 #[derive(Clone, Copy)]
 enum Given {
+    /// The caller can select a file that the native language would skip.
+    SelectedRecognition,
     /// Verifies `KIND_COUNT` equals TOML's fixed 32 grammar kinds (7 nodes + 24 tokens + 1 extra).
     KindCount,
     /// Verifies tokens and error carry text while nodes omit it.
@@ -56,6 +80,12 @@ type Failure = WalkError;
 
 /// Table of `walk` behavioral cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the_walk_uses_the_injected_recognition_policy"),
+        word: Word::Succeeds,
+        input: || Given::SelectedRecognition,
+        expect: Expect::Value("declines,reads"),
+    },
     Case {
         name: CaseName("the_kind_count_is_the_count_of_the_language_s_kinds"),
         word: Word::Succeeds,
@@ -102,13 +132,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("walk_declines_non_toml_path_with_unsupported"),
         word: Word::Refuses,
         input: || Given::WalkDeclinesOther,
-        expect: Expect::Refusal(|err| selects(Matched(matches!(err, WalkError::Unsupported)))),
+        expect: Expect::Refusal(|err| {
+            cases::selects(Matched(matches!(err, WalkError::Unsupported)))
+        }),
     },
     Case {
         name: CaseName("a_failing_syntax_port_propagates_library_error"),
         word: Word::Refuses,
         input: || Given::LibraryError,
-        expect: Expect::Refusal(|err| selects(Matched(matches!(err, WalkError::Library)))),
+        expect: Expect::Refusal(|err| cases::selects(Matched(matches!(err, WalkError::Library)))),
     },
     Case {
         name: CaseName("a_failing_syntax_port_still_closes_the_walk_syntax_span"),
@@ -119,25 +151,25 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Runs `spells` for a concrete `Fillers` implementation.
-fn spells_for<W>(_: &W, kind: ryo_language::KindBits) -> TextCarriage
+fn spells_for<W>(walk: &W, kind: KindBits) -> TextCarriage
 where
-    W: WalkUseCase + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + FillersServicePort,
 {
-    W::spells(kind)
+    walk.spells(kind)
 }
 
 /// Runs `coverage` for a concrete `Fillers` implementation.
-fn coverage_for<W>(_: &W, relation: Relation) -> Coverage
+fn coverage_for<W>(walk: &W, relation: Relation) -> Coverage
 where
-    W: WalkUseCase + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + FillersServicePort,
 {
-    W::coverage(relation)
+    walk.coverage(relation)
 }
 
-/// Reads `KIND_COUNT` for a concrete `WalkUseCase`.
+/// Reads `KIND_COUNT` for a concrete `WalkProviderServicePort`.
 fn kind_count_of<W>(_: &W) -> usize
 where
-    W: WalkUseCase,
+    W: WalkProviderServicePort,
 {
     usize::from(W::KIND_COUNT)
 }
@@ -148,31 +180,23 @@ fn probe_unsupported_named<W>(
     unknown: FileRelation,
 ) -> Result<&'static str, WalkError>
 where
-    W: WalkUseCase<Scratch = TomlScratch>,
+    W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let request = WalkRequest {
         path: SourcePath::from("Cargo.toml"),
         file: FileId::from(0_u32),
         source: ByteSlice::from(b"name = \"demo\"\n".as_slice()),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
-    let mut scratch = TomlScratch::default();
-    let mut file_tree = FileTree::default();
-    let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
+    let mut scratch = instance.parser_scratch();
+    let mut file_tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let tree = TreeRead::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
-        request,
+        worker: instance,
         unknown,
         unsupported: Flag::Lowered,
     };
-    instance.walk(
-        request,
-        RelationNeeds(&[]),
-        &mut tree,
-        &mut scratch,
-        &mut visitor,
-    )?;
+    W::UseCase::from((instance, tree, &mut scratch, &mut visitor)).walk(request)?;
     if visitor.unsupported == Flag::Raised {
         Ok("unsupported")
     } else {
@@ -195,31 +219,41 @@ fn classify_fill(summary: &FillSummary) -> &'static str {
 /// Verifies a failing syntax port still closes its `toml.walk.syntax` instrument span.
 fn probe_error_closes_span() -> &'static str {
     let kit = CountingKit::default();
-    let bad = failing_walk_with(kit.clone());
-    let result = fill_with(
+    let bad = fixtures::failing_walk_with(kit.clone());
+    let storage = CountingKit::default();
+    let result = FillProbe::new(
         &bad,
+        storage.clone(),
+        FileTrees::empty(&ryo_provider_fixtures::trees(storage.clone())),
+    )
+    .fill(
         SourcePath::from("Cargo.toml"),
-        SyntaxSource(b"a = 1\n"),
+        ByteSlice::from(b"a = 1\n".as_slice()),
         Relation::Entry,
-        all_columns(Count::from(14_usize)),
+        fixtures::all_columns(Count::from(14_usize)),
     );
     let enters = kit.enters.load(Ordering::Relaxed);
     let leaves = kit.leaves.load(Ordering::Relaxed);
-    if matches!(result, Err(WalkError::Library)) && enters == 1 && leaves == 1 {
+    if matches!(result, Err(WalkError::Library))
+        && enters == 1
+        && leaves == 1
+        && storage.enters.load(Ordering::Relaxed) == 1
+        && storage.leaves.load(Ordering::Relaxed) == 1
+    {
         "balanced"
     } else {
         "unbalanced"
     }
 }
 
-/// Checks file recognition for `.toml`, lock files, and non-TOML paths across both naming modes.
-fn probe_recognition(instance: &impl WalkUseCase) -> &'static str {
-    let toml_det = instance.recognizes(SourcePath::from("Cargo.toml"), LanguageNaming::Detected);
-    let lock_det = instance.recognizes(SourcePath::from("Cargo.lock"), LanguageNaming::Detected);
-    let toml_named = instance.recognizes(SourcePath::from("Cargo.toml"), LanguageNaming::Named);
-    let rs_det = instance.recognizes(SourcePath::from("src/lib.rs"), LanguageNaming::Detected);
-    let rs_named = instance.recognizes(SourcePath::from("src/lib.rs"), LanguageNaming::Named);
-    match (toml_det, lock_det, toml_named, rs_det, rs_named) {
+/// Checks file recognition for `.toml`, lock files, and non-TOML paths.
+fn probe_recognition(instance: &impl WalkProviderServicePort) -> &'static str {
+    let toml_det = instance.recognizes(SourcePath::from("Cargo.toml"));
+    let lock_det = instance.recognizes(SourcePath::from("Cargo.lock"));
+    let pyproject = instance.recognizes(SourcePath::from("pyproject.toml"));
+    let rs_det = instance.recognizes(SourcePath::from("src/lib.rs"));
+    let txt_det = instance.recognizes(SourcePath::from("README.md"));
+    match (toml_det, lock_det, pyproject, rs_det, txt_det) {
         (
             Recognition::Reads,
             Recognition::Reads,
@@ -231,21 +265,61 @@ fn probe_recognition(instance: &impl WalkUseCase) -> &'static str {
     }
 }
 
+/// Compare native selection and the injected policy on the same path.
+fn probe_selected(instance: &impl WalkProviderServicePort) -> &'static str {
+    let path = SourcePath::from("selected.probe");
+    match (
+        instance.recognizes(path),
+        contracts::selected_walk().recognizes(path),
+    ) {
+        (Recognition::Declines, Recognition::Reads) => "declines,reads",
+        _ => "unexpected recognition",
+    }
+}
+
+fn probe_declines_other_path() -> Result<&'static str, WalkError> {
+    let linked = contracts::linked().map_err(|_err| WalkError::Library)?;
+    let mut reader = linked.as_ref().walk.as_ref().open();
+    let mut symbols = Symbols::default();
+    reader.visit(
+        VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from("src/lib.rs"),
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(b"fn f() {}".as_slice()),
+                fields: FieldRequest::Wanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        },
+        &mut symbols,
+        &mut |_, _| {},
+    )?;
+    Ok("unexpected")
+}
+
 /// Executes one `walk` behavioral scenario.
 fn subject(given: Given) -> Result<&'static str, WalkError> {
-    let instance = walk();
+    let instance = contracts::walk();
     match given {
-        Given::KindCount => {
-            if kind_count_of(&instance) == 32 && kinds().count() == 32 {
-                Ok("32")
-            } else {
-                Ok("mismatch")
-            }
+        Given::SelectedRecognition => Ok(probe_selected(&instance)),
+        Given::KindCount
+            if kind_count_of(&instance) == 32 && syntax_types::kinds().count() == 32 =>
+        {
+            Ok("32")
         }
+        Given::KindCount => Ok("mismatch"),
         Given::Spells => {
-            let tok = spells_for(&instance, kind_bits(Kind::Token(Token::UnquotedKey)));
-            let err = spells_for(&instance, kind_bits(Kind::Extra(Extra::Error)));
-            let node = spells_for(&instance, kind_bits(Kind::Node(Node::Keyval)));
+            let tok = spells_for(
+                &instance,
+                syntax_types::kind_bits(Kind::Token(Token::UnquotedKey)),
+            );
+            let err = spells_for(
+                &instance,
+                syntax_types::kind_bits(Kind::Extra(Extra::Error)),
+            );
+            let node = spells_for(&instance, syntax_types::kind_bits(Kind::Node(Node::Keyval)));
             let label = match (tok, err, node) {
                 (TextCarriage::Carries, TextCarriage::Carries, TextCarriage::Omitted) => {
                     "carries,carries,omitted"
@@ -267,52 +341,47 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             };
             Ok(label)
         }
-        Given::DemandColumns => {
-            let summary = fill_with(
+        Given::DemandColumns | Given::DemandExists => {
+            let summary = FillProbe::new(
                 &instance,
+                QuietKit,
+                FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
+            )
+            .fill(
                 SourcePath::from("sample.toml"),
-                SyntaxSource(b"alpha = 1\n"),
+                ByteSlice::from(b"alpha = 1\n".as_slice()),
                 Relation::Entry,
-                all_columns(Count::from(14_usize)),
-            )?;
-            Ok(classify_fill(&summary))
-        }
-        Given::DemandExists => {
-            let summary = fill_with(
-                &instance,
-                SourcePath::from("sample.toml"),
-                SyntaxSource(b"alpha = 1\n"),
-                Relation::Entry,
-                Demand::Exists,
+                if matches!(given, Given::DemandExists) {
+                    Demand::Exists
+                } else {
+                    fixtures::all_columns(Count::from(14_usize))
+                },
             )?;
             Ok(classify_fill(&summary))
         }
         Given::UnsupportedNamed => probe_unsupported_named(
             &instance,
             FileRelation {
-                name: ryo_language::name_ref_literal(b"not-a-toml-relation"),
+                name: NameRef::literal("not-a-toml-relation"),
                 columns: &[],
             },
         ),
-        Given::WalkDeclinesOther => {
-            drop(fill_with(
-                &instance,
-                SourcePath::from("src/lib.rs"),
-                SyntaxSource(b"fn f() {}"),
-                Relation::Entry,
-                all_columns(Count::from(14_usize)),
-            )?);
-            Ok("unexpected")
-        }
+        Given::WalkDeclinesOther => probe_declines_other_path(),
         Given::LibraryError => {
-            let bad = failing_walk();
-            drop(fill_with(
-                &bad,
-                SourcePath::from("Cargo.toml"),
-                SyntaxSource(b"a = 1\n"),
-                Relation::Entry,
-                all_columns(Count::from(14_usize)),
-            )?);
+            let bad = fixtures::failing_walk();
+            drop(
+                FillProbe::new(
+                    &bad,
+                    QuietKit,
+                    FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
+                )
+                .fill(
+                    SourcePath::from("Cargo.toml"),
+                    ByteSlice::from(b"a = 1\n".as_slice()),
+                    Relation::Entry,
+                    fixtures::all_columns(Count::from(14_usize)),
+                )?,
+            );
             Ok("unexpected")
         }
         Given::ErrorClosesSpan => Ok(probe_error_closes_span()),
@@ -321,10 +390,10 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

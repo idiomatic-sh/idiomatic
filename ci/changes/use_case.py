@@ -42,6 +42,8 @@ SHARED = (
 # What no product's PR check reads: the root's skill directory, documents, and repository-only linter configs.
 # Every pull request runs `root` and `pull-request`, which check these without triggering product Rust builds.
 ROOT_ONLY = (
+    "AGENTS.md",
+    "CLAUDE.md",
     ".agents",
     "README.md",
     "LICENSE",

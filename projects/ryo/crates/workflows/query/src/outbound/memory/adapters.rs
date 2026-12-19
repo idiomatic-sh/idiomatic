@@ -1,3 +1,3 @@
 //! Implementations of the `memory` outbound port.
 
-pub(super) mod sysinfo;
+pub(crate) mod sysinfo;

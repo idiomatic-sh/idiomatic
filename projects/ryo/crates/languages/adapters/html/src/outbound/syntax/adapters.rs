@@ -1,3 +1,3 @@
-//! Syntax adapters implementing `SyntaxPort`.
+//! Syntax adapters implementing `SyntaxOutboundPort`.
 
-pub(super) mod swc_html_parser;
+pub(crate) mod swc_html_parser;

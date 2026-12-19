@@ -1,26 +1,29 @@
 //! The `targets` service's cases, on repositories held in memory.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::paths::types::RepoPath;
-use crate::domain::paths::types::Section;
-use crate::domain::rust_targets::interface::RustTargets as _;
-use crate::domain::rust_targets::service::RustTargetsService;
-use crate::domain::rust_targets::types::Build;
-use crate::domain::rust_targets::types::Discovery;
-use crate::domain::rust_targets::types::LibrarySection;
-use crate::domain::rust_targets::types::Manifest;
-use crate::domain::rust_targets::types::PackageName;
-use crate::domain::rust_targets::types::PackageSection;
-use crate::domain::rust_targets::types::TargetName;
-use crate::domain::rust_targets::types::TargetSection;
-use crate::domain::rust_targets::types::WrittenPath;
-use crate::domain::workspaces::fixtures::answering;
+use super::interface::RustTargetsServicePort;
+use super::interface::{BatchServicePort as _, DiscoverTargetsServicePort as _};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::paths::types::{Asked, RepoPath, Section};
+use crate::domain::rust_targets::types::{
+    Build, Discovery, LibrarySection, Manifest, PackageName, PackageSection, TargetName,
+    TargetSection, WrittenPath,
+};
+use crate::domain::workspaces::fixtures;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::project::RestrictedPaths;
+use std::collections::BTreeMap;
 
 /// What a row of the cases does: the files of the package and the manifest it has.
 #[derive(Clone, Copy)]
 enum Scenario {
+    /// Normalize target roots against the retained repository files, keeping even packages without roots.
+    Retained,
     /// A library, a main file, a binary found, an example and a test, all by their place.
     Found,
+    /// A nested package with redundant separators and unrelated files in the repository root.
+    Nested,
+    /// An invalid explicit library path must not trigger implicit library discovery.
+    EscapingLibrary,
     /// A binary declared with a path, the tests left out and the build script named.
     Declared,
     /// A library declared where it is not found.
@@ -47,9 +50,18 @@ fn package(name: &str) -> PackageSection {
     }
 }
 
+fn library(path: &str) -> Section<LibrarySection> {
+    Section::Present(LibrarySection {
+        path: Section::Present(WrittenPath(path.into())),
+        name: Section::Absent,
+    })
+}
+
 fn subject(scenario: Input) -> Value {
-    let (files, manifest, package) = match scenario {
+    let (directory, files, manifest, package) = match scenario {
+        Scenario::Retained => return retained(),
         Scenario::Found => (
+            "",
             vec![
                 "src/lib.rs",
                 "src/main.rs",
@@ -62,7 +74,23 @@ fn subject(scenario: Input) -> Value {
             Manifest::default(),
             package("p"),
         ),
+        Scenario::Nested => (
+            "nested//",
+            vec!["lib.rs", "main.rs", "src/main.rs", "nested/src/lib.rs"],
+            Manifest::default(),
+            package("nested"),
+        ),
+        Scenario::EscapingLibrary => (
+            "",
+            vec!["src/lib.rs", "src/main.rs"],
+            Manifest {
+                lib: library("../outside.rs"),
+                ..Manifest::default()
+            },
+            package("p"),
+        ),
         Scenario::Declared => (
+            "",
             vec![
                 "src/lib.rs",
                 "tests/it.rs",
@@ -84,23 +112,19 @@ fn subject(scenario: Input) -> Value {
             },
         ),
         Scenario::DeclaredLibrary => (
+            "",
             vec!["lib/mine.rs"],
             Manifest {
-                lib: Section::Present(LibrarySection {
-                    path: Section::Present(WrittenPath("./lib/mine.rs".into())),
-                    name: Section::Absent,
-                }),
+                lib: library("./lib/mine.rs"),
                 ..Manifest::default()
             },
             package("p"),
         ),
         Scenario::NormalizedLibraryPath => (
+            "",
             vec!["src/lib.rs"],
             Manifest {
-                lib: Section::Present(LibrarySection {
-                    path: Section::Present(WrittenPath("src/./nested/../lib.rs".into())),
-                    name: Section::Absent,
-                }),
+                lib: library("src/./nested/../lib.rs"),
                 bins: vec![TargetSection {
                     name: Section::Present(TargetName("escape".into())),
                     path: Section::Present(WrittenPath("../../outside.rs".into())),
@@ -117,9 +141,9 @@ fn subject(scenario: Input) -> Value {
             .collect::<Vec<_>>()
             .into_boxed_slice(),
     );
-    let found = answering(held, |looking| {
-        RustTargetsService.targets_of(
-            &RepoPath(Box::default()),
+    let found = fixtures::answering(held, |looking| {
+        crate::factory::target_batch(QuietKit).targets_of(
+            &RepoPath(directory.into()),
             &manifest,
             &package,
             &mut looking.directories,
@@ -137,6 +161,24 @@ fn subject(scenario: Input) -> Value {
 }
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("visit_only_present_normalized_targets_under_manifests"),
+        word: Word::Succeeds,
+        input: || Scenario::Retained,
+        expect: Expect::Value("app=app/src/lib.rs;empty="),
+    },
+    Case {
+        name: CaseName("implicit_targets_use_the_normalized_package_source_directory"),
+        word: Word::Succeeds,
+        input: || Scenario::Nested,
+        expect: Expect::Value("nested/src/lib.rs"),
+    },
+    Case {
+        name: CaseName("an_escaping_library_path_does_not_fall_back_to_the_implicit_library"),
+        word: Word::Succeeds,
+        input: || Scenario::EscapingLibrary,
+        expect: Expect::Value("src/main.rs"),
+    },
     Case {
         name: CaseName("targets_are_found_by_their_place"),
         word: Word::Succeeds,
@@ -165,7 +207,88 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
+fn check(service: &impl RustTargetsServicePort) {
+    assert_eq!(
+        &*service.crate_name(&PackageName("one-two".into())).0,
+        "one_two"
+    );
+}
+
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let service = super::factory::new(crate::domain::paths::factory::new(QuietKit), QuietKit);
+    check(&service);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Omit missing files, absent manifests and paths that escape the repository.
+fn retained() -> Value {
+    let path = |name: &str| RepoPath(name.into());
+    let files = [
+        "app/Cargo.toml",
+        "app/src/lib.rs",
+        "empty/Cargo.toml",
+        "other/src/main.rs",
+    ]
+    .map(path)
+    .into_iter()
+    .collect();
+    let roots = BTreeMap::from([
+        (
+            path("app"),
+            [
+                "app/./src/lib.rs",
+                "app/src/missing.rs",
+                "../other/src/main.rs",
+            ]
+            .map(path)
+            .into_iter()
+            .collect(),
+        ),
+        (
+            path("other"),
+            [path("other/src/main.rs")].into_iter().collect(),
+        ),
+    ]);
+    let mut visited = Vec::new();
+    for package in super::factory::new(
+        RestrictedPaths(crate::domain::paths::factory::new(QuietKit)),
+        QuietKit,
+    )
+    .visit_roots(&files, &roots)
+    {
+        assert_eq!(package.roots.len(), 0);
+        visited.push(package.directory);
+    }
+    assert_eq!(visited, [path("app"), path("empty")]);
+    let explicit = Manifest {
+        lib: library("explicit.rs"),
+        ..Manifest::default()
+    };
+    let app = path("app");
+    let package = package("app");
+    let mut entries = Asked::default();
+    assert_eq!(
+        crate::factory::target_batch(QuietKit).library_of(&app, &explicit, &package, &mut entries),
+        Some(path("app/explicit.rs"))
+    );
+    assert_eq!(
+        super::factory::new(
+            RestrictedPaths(crate::domain::paths::factory::new(QuietKit)),
+            QuietKit
+        )
+        .library_of(&app, &explicit, &package, &mut entries),
+        None
+    );
+    let mut actual = Vec::new();
+    for retained in crate::factory::target_batch(QuietKit).visit_roots(&files, &roots) {
+        let names = retained
+            .roots
+            .into_iter()
+            .map(|root| root.0)
+            .collect::<Vec<_>>()
+            .join(",");
+        actual.push(format!("{}={names}", retained.directory.0));
+    }
+    Box::leak(actual.join(";").into_boxed_str())
 }

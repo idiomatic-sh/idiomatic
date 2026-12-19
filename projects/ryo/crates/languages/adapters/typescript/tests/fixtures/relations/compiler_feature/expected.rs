@@ -1,6 +1,6 @@
 // The rows `relations/compiler_feature/input.{ts,js,jsx,mjs,cjs}` must give: TypeScript syntax in the `.ts` file alone.
 
-use super::super::contract::{CompilerFeatureExpectedRow, Expected, expected_rows, file, name};
+use super::super::reading::{CompilerFeatureExpectedRow, Expected, expected_rows, file, name};
 
 /// The rows, in the order the language gives them.
 const ROWS: &[CompilerFeatureExpectedRow] = &[

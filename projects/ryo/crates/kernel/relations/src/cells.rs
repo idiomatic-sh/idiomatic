@@ -1,12 +1,13 @@
 //! Typed values and stored words.
 
-pub mod constants;
+mod constants;
+pub mod factory;
 pub mod interface;
-pub mod service;
+mod service;
 pub mod types;
 
 #[cfg(test)]
-mod service_test;
+pub mod service_test;
 
 #[cfg(test)]
 mod types_test;

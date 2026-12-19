@@ -1,0 +1,32 @@
+corpus_revision = "11b83c2800535e5e1f4e363cb23e64016910d1fc"
+engine_revision = "11b83c2800535e5e1f4e363cb23e64016910d1fc"
+producer = "Minimal invocation with independently authored syntax-child edges for the callee and punctuation."
+
+[[files]]
+path = "input.ts.capture"
+literal_path = "input.ts"
+roles = ["input"]
+sha256 = "19c1041342240f320fe4443a0d765a0cf391a93e514c110b5fc172cf283dcafa"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "c9b7ccc41ccb6db2cdc616892f20fd758927c10c0d5399bc53ccd8924682d9bc"
+
+[components]
+"fields.invocation" = "src/domain/numbered_fields/service.rs"
+
+[operations]
+"fields.invocation" = 1
+
+[expected_outputs]
+"fields.invocation" = ["decoded-rows"]
+
+[entry_clocks]
+"fields.invocation" = "ryo_typescript::domain::numbered_fields::service::NumberedFieldsService.invocation"
+
+[[points]]
+operation = "fields.invocation"
+point = "ryo_typescript::domain::numbered_fields::service::NumberedFieldsService.invocation"
+calls = 1
+counts = {}

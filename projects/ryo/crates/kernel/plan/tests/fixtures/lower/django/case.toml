@@ -8,7 +8,118 @@ image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d
 source = "django/db/models/query.py"
 workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments plus E902 lowered, marked, kind-checked, partitioned, logically merged, and judged."
 
+[entry_clocks]
+"plan.expand-pack" = "plan.expansion"
+"plan.logical" = "plan.logical"
+"plan.lower" = "plan.lower"
+
+[components]
+"plan.typing.statements" = "src/statement_typing/service.rs"
+"plan.typing.session" = "src/typing_sessions/service.rs"
+"plan.typing.replace" = "src/typing/concepts/pattern_typing/service.rs"
+"plan.typing.axis" = "src/typing/concepts/graph/service.rs"
+"plan.typing.bounds" = "src/typing/concepts/grouping/service.rs"
+"plan.typing.reshape" = "src/typing/concepts/reshape/service.rs"
+"plan.typing.headings" = "src/typing/concepts/checks/service.rs"
+"plan.typing.source" = "src/typing/concepts/resolve/service.rs"
+"plan.typing.condition" = "src/typing/concepts/condition_typing/service.rs"
+"plan.typing.call" = "src/typing/concepts/calls/service.rs"
+"plan.typing.select" = "src/typing/concepts/select/service.rs"
+"plan.expansion.fragment-scope" = "src/expansion/concepts/fragment_statements/service.rs"
+"plan.expansion.constant-rows" = "src/parsers/service.rs"
+"plan.expansion.text-call" = "src/text_ops/service.rs"
+"plan.expansion.join-call" = "src/expansion/concepts/join/service.rs"
+"plan.expansion.select-condition" = "src/expansion/concepts/select_conditions/service.rs"
+"plan.expansion.relation-input" = "src/expansion/concepts/relations/service.rs"
+"plan.expansion.call-arguments" = "src/arguments/service.rs"
+"plan.expansion.operator-call" = "src/operators/service.rs"
+"plan.expansion.rule-scope" = "src/expansion/concepts/state/service.rs"
+"plan.expansion.outputs" = "src/expansion/concepts/pack/service.rs"
+"plan.passes.filter-expressions" = "src/passes/concepts/plan_expressions/service.rs"
+"plan.passes.axis-exists" = "src/passes/concepts/axis_marks/service.rs"
+"plan.passes.probe-analysis" = "src/passes/concepts/reachability/service.rs"
+"plan.normalize-select" = "src/lower/concepts/canonical/service.rs"
+"plan.widen" = "src/lower/concepts/cse/service.rs"
+"plan.logical" = "src/lower/service.rs"
+"plan.worker-merge" = "src/lower/concepts/merge/service.rs"
+"plan.base-keys" = "src/lower/concepts/projection_bases/service.rs"
+"plan.intern" = "src/lower/concepts/step_intern/service.rs"
+"plan.unfold" = "src/lower/concepts/unfold/service.rs"
+"plan.class-escaped" = "src/partition/concepts/subtree/service.rs"
+"plan.class-local" = "src/partition/concepts/subtree/service.rs"
+"plan.classify-steps" = "src/partition/concepts/classify/service.rs"
+"plan.project-relations" = "src/partition/concepts/anchors/service.rs"
+"plan.pushdown" = "src/partition/concepts/pushdown/service.rs"
+"plan.subject-columns" = "src/partition/concepts/columns/service.rs"
+"plan.node-origin" = "src/partition/concepts/origin/service.rs"
+"plan.keyed-demand" = "src/partition/concepts/partition_demand/service.rs"
+"plan.project-crossing" = "src/partition/concepts/filters/service.rs"
+"plan.dependency-cut" = "src/partition/concepts/crossings/service.rs"
+"plan.rule-cut" = "src/partition/concepts/crossings/service.rs"
+"plan.classify-scopes" = "src/partition/concepts/locality/service.rs"
+# The first kind predicate in primary rule expansion order is in fragments/noqa-heads.ryoql line 7.
+"plan.unknown-kind" = "src/kind_check/service.rs"
+"plan.check-kinds" = "src/kind_check/service.rs"
+"plan.partition-rule" = "src/partition/service.rs"
+"plan.expand-pack" = "src/expansion/service.rs"
+"plan.lower" = "src/lower/service.rs"
+"plan.query-pack" = "src/lower/concepts/judge/service.rs"
+"plan.reachable-steps" = "src/lower/concepts/split/service.rs"
+"plan.passes.semijoins" = "src/passes/concepts/select_marks/service.rs"
+"plan.typing.check" = "src/typing/service.rs"
+"plan.passes" = "src/passes/service.rs"
+
 [operations]
+"plan.typing.statements" = 1
+"plan.typing.session" = 1
+"plan.typing.replace" = 1
+"plan.typing.axis" = 1
+"plan.typing.bounds" = 1
+"plan.typing.reshape" = 1
+"plan.typing.headings" = 1
+"plan.typing.source" = 1
+"plan.typing.condition" = 1
+"plan.typing.call" = 1
+"plan.typing.select" = 1
+"plan.expansion.fragment-scope" = 1
+"plan.expansion.constant-rows" = 1
+"plan.expansion.text-call" = 1
+"plan.expansion.join-call" = 1
+"plan.expansion.select-condition" = 1
+"plan.expansion.relation-input" = 1
+"plan.expansion.call-arguments" = 1
+"plan.expansion.operator-call" = 1
+"plan.expansion.rule-scope" = 1
+"plan.expansion.outputs" = 1
+"plan.passes.filter-expressions" = 1
+"plan.passes.axis-exists" = 1
+"plan.passes.probe-analysis" = 1
+"plan.normalize-select" = 1
+"plan.widen" = 1
+"plan.worker-merge" = 1
+"plan.base-keys" = 1
+"plan.intern" = 1
+"plan.unfold" = 1
+"plan.class-escaped" = 1
+"plan.class-local" = 1
+"plan.classify-steps" = 1
+"plan.project-relations" = 1
+"plan.pushdown" = 1
+"plan.subject-columns" = 1
+"plan.node-origin" = 1
+"plan.keyed-demand" = 1
+"plan.project-crossing" = 1
+"plan.dependency-cut" = 1
+"plan.rule-cut" = 1
+"plan.classify-scopes" = 1
+"plan.unknown-kind" = 1
+"plan.check-kinds" = 1
+"plan.partition-rule" = 1
+"plan.expand-pack" = 1
+"plan.query-pack" = 1
+"plan.reachable-steps" = 1
+"plan.passes.semijoins" = 1
+"plan.typing.check" = 3
 "plan.lower" = 1
 "plan.logical" = 1
 "plan.judge" = 2
@@ -18,6 +129,160 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.kind_check" = 2
 "plan.typing" = 3
 
+# The equality on the file column only reads the primary emit.
+[[files]]
+path = "controls/filtered.ryoql"
+roles = ["input"]
+sha256 = "8af0a2045f483e4de4b2a5dd6f0963a5f8ce149d1200ec833ebbbefbec8cc028"
+
+# Isolate the first captured syntax kind from suppression observations.
+# The module lookup has one file column, allowing per-file slicing.
+[[files]]
+path = "controls/sliced.ryoql"
+roles = ["input"]
+sha256 = "9b45604b85444c71b644cac2574fa5a2638313252e87e5850bf42f0ccb5c4040"
+
+# Compare classes within one file and drop the class key before emission.
+[[files]]
+path = "controls/class-local.ryoql"
+roles = ["input"]
+sha256 = "10e5713d7696249674025b8383819ebda7e4b2da4aa449eb755f1b8dfd484cac"
+
+# Emitted classes require the project cut, fed by nodes, syntax-child and leaves.
+[[files]]
+path = "controls/class-escaped.ryoql"
+roles = ["input"]
+sha256 = "3c390e8fc00190f2a7176001633a0b3f70fd36484e1464f960f6e4683fd2a165"
+
+# The unique id survives the projection. The remaining scan reads the original names.
+[[files]]
+path = "controls/projection.ryoql"
+roles = ["input"]
+sha256 = "6d24b651e17c49667e39b7ee4c912645d903acdfb1e94ca4434be0add0c57402"
+
+# This direct scan and the unfolded projection have identical columns and predicates.
+[[files]]
+path = "controls/direct.ryoql"
+roles = ["input"]
+sha256 = "a4a57d565c445ccd302cc3bf6a65b177fefb454e0efc57bb486da1eb7e8291f2"
+
+# Only id survives the first scan. Look up the file and span after filtering.
+[[files]]
+path = "controls/native-key.ryoql"
+roles = ["input"]
+sha256 = "01a781fe8d7b7593d92985854e7b96936e6ec53e279fdaf4f91076d2320e8016"
+
+# All three scans use the same kind. The union of requested base columns is id, file, span.
+[[files]]
+path = "controls/widen.ryoql"
+roles = ["input"]
+sha256 = "bc71a4e8e66dfe75809af95e2c27e8f48c80edcf784740bbdae477ae246d443a"
+
+[[files]]
+path = "controls/mismatch.ryoql"
+roles = ["input"]
+sha256 = "cdac3353eba2dfda46b1d8823fe79fc3cf905f2064ce49ace2a179d8b63ad791"
+
+[[files]]
+path = "controls/all-columns.ryoql"
+roles = ["input"]
+sha256 = "299a56196dcaf803c8c8eadf36c0f4debf067192c4f03f7d9f5b647a7f8c2a27"
+
+[[files]]
+path = "controls/extend.ryoql"
+roles = ["input"]
+sha256 = "7f13d41c0e493c2323b93921f92b5bedd35ddd192864ba2a2b14ad1646cb2198"
+
+[[files]]
+path = "controls/axis.ryoql"
+roles = ["input"]
+sha256 = "825b7feb94f2360c190658955bb1fb2053fbbc7acfc933af97d073852c5a2a4b"
+
+[[files]]
+path = "controls/replace.ryoql"
+roles = ["input"]
+sha256 = "d5b31714bd6a0626e2b84107a01ae872f3ffa22fccad0794f38ac981d64497f1"
+
+# The module receives the same source and literal as the direct control.
+[[files]]
+path = "controls/invoke.ryoql"
+roles = ["input"]
+sha256 = "e5642786406c13661fa71e02be418c485c7ab9a8dab3e3672f44b723d5992514"
+
+[[files]]
+path = "controls/keep.ryoql"
+roles = ["input"]
+sha256 = "b16046defcbd0ebcb3394b8e495dfa05993db6b7848625a249d96e5ebb1cb412"
+
+[[files]]
+path = "controls/module.list"
+roles = ["input"]
+sha256 = "46a08c59cd2c96a717d0356185cd2b2abbf1c58a0d802fbf012e62dfd5dfffec"
+
+# Map entries follow column names. List cells follow written order.
+[[files]]
+path = "controls/rows.ryoql"
+roles = ["input"]
+sha256 = "7ae228d32d47bc040f8de513c589cba3d0228f1d138e0016dd6ce2ffb5aa9ab9"
+
+# Distinct names expose reversed start and end outputs.
+[[files]]
+path = "controls/bounds.ryoql"
+roles = ["input"]
+sha256 = "ef6f6cb34f2a8deebd40a7bcf29212adf52966d9959c429fefc030cb53df95f2"
+
+# Join syntax nodes to comments and retain the right-hand span.
+[[files]]
+path = "controls/join.ryoql"
+roles = ["input"]
+sha256 = "6ffe7d56697ff1c946b6dd07a6d005cfb0b9abf4b6382b125dafb81b342845eb"
+
+# The last columns argument replaces the first.
+[[files]]
+path = "controls/repeated.ryoql"
+roles = ["input"]
+sha256 = "acc2583acf9e4e03861322d9f0d7af2fd01696e3a989e7b2fd02c07c79dccd7e"
+
+# Preserve the requested column order, reversing the relative order in the input.
+[[files]]
+path = "controls/project.ryoql"
+roles = ["input"]
+sha256 = "e1891883e5bc23f1a83c9f462675784554181e39a5866a2e112a10a914ad957c"
+
+# The bound parameter must reproduce the literal in the direct scan.
+[[files]]
+path = "controls/parameter.ryoql"
+roles = ["input"]
+sha256 = "b37191f4ee7b5d2b4eb7d267ea3e33a48d4d95e041c81089ba62e6fbaa02821a"
+
+[[files]]
+path = "controls/parameter.txt"
+roles = ["input"]
+sha256 = "ac255051373b0ee71bcaf575bd128f969f0c464493b83a8a7fe64226c3e14077"
+
+# Consumer aliases must resolve to opposite join sides.
+[[files]]
+path = "controls/filters.ryoql"
+roles = ["input"]
+sha256 = "6e68f3837a784ffc1a64d0beb8d1b8cbd9b171ae36655420901801d94d70868b"
+
+# Only the descendant identity survives projection into the emitted rows.
+[[files]]
+path = "controls/axes.ryoql"
+roles = ["input"]
+sha256 = "a6b23a175186424d6a70c67a407ad6b9b5d6a9942b9a25ded65c89e5257f121c"
+
+# The child edge uses parent (0), joined to the primary emit's id (0) via the dependency projection.
+[[files]]
+path = "controls/children.ryoql"
+roles = ["input"]
+sha256 = "870a481a335619a357a6d7139c730c6f924c02f01bb1b12a5568fa5cbdc330f9"
+
+[[files]]
+path = "controls/dependency.ryoql"
+roles = ["input"]
+sha256 = "b224f544d4c1a1770acc00c01ea0cfb1a61ca85f324ed97cc04235352c43664b"
+
 [[files]]
 path = "controls/E902.ryoql"
 roles = ["input"]
@@ -26,7 +291,7 @@ sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "a199fe7203f090fdba2be7e9595caff6aaee13f3165fe337b45ed952814d5252"
+sha256 = "79e11e7efcd7ab00a7a2956a9e10c4294200e89f9c832c95be301ae9b495718b"
 
 [[files]]
 path = "fragments/directive-active-file.ryoql"
@@ -142,7 +407,7 @@ counts = { rows_in = 2, rows_out = 238 }
 operation = "plan.lower"
 point = "plan.partition"
 calls = 2
-counts = { rows_in = 237, rows_out = 0 }
+counts = { rows_in = 231, rows_out = 0 }
 
 [[points]]
 operation = "plan.lower"
@@ -172,7 +437,22 @@ counts = {}
 operation = "plan.logical"
 point = "plan.logical"
 calls = 1
-counts = { rows_in = 2, rows_out = 237 }
+counts = { rows_in = 2, rows_out = 231 }
+
+# Count each distinct built-in source once per linked root, plus each non-source
+# text argument for lookup only. The typing cases also read syntax-tree in the refusal.
+# (lookups, schemas) by root — LOG009 (126, 5), E902 (1, 1)
+[[points]]
+operation = "plan.judge"
+point = "relations.catalog.resolve"
+calls = 127
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "relations.description.columns"
+calls = 6
+counts = {}
 
 [[points]]
 operation = "plan.judge"
@@ -184,7 +464,7 @@ counts = { rows_in = 2, rows_out = 238 }
 operation = "plan.judge"
 point = "plan.judge"
 calls = 2
-counts = { rows_in = 249, rows_out = 237 }
+counts = { rows_in = 249, rows_out = 231 }
 outcomes = { accepted = 2 }
 
 [[points]]
@@ -223,6 +503,20 @@ point = "plan.typing"
 calls = 2
 counts = { rows_in = 249 }
 
+# Each checked query opens one statement session.
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing_sessions::service::session"
+calls = 2
+counts = {}
+
+# One pass checks all statements of each prepared query.
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::statement_typing::service::run_typing"
+calls = 2
+counts = {}
+
 [[points]]
 operation = "plan.passes"
 point = "plan.passes.axes"
@@ -251,7 +545,7 @@ counts = {}
 operation = "plan.partition"
 point = "plan.partition"
 calls = 2
-counts = { rows_in = 237, rows_out = 0 }
+counts = { rows_in = 231, rows_out = 0 }
 
 [[points]]
 operation = "plan.expansion"
@@ -282,7 +576,7 @@ counts = { rows_in = 2, rows_out = 238 }
 operation = "plan.expansion"
 point = "plan.partition"
 calls = 2
-counts = { rows_in = 237, rows_out = 0 }
+counts = { rows_in = 231, rows_out = 0 }
 
 [[points]]
 operation = "plan.expansion"
@@ -337,7 +631,7 @@ counts = { rows_in = 4, rows_out = 476 }
 operation = "plan.kind_check"
 point = "plan.partition"
 calls = 3
-counts = { rows_in = 239, rows_out = 0 }
+counts = { rows_in = 233, rows_out = 0 }
 
 [[points]]
 operation = "plan.kind_check"
@@ -365,6 +659,18 @@ counts = {}
 
 [[points]]
 operation = "plan.typing"
+point = "relations.catalog.resolve"
+calls = 128
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "relations.description.columns"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "plan.typing"
 point = "plan.expansion"
 calls = 2
 counts = { rows_in = 2, rows_out = 238 }
@@ -373,7 +679,7 @@ counts = { rows_in = 2, rows_out = 238 }
 operation = "plan.typing"
 point = "plan.judge"
 calls = 3
-counts = { rows_in = 250, rows_out = 237 }
+counts = { rows_in = 250, rows_out = 231 }
 outcomes = { accepted = 2, refused = 1 }
 
 [[points]]
@@ -411,3 +717,1243 @@ operation = "plan.typing"
 point = "plan.typing"
 calls = 3
 counts = { rows_in = 249 }
+
+# Each checked query opens one statement session.
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing_sessions::service::session"
+calls = 3
+counts = {}
+
+# One pass checks all statements of each prepared query.
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::statement_typing::service::run_typing"
+calls = 3
+counts = {}
+
+# The isolated check uses the typing observation from the original judgment of these exact queries.
+[[points]]
+operation = "plan.typing.check"
+point = "relations.catalog.resolve"
+calls = 128
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "relations.description.columns"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "plan.typing"
+calls = 3
+counts = { rows_in = 249 }
+
+# Each checked query opens one statement session.
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing_sessions::service::session"
+calls = 3
+counts = {}
+
+# One pass checks all statements of each prepared query.
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::statement_typing::service::run_typing"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "plan.passes.semijoins"
+point = "plan.passes.semijoins"
+calls = 1
+counts = { rows_out = 16 }
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::lower::concepts::split::service::count_reachable_steps"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::lower::concepts::split::service::count_reachable_steps"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.reachable-steps"
+point = "ryo_plan::lower::concepts::split::service::count_reachable_steps"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::lower::concepts::judge::service::build_judge_pack"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::lower::concepts::judge::service::build_judge_pack"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.query-pack"
+point = "ryo_plan::lower::concepts::judge::service::build_judge_pack"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "plan.expansion"
+calls = 1
+counts = { rows_in = 2, rows_out = 238 }
+
+[[points]]
+operation = "plan.partition-rule"
+point = "plan.partition"
+calls = 1
+counts = { rows_in = 229, rows_out = 0 }
+
+[[points]]
+operation = "plan.check-kinds"
+point = "plan.kind_check"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.unknown-kind"
+point = "plan.kind_check"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.classify-scopes"
+point = "ryo_plan::partition::concepts::locality::service::classify_scopes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::partition::concepts::locality::service::classify_scopes"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.partition"
+point = "ryo_plan::partition::concepts::locality::service::classify_scopes"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::partition::concepts::locality::service::classify_scopes"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::partition::concepts::locality::service::classify_scopes"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "plan.rule-cut"
+point = "ryo_plan::partition::concepts::crossings::service::compute_rule_cut"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::partition::concepts::crossings::service::compute_rule_cut"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.partition"
+point = "ryo_plan::partition::concepts::crossings::service::compute_rule_cut"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::partition::concepts::crossings::service::compute_rule_cut"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::partition::concepts::crossings::service::compute_rule_cut"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "plan.dependency-cut"
+point = "ryo_plan::partition::concepts::crossings::service::compute_rule_cut"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.project-crossing"
+point = "ryo_plan::partition::concepts::filters::service::project_crossing"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.keyed-demand"
+point = "ryo_plan::partition::concepts::demand::service::collect_keyed_domains"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.node-origin"
+point = "ryo_plan::partition::concepts::origin::service::node_origin"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.subject-columns"
+point = "ryo_plan::partition::concepts::columns::service::compute_subject_scopes"
+calls = 1
+counts = {}
+
+# The dependency join reads columns 1 and 2 from the original primary emit and preserves file (1) as subject.
+[[points]]
+operation = "plan.pushdown"
+point = "ryo_plan::partition::concepts::pushdown::service::pushdown_cut_filters"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::partition::concepts::pushdown::service::pushdown_cut_filters"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::partition::concepts::pushdown::service::pushdown_cut_filters"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::partition::concepts::pushdown::service::pushdown_cut_filters"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "plan.project-relations"
+point = "ryo_plan::partition::concepts::anchors::service::project_catalog_relations"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::partition::concepts::anchors::service::project_catalog_relations"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.partition"
+point = "ryo_plan::partition::concepts::anchors::service::project_catalog_relations"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::partition::concepts::anchors::service::project_catalog_relations"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::partition::concepts::anchors::service::project_catalog_relations"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "plan.classify-steps"
+point = "ryo_plan::partition::concepts::classify::service::classify"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::partition::concepts::classify::service::classify"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "plan.partition"
+point = "ryo_plan::partition::concepts::classify::service::classify"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::partition::concepts::classify::service::classify"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::partition::concepts::classify::service::classify"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "plan.class-local"
+point = "ryo_plan::partition::concepts::subtree::service::is_local_class"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.class-escaped"
+point = "ryo_plan::partition::concepts::subtree::service::is_local_class"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.unfold"
+point = "ryo_plan::lower::concepts::unfold::service::unfold_base_projections"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::lower::concepts::unfold::service::unfold_base_projections"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::lower::concepts::unfold::service::unfold_base_projections"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::lower::concepts::unfold::service::unfold_base_projections"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.intern"
+point = "ryo_plan::lower::concepts::step_intern::service::intern_steps"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::lower::concepts::step_intern::service::intern_steps"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::lower::concepts::step_intern::service::intern_steps"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::lower::concepts::step_intern::service::intern_steps"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.base-keys"
+point = "ryo_plan::lower::concepts::projection_bases::service::collect_unique_keys"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::lower::concepts::projection_bases::service::collect_unique_keys"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::lower::concepts::projection_bases::service::collect_unique_keys"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::lower::concepts::projection_bases::service::collect_unique_keys"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.worker-merge"
+point = "ryo_plan::lower::concepts::merge::service::build_logical_plan"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.logical"
+point = "ryo_plan::lower::concepts::merge::service::build_logical_plan"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.widen"
+point = "ryo_plan::lower::concepts::cse::service::build_widen_plan"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.logical"
+point = "ryo_plan::lower::concepts::cse::service::build_widen_plan"
+calls = 1
+counts = {}
+
+# LowerService marks one expanded pack before normalize_pack and rule splitting.
+# PASSES counts those marked selects. No split in this corpus triggers renormalization.
+# Kind checking drives two lowerings. Worker graph merging is a separate operation.
+[[points]]
+operation = "plan.normalize-select"
+point = "ryo_plan::lower::concepts::canonical::service::normalize_select"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::lower::concepts::canonical::service::normalize_select"
+calls = 130
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::lower::concepts::canonical::service::normalize_select"
+calls = 130
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::lower::concepts::canonical::service::normalize_select"
+calls = 260
+counts = {}
+
+[[points]]
+operation = "plan.passes.probe-analysis"
+point = "ryo_plan::passes::concepts::reachability::service::find_probes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::passes::concepts::reachability::service::find_probes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::passes::concepts::reachability::service::find_probes"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.passes"
+point = "ryo_plan::passes::concepts::reachability::service::find_probes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::passes::concepts::reachability::service::find_probes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::passes::concepts::reachability::service::find_probes"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::passes::concepts::reachability::service::find_probes"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.passes.axis-exists"
+point = "ryo_plan::passes::concepts::axis_marks::service::mark_axes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::passes::concepts::axis_marks::service::mark_axes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::passes::concepts::axis_marks::service::mark_axes"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.passes"
+point = "ryo_plan::passes::concepts::axis_marks::service::mark_axes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::passes::concepts::axis_marks::service::mark_axes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::passes::concepts::axis_marks::service::mark_axes"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::passes::concepts::axis_marks::service::mark_axes"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.passes.filter-expressions"
+point = "ryo_plan::passes::concepts::expressions::service::mark_pushdowns"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::passes::concepts::expressions::service::mark_pushdowns"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::passes::concepts::expressions::service::mark_pushdowns"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.passes"
+point = "ryo_plan::passes::concepts::expressions::service::mark_pushdowns"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::passes::concepts::expressions::service::mark_pushdowns"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::passes::concepts::expressions::service::mark_pushdowns"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::passes::concepts::expressions::service::mark_pushdowns"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion.outputs"
+point = "ryo_plan::expansion::concepts::pack::service::finish_written_program"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::pack::service::finish_written_program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::pack::service::finish_written_program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::pack::service::finish_written_program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::pack::service::finish_written_program"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::pack::service::finish_written_program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::pack::service::finish_written_program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion.rule-scope"
+point = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope"
+calls = 2
+counts = {}
+
+# Native calls include repeated invocations before interning and exclude fragment and join dispatch.
+[[points]]
+operation = "plan.expansion.operator-call"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 102
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 102
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 102
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 204
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 102
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 102
+counts = {}
+
+[[points]]
+operation = "plan.expansion.call-arguments"
+point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args"
+calls = 102
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args"
+calls = 102
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args"
+calls = 102
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args"
+calls = 204
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args"
+calls = 102
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args"
+calls = 102
+counts = {}
+
+[[points]]
+operation = "plan.expansion.relation-input"
+point = "ryo_plan::expansion::concepts::relations::service::resolve_relation"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::relations::service::resolve_relation"
+calls = 16
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::relations::service::resolve_relation"
+calls = 16
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::relations::service::resolve_relation"
+calls = 16
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::relations::service::resolve_relation"
+calls = 32
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::relations::service::resolve_relation"
+calls = 16
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::relations::service::resolve_relation"
+calls = 16
+counts = {}
+
+[[points]]
+# Each written select lowers its condition before equal steps are interned.
+operation = "plan.expansion.select-condition"
+point = "ryo_plan::expansion::concepts::filters::service::lower_select_condition"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::filters::service::lower_select_condition"
+calls = 130
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::filters::service::lower_select_condition"
+calls = 130
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::filters::service::lower_select_condition"
+calls = 130
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::filters::service::lower_select_condition"
+calls = 260
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::filters::service::lower_select_condition"
+calls = 130
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::filters::service::lower_select_condition"
+calls = 130
+counts = {}
+
+[[points]]
+operation = "plan.expansion.join-call"
+point = "ryo_plan::expansion::concepts::join::service::lower_join_select"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.expansion.text-call"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 24
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 24
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 24
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 48
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 24
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 24
+counts = {}
+
+[[points]]
+operation = "plan.expansion.constant-rows"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion.fragment-scope"
+point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scope"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scope"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scope"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scope"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scope"
+calls = 24
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scope"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scope"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "plan.typing.select"
+point = "ryo_plan::typing::concepts::select::service::type_select"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::select::service::type_select"
+calls = 139
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::select::service::type_select"
+calls = 140
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::select::service::type_select"
+calls = 140
+counts = {}
+
+[[points]]
+operation = "plan.typing.call"
+point = "ryo_plan::typing::concepts::calls::service::type_call"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::calls::service::type_call"
+calls = 110
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::calls::service::type_call"
+calls = 110
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::calls::service::type_call"
+calls = 110
+counts = {}
+
+[[points]]
+operation = "plan.typing.condition"
+point = "ryo_plan::typing::concepts::conditions::service::check_conditions"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::conditions::service::check_conditions"
+calls = 73
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::conditions::service::check_conditions"
+calls = 74
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::conditions::service::check_conditions"
+calls = 74
+counts = {}
+
+[[points]]
+operation = "plan.typing.source"
+point = "ryo_plan::typing::concepts::resolve::service::resolve_source"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::resolve::service::resolve_source"
+calls = 194
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::resolve::service::resolve_source"
+calls = 195
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::resolve::service::resolve_source"
+calls = 195
+counts = {}
+
+[[points]]
+operation = "plan.typing.headings"
+point = "ryo_plan::typing::concepts::checks::service::output_headings"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::checks::service::output_headings"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::checks::service::output_headings"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::checks::service::output_headings"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.typing.reshape"
+point = "ryo_plan::typing::concepts::reshape::service::type_reshape"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::reshape::service::type_reshape"
+calls = 31
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::reshape::service::type_reshape"
+calls = 31
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::reshape::service::type_reshape"
+calls = 31
+counts = {}
+
+[[points]]
+operation = "plan.typing.bounds"
+point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "plan.typing.axis"
+point = "ryo_plan::typing::concepts::graph::service::type_axis"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.typing.replace"
+point = "ryo_plan::typing::concepts::patterns::service::type_replace"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::patterns::service::type_replace"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::patterns::service::type_replace"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::patterns::service::type_replace"
+calls = 7
+counts = {}
+
+# One direct select with an ordered three-column projection.
+[[points]]
+operation = "plan.typing.session"
+point = "ryo_plan::typing_sessions::service::session"
+calls = 1
+counts = {}
+
+# One pass checks all statements of each prepared query.
+[[points]]
+operation = "plan.typing.statements"
+point = "ryo_plan::typing::concepts::statement_typing::service::run_typing"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"plan.typing.statements" = ["statement-program"]
+"plan.typing.session" = ["session-headings", "one-statement-session"]
+"plan.typing.replace" = ["replacement-headings"]
+"plan.typing.axis" = ["axis-headings"]
+"plan.typing.bounds" = ["bounds-headings"]
+"plan.typing.reshape" = ["extended-headings"]
+"plan.typing.headings" = ["output-headings"]
+"plan.typing.source" = ["resolved-heading"]
+"plan.typing.condition" = ["condition-refusal"]
+"plan.typing.call" = ["typed-call"]
+"plan.typing.select" = ["select-headings"]
+"plan.expansion.fragment-scope" = ["fragment-scan"]
+"plan.expansion.constant-rows" = ["ordered-cells"]
+"plan.expansion.text-call" = ["span-outputs"]
+"plan.expansion.join-call" = ["join-sides"]
+"plan.expansion.select-condition" = ["written-filter"]
+"plan.expansion.relation-input" = ["catalog-shape"]
+"plan.expansion.call-arguments" = ["ordered-projection"]
+"plan.expansion.operator-call" = ["ordered-projection"]
+"plan.expansion.rule-scope" = ["bound-scan"]
+"plan.expansion.outputs" = ["resolved-output"]
+"plan.passes.filter-expressions" = ["translated-filter"]
+"plan.normalize-select" = ["written-scan", "normalized-scan"]
+"plan.passes.axis-exists" = ["related-column-use"]
+"plan.passes.probe-analysis" = ["archived-mark-counts", "semijoin-probe-sides"]
+"plan.widen" = ["widened-scans"]
+# The measured worker graph uses each captured binding once.
+"plan.worker-merge" = ["logical-merged-nodes"]
+"plan.base-keys" = ["normalized-scan"]
+"plan.intern" = ["shared-payloads"]
+"plan.unfold" = ["normalized-scan"]
+"plan.class-escaped" = ["class-confinement"]
+"plan.class-local" = ["class-confinement"]
+"plan.classify-steps" = ["topological-scopes"]
+"plan.project-relations" = ["held-relations"]
+"plan.pushdown" = ["pushed-predicate"]
+"plan.subject-columns" = ["dependency-crossing"]
+"plan.node-origin" = ["parent-column-demand"]
+"plan.keyed-demand" = ["parent-column-demand"]
+"plan.project-crossing" = ["dependency-crossing"]
+"plan.dependency-cut" = ["dependency-crossing"]
+"plan.rule-cut" = ["primary-rule", "primary-partition"]
+"plan.classify-scopes" = ["primary-rule", "primary-partition"]
+"plan.unknown-kind" = ["first-unrecognized-kind"]
+"plan.check-kinds" = ["primary-rule", "primary-partition"]
+"plan.partition-rule" = ["primary-rule", "primary-partition"]
+"plan.expand-pack" = ["expanded-roots", "expanded-declarations", "expanded-emit-columns"]
+"plan.query-pack" = ["judge-steps-and-headings"]
+"plan.reachable-steps" = ["judge-steps-and-headings"]
+"plan.passes.semijoins" = ["archived-mark-counts", "semijoin-probe-sides"]
+"plan.typing.check" = ["captured-typed-verdicts", "type-mismatch-control"]
+"plan.lower" = ["lower-summary", "lower-planned-rules", "lower-relations"]
+"plan.logical" = ["logical-merged-nodes"]
+"plan.judge" = ["judge-steps-and-headings"]
+"plan.passes" = ["passes-marks-summary"]
+"plan.partition" = ["partition-cuts-and-slices"]
+"plan.expansion" = ["expansion-steps-and-relations"]
+"plan.kind_check" = ["kind-check-known-and-unknown"]
+"plan.typing" = ["typing-accepted-and-refused"]
+
+# Each admitted step except an explicitly shaped base asks the operator catalog for a shape.
+# Lowering shares pack bases. Judge and typing expand roots separately. Kind check lowers twice.
+[[points]]
+operation = "plan.lower"
+point = "operators.catalog.shape"
+calls = 232
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "operators.catalog.shape"
+calls = 232
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "operators.catalog.shape"
+calls = 232
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "operators.catalog.shape"
+calls = 464
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "operators.catalog.shape"
+calls = 232
+counts = {}

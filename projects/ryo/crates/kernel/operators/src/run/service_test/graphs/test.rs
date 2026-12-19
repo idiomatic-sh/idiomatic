@@ -1,13 +1,30 @@
 //! Closure walks over cyclic, partitioned and independently seeded graphs.
 #![cfg(test)]
+use crate::file_run::interface::FileSessionServicePort as _;
+use crate::run::interface::RunServicePort;
+use crate::test_observed::{Observed, Supply};
+use crate::test_tables::Store;
+use crate::test_tables::TestTable;
+use crate::test_worker::Work;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
-    Comparator, CountMark, EdgeArguments, EdgeKeys, ExpressionColumn, ExpressionPair, NodeTable,
-    OperatorCall, OperatorFault, PlanExpression, PlanInput, ProbeMark, RowComparison, RowCondition,
-    SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias,
-    test_tables::TestTable, test_worker,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::ExpressionPair,
+    compare::types::Function, compare::types::FunctionCall, compare::types::PlanExpression,
+    compare::types::RowComparison, compare::types::SourceAlias, operands::types::CountMark,
+    operands::types::EdgeKeys, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectItem, operands::types::SelectSource, operands::types::SelectedColumns,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::EdgeArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::SelectArguments,
+    prepare::types::PlanInput, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+use instrumentation::recording::Recorder;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use std::cell::{Cell, RefCell};
 
 const ORIGINAL: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/graphs/test.rs";
@@ -46,7 +63,9 @@ fn table(shape: &Shape, edges: &[[u64; 3]]) -> TestTable {
         &edges.iter().map(<[u64; 3]>::as_slice).collect::<Vec<_>>(),
     )
 }
-fn output(work: &mut test_worker::Work<Off>) -> Result<Vec<Vec<u64>>, OperatorFault> {
+fn output(
+    work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
+) -> Result<Vec<Vec<u64>>, OperatorFault> {
     match test_worker::execute(work)? {
         NodeTable::Materialized(table) => Ok(table.rows_as_words()),
         NodeTable::Empty => Ok(vec![]),
@@ -60,6 +79,8 @@ pub(in crate::run::service_test) fn complete(
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     let schema = shape();
     let mut work = test_worker::restore(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
         &closure(partitioned),
         [PlanInput::Relation(0.into())],
         std::slice::from_ref(&schema),
@@ -70,8 +91,8 @@ pub(in crate::run::service_test) fn complete(
 }
 
 pub(in crate::run::service_test) fn self_match(field: &str) -> OperatorCall {
-    crate::test_streams::select(PlanExpression::Call(crate::FunctionCall {
-        function: crate::Function::Matches,
+    crate::test_streams::select(PlanExpression::Call(FunctionCall {
+        function: Function::Matches,
         arguments: vec![
             crate::test_streams::column(field),
             crate::test_streams::column(field),
@@ -137,9 +158,18 @@ pub(in crate::run::service_test) fn joined(
     seeds: &[[u64; 3]],
     residual: bool,
     protect: bool,
-) -> Result<test_worker::Work<Off>, OperatorFault> {
+) -> Result<
+    Work<
+        impl TreeReadServicePort + use<>,
+        impl InternServicePort + use<>,
+        impl RunServicePort<Store> + use<>,
+    >,
+    OperatorFault,
+> {
     let schema = shape();
     let mut work = test_worker::restore_graph(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&closure(false), &[PlanInput::Relation(1.into())]),
             (
@@ -152,7 +182,7 @@ pub(in crate::run::service_test) fn joined(
         Off,
     )?;
     if protect {
-        crate::run::service::protect(&mut work.worker, &[0.into()]);
+        work.worker.protect(&[0.into()]);
     }
     Ok(work)
 }
@@ -194,16 +224,14 @@ fn succeeds() -> Result<(), OperatorFault> {
         let mut run = joined(&edges, &edges, residual, false)?;
         let seeded = output(&mut run)?;
         let NodeTable::Materialized(traced) = crate::test_dispatch::execute_with_driver_cursors(
+            Off,
             joined(&edges, &edges, residual, false)?,
         )?
         else {
             panic!("seeded joint projection must publish rows")
         };
         assert_eq!(traced.rows_as_words(), whole);
-        assert!(matches!(
-            crate::run::service::table(&run.worker, 0.into()),
-            NodeTable::Absent
-        ));
+        assert!(matches!(run.worker.table(0.into()), NodeTable::Absent));
         assert!(whole.first().is_some_and(|pair| pair.len() == 2));
         if residual {
             assert_eq!(whole, seeded);
@@ -237,17 +265,13 @@ fn succeeds() -> Result<(), OperatorFault> {
             .flat_map(|&[origin, _, _]| (1..=10).map(move |dist| vec![origin, origin + dist]))
             .collect();
         assert_eq!(actual, expected_reach);
-        assert!(matches!(
-            crate::run::service::table(&work.worker, 0.into()),
-            NodeTable::Absent
-        ));
+        assert!(matches!(work.worker.table(0.into()), NodeTable::Absent));
+        let graph = &work.worker.frame().scratch.graph;
         crate::cases::check(
             ORIGINAL,
             label,
-            &[bound.len().into(), (10 * bound.len()).into()],
-            &crate::kernels::concepts::traversal::service::cached_reach(
-                &work.worker.as_ref().graph,
-            ),
+            &[bound.len(), 10 * bound.len()],
+            &[graph.runs.len(), graph.reached_rows.len()],
         );
     }
     Ok(())
@@ -255,8 +279,7 @@ fn succeeds() -> Result<(), OperatorFault> {
 
 /// The original driver and edge filters fail on distinct rows with distinct patterns.
 fn check_graph_fault_order() -> Result<(), OperatorFault> {
-    use ryo_symbols::Intern as _;
-
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let defines = crate::test_streams::defines_shape();
     let schema: Shape = [
         ("parent", CellKind::Node),
@@ -271,10 +294,12 @@ fn check_graph_fault_order() -> Result<(), OperatorFault> {
     })
     .to_vec()
     .into();
-    let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
-    let [valid, driver_fault, edge_fault] = ["f", "(", "["]
-        .map(|pattern| u64::from(u32::from(dictionary.intern(pattern.as_bytes().into()))));
+    let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
+    let [valid, driver_fault, edge_fault] = ["f", "(", "["].map(|pattern| {
+        u64::from(u32::from(
+            fixture_words.intern(&mut dictionary, pattern.as_bytes().into()),
+        ))
+    });
     let left_rows: [[u64; 7]; 6] = std::array::from_fn(|row| {
         let parent = u64::try_from(row).unwrap() + 1;
         let field = if row == 1 { driver_fault } else { valid };
@@ -297,6 +322,8 @@ fn check_graph_fault_order() -> Result<(), OperatorFault> {
     let closed = closure(false);
     let select = join("node", false);
     let mut work = test_worker::using_dictionary(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&driver_filter, &[PlanInput::Relation(0.into())]),
             (&edge_filter, &[PlanInput::Relation(1.into())]),
@@ -312,20 +339,20 @@ fn check_graph_fault_order() -> Result<(), OperatorFault> {
         dictionary,
     )?;
     let driver_refusal = test_worker::at(&mut work, 0.into()).expect_err("malformed driving row");
-    crate::run::service::ended(&mut work.worker);
+    work.worker.ended();
     let edge_refusal = test_worker::at(&mut work, 1.into()).expect_err("malformed edge row");
-    crate::run::service::ended(&mut work.worker);
+    work.worker.ended();
     assert!(matches!(
         (&driver_refusal, &edge_refusal),
         (
-            OperatorFault::InvalidPattern { .. },
-            OperatorFault::InvalidPattern { .. }
+            OperatorFault::InvalidPattern(_),
+            OperatorFault::InvalidPattern(_)
         )
     ));
     assert_ne!(driver_refusal, edge_refusal);
     let both = test_worker::execute(&mut work).expect_err("both inputs malformed");
-    crate::run::service::ended(&mut work.worker);
-    crate::run::service::protect(&mut work.worker, &[2.into()]);
+    work.worker.ended();
+    work.worker.protect(&[2.into()]);
     let ordinary =
         test_worker::execute(&mut work).expect_err("protected closure and malformed inputs");
     crate::cases::check(
@@ -340,11 +367,11 @@ fn check_graph_fault_order() -> Result<(), OperatorFault> {
 /// A plain two-input join must not ask a refusing partner when its driver is empty.
 #[test]
 fn empty_ordinary_join_skips_its_refusing_partner() -> Result<(), OperatorFault> {
-    use crate::Run as _;
-    use crate::test_observed::{Observed, Supply};
     let shape = shape();
     for seeds in [Vec::new(), vec![[1, 2, 0]]] {
         let mut run = test_worker::restore(
+            crate::run_factory::empty_tree(),
+            crate::kernel_fixture::symbols(Off),
             &join("parent", false),
             [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
             &[shape.clone(), shape.clone()],
@@ -353,29 +380,56 @@ fn empty_ordinary_join_skips_its_refusing_partner() -> Result<(), OperatorFault>
         )?;
         let mut provider = Observed {
             input: &mut run.input,
-            reads: std::cell::RefCell::default(),
+            reads: RefCell::default(),
             fills: Vec::new(),
             supply: Supply::Refuse(1.into()),
-            external: std::cell::Cell::default(),
+            external: Cell::default(),
         };
-        let result = run.driver.run(
-            &run.plan,
-            run.node,
-            &mut run.worker,
-            &mut provider,
-            &mut run.context,
-        );
+        let result = run.worker.file()(&mut provider, &mut run.context).run(&run.plan, run.node);
         if seeds.is_empty() {
             result?;
-            assert!(matches!(
-                crate::run::service::table(&run.worker, run.node),
-                NodeTable::Empty
-            ));
+            assert!(matches!(run.worker.table(run.node), NodeTable::Empty));
             assert_eq!(provider.fills, [0]);
         } else {
             assert_eq!(result, Err(OperatorFault::NotRun));
             assert_eq!(provider.fills, [0, 1]);
         }
     }
+    Ok(())
+}
+
+#[test]
+fn seeded_select_opens_one_graph_index_on_the_selected_recorder() -> Result<(), OperatorFault> {
+    let schema = shape();
+    let kit = Recorder::default();
+    let mut work = test_worker::restore_graph(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
+        &[
+            (&closure(false), &[PlanInput::Relation(1.into())]),
+            (
+                &join("parent", false),
+                &[PlanInput::Relation(0.into()), PlanInput::Node(0.into())],
+            ),
+        ],
+        &[schema.clone(), schema.clone()],
+        vec![
+            table(&schema, &[[1, 0, 0], [2, 0, 0]]),
+            table(&schema, &[[1, 2, 0], [2, 3, 0]]),
+        ],
+        kit.clone(),
+    )?;
+    assert_eq!(output(&mut work)?, [[1, 2], [1, 3], [2, 3]]);
+    assert_eq!(u64::from(work.worker.counts().step_runs), 1);
+    let snapshot = kit.snapshot().expect("seeded select closed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["operators.kernel.closure.adjacency"].calls, 1);
+    assert_eq!(
+        points["ryo_operators::kernels::concepts::seeded_projection::service::project_seed"].calls,
+        1
+    );
+    assert!(
+        !points.contains_key("ryo_operators::kernels::concepts::traversal::service::index_graph")
+    );
     Ok(())
 }

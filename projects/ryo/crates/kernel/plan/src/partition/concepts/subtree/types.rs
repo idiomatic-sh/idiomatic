@@ -2,7 +2,7 @@
 
 /// Whether every key column of a `subtree-class` step carries `CellKind::Node`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NodeKeys {
+pub enum NodeKeys {
     /// All key columns are node columns.
     AllNodes,
     /// At least one key column is missing or non-node.
@@ -11,7 +11,7 @@ pub(crate) enum NodeKeys {
 
 /// Whether a `subtree-class` step can run per file without leaking class identifiers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ClassCheck {
+pub enum ClassCheck {
     /// Class stays confined to file-local selects and is dropped before emit.
     Local,
     /// Class escapes or relies on non-catalog inputs.

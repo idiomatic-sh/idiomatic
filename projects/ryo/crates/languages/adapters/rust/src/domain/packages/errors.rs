@@ -1,4 +1,5 @@
 //! The `packages` concept's failures.
+use crate::domain::workspaces::errors::WorkspacesError;
 
 /// Why a manifest is refused.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -13,5 +14,5 @@ pub(crate) enum PackagesError {
     NoWorkspaceToInheritFrom,
     /// The workspace cannot be read.
     #[error(transparent)]
-    Workspaces(#[from] crate::domain::workspaces::errors::WorkspacesError),
+    Workspaces(#[from] WorkspacesError),
 }

@@ -1,4 +1,7 @@
-use crate::{CellKind, Shape, ShapeColumn, TableError};
+use crate::{
+    table::errors::TableError, table::schema::Shape, table::types::CellKind,
+    table::types::ShapeColumn,
+};
 
 #[test]
 fn each_refusal_prints_its_text() {

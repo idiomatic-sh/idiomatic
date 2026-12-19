@@ -1,35 +1,64 @@
 //! The edges between the basic blocks of the control flow graphs of a file's functions.
-use crate::cells::types::{FileId, Integer};
-use crate::terms::types::Symbol;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::FlowEdge;
 
-/// `flow-edge`, one item of the `relations` collection: an optional relation, which a language promises or says it does not read.
-///
-/// # Examples
-///
-/// ```
-/// use ryo_relations::{flow_edge::FlowEdge, Description, DescriptionService, OptionalCapability, RelationPromise, RelationsItem};
-///
-/// assert_eq!(DescriptionService.promise_of(FlowEdge::relation()), RelationPromise::Optional(OptionalCapability::FlowEdge));
-/// ```
-///
-/// ```
-/// use ryo_relations::{Catalog, CatalogService, Relation, RelationLookup};
-///
-/// assert_eq!(CatalogService.relation_named("flow-edge".into()), RelationLookup::Found(Relation::FlowEdge));
-/// ```
-///
-/// ```
-/// use ryo_relations::{flow_edge::FlowEdgeColumn, Catalog, CatalogService, Column};
-///
-/// assert_eq!(CatalogService.column_name(Column::FlowEdge(FlowEdgeColumn::EdgeKind)), "edge-kind".into());
-/// ```
-#[derive(Clone, Copy, Debug)]
-pub struct FlowEdge;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = FlowEdge;
+}
 
 /// The declaration of `flow-edge`.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! flow_edge {
+    (@marker) => {
+        /// `flow-edge`, one item of the `relations` collection: an optional relation, which a language promises or says it does not read.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     cells::interface::RelationsItem,
+        ///     catalog::schema::FlowEdge,
+        ///     catalog::interface::CatalogServicePort,
+        ///     catalog::types::{OptionalCapability, RelationPromise},
+        ///     description::interface::DescriptionServicePort,
+        /// };
+        ///
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
+        /// let catalog = composition::catalog(instrumentation::Off);
+        /// let description = catalog.description();
+        /// assert_eq!(description.promise_of(FlowEdge::RELATION), RelationPromise::Optional(OptionalCapability::FlowEdge));
+        /// ```
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     catalog::interface::CatalogServicePort,
+        ///     catalog::types::{Relation, RelationLookup},
+        /// };
+        ///
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
+        /// let catalog = composition::catalog(instrumentation::Off);
+        /// assert_eq!(catalog.relation_named("flow-edge".into()), RelationLookup::Found(Relation::FlowEdge));
+        /// ```
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     cells::interface::RelationsItem,
+        ///     catalog::schema::FlowEdgeColumn,
+        ///     catalog::interface::CatalogServicePort,
+        ///     catalog::types::Column,
+        /// };
+        ///
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
+        /// let catalog = composition::catalog(instrumentation::Off);
+        /// assert_eq!(catalog.column_name(Column::FlowEdge(FlowEdgeColumn::EdgeKind)), "edge-kind".into());
+        /// ```
+        #[derive(Clone, Copy, Debug)]
+        pub struct FlowEdge;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -61,4 +90,3 @@ macro_rules! flow_edge {
         }
     };
 }
-flow_edge!(row_types);

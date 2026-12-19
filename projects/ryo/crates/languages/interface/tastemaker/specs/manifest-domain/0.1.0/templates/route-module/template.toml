@@ -1,0 +1,22 @@
+description = "Expose the marker and gate its proof."
+why = "The SDK plan names the marker directly. The worker owns its selected dependencies."
+content = '''
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+
+[given]
+file = "collections/manifests/files.rs"
+
+[[scenarios]]
+id = "declared"
+scenario = "Expose the marker and gate its proof."
+given.files."collections/manifests/files.rs" = '''pub(crate) mod item; #[cfg(test)] mod item_test;'''
+
+[[scenarios]]
+id = "missing"
+scenario = "Omitting the declaration breaks the plan."
+given.files."collections/manifests/files.rs" = '''pub(crate) mod item;'''
+then.findings = [{ rule = "idiomatic.ryo.language/manifest-domain/route-module#template", path = "collections/manifests/files.rs" }]

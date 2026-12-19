@@ -1,13 +1,5 @@
-//! The names of the `numeric_literals` concept: the properties a literal node holds, and the kinds of number.
-
-use ryo_language::{PropertyId, property_id_from_le_bytes};
-
-/// The numeric kind of a literal node: [`INTEGER_NUMBER`] or [`FLOAT_NUMBER`].
-pub(crate) const NUMERIC_KIND: PropertyId = property_id_from_le_bytes(1_u16.to_le_bytes());
-/// The value a literal node stands for: an integer's base-10 digits, a float's one binary64 spelling.
-pub(crate) const NUMERIC_VALUE: PropertyId = property_id_from_le_bytes(2_u16.to_le_bytes());
-/// The type suffix written after a literal's digits (`u8`, `f32`); absent when none is written.
-pub(crate) const NUMERIC_SUFFIX: PropertyId = property_id_from_le_bytes(3_u16.to_le_bytes());
+//! Numeric kinds and decoding rules for Rust literals.
+use super::types::Radix;
 
 /// The numeric kind of an integer literal.
 pub(crate) const INTEGER_NUMBER: &str = "integer";
@@ -29,7 +21,7 @@ pub(crate) const F64_SUFFIX: &str = "f64";
 pub(crate) const BASES: [(&str, u32); 3] = [("0x", 16), ("0o", 8), ("0b", 2)];
 
 /// The base of an integer literal written without a prefix.
-pub(crate) const DECIMAL: super::types::Radix = super::types::Radix(10);
+pub(crate) const DECIMAL: Radix = Radix(10);
 
 /// Stack buffer capacity matching `WRITTEN_DIGITS_BYTES` for formatting written float digits.
 pub(super) const WRITTEN_DIGITS_CAPACITY: usize = 1026;

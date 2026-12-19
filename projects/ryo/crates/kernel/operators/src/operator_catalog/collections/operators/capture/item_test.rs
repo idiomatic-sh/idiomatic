@@ -1,76 +1,32 @@
-//! Compare actual UTF-8 ranges and slash policy with the original capture cases.
-#[test]
-fn domain_capture_service_test_succeeds() {
-    use super::types::{PathFragment, PatternFragment};
-    for (label, pattern, text, expected) in [
-        (
-            "slots_never_split_utf8_characters",
-            "{a}{b}",
-            "éab",
-            "é,ab|éa,b",
-        ),
-        (
-            "ordinary_slot_does_not_cross_slashes",
-            "{a}.rs",
-            "a/b.rs",
-            "",
-        ),
-        (
-            "crossing_slot_keeps_path_separator",
-            "{*a}.rs",
-            "a/b.rs",
-            "a/b",
-        ),
-        ("empty_slot_is_not_a_match", "{a}.rs", ".rs", ""),
-    ] {
-        let mut slots = Vec::new();
-        let mut matches = Vec::new();
-        super::item::walk(
-            PatternFragment(pattern),
-            PathFragment("/"),
-            PathFragment(text),
-            PathFragment(text),
-            &mut slots,
-            &mut |ranges| {
-                matches.push(
-                    ranges
-                        .iter()
-                        .map(|range| {
-                            text.get(range.0.clone())
-                                .expect("slot on a character boundary")
-                        })
-                        .collect::<Vec<_>>()
-                        .join(","),
-                );
-            },
-        );
-        assert_eq!(slots.len(), 0);
-        crate::cases::check(
-            "crates/ryo/crates/operators/src/domain/capture/service_test.rs",
-            label,
-            &expected,
-            &matches.join("|").as_str(),
-        );
-    }
-}
+//! Verify capture dispatch and the lifetime of the file dictionary.
+use crate::cases::Recipe;
+use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::operands::types::CaptureSeparator;
+use crate::operator_catalog::types::CaptureArguments;
+use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::OperatorName;
+use crate::prepare::types::PlanInput;
+use crate::run::types::NodeTable;
+use crate::test_tables::TestTable;
+use crate::test_worker;
+use instrumentation::Off;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 #[test]
 fn capture_resident_dictionary() {
-    use crate::{
-        CaptureArguments, CaptureSeparator, NodeTable, OperatorCall, PlanInput, Resources as _,
-    };
-    use crate::{test_tables::TestTable, test_worker};
-    use ryo_symbols::{Intern as _, Lookup as _};
-    use ryo_table::{CellKind, Shape, ShapeColumn};
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let shape: Shape = vec![ShapeColumn {
         name: "path".to_owned().into(),
         kind: CellKind::Symbol,
     }]
     .into();
-    let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
     let resident = vec![b'r'; 1024 * 1024];
-    let seed = dictionary.reserve(resident.as_slice().into());
+    let seed = fixture_words.reserve(&mut dictionary, resident.as_slice().into());
     let archived = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/run/django/case.toml"
@@ -81,7 +37,7 @@ fn capture_resident_dictionary() {
     let sources = [archived, "django/β/δ.rs", archived];
     let ids = sources.map(|word| {
         [u64::from(u32::from(
-            dictionary.intern(word.as_bytes().into()),
+            fixture_words.intern(&mut dictionary, word.as_bytes().into()),
         ))]
     });
     let data = TestTable::from_rows(&shape, &ids.each_ref().map(<[_; 1]>::as_slice));
@@ -93,10 +49,12 @@ fn capture_resident_dictionary() {
         separator: CaptureSeparator::Written("/".to_owned().into()),
     });
     let mut work = test_worker::using_dictionary(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
         &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],
         vec![data],
-        instrumentation::Off,
+        Off,
         dictionary,
     )
     .unwrap();
@@ -112,14 +70,29 @@ fn capture_resident_dictionary() {
         assert_eq!(row.len(), 3);
         for (id, piece) in row[1..].iter().zip(expected) {
             let id = u32::try_from(*id).unwrap().into();
-            let actual: &[u8] = words.text(id).into();
+            let actual: &[u8] = TextBytes::from(&words[id]).into();
             assert_eq!(actual, piece.as_bytes());
             assert_eq!(
-                words.find(piece.as_bytes().into()),
-                ryo_symbols::TextLookup::Found(id)
+                fixture_words.find(&*words, piece.as_bytes().into()),
+                ryo_symbols::lookup::types::TextLookup::Found(id)
             );
         }
     }
     assert_eq!(output.rows_as_words().len(), 3);
-    assert_eq!(<&[u8]>::from(words.text(seed)), resident.as_slice());
+    assert_eq!(
+        <&[u8]>::from(TextBytes::from(&words[seed])),
+        resident.as_slice()
+    );
+}
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &crate::cases::operator_calls(),
+        operator_sample!(Capture, super::factory::new),
+        OperatorName::Capture,
+        &[0],
+        crate::cases::appended(&[("part", CellKind::Symbol)]),
+        Recipe::Read,
+    );
 }

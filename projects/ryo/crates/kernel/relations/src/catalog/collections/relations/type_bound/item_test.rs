@@ -1,9 +1,12 @@
 //! The `type_bound` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{TypeBound, TypeBoundRow};
-use crate::{FileId, NodeId, Symbol};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::TypeBoundRow;
+use crate::{
+    cells::types::{FileId, NodeId},
+    terms::types::Symbol,
+};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 fn row() -> TypeBoundRow {
     TypeBoundRow {
@@ -29,6 +32,6 @@ fn a_row_is_6_numbers_in_column_order() {
         CellWord::from(9_u64),
         CellWord::from(47_244_640_271_u64),
     ];
-    let actual = TypeBound::words(row());
+    let actual = crate::cells::service_test::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

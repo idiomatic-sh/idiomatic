@@ -1,7 +1,7 @@
 format = 1
 corpus = "dagster-io/dagster"
 corpus_revision = "176cae912b6531813f718d44bb7f2a1e06aed52f"
-engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+engine_revision = "83814f2ccd5adb699a68863ccb0858a214dd853f"
 source = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py"
 source_sha256 = "8dc3144162c304fe5db8d4aa73bc3568874dbd700289120c69b196ce23dcf179"
 workload = "dagster multi-file engine replay (screen, scan, cross_file)."
@@ -12,18 +12,125 @@ corpus_matrix = true
 [[files]]
 path = "capture.bin"
 roles = ["input", "expected"]
-sha256 = "e7d0bce2ef1792c7d8b3be57d4be7b2a9266848b273219a6faf4226e707ac57f"
+sha256 = "65f5057c0f0577a50b0d541081293045b5c84cbbe7ed7be040f2d0e2794a3bb6"
+
+[components]
+"engine.scan.demand" = "src/demand/service.rs"
+"engine.screen.contents_and_checks" = "src/screen/service.rs"
+"engine.scan.visit_and_publish" = "src/file_visit/service.rs"
+"engine.cross_file.receive_and_evaluate" = "src/cross_file/concepts/population/service.rs"
+"engine.screen.prepare_screens" = "src/screen/service.rs"
+"engine.screen.prepare.arrange" = "src/screen/concepts/cost/service.rs"
+"engine.execute.open" = "src/scan/service.rs"
+"engine.cross_file.cross_file" = "src/cross_file/service.rs"
+"engine.cross_file.carry.join" = "src/cross_file/concepts/carry/service.rs"
+"engine.cross_file.population.files" = "src/cross_file/concepts/project_collect/service.rs"
+"engine.cross_file.last_reader.count" = "src/cross_file/concepts/last_reader/service.rs"
+"engine.cross_file.population.file_tables" = "src/cross_file/concepts/population/service.rs"
+"engine.cross_file.pack" = "src/cross_file/concepts/packing/service.rs"
+"engine.cross_file.project.open" = "src/cross_file/concepts/project_writing/service.rs"
+"engine.cross_file.spread" = "src/shard_spread/service.rs"
+"engine.cross_file.evaluate.frame" = "src/cross_file/concepts/evaluate/service.rs"
+"engine.screen.contents" = "src/screen/concepts/clauses/service.rs"
+"engine.screen.match" = "src/screen/concepts/witness_run/service.rs"
+"engine.screen.miss" = "src/screen/concepts/witness_run/service.rs"
+"engine.screen.recovered" = "src/screen/concepts/witness_run/service.rs"
+"engine.scan.match" = "src/scan/service.rs"
+"engine.scan.miss" = "src/scan/service.rs"
+"engine.scan.read" = "src/file_lend/service.rs"
+"engine.scan.checks" = "src/scan/concepts/screening_pass/service.rs"
+"engine.scan.evaluation" = "src/scan/concepts/evaluation/service.rs"
+"engine.scan.publish" = "src/answers/service.rs"
+"engine.answers.materialized" = "src/answers/service.rs"
+"engine.screen.prepare.roots" = "src/screen/concepts/compile/service.rs"
+"engine.screen.prepare.proof" = "src/screen/concepts/roots/service.rs"
+"engine.scan.evaluate-fold" = "src/scan/concepts/rule_dispatch/service.rs"
+"engine.scan.locate-fold" = "src/scan/concepts/rule_eval/service.rs"
+"engine.completeness.sensitivity_of" = "src/completeness/service.rs"
+"engine.cross_file.budget.check" = "src/rule_budget/service.rs"
+"engine.cross_file.joined.number" = "src/cross_file/concepts/framing/service.rs"
+"engine.cross_file.locate" = "src/cross_file/concepts/readiness/service.rs"
+"engine.cross_file.admit_evaluation" = "src/cross_file/concepts/repeats/service.rs"
+"engine.cross_file.materialize" = "src/cross_file/concepts/joined/service.rs"
+"engine.screen.prepare.bind_atoms" = "src/screen/concepts/clause_binding/service.rs"
+"engine.screen.prepare.bind_clauses" = "src/screen/concepts/exact/service.rs"
+"engine.screen.prepare.compact" = "src/screen/concepts/compact/service.rs"
+"engine.screen.prepare.pattern" = "src/screen/concepts/word_patterns/service.rs"
+"engine.scan.share.catalog" = "src/scan/concepts/catalog_snapshot/service.rs"
+"engine.scan.share.upfront" = "src/scan/concepts/upfront_fill/service.rs"
+"engine.scan.share.crossings" = "src/scan/concepts/crossing_origins/service.rs"
+"engine.scan.scan.group_entries" = "src/scan/concepts/word_projection/service.rs"
+"engine.scan.scan.reset_facts" = "src/scan/concepts/file_inputs/service.rs"
+"engine.screen.checks.row_guards" = "src/screen/concepts/probe/service.rs"
+"engine.scan.rule.frontier" = "src/scan/concepts/outcomes/service.rs"
+"engine.scan.rule.coverage" = "src/completeness/service.rs"
+"engine.scan.facts.fill" = "src/scan/concepts/fact_access/service.rs"
+"engine.file_relations.snapshot" = "src/scan/concepts/file_relations/service.rs"
+"engine.screen.checks.fact_words" = "src/screen/concepts/fact_words/service.rs"
+
+[batch_clocks]
+"engine.cross_file.population.file_tables" = "cross_file.population.file_tables"
+"engine.cross_file.pack" = "ryo_engine::cross_file::concepts::packing::service::pack"
 
 [operations]
+"engine.scan.demand" = 1
 "engine.screen.contents_and_checks" = 10
 "engine.scan.visit_and_publish" = 10
 "engine.cross_file.receive_and_evaluate" = 2
+"engine.screen.prepare_screens" = 1
+"engine.screen.prepare.arrange" = 1
+"engine.execute.open" = 1
+"engine.cross_file.cross_file" = 1
+"engine.cross_file.carry.join" = 1
+"engine.cross_file.population.files" = 1
+"engine.cross_file.last_reader.count" = 1
+"engine.cross_file.population.file_tables" = 10
+"engine.cross_file.pack" = 10
+"engine.cross_file.project.open" = 1
+"engine.cross_file.spread" = 1
+"engine.cross_file.evaluate.frame" = 1
+"engine.screen.contents" = 1
+"engine.screen.match" = 1
+"engine.screen.miss" = 1
+"engine.screen.recovered" = 1
+"engine.scan.match" = 1
+"engine.scan.miss" = 1
+"engine.scan.read" = 1
+"engine.scan.checks" = 1
+"engine.scan.evaluation" = 1
+"engine.scan.publish" = 1
+"engine.answers.materialized" = 1
+"engine.screen.prepare.roots" = 1
+"engine.screen.prepare.proof" = 1
+"engine.scan.evaluate-fold" = 1
+"engine.scan.locate-fold" = 1
+"engine.completeness.sensitivity_of" = 1
+"engine.cross_file.budget.check" = 1
+"engine.cross_file.joined.number" = 1
+"engine.cross_file.locate" = 1
+"engine.cross_file.admit_evaluation" = 1
+"engine.cross_file.materialize" = 1
+"engine.screen.prepare.bind_atoms" = 1
+"engine.screen.prepare.bind_clauses" = 1
+"engine.screen.prepare.compact" = 1
+"engine.screen.prepare.pattern" = 1
+"engine.scan.share.catalog" = 1
+"engine.scan.share.upfront" = 1
+"engine.scan.share.crossings" = 1
+"engine.scan.scan.group_entries" = 1
+"engine.scan.scan.reset_facts" = 1
+"engine.screen.checks.row_guards" = 1
+"engine.scan.rule.frontier" = 1
+"engine.scan.rule.coverage" = 1
+"engine.scan.facts.fill" = 1
+"engine.file_relations.snapshot" = 1
+"engine.screen.checks.fact_words" = 1
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
 point = "screen.checks.exact"
 calls = 17
-counts = { rows_out = 9 }
+counts = { rows_out = 17 }
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
@@ -65,7 +172,7 @@ counts = { rows_in = 2 }
 operation = "engine.screen.contents_and_checks"
 point = "screen.prepare.proof"
 calls = 1
-counts = { rows_out = 1 }
+counts = { rows_out = 2 }
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
@@ -89,8 +196,8 @@ counts = { rows_in = 2, rows_out = 2 }
 operation = "engine.screen.contents_and_checks"
 point = "screen.screen.checks"
 calls = 10
-counts = { rows_in = 20, rows_out = 10 }
-outcomes = { exact_candidate = 9, run = 10, skip = 1 }
+counts = { rows_in = 20, rows_out = 2 }
+outcomes = { exact_candidate = 17, run = 2, skip = 1 }
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
@@ -98,6 +205,20 @@ point = "screen.screen.contents"
 calls = 10
 counts = { rows_in = 20, rows_out = 20 }
 outcomes = { run = 20 }
+
+# One translation per nonempty Function and TokenLink fill.
+# One Function row per token event (T 1 or T 2), plus one TokenLink row per L record.
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "relations.cells.encode-row"
+calls = 249
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "engine.file_relations.snapshot"
+calls = 20
+counts = {}
 
 [[points]]
 operation = "engine.scan.visit_and_publish"
@@ -140,6 +261,7 @@ operation = "engine.scan.visit_and_publish"
 point = "execute.rule.carry"
 calls = 10
 counts = {}
+outcomes = { complete = 10 }
 
 [[points]]
 operation = "engine.scan.visit_and_publish"
@@ -149,27 +271,8 @@ counts = {}
 
 [[points]]
 operation = "engine.scan.visit_and_publish"
-point = "execute.rule.evaluate"
-calls = 9
-counts = {}
-outcomes = { productive = 9 }
-
-[[points]]
-operation = "engine.scan.visit_and_publish"
 point = "execute.rule.frame"
 calls = 30
-counts = {}
-
-[[points]]
-operation = "engine.scan.visit_and_publish"
-point = "execute.rule.locate"
-calls = 9
-counts = {}
-
-[[points]]
-operation = "engine.scan.visit_and_publish"
-point = "execute.rule.reachable_partials"
-calls = 10
 counts = {}
 
 [[points]]
@@ -208,6 +311,7 @@ operation = "engine.scan.visit_and_publish"
 point = "execute.scan.demand"
 calls = 10
 counts = {}
+outcomes = { computed = 1, reused = 9 }
 
 [[points]]
 operation = "engine.scan.visit_and_publish"
@@ -229,6 +333,24 @@ counts = {}
 
 [[points]]
 operation = "engine.scan.visit_and_publish"
+point = "tree.locate.line_starts"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "tree.locate.next_file"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "tree.trees.empty"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
 point = "execute.scan.next_file"
 calls = 10
 counts = {}
@@ -242,9 +364,9 @@ counts = {}
 [[points]]
 operation = "engine.scan.visit_and_publish"
 point = "execute.scan.publish"
-calls = 10
+calls = 19
 counts = {}
-outcomes = { certified = 10 }
+outcomes = { certified = 19 }
 
 [[points]]
 operation = "engine.scan.visit_and_publish"
@@ -256,6 +378,13 @@ counts = {}
 operation = "engine.scan.visit_and_publish"
 point = "execute.share"
 calls = 1
+counts = {}
+
+# Split scans translate the nonempty TokenLink fill for each source file.
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "engine.file_relations.snapshot"
+calls = 10
 counts = {}
 
 [[points]]
@@ -363,6 +492,12 @@ counts = {}
 
 [[points]]
 operation = "engine.cross_file.receive_and_evaluate"
+point = "cross_file.population.collect"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
 point = "cross_file.population.provider"
 calls = 2
 counts = {}
@@ -393,12 +528,878 @@ counts = {}
 
 [[points]]
 operation = "engine.cross_file.receive_and_evaluate"
+point = "ryo_engine::cross_file::concepts::packing::service::pack"
+calls = 10
+counts = {}
+outcomes = { Succeeded = 10 }
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "ryo_engine::cross_file::concepts::project_writing::service::open"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "relations.form.project"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "relations.cells.encode-row"
+calls = 75
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
 point = "cross_file.spread"
 calls = 1
-counts = { rows_out = 2 }
+counts = { rows_in = 2, rows_out = 2 }
 
 [[points]]
 operation = "engine.cross_file.receive_and_evaluate"
 point = "cross_file.spread.job"
 calls = 1
+counts = { rows_in = 2, rows_out = 2 }
+
+[[points]]
+operation = "engine.screen.prepare_screens"
+point = "screen.prepare_screens"
+calls = 1
+counts = { rows_in = 2, rows_out = 2 }
+
+[[points]]
+operation = "engine.screen.prepare.arrange"
+point = "screen.prepare.arrange"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.execute.open"
+point = "execute.open"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.cross_file"
+point = "cross_file.cross_file"
+calls = 1
+counts = { rows_out = 12 }
+
+[[points]]
+operation = "engine.cross_file.carry.join"
+point = "cross_file.carry.join"
+calls = 1
+counts = { rows_in = 10 }
+
+[[points]]
+operation = "engine.cross_file.population.files"
+point = "cross_file.population.files"
+calls = 1
+counts = { rows_out = 10 }
+
+[[points]]
+operation = "engine.cross_file.last_reader.count"
+point = "cross_file.last_reader.count"
+calls = 1
+counts = { rows_out = 10 }
+
+[[points]]
+operation = "engine.cross_file.population.file_tables"
+point = "cross_file.population.file_tables"
+calls = 10
+counts = { rows_out = 10 }
+
+[[points]]
+operation = "engine.cross_file.pack"
+point = "ryo_engine::cross_file::concepts::packing::service::pack"
+calls = 10
+counts = {}
+outcomes = { Succeeded = 10 }
+
+[[points]]
+operation = "engine.cross_file.project.open"
+point = "ryo_engine::cross_file::concepts::project_writing::service::open"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.spread"
+point = "cross_file.spread"
+calls = 1
+counts = { rows_in = 2, rows_out = 2 }
+
+[[points]]
+operation = "engine.cross_file.evaluate.frame"
+point = "cross_file.evaluate.frame"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.screen.contents"
+point = "screen.screen.contents"
+calls = 1
+counts = { rows_in = 2, rows_out = 2 }
+outcomes = { run = 2 }
+
+[[points]]
+operation = "engine.screen.match"
+point = "screen.screen.checks"
+calls = 1
+counts = { rows_in = 2, rows_out = 0 }
+outcomes = { exact_candidate = 2 }
+
+[[points]]
+operation = "engine.screen.miss"
+point = "screen.screen.checks"
+calls = 1
+counts = { rows_in = 2, rows_out = 0 }
+outcomes = { exact_candidate = 1, skip = 1 }
+
+[[points]]
+operation = "engine.screen.recovered"
+point = "screen.screen.checks"
+calls = 1
+counts = { rows_in = 2, rows_out = 2 }
+outcomes = { run = 2 }
+
+[[points]]
+operation = "engine.scan.match"
+point = "execute.scan"
+calls = 1
+counts = { rows_in = 3, rows_out = 3 }
+
+[[points]]
+operation = "engine.scan.miss"
+point = "execute.scan"
+calls = 1
+counts = { rows_in = 3, rows_out = 3 }
+
+[[points]]
+operation = "engine.scan.read"
+point = "execute.scan.read_parse"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.scan.checks"
+point = "execute.scan.checks"
+calls = 1
+counts = {}
+outcomes = { skipped = 1 }
+
+[[points]]
+operation = "engine.scan.evaluation"
+point = "execute.scan.evaluation"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.answers.materialized"
+point = "execute.scan.publish"
+calls = 1
+counts = {}
+outcomes = {}
+
+[[points]]
+operation = "engine.scan.publish"
+point = "execute.scan.publish"
+calls = 1
+counts = {}
+outcomes = { certified = 1 }
+
+[[points]]
+operation = "engine.screen.prepare.roots"
+point = "screen.prepare.roots"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.screen.prepare.proof"
+point = "screen.prepare.proof"
+calls = 1
 counts = { rows_out = 2 }
+
+[[points]]
+operation = "engine.scan.evaluate-fold"
+point = "execute.rule.evaluate"
+calls = 1
+counts = {}
+outcomes = { productive = 1 }
+
+[[points]]
+operation = "engine.scan.locate-fold"
+point = "execute.rule.locate"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.completeness.sensitivity_of"
+point = "engine.completeness.sensitivity_of"
+calls = 1
+counts = {}
+outcomes = {}
+
+[[points]]
+operation = "engine.cross_file.budget.check"
+point = "cross_file.budget.check"
+calls = 1
+counts = {}
+outcomes = { fits = 1 }
+
+[[points]]
+operation = "engine.cross_file.joined.number"
+point = "cross_file.joined.number"
+calls = 1
+counts = { rows_in = 10 }
+
+[[points]]
+operation = "engine.cross_file.locate"
+point = "cross_file.locate"
+calls = 1
+counts = { rows_in = 28 }
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "ryo_engine::cross_file::concepts::repeats::service::admit_evaluation"
+calls = 1
+counts = { rows_out = 1 }
+
+[[points]]
+operation = "engine.cross_file.admit_evaluation"
+point = "ryo_engine::cross_file::concepts::repeats::service::admit_evaluation"
+calls = 1
+counts = { rows_out = 1 }
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "ryo_engine::cross_file::concepts::joined::service::materialize_project_table"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.materialize"
+point = "ryo_engine::cross_file::concepts::joined::service::materialize_project_table"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.screen.prepare.bind_atoms"
+point = "screen.prepare.bind_atoms"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.screen.prepare.bind_clauses"
+point = "screen.prepare.bind_clauses"
+calls = 1
+counts = { rows_in = 2 }
+
+[[points]]
+operation = "engine.screen.contents_and_checks"
+point = "screen.prepare.compact"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.screen.prepare.compact"
+point = "screen.prepare.compact"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.screen.contents_and_checks"
+point = "screen.prepare.pattern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.screen.prepare.pattern"
+point = "screen.prepare.pattern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "execute.share.catalog"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.scan.share.catalog"
+point = "execute.share.catalog"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "execute.share.upfront"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.scan.share.upfront"
+point = "execute.share.upfront"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "execute.share.crossings"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.scan.share.crossings"
+point = "execute.share.crossings"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "execute.scan.group_entries"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.scan.scan.group_entries"
+point = "execute.scan.group_entries"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "execute.scan.reset_facts"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.scan.scan.reset_facts"
+point = "execute.scan.reset_facts"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.scan.demand"
+point = "execute.scan.demand"
+calls = 1
+counts = {}
+outcomes = { computed = 1 }
+
+[[points]]
+operation = "engine.screen.checks.row_guards"
+point = "screen.checks.row_guards"
+calls = 1
+counts = { rows_in = 2 }
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "execute.rule.frontier"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.scan.rule.frontier"
+point = "execute.rule.frontier"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.scan.rule.coverage"
+point = "execute.rule.coverage"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "execute.facts.fill"
+calls = 20
+counts = {}
+
+[[points]]
+operation = "engine.scan.facts.fill"
+point = "execute.facts.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.screen.contents_and_checks"
+point = "screen.checks.fact_words"
+calls = 9
+counts = { rows_out = 8 }
+
+[[points]]
+operation = "engine.screen.checks.fact_words"
+point = "screen.checks.fact_words"
+calls = 1
+counts = { rows_out = 0 }
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.columns.submit"
+calls = 20
+counts = { rows = 249 }
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.numbered_visit"
+calls = 10
+counts = { elements = 264 }
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.consume"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "performance::walk::FunctionFill.fill"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.fill.function"
+calls = 10
+counts = { rows = 186 }
+outcomes = { written = 10 }
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "performance::walk::TokenLinkFill.fill"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.fill.token_link"
+calls = 10
+counts = { rows = 63 }
+outcomes = { written = 10 }
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.open"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.open.layer"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.token_words"
+calls = 10
+counts = { elements = 264 }
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.walk"
+calls = 10
+counts = { elements = 264 }
+outcomes = { walked = 10 }
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.walk.clear"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.walk.writer"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "symbols.find"
+calls = 111
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "symbols.intern"
+calls = 385
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "tree.numbering.postings"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "tree.write.present"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "symbols.find"
+calls = 113
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "symbols.intern"
+calls = 92
+counts = {}
+
+[expected_outputs]
+"engine.scan.demand" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.screen.contents_and_checks" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
+"engine.scan.visit_and_publish" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.cross_file.receive_and_evaluate" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
+"engine.screen.prepare_screens" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
+"engine.screen.prepare.arrange" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
+"engine.execute.open" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.cross_file.cross_file" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
+"engine.cross_file.carry.join" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
+"engine.cross_file.population.files" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
+"engine.cross_file.last_reader.count" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
+"engine.cross_file.population.file_tables" = ["module-identity-rows"]
+"engine.cross_file.pack" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
+"engine.cross_file.project.open" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
+"engine.cross_file.spread" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
+"engine.cross_file.evaluate.frame" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
+"engine.screen.contents" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
+"engine.screen.match" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
+"engine.screen.miss" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
+"engine.screen.recovered" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
+"engine.scan.match" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.scan.miss" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.scan.read" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.scan.checks" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.scan.evaluation" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.answers.materialized" = ["answer-row", "answer-path", "answer-symbol", "answer-place"]
+"engine.scan.publish" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.screen.prepare.roots" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
+"engine.screen.prepare.proof" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
+"engine.scan.evaluate-fold" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.scan.locate-fold" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.completeness.sensitivity_of" = ["completeness-positive-join"]
+"engine.cross_file.budget.check" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
+"engine.cross_file.joined.number" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
+"engine.cross_file.locate" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
+"engine.cross_file.admit_evaluation" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
+"engine.cross_file.materialize" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
+"engine.screen.prepare.bind_atoms" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
+"engine.screen.prepare.bind_clauses" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
+"engine.screen.prepare.compact" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
+"engine.screen.prepare.pattern" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
+"engine.scan.share.catalog" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.scan.share.upfront" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.scan.share.crossings" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.scan.scan.group_entries" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.scan.scan.reset_facts" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.screen.checks.row_guards" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
+"engine.scan.rule.frontier" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.scan.rule.coverage" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.scan.facts.fill" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.file_relations.snapshot" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.screen.checks.fact_words" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
+
+[[points]]
+operation = "engine.file_relations.snapshot"
+point = "engine.file_relations.snapshot"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.carry.gather"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.close"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.facts.fill"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.open"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.open.host_tables"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.open.seeded"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.open.tree"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.rule.carry"
+calls = 20
+counts = {}
+outcomes = { complete = 20 }
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.rule.coverage"
+calls = 20
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.rule.frame"
+calls = 20
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.rule.frontier"
+calls = 20
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.publish"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.connection.register"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan"
+calls = 10
+counts = { rows_in = 20, rows_out = 20 }
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.bind"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.checks"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.clear"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.contents"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.demand"
+calls = 10
+counts = {}
+outcomes = { computed = 1, reused = 9 }
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.evaluation"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.fill"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.group_entries"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.named"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "tree.locate.next_file"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "tree.trees.empty"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.next_file"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.project_tables"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.read_parse"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.reset_facts"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.share"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.share.catalog"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.share.crossings"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.share.upfront"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.columns.submit"
+calls = 10
+counts = { rows = 63 }
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.numbered_visit"
+calls = 10
+counts = { elements = 264 }
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.consume"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "performance::walk::TokenLinkFill.fill"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.fill.token_link"
+calls = 10
+counts = { rows = 63 }
+outcomes = { written = 10 }
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.open"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.open.layer"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.token_words"
+calls = 10
+counts = { elements = 264 }
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.walk"
+calls = 10
+counts = { elements = 264 }
+outcomes = { walked = 10 }
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.walk.clear"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.walk.writer"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "tree.numbering.postings"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "tree.write.present"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.vocabulary"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.vocabulary.freeze"
+calls = 2
+counts = { entries = 4 }

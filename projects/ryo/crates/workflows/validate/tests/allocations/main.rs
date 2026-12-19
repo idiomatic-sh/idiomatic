@@ -4,39 +4,35 @@
     clippy::expect_used,
     reason = "integration allocation test fails fast when query setup or validation fails"
 )]
-
+use dhat::{Alloc, HeapStats, Profiler};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use ryo_language::LanguagePort;
+use language_fake::{StubProject, StubWalk};
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::{FilePath, ProjectEntries};
-use ryo_language::connection::concepts::language_connection::types::LanguageConnection;
 use ryo_language::connection::concepts::language_port::errors::LanguageError;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
 use ryo_language::connection::concepts::language_port::types::{
     ManifestReading, ProjectAnswer, ProjectToRead,
 };
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
-use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::LowerEnv;
-use ryo_plan::PartitionService;
-use ryo_plan::PassesService;
-use ryo_plan::{LowerParts, LowerService};
+use ryo_language::connection::types::LanguageConnection;
 use ryo_relations::description::types::{
-    HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation,
+    HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindVocabularies,
+    KindVocabulary, KindWord, LanguageName,
 };
-use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
-    RowWriter, TermsService,
-};
-use ryo_ryoql::syntax::types::RyoQlQuery;
-use ryo_ryoql::{CheckEnv, CheckService, QueryView, SyntaxEnv, SyntaxService};
-use ryo_validate::ValidateRequest;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
-use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
-use ryo_validate::outbound::check::factory::ryoql as check_adapter;
-use ryo_validate::outbound::judge::factory::plan as judge_adapter;
+use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
+use std::io::Result as IoResult;
 
+#[path = "../support/language/fake.rs"]
+mod language_fake;
+#[path = "../support/runtime/factory.rs"]
+mod runtime_factory;
+
+/// Count every allocation in the isolated process.
 #[global_allocator]
-static ALLOCATOR: dhat::Alloc = dhat::Alloc;
+static ALLOCATOR: Alloc = Alloc;
 
 /// Distinct syntax kinds registered in the test language vocabulary.
 const TEST_KINDS: &[&str] = &[
@@ -64,48 +60,18 @@ impl Instruments for AllocOff {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-/// Syntax environment for allocation scaling checks.
-struct AllocSyntaxEnv;
-
-impl SyntaxEnv for AllocSyntaxEnv {
-    type Instruments = AllocOff;
-}
-
-/// Check environment for allocation scaling checks.
-struct AllocCheckEnv;
-
-impl CheckEnv for AllocCheckEnv {
-    type Syntax = SyntaxService<AllocSyntaxEnv>;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<AllocOff>;
-    type Instruments = AllocOff;
-}
-
-/// Lowering environment for allocation scaling checks.
-struct AllocLowerEnv;
-
-impl LowerEnv for AllocLowerEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<AllocOff>;
-    type Expand =
-        ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<AllocOff>, AllocOff>;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<AllocOff>, AllocOff>;
-    type Typing =
-        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, AllocOff>;
-    type Passes = PassesService<AllocOff>;
-    type Partition = PartitionService<AllocOff>;
-    type Instruments = AllocOff;
-}
-
 /// Language port carrying a multi-kind syntax vocabulary.
 struct AllocLanguage(KindVocabularies);
 
-impl LanguagePort for AllocLanguage {
+impl LanguagePortServicePort for AllocLanguage {
+    type Walk = StubWalk;
+    type Project = StubProject;
+    type Instruments = AllocOff;
     fn kind_vocabularies(&self) -> KindVocabularies {
         self.0.clone()
     }
 
-    fn connections(&self) -> &[LanguageConnection] {
+    fn connections(&self) -> &[LanguageConnection<StubWalk, StubProject>] {
         &[]
     }
 
@@ -117,7 +83,7 @@ impl LanguagePort for AllocLanguage {
         &self,
         _read: &ProjectToRead<'_>,
         _symbols: &mut Symbols,
-        _writer: &mut dyn RowWriter,
+        _writer: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer {
             refused: Vec::new(),
@@ -171,7 +137,7 @@ fn build_batch(count: usize) -> Vec<ValidateRequest> {
                  let joined_{index} = select l.id, l.file, l.span, r.score from nodes_{index} as l join extra_{index} as r on l.kind = r.tag;\n\
                  emit joined_{index} subject file key(span);",
             );
-            let query = RyoQlQuery::try_from(QueryView::from(source.as_str()))
+            let query = runtime_factory::parse_query(source.as_str())
                 .expect("allocation query parses");
             ValidateRequest {
                 observations: Vec::new(),
@@ -197,7 +163,7 @@ fn build_batch(count: usize) -> Vec<ValidateRequest> {
 
 /// Measures heap bytes, heap blocks, and exact retained live heap across `batch` without freeing `batch`.
 fn measure_batch(validator: &impl ValidateUseCase, batch: &[ValidateRequest]) -> BatchDelta {
-    let before = dhat::HeapStats::get();
+    let before = HeapStats::get();
     for request in batch {
         let report = validator
             .validate(request.clone())
@@ -208,7 +174,7 @@ fn measure_batch(validator: &impl ValidateUseCase, batch: &[ValidateRequest]) ->
         );
         drop(report);
     }
-    let after = dhat::HeapStats::get();
+    let after = HeapStats::get();
     BatchDelta {
         bytes: after.total_bytes.saturating_sub(before.total_bytes),
         blocks: after.total_blocks.saturating_sub(before.total_blocks),
@@ -219,43 +185,11 @@ fn measure_batch(validator: &impl ValidateUseCase, batch: &[ValidateRequest]) ->
     }
 }
 
-fn build_alloc_lower() -> LowerService<AllocLowerEnv> {
-    LowerService::<AllocLowerEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(AllocOff),
-        expand: ryo_plan::ExpansionService::new(
-            CatalogService,
-            OperatorCatalogService::new(AllocOff),
-            AllocOff,
-        ),
-        kind_check: ryo_plan::KindCheckService::new(
-            CatalogService,
-            CompareService::new(AllocOff),
-            AllocOff,
-        ),
-        typing: ryo_plan::TypingService::new(
-            CatalogService,
-            DescriptionService,
-            TermsService,
-            AllocOff,
-        ),
-        passes: PassesService::new(AllocOff),
-        partition: PartitionService::new(AllocOff),
-        instruments: AllocOff,
-    })
-}
-
-#[test]
-fn validate_allocations_scale_linearly_n_vs_4n() {
-    let _profiler = dhat::Profiler::builder().testing().build();
-
-    let check_svc = CheckService::<AllocCheckEnv>::new(
-        SyntaxService::new(AllocOff),
-        CatalogService,
-        OperatorCatalogService::new(AllocOff),
-        AllocOff,
-    );
-    let lower_svc = build_alloc_lower();
+/// Validate distinct batches while measuring both retention and total heap traffic.
+fn assert_linear_validation(batch_size: usize) {
+    let _profiler = Profiler::builder().testing().build();
+    let check_svc = runtime_factory::check_service(AllocOff);
+    let lower_svc = runtime_factory::lower_service(AllocOff);
     let vocab = KindVocabularies(vec![KindVocabulary {
         language: LanguageName::from(String::from("demo")),
         kinds: TEST_KINDS
@@ -265,12 +199,8 @@ fn validate_allocations_scale_linearly_n_vs_4n() {
         fields: Vec::new(),
         fixed: Vec::new(),
     }]);
-    let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
-        check_adapter(check_svc, AllocOff),
-        judge_adapter(lower_svc, AllocOff),
-        AllocLanguage(vocab),
-        AllocOff,
-    );
+    let validator =
+        ryo_validate::factory::new(check_svc, lower_svc, AllocLanguage(vocab), AllocOff);
 
     // Warm up one call so any lazy one-time global allocator setup is excluded.
     let warmup = build_batch(1);
@@ -278,8 +208,8 @@ fn validate_allocations_scale_linearly_n_vs_4n() {
     drop(warmup);
 
     // Construct both input batches before entering any measured window and keep them alive until after.
-    let small_batch = build_batch(8);
-    let quad_batch = build_batch(32);
+    let small_batch = build_batch(batch_size);
+    let quad_batch = build_batch(batch_size * 4);
 
     let small = measure_batch(&validator, &small_batch);
     let quad = measure_batch(&validator, &quad_batch);
@@ -337,4 +267,14 @@ fn validate_allocations_scale_linearly_n_vs_4n() {
         small.blocks,
         quad.blocks
     );
+}
+
+ryo_replay::allocation_cases! {
+    fn validate_allocations_scale_linearly_n_vs_4n() {
+        assert_linear_validation(8);
+    }
+}
+
+fn main() -> IoResult<()> {
+    ryo_replay::run_allocations(&[ALLOCATION_CASES])
 }

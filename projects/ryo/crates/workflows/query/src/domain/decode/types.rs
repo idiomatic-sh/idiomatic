@@ -1,17 +1,17 @@
 //! Plain data types for decoded answer rows, skips, unknowns, and tabular projections.
-
 use super::constants::DEFAULT_ROW_LIMIT;
 use crate::domain::admit::types::FlagState;
-use core::fmt;
-use ryo_language::FilePath;
-use ryo_plan::RuleId;
-use ryo_relations::NodeId;
-use ryo_table::{ByteSpan, ColumnName, RowCount};
-use ryo_tree::Place;
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use instrumentation::PointName;
+use ryo_language::author::types::FilePath;
+use ryo_plan::lower::schema::RuleId;
+use ryo_relations::cells::types::NodeId;
+use ryo_table::table::types::{ByteSpan, ColumnName, RowCount};
+use ryo_tree::locate::types::Place;
 
-/// Decoded UTF-8 symbol or text value inside [`Cell::Symbol`].
+/// Decoded UTF-8 symbol or text value inside [`DecodedCell::Symbol`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct CellSymbol(pub Box<str>);
+pub(crate) struct CellSymbol(pub Box<str>);
 
 impl From<String> for CellSymbol {
     #[inline]
@@ -34,15 +34,15 @@ impl AsRef<str> for CellSymbol {
     }
 }
 
-impl fmt::Display for CellSymbol {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for CellSymbol {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_ref())
     }
 }
 
-/// Decoded signed 64-bit integer value inside [`Cell::Number`].
+/// Decoded signed 64-bit integer value inside [`DecodedCell::Number`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct CellNumber(pub i64);
+pub(crate) struct CellNumber(pub i64);
 
 impl From<i64> for CellNumber {
     #[inline]
@@ -58,15 +58,15 @@ impl From<CellNumber> for i64 {
     }
 }
 
-impl fmt::Display for CellNumber {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for CellNumber {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         write!(f, "{}", self.0)
     }
 }
 
 /// Diagnostic explanation carried by [`SkipReason::Other`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SkipDetail(pub Box<str>);
+pub(crate) struct SkipDetail(pub Box<str>);
 
 impl From<String> for SkipDetail {
     #[inline]
@@ -89,15 +89,15 @@ impl AsRef<str> for SkipDetail {
     }
 }
 
-impl fmt::Display for SkipDetail {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for SkipDetail {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_ref())
     }
 }
 
 /// Partial-read explanation carried by [`Unknown`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct UnknownExplanation(pub Box<str>);
+pub(crate) struct UnknownExplanation(pub Box<str>);
 
 impl From<String> for UnknownExplanation {
     #[inline]
@@ -120,15 +120,15 @@ impl AsRef<str> for UnknownExplanation {
     }
 }
 
-impl fmt::Display for UnknownExplanation {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for UnknownExplanation {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_ref())
     }
 }
 
 /// Whether a decoded syntax node's originating file path was resolved from the answer vocabulary.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum NodeFile {
+pub(crate) enum NodeFile {
     /// Resolved repository-relative file path.
     Known(FilePath),
     /// File path was absent from the answer word table.
@@ -137,7 +137,7 @@ pub enum NodeFile {
 
 /// Decoded syntax node identity with its resolved file path state.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct CellNode {
+pub(crate) struct CellNode {
     /// Raw packed syntax node identity (`file_id << 32 | node_position`).
     pub id: NodeId,
     /// Resolved repository-relative file path when known.
@@ -146,7 +146,7 @@ pub struct CellNode {
 
 /// One decoded non-null cell value inside an emitted row or tabular cell.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Cell {
+pub(crate) enum DecodedCell {
     /// Repository-relative file path.
     File(FilePath),
     /// Syntax node identity.
@@ -161,8 +161,8 @@ pub enum Cell {
     Flag(FlagState),
 }
 
-impl fmt::Display for Cell {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for DecodedCell {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Self::File(path) => f.write_str(path.as_ref()),
             Self::Node(node) => write!(f, "{}", u64::from(node.id)),
@@ -174,11 +174,11 @@ impl fmt::Display for Cell {
     }
 }
 
-/// Decoded value slot: either a present [`Cell`] or absent (`Nothing`).
+/// Decoded value slot: either a present [`DecodedCell`] or absent (`Nothing`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Slot {
+pub(crate) enum Slot {
     /// Present typed cell value.
-    Value(Cell),
+    Value(DecodedCell),
     /// Absent (null or unprojected) slot.
     #[default]
     Nothing,
@@ -186,11 +186,11 @@ pub enum Slot {
 
 /// Deduplication identity of an emitted row within its rule.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RowKey(pub Vec<Slot>);
+pub(crate) struct RowKey(pub Vec<Slot>);
 
 /// One named column cell emitted by a query rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EmittedColumn {
+pub(crate) struct EmittedColumn {
     /// Projected column name.
     pub name: ColumnName,
     /// Decoded cell value or `Slot::Nothing`.
@@ -199,7 +199,7 @@ pub struct EmittedColumn {
 
 /// One decoded row emitted by a query rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EmittedRow {
+pub(crate) struct EmittedRow {
     /// Identifier of the rule that emitted this row.
     pub rule: RuleId,
     /// Decoded subject value.
@@ -214,7 +214,7 @@ pub struct EmittedRow {
 
 /// Why a rule was skipped on a file.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum SkipReason {
+pub(crate) enum SkipReason {
     /// Syntax recovery rejected the file under `AcceptedSyntax` applicability.
     SyntaxError,
     /// No linked language claimed the file.
@@ -227,7 +227,7 @@ pub enum SkipReason {
 
 /// Record of a rule skipped on a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Skipped {
+pub(crate) struct Skipped {
     /// Rule identifier.
     pub rule: RuleId,
     /// Repository-relative file path.
@@ -238,7 +238,7 @@ pub struct Skipped {
 
 /// Record of a file or repository scope a rule could not completely judge.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Unknown {
+pub(crate) struct Unknown {
     /// Rule identifier.
     pub rule: RuleId,
     /// Repository-relative file path (or empty path for repository scope).
@@ -249,7 +249,7 @@ pub struct Unknown {
 
 /// Maximum number of rows retained in a tabular `rows` report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RowLimit(pub usize);
+pub(crate) struct RowLimit(pub usize);
 
 impl Default for RowLimit {
     #[inline]
@@ -274,7 +274,7 @@ impl From<RowLimit> for usize {
 
 /// Whether a `rows` invocation executes one query or several.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum QueryPlurality {
+pub(crate) enum QueryPlurality {
     /// Exactly one query (refusals omit rule prefix and table omits leading `rule` column).
     One,
     /// Two or more queries (refusals prefix the rule identifier and table prefixes `rule` column).
@@ -283,14 +283,14 @@ pub enum QueryPlurality {
 
 /// One row of a finished tabular `rows` projection.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct TabularRow {
+pub(crate) struct TabularRow {
     /// Ordered cell slots matching the report's columns.
     pub cells: Vec<Slot>,
 }
 
 /// Finished tabular projection produced from decoded emitted rows and checked headings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ProjectedRows {
+pub(crate) struct ProjectedRows {
     /// Ordered column headings (`[rule,] <unioned headings...>, line, column`).
     pub columns: Vec<ColumnName>,
     /// Retained rows capped at `limit`.
@@ -303,11 +303,33 @@ pub struct ProjectedRows {
 
 /// Result of decoding one `RuleAnswer`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DecodedAnswer {
+pub(crate) struct DecodedAnswer {
     /// Decoded emitted rows.
     pub rows: Vec<EmittedRow>,
     /// Skipped rule/file entries.
     pub skipped: Vec<Skipped>,
     /// Partial-evidence unknowns.
     pub unknowns: Vec<Unknown>,
+}
+
+/// Closed vocabulary for decode measurements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DecodePoint {
+    /// Decode file and closed answers for one slot.
+    Decode,
+    /// Project the emitted rows onto their union of headings.
+    Project,
+}
+
+impl From<DecodePoint> for PointName {
+    fn from(value: DecodePoint) -> Self {
+        match value {
+            DecodePoint::Decode => {
+                const { instrumentation::point_literal(super::constants::POINT_DECODE_SLOT_ANSWERS) }
+            }
+            DecodePoint::Project => {
+                const { instrumentation::point_literal(super::constants::POINT_PROJECT_ROWS) }
+            }
+        }
+    }
 }

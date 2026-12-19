@@ -2,8 +2,7 @@
 
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::types::QualifiedPath;
-use crate::domain::model_view::types::{Built, SemanticModel};
-use ryo_language::Position;
+use crate::domain::model_view::types::{Built, FormImports, SemanticModel};
 
 /// What asks for the typing form of an expression: the forms it tells apart differ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,16 +13,6 @@ pub(crate) enum FormUse {
     Called,
     /// The annotation of an annotated assignment: `TypeAlias` makes the value a type.
     Annotating,
-}
-
-/// The imports of a file that can name a typing form: the places of the aliases that bring a name of a typing module, and of
-/// those that bring a name of another module with generic classes. Kept by the worker from file to file.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct FormImports {
-    /// The aliases of `typing` and `typing_extensions`.
-    pub typing: Vec<Position>,
-    /// The aliases of the other modules with generic classes.
-    pub generic: Vec<Position>,
 }
 
 /// What a string's type context is decided through: the tree, the imports that can name a form, and the model, built the first

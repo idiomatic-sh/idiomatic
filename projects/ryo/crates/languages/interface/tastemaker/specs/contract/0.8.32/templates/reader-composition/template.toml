@@ -1,0 +1,35 @@
+description = "Reader declarations for one concept."
+why = "Keep `reads!` declarations here. The crate factory chooses ports. A reader service binds those inputs in its own factory.rs and hides its implementation behind interface.rs."
+content = '''
+//! The `{{ concept }}` reader declarations.
+'''
+
+[params]
+concept = { type = "identifier", from = "directory-name", description = "The reader concept, its directory's name." }
+
+[given]
+file = 'readers/format/composition.rs'
+params = { concept = 'format' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'readers/format/composition.rs' = '''
+//! The `format` reader declarations.
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template: the readers.'
+given.files.'readers/format/composition.rs' = '''
+//! The `format` reader declarations.
+
+pub(crate) struct FormatItem;
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'reader-composition#count', path = '.' },
+]

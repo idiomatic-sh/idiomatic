@@ -1,51 +1,31 @@
 //! The `static_call` relation of the language: a call whose callee is a path written out, or a method called by name.
+use crate::domain::file_view::types::FileParts;
+use crate::domain::references::interface::ReferencesServicePort;
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::interface::RustFill;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
-use crate::domain::nodes::types::Node;
-use crate::domain::references::interface::References as _;
-use crate::domain::references::service::ReferencesService;
-use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
-use crate::domain::syntax::service::{end, kind_bits, start};
-use crate::domain::syntax::types::Kind;
-use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Dictionary, ElementReads as _, ElementReadsService, Rows,
-    StaticCall, StaticCallRow,
-};
+use ryo_language::StaticCall;
 
 /// The reader implementing the `static_call` relation's rows.
-pub(crate) struct StaticCallItem;
+pub(super) struct StaticCallItem<I, W> {
+    /// Recorder selected by the worker.
+    instruments: I,
+    /// Writer for this relation.
+    writer: W,
+}
 
-impl RustFill for StaticCallItem {
-    type Relation = StaticCall;
-
-    fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<StaticCallRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
-        let wanted = [
-            kind_bits(Kind::Node(Node::CallExpr)),
-            kind_bits(Kind::Node(Node::MethodCallExpr)),
-        ];
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&ElementReadsService.kind_at(tree.elements, at)) {
-                continue;
-            }
-            let Some(call) = ReferencesService.called(&tree, symbols, at) else {
-                continue;
-            };
-            let owner = ScopesService.owner(&tree, at);
-            rows.write(StaticCallRow {
-                occurrence: CellsService.node_id(tree.file, call.callee),
-                owner: FileViewService.cell(owner, symbols, tree.source, words),
-                target: FileViewService.cell(call.target, symbols, tree.source, words),
-                file: tree.file,
-                span: ByteSpan {
-                    start: start(&tree, call.callee),
-                    end: end(&tree, call.callee),
-                },
-            });
+impl<I, W> StaticCallItem<I, W> {
+    /// Bind the direct inputs for this reader at worker construction.
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
+        Self {
+            instruments,
+            writer,
         }
+    }
+}
+
+ryo_language::fills! {
+    StaticCallItem<I, W: ReferencesServicePort> => StaticCall,
+    file<'f>(FileParts<'f>) |file, words, rows, _kit, owner| {
+        for row in owner.writer.static_call_rows(file.into(), words) { rows.write(row); }
+
     }
 }

@@ -1,16 +1,23 @@
 //! The `mapping` relation: one row for each mapping of a data document.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::Mapping;
 
-use crate::cells::types::{FileId, Integer, NodeId};
-use crate::terms::types::MappingKind;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `mapping`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct Mapping;
+impl RelationDeclaration for Declaration {
+    type Item = Mapping;
+}
 
 /// The declaration of `mapping`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! mapping {
+    (@marker) => {
+        /// `mapping`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Mapping;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -37,7 +44,7 @@ macro_rules! mapping {
                 /// The mapping: its file and where it starts.
                 id Id: NodeId => Node;
                 /// How it is written.
-                kind Kind: MappingKind => Symbol(term_symbol);
+                kind Kind: MappingKind => Symbol($crate::terms::types::Symbol::from);
                 /// Its place in a sequence of mappings, otherwise zero.
                 ordinal Ordinal: Integer => Number;
                 /// The entry or sequence element that holds it: its file and where it starts.
@@ -48,5 +55,3 @@ macro_rules! mapping {
         }
     };
 }
-
-mapping!(row_types);

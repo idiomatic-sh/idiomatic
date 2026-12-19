@@ -1,5 +1,6 @@
 //! The names of this concept.
-/// The dialect of every literal parse row.
-pub(crate) const PYTHON_STRING_ANNOTATION: &str = "python-string-annotation";
+use crate::domain::literal_expression_parsing::constants::PYTHON_STRING_ANNOTATION;
+use ryo_language::NameText;
+
 /// The texts of this concept a filler writes that are the same in every file: fixed names of the run.
-pub(crate) const FIXED_NAMES: &[&str] = &[PYTHON_STRING_ANNOTATION];
+pub(crate) const FIXED_NAMES: &[NameText<'static>] = &[NameText(PYTHON_STRING_ANNOTATION)];

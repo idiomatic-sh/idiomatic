@@ -1,14 +1,15 @@
 //! Shared per-file walk, fill, and named-relation request and answer types.
-
-use super::concepts::file_project::interface::FileProject;
-use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
-use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, SourcePath, ToolMessage};
-use core::fmt;
-use ryo_relations::{AbsenceCause, FileId, Missing, NameRef, Relation};
-use ryo_symbols::Dictionary;
-use ryo_table::CellKind;
-use ryo_tree::FileTree;
+
+use ryo_relations::catalog::types::NameRef;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::LanguageName;
+use ryo_relations::row_writer::types::Missing;
+use ryo_relations::terms::types::AbsenceCause;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::types::CellKind;
+use std::sync::Arc;
 
 /// Explanatory sentence attached to a partial fill report.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -53,6 +54,16 @@ pub enum Recognition {
     Reads,
 }
 
+/// Static syntax-rendering capability reported by a language's `WalkEngine`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum RenderSupport {
+    /// The language implements syntax rendering through `Fillers::renderer`.
+    Supported,
+    /// The language does not implement syntax rendering; the wrapper answers uniformly
+    /// with `RenderOutcome::Unsupported(RenderReason::from(NoSyntaxRenderer))`.
+    Unsupported,
+}
+
 /// Whether a language consults project observations during file walks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ProjectUse {
@@ -77,6 +88,15 @@ pub enum FieldRequest {
     /// Populate field codes on tree elements.
     Wanted,
     /// Skip populating field codes.
+    Unwanted,
+}
+
+/// Whether the caller requests per-element token words populated during a file visit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum WordRequest {
+    /// Populate per-element token words for syntax-tree screening.
+    Wanted,
+    /// Skip populating per-element token words.
     Unwanted,
 }
 
@@ -127,9 +147,20 @@ pub enum Fill {
     Written(FillExtent),
 }
 
+/// Where the first incompleteness report originated.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PartialOrigin {
+    /// No explicit file was supplied.
+    Unspecified,
+    /// The provider identified this file.
+    File(FileId),
+}
+
 /// Partial-fill evidence recorded when a filler could not read part of a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PartialRows {
+    /// Explicit file reported by the provider, if it identified one.
+    pub origin: PartialOrigin,
     /// First reported explanation sentence.
     pub cause: FillerSentence,
     /// Scope of rows that may be missing.
@@ -156,10 +187,6 @@ pub enum FileRows {
     Partial(ToolMessage),
 }
 
-/// Relations needed by the active query set during a file walk.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RelationNeeds<'a>(pub &'a [Relation]);
-
 /// One column of a language-declared named file-scope relation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileColumn {
@@ -178,7 +205,7 @@ pub struct FileRelation {
     pub columns: &'static [FileColumn],
 }
 
-/// Per-file parameters passed to `WalkUseCase::walk` and `NumberedReader::visit`.
+/// Per-file parameters passed to `WalkUseCase::walk`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WalkRequest<'a> {
     /// Repository-relative path of the file.
@@ -187,60 +214,75 @@ pub struct WalkRequest<'a> {
     pub file: FileId,
     /// Raw source bytes of the file.
     pub source: ByteSlice<'a>,
-    /// Whether the language was named explicitly or detected.
-    pub naming: LanguageNaming,
-    /// Whether the caller requests per-file project notes.
-    pub notes: NoteRequest,
     /// Whether the caller requests field codes on tree edges.
     pub fields: FieldRequest,
 }
 
-/// Request passed to `FactSource::named` and `Fillers::named`.
+/// Request passed to `FactSource::named` and the provider selected by `Fillers::named`.
 pub struct NamedRequest<'a, 'w> {
-    /// Finished syntax tree of the open file.
-    pub tree: &'a FileTree,
     /// Surviving named schemas requested in name order.
     pub relations: &'a [&'a FileRelation],
-    /// Original walk request for the open file.
-    pub request: WalkRequest<'a>,
-    /// Project observations borrowed for this file visit.
-    // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-    pub project: &'a dyn FileProject,
     /// Dedicated per-file dictionary for named relation symbol cells.
     pub words: &'w mut Dictionary,
-    /// Per-file symbol arena lent for the visit.
-    pub symbols: &'w mut Symbols,
-}
-
-impl fmt::Debug for NamedRequest<'_, '_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct(stringify!(NamedRequest))
-            .field(stringify!(relations), &self.relations)
-            .field(stringify!(request), &self.request)
-            .finish_non_exhaustive()
-    }
 }
 
 /// Request passed to `TypedReader::visit` and `NumberedReader::visit`.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VisitRequest<'a> {
-    /// Original walk request for the open file.
+    /// Per-file parameters forwarded to `WalkUseCase::walk`.
     pub request: WalkRequest<'a>,
-    /// Catalog relations needed by the active query set.
-    pub needs: RelationNeeds<'a>,
-    /// File-scope named relations requested for this walk.
-    pub named: &'a [&'a FileRelation],
-    /// Project observations borrowed for this file visit.
-    // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
-    pub project: &'a dyn FileProject,
+    /// Whether the language was named explicitly or detected from the path.
+    pub naming: LanguageNaming,
+    /// Whether the caller requests per-file project notes.
+    pub notes: NoteRequest,
+    /// Whether the caller wants per-element token words populated.
+    pub words: WordRequest,
 }
 
-impl fmt::Debug for VisitRequest<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct(stringify!(VisitRequest))
-            .field(stringify!(request), &self.request)
-            .field(stringify!(needs), &self.needs)
-            .field(stringify!(named), &self.named)
-            .finish_non_exhaustive()
+/// A single linked language carrying its name, build, walk engine, and project engine.
+pub struct LanguageConnection<W, P>(pub(super) Registration<W, P>);
+
+/// Shared, read-only view of a connection registered by the language service.
+#[derive(Debug)]
+pub struct Registration<W, P> {
+    /// Identity shared by both registered engines.
+    pub identity: LanguageIdentity,
+    /// Selected per-file walk engine.
+    pub walk: Arc<W>,
+    /// Selected repository project engine.
+    pub project: Arc<P>,
+}
+
+/// Language package name and registered build version.
+#[derive(Clone, Debug)]
+pub struct LanguageIdentity {
+    /// Language selected by the caller.
+    pub name: LanguageName,
+    /// Version of its implementation.
+    pub build: LanguageBuild,
+}
+
+/// Which build of a language crate is linked (its package version).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct LanguageBuild(String);
+
+impl AsRef<str> for LanguageBuild {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<String> for LanguageBuild {
+    #[inline]
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl From<LanguageBuild> for String {
+    #[inline]
+    fn from(value: LanguageBuild) -> Self {
+        value.0
     }
 }

@@ -1,77 +1,77 @@
-//! The `declarations` service of the model: free functions named by verb, with no IO and no ports. A `global` or a `nonlocal`
+//! The `declarations` service of the model: bound whole-file pass and read operations. A `global` or a `nonlocal`
 //! routes the bindings of a name to another namespace; a deletion leaves the origin of its name unproven after it.
+use super::interface::{
+    BindingScopesServicePort, BuildDeclarationsServicePort, ModelDeclarationsServicePort,
+};
 
-use super::interface::ModelDeclarations;
 use crate::domain::model_lexical::constants::MODULE;
-use crate::domain::model_lexical::interface::ModelLexical as _;
-use crate::domain::model_lexical::service::ModelLexicalService;
-
+use crate::domain::model_lexical::interface::ModelLexicalServicePort;
 use crate::domain::model_lexical::types::{
     LexicalModel, NameHazard, NamespaceKey, NodeClass, ScopeForm, ScopeRedirect, TypedTree,
 };
 use crate::domain::model_names::types::NameCode;
+use ryo_language::Instruments;
+use ryo_language::PointName;
 use ryo_language::Position;
 
-/// Records the names the `global` and `nonlocal` statements declare: the first declaration of a name in a scope holds.
-fn declare(model: &mut LexicalModel, tree: TypedTree<'_, '_>) {
-    for number in 1..u32::try_from(usize::from(model.nodes)).unwrap_or(u32::MAX) {
-        let at = Position::from(number);
-        let class = ModelLexicalService.entry(&model.class, at);
-        let redirect = if class == NodeClass::Global {
-            ScopeRedirect::Global
-        } else if class == NodeClass::Nonlocal {
-            ScopeRedirect::Nonlocal
-        } else {
-            continue;
-        };
-        let scope = ModelLexicalService.scope_at(model, at);
-        let end = ModelLexicalService.subtree_end_of(tree, at);
-        let mut child = Position::from(number.saturating_add(1));
-        while child < end {
-            if ModelLexicalService.entry(&model.class, child) == NodeClass::Identifier {
-                let key = NamespaceKey {
-                    scope,
-                    name: ModelLexicalService.name_of(model, child),
-                };
-                let _: &mut ScopeRedirect = model.declared.entry(key).or_insert(redirect);
-            }
-            child = ModelLexicalService.subtree_end_of(tree, child);
+/// Worker-bound declarations operations.
+#[derive(Clone, Debug)]
+pub(super) struct ModelDeclarationsService<I, L, B = ()> {
+    /// Lookup bound only for whole-file traversal.
+    bindings: B,
+    /// Read syntax positions and lexical scopes.
+    lexical: L,
+    /// Recorder selected by the provider.
+    instruments: I,
+}
+
+impl<I: Instruments, L: ModelLexicalServicePort> ModelDeclarationsService<I, L> {
+    /// Bind the worker's model readers once.
+    pub(super) const fn new(lexical: L, instruments: I) -> Self {
+        Self {
+            lexical,
+            bindings: (),
+            instruments,
         }
     }
 }
 
-/// The `model_declarations` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModelDeclarationsService;
+impl<I: Instruments, L: ModelLexicalServicePort> ModelDeclarationsServicePort
+    for ModelDeclarationsService<I, L>
+{
+    type Pass<
+        Lex: ModelLexicalServicePort + Clone + Send + Sync,
+        B: BindingScopesServicePort + Clone + Send + Sync,
+        Kit: Instruments,
+    > = ModelDeclarationsService<Kit, Lex, B>;
 
-impl ModelDeclarations for ModelDeclarationsService {
     fn lexical_scope(
         &self,
         model: &LexicalModel,
         tree: TypedTree<'_, '_>,
         at: Position,
     ) -> Position {
-        let mut scope = ModelLexicalService.scope_at(model, at);
-        let parent = ModelLexicalService.parent_of(tree, at);
-        if ModelLexicalService.entry(&model.class, parent) == NodeClass::NamedExpr
+        let mut scope = self.lexical.scope_at(model, at);
+        let parent = self.lexical.parent_of(tree, at);
+        if self.lexical.entry(&model.class, parent) == NodeClass::NamedExpr
             && u32::from(parent).saturating_add(1) == u32::from(at)
         {
             while matches!(
-                ModelLexicalService.scope_form(ModelLexicalService.entry(&model.class, scope)),
+                self.lexical
+                    .scope_form(self.lexical.entry(&model.class, scope)),
                 Some(ScopeForm::Comprehension | ScopeForm::Generator)
             ) {
-                scope = ModelLexicalService.scope_at(model, scope);
+                scope = self.lexical.scope_at(model, scope);
             }
         }
         scope
     }
 
     fn function_around(&self, model: &LexicalModel, scope: Position) -> Position {
-        let mut around = ModelLexicalService.scope_at(model, scope);
-        while ModelLexicalService.entry(&model.class, around) != NodeClass::FunctionDef
-            && around != MODULE
+        let mut around = self.lexical.scope_at(model, scope);
+        while self.lexical.entry(&model.class, around) != NodeClass::FunctionDef && around != MODULE
         {
-            around = ModelLexicalService.scope_at(model, around);
+            around = self.lexical.scope_at(model, around);
         }
         around
     }
@@ -89,17 +89,68 @@ impl ModelDeclarations for ModelDeclarationsService {
     }
 
     fn redirected(&self, model: &LexicalModel, scope: Position, name: NameCode) -> Position {
-        match ModelDeclarationsService.redirect_of(model, scope, name) {
+        match self.redirect_of(model, scope, name) {
             Some(ScopeRedirect::Global) => MODULE,
             Some(ScopeRedirect::Nonlocal) => model
                 .targets
                 .get(&NamespaceKey { scope, name })
                 .copied()
-                .unwrap_or_else(|| ModelDeclarationsService.function_around(model, scope)),
+                .unwrap_or_else(|| self.function_around(model, scope)),
             None => scope,
         }
     }
+}
 
+impl<I: Instruments, L: ModelLexicalServicePort, B: BindingScopesServicePort>
+    BuildDeclarationsServicePort for ModelDeclarationsService<I, L, B>
+{
+    fn build(&self, model: &mut LexicalModel, tree: TypedTree<'_, '_>) {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(DeclarationsBuilder.build)
+        )));
+        for number in 1..u32::try_from(usize::from(model.nodes)).unwrap_or(u32::MAX) {
+            let at = Position::from(number);
+            let class = self.lexical.entry(&model.class, at);
+            let redirect = if class == NodeClass::Global {
+                ScopeRedirect::Global
+            } else if class == NodeClass::Nonlocal {
+                ScopeRedirect::Nonlocal
+            } else {
+                continue;
+            };
+            let scope = self.lexical.scope_at(model, at);
+            let end = self.lexical.subtree_end_of(tree, at);
+            let mut child = Position::from(number.saturating_add(1));
+            while child < end {
+                if self.lexical.entry(&model.class, child) == NodeClass::Identifier {
+                    let key = NamespaceKey {
+                        scope,
+                        name: self.lexical.name_of(model, child),
+                    };
+                    let _: &mut ScopeRedirect = model.declared.entry(key).or_insert(redirect);
+                }
+                child = self.lexical.subtree_end_of(tree, child);
+            }
+        }
+
+        for number in 0..model.deleted.len() {
+            let Some(at) = model.deleted.get(number).copied() else {
+                continue;
+            };
+            let name = self.lexical.name_of(model, at);
+            let scope = self.bindings.binding_scope(model, tree, at, name);
+            model.hazards.push(NameHazard { scope, at, name });
+        }
+        model.hazards.sort_unstable_by_key(|hazard| hazard.at);
+        self.instruments.leave(mark, &[]);
+    }
+}
+
+impl<I: Instruments, L: ModelLexicalServicePort> BindingScopesServicePort
+    for ModelDeclarationsService<I, L>
+{
     fn binding_scope(
         &self,
         model: &LexicalModel,
@@ -107,23 +158,22 @@ impl ModelDeclarations for ModelDeclarationsService {
         at: Position,
         name: NameCode,
     ) -> Position {
-        ModelDeclarationsService.redirected(
-            model,
-            ModelDeclarationsService.lexical_scope(model, tree, at),
-            name,
+        self.instruments.measure_leaf(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ModelDeclarationsService.binding_scope)
+            )),
+            || self.redirected(model, self.lexical_scope(model, tree, at), name),
         )
     }
-
-    fn build(&self, model: &mut LexicalModel, tree: TypedTree<'_, '_>) {
-        declare(model, tree);
-        for number in 0..model.deleted.len() {
-            let Some(at) = model.deleted.get(number).copied() else {
-                continue;
-            };
-            let name = ModelLexicalService.name_of(model, at);
-            let scope = ModelDeclarationsService.binding_scope(model, tree, at, name);
-            model.hazards.push(NameHazard { scope, at, name });
+}
+impl<I, L, B> From<(L, B, I)> for ModelDeclarationsService<I, L, B> {
+    fn from((lexical, bindings, instruments): (L, B, I)) -> Self {
+        Self {
+            bindings,
+            lexical,
+            instruments,
         }
-        model.hazards.sort_unstable_by_key(|hazard| hazard.at);
     }
 }

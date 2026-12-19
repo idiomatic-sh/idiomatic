@@ -1,0 +1,7 @@
+error[E0432]: unresolved import `ryo_language::Off`
+ --> tests/ui/fail_host_implementation.rs:2:5
+  |
+2 | use ryo_language::Off;
+  |     ^^^^^^^^^^^^^^---
+  |                   |
+  |                   no `Off` in the root

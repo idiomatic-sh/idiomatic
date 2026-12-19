@@ -1,17 +1,17 @@
 //! Unit tests for `TargetsService` resolution and reach classification.
-
-use super::interface::Targets as _;
-use super::service::TargetsService;
+use super::interface::TargetsServicePort;
 use super::types::{TargetReach, WrittenTarget};
 use crate::author::types::SourcePath;
-use ryo_table::NameText;
+use instrumentation::Off;
+use ryo_table::table::types::NameText;
 
 /// Resolves `written` against `located` and compares with `expected`.
 fn assert_resolved(located: &str, written: &str, expected: &str) {
-    let resolved = TargetsService.resolve_target(
+    let resolved = super::factory::new(Off).resolve_target(
         SourcePath::from(located),
         WrittenTarget(NameText::from(written)),
     );
+
     assert_eq!(
         resolved.as_ref(),
         expected,
@@ -80,8 +80,11 @@ fn an_empty_target_stays_empty() {
 
 #[test]
 fn a_path_reaches_inside_the_run() {
+    check(&super::factory::new(Off));
+}
+fn check(service: &impl TargetsServicePort) {
     assert_eq!(
-        TargetsService.reach_of(WrittenTarget(NameText::from("docs/a.txt#setup"))),
+        service.reach_of(WrittenTarget(NameText::from("docs/a.txt#setup"))),
         TargetReach::Inside,
         "relative path reaches inside"
     );
@@ -90,7 +93,7 @@ fn a_path_reaches_inside_the_run() {
 #[test]
 fn a_fragment_alone_reaches_inside_the_run() {
     assert_eq!(
-        TargetsService.reach_of(WrittenTarget(NameText::from("#top"))),
+        super::factory::new(Off).reach_of(WrittenTarget(NameText::from("#top"))),
         TargetReach::Inside,
         "fragment reaches inside"
     );
@@ -99,7 +102,7 @@ fn a_fragment_alone_reaches_inside_the_run() {
 #[test]
 fn a_scheme_reaches_outside_the_run() {
     assert_eq!(
-        TargetsService.reach_of(WrittenTarget(NameText::from("https://cdn.example/"))),
+        super::factory::new(Off).reach_of(WrittenTarget(NameText::from("https://cdn.example/"))),
         TargetReach::Outside,
         "scheme URL reaches outside"
     );
@@ -108,7 +111,7 @@ fn a_scheme_reaches_outside_the_run() {
 #[test]
 fn a_host_reaches_outside_the_run() {
     assert_eq!(
-        TargetsService.reach_of(WrittenTarget(NameText::from("//cdn.example/x.txt"))),
+        super::factory::new(Off).reach_of(WrittenTarget(NameText::from("//cdn.example/x.txt"))),
         TargetReach::Outside,
         "scheme-relative host reaches outside"
     );

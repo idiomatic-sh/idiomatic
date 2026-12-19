@@ -1,0 +1,34 @@
+description = "Keep the relation contract public and the declaration and column contracts local."
+why = "An entry's names cannot define traits, and the private interface must refine the catalog's existing contract without introducing another RelationsItem."
+query = '''
+let paths = select path as file from "filesystem.file" where glob_any(path,"{interface.rs,**/interface.rs}");
+let traits = select file,name from "defines" where kind="trait";
+let shared = select file from "static-import" where target="crate::cells::interface::RelationsItem";
+let markers = select file from traits where name="RelationDeclaration";
+let columns = select file from traits where name="ErasedColumns";
+let linked = select l.file as file from shared as l join markers as r on l.file=r.file;
+let complete = select l.file as file from linked as l join columns as r on l.file=r.file;
+let missing = antijoin(left=paths,right=complete,left-on=["file"],right-on=["file"]);
+let copies = select file from traits where not glob_any(name,"{RelationDeclaration,ErasedColumns}") or ends_with(file,"constants.rs");
+let bad = union(left=missing,right=copies);
+emit bad subject file key(file);
+'''
+[diagnostic]
+primary = "file"
+message = "Only the private declaration and column contracts belong in this collection's interface."
+help = "Import crate::cells::interface::RelationsItem, define RelationDeclaration and ErasedColumns in interface.rs and keep constants.rs free of traits."
+
+[given]
+include = ["interface.rs", "*/constants.rs"]
+files.'interface.rs' = 'use crate::cells::interface::RelationsItem; pub(crate) trait RelationDeclaration { type Item: ErasedColumns + RelationsItem; } pub(crate) trait ErasedColumns: Sized { const ID: Relation; }'
+
+[[scenarios]]
+id = "private-contract"
+scenario = "The private interface builds on the public contract."
+
+[[scenarios]]
+id = "misplaced-contract"
+scenario = "A second item trait or a trait in column names is rejected."
+given.files.'interface.rs' = 'pub(crate) trait RelationsItem {}'
+given.files.'call/constants.rs' = 'trait Extra {}'
+then.findings = [{ path = "interface.rs" }, { path = "call/constants.rs" }]

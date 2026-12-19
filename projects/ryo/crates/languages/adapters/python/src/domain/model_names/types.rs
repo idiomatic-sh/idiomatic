@@ -1,7 +1,10 @@
 //! The types of the model's `names` part: plain data, public fields and derives, with no constructor and no inherent impl.
 
 use crate::domain::qualification::types::Version;
-use ryo_language::{FixedWord, NameText, Offset, Symbol};
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::Symbol;
+use ryo_language::author::types::FixedWord;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hash};
 

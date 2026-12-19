@@ -1,0 +1,300 @@
+description = "A provider implements each catalog fill in its relation collection."
+why = "The collection discovers the reader’s factory, independent row cases and recorder checks. A fill in a walk service or composition file skips those obligations. Match implementations and macro calls. A trait bound or factory return type alone supplies no behavior. Require a direct fill declaration because a wrapper can expand in a different file."
+
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let idents = select * from tree-tokens where kind = "ident";
+let readers = select * from idents where glob_any(text, "{ReadItem,ManifestItem,READER}");
+let declared-idents = select * from idents where text = "declared";
+let declared-refs = select r."parent" as "node", l."file" as "file" from declared-idents as l join "syntax-child" as r on l."id" = r."child";
+let declared-segments = select r."parent" as "node", l."file" as "file" from declared-refs as l join "syntax-child" as r on l."node" = r."child";
+let declared-paths = select r."parent" as "node", l."file" as "file" from declared-segments as l join "syntax-child" as r on l."node" = r."child";
+let declared-owners = select r."parent" as "node", l."file" as "file" from declared-paths as l join "syntax-child" as r on l."node" = r."child";
+let path-nodes = select * from tree-nodes where kind = "path";
+let qualified = select l."file" as "file" from declared-owners as l join path-nodes as r on l."node" = r."id";
+let marker-paths = project(from=qualified, columns=["file"]);
+let reads-idents = select * from idents where text = "reads";
+let name-refs = select r."parent" as "node", l."file" as "file" from reads-idents as l join "syntax-child" as r on l."id" = r."child";
+let segments = select r."parent" as "node", l."file" as "file" from name-refs as l join "syntax-child" as r on l."node" = r."child";
+let paths = select r."parent" as "node", l."file" as "file" from segments as l join "syntax-child" as r on l."node" = r."child";
+let owners = select r."parent" as "node", l."file" as "file" from paths as l join "syntax-child" as r on l."node" = r."child";
+let macro-calls = select * from tree-nodes where kind = "macro-call";
+let reads-calls = select l."file" as "file" from owners as l join macro-calls as r on l."node" = r."id";
+let tree = project(from="syntax-tree", columns=["id","file","kind","text"]);
+let children = project(from="syntax-child", columns=["parent","child","ordinal"]);
+
+let implementations = select id, file from tree where kind = "impl";
+let header = select i.id as id, i.file as file, c.child as node, c.ordinal as pos from implementations as i join children as c on i.id = c.parent;
+let separators = select h.id as id, h.pos as pos from header as h join tree as t on h.node = t.id where t.kind = "for-kw";
+let paths-by-type = select id from tree where kind = "path-type";
+let direct-types = select h.id as id, h.file as file, h.node as ty, h.pos as pos from header as h join paths-by-type as t on h.node = t.id;
+
+let traits = select t.file as file, t.ty as ty from direct-types as t join separators as s on t.id = s.id where t.pos < s.pos;
+let trait-paths = select t.file as file, c.child as node from traits as t join children as c on t.ty = c.parent;
+let trait-refs = select p.file as file, r.target as target from trait-paths as p join "reference" as r on p.node = r.occurrence;
+let aliases = select t.file as file, i.target as target from trait-refs as t join "static-import" as i on t.file = i.file where t.target = i.binding;
+let trait-names = union(left=trait-refs, right=aliases);
+let direct-fills = select file from trait-names where glob_any(target, "{FillItem,KeyedFillItem,*::FillItem,*::KeyedFillItem}");
+let macro-paths = select m.file as file, p.child as node from "syntax-child" as p join macro-calls as m on p.parent = m.id;
+let macro-names = select m.file as file, r.target as target from macro-paths as m join "reference" as r on m.node = r.occurrence;
+let imported-macros = select m.file as file, i.target as target from macro-names as m join "static-import" as i on m.file = i.file where m.target = i.binding;
+let macro-targets = union(left=macro-names, right=imported-macros);
+let macro-fills = select file from macro-targets where glob_any(target, "{fills,*::fills}");
+let fill-files = union(left=direct-fills, right=macro-fills);
+let generators = select id, file from tree where kind = "macro-rules" or kind = "macro-def";
+let generator-names = select id from tree where kind = "ident" and text = "fills";
+let inner-fills = axis(from=generators, relation="syntax-child", direction=descendant, domain=generator-names);
+let macro-words = select f.id as id, c.parent as owner, c.ordinal as pos from inner-fills as f join children as c on f.related = c.child;
+let marks = select c.parent as owner, c.ordinal as pos from children as c join tree as t on c.child = t.id where t.text = "!";
+let pairs = select w.id as id, w.owner as owner, w.pos as word, m.pos as bang from macro-words as w join marks as m on w.owner = m.owner where m.pos > w.pos;
+let significant = select c.parent as parent, c.ordinal as ordinal from children as c join tree as t on c.child = t.id where not glob_any(t.kind, "{comment,whitespace}");
+let distant = select p.owner as owner, p.word as word, p.bang as bang from pairs as p join significant as c on p.owner = c.parent where c.ordinal > p.word and c.ordinal < p.bang;
+let wrappers = antijoin(left=pairs, right=distant, left-on=["owner","word","bang"], right-on=["owner","word","bang"]);
+let wrapped = select g.file as file from generators as g join wrappers as w on g.id = w.id;
+let displaced = select * from fill-files where not glob_any(file, "**/src/domain/relations/collections/relations/*/item.rs");
+let right-readers = select * from readers where glob_any(file, "**/src/domain/{relations,manifests,links}/collections/*/*/item.rs");
+let right-paths = project(from=right-readers, columns=["file"]);
+let right-calls = select * from reads-calls where glob_any(file, "**/src/domain/{relations,manifests,links}/collections/*/*/item.rs");
+let right-call-paths = project(from=right-calls, columns=["file"]);
+let reader-paths = project(from=readers, columns=["file"]);
+let call-paths = project(from=reads-calls, columns=["file"]);
+let outside-idents = antijoin(left=reader-paths, right=right-paths, left-on=["file"], right-on=["file"]);
+let outside-calls = antijoin(left=call-paths, right=right-call-paths, left-on=["file"], right-on=["file"]);
+let outside-reads = union(left=outside-idents, right=outside-calls);
+let misplaced = union(left=outside-reads, right=marker-paths);
+let invalid = union(left=misplaced, right=displaced);
+let outside = union(left=invalid, right=wrapped);
+emit outside subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "a fill is wrapped or outside the relation collection, a reader is misplaced or a marker is written by hand"
+help = "Scaffold the relation member under src/domain/relations/collections/relations/{relation} and bind its factory in the worker. Keep legacy collection readers in their owning item and use the declared trait."
+
+[given]
+include = ['**']
+files.'demo/Cargo.toml' = '''
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2024"
+'''
+
+[[scenarios]]
+id = 'in-an-item'
+scenario = 'The reader is in an item folder.'
+given.files.'demo/src/domain/relations/collections/relations/function/item.rs' = '''
+pub struct FunctionItem;
+
+impl ReadItem for FunctionItem {
+    const READER: u8 = 0;
+}
+'''
+
+[[scenarios]]
+id = 'in-another-concept'
+scenario = 'The reader is in another concept.'
+given.files.'demo/src/domain/scopes/collections/scopes/function/item.rs' = '''
+pub struct FunctionItem;
+
+impl ReadItem for FunctionItem {
+    const READER: u8 = 0;
+}
+'''
+then.findings = [
+  { path = 'demo/src/domain/scopes/collections/scopes/function/item.rs' },
+]
+
+[[scenarios]]
+id = 'macro-in-an-item'
+scenario = 'The reads macro is in an item folder.'
+given.files.'demo/src/domain/relations/collections/relations/function/item.rs' = '''
+ryo::reads! {
+    FunctionItem => ryo::languages::Function {
+        row: [ryo::languages::FunctionRow],
+        kinds: [KIND],
+        columns: { id: node },
+    }
+}
+'''
+
+[[scenarios]]
+id = 'macro-in-another-concept'
+scenario = 'The reads macro is in another concept.'
+given.files.'demo/src/domain/scopes/collections/scopes/function/item.rs' = '''
+ryo::reads! {
+    FunctionItem => ryo::languages::Function {
+        row: [ryo::languages::FunctionRow],
+        kinds: [KIND],
+        columns: { id: node },
+    }
+}
+'''
+then.findings = [
+  { path = 'demo/src/domain/scopes/collections/scopes/function/item.rs' },
+]
+
+[[scenarios]]
+id = 'macro-unqualified-outside'
+scenario = 'The reads macro is called without its path, outside an item folder.'
+given.files.'demo/src/domain/declarations/item.rs' = '''
+reads! {
+    FunctionItem => ryo::languages::Function {
+        row: [ryo::languages::FunctionRow],
+        kinds: [KIND],
+        columns: { id: node },
+    }
+}
+'''
+then.findings = [
+  { path = 'demo/src/domain/declarations/item.rs' },
+]
+
+[[scenarios]]
+id = 'marker-by-hand'
+scenario = 'A marker of the sealed traits is written by hand, even in an item folder.'
+given.files.'demo/src/domain/relations/collections/relations/function/item.rs' = '''
+pub struct FunctionItem;
+
+impl ryo::languages::declared::Syntax for FunctionItem {}
+
+impl ReadItem for FunctionItem {
+    const READER: u8 = 0;
+}
+'''
+then.findings = [
+  { path = 'demo/src/domain/relations/collections/relations/function/item.rs' },
+]
+
+[[scenarios]]
+id = 'in-a-parse-reader'
+scenario = 'The old composition location bypasses collection obligations.'
+given.files.'demo/src/inbound/contracts/parse/readers/format/composition.rs' = '''
+ryo::reads! {
+    FormatItem => ryo::languages::Format {
+        row: [ryo::languages::FormatRow],
+        kinds: [KIND],
+        columns: { id: node },
+    }
+}
+'''
+
+then.findings = [{ path = 'demo/src/inbound/contracts/parse/readers/format/composition.rs' }]
+
+[[scenarios]]
+id = 'reader-in-a-reader-concept-service'
+scenario = 'A reader written in the service of a parse reader concept, which is not its home.'
+given.files.'demo/src/inbound/contracts/parse/readers/format/service.rs' = '''
+pub struct FormatItem;
+
+impl ReadItem for FormatItem {
+    const READER: u8 = 0;
+}
+'''
+then.findings = [
+  { path = 'demo/src/inbound/contracts/parse/readers/format/service.rs' },
+]
+
+[[scenarios]]
+id = 'reader-in-the-parse-contract'
+scenario = 'A reader written beside the contract instead of in a reader concept.'
+given.files.'demo/src/inbound/contracts/parse/contract.rs' = '''
+ryo::reads! {
+    FormatItem => ryo::languages::Format {
+        row: [ryo::languages::FormatRow],
+        kinds: [KIND],
+        columns: { id: node },
+    }
+}
+'''
+then.findings = [
+  { path = 'demo/src/inbound/contracts/parse/contract.rs' },
+]
+
+[[scenarios]]
+id = 'fill-macro'
+scenario = 'A macro-generated relation also requires its local tests.'
+given.files.'demo/src/inbound/use_cases/walk/readers/example/composition.rs' = 'ryo_language::fills! { SampleItem<I> => Relation, file(Parsed) |file, words, rows| {} }'
+then.findings = [{ path = 'demo/src/inbound/use_cases/walk/readers/example/composition.rs' }]
+
+[[scenarios]]
+id = 'direct-keyed'
+scenario = 'A keyed implementation outside the collection still needs a member.'
+given.files.'demo/src/domain/example/service.rs' = 'impl<I> ryo_language::KeyedFillItem for Example<I> {}'
+then.findings = [{ path = 'demo/src/domain/example/service.rs' }]
+
+[[scenarios]]
+id = 'alias'
+scenario = 'An imported name identifies the same trait.'
+given.files.'demo/src/domain/example/service.rs' = 'use ryo_language::FillItem as Reader; impl Reader for Example {}'
+then.findings = [{ path = 'demo/src/domain/example/service.rs' }]
+
+[[scenarios]]
+id = 'macro-alias'
+scenario = 'A renamed macro generates the same reader.'
+given.files.'demo/src/domain/example/service.rs' = 'use ryo_language::fills as reader; reader! { SampleItem => Relation }'
+then.findings = [{ path = 'demo/src/domain/example/service.rs' }]
+
+[[scenarios]]
+id = 'factory'
+scenario = 'A constructor can expose the capability without implementing it.'
+given.files.'demo/src/domain/relations/collections/relations/example/factory.rs' = 'pub fn new<I: FillItem>(x: I) -> impl ryo_language::FillItem { x }'
+
+[[scenarios]]
+id = 'placed'
+scenario = 'A collection member implements both fill paths.'
+given.files.'demo/src/domain/relations/collections/relations/example/item.rs' = 'impl FillItem for Example {} impl KeyedFillItem for Example {}'
+
+[[scenarios]]
+id = 'other-collection'
+scenario = 'An arbitrary collection cannot stand in for the measured relation collection.'
+given.files.'demo/src/domain/links/collections/links/example/item.rs' = 'impl FillItem for Example {}'
+then.findings = [{ path = 'demo/src/domain/links/collections/links/example/item.rs' }]
+
+[[scenarios]]
+id = 'unqualified'
+scenario = 'Unqualified fills are implementations too.'
+given.files.'demo/src/inbound/use_cases/walk/service.rs' = 'fills! { SampleItem => Relation }'
+then.findings = [{ path = 'demo/src/inbound/use_cases/walk/service.rs' }]
+
+[[scenarios]]
+id = 'wrapper'
+scenario = 'A wrapper around fills cannot bypass item ownership.'
+given.files.'demo/src/inbound/use_cases/walk/service.rs' = 'macro_rules! emit { () => { ryo_language::fills! { Sample => Relation } } }'
+then.findings = [{ path = 'demo/src/inbound/use_cases/walk/service.rs' }]
+
+[[scenarios]]
+id = 'bound'
+scenario = 'A trait parameter does not implement a reader.'
+given.files.'demo/src/inbound/use_cases/walk/service.rs' = 'impl<T: FillItem> Other for Reader<T> {}'
+
+[[scenarios]]
+id = 'wrong-role'
+scenario = 'A sibling is not the relation implementation.'
+given.files.'demo/src/domain/relations/collections/relations/example/service.rs' = 'impl FillItem for Example {}'
+then.findings = [{ path = 'demo/src/domain/relations/collections/relations/example/service.rs' }]
+
+[[scenarios]]
+id = 'identifier'
+scenario = 'A normal call in a macro is not a fill declaration.'
+given.files.'demo/src/inbound/use_cases/walk/service.rs' = 'macro_rules! read { () => { fills() } }'
+
+[[scenarios]]
+id = 'wrapper-in-member'
+scenario = 'A generator in an allowed item could still be invoked from any other module.'
+given.files.'demo/src/domain/relations/collections/relations/example/item.rs' = '''
+macro_rules! reader {
+    () => { ryo_language::fills /* contract */ ! { Sample => Relation } }
+}
+'''
+then.findings = [{ path = 'demo/src/domain/relations/collections/relations/example/item.rs' }]
+
+[[scenarios]]
+id = 'declarative-generator'
+scenario = 'The declarative macro syntax also cannot hide a generated reader.'
+given.files.'demo/src/domain/relations/collections/relations/example/item.rs' = '''
+macro reader() { ryo_language::fills! { Sample => Relation } }
+'''
+then.findings = [{ path = 'demo/src/domain/relations/collections/relations/example/item.rs' }]

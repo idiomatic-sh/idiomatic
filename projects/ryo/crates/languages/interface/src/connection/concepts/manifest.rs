@@ -1,5 +1,6 @@
 //! Shared project and manifest request, reader, resolution types, and `ProjectEngine`.
 
+pub mod factory;
 pub mod interface;
 mod service;
 #[cfg(test)]

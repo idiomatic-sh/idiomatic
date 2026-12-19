@@ -1,10 +1,11 @@
 //! What every `repository` adapter must pass.
 
-use super::super::interface::RepositoryPort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::paths::interface::Paths as _;
-use crate::domain::paths::service::PathsService;
-
+use super::super::interface::RepositoryOutboundPort;
+use crate::cases;
+use crate::cases::Case;
+use crate::cases::CaseName;
+use crate::cases::Expect;
+use crate::cases::Word;
 use crate::domain::paths::types::Entry;
 use crate::domain::paths::types::EntryKind;
 use crate::domain::paths::types::EntryName;
@@ -90,7 +91,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// What the adapter answers for the scenario, shown.
-fn shown(adapter: &impl RepositoryPort, scenario: Scenario) -> &'static str {
+fn shown(adapter: &impl RepositoryOutboundPort, scenario: Scenario) -> &'static str {
     let text = match scenario {
         Scenario::Placed(directory, height, written) => match adapter.placed(
             &RepoPath(directory.into()),
@@ -100,9 +101,10 @@ fn shown(adapter: &impl RepositoryPort, scenario: Scenario) -> &'static str {
             Placement::Inside(path) => path.to_string(),
             Placement::Outside => "outside".to_owned(),
         },
-        Scenario::Text(path) => PathsService
-            .present(adapter.text(&RepoPath(path.into())))
-            .map_or_else(String::new, |text| text.to_string()),
+        Scenario::Text(path) => match adapter.text(&RepoPath(path.into())) {
+            Section::Absent => String::new(),
+            Section::Present(text) => text.to_string(),
+        },
         Scenario::Entries(directory) => {
             let mut names: Vec<String> = adapter
                 .entries(&RepoPath(directory.into()))
@@ -140,8 +142,20 @@ fn shown(adapter: &impl RepositoryPort, scenario: Scenario) -> &'static str {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl RepositoryPort) {
-    run(CASES, Word::Succeeds, |scenario| {
+pub(crate) fn check(adapter: &impl RepositoryOutboundPort) {
+    cases::run(CASES, Word::Succeeds, |scenario| {
         Ok(shown(adapter, scenario))
     });
+    let path = adapter.placed(
+        &RepoPath("app".into()),
+        Height(0),
+        &WrittenPath(r"src\lib.rs".into()),
+    );
+    let expected = if cfg!(windows) {
+        "app/src/lib.rs"
+    } else {
+        r"app/src\lib.rs"
+    };
+    assert_eq!(path, Placement::Inside(RepoPath(expected.into())));
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

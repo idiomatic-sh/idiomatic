@@ -1,8 +1,20 @@
 //! Original graph behavior through borrowed table columns and a real table writer.
-use crate::cases::check;
-use crate::kernels::schema::GraphScratch;
+use crate::cases::Recipe;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::GraphPublishServicePort as _;
+use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
+use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
+use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::test_tables::{TestTable, TestWriter};
-use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _};
+use crate::{
+    operands::types::EdgeKeys, operator_catalog::errors::NoColumnNamedFault,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::EdgeArguments,
+    operator_catalog::types::OperatorName,
+};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use std::collections::BTreeSet;
 
 /// The writable result is deliberately a different handle from the original rows.
 fn evaluate_at(
@@ -11,33 +23,34 @@ fn evaluate_at(
     edges: &[&[u64]],
     keys: &[&str],
     scratch: &mut GraphScratch,
-) -> Result<(Shape, Vec<Vec<u64>>), crate::OperatorFault> {
+) -> Result<(Shape, Vec<Vec<u64>>), OperatorFault> {
     let source = TestTable::from_rows(input, edges);
-    let arguments = crate::EdgeArguments {
+    let arguments = EdgeArguments {
         edges: 0.into(),
         source: "from".to_owned().into(),
         destination: destination.to_owned().into(),
-        keys: crate::EdgeKeys::Written(keys.iter().map(|name| (*name).to_owned().into()).collect()),
+        keys: EdgeKeys::Written(keys.iter().map(|name| (*name).to_owned().into()).collect()),
     };
-    let result = super::item::shape(&arguments, &[input])?;
+    let result = super::factory::new(&arguments).shape(&[input])?;
     let mut output = TestWriter::new(&result);
     let partitions = match &arguments.keys {
-        crate::EdgeKeys::Written(names) => names.as_slice(),
-        crate::EdgeKeys::Unwritten => &[],
+        EdgeKeys::Written(names) => names.as_slice(),
+        EdgeKeys::Unwritten => &[],
     };
-    crate::kernels::concepts::traversal::service::traverse(
-        scratch,
-        crate::kernels::schema::Endpoints {
-            start: &arguments.source,
-            end: &arguments.destination,
-        },
-        partitions,
-        &source.reader(),
-        input,
-        &mut output,
-        crate::kernels::schema::Destinations::Reachable,
-    )
-    .map_err(crate::kernels::concepts::traversal::service::graph_fault)?;
+    graph_reads::index(&graph_reads::worker(), &source.reader(), &mut *scratch)
+        .index_graph(
+            Endpoints {
+                start: &arguments.source,
+                end: &arguments.destination,
+            },
+            partitions,
+            input,
+            Destinations::Reachable,
+        )
+        .and_then(|columns| {
+            graph_reads::publish(&graph_reads::worker(), scratch, &columns, &mut output)
+                .write_graph(Destinations::Reachable)
+        })?;
     Ok((result, output.finish().rows_as_words()))
 }
 
@@ -131,7 +144,6 @@ const CASES: &[(&str, &[PairList], &[PairList])] = &[
 ];
 #[test]
 fn closure_succeeds() {
-    use std::collections::BTreeSet;
     let mut scratch = GraphScratch::default();
     let input = typed(&[CellKind::Number; 2]);
     for &(name, requests, expected) in CASES {
@@ -148,7 +160,7 @@ fn closure_succeeds() {
             .iter()
             .map(|run| run.iter().map(|row| row.to_vec()).collect::<Vec<_>>())
             .collect();
-        check(CLOSURE, name, &expected, &observed);
+        crate::cases::check(CLOSURE, name, &expected, &observed);
     }
     let fan = (0..1024)
         .flat_map(|n| [[0, 2 * n + 1], [2 * n + 1, 2 * n + 2]])
@@ -160,7 +172,7 @@ fn closure_succeeds() {
         .filter_map(|row| row.first())
         .collect::<BTreeSet<_>>();
     let distinct = rows.iter().collect::<BTreeSet<_>>();
-    check(
+    crate::cases::check(
         CLOSURE,
         "interleaved_work_and_output_are_bounded",
         &(1025, 3072, 6144, 3072),
@@ -184,13 +196,13 @@ fn closure_refuses() {
         &mut GraphScratch::default(),
     )
     .expect_err("missing sixth column");
-    check(
+    crate::cases::check(
         CLOSURE,
         "a_missing_column_is_refused",
-        &crate::OperatorFault::NoColumnNamed {
+        &OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
             name: "sixth".to_owned().into(),
             shape: input,
-        },
+        })),
         &result,
     );
 }
@@ -266,7 +278,6 @@ const PARTITION_CASES: &[(&str, &[Request])] = &[
 ];
 #[test]
 fn closure_partitions_succeeds() {
-    use std::collections::BTreeSet;
     let mut scratch = GraphScratch::default();
     let file = typed(&[CellKind::Node, CellKind::Node, CellKind::File]);
     let (file_shape, mut file_rows) = evaluate_at(
@@ -277,12 +288,13 @@ fn closure_partitions_succeeds() {
         &mut scratch,
     )
     .expect("file partitions");
-    let kinds = ryo_table::table::service::columns(&file_shape)
+    let kinds = file_shape
+        .as_ref()
         .iter()
         .map(|column| column.kind)
         .collect::<Vec<_>>();
     file_rows.sort_unstable();
-    check(
+    crate::cases::check(
         PARTITIONS,
         "file_partitions_keep_reused_node_ids_separate",
         &(
@@ -300,7 +312,8 @@ fn closure_partitions_succeeds() {
                 evaluate_at(&input, "to", edges, keys, &mut scratch).expect("valid request");
             let output_width = 2 + keys.len();
             assert_eq!(
-                ryo_table::table::service::columns(&shape)
+                shape
+                    .as_ref()
                     .iter()
                     .map(|column| column.kind)
                     .collect::<Vec<_>>(),
@@ -315,7 +328,7 @@ fn closure_partitions_succeeds() {
                     .collect::<Vec<_>>(),
             );
         }
-        check(PARTITIONS, name, &wanted, &actual);
+        crate::cases::check(PARTITIONS, name, &wanted, &actual);
     }
     let edges = [[1, 2], [2, 3], [1, 4]]
         .into_iter()
@@ -331,7 +344,7 @@ fn closure_partitions_succeeds() {
     )
     .expect("tiny partitions");
     let distinct = rows.iter().collect::<BTreeSet<_>>();
-    check(
+    crate::cases::check(
         PARTITIONS,
         "many_tiny_partitions_bound_work_and_output",
         &(8192, 8192),
@@ -358,13 +371,13 @@ fn closure_partitions_refuses() {
         let input = typed(&vec![CellKind::Number; width]);
         let result = evaluate_at(&input, "to", &[], &[key], &mut GraphScratch::default())
             .expect_err("unavailable declared column");
-        check(
+        crate::cases::check(
             PARTITIONS,
             name,
-            &crate::OperatorFault::NoColumnNamed {
+            &OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
                 name: missing.to_owned().into(),
                 shape: input,
-            },
+            })),
             &result,
         );
     }
@@ -379,14 +392,15 @@ fn domain_closure_service_test_succeeds() {
     let edges: &[&[u64]] = &[&[1, 2, 0, 3], &[2, 4, 0, 8]];
     let (schema, mut rows) = evaluate_at(&input, "to", edges, &["second"], &mut scratch).unwrap();
     assert_eq!(
-        ryo_table::table::service::columns(&schema)
+        schema
+            .as_ref()
             .iter()
             .map(|col| col.name.as_ref())
             .collect::<Vec<_>>(),
         ["second", "from", "to"]
     );
     rows.sort_unstable();
-    check(
+    crate::cases::check(
         OWNER,
         "a_closure_reaches_within_its_keys",
         &vec![vec![3, 1, 2], vec![8, 2, 4]],
@@ -394,7 +408,7 @@ fn domain_closure_service_test_succeeds() {
     );
     let (_, mut unkeyed) = evaluate_at(&input, "to", edges, &[], &mut scratch).unwrap();
     unkeyed.sort_unstable();
-    check(
+    crate::cases::check(
         OWNER,
         "an_unkeyed_closure_is_one_partition",
         &vec![vec![1, 2], vec![1, 4], vec![2, 4]],
@@ -404,10 +418,22 @@ fn domain_closure_service_test_succeeds() {
 
 #[test]
 fn domain_physical_plan_collections_kernels_reach_item_test_succeeds() {
-    check(
+    crate::cases::check(
         "crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/reach/item_test.rs",
         "a_union_does_not_run_it",
         &Ok(false),
         &crate::test_dispatch::union_entered("operators.kernel.closure"),
+    );
+}
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &crate::cases::operator_calls(),
+        operator_sample!(Closure, super::factory::new),
+        OperatorName::Closure,
+        &[0],
+        crate::cases::projected(&[("parent", CellKind::Node), ("child", CellKind::Node)]),
+        Recipe::Read,
     );
 }

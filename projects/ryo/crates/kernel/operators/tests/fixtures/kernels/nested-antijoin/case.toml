@@ -1,0 +1,131 @@
+corpus_revision = "02bd8715b296f24da01b8053a408e056f1d28e23"
+engine_revision = "6b98339006bb50a6964696cec27444284fff5d0c"
+operator = "nested-antijoin"
+producer = "Hand-computed file-local relation difference on distinct group numbers."
+workload = "Probe a private antijoin with three driver keys and unwind its restricted left frame."
+schema = "Data groups 4, 8, 9 and 12 have values 4, 3, 4 and 1. The driver restricts the four data rows to groups 4, 8, 9. Removing matches with value 4 leaves 8. Removing 8 from the driver leaves 4 and 9."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "5875ecc7f804ed7c3bac0b35c5a25a3a075dd511159c273a05f2cd20c370c2a2"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "39df5ca4644e49143b967936a6c94988bee8113fb0e1162dab63a9c56731601e"
+
+[components]
+"kernel.restricted-anti" = "src/kernels/concepts/restricted/service.rs"
+
+[operations]
+"policy.nested" = 1
+"kernel.restricted-anti" = 1
+
+[[points]]
+operation = "kernel.restricted-anti"
+point = "ryo_operators::kernels::concepts::restricted::service::finish_restricted_anti"
+calls = 1
+counts = { rows_in = 3 }
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.nested"
+point = "operators.policy.bind_sets"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.policy.finish_anti_owned"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.nested"
+point = "operators.policy.paired_columns"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.policy.selection"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.policy.single_source"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.policy.writers"
+# Gather the left keys, project the filtered rows and write the antijoin output.
+calls = 3
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.policy.resolve_input"
+calls = 3
+counts = {}
+outcomes = { Fact = 3 }
+
+[[points]]
+operation = "policy.nested"
+point = "operators.admission.decision"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.scan.empty_input"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.scan.general"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.nested"
+point = "operators.scan.scan"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.nested"
+point = "operators.scan.select_pair"
+calls = 1
+counts = {}
+outcomes = { Fallback = 1 }
+
+[[points]]
+operation = "policy.nested"
+point = "operators.columns.active_pair"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.columns.recorder"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.policy.kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[expected_outputs]
+"policy.nested" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"kernel.restricted-anti" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

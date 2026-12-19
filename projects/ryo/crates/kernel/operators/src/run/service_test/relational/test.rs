@@ -1,32 +1,51 @@
 //! Group aggregation in the operator worker.
 #![cfg(test)]
-use crate::run::concepts::resources::service as groups;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
+use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
+use crate::run::concepts::row_groups::schema::Groups;
+use crate::run::concepts::row_groups::service_test as grouping;
+use crate::test_streams::{node, relation};
 use crate::test_tables::TestTable;
-use crate::test_worker as builder;
-use crate::{NodeTable, OperatorCall, PlanInput};
+use crate::{
+    operands::types::CountedRows, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::AntijoinArguments, operator_catalog::types::GroupCountArguments,
+    operator_catalog::types::GroupDigestArguments, operator_catalog::types::OperatorCall,
+    prepare::types::PlanInput, run::types::NodeTable, test_streams, test_worker as run_factory,
+};
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use rustc_hash::FxHasher;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, DirectSlice, RowNumber, ShapeColumn};
+use std::cell::Cell;
+use std::hash::Hasher as _;
+
+#[derive(Clone, Copy)]
+struct CountingGroupCursor<'a>(&'a Cell<u32>);
+
+impl ColumnReadServicePort for CountingGroupCursor<'_> {
+    fn at(&self, row: RowNumber) -> CellWord {
+        self.0.set(self.0.get() + 1);
+        u64::from(u32::from(row) % 7).into()
+    }
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
+    }
+}
 
 /// Count actual column accesses during hashing and during equality against the group's first row.
 #[test]
 fn groups_read_each_key_cell_once_per_insert_and_compare() {
-    use crate::run::concepts::row_groups::schema::Groups;
-    use ryo_table::{CellWord, ColumnRead, RowNumber};
-    use std::cell::Cell;
-    #[derive(Clone, Copy)]
-    struct Cursor<'a>(&'a Cell<u32>);
-    impl ColumnRead for Cursor<'_> {
-        fn at(&self, row: RowNumber) -> CellWord {
-            self.0.set(self.0.get() + 1);
-            u64::from(u32::from(row) % 7).into()
-        }
-    }
     let hits = Cell::new(0);
-    let keys = [Cursor(&hits); 3];
+    let keys = [CountingGroupCursor(&hits); 3];
     let mut groups = Groups::<()>::default();
+    let grouping = crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default());
+    let projected = grouping::project_keys(&grouping, &keys);
     for row in 0_u32..1000 {
         assert_eq!(
-            groups::position(&mut groups, &keys, row.into()).0,
+            projected.position(&mut groups, row.into()).0,
             usize::try_from(row % 7).unwrap()
         );
     }
@@ -35,18 +54,19 @@ fn groups_read_each_key_cell_once_per_insert_and_compare() {
     let mut collided = Groups::<()>::default();
     for row in [0_u32, 1, 7, 8] {
         assert_eq!(
-            groups::position_hashed(
-                &mut collided,
-                &keys,
-                row.into(),
-                crate::run::concepts::row_groups::schema::GroupHash(99),
-            )
-            .0,
+            projected
+                .position_hashed(
+                    &mut collided,
+                    row.into(),
+                    crate::run::concepts::row_groups::schema::GroupHash(99),
+                )
+                .0,
             usize::try_from(row % 7).unwrap()
         );
     }
     assert_eq!(
-        groups::ordered(collided)
+        collided
+            .into_iter()
             .map(|record| u32::from(record.first))
             .collect::<Vec<_>>(),
         [0, 1]
@@ -56,7 +76,6 @@ fn groups_read_each_key_cell_once_per_insert_and_compare() {
 /// First rows own group order when counts, distinct counts and digests are published.
 #[test]
 fn groups_answer_as_the_tip() {
-    use std::hash::Hasher as _;
     let shape = Shape::from(vec![
         ShapeColumn {
             name: "group".to_owned().into(),
@@ -70,14 +89,14 @@ fn groups_answer_as_the_tip() {
     let input = TestTable::from_rows(&shape, &[&[7, 3], &[2, 5], &[7, 3], &[7, 9], &[2, 5]]);
     let keys = vec![String::from("group").into()];
     let count = |distinct| {
-        OperatorCall::GroupCount(crate::GroupCountArguments {
+        OperatorCall::GroupCount(GroupCountArguments {
             from: 0.into(),
             keys: keys.clone(),
             count: "n".to_owned().into(),
             distinct,
         })
     };
-    let digest = OperatorCall::GroupDigest(crate::GroupDigestArguments {
+    let digest = OperatorCall::GroupDigest(GroupDigestArguments {
         from: 0.into(),
         keys: keys.clone(),
         distinct: "member".to_owned().into(),
@@ -89,26 +108,23 @@ fn groups_answer_as_the_tip() {
         let mut hashes = values
             .iter()
             .map(|value| {
-                let mut hasher = rustc_hash::FxHasher::default();
+                let mut hasher = FxHasher::default();
                 hasher.write_i64(*value);
                 hasher.finish()
             })
             .collect::<Vec<_>>();
         hashes.sort_unstable();
         hashes.dedup();
-        let mut digest_state = rustc_hash::FxHasher::default();
+        let mut digest_state = FxHasher::default();
         for value in hashes {
             digest_state.write_u64(value);
         }
         digest_state.finish()
     };
     for (operation, rows) in [
+        (count(CountedRows::Every), vec![vec![7, 3], vec![2, 2]]),
         (
-            count(crate::CountedRows::Every),
-            vec![vec![7, 3], vec![2, 2]],
-        ),
-        (
-            count(crate::CountedRows::Distinct("member".to_owned().into())),
+            count(CountedRows::Distinct("member".to_owned().into())),
             vec![vec![7, 2], vec![2, 1]],
         ),
         (
@@ -116,7 +132,9 @@ fn groups_answer_as_the_tip() {
             vec![vec![7, hash(&[3, 9]), 2], vec![2, hash(&[5]), 1]],
         ),
     ] {
-        let mut work = builder::restore(
+        let mut work = run_factory::restore(
+            run_factory::empty_tree(),
+            crate::kernel_fixture::symbols(Off),
             &operation,
             [PlanInput::Relation(0.into())],
             std::slice::from_ref(&shape),
@@ -124,7 +142,7 @@ fn groups_answer_as_the_tip() {
             Off,
         )
         .unwrap();
-        let NodeTable::Materialized(output) = builder::execute(&mut work).unwrap() else {
+        let NodeTable::Materialized(output) = run_factory::execute(&mut work).unwrap() else {
             panic!("missing grouped output")
         };
         assert_eq!(output.rows_as_words(), rows);
@@ -134,26 +152,25 @@ fn groups_answer_as_the_tip() {
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/relational/test.rs";
 
-use crate::test_streams::relational;
-
 #[test]
-fn succeeds() -> Result<(), crate::OperatorFault> {
-    use crate::test_streams::{equals, join, node, project, relation};
-    use ryo_symbols::Intern as _;
-    let mut symbols =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
-    let [r1, r2, alpha, beta] = ["r1", "r2", "a", "b"]
-        .map(|name| u64::from(u32::from(symbols.intern(name.as_bytes().into()))));
-    let anti = OperatorCall::Antijoin(crate::AntijoinArguments {
+fn succeeds() -> Result<(), OperatorFault> {
+    let fixture_words = crate::kernel_fixture::symbols(Off);
+    let mut symbols = fixture_words.layer(&FrozenDictionary::default());
+    let [r1, r2, alpha, beta] = ["r1", "r2", "a", "b"].map(|name| {
+        u64::from(u32::from(
+            fixture_words.intern(&mut symbols, name.as_bytes().into()),
+        ))
+    });
+    let anti = OperatorCall::Antijoin(AntijoinArguments {
         left: 0.into(),
         right: 1.into(),
         left_on: vec!["name".to_owned().into()],
         right_on: vec!["name".to_owned().into()],
     });
     let rows = [("r1", "a"), ("r1", "b"), ("r1", "a")];
-    let bag = relational(
+    let bag = test_streams::relational(
         &[
-            (equals("name", "b"), vec![relation()]),
+            (test_streams::equals("name", "b"), vec![relation()]),
             (anti, vec![relation(), node(0)]),
         ],
         &rows,
@@ -164,7 +181,7 @@ fn succeeds() -> Result<(), crate::OperatorFault> {
         &vec![vec![0, r1, alpha], vec![2, r1, alpha]],
         &bag,
     );
-    let read_view = join(
+    let read_view = test_streams::join(
         "name",
         "name",
         &[
@@ -174,9 +191,9 @@ fn succeeds() -> Result<(), crate::OperatorFault> {
             ("name2", "l", "name"),
         ],
     );
-    let joined = relational(
+    let joined = test_streams::relational(
         &[
-            (project(&["name", "node"]), vec![relation()]),
+            (test_streams::project(&["name", "node"]), vec![relation()]),
             (read_view, vec![relation(), node(0)]),
         ],
         &[("r1", "b"), ("r1", "a"), ("r1", "b")],
@@ -197,8 +214,7 @@ fn succeeds() -> Result<(), crate::OperatorFault> {
 }
 
 /// Filtering before or after the real join yields the same ordered pairs.
-fn filtered_joins([r1, r2, alpha, beta]: [u64; 4]) -> Result<(), crate::OperatorFault> {
-    use crate::test_streams::{equals, join, node, relation};
+fn filtered_joins([r1, r2, alpha, beta]: [u64; 4]) -> Result<(), OperatorFault> {
     let pairs = [
         ("r1", "a"),
         ("r2", "b"),
@@ -208,7 +224,7 @@ fn filtered_joins([r1, r2, alpha, beta]: [u64; 4]) -> Result<(), crate::Operator
         ("r1", "a"),
         ("r2", "b"),
     ];
-    let join_views = join(
+    let join_views = test_streams::join(
         "name",
         "name",
         &[
@@ -219,19 +235,19 @@ fn filtered_joins([r1, r2, alpha, beta]: [u64; 4]) -> Result<(), crate::Operator
             ("right_kind", "r", "kind"),
         ],
     );
-    let before = relational(
+    let before = test_streams::relational(
         &[
-            (equals("kind", "r1"), vec![relation()]),
-            (equals("kind", "r2"), vec![relation()]),
+            (test_streams::equals("kind", "r1"), vec![relation()]),
+            (test_streams::equals("kind", "r2"), vec![relation()]),
             (join_views.clone(), vec![node(0), node(1)]),
         ],
         &pairs,
     )?;
-    let after = relational(
+    let after = test_streams::relational(
         &[
             (join_views, vec![relation(), relation()]),
-            (equals("left_kind", "r1"), vec![node(0)]),
-            (equals("right_kind", "r2"), vec![node(1)]),
+            (test_streams::equals("left_kind", "r1"), vec![node(0)]),
+            (test_streams::equals("right_kind", "r2"), vec![node(1)]),
         ],
         &pairs,
     )?;
@@ -255,47 +271,46 @@ fn filtered_joins([r1, r2, alpha, beta]: [u64; 4]) -> Result<(), crate::Operator
 
 #[test]
 fn refuses() {
-    use crate::test_streams::{equals, join, node, relation};
     let input = [("r1", "a"), ("r1", "b"), ("r1", "a")];
-    let anti = OperatorCall::Antijoin(crate::AntijoinArguments {
+    let anti = OperatorCall::Antijoin(AntijoinArguments {
         left: 0.into(),
         right: 1.into(),
         left_on: vec!["outside".to_owned().into()],
         right_on: vec!["name".to_owned().into()],
     });
-    let missing = |result: Result<Vec<Vec<u64>>, crate::OperatorFault>| match result {
-        Err(crate::OperatorFault::NoColumnNamed { name, .. }) => name.as_ref().to_owned(),
+    let missing = |result: Result<Vec<Vec<u64>>, OperatorFault>| match result {
+        Err(OperatorFault::NoColumnNamed(detail)) => detail.name.as_ref().to_owned(),
         other => panic!("expected missing column, got {other:?}"),
     };
     for (filter, label) in [
         ("b", "nonempty_right_antijoin_checks_first_missing_key"),
         ("zzz", "empty_right_antijoin_never_reads_invalid_left_key"),
     ] {
-        let actual = relational(
+        let actual = test_streams::relational(
             &[
-                (equals("name", filter), vec![relation()]),
+                (test_streams::equals("name", filter), vec![relation()]),
                 (anti.clone(), vec![relation(), node(0)]),
             ],
             &input,
         );
         crate::cases::check(SOURCE, label, &String::from("outside"), &missing(actual));
     }
-    let join_left = join("left_missing", "name", &[("out", "l", "node")]);
-    let rhs_fault = relational(&[(join_left, vec![relation(), relation()])], &input);
+    let join_left = test_streams::join("left_missing", "name", &[("out", "l", "node")]);
+    let rhs_fault = test_streams::relational(&[(join_left, vec![relation(), relation()])], &input);
     crate::cases::check(
         SOURCE,
         "missing_left_key_is_refused_before_candidate_access",
         &String::from("left_missing"),
         &missing(rhs_fault),
     );
-    let join_right = join(
+    let join_right = test_streams::join(
         "name",
         "name",
         &[("out", "l", "node"), ("bad", "r", "right_missing")],
     );
-    let actual = relational(
+    let actual = test_streams::relational(
         &[
-            (equals("name", "zzz"), vec![relation()]),
+            (test_streams::equals("name", "zzz"), vec![relation()]),
             (join_right, vec![relation(), node(0)]),
         ],
         &input,

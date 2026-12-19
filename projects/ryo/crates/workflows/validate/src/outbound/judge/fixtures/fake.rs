@@ -1,87 +1,191 @@
 //! The fake of the `judge` port: what the core's tests stand in for it with.
-
-use super::super::interface::JudgePort;
-use crate::outbound::check::fixtures::fake::{
-    CallLog, CallStep, NoopInstruments, real_check_service,
-};
-use ryo_operators::{CompareService, OperatorCatalogService, OperatorFault, StepCount, StepNumber};
-use ryo_plan::lower::service::LowerEnv;
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
-use ryo_plan::{
-    JudgedQuery, LowerParts, LowerService, PlanError, PlanLoweringError, UnknownKind, WrittenText,
-};
-use ryo_relations::{
-    Catalog as _, CatalogService, DescriptionService, KindVocabularies, KindWord, NameRef,
-    RelationLookup, TermsService,
-};
-use ryo_ryoql::syntax::service::{
-    argument_name_text, operation_name_text, step_spelling_text, written_literal_text,
-    written_relation_text,
-};
-use ryo_ryoql::{
-    ArgumentValue, Attribution, Check as _, CheckError, CheckedQuery, Columns, Condition,
-    Expression, QueryRequest, QueryView, RefusalMessage, RyoQlQuery, SelectedValue,
+use super::super::interface::JudgeOutboundPort;
+use crate::outbound::check::fixtures::fake;
+use crate::outbound::check::fixtures::fake::{CallLog, CallStep, NoopInstruments};
+use ryo_operators::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
+use ryo_operators::run::types::StepCount;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::expansion::concepts as ex;
+use ryo_plan::expansion::interface::ExpansionParts;
+use ryo_plan::lower::concepts as low;
+use ryo_plan::lower::concepts::merge::interface::MergePasses;
+use ryo_plan::lower::errors::{PlanError, PlanLoweringError, UnknownKind, WrittenText};
+use ryo_plan::lower::interface::{LowerServicePort, LowerStages};
+use ryo_plan::lower::types::{JudgedQuery, LowerParts};
+use ryo_plan::partition::concepts as cut;
+use ryo_plan::partition::interface::PartitionServicePort;
+use ryo_plan::passes::concepts::{axis_marks, plan_expressions, reachability, select_marks};
+use ryo_plan::typing::concepts as ty;
+use ryo_plan::typing::interface::TypingServicePort;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::catalog::types::{NameRef, RelationLookup};
+use ryo_relations::description::types::{KindVocabularies, KindWord};
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort as _;
+use ryo_ryoql::check::types::{CheckedQuery, QueryRequest};
+use ryo_ryoql::query_syntax::types::{
+    ArgumentValue, Call, Columns, Condition, Expression, SelectColumn, SelectedValue,
     SourceReference, WrittenOperand,
 };
-use ryo_table::{ColumnName, Shape};
+use ryo_ryoql::query_tokens::types::{Attribution, QuerySpan, QueryView, RefusalMessage};
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::ColumnName;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// Lowering environment used by [`real_lower_service`].
-pub(crate) struct ContractLowerEnv;
+/// Exercise the adapter with a real planner, independent of the validator factory.
+pub(crate) fn real_judge()
+-> impl Fn(&CheckedQuery, &KindVocabularies) -> Result<JudgedQuery, PlanError> + Send + Sync {
+    let lower = real_lower_service();
+    move |checked, kinds| lower.judge(checked, kinds)
+}
 
-impl LowerEnv for ContractLowerEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<NoopInstruments>;
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<NoopInstruments>,
-        NoopInstruments,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<
-        CatalogService,
-        CompareService<NoopInstruments>,
-        NoopInstruments,
-    >;
-    type Typing =
-        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, NoopInstruments>;
-    type Passes = PassesService<NoopInstruments>;
-    type Partition = PartitionService<NoopInstruments>;
-    type Instruments = NoopInstruments;
+/// Assembles the query typing service for contract lowering proofs.
+fn build_typing(kit: NoopInstruments) -> impl TypingServicePort {
+    let sessions = ryo_plan::typing_sessions::factory::new(kit, move || {
+        let checks = || ty::checks::factory::new(kit);
+        let resolve = || ty::resolve::factory::new(checks(), kit);
+        let condition_typing = ty::condition_typing::factory::new(checks(), kit);
+        let select = ty::select::factory::new(checks(), kit, resolve(), condition_typing);
+        let graph = ty::graph::factory::new(checks(), resolve(), kit);
+        let grouping = ty::grouping::factory::new(checks(), resolve(), kit);
+        let pattern_typing = ty::pattern_typing::factory::new(checks(), resolve(), kit);
+        let reshape = ty::reshape::factory::new(checks(), resolve(), kit);
+        let ty_calls = ty::calls::factory::new(
+            checks(),
+            resolve(),
+            kit,
+            graph,
+            grouping,
+            pattern_typing,
+            reshape,
+        );
+        ryo_plan::statement_typing::factory::new(resolve(), kit, select, ty_calls, checks())
+    });
+    let cat = fake::relations(kit);
+    ryo_plan::factory::new(
+        fake::relations(kit),
+        cat.description(),
+        cat.terms(),
+        sessions,
+        kit,
+    )
+}
+
+/// Assembles the partition analysis service for contract lowering proofs.
+fn build_partition(kit: NoopInstruments) -> impl PartitionServicePort {
+    let columns = || cut::columns::factory::new(kit);
+    let anchors = || cut::anchors::factory::new(columns(), kit);
+    let subtree = || cut::subtree::factory::new(columns(), kit);
+    let classify = || cut::classify::factory::new(anchors(), columns(), subtree(), kit);
+    let locality = || cut::locality::factory::new(anchors(), columns(), kit, subtree(), classify());
+    let origin = || cut::origin::factory::new(columns(), kit);
+    let partition_demand = cut::partition_demand::factory::new(columns(), kit, origin());
+    let filters = cut::filters::factory::new(columns(), kit);
+    let crossings =
+        cut::crossings::factory::new(anchors(), kit, partition_demand, columns(), filters);
+    ryo_plan::partition::factory::new(columns(), kit, locality(), anchors(), crossings)
 }
 
 /// Builds a real plan lowering service for adapter contract proofs.
-pub(crate) fn real_lower_service() -> LowerService<ContractLowerEnv> {
-    LowerService::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(NoopInstruments),
-        expand: ryo_plan::ExpansionService::new(
-            CatalogService,
-            OperatorCatalogService::new(NoopInstruments),
-            NoopInstruments,
-        ),
-        kind_check: ryo_plan::KindCheckService::new(
-            CatalogService,
-            CompareService::new(NoopInstruments),
-            NoopInstruments,
-        ),
-        typing: ryo_plan::TypingService::new(
-            CatalogService,
-            DescriptionService,
-            TermsService,
-            NoopInstruments,
-        ),
-        passes: PassesService::new(NoopInstruments),
-        partition: PartitionService::new(NoopInstruments),
-        instruments: NoopInstruments,
-    })
+pub(crate) fn real_lower_service() -> impl LowerServicePort {
+    let kit = NoopInstruments;
+    let catalog = || fake::relations(kit);
+    let operators = || fake::operators(kit);
+
+    let items = ryo_operators::scalar_selection::factory::new(kit);
+    let patterns = ryo_operators::compare::concepts::glob_pattern::factory::new(kit);
+    let globs = ryo_operators::compare::concepts::glob_matching::factory::new(kit, patterns);
+    let scalar = ryo_operators::compare::concepts::scalar_evaluation::factory::new(kit, items);
+    let compare = ryo_operators::compare::factory::new(
+        ryo_operators::compare::concepts::evaluation_binding::factory::new(scalar, globs, kit),
+        kit,
+    );
+
+    let normalization = ryo_plan::lower::concepts::canonical::factory::new(kit);
+    let split = || low::split::factory::new(ex::state::factory::new(kit), kit);
+    let merge = low::merge::factory::new(
+        ex::state::factory::new(kit),
+        MergePasses {
+            bases: low::projection_bases::factory::new(catalog(), kit),
+            widening: low::cse::factory::new(kit, normalization.clone()),
+            interner: low::step_intern::factory::new(kit, normalization.clone()),
+            projections: low::unfold::factory::new(kit, normalization.clone()),
+            split: split(),
+        },
+        operators(),
+        kit,
+        normalization.clone(),
+    );
+
+    let arguments = ryo_plan::arguments::factory::new(kit);
+    let parsers = ryo_plan::parsers::factory::new(arguments.clone(), kit);
+    let text = ryo_plan::text_ops::factory::new(arguments.clone(), parsers.clone(), kit);
+    let calls = ryo_plan::operators::factory::new(arguments.clone(), parsers, text, kit);
+    let conditions = ex::select_conditions::factory::new(kit);
+    let scopes = ex::state::factory::new(kit);
+    let fragments = ex::fragment_statements::factory::new(kit, conditions.clone(), scopes.clone());
+    let expand = ryo_plan::expansion::factory::new(
+        ExpansionParts {
+            relations: ex::relations::factory::new(catalog(), kit),
+            pack: ex::pack::factory::new(kit, scopes.clone()),
+            fragments: fragments.clone(),
+            conditions: conditions.clone(),
+            joins: ex::join::factory::new(kit, conditions, fragments),
+            scopes,
+        },
+        operators(),
+        arguments,
+        calls,
+        kit,
+    );
+
+    let kind_check = ryo_plan::kind_check::factory::new(catalog(), compare, kit);
+    let typing = build_typing(kit);
+
+    let expressions = || plan_expressions::factory::new(kit);
+    let analysis = || reachability::factory::new(kit, expressions());
+    let axes = axis_marks::factory::new(kit, expressions(), analysis());
+    let selects = select_marks::factory::new(kit, analysis());
+    let passes = ryo_plan::passes::factory::new(kit, expressions(), axes, selects);
+    let partition = build_partition(kit);
+
+    let columns = || cut::columns::factory::new(kit);
+    let anchors = || cut::anchors::factory::new(columns(), kit);
+    let subtree = || cut::subtree::factory::new(columns(), kit);
+    let classify = || cut::classify::factory::new(anchors(), columns(), subtree(), kit);
+    let locality = cut::locality::factory::new(anchors(), columns(), kit, subtree(), classify());
+    let pushdown = cut::pushdown::factory::new(
+        ex::state::factory::new(kit),
+        columns(),
+        cut::origin::factory::new(columns(), kit),
+        kit,
+        locality,
+    );
+    let stages = LowerStages {
+        cut_filters: pushdown,
+        reachability: split(),
+        query_packs: low::judge::factory::new(kit),
+        interner: low::step_intern::factory::new(kit, normalization),
+        programs: ryo_operators::prepare::concepts::logical_program::factory::new(kit),
+    };
+
+    let parts = LowerParts {
+        merge,
+        expand,
+        kind_check,
+        typing,
+        passes,
+        partition,
+    };
+    ryo_plan::lower::factory::new(kit, parts, stages)
 }
 
 /// Checks raw RyoQL text through the real front checker for judge contract fixtures.
 pub(crate) fn checked_query_from(source: &str) -> CheckedQuery {
     let text = RyoQlQuery::try_from(QueryView::from(source)).expect("contract query parses");
-    real_check_service()
+    fake::real_check_service()
         .check(QueryRequest {
             text,
             hosted: Vec::new(),
@@ -120,7 +224,7 @@ impl ObservedJudge {
 
 /// Scripted fake together with a handle for inspecting observed `judge` calls.
 pub(crate) struct ScriptedJudge {
-    /// The `JudgePort` fake instance.
+    /// The `JudgeOutboundPort` fake instance.
     fake: JudgeFake,
     /// Recorded `judge` invocations in call order.
     observed: Arc<Mutex<Vec<ObservedJudge>>>,
@@ -140,12 +244,13 @@ impl ScriptedJudge {
 
 /// Looks up the column names exposed by a built-in catalog, hosted, or named relation.
 fn relation_columns(relation: &str, checked: &CheckedQuery) -> Option<Vec<String>> {
-    if let RelationLookup::Found(rel) = CatalogService.relation_named(NameRef::from(relation)) {
+    let catalog = fake::relations(NoopInstruments);
+    if let RelationLookup::Found(rel) = catalog.relation_named(NameRef::from(relation)) {
         return Some(
-            CatalogService
+            catalog
                 .columns(rel)
                 .iter()
-                .map(|&col| <&str>::from(CatalogService.column_name(col)).to_owned())
+                .map(|&col| <&str>::from(catalog.column_name(col)).to_owned())
                 .collect(),
         );
     }
@@ -184,7 +289,7 @@ fn collect_kind_words(conditions: &[Condition], out: &mut Vec<String>) {
                     (&filter.left, &filter.right)
                     && col.column.as_ref() == "kind"
                 {
-                    out.push(<&str>::from(written_literal_text(lit)).to_owned());
+                    out.push(lit.as_ref().to_owned());
                 }
             }
             Condition::Any(groups) => {
@@ -201,15 +306,14 @@ fn collect_kind_words(conditions: &[Condition], out: &mut Vec<String>) {
 fn check_typed_steps(checked: &CheckedQuery) -> Result<HashMap<String, Vec<String>>, PlanError> {
     let mut typed_cols: HashMap<String, Vec<String>> = HashMap::new();
     for step in &checked.linked.steps {
-        let step_name = <&str>::from(step_spelling_text(&step.name.0)).to_owned();
+        let step_name = step.name.0.as_ref().to_owned();
         let Expression::Select(select) = &step.expression else {
             continue;
         };
         let SourceReference::Relation(rel) = &select.from.reference else {
             continue;
         };
-        let Some(available) = relation_columns(<&str>::from(written_relation_text(rel)), checked)
-        else {
+        let Some(available) = relation_columns(rel.as_ref(), checked) else {
             continue;
         };
         let kept = match &select.columns {
@@ -223,9 +327,9 @@ fn check_typed_steps(checked: &CheckedQuery) -> Result<HashMap<String, Vec<Strin
 
 /// Validates listed select columns against `available` and returns the kept column names.
 fn check_selected_columns(
-    listed: &[ryo_ryoql::SelectColumn],
+    listed: &[SelectColumn],
     available: &[String],
-    span: ryo_ryoql::QuerySpan,
+    span: QuerySpan,
 ) -> Result<Vec<String>, PlanError> {
     let mut kept = Vec::new();
     for item in listed {
@@ -246,13 +350,15 @@ fn check_selected_columns(
 
 /// Checks `project` call arguments against `input_cols`, reporting admission failures.
 fn check_project_columns(
-    call: &ryo_ryoql::Call,
+    call: &Call,
     index: usize,
     input_cols: &[String],
 ) -> Result<Vec<String>, PlanError> {
-    let Some(ArgumentValue::List(requested)) = call.arguments.iter().find_map(|arg| {
-        (<&str>::from(argument_name_text(&arg.name)) == "columns").then_some(&arg.value)
-    }) else {
+    let Some(ArgumentValue::List(requested)) = call
+        .arguments
+        .iter()
+        .find_map(|arg| (arg.name.as_ref() == "columns").then_some(&arg.value))
+    else {
         return Ok(Vec::new());
     };
     let mut projected = Vec::new();
@@ -260,16 +366,16 @@ fn check_project_columns(
         let ArgumentValue::Text(lit) = entry else {
             continue;
         };
-        let col_name = <&str>::from(written_literal_text(lit));
+        let col_name = lit.as_ref();
         if !input_cols.iter().any(|candidate| candidate == col_name) {
             return Err(PlanError::Admission {
                 step: StepNumber::from(index),
                 origin: Attribution::Unlocated,
                 span: call.span,
-                fault: OperatorFault::NoColumnNamed {
+                fault: OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
                     name: ColumnName::from(col_name.to_owned()),
                     shape: Shape::from(Vec::new()),
-                },
+                })),
             });
         }
         projected.push(col_name.to_owned());
@@ -281,15 +387,13 @@ fn check_project_columns(
 fn check_root_admission(checked: &CheckedQuery) -> Result<(), PlanError> {
     let mut root_cols: HashMap<String, Vec<String>> = HashMap::new();
     for (index, step) in checked.root.steps.iter().enumerate() {
-        let step_name = <&str>::from(step_spelling_text(&step.name.0)).to_owned();
+        let step_name = step.name.0.as_ref().to_owned();
         match &step.expression {
             Expression::Select(select) => {
                 let SourceReference::Relation(rel) = &select.from.reference else {
                     continue;
                 };
-                let Some(available) =
-                    relation_columns(<&str>::from(written_relation_text(rel)), checked)
-                else {
+                let Some(available) = relation_columns(rel.as_ref(), checked) else {
                     continue;
                 };
                 let kept = match &select.columns {
@@ -307,19 +411,16 @@ fn check_root_admission(checked: &CheckedQuery) -> Result<(), PlanError> {
                 drop(root_cols.insert(step_name, kept));
             }
             Expression::Call(call) => {
-                if <&str>::from(operation_name_text(&call.name)) != "project" {
+                if call.name.as_ref() != "project" {
                     continue;
                 }
-                let from_step = call.arguments.iter().find_map(|arg| {
-                    (<&str>::from(argument_name_text(&arg.name)) == "from").then_some(&arg.value)
-                });
+                let from_step = call
+                    .arguments
+                    .iter()
+                    .find_map(|arg| (arg.name.as_ref() == "from").then_some(&arg.value));
                 let input_cols = match from_step {
-                    Some(ArgumentValue::Step(name)) => {
-                        root_cols.get(<&str>::from(step_spelling_text(&name.0)))
-                    }
-                    Some(ArgumentValue::Word(word)) => root_cols.get(<&str>::from(
-                        ryo_ryoql::syntax::service::word_text_text(word),
-                    )),
+                    Some(ArgumentValue::Step(name)) => root_cols.get(name.0.as_ref()),
+                    Some(ArgumentValue::Word(word)) => root_cols.get(word.as_ref()),
                     _ => None,
                 };
                 if let Some(cols) = input_cols {
@@ -368,7 +469,7 @@ fn judge_in_memory(
     let typed_cols = check_typed_steps(checked)?;
     check_root_admission(checked)?;
 
-    let emit_step = <&str>::from(step_spelling_text(&checked.root.emit.step.0));
+    let emit_step = checked.root.emit.step.0.as_ref();
     if emit_step.is_empty() {
         return Err(PlanError::MissingEmit);
     }
@@ -377,7 +478,7 @@ fn judge_in_memory(
             .root
             .steps
             .iter()
-            .any(|step| <&str>::from(step_spelling_text(&step.name.0)) == emit_step)
+            .any(|step| step.name.0.as_ref() == emit_step)
     {
         return Err(PlanError::Unplanned(PlanLoweringError::UnknownStep(
             WrittenText::from(emit_step.to_owned()),
@@ -428,7 +529,7 @@ pub(crate) struct JudgeFake {
 }
 
 impl JudgeFake {
-    /// Builds a genuine in-memory fake satisfying the `JudgePort` contract without `LowerService`.
+    /// Builds a genuine in-memory fake satisfying the `JudgeOutboundPort` contract without `LowerService`.
     pub(crate) fn in_memory() -> Self {
         Self::in_memory_with_log(None).into_fake()
     }
@@ -462,7 +563,7 @@ impl JudgeFake {
     }
 }
 
-impl JudgePort for JudgeFake {
+impl JudgeOutboundPort for JudgeFake {
     fn judge(
         &self,
         checked: &CheckedQuery,

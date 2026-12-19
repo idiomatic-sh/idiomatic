@@ -1,9 +1,8 @@
 //! `Row_writer` data and conversions.
+use crate::cells::types::FileId;
 
 /// Borrowed spelling supplied by a row writer.
 pub(super) type ReportSpelling<'a> = &'a str;
-/// UTF-8 bytes supplied by a writer for a fixed row kind.
-pub(super) type RowKindBytes<const N: usize> = [u8; N];
 
 /// What a parser or a reader says about a file, borrowed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,11 +42,25 @@ impl From<RowKind> for &'static str {
         value.0
     }
 }
-/// Attach the checked row kind representation.
-pub(super) const fn wrap_row_kind(value: ReportSpelling<'static>) -> RowKind {
-    RowKind(value)
-}
 /// Attach the checked report text representation.
 pub(super) const fn wrap_report_text(value: ReportSpelling<'_>) -> ReportText<'_> {
     ReportText(value)
+}
+
+/// Origin of a partial report in a typed batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReportScope {
+    /// Applies to the entire project.
+    Project,
+    /// Applies to one file.
+    File(FileId),
+}
+
+/// A scoped report ready to send to the relation's destination.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartialReport<'a> {
+    /// All project rows of the specified kind are affected.
+    Project(ReportText<'a>, Missing),
+    /// Only the named file's rows are affected.
+    File(FileId, ReportText<'a>, Missing),
 }

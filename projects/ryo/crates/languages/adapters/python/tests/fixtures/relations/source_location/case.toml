@@ -1,0 +1,34 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "a9d1d79491b855d73c629dbf4245e21b21a228dacf0263c9a3ed1e191bc2362d"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "11b568dcfb5d8cf12d7f8884de28847757057d81e3437d4549419f5500b583ff"
+
+[components]
+"fill.source_location" = "src/domain/relations/collections/relations/source_location/item.rs"
+
+[operations]
+"fill.source_location" = 1
+
+[[points]]
+operation = "fill.source_location"
+point = "ryo_python::domain::relations::collections::relations::source_location::item::SourceLocationItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"fill.source_location" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.source_location"
+point = "relations.cells.encode-row"
+calls = 22
+counts = {}

@@ -1,0 +1,30 @@
+corpus_revision = "25088076dc871088f95fc80ad1bb20ad38032b6e"
+engine_revision = "25088076dc871088f95fc80ad1bb20ad38032b6e"
+producer = "Public in-process cache contract. Updating a key moves its replacement to the newest slot."
+workload = "Construct an in-process SDK cache and check each snapshot after the construction clock closes."
+schema = "Each line starts with a scope tag. Expected rows list all records in oldest-first order after each write."
+
+[[files]]
+path = "updates.txt"
+roles = ["input"]
+sha256 = "29fa461f268593fd70c9e35c4028a7267d7b63bf4f6983d0de4ce579096422d9"
+
+[[files]]
+path = "reads.expected"
+roles = ["expected"]
+sha256 = "0dcf755247f52a26f16c1cb25eccf58fed57a54f072dc35469ce61d0a490a545"
+
+[components]
+"sdk.cache.memory" = "src/resources/query/cache/entry.rs"
+
+[operations]
+"sdk.cache.memory" = 1
+
+[[points]]
+operation = "sdk.cache.memory"
+point = "sdk.cache.memory"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"sdk.cache.memory" = ["initial-and-replaced-records"]

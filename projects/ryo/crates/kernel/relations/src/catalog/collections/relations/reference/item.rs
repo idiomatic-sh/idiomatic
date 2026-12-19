@@ -1,17 +1,23 @@
 //! The `reference` relation: a name used where it is not declared.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::Reference;
 
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `reference`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct Reference;
+impl RelationDeclaration for Declaration {
+    type Item = Reference;
+}
 
 /// The declaration of `reference`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! reference {
+    (@marker) => {
+        /// `reference`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Reference;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -49,5 +55,3 @@ macro_rules! reference {
         }
     };
 }
-
-reference!(row_types);

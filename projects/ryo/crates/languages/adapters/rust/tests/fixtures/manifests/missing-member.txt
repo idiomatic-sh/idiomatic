@@ -1,0 +1,2 @@
+[[File("Cargo.toml"), Span(Point { line: 1, column: 1 }, Point { line: 1, column: 1 }), Name("file-origin"), Name("parse"), Name("cargo-manifest"), Name("unreadable-manifest"), Name("failed to load manifest for workspace member `member-a/Cargo.toml`: member-a/Cargo.toml")]]
+partials None

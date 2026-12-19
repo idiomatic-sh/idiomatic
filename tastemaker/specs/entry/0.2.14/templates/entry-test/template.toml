@@ -1,0 +1,140 @@
+description = "A function's test: what the function promises its caller, as rows of cases."
+why = "Proves what a user of the product gets, one row of `CASES` for each case: the input the user gives, one case word, and the answer it returns or the error variant it ends with. The runners are the author's, one for each case word the table has rows of (`test-runners-match-rows`), so a case is a row and nothing else is a test (`test-shape`), a row states its expectation (`case-expectation`), and a function with no row to prove has not been written (`unit-cases`)."
+content = '''
+//! Exercise {{ resource }} {{ part }} through its handle.
+
+compile_error!("TM: import Case, CaseName, Expect, Word and run for the case table");
+
+type Input = compile_error!("TM: supply the input type");
+type Value = compile_error!("TM: supply the expected value type");
+type Failure = compile_error!("TM: supply the failure type");
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName(compile_error!("TM: name the successful case")),
+        word: Word::Succeeds,
+        input: compile_error!("TM: construct a valid input"),
+        expect: Expect::Value(compile_error!("TM: specify the exact expected value")),
+    },
+];
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    let sdk = compile_error!("TM: construct the SDK once through crate::factory::new with all selected workflows and typed inputs");
+    let handle = compile_error!("TM: select the {{ resource }} {{ part }} handle from sdk through its exported contract");
+    handle.{{ part }}(input)
+}
+{% if scaffold | default(false) %}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+{% endif %}
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource, captured from the path of the entry's part; the directory's own name where the part has no resource." }
+part = { type = "identifier", from = "directory-name", description = "The entry's directory name: the function's name." }
+
+[[scenarios]]
+id = 'example-entry'
+scenario = 'The rendered template passes.'
+given.file = 'src/resources/greeting/show/entry_test.rs'
+given.params = { resource = 'greeting', part = 'show' }
+given.files.'src/resources/greeting/show/entry_test.rs' = '''
+//! What `greeting show` promises its caller, one row of `CASES` for each case it has.
+
+use crate::cases::{Case, Word, run};
+
+/// What a row gives the function: the input the user gives.
+type Input = ();
+/// What the function answers when it succeeds.
+type Value = ();
+/// Why the function ends in error.
+type Failure = ();
+
+/// The rows of this function's cases: a name, one case word, the input the user gives, and the answer it returns or the error variant it ends with.
+const CASES: &[Case<Input, Value, Failure>] = &[];
+
+/// Calls `greeting show` on one input; the author states it.
+fn subject(input: Input) -> Result<Value, Failure> {
+    let operation = GreetingWorkflow::new("hello");
+    super::composition::build(operation).show(input)
+}
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template, such as its rows.'
+given.file = 'src/resources/greeting/show/entry_test.rs'
+given.params = { resource = 'greeting', part = 'show' }
+given.files.'src/resources/greeting/show/entry_test.rs' = '''
+//! What `greeting show` promises its caller, one row of `CASES` for each case it has.
+
+use crate::cases::{Case, Expect, Word, run};
+
+/// What a row gives the function: the input the user gives.
+type Input = ();
+/// What the function answers when it succeeds.
+type Value = ();
+/// Why the function ends in error.
+type Failure = ();
+
+/// The rows of this function's cases: a name, one case word, the input the user gives, and the answer it returns or the error variant it ends with.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: "a name is accepted",
+        word: Word::Succeeds,
+        input: || (),
+        expect: Expect::Value(()),
+    },
+];
+
+/// Calls `greeting show` on one input; the author states it.
+fn subject(input: Input) -> Result<Value, Failure> {
+    let operation = GreetingWorkflow::new("hello");
+    super::composition::build(operation).show(input)
+}
+
+/// The `succeeds` rows: the function answers what the row expects. Template-owned.
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+given.file = 'src/resources/greeting/show/entry_test.rs'
+given.params = { resource = 'greeting', part = 'show' }
+then.findings = [
+  { rule = 'entry-test#count', path = '.' },
+]
+
+[[scenarios]]
+id = 'no-cases-table'
+scenario = 'The function has no table of cases.'
+given.file = 'src/resources/greeting/show/entry_test.rs'
+given.params = { resource = 'greeting', part = 'show' }
+given.files.'src/resources/greeting/show/entry_test.rs' = '''
+//! What `greeting show` promises its caller, one row of `CASES` for each case it has.
+
+use crate::cases::{Case, Word, run};
+
+/// What a row gives the function: the input the user gives.
+type Input = ();
+/// What the function answers when it succeeds.
+type Value = ();
+/// Why the function ends in error.
+type Failure = ();
+
+/// Calls `greeting show` on one input; the author states it.
+fn subject(input: Input) -> Result<Value, Failure> {
+    let operation = GreetingWorkflow::new("hello");
+    super::composition::build(operation).show(input)
+}
+'''
+then.findings = [
+  { rule = 'entry-test#template', path = 'src/resources/greeting/show/entry_test.rs' },
+]

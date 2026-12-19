@@ -1,6 +1,6 @@
 // Mapping/star arguments, malformed Unicode text and escaped percent have distinct complete summaries.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, FormatParseExpectedRow, expected_rows, file, name, node, number, span,
 };
 

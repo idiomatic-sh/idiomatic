@@ -1,4 +1,7 @@
 //! Pattern components and compiled state shared by the two glob evaluators.
+use regex::bytes::RegexSet;
+use std::ops::Range;
+use std::sync::Arc;
 /// A pattern read as three pieces one after the other: what precedes an alternative, the alternative, what follows it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Alternated<'a> {
@@ -27,6 +30,10 @@ pub(crate) enum Negation {
     Negated,
 }
 
+/// A bracket expression beginning at a byte offset in the current alternative.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ClassOpen<'a>(pub Alternated<'a>, pub GlobIndex);
+
 /// Where a class closes, and whether it is negated.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ClassClose {
@@ -53,15 +60,15 @@ pub(crate) struct Subject<'a>(pub &'a str);
 
 /// The text of a glob.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct GlobText<'a>(pub &'a str);
+pub struct GlobText<'a>(pub &'a str);
 
 /// The authored glob and a literal that must occur in every matching subject.
-#[derive(Clone, Debug)]
-pub(crate) struct OwnedGlobText {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnedGlobText {
     /// The original glob when its pattern needs interpretation.
-    pub pattern: AuthoredGlob,
+    pub(crate) pattern: AuthoredGlob,
     /// Byte range of the longest mandatory literal used to reject a subject early.
-    pub required: std::ops::Range<GlobIndex>,
+    pub(crate) required: Range<GlobIndex>,
 }
 
 /// A character of the text.
@@ -92,11 +99,11 @@ pub(crate) enum GlobMatch {
 
 /// A set of patterns made ready for repeated text comparisons.
 #[derive(Clone, Debug)]
-pub(crate) struct TextGlobProgram {
+pub struct TextGlobProgram {
     /// Alternatives representable by one regex set.
-    pub compiled: regex::bytes::RegexSet,
+    pub(crate) compiled: RegexSet,
     /// Remaining patterns evaluated by the glob interpreter.
-    pub interpreted: std::sync::Arc<[OwnedGlobText]>,
+    pub(crate) interpreted: Arc<[OwnedGlobText]>,
 }
 
 /// Whether a character belongs to a class.
@@ -117,5 +124,5 @@ pub(crate) struct RegexFragment(pub &'static str);
 pub(crate) struct GlobRegex(pub String);
 
 /// Exact source retained while an interpreted glob is prepared for reuse.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AuthoredGlob(pub Box<str>);

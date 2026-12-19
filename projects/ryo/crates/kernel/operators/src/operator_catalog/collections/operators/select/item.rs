@@ -1,84 +1,128 @@
-//! Arguments and recipe helpers of the select operator.
-use super::types::{SelectArguments, Selection};
-use crate::compare::types::Scalar;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::{ColumnNumber, Shape};
+//! Catalog operations and row dispatch for select.
+use crate::compare::types::{
+    ExpressionColumn, Function, PlanConstant, PlanExpression, PlanNumber, SourceAlias,
+};
+use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort;
+use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
+use crate::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec};
+use crate::operands::types::SelectedColumns;
+use crate::operands::types::StepInputs;
+use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
+use crate::operator_catalog::types::SelectArguments;
+use instrumentation::Instruments as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &SelectArguments) -> StepInputs {
+fn inputs(arguments: &SelectArguments) -> StepInputs {
     StepInputs(arguments.sources.iter().map(|source| source.step).collect())
 }
 
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(
-    arguments: &SelectArguments,
-    shapes: &[&Shape],
-) -> Result<Shape, OperatorFault> {
-    crate::operator_catalog::concepts::select_execution::service::projected(arguments, shapes)
-}
-
-/// The prepared predicate used for native input and early-stop decisions.
-pub(crate) fn condition(selection: &Selection) -> &Scalar {
-    &selection.condition
-}
-
-/// Matcher-free recipes can be shared as read-only data by the entire compatible graph.
-pub(crate) fn matcher(selection: &Selection) -> Option<&crate::compare::types::BoundComparison> {
-    crate::compare::service::matcher(&selection.condition).or_else(|| {
-        selection
-            .values
-            .iter()
-            .find_map(crate::compare::service::matcher)
-    })
-}
-
-/// Give only the retained worker step private 2-bit answer pages for its literal matchers.
-pub(crate) fn retain_answers(
-    selection: &mut Selection,
-    bank: &mut crate::compare::types::AnswerBank,
-) {
-    crate::compare::service::retain(&mut selection.condition, bank);
-    selection
-        .values
-        .iter_mut()
-        .for_each(|value| crate::compare::service::retain(value, bank));
-}
-
-/// Fork the regex engines and retain the owner's exact resolved columns and literal IDs.
-pub(crate) fn fork(selection: &Selection) -> Selection {
-    Selection {
-        admission: selection.admission.clone(),
-        candidates: selection.candidates.clone(),
-        multiplicity: selection.multiplicity,
-        condition: crate::compare::service::fork(&selection.condition),
-        values: selection
-            .values
-            .iter()
-            .map(crate::compare::service::fork)
-            .collect(),
+fn shape(arguments: &SelectArguments, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
+    if inputs.len() != arguments.sources.len() {
+        return Err(OperatorFault::MissingInput);
     }
-}
-
-/// A keyed select projects only source columns, so its requested output key
-/// can constrain its originating input without changing any predicate.
-pub(crate) fn mapped(
-    select: &Selection,
-    column: ColumnNumber,
-) -> Option<super::types::ProjectedColumn> {
-    if !select
-        .values
-        .iter()
-        .all(|value| matches!(value, Scalar::Column(..)))
-    {
-        return None;
-    }
-    let Ok(index) = usize::try_from(u32::from(column)) else {
-        return None;
+    let sources = arguments.sources.iter().zip(inputs);
+    let bind_column = |reference: &ExpressionColumn| {
+        let mut matched_source = None;
+        for (source, shape) in sources.clone() {
+            if !matches!(reference.alias, SourceAlias::Unwritten)
+                && reference.alias != source.alias
+                && !(inputs.len() == 1 && matches!(source.alias, SourceAlias::Unwritten))
+            {
+                continue;
+            }
+            matched_source = Some(*shape);
+            if let Some(column) = shape
+                .as_ref()
+                .iter()
+                .find(|column| column.name == reference.column)
+            {
+                return Ok(column.kind);
+            }
+        }
+        if matches!(reference.alias, SourceAlias::Unwritten) {
+            return Ok(CellKind::Symbol);
+        }
+        Err(match matched_source {
+            Some(shape) => OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+                name: reference.column.clone(),
+                shape: shape.clone(),
+            })),
+            None => OperatorFault::MissingInput,
+        })
     };
-    crate::operator_catalog::concepts::select_execution::service::projected_column(
-        select.values.get(index)?,
-    )
+    let projection = match &arguments.columns {
+        SelectedColumns::All => {
+            let mut output = Vec::new();
+            for column in inputs.iter().flat_map(AsRef::as_ref) {
+                if !output
+                    .iter()
+                    .any(|prior: &ShapeColumn| prior.name == column.name)
+                {
+                    output.push(column.clone());
+                }
+            }
+            output
+        }
+        SelectedColumns::Items(selected) => selected
+            .as_ref()
+            .iter()
+            .map(|item| {
+                let kind = match &item.value {
+                    PlanExpression::Column(reference) => bind_column(reference)?,
+                    PlanExpression::Number(PlanNumber::Whole(_)) => CellKind::Number,
+                    PlanExpression::Literal(PlanConstant::Text(_)) => CellKind::Symbol,
+                    PlanExpression::Literal(_) | PlanExpression::Number(_) => {
+                        return Err(OperatorFault::WrongBinding);
+                    }
+                    PlanExpression::Call(call) => {
+                        match (call.function, call.arguments.as_slice()) {
+                            (Function::IntegerSuccessor, _)
+                            | (
+                                Function::Matches,
+                                [_, PlanExpression::Literal(PlanConstant::Text(_))],
+                            )
+                            | (
+                                Function::GlobAny,
+                                [
+                                    _,
+                                    PlanExpression::Literal(PlanConstant::Text(_))
+                                    | PlanExpression::List(_),
+                                ],
+                            ) => CellKind::Flag,
+                            _ => CellKind::Symbol,
+                        }
+                    }
+                    PlanExpression::And(_)
+                    | PlanExpression::Compare(_)
+                    | PlanExpression::In(_)
+                    | PlanExpression::List(_)
+                    | PlanExpression::Not(_)
+                    | PlanExpression::NotIn(_)
+                    | PlanExpression::Or(_) => CellKind::Flag,
+                };
+                Ok(ShapeColumn {
+                    name: item.name.clone(),
+                    kind,
+                })
+            })
+            .collect::<Result<_, OperatorFault>>()?,
+    };
+    Ok(Shape::from(projection))
 }
 
-item!(Select, SelectArguments);
+item!(SelectItem, Select, SelectArguments);
+
+impl<'scan, Worker: SelectionScanServicePort<'scan>> SelectKernelServicePort<'scan> for Worker {
+    fn select_rows(self, spec: SelectSpec<'_>) -> Result<(), OperatorFault> {
+        self.observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                if matches!(self.empty_input(), ScanReadiness::Empty(_)) {
+                    return Ok(());
+                }
+                self.scan(spec)
+            })
+    }
+}

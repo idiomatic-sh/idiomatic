@@ -1,10 +1,18 @@
-//! Intermediate assembly payload handed to [`crate::load::service::programs`].
+//! Intermediate assembly payload handed to [`crate::load::types::Programs`].
 
-use crate::load::types::{AdmittedRecord, RefusedRule, RuleCoverage, RuleRefusal};
-use ryo_operators::{OperatorFault, PreparedProgram, RuleOrdinal};
-use ryo_plan::{BindingSlice, Plan, PlanEmit, StepNodes, WorkerRule};
-use ryo_symbols::{FrozenDictionary, TextId};
-use ryo_table::Count;
+use crate::load::errors::RuleRefusal;
+use crate::load::types::AdmittedRecord;
+use crate::load::types::CompactCatalog;
+use crate::load::types::RefusedRule;
+use crate::load::types::RuleCoverage;
+use crate::load::types::SharedLoadedPlan;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::lower::types::StepNodes;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextId;
 use std::sync::Arc;
 
 /// Output of preparing the shared logical graph for all valid rules inside `Lower::logical`.
@@ -15,53 +23,19 @@ pub(crate) struct SharedPlanBuild {
     pub nodes: StepNodes,
 }
 
-/// Pre-preparation classification for one non-observed rule in original request order.
-pub(crate) enum CandidateSlot {
-    /// Already refused before shared preparation (parse, module, unplanned, or missing emit).
-    Refused {
-        /// Original request ordinal.
-        rule: RuleOrdinal,
-        /// Reason the rule was refused.
-        refusal: RuleRefusal,
-    },
-    /// Planned rule with a written emit included in the shared preparation batch.
-    Ready {
-        /// Original request ordinal.
-        rule: RuleOrdinal,
-        /// Index into `Plan::rules`.
-        plan_pos: Count,
-        /// Dense worker ordinal and binding index within the shared batch.
-        dense: Count,
-    },
-}
-
-/// Partitioned request-order candidate slots paired with the dense workers to prepare together.
-pub(crate) struct ClassifiedCandidates {
-    /// Pre-preparation slots in original request order.
-    pub slots: Vec<CandidateSlot>,
-    /// Worker descriptors passed to a single shared `Lower::logical` + `Prepare::prepare` call.
-    pub workers: Vec<WorkerRule>,
-}
-
-/// Coverage record paired with the binding slice it describes.
-pub(crate) struct SliceRuleCoverage {
-    /// Binding slice covered by `coverage`.
-    pub slice: BindingSlice,
-    /// Reachability and negative dependency coverage for `slice`.
-    pub coverage: RuleCoverage,
-}
-
 /// Admitted rule record, coverages, and remapped emit descriptor produced by shared assembly.
 pub(crate) struct PreparedRuleAdmission {
     /// Admitted rule payload sharing the load's prepared graph.
     pub record: AdmittedRecord,
-    /// Coverage for the ordinary cut and each eligible file slice.
-    pub coverage: Vec<SliceRuleCoverage>,
-    /// Emit descriptor with `step` remapped to the shared prepared graph's node address.
-    pub emit: PlanEmit,
+    /// Reachability for the original rule.
+    pub ordinary: RuleCoverage,
+    /// Additional coverage when a file slice is proved safe.
+    pub sliced: Option<RuleCoverage>,
+    /// New shared graph address for the existing emit descriptor.
+    pub emit_step: StepNumber,
 }
 
-/// Outcome of one rule in original request order produced by `LoadService::assemble_load`.
+/// Outcome of one rule in original request order produced by `AssemblyService::assemble_load`.
 pub(crate) struct AssembledEntry {
     /// Original request ordinal used by all rule reads.
     pub rule: RuleOrdinal,
@@ -75,10 +49,12 @@ pub(crate) struct AssembledLoad {
     pub symbols: FrozenDictionary,
     /// Reserved empty-spelling NULL identity.
     pub absent: TextId,
-    /// Lowered catalog plans.
-    pub catalogs: Vec<Plan>,
+    /// Compacted catalog plans with deduplicated operator call pools.
+    pub catalogs: Vec<CompactCatalog>,
     /// Ordered load entries for reported rules.
     pub entries: Vec<AssembledEntry>,
     /// Ordered refusals for reported rules.
     pub refused: Vec<RefusedRule>,
+    /// Shared load-time prepared graph retained for zero-copy reuse in `BindService::bind`.
+    pub shared_build: Option<SharedLoadedPlan>,
 }

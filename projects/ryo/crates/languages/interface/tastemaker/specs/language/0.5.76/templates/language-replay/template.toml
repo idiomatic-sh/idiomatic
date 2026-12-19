@@ -1,0 +1,40 @@
+description = "Register this provider's captures with the replay runner."
+why = "The conformance target accepts replay arguments. Its provider owns the selectors, production calls and independent answers."
+content = '''
+use ryo_replay::{ReplayError, Suite};
+{% if scaffold | default(false) %}
+pub(crate) type Provider = compile_error!("TM: supply the measured RowProvider used by the relation checker and replays");
+{% endif -%}
+
+pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
+{% if scaffold | default(false) %}
+    let mut suite = Suite::from_env(std::io::stdout())?;
+    let fixtures = std::path::Path::new(manifest_dir).join("tests/fixtures");
+    suite.run::<compile_error!("TM: bind the provider ReplayCase with its independent oracle")>(
+        fixtures.join(compile_error!("TM: supply the captured case.toml path relative to tests/fixtures")),
+    )?;
+    suite.finish()
+{% endif -%}
+}
+'''
+
+[given]
+file = "tests/support/replay.rs"
+
+[[scenarios]]
+id = "present"
+scenario = "The provider registers the captured workload."
+given.files.'tests/support/replay.rs' = '''
+use ryo_replay::{ReplayError, Suite};
+
+pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
+    let mut suite = Suite::from_env(std::io::stdout())?;
+    suite.run::<ReadCase>(std::path::Path::new(manifest_dir).join("tests/fixtures/read/case.toml"))?;
+    suite.finish()
+}
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "Every provider must supply its replay registration."
+then.findings = [{ rule = "language-replay#count", path = "." }]

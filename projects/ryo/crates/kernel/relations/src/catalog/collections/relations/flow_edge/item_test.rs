@@ -1,10 +1,10 @@
 //! Typed item contract for `flow-edge`.
-use super::super::interface::RelationsItem as _;
-use super::item::{FlowEdge, FlowEdgeRow};
+use super::item::Declaration;
+use crate::catalog::schema::FlowEdgeRow;
 
-use crate::Symbol;
-use crate::{FileId, Integer};
-use ryo_table::CellWord;
+use crate::cells::types::{FileId, Integer};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::CellWord;
 
 #[test]
 fn flow_edge_preserves_typed_columns() {
@@ -15,7 +15,7 @@ fn flow_edge_preserves_typed_columns() {
         CellWord::from(4_u64),
         CellWord::from(5_u64),
     ];
-    let actual = FlowEdge::words(FlowEdgeRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(FlowEdgeRow {
         source: Integer::from(1_i64),
         target: Integer::from(2_i64),
         edge_kind: Symbol::from(3_u32),

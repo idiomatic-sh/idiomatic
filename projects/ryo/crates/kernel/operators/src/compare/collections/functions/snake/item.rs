@@ -1,27 +1,35 @@
 //! Snake text construction for query expressions.
+use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem};
+use crate::compare::types::{Function, LiteralText, ScalarText};
+use crate::observation::interface::ObservationServicePort;
+use crate::operator_catalog::errors::OperatorFault;
 use heck::ToSnakeCase as _;
+use instrumentation::Instruments as _;
+
 /// Transform one spelling using the same Unicode-aware case rules as the source evaluator.
-pub(crate) fn make(
-    value: crate::compare::types::ScalarText<'_>,
-) -> crate::compare::types::LiteralText {
+fn make(value: ScalarText<'_>) -> LiteralText {
     value.0.to_snake_case().into()
 }
 
-use super::super::interface::{FunctionOperation, FunctionsItem};
-
 /// The scalar implementation registered for this function.
-pub(crate) struct SnakeItem;
-impl FunctionsItem for SnakeItem {
-    const NAME: crate::compare::types::Function = crate::compare::types::Function::Snake;
-    const OPERATION: FunctionOperation = FunctionOperation::MakeText(|operands, scratch| {
-        let [value] = operands else {
-            return Err(crate::operator_catalog::errors::OperatorFault::WrongBinding);
+pub(super) struct SnakeItem<Owner>(pub(super) Owner);
+impl<Owner: ObservationServicePort> FunctionsItem for SnakeItem<Owner> {
+    const NAME: Function = Function::Snake;
+    fn apply(&self, input: FunctionInput<'_>) -> Result<FunctionResult, OperatorFault> {
+        let FunctionInput::Write(operands, scratch) = input else {
+            return Err(OperatorFault::WrongTest);
         };
-        scratch.0 = String::from(make(crate::compare::types::ScalarText(
-            &String::from_utf8_lossy((*value).into()),
-        )))
-        .into_bytes();
-        Ok(())
-    });
-    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::SNAKE;
+        self.0.operation_observer().measure(
+            concat!(module_path!(), stringify!(::), stringify!(write)).into(),
+            || {
+                let [value] = operands else {
+                    return Err(OperatorFault::WrongBinding);
+                };
+                scratch.0 =
+                    String::from(make(ScalarText(&String::from_utf8_lossy((*value).into()))))
+                        .into_bytes();
+                Ok(FunctionResult::Written)
+            },
+        )
+    }
 }

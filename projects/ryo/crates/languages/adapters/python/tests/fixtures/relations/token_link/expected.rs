@@ -1,5 +1,5 @@
 // Exact IDs/spans reuse the independently frozen syntax_tree/input.py fixture.
-use super::super::contract::{
+use super::super::reading::{
     Expected, TokenLinkExpectedRow, expected_rows, file, name, node, span,
 };
 /// Expected `TokenLink` rows for these inputs.

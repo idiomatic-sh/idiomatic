@@ -1,0 +1,183 @@
+description = "A production constructor uses the arguments it receives."
+why = "A constructor signature alone can hide a disconnected dependency. Check each input of an inherent new or from_parts or a module-level factory constructor in the selected roles. Look for a production expression that reads its binding in that constructor. For a qualified macro returned directly by a factory, count only bare input names forwarded as named argument values. Its owning spec checks the macro contract. A wildcard, a test-only reference, a direct drop and a discarded let binding do not count. This syntactic check cannot prove value flow, distinguish every shadowed binding, expand macros or establish that a given operation actually ran."
+
+query = '''
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let children = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*([^()]*,\s*)?test\s*(,[^()]*)?\))\s*\z");
+let under-test = axis(from=test-only, relation="syntax-child", direction=descendant, domain=nodes);
+let test-descendants = select related as id from under-test;
+let inactive = union(left=test-only, right=test-descendants);
+let live = antijoin(left=children, right=inactive, left-on=["id"], right-on=["id"]);
+let implementations = select id from nodes where kind = "impl";
+let trait-impls = select l.parent as id from "syntax-child" as l join "syntax-tree" as r on l.child = r.id where r.kind = "for-kw";
+let inherent = antijoin(left=implementations, right=trait-impls, left-on=["id"], right-on=["id"]);
+let owners = select r.id as id from inherent as l join live as r on l.id = r.parent where r.kind = "assoc-item-list";
+let members = select r.id as id from owners as l join live as r on l.id = r.parent where r.kind = "fn";
+let modules = select id from nodes where kind = "source-file" and glob_any(file, "{factory.rs,**/factory.rs}");
+let factories = select r.id as id from modules as l join live as r on l.id = r.parent where r.kind = "fn";
+let methods = union(left=members, right=factories);
+let named = select l.id as id from methods as l join "defines" as r on l.id = r.id where glob_any(r.name, "{new,from_parts}");
+let args = select l.parent as owner, r.id as id, r.kind as kind from live as l join live as r on l.id = r.parent where l.kind = "param-list";
+let receivers = select owner as id from args where kind = "self-param";
+let constructors = antijoin(left=named, right=receivers, left-on=["id"], right-on=["id"]);
+let slots = select l.id as owner, r.id as id from constructors as l join args as r on l.id = r.owner where r.kind = "param";
+let patterns = select id from live where kind = "ident-pat";
+let bindings = axis(from=slots, relation="syntax-child", direction=descendant, domain=patterns);
+let labels = select l.id as slot, l.owner as owner, r.id as ident from bindings as l join live as r on l.related = r.parent where r.kind = "name";
+let words = select l.slot as slot, l.owner as owner, r.child as token from labels as l join "syntax-child" as r on l.ident = r.parent;
+let inputs = select l.slot as slot, l.owner as owner, r.text as name from words as l join "syntax-tree" as r on l.token = r.id where r.kind = "ident";
+let paths = select l.id as id, r.id as path from live as l join live as r on l.id = r.parent where l.kind = "path-expr" and r.kind = "path";
+let reads = select l.id as id, r.target as name from paths as l join "reference" as r on l.path = r.occurrence;
+let discards = select l.parent as id from live as l join live as r on l.parent = r.id where l.kind = "wildcard-pat" and r.kind = "let-stmt";
+let called = select l.parent as id from live as l join reads as r on l.id = r.id where glob_any(r.name, "{drop,std::mem::drop,core::mem::drop}");
+let drops = select l.id as id from called as l join nodes as r on l.id = r.id where r.kind = "call-expr";
+let ignored = union(left=discards, right=drops);
+let removed = axis(from=ignored, relation="syntax-child", direction=descendant, domain=reads);
+let uses = antijoin(left=reads, right=removed, left-on=["id"], right-on=["related"]);
+let bodies = select l.id as owner, r.id as id from constructors as l join live as r on l.id = r.parent where r.kind = "block-expr";
+let contained = axis(from=bodies, relation="syntax-child", direction=descendant, domain=uses);
+let expressions = select l.owner as owner, r.name as name from contained as l join uses as r on l.related = r.id;
+let factory-bodies = select b.owner as owner, b.id as id from bodies as b join factories as f on b.owner = f.id;
+let blocks = select b.owner as owner, n.id as id from factory-bodies as b join live as n on b.id = n.parent where n.kind = "stmt-list";
+let tails = select b.owner as owner, n.id as id from blocks as b join live as n on b.id = n.parent where n.kind = "macro-expr";
+let sites = select t.owner as owner, n.id as id from tails as t join live as n on t.id = n.parent where n.kind = "macro-call";
+let heads = select s.id as site, n.id as path from sites as s join live as n on s.id = n.parent where n.kind = "path";
+let qualified = select h.site as site from heads as h join "reference" as r on h.path = r.occurrence where matches(r.target, "^[a-zA-Z_][a-zA-Z_0-9]*::[a-zA-Z_][a-zA-Z_0-9]*$");
+let trees = select s.site as site, n.id as id from qualified as s join live as n on s.site = n.parent where n.kind = "token-tree";
+let tokens = select t.site as site, e.ordinal as pos, e.child as id from trees as t join "syntax-child" as e on t.id = e.parent;
+let macro-words = select t.site as site, t.pos as pos, w.kind as kind, w.text as text from tokens as t join "syntax-tree" as w on t.id = w.id where w.kind != "whitespace" and w.kind != "comment";
+let pairs = select a.site as site, a.pos as first, b.pos as last, a.text as lhs, b.text as rhs, b.kind as kind from macro-words as a join macro-words as b on a.site = b.site where a.pos < b.pos;
+let separated = select p.site as site, p.first as first, p.last as last from pairs as p join macro-words as w on p.site = w.site where p.first < w.pos and w.pos < p.last;
+let adjacent = antijoin(left=pairs, right=separated, left-on=["site","first","last"], right-on=["site","first","last"]);
+let fields = select site, last from adjacent where (lhs = "(" or lhs = ",") and kind = "ident";
+let colons = select a.site as site, a.last as pos from adjacent as a join fields as f on a.site = f.site and a.first = f.last where a.rhs = ":";
+let arguments = select a.site as site, a.last as pos, a.rhs as name from adjacent as a join colons as c on a.site = c.site and a.first = c.pos where a.kind = "ident";
+let values = select v.site as site, v.name as name from arguments as v join adjacent as a on v.site = a.site and v.pos = a.first where a.rhs = "," or a.rhs = ")";
+let forwarded = select s.owner as owner, v.name as name from sites as s join values as v on s.id = v.site;
+let used = union(left=expressions, right=forwarded);
+let unused = antijoin(left=inputs, right=used, left-on=["owner","name"], right-on=["owner","name"]);
+let lost = select slot as id from unused;
+let unnamed = antijoin(left=slots, right=inputs, left-on=["id"], right-on=["slot"]);
+let wildcards = select id from live where kind = "wildcard-pat";
+let skipped = axis(from=slots, relation="syntax-child", direction=descendant, domain=wildcards);
+let ignored-inputs = select id from skipped;
+let empty = select id from unnamed;
+let absent = union(left=empty, right=ignored-inputs);
+let missing = union(left=lost, right=absent);
+let findings = select r.file as file, r.span as span from missing as l join nodes as r on l.id = r.id;
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "constructor discards an input"
+help = "Store the dependency on the component, use it to assemble its children or remove an unnecessary parameter."
+
+[given]
+include = ["**/factory.rs", "**/service.rs", "**/adapter.rs", "**/use_case.rs", "**/item.rs"]
+
+[[scenarios]]
+id = "unused-kit"
+scenario = "For a qualified macro returned directly by a factory, count only bare input names forwarded as named argument values. Its owning spec checks the macro contract. A wildcard, unused name, ignored value, test-only read or a use in a different method cannot establish a production input."
+given.files.'src/service.rs' = '''
+struct ReadService;
+impl ReadService { fn new<I: Instruments>(_kit: I) -> Self { Self } }
+struct WriteService;
+impl WriteService { fn new(_: impl Instruments) -> Self { Self } }
+struct ScanService;
+impl ScanService { fn new<I: Instruments>(input: I) -> Self { Self } fn other(input: I) { consume(input) } }
+struct BuildService;
+impl BuildService { fn new<I: Instruments>(kit: I) -> Self { let _ = kit; Self } }
+struct LoadService;
+impl LoadService { fn new<I: Instruments>(kit: I) -> Self { drop(kit); Self } }
+struct IndexService;
+impl IndexService { fn new<I: Instruments>(kit: I) -> Self { #[cfg(test)] observe(kit); Self } }
+struct CopyService<I>(I);
+impl<I: Instruments> CopyService<I> { fn new(kit: I) -> Self { Self(kit) } }
+'''
+then.findings = [
+  { path = "src/service.rs", line = 2 },
+  { path = "src/service.rs", line = 4 },
+  { path = "src/service.rs", line = 6 },
+  { path = "src/service.rs", line = 8 },
+  { path = "src/service.rs", line = 10 },
+  { path = "src/service.rs", line = 12 },
+]
+
+[[scenarios]]
+id = "injected"
+scenario = "Constructors can store inputs, use renamed parts or pass a borrowed capability to a child."
+given.files.'src/service.rs' = '''
+struct Pond<T, C> { tides: T, gauge: C }
+impl<T: Tides, C: Gauge> Pond<T, C> {
+    fn new(tides: T, gauge: C) -> Self { Self { tides, gauge } }
+    fn from_parts(Parts { lookup: tides, gauge }: Parts<T, C>) -> Self { Self { tides, gauge } }
+}
+impl Meter {
+    fn new(source: &impl Unusual) -> Self { Self(source.read()) }
+}
+impl Outside for Other { fn new(_: usize) -> Self { Self } }
+#[cfg(test)] impl Fixture { fn new(_: bool) -> Self { Self } }
+'''
+given.files.'src/adapter.rs' = 'impl Native { fn new(port: P) -> Self { Self { child: Child::from(port) } } }'
+
+[[scenarios]]
+id = "unfamiliar-collaborator"
+scenario = "Using the kit cannot hide a dropped collaborator of an arbitrary type."
+given.files.'src/adapter.rs' = 'impl Native { fn new(kit: I, lagoon: L) -> Self { Self { kit } } }'
+given.files.'src/use_case.rs' = 'impl Run { fn new(wharf: W) -> Self { std::mem::drop(wharf); Self } }'
+given.files.'src/item.rs' = 'impl Step { fn from_parts(resolver: R) -> Self { Self { resolver: replacement() } } }'
+then.findings = [
+  { path = "src/adapter.rs", line = 1 },
+  { path = "src/use_case.rs", line = 1 },
+  { path = "src/item.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "partial-bundle"
+scenario = "Using one binding does not excuse dropping a sibling from the same pattern."
+given.files.'src/service.rs' = '''
+impl Plan {
+    fn new(Parts { dock, lookup }: Parts) -> Self { Self { dock } }
+    fn from_parts((first, _): (T, L)) -> Self { Self(first) }
+}
+'''
+then.findings = [
+  { path = "src/service.rs", line = 2 },
+  { path = "src/service.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "factory-arguments"
+scenario = "Only a factory forwarding its caller's chosen dependency uses every input."
+given.files.'dock/factory.rs' = 'pub(crate) fn new(lookup: impl Lookup, policy: Policy) -> impl Dock { DockImpl::new(lookup, policy) }'
+given.files.'berth/factory.rs' = 'pub(crate) fn new(lookup: impl Lookup, policy: Policy) -> impl Berth { BerthImpl::new(StoredLookup::new(), policy) }'
+then.findings = [{ path = "berth/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "named-values"
+scenario = "A qualified tail macro receives typed arguments under its own labels."
+given.files.'src/factory.rs' = '''
+pub fn new(chart: C, survey: S) -> Registration {
+    atlas::bind!(NAME, map: chart, register: /* target */ survey)
+}
+'''
+
+[[scenarios]]
+id = "macro-mentions"
+scenario = "Labels, paths, nested syntax and discarded macro results do not forward constructor inputs."
+given.files.'src/factory.rs' = '''
+pub fn new(chart: C, survey: S, recorder: R, port: P) -> Registration {
+    atlas::bind!(map: chart, register: survey, recorder: recorder, port: port);
+    atlas::bind!(chart: substitute, register: survey::other, recorder: (recorder), port: port.field)
+}
+'''
+given.files.'src/other/factory.rs' = 'pub fn new(table: T) -> Registration { bind!(table: table) }'
+then.findings = [
+  { path = "src/factory.rs", line = 1 },
+  { path = "src/factory.rs", line = 1 },
+  { path = "src/factory.rs", line = 1 },
+  { path = "src/factory.rs", line = 1 },
+  { path = "src/other/factory.rs", line = 1 },
+]

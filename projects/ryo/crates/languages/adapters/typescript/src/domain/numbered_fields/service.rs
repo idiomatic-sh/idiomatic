@@ -1,31 +1,68 @@
-//! Implementation of `NumberedFields`: delegates operator/returning/holding rules over sibling slices.
-
-use super::interface::NumberedFields;
-use crate::domain::field_holding::interface::FieldHolding as _;
-use crate::domain::field_holding::service::FieldHoldingService;
-use crate::domain::field_placing::interface::FieldPlacing as _;
-use crate::domain::field_placing::service::FieldPlacingService;
+//! Implementation of `NumberedFieldsServicePort`: delegates operator/returning/holding rules over sibling slices.
+use super::interface::NumberedFieldsServicePort;
+use crate::domain::field_holding::interface::FieldHoldingServicePort;
+use crate::domain::field_placing::interface::FieldPlacingServicePort;
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, Returning};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
+use ryo_language::Instruments;
+use ryo_language::PointName;
 
-/// Stateless service implementing `NumberedFields`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct NumberedFieldsService;
+/// Classifies fields for a single worker.
+#[derive(Clone, Debug)]
+pub(super) struct NumberedFieldsService<I, P, H> {
+    /// Recorder owned by the worker.
+    instruments: I,
+    /// Placement of siblings and markers.
+    placing: P,
+    /// Roles for compound holders.
+    holding: H,
+}
+impl<I, P, H> NumberedFieldsService<I, P, H>
+where
+    I: Instruments,
+    P: FieldPlacingServicePort<Instruments = I>,
+    H: FieldHoldingServicePort<Instruments = I>,
+{
+    /// Bind the worker dependencies.
+    pub(super) const fn new(instruments: I, placing: P, holding: H) -> Self {
+        Self {
+            instruments,
+            placing,
+            holding,
+        }
+    }
+}
+impl<I, P, H> NumberedFieldsServicePort for NumberedFieldsService<I, P, H>
+where
+    I: Instruments,
+    P: FieldPlacingServicePort<Instruments = I>,
+    H: FieldHoldingServicePort<Instruments = I>,
+{
+    type Instruments = I;
+    fn invocation(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Field {
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(NumberedFieldsService.invocation)
+        )));
+        let field = self
+            .placing
+            .placed_nth(family, at, &[Field::Callee, Field::Arguments]);
+        self.instruments.leave(start, &[]);
+        field
+    }
 
-impl NumberedFields for NumberedFieldsService {
     fn field_of_child(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Field {
         let Some(&child) = family.kinds.get(at.0) else {
             return Field::None;
         };
         match child {
-            Kind::Token(_) if FieldPlacingService.operator_of(family) == Some(at) => {
-                Field::Operator
-            }
+            Kind::Token(_) if self.placing.operator_of(family) == Some(at) => Field::Operator,
             Kind::Token(_) | Kind::Extra(_) | Kind::Pattern(_) => Field::None,
             Kind::Node(Node::Decorator) => Field::Decorators,
             Kind::Node(Node::TSTypeAnnotation)
-                if FieldPlacingService.returning(family.holder) == Returning::Returns =>
+                if self.placing.returning(family.holder) == Returning::Returns =>
             {
                 Field::ReturnType
             }
@@ -40,7 +77,12 @@ impl NumberedFields for NumberedFieldsService {
                 Field::SuperTypeArguments
             }
             Kind::Node(Node::TSTypeParameterInstantiation) => Field::TypeArguments,
-            Kind::Node(_) => FieldHoldingService.held(family, at, family.holder, child),
+            Kind::Node(_)
+                if matches!(family.holder, Node::CallExpression | Node::NewExpression) =>
+            {
+                self.invocation(family, at)
+            }
+            Kind::Node(_) => self.holding.held(family, at, family.holder, child),
         }
     }
 }

@@ -1,43 +1,29 @@
 //! Emit optional primitive-literal properties from parser-owned payloads.
-
-use crate::domain::literal_facts::interface::LiteralFacts as _;
-use crate::domain::literal_facts::service::LiteralFactsService;
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::model_view::types::PythonWalk;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
-use ryo_language::TreeRead as _;
-
-use crate::domain::nodes::types::Node as TypedNode;
-use crate::domain::syntax::{service::kind_bits, types::Kind};
+use crate::domain::literal_facts::interface::LiteralFactsServicePort;
+use crate::domain::literal_facts::interface::LiteralProjectionServicePort as _;
+use crate::domain::model_view::types::PythonFile;
+use ryo_language::LiteralProperties;
 
 /// The optional Python primitive-literal reader.
-pub(crate) struct LiteralPropertiesItem;
+pub(super) struct LiteralPropertiesItem<I, W> {
+    /// Worker recorder.
+    instruments: I,
+    /// Worker projection.
+    writer: W,
+}
 
-// The engine fills `literal-properties` from the walked file: every row of the file, once.
-ryo_language::fills! {
-    LiteralPropertiesItem => ryo_language::LiteralProperties, walk(PythonWalk) |file, words, rows| {
-        /// One row of the relation.
-        type Row = <ryo_language::LiteralProperties as ryo_language::RelationsItem>::Row;
-        let memo = &mut file.model.words.get_mut().fixed;
-        let tree = file.syntax.tree;
-        let kind = kind_bits(Kind::Node(TypedNode::Constant));
-        for &id in (file.syntax.table).ids_of_kind(kind) {
-            let Some(place) = NodeService.place_of_id(tree, id) else { continue };
-            if let Some(node) = tree.nodes.get(usize::from(NodeService.index_of(place)))
-                && let Some(found) = LiteralFactsService.properties(*node)
-            {
-                rows.write(Row {
-                    id: NodeService.node_cell(&file.syntax, id),
-                    kind: ModelNamesService.fixed_word(words, memo, found.kind),
-                    zero: found.zero,
-                    empty: found.empty,
-                    boolean: found.boolean,
-                    file: file.syntax.file,
-                    span: NodeService.span_at(&file.syntax, id),
-                });
-            }
+impl<I, W> LiteralPropertiesItem<I, W> {
+    /// Bind the reader at worker construction.
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
+        Self {
+            instruments,
+            writer,
         }
     }
+}
+
+ryo_language::fills! {
+    LiteralPropertiesItem<I, W: LiteralFactsServicePort> => LiteralProperties, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
+            W::Projection::from((&owner.writer,rows)).literal_properties_rows(&file.syntax, &mut file.model.words.get_mut().fixed, words);
+        }
 }

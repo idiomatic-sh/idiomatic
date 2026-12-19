@@ -1,12 +1,12 @@
 //! The library's own tree of a file, in the language's kinds: parses HTML directly with
 //! `swc_html_parser` without touching the production adapter, its schemas, or the file tree.
-
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_bits;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::{Leafness, Walked};
 use ryo_language::Offset;
-use swc_common::{BytePos, Span, input::StringInput};
+use swc_common::input::StringInput;
+use swc_common::{BytePos, Span};
 use swc_html_ast::{Child, Element};
 use swc_html_parser::lexer::Lexer;
 use swc_html_parser::parser::{Parser, ParserConfig};
@@ -30,7 +30,7 @@ fn walk_element(elem: &Element) -> Walked {
     if let Some(fragment) = &elem.content {
         let (frag_start, frag_end) = span_bounds(fragment.span);
         children.push(Walked {
-            kind: kind_bits(Kind::Node(Node::DocumentFragment)),
+            kind: syntax_types::kind_bits(Kind::Node(Node::DocumentFragment)),
             leaf: Leafness::Node,
             start: frag_start,
             end: frag_end,
@@ -38,7 +38,7 @@ fn walk_element(elem: &Element) -> Walked {
         });
     }
     Walked {
-        kind: kind_bits(Kind::Node(Node::Element)),
+        kind: syntax_types::kind_bits(Kind::Node(Node::Element)),
         leaf: Leafness::Node,
         start,
         end,
@@ -53,7 +53,7 @@ fn walk_child(item: &Child) -> Walked {
         Child::DocumentType(doctype) => {
             let (start, end) = span_bounds(doctype.span);
             Walked {
-                kind: kind_bits(Kind::Node(Node::DocumentType)),
+                kind: syntax_types::kind_bits(Kind::Node(Node::DocumentType)),
                 leaf: Leafness::Node,
                 start,
                 end,
@@ -63,7 +63,7 @@ fn walk_child(item: &Child) -> Walked {
         Child::Text(text) => {
             let (start, end) = span_bounds(text.span);
             Walked {
-                kind: kind_bits(Kind::Node(Node::Text)),
+                kind: syntax_types::kind_bits(Kind::Node(Node::Text)),
                 leaf: Leafness::Token,
                 start,
                 end,
@@ -73,7 +73,7 @@ fn walk_child(item: &Child) -> Walked {
         Child::Comment(comment) => {
             let (start, end) = span_bounds(comment.span);
             Walked {
-                kind: kind_bits(Kind::Node(Node::Comment)),
+                kind: syntax_types::kind_bits(Kind::Node(Node::Comment)),
                 leaf: Leafness::Token,
                 start,
                 end,
@@ -104,7 +104,7 @@ pub(crate) fn walked(text: &str) -> Walked {
         |doc| {
             let (doc_start, doc_end) = span_bounds(doc.span);
             vec![Walked {
-                kind: kind_bits(Kind::Node(Node::Document)),
+                kind: syntax_types::kind_bits(Kind::Node(Node::Document)),
                 leaf: Leafness::Node,
                 start: doc_start,
                 end: doc_end,
@@ -113,7 +113,7 @@ pub(crate) fn walked(text: &str) -> Walked {
         },
     );
     Walked {
-        kind: kind_bits(Kind::Node(Node::SourceFile)),
+        kind: syntax_types::kind_bits(Kind::Node(Node::SourceFile)),
         leaf: Leafness::Node,
         start: Offset::from(0_u32),
         end: Offset::from(end),

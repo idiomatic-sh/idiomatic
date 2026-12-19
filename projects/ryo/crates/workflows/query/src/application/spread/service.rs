@@ -1,99 +1,204 @@
-//! Concrete [`ryo_engine::CrossFileSpread`] backed by [`SchedulerPort`] and a measurement kit.
+//! Concrete [`ShardSpreadServicePort`] backed by [`SchedulerOutboundPort`] and a measurement kit.
 
 use super::constants::MAX_CROSS_FILE_SHARDS;
-use super::types::{SpreadCount, SpreadOutcome, SpreadPoint};
-use crate::outbound::scheduler::interface::SchedulerPort;
+use super::interface::{SpreadDispatchServicePort, SpreadServicePort};
+use super::types::{ShardCap, SpreadCount, SpreadOutcome, SpreadPoint};
+use crate::outbound::scheduler::interface::{SchedulerOutboundPort, SpreadRunServicePort as _};
+use crate::outbound::scheduler::types::SelectedScheduler;
+use core::ops::Deref;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_engine::{
-    CrossFileError, CrossFileJobs, CrossFileSpread, JobAnswers, ShardCount, ShardOrdinal,
-};
-use ryo_table::Tables;
+use ryo_engine::cross_file::errors::CrossFileError;
+use ryo_engine::cross_file::types::{ShardCount, ShardOrdinal};
+use ryo_engine::shard_spread::interface::{DispatchServicePort, ShardSpreadServicePort};
+use ryo_engine::shard_spread::types::{CrossFileJobs, JobAnswers};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-/// Dispatches cross-file rule shards across an injected [`SchedulerPort`] and merges shard answers
+/// Dispatches cross-file rule shards across an injected [`SchedulerOutboundPort`] and merges shard answers
 /// in deterministic shard order.
 #[derive(Debug)]
-pub struct SchedulerCrossFileSpread<S, I> {
-    /// Injected worker scheduler.
-    scheduler: S,
+pub(super) struct SpreadService<S, R, I> {
+    /// Injected worker scheduler selection.
+    scheduler: SelectedScheduler<S, R>,
+    /// Optional closed-project cross-file shard cap.
+    cap: ShardCap,
     /// Injected measurement kit.
     instruments: I,
 }
 
-impl<S, I> SchedulerCrossFileSpread<S, I> {
-    /// Creates a cross-file spread adapter over `scheduler` and `instruments`.
-    #[must_use = "pass the constructed SchedulerCrossFileSpread into a CrossFileService composition"]
-    pub const fn new(scheduler: S, instruments: I) -> Self {
+impl<S, R, I> SpreadService<S, R, I>
+where
+    S: Deref<Target: SchedulerOutboundPort> + Send + Sync,
+    R: Deref<Target: SchedulerOutboundPort> + Send + Sync,
+    I: Instruments,
+{
+    /// Creates a cross-file spread adapter over `scheduler`, `cap`, and `instruments`.
+    #[must_use = "pass the constructed SpreadService into a CrossFileService composition"]
+    pub(super) const fn new(
+        scheduler: SelectedScheduler<S, R>,
+        cap: ShardCap,
+        instruments: I,
+    ) -> Self {
         Self {
             scheduler,
+            cap,
             instruments,
         }
     }
+
+    /// Resolves the maximum allowed cross-file shard count honoring `self.cap`.
+    fn max_shards(&self) -> ShardCount {
+        let cap = match self.cap {
+            ShardCap::Unlimited => MAX_CROSS_FILE_SHARDS,
+            ShardCap::Max(limit) => usize::try_from(u32::from(limit))
+                .unwrap_or(MAX_CROSS_FILE_SHARDS)
+                .clamp(1_usize, MAX_CROSS_FILE_SHARDS),
+        };
+        ShardCount::from(u32::try_from(cap).unwrap_or(u32::MAX))
+    }
 }
 
-impl<S, T, I> CrossFileSpread<T> for SchedulerCrossFileSpread<S, I>
+/// Borrowed per-invocation spread handle binding a [`SpreadService`] owner to a shard runner.
+pub(super) struct SpreadWriter<'a, S, R, I, F> {
+    /// Owning spread service.
+    service: &'a SpreadService<S, R, I>,
+    /// Interleaved shard runner closure.
+    run: F,
+}
+
+impl<'a, S, R, I, F> From<(&'a SpreadService<S, R, I>, F)> for SpreadWriter<'a, S, R, I, F> {
+    fn from((service, run): (&'a SpreadService<S, R, I>, F)) -> Self {
+        Self { service, run }
+    }
+}
+
+impl<S, R, T, I> ShardSpreadServicePort<T> for SpreadService<S, R, I>
 where
-    S: SchedulerPort,
+    S: Deref<Target: SchedulerOutboundPort> + Send + Sync,
+    R: Deref<Target: SchedulerOutboundPort> + Send + Sync,
     T: Tables,
     I: Instruments,
 {
-    fn spread(&self, jobs: CrossFileJobs<'_, T>) -> Result<JobAnswers<T>, CrossFileError> {
-        let point = PointName::from(SpreadPoint::CrossFile);
-        let start = self.instruments.enter(point);
+    type Session<'a, F>
+        = SpreadWriter<'a, S, R, I, F>
+    where
+        Self: 'a,
+        F: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<T::Answers>, CrossFileError>
+            + Sync
+            + 'a;
 
-        let group_count = usize::from(jobs.group_count());
+    fn width(&self) -> ShardCount {
+        <Self as SpreadServicePort<T>>::shard_width(self)
+    }
+}
+
+impl<S, R, T, I> SpreadServicePort<T> for SpreadService<S, R, I>
+where
+    S: Deref<Target: SchedulerOutboundPort> + Send + Sync,
+    R: Deref<Target: SchedulerOutboundPort> + Send + Sync,
+    T: Tables,
+    I: Instruments,
+{
+    type Dispatch<'a, F>
+        = SpreadWriter<'a, S, R, I, F>
+    where
+        Self: 'a,
+        F: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<T::Answers>, CrossFileError>
+            + Sync
+            + 'a;
+
+    fn shard_width(&self) -> ShardCount {
+        let raw_slots = match &self.scheduler {
+            SelectedScheduler::Sequential(sched) => u32::from(sched.slots()),
+            SelectedScheduler::Rayon(sched) => u32::from(sched.slots()),
+            SelectedScheduler::Unavailable(_) => 1_u32,
+        };
+        let max_shards =
+            usize::try_from(u32::from(self.max_shards())).unwrap_or(MAX_CROSS_FILE_SHARDS);
+        let slots = usize::try_from(raw_slots)
+            .unwrap_or(MAX_CROSS_FILE_SHARDS)
+            .clamp(1_usize, max_shards);
+        ShardCount::from(u32::try_from(slots).unwrap_or(u32::MAX))
+    }
+}
+
+impl<S, R, T, I, F> DispatchServicePort<T> for SpreadWriter<'_, S, R, I, F>
+where
+    S: Deref<Target: SchedulerOutboundPort> + Send + Sync,
+    R: Deref<Target: SchedulerOutboundPort> + Send + Sync,
+    T: Tables,
+    I: Instruments,
+    F: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<T::Answers>, CrossFileError> + Sync,
+{
+    fn spread(self, jobs: CrossFileJobs) -> Result<JobAnswers<T::Answers>, CrossFileError> {
+        let point = PointName::from(SpreadPoint::CrossFile);
+        let start = self.service.instruments.enter(point);
+
+        let group_count = usize::from(jobs.group_count);
         if group_count == 0_usize {
-            self.instruments
+            self.service
+                .instruments
                 .outcome(point, OutcomeName::from(SpreadOutcome::Empty));
-            self.instruments.leave(start, &[]);
-            return Ok(JobAnswers::new());
+            self.service.instruments.leave(start, &[]);
+            return Ok(JobAnswers::default());
         }
 
-        let shard_total = group_count.clamp(1_usize, MAX_CROSS_FILE_SHARDS);
+        let max_shards =
+            usize::try_from(u32::from(self.service.max_shards())).unwrap_or(MAX_CROSS_FILE_SHARDS);
+        let shard_total = group_count.clamp(1_usize, max_shards);
         let shard_count = ShardCount::from(u32::try_from(shard_total).unwrap_or(u32::MAX));
-        let ordinals: Vec<u32> = (0_usize..shard_total)
-            .map(|idx| u32::try_from(idx).unwrap_or(u32::MAX))
-            .collect();
-
         let counts = [MeasurementCount {
             name: CountName::from(SpreadCount::ShardsIn),
-            value: CountAmount::from(u64::try_from(shard_total).unwrap_or(u64::MAX)),
+            value: CountAmount::from(u64::from(u32::from(shard_count))),
         }];
-
-        let spread_result = self
-            .scheduler
-            .spread(ordinals, |_job_num, shard_raw| {
-                jobs.run_shard(ShardOrdinal::from(shard_raw), shard_count)
-            })
-            .map_err(|_err| CrossFileError::WorkersFailed);
-
-        let shard_answers = match spread_result {
-            Ok(spread) => spread.values,
-            Err(err) => {
-                self.instruments
-                    .outcome(point, OutcomeName::from(SpreadOutcome::Failed));
-                self.instruments.leave(start, &counts);
-                return Err(err);
-            }
+        let instruments = &self.service.instruments;
+        let result = <Self as SpreadDispatchServicePort<T>>::dispatch(self, shard_count);
+        let outcome = if result.is_ok() {
+            SpreadOutcome::Completed
+        } else {
+            SpreadOutcome::Failed
         };
+        instruments.outcome(point, OutcomeName::from(outcome));
+        instruments.leave(start, &counts);
+        result
+    }
+}
 
-        let mut merged = JobAnswers::new();
-        for answer in shard_answers {
-            match answer {
-                Ok(part) => merged.append(part),
-                Err(err) => {
-                    self.instruments
-                        .outcome(point, OutcomeName::from(SpreadOutcome::Failed));
-                    self.instruments.leave(start, &counts);
-                    return Err(err);
-                }
+impl<S, R, T, I, F> SpreadDispatchServicePort<T> for SpreadWriter<'_, S, R, I, F>
+where
+    S: Deref<Target: SchedulerOutboundPort> + Send + Sync,
+    R: Deref<Target: SchedulerOutboundPort> + Send + Sync,
+    T: Tables,
+    I: Instruments,
+    F: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<T::Answers>, CrossFileError> + Sync,
+{
+    fn dispatch(self, width: ShardCount) -> Result<JobAnswers<T::Answers>, CrossFileError> {
+        let ordinals: Vec<u32> = (0_u32..u32::from(width)).collect();
+        let run = self.run;
+        let shards = match &self.service.scheduler {
+            SelectedScheduler::Sequential(sched) => {
+                <S::Target as SchedulerOutboundPort>::SpreadSession::from((
+                    &**sched,
+                    move |_job_num, ordinal| run(ShardOrdinal::from(ordinal), width),
+                ))
+                .spread(ordinals)
             }
+            SelectedScheduler::Rayon(sched) => {
+                <R::Target as SchedulerOutboundPort>::SpreadSession::from((
+                    &**sched,
+                    move |_job_num, ordinal| run(ShardOrdinal::from(ordinal), width),
+                ))
+                .spread(ordinals)
+            }
+            SelectedScheduler::Unavailable(_) => return Err(CrossFileError::WorkersFailed),
         }
+        .map_err(|_err| CrossFileError::WorkersFailed)?;
 
-        self.instruments
-            .outcome(point, OutcomeName::from(SpreadOutcome::Completed));
-        self.instruments.leave(start, &counts);
+        let mut merged = JobAnswers::default();
+        for answer in shards.values {
+            merged += answer?;
+        }
         Ok(merged)
     }
 }

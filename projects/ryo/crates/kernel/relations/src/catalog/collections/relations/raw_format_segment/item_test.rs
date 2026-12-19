@@ -1,9 +1,9 @@
 //! Raw segment identity and malformed-state columns survive typed row encoding.
-use super::super::interface::RelationsItem as _;
-use super::item::{RawFormatSegment, RawFormatSegmentRow};
-use crate::Symbol;
-use crate::{FileId, Flag, Integer, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::RawFormatSegmentRow;
+use crate::cells::types::{FileId, Flag, Integer, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn raw_segment_preserves_identity_and_outcome() {
@@ -23,7 +23,7 @@ fn raw_segment_preserves_identity_and_outcome() {
         CellWord::from(13_u64),
         CellWord::from((0xe_u64 << 32_u32) | 0xf),
     ];
-    let actual = RawFormatSegment::words(RawFormatSegmentRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(RawFormatSegmentRow {
         id: NodeId::from(1_u64),
         segment: NodeId::from(2_u64),
         segment_ordinal: Integer::from(3_i64),

@@ -1,0 +1,27 @@
+description = "Register the crate’s replay modules."
+why = "Compile every service replay into the benchmark target so that its selector can be exercised."
+content = '''
+{% if scaffold | default(false) and (concept is defined or captures.concept | default([])) -%}
+//! Domain replay cases.
+{% for name in captures.concept | default([]) -%}
+pub(crate) mod {{ name }};
+{% endfor -%}
+{% if concept is defined and concept not in (captures.concept | default([])) -%}
+pub(crate) mod {{ concept }};
+{% endif -%}
+{% endif -%}
+'''
+
+[given]
+file = "benches/suites.rs"
+count = { min = 1 }
+
+[[scenarios]]
+id = "modules"
+scenario = "A package can own more than one replay module."
+given.files.'benches/suites.rs' = "pub(crate) mod read; pub(crate) mod store;"
+
+[[scenarios]]
+id = "missing"
+scenario = "A required index cannot be absent."
+then.findings = [{ rule = "replay-index#count", path = "." }]

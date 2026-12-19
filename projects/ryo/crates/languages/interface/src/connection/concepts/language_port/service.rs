@@ -1,27 +1,30 @@
 //! Linked adapter implementation and factory for `LanguagePort`.
-
 use super::constants::{OBSERVATION_RECEIPT_DIFFERS, TWO_LANGUAGES_UNLISTED};
 use super::errors::LanguageError;
-use super::interface::LanguagePort;
+use super::interface::LanguagePortServicePort;
 use super::types::{
     FileNote, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead, RefusedManifest,
 };
-use crate::author::concepts::project_context::interface::ProjectContext as _;
-use crate::author::concepts::project_context::service::ProjectContextService;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
-    Bytes, FilePath, ProjectDependency, ProjectDependencyState, ProjectEntries, ToolMessage,
+    ByteSlice, FilePath, ProjectDependency, ProjectDependencyState, ProjectEntries, ToolMessage,
 };
-use crate::connection::concepts::language_connection::types::LanguageConnection;
-use crate::connection::concepts::languages::types::Languages;
+use crate::connection::concepts::languages::interface::LanguagesServicePort;
 use crate::connection::concepts::manifest::types::ProjectRequest;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
+use crate::connection::concepts::project_rows::interface::ProjectRowsServicePort;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::vocabulary::types::{LinkedName, LinkedNames, UnknownReasons};
+use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use crate::connection::types::Coverage;
+use crate::connection::types::LanguageConnection;
+use crate::project::concepts::linked::interface::LinkedServicePort as _;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_relations::{
-    FieldWord, FixedName, KindVocabularies, KindVocabulary, KindWord, RowWriter, UnknownName,
-};
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::KindVocabularies;
+use ryo_relations::terms::types::UnknownName;
+use std::ffi::OsStr;
+use std::path::Path;
 
 /// Four little-endian bytes encoding a 32-bit language index.
 type LeWordBytes = [u8; 4];
@@ -37,168 +40,217 @@ impl LanguageNumber {
 
 /// Concrete `LanguagePort` service over linked languages and an instruments kit.
 #[derive(Debug)]
-pub struct LanguagePortService<I> {
+pub(super) struct LanguagePortService<L, R, I> {
     /// Ordered linked languages.
-    languages: Languages,
+    languages: L,
+    /// Validated batch delivery.
+    delivery: R,
     /// Measuring adapter injected by the edge.
     instruments: I,
 }
 
-impl<I> LanguagePortService<I>
-where
-    I: Instruments,
+impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instruments>
+    LanguagePortService<L, R, I>
 {
     /// Builds the `LanguagePort` service over the linked languages and measuring kit.
     #[must_use = "discarding the service drops the configured language port"]
-    pub const fn new(languages: Languages, instruments: I) -> Self {
+    pub(super) fn new(languages: L, delivery: R, instruments: I) -> Self {
         Self {
             languages,
+            delivery,
             instruments,
         }
     }
-}
 
-/// Builds a per-language `ProjectRequest` containing only notes authored by `number`.
-fn project_request(project: &ProjectToRead<'_>, number: LanguageNumber) -> ProjectRequest {
-    ProjectRequest {
-        root: project.root.clone(),
-        repository: project.repository,
-        search_scope: project.search_scope.clone(),
-        given_inventory: project.given_inventory.clone(),
-        observed_entries: project.observed_entries.clone(),
-        manifests: project.manifests.to_vec(),
-        files: project.files.to_vec(),
-        notes: project
-            .notes
+    /// Measure normalization only when multiple candidates require sorting.
+    fn normalize_candidates(&self, entries: &mut ProjectEntries) {
+        if entries.0.len() < 2 {
+            return;
+        }
+        let count = CountAmount::from(u64::try_from(entries.0.len()).unwrap_or(u64::MAX));
+        let start = self
+            .instruments
+            .enter(PointName::from(LanguagePoint::ProjectCandidates));
+        entries.0.sort();
+        entries.0.dedup();
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: CountName::from(LanguageCount::Entries),
+                value: count,
+            }],
+        );
+    }
+    /// Check whether the indexed language answers any requested relation.
+    fn language_wants_project(&self, index: LanguageNumber, wanted: &[Relation]) -> ProjectDemand {
+        let Some(language) = self
+            .languages
+            .connections()
+            .get(usize::try_from(u32::from(index)).unwrap_or(usize::MAX))
+        else {
+            return ProjectDemand::Skipped;
+        };
+        if wanted
             .iter()
-            .map(|entry| match entry {
-                FileNote::Written { language, notes } if *language == number => notes.clone(),
-                FileNote::Written { .. } | FileNote::Unwritten => Bytes::default(),
-            })
-            .collect(),
-        wanted: project.wanted.to_vec(),
-    }
-}
-
-/// Runs the per-language project loop and validates receipts and unlisted manifests before draining rows.
-fn run_project(
-    languages: &Languages,
-    project: &ProjectToRead<'_>,
-    symbols: &mut Symbols,
-    rows: &mut (impl RowWriter + ?Sized),
-) -> Result<ProjectAnswer, LanguageError> {
-    let mut buffered = ProjectFileRows::new();
-    let mut refused = Vec::new();
-    let mut unlisted: Vec<FilePath> = Vec::new();
-    let mut consulted: Vec<ProjectDependency> = Vec::new();
-
-    for (index, language) in languages.0.iter().enumerate() {
-        let number = LanguageNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
-        let request = project_request(project, number);
-        let mut resolved = match language.project().project(&request, symbols, &mut buffered) {
-            Ok(resolved) => resolved,
-            Err(error) => {
-                return Err(LanguageError::Manifest {
-                    reason: ToolMessage::from(error.to_string()),
-                });
-            }
-        };
-        if resolved.observed_entries.as_slice()
-            != ProjectContextService.entries(&request.observed_entries)
+            .any(|&relation| language.as_ref().project.coverage(relation) == Coverage::Answers)
         {
-            return Err(LanguageError::Manifest {
-                reason: ToolMessage::from(OBSERVATION_RECEIPT_DIFFERS.to_owned()),
-            });
+            ProjectDemand::Needed
+        } else {
+            ProjectDemand::Skipped
         }
-        consulted.extend(resolved.consulted);
-        if !resolved.unlisted.is_empty() {
-            resolved.unlisted.sort();
-            resolved.unlisted.dedup();
-            if !unlisted.is_empty() && unlisted != resolved.unlisted {
-                return Err(LanguageError::Manifest {
-                    reason: ToolMessage::from(TWO_LANGUAGES_UNLISTED.to_owned()),
-                });
-            }
-            unlisted = resolved.unlisted;
-        }
-        refused.extend(resolved.refused.into_iter().map(|entry| RefusedManifest {
-            language: language.name().clone(),
-            path: entry.path,
-            reason: entry.reason,
-        }));
     }
 
-    consulted.sort_by(|left, right| {
-        let state_key = |state: ProjectDependencyState| match state {
-            ProjectDependencyState::Missing => (0_u8, 0_u128),
-            ProjectDependencyState::Present(fingerprint) => (1_u8, u128::from(fingerprint)),
-        };
-        left.path
-            .cmp(&right.path)
-            .then_with(|| state_key(left.state).cmp(&state_key(right.state)))
-    });
-    consulted.dedup();
-    buffered.drain_into_writer(rows);
+    /// Runs the per-language project loop and validates receipts and unlisted manifests before draining rows.
+    fn run_project(
+        &self,
+        project: &ProjectToRead<'_>,
+        symbols: &mut Symbols,
+        rows: &mut ProjectFileRows,
+    ) -> Result<ProjectAnswer, LanguageError> {
+        let mut buffered = ProjectFileRows::default();
+        let mut verified_receipt = None;
+        let mut refused = Vec::new();
+        let mut unlisted: Vec<FilePath> = Vec::new();
+        let mut consulted: Vec<ProjectDependency> = Vec::new();
+        let mut notes_buf: Vec<ByteSlice<'_>> = Vec::new();
 
-    Ok(ProjectAnswer {
-        refused,
-        unlisted,
-        consulted,
-        observed_entries: ProjectContextService.receipt(project.observed_entries),
-    })
+        for (index, language) in self.languages.connections().iter().enumerate() {
+            let number = LanguageNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
+            if self.language_wants_project(number, project.wanted) == ProjectDemand::Skipped {
+                continue;
+            }
+            fill_language_notes(project.notes, number, &mut notes_buf);
+            let request = borrowed_project_request(project, &notes_buf);
+            let mut resolved =
+                match language
+                    .as_ref()
+                    .project
+                    .project(&request, symbols, &mut buffered)
+                {
+                    Ok(resolved) => resolved,
+                    Err(error) => {
+                        return Err(LanguageError::Manifest {
+                            reason: ToolMessage::from(error.to_string()),
+                        });
+                    }
+                };
+            if resolved.observed_entries.as_slice() != request.observed_entries.as_ref() {
+                return Err(LanguageError::Manifest {
+                    reason: ToolMessage::from(OBSERVATION_RECEIPT_DIFFERS.to_owned()),
+                });
+            }
+            // Reuse a verified answer. No provider runs when the requested relations are unsupported.
+            verified_receipt = Some(resolved.observed_entries);
+            consulted.extend(resolved.consulted);
+            if !resolved.unlisted.is_empty() {
+                resolved.unlisted.sort();
+                resolved.unlisted.dedup();
+                if !unlisted.is_empty() && unlisted != resolved.unlisted {
+                    return Err(LanguageError::Manifest {
+                        reason: ToolMessage::from(TWO_LANGUAGES_UNLISTED.to_owned()),
+                    });
+                }
+                unlisted = resolved.unlisted;
+            }
+            refused.extend(resolved.refused.into_iter().map(|entry| RefusedManifest {
+                language: language.as_ref().identity.name.clone(),
+                path: entry.path,
+                reason: entry.reason,
+            }));
+        }
+
+        consulted.sort_by(|left, right| {
+            let state_key = |state: ProjectDependencyState| match state {
+                ProjectDependencyState::Missing => (0_u8, 0_u128),
+                ProjectDependencyState::Present(digest) => (1_u8, u128::from(digest)),
+            };
+            left.path
+                .cmp(&right.path)
+                .then_with(|| state_key(left.state).cmp(&state_key(right.state)))
+        });
+        consulted.dedup();
+        self.delivery.deliver(buffered, rows);
+
+        Ok(ProjectAnswer {
+            refused,
+            unlisted,
+            consulted,
+            observed_entries: verified_receipt
+                .unwrap_or_else(|| project.observed_entries.as_ref().to_vec()),
+        })
+    }
+}
+/// Populates `out` with borrowed per-file note slices authored by `number`, borrowing `&[]` for others.
+fn fill_language_notes<'a>(
+    notes: &'a [FileNote],
+    number: LanguageNumber,
+    out: &mut Vec<ByteSlice<'a>>,
+) {
+    out.clear();
+    out.reserve(notes.len());
+    for entry in notes {
+        let slice = match entry {
+            FileNote::Written {
+                language,
+                notes: written,
+            } if *language == number => ByteSlice::from(written),
+            FileNote::Written { .. } | FileNote::Unwritten => ByteSlice::from(&[][..]),
+        };
+        out.push(slice);
+    }
 }
 
-impl<I> LanguagePort for LanguagePortService<I>
-where
-    I: Instruments,
+/// Constructs a zero-clone borrowed `ProjectRequest` over `project` and `notes`.
+fn borrowed_project_request<'a>(
+    project: &'a ProjectToRead<'a>,
+    notes: &'a [ByteSlice<'a>],
+) -> ProjectRequest<'a> {
+    ProjectRequest {
+        root: project.root,
+        repository: project.repository,
+        search_scope: project.search_scope,
+        given_inventory: project.given_inventory,
+        observed_entries: project.observed_entries,
+        manifests: project.manifests,
+        files: project.files,
+        notes,
+        wanted: project.wanted,
+    }
+}
+
+/// Whether a linked language declares support for any relation in a project request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProjectDemand {
+    /// Language answers at least one requested project relation.
+    Needed,
+    /// Language answers none of the requested project relations and can be skipped.
+    Skipped,
+}
+
+impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instruments>
+    LanguagePortServicePort for LanguagePortService<L, R, I>
 {
-    fn connections(&self) -> &[LanguageConnection] {
-        &self.languages.0
+    type Walk = L::Walk;
+    type Project = L::Project;
+    type Instruments = I;
+    fn connections(&self) -> &[LanguageConnection<Self::Walk, Self::Project>] {
+        self.languages.connections()
     }
 
     fn kind_vocabularies(&self) -> KindVocabularies {
-        KindVocabularies(
-            self.languages
-                .0
-                .iter()
-                .map(|connection| {
-                    let names = connection.walk().vocabulary();
-                    KindVocabulary {
-                        language: connection.name().clone(),
-                        kinds: names
-                            .kinds
-                            .0
-                            .into_iter()
-                            .map(|name| KindWord::from(<&str>::from(name).to_owned()))
-                            .collect(),
-                        fields: names
-                            .fields
-                            .0
-                            .into_iter()
-                            .map(|name| FieldWord::from(<&str>::from(name).to_owned()))
-                            .collect(),
-                        fixed: names
-                            .fixed
-                            .0
-                            .into_iter()
-                            .map(|name| FixedName::from(<&str>::from(name).to_owned()))
-                            .collect(),
-                    }
-                })
-                .collect(),
-        )
+        self.languages.collect()
     }
 
     fn linked(&self) -> LinkedNames {
         LinkedNames(
             self.languages
-                .0
+                .connections()
                 .iter()
                 .map(|connection| {
                     LinkedName::from(format!(
                         "{} {}",
-                        connection.name().as_ref(),
-                        connection.build().as_ref(),
+                        connection.as_ref().identity.name.as_ref(),
+                        connection.as_ref().identity.build.as_ref(),
                     ))
                 })
                 .collect(),
@@ -209,13 +261,12 @@ where
         &self,
         project: &ProjectToRead<'_>,
         symbols: &mut Symbols,
-        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-        rows: &mut dyn RowWriter,
+        rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::Project));
-        let outcome = run_project(&self.languages, project, symbols, rows);
+        let outcome = self.run_project(project, symbols, rows);
         let consulted_count = match &outcome {
             Ok(answer) => u64::try_from(answer.consulted.len()).unwrap_or(u64::MAX),
             Err(_) => 0_u64,
@@ -235,13 +286,20 @@ where
             .instruments
             .enter(PointName::from(LanguagePoint::ProjectEntries));
         let mut collected = ProjectEntries::default();
-        for (index, language) in self.languages.0.iter().enumerate() {
+        let mut notes_buf: Vec<ByteSlice<'_>> = Vec::new();
+        for (index, language) in self.languages.connections().iter().enumerate() {
             let number = LanguageNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
-            let request = project_request(project, number);
-            language.project().project_entries(&request, &mut collected);
+            if self.language_wants_project(number, project.wanted) == ProjectDemand::Skipped {
+                continue;
+            }
+            fill_language_notes(project.notes, number, &mut notes_buf);
+            let request = borrowed_project_request(project, &notes_buf);
+            language
+                .as_ref()
+                .project
+                .project_entries(&request, &mut collected);
         }
-        collected.0.sort();
-        collected.0.dedup();
+        self.normalize_candidates(&mut collected);
         let entry_count = u64::try_from(collected.0.len()).unwrap_or(u64::MAX);
         self.instruments.leave(
             start,
@@ -255,14 +313,15 @@ where
 
     fn reads_manifest(&self, path: &FilePath) -> ManifestReading {
         let spelling = path.as_ref();
-        let file_name = std::path::Path::new(spelling)
+        let file_name = Path::new(spelling)
             .file_name()
-            .and_then(std::ffi::OsStr::to_str)
+            .and_then(OsStr::to_str)
             .unwrap_or(spelling);
         let basename = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
-        let reads = self.languages.0.iter().any(|connection| {
+        let reads = self.languages.connections().iter().any(|connection| {
             connection
-                .project()
+                .as_ref()
+                .project
                 .manifest_names()
                 .iter()
                 .any(|manifest| <&str>::from(*manifest) == basename)
@@ -278,9 +337,9 @@ where
         let mut reasons: Vec<UnknownName> = Vec::new();
         for &reason in self
             .languages
-            .0
+            .connections()
             .iter()
-            .flat_map(|connection| connection.walk().unknown_reasons())
+            .flat_map(|connection| connection.as_ref().walk.unknown_reasons())
         {
             if !reasons.contains(&reason) {
                 reasons.push(reason);
@@ -290,11 +349,14 @@ where
     }
 }
 
-impl<L> LanguagePort for &L
+impl<L> LanguagePortServicePort for &L
 where
-    L: LanguagePort + ?Sized,
+    L: LanguagePortServicePort + ?Sized,
 {
-    fn connections(&self) -> &[LanguageConnection] {
+    type Instruments = L::Instruments;
+    type Walk = L::Walk;
+    type Project = L::Project;
+    fn connections(&self) -> &[LanguageConnection<Self::Walk, Self::Project>] {
         (**self).connections()
     }
 
@@ -310,8 +372,7 @@ where
         &self,
         project: &ProjectToRead<'_>,
         symbols: &mut Symbols,
-        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-        rows: &mut dyn RowWriter,
+        rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         (**self).project(project, symbols, rows)
     }

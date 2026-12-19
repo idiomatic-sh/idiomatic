@@ -1,0 +1,23 @@
+description = "Keep collection traits in the shared interface."
+why = "Member data files hold values. A collection contract belongs beside the collection so all members can depend on it."
+query = '''
+let misplaced = select file, span from "defines" where kind = "trait";
+emit misplaced subject file key(span);
+'''
+[diagnostic]
+primary = "span"
+message = "This collection data file declares a trait."
+help = "Declare the shared contract in the collection's interface.rs."
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "data"
+scenario = "Data and trait implementations are allowed."
+given.files.'types.rs' = 'struct Fee; impl Copy for Fee {}'
+
+[[scenarios]]
+id = "trait"
+scenario = "A member cannot put the contract in its data."
+given.files.'flat/types.rs' = 'pub(crate) trait FeeItem {}'
+then.findings = [{ path = "flat/types.rs", line = 1 }]

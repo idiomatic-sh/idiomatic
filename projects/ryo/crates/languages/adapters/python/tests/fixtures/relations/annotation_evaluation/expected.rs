@@ -10,7 +10,7 @@
 //   `inner: list[int]`  root 19 (Subscript), elements 19, 20 and token 67 (`list`), `[` 68, 21 and token 69 (`int`), `]` 70
 //   `count: int`        root 29 (Name), elements 29 and its token 94
 
-use super::super::contract::{AnnotationEvaluationExpectedRow, Expected, expected_rows, file, name, node};
+use super::super::reading::{AnnotationEvaluationExpectedRow, Expected, expected_rows, file, name, node};
 
 /// Expected `AnnotationEvaluation` rows for `annotation_evaluation/input.py`.
 const ROWS: &[AnnotationEvaluationExpectedRow] = &[

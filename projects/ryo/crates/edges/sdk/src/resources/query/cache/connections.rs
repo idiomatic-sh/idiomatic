@@ -1,6 +1,8 @@
-//! Filesystem boundary helpers for `query cache`: resolves canonical store paths on disk.
+//! Filesystem boundary helpers for `query cache`.
 
-use crate::domain::cache::types::normalize_path_with;
+use super::constants::{SKIP_DOT, SKIP_SEPARATOR};
+use crate::domain::cache::types as cache_types;
+use ryo_language::author::types::FilePath;
 use std::path::{Path, PathBuf};
 
 /// Working directory captured at `connect()` time.
@@ -46,6 +48,50 @@ impl QueryCacheConnections {
                 }
             }
         };
-        normalize_path_with(base, path, |candidate| std::fs::canonicalize(candidate))
+        let absolute = cache_types::resolve_absolute(base, path)?;
+        if let Ok(canon) = std::fs::canonicalize(&absolute) {
+            return Some(canon);
+        }
+        let lexical = cache_types::lexically_normalize(&absolute);
+        if let Ok(canon) = std::fs::canonicalize(&lexical) {
+            return Some(canon);
+        }
+        for candidate in cache_types::ancestor_candidates(&lexical) {
+            if let Ok(mut canon_parent) = std::fs::canonicalize(candidate.ancestor) {
+                for segment in candidate.suffix {
+                    canon_parent.push(segment);
+                }
+                return Some(canon_parent);
+            }
+        }
+        Some(lexical)
+    }
+
+    /// Return the root-relative skip path of a proper UTF-8 descendant.
+    pub(super) fn store_skip(&self, store: &Path, root: &Path) -> Option<FilePath> {
+        let (Some(store), Some(root)) = (
+            self.canonical_or_lexical(store),
+            self.canonical_or_lexical(root),
+        ) else {
+            return None;
+        };
+        let Ok(beneath) = store.strip_prefix(root) else {
+            return None;
+        };
+        if beneath.as_os_str().is_empty() {
+            return None;
+        }
+        let mut skip = String::new();
+        skip.push(SKIP_DOT);
+        for part in beneath.components() {
+            let segment = part.as_os_str().to_str()?;
+            skip.push(SKIP_SEPARATOR);
+            skip.push_str(segment);
+        }
+        Some(FilePath::from(skip))
     }
 }
+
+#[cfg(test)]
+#[path = "connections_test.rs"]
+mod tests;

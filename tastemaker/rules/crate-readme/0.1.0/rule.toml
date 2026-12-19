@@ -1,0 +1,117 @@
+description = "A Rust crate README contains its package heading, one short purpose paragraph and one visible Rust example under Usage example."
+why = "The README doubles as crate documentation. A reader should be able to decide when to use the crate and copy the whole example that rustdoc tests."
+
+query = '''
+let files = select path as file from "filesystem.file";
+let documents = select file, span from "syntax-tree" where kind = "root";
+let layout = source-matches(from=documents, span="span", pattern="\A# [\w-]+\r?\n\r?\n(?P<intro>(?s:.+?)\r?\n)\r?\n## Usage example\r?\n\r?\n```rust\r?\n(?s:.*\S.*)\r?\n```(?:\r?\n)?\z", output="whole", capture="intro", capture-output="paragraph");
+let paragraphs = select file, span, id from "syntax-tree" where kind = "paragraph";
+let prose = select l.file as file, l.span as span from paragraphs as l join "prose" as r on l.id = r.id where r.text != "";
+let introductions = select l.file as file, l.span as span from layout as l join prose as r on l.file = r.file and l.paragraph = r.span;
+let examples = select file, span from "syntax-tree" where kind = "code";
+let forbidden = source-matches(from=examples, span="span", pattern="(?m)^[ \t]*#(?:[ \t]|\r?$)|compile_error!", output="marker");
+let visible = antijoin(left=introductions, right=forbidden, left-on=["file"], right-on=["file"]);
+let fences = source-matches(from=visible, span="span", pattern="(?m)^[ \t]*```", output="fence");
+let totals = group-count(from=fences, keys=["file"], count="total", distinct="fence");
+let single = select file from totals where total = 2;
+let missing = antijoin(left=files, right=single, left-on=["file"], right-on=["file"]);
+emit missing subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "Write one short paragraph and one visible Rust example in the crate README."
+help = "Start with `# <Cargo package name>`. Explain what the crate does and why in one paragraph. Follow it with `## Usage example` and only one nonempty `rust` fence. Show every line that rustdoc runs."
+
+[given]
+include = ["README.md"]
+
+[[scenarios]]
+id = "visible-example"
+scenario = "A wrapped introduction and a Rust attribute are valid."
+given.files."README.md" = '''
+# frost-map
+
+Maps frost dates to fields so growers
+can plan their planting.
+
+## Usage example
+
+```rust
+#[derive(Debug)]
+struct Field;
+assert!(frost_map::ready(12));
+```
+'''
+
+[[scenarios]]
+id = "missing-example"
+scenario = "A heading alone gives the caller no example."
+given.files."README.md" = "# frost-map\n"
+then.findings = [{ path = "README.md" }]
+
+[[scenarios]]
+id = "missing-purpose"
+scenario = "The title needs an introduction."
+given.files."README.md" = "# frost-map\n\n## Usage example\n\n```rust\nassert!(frost_map::ready(12));\n```\n"
+then.findings = [{ path = "README.md" }]
+
+[[scenarios]]
+id = "second-paragraph"
+scenario = "One paragraph describes the crate."
+given.files."README.md" = "# frost-map\n\nMaps frost dates to fields so growers can plan their planting.\n\nMore.\n\n## Usage example\n\n```rust\nassert!(frost_map::ready(12));\n```\n"
+then.findings = [{ path = "README.md" }]
+
+[[scenarios]]
+id = "extra-section"
+scenario = "An additional heading before the example is outside the contract."
+given.files."README.md" = "# frost-map\n\nMaps frost dates to fields so growers can plan their planting.\n\n## Usage\n\n## Usage example\n\n```rust\nassert!(frost_map::ready(12));\n```\n"
+then.findings = [{ path = "README.md" }]
+
+[[scenarios]]
+id = "trailing-section"
+scenario = "The example closes the document."
+given.files."README.md" = "# frost-map\n\nMaps frost dates to fields so growers can plan their planting.\n\n## Usage example\n\n```rust\nassert!(frost_map::ready(12));\n```\n\n## Notes\n"
+then.findings = [{ path = "README.md" }]
+
+[[scenarios]]
+id = "extra-example"
+scenario = "Two examples under the same heading are rejected."
+given.files."README.md" = "# frost-map\n\nMaps frost dates to fields so growers can plan their planting.\n\n## Usage example\n\n```rust\nassert!(frost_map::ready(12));\n```\n\n```rust\nrun();\n```\n"
+then.findings = [{ path = "README.md" }]
+
+[[scenarios]]
+id = "ignored"
+scenario = "An ignored example would escape doctests."
+given.files."README.md" = "# frost-map\n\nMaps frost dates to fields so growers can plan their planting.\n\n## Usage example\n\n```rust,ignore\nassert!(frost_map::ready(12));\n```\n"
+then.findings = [{ path = "README.md" }]
+
+[[scenarios]]
+id = "empty"
+scenario = "Whitespace gives the caller no code."
+given.files."README.md" = "# frost-map\n\nMaps frost dates to fields so growers can plan their planting.\n\n## Usage example\n\n```rust\n   \n```\n"
+then.findings = [{ path = "README.md" }]
+
+[[scenarios]]
+id = "hidden"
+scenario = "Indented rustdoc setup must be visible."
+given.files."README.md" = "# frost-map\n\nMaps frost dates to fields so growers can plan their planting.\n\n## Usage example\n\n```rust\n    # let day = 12;\nassert!(frost_map::ready(12));\n```\n"
+then.findings = [{ path = "README.md" }]
+
+[[scenarios]]
+id = "unfinished-purpose"
+scenario = "The purpose prompt must be filled even after adding a working example."
+given.files."README.md" = "# frost-map\n\n<!-- TM: Explain what this crate does and why a caller needs it. -->\n\n## Usage example\n\n```rust\nassert!(frost_map::ready(12));\n```\n"
+then.findings = [{ path = "README.md" }]
+
+[[scenarios]]
+id = "unfinished-example"
+scenario = "A purpose alone leaves the example unfinished."
+given.files."README.md" = "# frost-map\n\nMaps frost dates to fields so growers can plan their planting.\n\n## Usage example\n\n```rust\ncompile_error!(\"TM: demonstrate the public API with a runnable example\");\n```\n"
+then.findings = [{ path = "README.md" }]
+
+[[scenarios]]
+id = "example-labeled-as-reference"
+scenario = "A single example must not claim to be the entire public API."
+given.files."README.md" = "# frost-map\n\nMaps frost dates to fields so growers can plan their planting.\n\n## Public API\n\n```rust\nassert!(frost_map::ready(12));\n```\n"
+then.findings = [{ path = "README.md" }]

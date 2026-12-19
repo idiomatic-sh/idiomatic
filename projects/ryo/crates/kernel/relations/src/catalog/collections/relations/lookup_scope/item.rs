@@ -1,35 +1,65 @@
 //! For each read or deletion of a name, the namespaces in which the name is looked up, nearest first.
-use crate::cells::types::{FileId, Integer, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-/// For each read or deletion of a name, the namespaces in which the name is looked up, nearest first: an optional relation,
-/// which a language promises or says it does not read.
-///
-/// # Examples
-///
-/// ```
-/// use ryo_relations::{lookup_scope::LookupScope, Description, DescriptionService, OptionalCapability, RelationPromise, RelationsItem};
-///
-/// assert_eq!(DescriptionService.promise_of(LookupScope::relation()), RelationPromise::Optional(OptionalCapability::LookupScope));
-/// ```
-///
-/// ```
-/// use ryo_relations::{Catalog, CatalogService, Relation, RelationLookup};
-///
-/// assert_eq!(CatalogService.relation_named("lookup-scope".into()), RelationLookup::Found(Relation::LookupScope));
-/// ```
-///
-/// ```
-/// use ryo_relations::{lookup_scope::LookupScopeColumn, Catalog, CatalogService, Column};
-///
-/// assert_eq!(CatalogService.column_name(Column::LookupScope(LookupScopeColumn::Depth)), "depth".into());
-/// ```
-#[derive(Clone, Copy, Debug)]
-pub struct LookupScope;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::LookupScope;
+
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = LookupScope;
+}
+
 /// Declare the reusable static lookup-path fact.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! lookup_scope {
+    (@marker) => {
+        /// For each read or deletion of a name, the namespaces in which the name is looked up, nearest first: an optional relation,
+        /// which a language promises or says it does not read.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     cells::interface::RelationsItem,
+        ///     catalog::schema::LookupScope,
+        ///     catalog::interface::CatalogServicePort,
+        ///     catalog::types::{OptionalCapability, RelationPromise},
+        ///     description::interface::DescriptionServicePort,
+        /// };
+        ///
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
+        /// let catalog = composition::catalog(instrumentation::Off);
+        /// let description = catalog.description();
+        /// assert_eq!(description.promise_of(LookupScope::RELATION), RelationPromise::Optional(OptionalCapability::LookupScope));
+        /// ```
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     catalog::interface::CatalogServicePort,
+        ///     catalog::types::{Relation, RelationLookup},
+        /// };
+        ///
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
+        /// let catalog = composition::catalog(instrumentation::Off);
+        /// assert_eq!(catalog.relation_named("lookup-scope".into()), RelationLookup::Found(Relation::LookupScope));
+        /// ```
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     cells::interface::RelationsItem,
+        ///     catalog::schema::LookupScopeColumn,
+        ///     catalog::interface::CatalogServicePort,
+        ///     catalog::types::Column,
+        /// };
+        ///
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
+        /// let catalog = composition::catalog(instrumentation::Off);
+        /// assert_eq!(catalog.column_name(Column::LookupScope(LookupScopeColumn::Depth)), "depth".into());
+        /// ```
+        #[derive(Clone, Copy, Debug)]
+        pub struct LookupScope;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -65,4 +95,3 @@ macro_rules! lookup_scope {
         }
     };
 }
-lookup_scope!(row_types);

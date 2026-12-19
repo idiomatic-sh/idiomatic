@@ -1,14 +1,28 @@
 //! The files the `project` contract reads beyond the manifests it is handed, by where they lie around a repository.
-
-use super::contract::{Collect, Reading, read_project, written};
-use super::contracts::project;
-use super::project::manifest;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::contract::{Collect, Reading};
+use super::{contract, contracts, project as super_project};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::reading::SHOWN;
-use ryo_language::{ProjectDependencyState, RootPath};
+use ryo_language::Relation;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ProjectDependencyState;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
+use std::path::Path;
+use tempfile::TempDir;
 
 /// What the contract fails with.
-type Failure = ryo_language::ProjectError;
+type Failure = ProjectError;
 
 /// Where the files the contract reads beyond the manifests it is handed lie around a repository on the disk.
 #[derive(Clone, Copy)]
@@ -90,8 +104,8 @@ const CONSULTED: &[Case<Around, &'static [&'static str], Failure>] = &[
 /// above the root is the machine's, not the case's, and is left out.
 fn consulted(around: Around) -> Result<&'static [&'static str], Failure> {
     let Ok(above) = tempfile::tempdir() else {
-        return Err(ryo_language::ProjectError::Context {
-            reason: ryo_language::ToolMessage::from("tempdir failed".to_owned()),
+        return Err(ProjectError::Context {
+            reason: ToolMessage::from("tempdir failed".to_owned()),
         });
     };
     let write = |path: &str, text: &str| {
@@ -130,27 +144,34 @@ fn consulted(around: Around) -> Result<&'static [&'static str], Failure> {
             "[build]\ntarget-dir = \"modern_out\"\n",
         );
     }
-    let contract = ryo_language::LinkedProject::new(project(), crate::fixtures::contract::QuietKit);
-    let resolved = read_project(
+    let contract = crate::fixtures::project::linked_project(contracts::project());
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
+    let root = RootPath::from(
+        above
+            .path()
+            .join("repository")
+            .to_string_lossy()
+            .into_owned(),
+    );
+    let manifests = [super_project::manifest("Cargo.toml", workspace)];
+    let files = [FilePath::from("Cargo.toml".to_owned())];
+    let wanted = [Relation::WorkspaceMember];
+    let resolved = contract::read_project(
         &contract,
-        &ryo_language::ProjectRequest {
-            search_scope: ryo_language::ProjectSearchScope::default(),
-            given_inventory: ryo_language::GivenProjectInventory::default(),
-            observed_entries: ryo_language::ObservedEntries::default(),
-            repository: ryo_language::Repository::Disk,
-            root: RootPath::from(
-                above
-                    .path()
-                    .join("repository")
-                    .to_string_lossy()
-                    .into_owned(),
-            ),
-            manifests: vec![manifest("Cargo.toml", workspace)],
-            notes: Vec::new(),
-            files: vec![ryo_language::FilePath::from("Cargo.toml".to_owned())],
-            wanted: vec![ryo_language::Relation::WorkspaceMember],
+        &ProjectRequest {
+            search_scope: &search_scope,
+            given_inventory: &given_inventory,
+            observed_entries: &observed_entries,
+            repository: Repository::Disk,
+            root: &root,
+            manifests: &manifests,
+            notes: &[],
+            files: &files,
+            wanted: &wanted,
         },
-        &mut ryo_language::Symbols::default(),
+        &mut Symbols::default(),
         &mut Collect::default(),
     )?;
     if matches!(around, Around::MissingMember) {
@@ -175,7 +196,7 @@ fn consulted(around: Around) -> Result<&'static [&'static str], Failure> {
 }
 
 /// A directory holding a workspace whose one member is `member`.
-pub(crate) fn workspace_with(member: &str) -> tempfile::TempDir {
+pub(crate) fn workspace_with(member: &str) -> TempDir {
     let root = tempfile::tempdir().unwrap_or_else(|err| panic!("tempdir failed: {err}"));
     if let Err(err) = std::fs::write(
         root.path().join("Cargo.toml"),
@@ -196,28 +217,35 @@ pub(crate) fn workspace_with(member: &str) -> tempfile::TempDir {
 }
 
 /// What one contract, built once with the ports it calls, writes for `workspace_member` of the repository at `root`.
-pub(crate) fn members_at<P>(contract: &P, root: &std::path::Path, member: &str) -> Reading
+pub(crate) fn members_at<P>(contract: &P, root: &Path, member: &str) -> Reading
 where
-    P: ryo_language::ProjectEngine,
+    P: ProjectEngine,
 {
-    let (mut out, mut symbols) = (Collect::default(), ryo_language::Symbols::default());
+    let (mut out, mut symbols) = (Collect::default(), Symbols::default());
     let manifest_text = std::fs::read_to_string(root.join("Cargo.toml"))
         .unwrap_or_else(|err| panic!("read Cargo.toml failed: {err}"));
-    let resolved = read_project(
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
+    let root_path = RootPath::from(root.to_string_lossy().into_owned());
+    let manifests = [super_project::manifest("Cargo.toml", &manifest_text)];
+    let files = [
+        FilePath::from("Cargo.toml".to_owned()),
+        FilePath::from(format!("{member}/Cargo.toml")),
+    ];
+    let wanted = [Relation::WorkspaceMember];
+    let resolved = contract::read_project(
         contract,
-        &ryo_language::ProjectRequest {
-            search_scope: ryo_language::ProjectSearchScope::default(),
-            given_inventory: ryo_language::GivenProjectInventory::default(),
-            observed_entries: ryo_language::ObservedEntries::default(),
-            repository: ryo_language::Repository::Disk,
-            root: RootPath::from(root.to_string_lossy().into_owned()),
-            manifests: vec![manifest("Cargo.toml", &manifest_text)],
-            notes: Vec::new(),
-            files: vec![
-                ryo_language::FilePath::from("Cargo.toml".to_owned()),
-                ryo_language::FilePath::from(format!("{member}/Cargo.toml")),
-            ],
-            wanted: vec![ryo_language::Relation::WorkspaceMember],
+        &ProjectRequest {
+            search_scope: &search_scope,
+            given_inventory: &given_inventory,
+            observed_entries: &observed_entries,
+            repository: Repository::Disk,
+            root: &root_path,
+            manifests: &manifests,
+            notes: &[],
+            files: &files,
+            wanted: &wanted,
         },
         &mut symbols,
         &mut out,
@@ -228,19 +256,16 @@ where
         .into_iter()
         .chain(resolved.unlisted.iter().map(AsRef::<str>::as_ref))
         .collect();
-    written(
+    contract::written(
         &out,
         &symbols,
         (&numbered, b""),
-        (
-            ryo_language::SourcePath::from(SHOWN),
-            ryo_language::Relation::WorkspaceMember,
-        ),
+        (SourcePath::from(SHOWN), Relation::WorkspaceMember),
         &[],
     )
 }
 
 #[test]
 fn succeeds() {
-    run(CONSULTED, Word::Succeeds, consulted);
+    cases::run(CONSULTED, Word::Succeeds, consulted);
 }

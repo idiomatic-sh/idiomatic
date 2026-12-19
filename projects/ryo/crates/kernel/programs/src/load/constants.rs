@@ -33,3 +33,8 @@ pub(crate) const EMPTY_BYTES: &[u8] = b"";
 
 /// Diagnostic message used when a rule query is blank or missing before parsing.
 pub(crate) const MISSING_QUERY_MESSAGE: &str = "no query";
+
+/// Admission decisions for a written emit.
+pub(super) const ADMISSION_POINT: &str = "programs.load.admission";
+/// Reverse reachability for one binding slice.
+pub(super) const COVERAGE_POINT: &str = "programs.load.coverage";

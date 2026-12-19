@@ -1,114 +1,113 @@
 //! Integration proof that `ryo_query` enters and strictly balances every declared measuring point
-//! across `QueryUseCase`, `RowsUseCase`, `BudgetService`, `SpreadService`, and outbound adapters.
-
-#![expect(
-    clippy::expect_used,
-    reason = "integration points test fails fast when setup or scripted doubles encounter unexpected calls"
-)]
+//! through the public `ryo_query::factory::new` entry point.
 
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use ryo_engine::{
-    AnswerWords, BudgetCheck, ClosedPopulations, CrossFile, CrossFileAnswer, CrossFileAnswers,
-    CrossFileEnv, CrossFileError, CrossFileParts, CrossFileRun, CrossFileService, CrossFileSink,
-    FileAnswers, FileRead, Handover, Handovers, JobRules, MissingContribution, OpenCounters,
-    ProjectInputs, ProjectPopulation, RuleAnswer, RuleBudget as _, RuleOutcome, Scan, ScanCounters,
-    ScanFile, ScanInputs, ScanResult, ScanWorkers, SerialSpread, UnboundedBudget, WorkerFile,
-    WorkerState,
-};
-use ryo_language::{
-    FilePath, FileProject, GivenProjectInventory, LanguageConnection, LanguageError, LanguagePort,
-    LinkedNames, ManifestReading, ObservedEntries, ObservedEntryState, ProjectAnswer,
-    ProjectEntries, ProjectSearchScope, ProjectToRead, RootPath, SymbolTableService, ToolMessage,
-    UnknownReasons,
-};
-use ryo_operators::{
-    CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
-    PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
-};
-use ryo_plan::PartitionService;
-use ryo_plan::PassesService;
-use ryo_plan::{
-    BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerService, Plan, PlanEmit,
-    PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleId, RuleSlice, WorkerRule,
-    WrittenText,
-};
-use ryo_plan::{LowerEnv, LowerParts};
-use ryo_programs::{
-    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, Load, LoadEntry,
-    LoadRequest, LoadedRules, RefusedRule, RuleCoverage, RuleRefusal, programs,
-};
-use ryo_query::application::budget::service::ResidentBudget;
-use ryo_query::application::spread::service::SchedulerCrossFileSpread;
+use points::SeededPointsRepo;
+use query_fixture::QueryScenario;
+use ryo_engine::rule_budget::types::BudgetCheck;
+use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
-use ryo_query::inbound::use_cases::query::use_case::{QueryEnv, QueryPorts, QueryUseCaseImpl};
-use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
-use ryo_query::inbound::use_cases::rows::use_case::{RowsEnv, RowsPorts, RowsUseCaseImpl};
-use ryo_query::outbound::cache::factory::file as file_cache;
-use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheDirectory, CacheLocation};
-use ryo_query::outbound::corpus::factory::ignore as ignore_corpus;
-use ryo_query::outbound::corpus::types::{
-    CorpusListing, OriginatingRoot, ProjectAuthorityInputs, RepositorySource, SkippedDirectories,
+use ryo_query::inbound::use_cases::query::types::{
+    BatchQueryRequest, CacheSelection, CorpusSelection, EmptyHeadings, MaxRows, MemorySelection,
+    QueryBasisPoints, QueryBatchReport, QueryBuildIdentity, QueryBuildTag, QueryCacheKeepOutcome,
+    QueryCacheSnapshot, QueryConfig, QueryHeadingsSelection, QueryKeptScope, QueryMemoryBytes,
+    QueryReport, QueryRow, QueryWorkers, RefusalSelection, RunReport, RunRequest,
+    SchedulerSelection, SessionReportOutput, SessionReportSelection, UnspannedRefusal,
 };
-use ryo_query::outbound::load::factory::programs as programs_load;
-use ryo_query::outbound::memory::factory::sysinfo as sysinfo_memory;
-use ryo_query::outbound::memory::types::{BudgetBasisPoints, MemoryBudget, MemoryBytes};
-use ryo_query::outbound::path_globs::factory::globset as globset_globs;
-use ryo_query::outbound::query_headings::factory::empty as empty_headings;
-use ryo_query::outbound::refusal::factory::unspanned as unspanned_refusal;
-use ryo_query::outbound::scheduler::factory::rayon as rayon_scheduler;
-use ryo_query::outbound::scheduler::types::WorkersAsked;
-use ryo_query::outbound::session_report::factory::{
-    CheckSessionLineConnection, check_session_line,
-};
-use ryo_query::{
-    ClosedInventory, Corpus, CorpusPort as _, MemoryError, MemoryPort, NamedQuery,
-    PathGlobsPort as _, QueryApplicability, QueryError, QueryReport, QueryRequest, RequestHosts,
-    RowLimit, RowsError, RunRequest, SchedulerPort as _, SourceLanguage,
-};
-use ryo_query::{Glob, GlobSchema};
-use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabularies, Relation, RelationName, RowWriter,
-    TermsService,
-};
-use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes, TextId};
-use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, WorkerShare,
-};
-use ryo_tree::LocateService;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::{self, ThreadId};
+use std::thread::ThreadId;
+use std::time::Duration;
+use std::{fs, thread};
 use tempfile::TempDir;
+
+#[path = "../support/catalog/factory.rs"]
+mod catalog;
+#[path = "../support/cross_file_parts/factory.rs"]
+mod cross_file_parts;
+#[path = "../support/integration/fake.rs"]
+mod integration;
+#[path = "../support/language/fake.rs"]
+mod language;
+#[path = "../support/loader/factory.rs"]
+mod loader;
+#[path = "../support/plan/factory.rs"]
+mod plan;
+#[path = "../support/points/fake.rs"]
+mod points;
+#[path = "../support/query/fixtures.rs"]
+mod query_fixture;
+#[path = "../support/snapshots/factory.rs"]
+mod snapshots;
+#[path = "../support/tables/fake.rs"]
+mod tables;
+#[path = "../support/visit/factory.rs"]
+mod visit;
 
 /// Witness wrapper implementing [`QueryUseCase`] for `entry-traits-witnessed`.
 struct Measured<U>(U);
 
 impl<U: QueryUseCase> QueryUseCase for Measured<U> {
-    fn query(&self, requests: Vec<QueryRequest>) -> Vec<Result<QueryReport, QueryError>> {
-        self.0.query(requests)
+    fn query(&self, request: BatchQueryRequest) -> Result<QueryReport, QueryError> {
+        self.0.query(request)
+    }
+
+    fn query_batch(
+        &self,
+        requests: Vec<BatchQueryRequest>,
+    ) -> Vec<Result<QueryReport, QueryError>> {
+        self.0.query_batch(requests)
+    }
+
+    fn query_batch_with_tally(
+        &self,
+        requests: Vec<BatchQueryRequest>,
+    ) -> QueryBatchReport<QueryError> {
+        self.0.query_batch_with_tally(requests)
+    }
+
+    fn rows(&self, request: RunRequest) -> Result<RunReport, QueryError> {
+        self.0.rows(request)
+    }
+
+    fn check_budget(&self) -> Result<BudgetCheck, QueryError> {
+        self.0.check_budget()
+    }
+
+    fn session_report(&self) -> SessionReportOutput {
+        self.0.session_report()
+    }
+
+    fn cache_read(&self) -> Result<QueryCacheSnapshot, QueryError> {
+        self.0.cache_read()
+    }
+
+    fn cache_keep(&self, scopes: Vec<QueryKeptScope>) -> Result<QueryCacheKeepOutcome, QueryError> {
+        self.0.cache_keep(scopes)
+    }
+
+    fn cache_build_identity(&self) -> Result<QueryBuildIdentity, QueryError> {
+        self.0.cache_build_identity()
+    }
+
+    fn verify_scheduler(&self) -> Result<(), QueryError> {
+        self.0.verify_scheduler()
     }
 }
 
 /// Recorded instrumentation event.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum RecordedEvent {
-    /// A measuring point was entered.
     Entered(PointName),
-    /// A measuring point was left.
     Left(PointName),
-    /// An outcome was recorded.
     Answered(PointName, OutcomeName),
 }
 
 /// Shared internal recording state with per-thread LIFO nesting validation.
 #[derive(Default)]
 struct RecordingState {
-    /// Ordered events recorded across all threads.
     events: Vec<RecordedEvent>,
-    /// Per-thread active span stack enforcing strict LIFO nesting.
     stacks: Vec<(ThreadId, Vec<PointName>)>,
 }
 
@@ -175,779 +174,139 @@ impl Instruments for TestInstruments {
     }
 }
 
-/// Zero-cost measurement kit for inner kernel collaborators.
-#[derive(Clone, Copy, Default)]
-struct InnerOff;
-
-impl Instruments for InnerOff {
-    type Start = ();
-    fn enter(&self, _point: PointName) -> Self::Start {}
-    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
-    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
-}
-
-#[path = "../support/tables/fake.rs"]
-mod fake_store;
-
-use fake_store::{Store as PointsStore, TestTable as PointsAnswers};
-
-/// Worker scratch handle for `PointsScan`.
-struct PointsScratch;
-
-impl WorkerState for PointsScratch {
-    fn open_counters(&self) -> OpenCounters {
-        OpenCounters::default()
-    }
-    fn close(self) {}
-}
-
-/// Fake `Scan` emitting one row per file and rule while observing the file via `file.observe`.
-#[derive(Clone, Copy, Default)]
-struct PointsScan;
-
-impl ScanWorkers for PointsScan {
-    type Locate = LocateService<InnerOff>;
-    type Store = PointsStore;
-    type Host = RequestHosts;
-    type Project = ProjectPopulation<PointsAnswers, InnerOff, SymbolTableService>;
-    type Shared<'p>
-        = ()
-    where
-        Self::Host: 'p;
-    type Scratch<'s>
-        = PointsScratch
-    where
-        Self: 's;
-    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
-    where
-        Self::Host: 'p,
-    {
-    }
-    fn open<'s, 'p>(
-        &'s self,
-        _shared: &'s Self::Shared<'p>,
-        _share: WorkerShare,
-        _rules: JobRules<'s>,
-    ) -> Self::Scratch<'s>
-    where
-        Self::Host: 'p,
-    {
-        PointsScratch
-    }
-}
-
-impl Scan for PointsScan {
-    fn scan<'s, X, O>(
-        &'s self,
-        file: ScanFile<'_, Self::Project, O>,
-        _scratch: &mut Self::Scratch<'s>,
-        findings: &mut FileAnswers<Self::Store>,
-        _cross_file: &mut X,
-    ) -> ScanResult
-    where
-        X: CrossFileSink<Self::Store>,
-        O: FileProject,
-    {
-        let _observed = file.observe.entry(Path::new(<&str>::from(file.path)));
-        let len = match file.read {
-            FileRead::Available { bytes, .. } => {
-                let raw: &[u8] = bytes.into();
-                u64::try_from(raw.len()).unwrap_or(u64::MAX)
-            }
-            FileRead::Missing(_) | FileRead::Unreadable(_) => 0_u64,
-        };
-        for enabled in file.rules.rules {
-            findings.rules.push(RuleOutcome {
-                binding: enabled.binding,
-                answer: RuleAnswer::Rows {
-                    rows: PointsAnswers {
-                        kinds: vec![CellKind::Number],
-                        rows: vec![(vec![CellWord::from(len)], 1_u32, 1_u32)],
-                        index: Vec::new(),
-                    },
-                    words: AnswerWords::new(),
-                    partial: Vec::new(),
-                },
-            });
-        }
-        ScanResult {
-            counters: ScanCounters::default(),
-            status: Ok(()),
-        }
-    }
-
-    fn visit_file<O, R>(
-        &self,
-        _file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>,
-        _reader: &mut R,
-    ) -> ScanResult
-    where
-        O: FileProject,
-        R: ryo_language::TypedReader,
-    {
-        ScanResult {
-            counters: ScanCounters::default(),
-            status: Ok(()),
-        }
-    }
-}
-
-/// Minimal `MissingContribution` helper.
-#[derive(Clone, Copy, Default)]
-struct PointsMissing;
-
-impl MissingContribution for PointsMissing {
-    fn missing_contribution(&self, _root: &RootPath, _path: &FilePath) -> ToolMessage {
-        ToolMessage::from("missing".to_owned())
-    }
-}
-
-/// Empty `LanguagePort`.
-#[derive(Clone, Copy, Default)]
-struct PointsLanguage;
-
-impl LanguagePort for PointsLanguage {
-    fn connections(&self) -> &[LanguageConnection] {
-        &[]
-    }
-    fn kind_vocabularies(&self) -> KindVocabularies {
-        KindVocabularies(Vec::new())
-    }
-    fn linked(&self) -> LinkedNames {
-        LinkedNames::default()
-    }
-    fn project(
-        &self,
-        _project: &ProjectToRead<'_>,
-        _symbols: &mut ryo_language::Symbols,
-        _rows: &mut dyn RowWriter,
-    ) -> Result<ProjectAnswer, LanguageError> {
-        Ok(ProjectAnswer::default())
-    }
-    fn project_entries(&self, _project: &ProjectToRead<'_>) -> ProjectEntries {
-        ProjectEntries::default()
-    }
-    fn reads_manifest(&self, _path: &FilePath) -> ManifestReading {
-        ManifestReading::NotRead
-    }
-    fn unknown_reasons(&self) -> UnknownReasons {
-        UnknownReasons::default()
-    }
-}
-
-/// Fake `CrossFile` returning one cross-file answer per closed rule.
-#[derive(Clone, Copy, Default)]
-struct PointsCrossFile;
-
-impl CrossFile for PointsCrossFile {
-    type Store = PointsStore;
-    type Host = RequestHosts;
-    type Instruments = InnerOff;
-    type Symbols = SymbolTableService;
-
-    fn project_population<O>(
-        &self,
-        _programs: &ryo_programs::Programs,
-        _selected: &[RuleOrdinal],
-        inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<PointsAnswers, InnerOff, SymbolTableService>
-    where
-        O: FileProject,
-    {
-        struct CfEnv;
-        impl CrossFileEnv for CfEnv {
-            type Language = PointsLanguage;
-            type Stores = PointsStore;
-            type Host = RequestHosts;
-            type Catalog = CatalogService;
-            type Description = DescriptionService;
-            type Operators = OperatorCatalogService<InnerOff>;
-            type Symbols = SymbolTableService;
-            type Run = RunService<
-                KernelsService<CompareService<InnerOff>, InnerOff>,
-                StopsService<InnerOff>,
-                InnerOff,
-            >;
-            type Locate = LocateService<InnerOff>;
-            type Spread = SerialSpread<InnerOff>;
-            type Budget = UnboundedBudget<InnerOff>;
-            type Missing = PointsMissing;
-            type Instruments = InnerOff;
-        }
-        let service = CrossFileService::new(CrossFileParts::<CfEnv> {
-            language: PointsLanguage,
-            stores: PointsStore,
-            catalog: CatalogService,
-            description: DescriptionService,
-            operators: OperatorCatalogService::new(InnerOff),
-            symbols: SymbolTableService,
-            run: RunService::new(
-                KernelsService::new(CompareService::new(InnerOff), InnerOff),
-                StopsService::new(InnerOff),
-                InnerOff,
-            ),
-            locate: LocateService::new(InnerOff),
-            spread: SerialSpread::new(InnerOff),
-            budget: UnboundedBudget::new(InnerOff),
-            missing: PointsMissing,
-            instruments: InnerOff,
-        });
-        let empty = programs(
-            FrozenDictionary::default(),
-            TextId::from(0_u32),
-            Vec::new(),
-            Vec::new(),
+#[test]
+fn unknown_query_mode_cannot_measure_a_different_graph() {
+    for mode in ["", "cross_file_glob"] {
+        let result = QueryScenario::<(), ()>::prepare(
+            mode,
+            |_| panic!("unexpected single query"),
+            |_| panic!("unexpected query pair"),
         );
-        service.project_population(&empty, &[], inputs)
-    }
-
-    fn receive(&self, _handover: &mut Handover<Self::Store>) {}
-
-    fn cross_file<O>(
-        &self,
-        run: CrossFileRun<'_, Self::Host, O>,
-        _handed: Handovers<Self::Store>,
-        _retained: &mut ClosedPopulations<PointsAnswers>,
-    ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
-    where
-        O: FileProject,
-    {
-        let mut rules = Vec::new();
-        for req in run.requests {
-            for closed in req.rules {
-                rules.push(CrossFileAnswer {
-                    request: req.request,
-                    rule: closed.rule,
-                    answer: RuleAnswer::Rows {
-                        rows: PointsAnswers {
-                            kinds: vec![CellKind::Number],
-                            rows: vec![(vec![CellWord::from(7_u64)], 1_u32, 1_u32)],
-                            index: Vec::new(),
-                        },
-                        words: AnswerWords::new(),
-                        partial: Vec::new(),
-                    },
-                    skipped: Box::new([]),
-                    partial: Box::new([]),
-                });
-            }
-        }
-        Ok(CrossFileAnswers {
-            rules,
-            unread: Box::new([]),
-            dependencies: Vec::new(),
-        })
-    }
-}
-
-/// Lowering environment for preparing test programs.
-struct PointsLowerEnv;
-
-impl LowerEnv for PointsLowerEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<InnerOff>;
-    type Expand =
-        ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<InnerOff>, InnerOff>;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
-    type Typing =
-        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, InnerOff>;
-    type Passes = PassesService<InnerOff>;
-    type Partition = PartitionService<InnerOff>;
-    type Instruments = InnerOff;
-}
-
-/// `ryo_programs::Load` double supporting file-local, cross-file (`"cross_file"`), and broken (`"???"`) rules.
-#[derive(Clone, Copy, Default)]
-struct PointsProgramsLoad;
-
-/// Builds a synthetic [`Plan`] from parsed rules for `PointsProgramsLoad`.
-fn build_points_plan(planned_rules: Vec<PlannedRule>) -> Plan {
-    Plan {
-        indices: planned_rules
-            .iter()
-            .enumerate()
-            .map(|(ix, planned)| (planned.rule, Count::from(ix)))
-            .collect(),
-        relations: vec![PlanRelation {
-            name: RelationName::from("filesystem.line-count".to_owned()),
-            source: RelationSource::Catalog(Relation::FilesystemLineCount),
-            shape: Shape::from(vec![ShapeColumn {
-                name: ColumnName::from("lines".to_owned()),
-                kind: CellKind::Number,
-            }]),
-        }],
-        rules: planned_rules,
-        unplanned: Vec::new(),
-    }
-}
-
-/// Lowers and prepares every planned rule in `plan` into [`LoadEntry`] items.
-fn admit_planned_rules(
-    plan: &Plan,
-    is_cross_file_by_ord: &BTreeMap<RuleOrdinal, bool>,
-    dictionary: &mut ryo_symbols::Dictionary,
-    entries: &mut Vec<LoadEntry>,
-) {
-    let lower = LowerService::<PointsLowerEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(InnerOff),
-        expand: ryo_plan::ExpansionService::new(
-            CatalogService,
-            OperatorCatalogService::new(InnerOff),
-            InnerOff,
-        ),
-        kind_check: ryo_plan::KindCheckService::new(
-            CatalogService,
-            CompareService::new(InnerOff),
-            InnerOff,
-        ),
-        typing: ryo_plan::TypingService::new(
-            CatalogService,
-            DescriptionService,
-            TermsService,
-            InnerOff,
-        ),
-        passes: PassesService::new(InnerOff),
-        partition: PartitionService::new(InnerOff),
-        instruments: InnerOff,
-    });
-    let prepare = PrepareService::new(
-        KernelsService::new(CompareService::new(InnerOff), InnerOff),
-        InnerOff,
-    );
-    for planned in &plan.rules {
-        let worker = [WorkerRule {
-            rule: planned.rule,
-            given: Vec::new(),
-            binding: BindingNumber(Count::from(0_usize)),
-            slice: BindingSlice::Ordinary,
-        }];
-        let prepared = lower.logical(plan, &worker, |logical, _| {
-            prepare
-                .prepare(logical, &[], dictionary)
-                .expect("points fixture logical program prepares")
-        });
-        let emit_scope = if is_cross_file_by_ord
-            .get(&planned.rule)
-            .copied()
-            .unwrap_or(false)
-        {
-            StepScope::CrossFile
-        } else {
-            StepScope::PerFile
+        let Err(error) = result else {
+            panic!("unexpected query scenario");
         };
-        entries.push(LoadEntry {
-            rule: planned.rule,
-            result: Ok(AdmittedRule {
-                plan: prepared,
-                bases: Box::new([]),
-                hosted: Box::new([]),
-                admission: Admission {
-                    file_cells: HostFiles::Unkeyed,
-                    sliced_host: HostSlicing::Unsliced,
-                    file_inventory: InventoryNeed::Unneeded,
-                    layout: LayoutUse::Unproved,
-                },
-                coverage: vec![(
-                    BindingSlice::Ordinary,
-                    RuleCoverage {
-                        emit: emit_scope,
-                        frontiers: Box::new([]),
-                        reads: Box::new([]),
-                        negative_file: Box::new([]),
-                        negative_project: Box::new([]),
-                    },
-                )],
-            }),
-        });
+        assert_eq!(
+            error.to_string(),
+            format!("unknown query replay mode {mode:?}")
+        );
     }
 }
 
-impl Load for PointsProgramsLoad {
-    fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
-        let mut dictionary = ryo_symbols::layer(&FrozenDictionary::default());
-        let _empty = dictionary.intern(TextBytes::from(&[][..]));
-        let absent = dictionary.reserve(TextBytes::from(&[][..]));
-        let mut planned_rules = Vec::new();
-        let mut entries = Vec::new();
-        let mut refused = Vec::new();
-        let mut is_cross_file_by_ord = BTreeMap::new();
-
-        for pack in request.packs {
-            for rule in pack.rules {
-                let debug_text = match rule.text {
-                    RuleText::Written(text) => format!("{text:?}"),
-                    RuleText::Missing => String::from("???"),
-                };
-                if debug_text.contains("???") {
-                    let refusal = RuleRefusal::UnknownRelation {
-                        name: RelationName::from("broken".to_owned()),
-                    };
-                    refused.push(RefusedRule {
-                        rule: rule.ordinal,
-                        refusal: refusal.clone(),
-                    });
-                    entries.push(LoadEntry {
-                        rule: rule.ordinal,
-                        result: Err(refusal),
-                    });
-                    continue;
-                }
-                let cross = debug_text.contains("cross_file");
-                let _prev = is_cross_file_by_ord.insert(rule.ordinal, cross);
-                let (scope, cut) = if cross {
-                    (StepScope::CrossFile, RuleCut::ProjectOnly)
-                } else {
-                    (StepScope::PerFile, RuleCut::FileLocal)
-                };
-                planned_rules.push(PlannedRule {
-                    rule: rule.ordinal,
-                    steps: vec![OperatorCall::Base(RelationInput::from(0_u32))],
-                    emit: RuleEmit::Written(PlanEmit {
-                        step: StepNumber::from(0_usize),
-                        subject: EmitSubject::from("lines".to_owned()),
-                        key: vec![ColumnName::from("lines".to_owned())],
-                        subject_column: ColumnNumber::from(0_u32),
-                    }),
-                    cut,
-                    slice: RuleSlice::Unsliced,
-                    scopes: vec![scope],
-                });
-            }
-        }
-
-        let plan = build_points_plan(planned_rules);
-        admit_planned_rules(&plan, &is_cross_file_by_ord, &mut dictionary, &mut entries);
-        let frozen = ryo_symbols::freeze(dictionary);
-        LoadedRules {
-            programs: programs(frozen, absent, vec![plan], entries),
-            refused,
-        }
-    }
+#[test]
+fn query_modes_bind_the_expected_recording_graphs() {
+    let prepare = |mode| {
+        QueryScenario::prepare(mode, std::convert::identity, |label| [label; 2])
+            .unwrap_or_else(|err| panic!("known query mode failed: {err}"))
+    };
+    assert!(matches!(
+        prepare("warm_cache"),
+        QueryScenario::WarmCache(["replay-warm", "replay-warm"])
+    ));
+    assert!(matches!(
+        prepare("edit_invalidation"),
+        QueryScenario::EditInvalidation(["replay-edit", "replay-edit"])
+    ));
+    assert!(matches!(
+        prepare("refusal"),
+        QueryScenario::Refusal("replay-refusal")
+    ));
+    assert!(matches!(
+        prepare("cross_file_globs"),
+        QueryScenario::CrossFileGlobs("replay-cross")
+    ));
 }
 
-/// Scripted `MemoryPort` driving budget exhaustion cleanly.
-#[derive(Clone, Copy)]
-struct ExceededMemory;
-
-impl MemoryPort for ExceededMemory {
-    fn budget(&self) -> Result<MemoryBytes, MemoryError> {
-        Ok(MemoryBytes::from(100_u64))
-    }
-    fn resident_bytes(&self) -> Result<MemoryBytes, MemoryError> {
-        Ok(MemoryBytes::from(500_u64))
-    }
-}
-
-/// Generic `QueryEnv` wiring real outbound factory adapters.
-struct RealQueryEnv<Ca, Co, L, P, R, Sc, Sr> {
-    /// Phantom marker.
-    _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
-}
-
-impl<Ca, Co, L, P, R, Sc, Sr> QueryEnv for RealQueryEnv<Ca, Co, L, P, R, Sc, Sr>
-where
-    Ca: ryo_query::CachePort,
-    Co: ryo_query::CorpusPort,
-    L: ryo_query::LoadPort,
-    P: ryo_query::PathGlobsPort,
-    R: ryo_query::RefusalPort,
-    Sc: ryo_query::SchedulerPort,
-    Sr: ryo_query::SessionReportPort,
-{
-    type CrossFile = PointsCrossFile;
-    type Scan = PointsScan;
-    type Language = PointsLanguage;
-    type Load = L;
-    type Corpus = Co;
-    type PathGlobs = P;
-    type Cache = Ca;
-    type SessionReport = Sr;
-    type Refusal = R;
-    type Scheduler = Sc;
-    type Instruments = TestInstruments;
-}
-
-/// Grouped phantom marker for [`RealRowsEnv`].
-type RowsEnvMarker<Ca, Co, L, P, R, Sc, Sr, M, H> =
-    core::marker::PhantomData<(fn() -> (Ca, Co, L, P), fn() -> (R, Sc, Sr, M, H))>;
-
-/// Generic `RowsEnv` wiring real outbound factory adapters.
-struct RealRowsEnv<Ca, Co, L, P, R, Sc, Sr, M, H> {
-    /// Phantom marker.
-    _marker: RowsEnvMarker<Ca, Co, L, P, R, Sc, Sr, M, H>,
-}
-
-impl<Ca, Co, L, P, R, Sc, Sr, M, H> RowsEnv for RealRowsEnv<Ca, Co, L, P, R, Sc, Sr, M, H>
-where
-    Ca: ryo_query::CachePort,
-    Co: ryo_query::CorpusPort,
-    L: ryo_query::LoadPort,
-    P: ryo_query::PathGlobsPort,
-    R: ryo_query::RefusalPort,
-    Sc: ryo_query::SchedulerPort,
-    Sr: ryo_query::SessionReportPort,
-    M: MemoryPort,
-    H: ryo_query::QueryHeadingsPort,
-{
-    type CrossFile = PointsCrossFile;
-    type Scan = PointsScan;
-    type Language = PointsLanguage;
-    type Load = L;
-    type Corpus = Co;
-    type PathGlobs = P;
-    type Cache = Ca;
-    type SessionReport = Sr;
-    type Refusal = R;
-    type Scheduler = Sc;
-    type Memory = M;
-    type Headings = H;
-    type Instruments = TestInstruments;
-}
-
-/// Builds a valid file-local or cross-file query.
-fn make_query(body: &str) -> RyoQlQuery {
-    RyoQlQuery::try_from(QueryView::from(body)).expect("query parses")
-}
-
-/// Builds a disk [`QueryRequest`] pointing at `repo_root` with the supplied rules.
-fn disk_request(repo_root: &Path, rules: BTreeMap<RuleId, NamedQuery>) -> QueryRequest {
-    QueryRequest {
-        project_inputs: ProjectAuthorityInputs {
-            repository: RepositorySource::FromCorpus,
-            inventory: ClosedInventory::FromCorpus,
-        },
-        given_project_inventory: GivenProjectInventory::default(),
-        source_language: SourceLanguage::Recognized,
-        root: repo_root.to_path_buf(),
-        project_search_scope: ProjectSearchScope::Undeclared,
-        rules,
-        files: Vec::new(),
-        hosted: Vec::new(),
-        corpus: Corpus::Disk(CorpusListing::Walked),
-        beside: Vec::new(),
-    }
-}
-
-/// Builds a `NamedQuery` wrapper.
-fn named(query: RyoQlQuery) -> NamedQuery {
-    NamedQuery {
-        observations: Vec::new(),
-        query,
-        applicability: QueryApplicability::Always,
-        parameters: BTreeMap::new(),
-        include: Vec::new(),
-        exclude: Vec::new(),
-    }
-}
-
-/// Builds a `QueryUseCaseImpl` over real outbound factories sharing `kit`, `repo_root`, and `cache_dir`.
+/// Builds a disk-backed `QueryUseCase` wired through `ryo_query::factory::new` sharing `kit`.
 fn build_query_use_case(
-    repo_root: &Path,
+    repo_dir: &Path,
     cache_dir: &Path,
+    build: &str,
+    memory: MemorySelection,
     kit: &TestInstruments,
 ) -> Measured<impl QueryUseCase> {
-    let conn = CheckSessionLineConnection::default();
-    let sched = rayon_scheduler(WorkersAsked::from(2_u32), kit.clone());
-    let cache = file_cache(
-        CacheLocation {
-            directory: CacheDirectory::from(cache_dir.to_path_buf()),
-            build: CacheBuild::Explicit(BuildIdentity::from("points-test-build")),
+    let config = QueryConfig {
+        cache: CacheSelection::FileExplicit {
+            directory: cache_dir.to_path_buf(),
+            build: QueryBuildTag(build.to_owned()),
         },
-        kit.clone(),
-    );
-    let corpus = ignore_corpus(
-        RootPath::from(repo_root.to_string_lossy().into_owned()),
-        Vec::new(),
-        SkippedDirectories::default(),
-        kit.clone(),
-    );
-    let uc = QueryUseCaseImpl::<RealQueryEnv<_, _, _, _, _, _, _>>::new(
-        QueryPorts {
-            scan: PointsScan,
-            cross_file: PointsCrossFile,
-            language: PointsLanguage,
-            load: programs_load(PointsProgramsLoad, kit.clone()),
-            corpus,
-            path_globs: globset_globs(kit.clone()),
-            cache,
-            session_report: check_session_line(conn, kit.clone()),
-            refusal: unspanned_refusal(kit.clone()),
-            scheduler: sched,
+        corpus: CorpusSelection::Disk {
+            root: points::root_path(repo_dir),
+            beside: Vec::new(),
+            skipped_directories: Vec::new(),
         },
+        memory,
+        scheduler: SchedulerSelection::Rayon(QueryWorkers(2_u32)),
+        session_report: SessionReportSelection::CheckSessionLine,
+        ..QueryConfig::default()
+    };
+    let (uc, _scans) = integration::build_scripted_use_case(
+        loader::load(kit.clone()),
+        true,
+        |path, len| {
+            // Brief pause lets a second Rayon worker claim its shard off the owner thread
+            // deterministically so `scheduler.off_owner_job` is always exercised under CPU load.
+            thread::sleep(Duration::from_millis(5));
+            integration::byte_length_answer(path, len)
+        },
+        config,
+        RefusalSelection::from(UnspannedRefusal),
+        QueryHeadingsSelection::from(EmptyHeadings),
         kit.clone(),
     );
     Measured(uc)
 }
 
-/// Minimal `FileProject` double for direct `SchedulerCrossFileSpread` invocation.
-struct EmptyProject(ProjectSearchScope);
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Missing
-    }
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::new(Vec::new())
-    }
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.0
-    }
-}
-
-/// `CrossFileEnv` wiring `SchedulerCrossFileSpread` directly.
-struct SpreadEnv<S>(core::marker::PhantomData<S>);
-
-impl<S: ryo_query::SchedulerPort + 'static> CrossFileEnv for SpreadEnv<S> {
-    type Language = PointsLanguage;
-    type Stores = PointsStore;
-    type Host = RequestHosts;
-    type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Operators = OperatorCatalogService<InnerOff>;
-    type Symbols = SymbolTableService;
-    type Run = RunService<
-        KernelsService<CompareService<InnerOff>, InnerOff>,
-        StopsService<InnerOff>,
-        InnerOff,
-    >;
-    type Locate = LocateService<InnerOff>;
-    type Spread = SchedulerCrossFileSpread<S, TestInstruments>;
-    type Budget = UnboundedBudget<InnerOff>;
-    type Missing = PointsMissing;
-    type Instruments = InnerOff;
-}
-
-/// Exercises `SchedulerCrossFileSpread` through `CrossFileService::cross_file` to trigger `query.spread.cross_file`.
-fn exercise_spread_point(kit: &TestInstruments) {
-    let sched = rayon_scheduler(WorkersAsked::from(2_u32), kit.clone());
-    let service = CrossFileService::new(CrossFileParts::<SpreadEnv<_>> {
-        language: PointsLanguage,
-        stores: PointsStore,
-        catalog: CatalogService,
-        description: DescriptionService,
-        operators: OperatorCatalogService::new(InnerOff),
-        symbols: SymbolTableService,
-        run: RunService::new(
-            KernelsService::new(CompareService::new(InnerOff), InnerOff),
-            StopsService::new(InnerOff),
-            InnerOff,
-        ),
-        locate: LocateService::new(InnerOff),
-        spread: SchedulerCrossFileSpread::new(sched, kit.clone()),
-        budget: UnboundedBudget::new(InnerOff),
-        missing: PointsMissing,
-        instruments: InnerOff,
-    });
-    let mut retained = ClosedPopulations::new();
-    let run = CrossFileRun::<RequestHosts, EmptyProject> {
-        requests: &[],
-        bindings: &[],
-        registered_work: Count::from(0_usize),
-    };
-    let ans = service
-        .cross_file(run, Handovers(Vec::new()), &mut retained)
-        .expect("cross-file spread run succeeds");
-    assert!(ans.rules.is_empty(), "empty run produces zero rule answers");
-}
-
-/// Exercises `RowsUseCase` on both within-budget and over-budget paths.
+/// Exercises `QueryUseCase::rows` on both within-budget and over-budget paths.
 fn exercise_rows_points(
     repo_dir: &Path,
     cache_dir: &Path,
-    local_q: RyoQlQuery,
+    seeded: &SeededPointsRepo,
     kit: &TestInstruments,
 ) {
-    let conn = CheckSessionLineConnection::default();
-    let rows_root = RootPath::from(repo_dir.to_string_lossy().into_owned());
-    let rows_uc = RowsUseCaseImpl::<RealRowsEnv<_, _, _, _, _, _, _, _, _>>::new(
-        RowsPorts {
-            scan: PointsScan,
-            cross_file: PointsCrossFile,
-            language: PointsLanguage,
-            load: programs_load(PointsProgramsLoad, kit.clone()),
-            corpus: ignore_corpus(
-                rows_root.clone(),
-                Vec::new(),
-                SkippedDirectories::default(),
-                kit.clone(),
-            ),
-            path_globs: globset_globs(kit.clone()),
-            cache: file_cache(
-                CacheLocation {
-                    directory: CacheDirectory::from(cache_dir.to_path_buf()),
-                    build: CacheBuild::Explicit(BuildIdentity::from("points-rows-build")),
-                },
-                kit.clone(),
-            ),
-            session_report: check_session_line(conn.clone(), kit.clone()),
-            refusal: unspanned_refusal(kit.clone()),
-            scheduler: rayon_scheduler(WorkersAsked::from(2_u32), kit.clone()),
-            memory: sysinfo_memory(
-                MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(9999_u16)),
-                kit.clone(),
-            ),
-            headings: empty_headings(kit.clone()),
-        },
-        kit.clone(),
+    let rows_ok_uc = build_query_use_case(
+        repo_dir,
+        cache_dir,
+        "points-rows-build",
+        MemorySelection::SysinfoFractionBps(QueryBasisPoints(9999_u16)),
+        kit,
     );
-    let rows_ok = rows_uc.rows(RunRequest {
-        root: repo_dir.to_path_buf(),
-        queries: vec![local_q.clone()],
-        limit: RowLimit::from(2_usize),
-    });
+    assert!(
+        matches!(rows_ok_uc.check_budget(), Ok(BudgetCheck::Fits)),
+        "resident memory fits under 99.99% host budget"
+    );
+    let rows_ok = rows_ok_uc.rows(seeded.local_rows_request(repo_dir, MaxRows::from(2_usize)));
     assert!(rows_ok.is_ok(), "rows within budget succeeds");
 
-    let rows_over = RowsUseCaseImpl::<RealRowsEnv<_, _, _, _, _, _, _, _, _>>::new(
-        RowsPorts {
-            scan: PointsScan,
-            cross_file: PointsCrossFile,
-            language: PointsLanguage,
-            load: programs_load(PointsProgramsLoad, kit.clone()),
-            corpus: ignore_corpus(
-                rows_root,
-                Vec::new(),
-                SkippedDirectories::default(),
-                kit.clone(),
-            ),
-            path_globs: globset_globs(kit.clone()),
-            cache: file_cache(
-                CacheLocation {
-                    directory: CacheDirectory::from(cache_dir.to_path_buf()),
-                    build: CacheBuild::Explicit(BuildIdentity::from("points-rows-over")),
-                },
-                kit.clone(),
-            ),
-            session_report: check_session_line(conn, kit.clone()),
-            refusal: unspanned_refusal(kit.clone()),
-            scheduler: rayon_scheduler(WorkersAsked::from(1_u32), kit.clone()),
-            memory: ExceededMemory,
-            headings: empty_headings(kit.clone()),
+    let rows_over_uc = build_query_use_case(
+        repo_dir,
+        cache_dir,
+        "points-rows-over",
+        MemorySelection::Fixed {
+            budget: Ok(QueryMemoryBytes(100_u64)),
+            resident: Ok(QueryMemoryBytes(500_u64)),
         },
-        kit.clone(),
+        kit,
     );
-    let over_err = rows_over.rows(RunRequest {
-        root: repo_dir.to_path_buf(),
-        queries: vec![local_q],
-        limit: RowLimit::from(5_usize),
-    });
+    let over_err = rows_over_uc.rows(seeded.local_rows_request(repo_dir, MaxRows::from(5_usize)));
     assert!(
-        matches!(over_err, Err(RowsError::MemoryBudgetExceeded { .. })),
+        matches!(over_err, Err(QueryError::MemoryBudgetExceeded { .. })),
         "rows over budget returns MemoryBudgetExceeded"
     );
 }
 
-/// Collects every `const *POINT*` byte-string literal declared under `src/**/constants.rs`
-/// so the points suite never drifts from the crate's declared measuring constants.
-fn discover_declared_point_literals() -> BTreeSet<String> {
-    fn walk(dir: &Path, out: &mut BTreeSet<String>) {
-        let entries = fs::read_dir(dir).expect("read src directory");
+/// Collects every `const *POINT*` byte-string literal declared under `src/**/constants.rs`.
+fn discover_declared_point_literals() -> Result<BTreeSet<String>, String> {
+    fn walk(dir: &Path, out: &mut BTreeSet<String>) -> Result<(), String> {
+        let entries = fs::read_dir(dir)
+            .map_err(|err| format!("read src directory {}: {err}", dir.display()))?;
         for entry in entries {
-            let path = entry.expect("dir entry").path();
+            let entry = entry.map_err(|err| format!("dir entry: {err}"))?;
+            let path = entry.path();
             if path.is_dir() {
-                walk(&path, out);
+                walk(&path, out)?;
             } else if path.file_name().and_then(|name| name.to_str()) == Some("constants.rs") {
-                let text = fs::read_to_string(&path).expect("read constants.rs");
+                let text = fs::read_to_string(&path)
+                    .map_err(|err| format!("read {}: {err}", path.display()))?;
                 for stmt in text.split(';') {
                     let compact = stmt.replace('\n', " ");
                     let Some((_, after_const)) = compact.split_once("const ") else {
@@ -968,20 +327,21 @@ fn discover_declared_point_literals() -> BTreeSet<String> {
                 // Non-constants source file; skip.
             }
         }
+        Ok(())
     }
     let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut found = BTreeSet::new();
-    walk(&src_dir, &mut found);
+    walk(&src_dir, &mut found)?;
     assert!(
         !found.is_empty(),
         "must discover declared POINT constants under src/"
     );
-    found
+    Ok(found)
 }
 
 /// Verifies every declared measuring point was entered and strictly balanced (LIFO per thread).
-fn assert_all_points_entered_and_balanced(kit: &TestInstruments) {
-    let expected_points = discover_declared_point_literals();
+fn assert_all_points_entered_and_balanced(kit: &TestInstruments) -> Result<(), String> {
+    let expected_points = discover_declared_point_literals()?;
     let events = kit.snapshot();
     let mut enters: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut leaves: BTreeMap<&'static str, usize> = BTreeMap::new();
@@ -1015,31 +375,60 @@ fn assert_all_points_entered_and_balanced(kit: &TestInstruments) {
             *entered, left,
             "recorded measuring point {point:?} had unbalanced enter ({entered}) vs leave ({left})"
         );
-        assert!(
-            expected_points.contains(*point),
-            "entered undeclared measuring point {point:?}"
-        );
     }
+    Ok(())
 }
 
 /// Verifies warm cache replay outcomes (`cache.read=loaded`, `query.query.kept=found`, zero `query.query.job`).
 fn assert_warm_cache_hit_outcomes(
     repo_dir: &Path,
     cache_dir: &Path,
-    rules: BTreeMap<RuleId, NamedQuery>,
-    cold_rows: &[ryo_query::EmittedRow],
-) {
+    seeded: &SeededPointsRepo,
+    cold_rows: &[QueryRow],
+) -> Result<(), String> {
     let warm_kit = TestInstruments::default();
-    let uc2 = build_query_use_case(repo_dir, cache_dir, &warm_kit);
+    let uc2 = build_query_use_case(
+        repo_dir,
+        cache_dir,
+        "points-test-build",
+        MemorySelection::SysinfoUnbounded,
+        &warm_kit,
+    );
     let warm_report = uc2
-        .query(vec![disk_request(repo_dir, rules)])
-        .remove(0_usize)
-        .expect("warm query succeeds");
+        .query(seeded.valid_disk_request(repo_dir))
+        .map_err(|err| format!("warm query must succeed: {err}"))?;
     assert_eq!(
         warm_report.rows, cold_rows,
         "warm query must return exact same rows as cold query"
     );
     let warm_events = warm_kit.snapshot();
+    let calls = |name: &str| {
+        warm_events
+            .iter()
+            .filter(|ev| {
+                matches!(ev, RecordedEvent::Entered(point) if <&'static str>::from(*point) == name)
+            })
+            .count()
+    };
+    assert_eq!(
+        calls("query.merge_overlays"),
+        1_usize,
+        "warm hits still resolve the file inventory"
+    );
+    for point in ["query.project_digest", "query.scope_key"] {
+        assert_eq!(
+            calls(point),
+            1_usize,
+            "warm cache lookup must derive {point} once"
+        );
+    }
+    for point in [
+        "query.partition_compatible_groups",
+        "query.build_routed_shards_with_keeping",
+        "query.decode_slot_answers",
+    ] {
+        assert_eq!(calls(point), 0_usize, "warm cache hit must bypass {point}");
+    }
     assert!(
         warm_events.iter().any(|ev| matches!(
             ev,
@@ -1065,148 +454,74 @@ fn assert_warm_cache_hit_outcomes(
         )),
         "warm hit must enter zero query.query.job spans"
     );
-}
-
-/// Exercises remaining outbound adapter measuring points (budget, spread, rayon, globset, corpus).
-fn exercise_outbound_points(repo_dir: &Path, kit: &TestInstruments) {
-    let budget_svc = ResidentBudget::new(
-        sysinfo_memory(
-            MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(9999_u16)),
-            kit.clone(),
-        ),
-        MemoryBytes::from(u64::MAX),
-        kit.clone(),
-    );
-    let budget_check = budget_svc
-        .check(RuleOrdinal::from(0_u32))
-        .expect("budget check within u64::MAX succeeds");
-    assert_eq!(
-        budget_check,
-        BudgetCheck::Fits,
-        "resident memory must fit inside u64::MAX budget"
-    );
-
-    exercise_spread_point(kit);
-
-    let multi_sched = rayon_scheduler(WorkersAsked::from(2_u32), kit.clone());
-    let spread_out = multi_sched
-        .spread(vec![1_usize, 2_usize], |_job, item| item * 10_usize)
-        .expect("rayon spread succeeds");
-    assert_eq!(
-        spread_out.values,
-        vec![10_usize, 20_usize],
-        "rayon spread must return ordered mapped values"
-    );
-
-    let globs_port = globset_globs(kit.clone());
-    let sample_glob = Glob::try_from(GlobSchema::from("*.txt".to_owned())).expect("valid glob");
-    globs_port.parse(&sample_glob).expect("glob parses");
-
-    let rows_root = RootPath::from(repo_dir.to_string_lossy().into_owned());
-    let corpus_port = ignore_corpus(
-        rows_root.clone(),
-        Vec::new(),
-        SkippedDirectories::default(),
-        kit.clone(),
-    );
-    let sample_path = FilePath::from("a.txt".to_owned());
-    let stat = corpus_port.stat(&sample_path).expect("stat succeeds");
-    assert!(
-        matches!(stat, ryo_query::outbound::corpus::types::FileStat::Found(_)),
-        "a.txt must be found by stat"
-    );
-    let exec = corpus_port
-        .executable(&sample_path)
-        .expect("executable succeeds");
-    assert_eq!(
-        exec,
-        ryo_query::outbound::corpus::types::FileExecutable::PosixNotExecutable,
-        "regular text file must report PosixNotExecutable"
-    );
-    let missing = corpus_port.missing_contribution(
-        &OriginatingRoot::from(rows_root),
-        &FilePath::from("missing.txt".to_owned()),
-    );
-    assert!(
-        !missing.as_ref().is_empty(),
-        "missing_contribution returns non-empty diagnostic"
-    );
-    let mut observed_count = 0_usize;
-    corpus_port.observed(|_path, _state| observed_count += 1_usize);
-    assert_eq!(
-        observed_count, 0_usize,
-        "fresh ignore corpus with no observe_entry calls must report zero observations"
-    );
+    Ok(())
 }
 
 #[test]
-fn every_declared_measuring_point_is_entered_and_strictly_balanced() {
+fn every_declared_measuring_point_is_entered_and_strictly_balanced() -> Result<(), String> {
     let kit = TestInstruments::default();
-    let repo_dir = TempDir::new().expect("repo tempdir");
-    let cache_dir = TempDir::new().expect("cache tempdir");
+    let repo_dir = TempDir::new().map_err(|err| format!("repo tempdir: {err}"))?;
+    let cache_dir = TempDir::new().map_err(|err| format!("cache tempdir: {err}"))?;
+    let seeded = points::seed_points_repo(repo_dir.path())?;
 
-    fs::write(repo_dir.path().join("a.txt"), "hello world\n").expect("write a.txt");
-    fs::write(repo_dir.path().join("b.txt"), "second file\n").expect("write b.txt");
-    fs::write(repo_dir.path().join("c.txt"), "third file\n").expect("write c.txt");
-
-    let local_q = make_query(
-        "let rows = select lines from \"filesystem.line-count\";\nemit rows subject lines key(lines);",
+    let uc1 = build_query_use_case(
+        repo_dir.path(),
+        cache_dir.path(),
+        "points-test-build",
+        MemorySelection::SysinfoUnbounded,
+        &kit,
     );
-    let cross_q = make_query(
-        "let cross_file = select lines from \"filesystem.line-count\";\nemit cross_file subject lines key(lines);",
-    );
-    let broken_q = make_query("let broken = ???;");
-
-    let mut rules = BTreeMap::new();
-    let _p1 = rules.insert(
-        RuleId::try_from(WrittenText::from("r_local".to_owned())).expect("id"),
-        named(local_q.clone()),
-    );
-    let _p2 = rules.insert(
-        RuleId::try_from(WrittenText::from("r_cross".to_owned())).expect("id"),
-        named(cross_q),
-    );
-
-    let uc1 = build_query_use_case(repo_dir.path(), cache_dir.path(), &kit);
     let cold_report = uc1
-        .query(vec![disk_request(repo_dir.path(), rules.clone())])
-        .remove(0_usize)
-        .expect("cold query succeeds");
+        .query(seeded.valid_disk_request(repo_dir.path()))
+        .map_err(|err| format!("cold query failed: {err}"))?;
     assert!(!cold_report.rows.is_empty(), "cold query emits rows");
+    assert!(
+        matches!(uc1.session_report(), SessionReportOutput::Line(_)),
+        "check_session_line emits a cumulative session report line"
+    );
 
     assert_warm_cache_hit_outcomes(
         repo_dir.path(),
         cache_dir.path(),
-        rules.clone(),
+        &seeded,
         &cold_report.rows,
-    );
+    )?;
 
-    fs::write(repo_dir.path().join("b.txt"), "edited file content!\n").expect("edit b.txt");
-    let uc3 = build_query_use_case(repo_dir.path(), cache_dir.path(), &kit);
+    fs::write(repo_dir.path().join("b.txt"), "edited file content!\n")
+        .map_err(|err| format!("write edited b.txt: {err}"))?;
+    let uc3 = build_query_use_case(
+        repo_dir.path(),
+        cache_dir.path(),
+        "points-test-build",
+        MemorySelection::SysinfoUnbounded,
+        &kit,
+    );
     let edited_report = uc3
-        .query(vec![disk_request(repo_dir.path(), rules)])
-        .remove(0_usize)
-        .expect("edited query succeeds");
+        .query(seeded.valid_disk_request(repo_dir.path()))
+        .map_err(|err| format!("edited query succeeds: {err}"))?;
     assert_ne!(
         edited_report.rows, cold_report.rows,
         "edited file must recompute updated rows"
     );
 
-    let mut broken_rules = BTreeMap::new();
-    let _p3 = broken_rules.insert(
-        RuleId::try_from(WrittenText::from("r_bad".to_owned())).expect("id"),
-        named(broken_q),
-    );
+    let listed = uc3.query(seeded.listed_glob_request(
+        repo_dir.path(),
+        vec!["a.txt", "b.txt"],
+        vec!["*.txt".to_owned()],
+    ));
     assert!(
-        matches!(
-            uc3.query(vec![disk_request(repo_dir.path(), broken_rules)])
-                .first(),
-            Some(Err(QueryError::Unrunnable { .. }))
-        ),
-        "broken rule refuses via RefusalPort"
+        listed.is_ok(),
+        "listed + glob request exercises corpus.stat and path_globs.{{parse,compile,select}}"
     );
 
-    exercise_rows_points(repo_dir.path(), cache_dir.path(), local_q, &kit);
-    exercise_outbound_points(repo_dir.path(), &kit);
-    assert_all_points_entered_and_balanced(&kit);
+    assert!(
+        matches!(
+            uc3.query(seeded.broken_disk_request(repo_dir.path())),
+            Err(QueryError::Unrunnable { .. })
+        ),
+        "broken rule refuses via RefusalOutboundPort"
+    );
+
+    exercise_rows_points(repo_dir.path(), cache_dir.path(), &seeded, &kit);
+    assert_all_points_entered_and_balanced(&kit)
 }

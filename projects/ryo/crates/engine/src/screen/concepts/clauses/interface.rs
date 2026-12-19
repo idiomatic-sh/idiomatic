@@ -1,19 +1,25 @@
 //! Swappable contents-pass contract.
 
-use crate::screen::interface::ScreenFile;
+use crate::screen::interface::ScreenFileServicePort;
 use crate::screen::types::{ScreenScratch, Screens, Verdict};
-use ryo_plan::BindingNumber;
+use instrumentation::Instruments;
+use ryo_plan::lower::types::BindingNumber;
 
-/// The contents pass, swappable through `ScreenService::new`.
-pub trait Clauses: Send + Sync {
+/// The contents pass, selected by the caller in the screen inputs.
+pub trait ClausesServicePort: Send + Sync {
+    /// Instruments selected at construction.
+    type Recorder: Instruments;
+    /// Recorder lent to each file session.
+    fn instruments(&self) -> &Self::Recorder;
+    /// A single borrowed file and its exclusive worker buffers.
+    type Session<'a, F>: From<(&'a Self, &'a F, &'a mut ScreenScratch)> + ClausesSessionServicePort
+    where
+        Self: 'a,
+        F: ScreenFileServicePort + 'a;
+}
+
+/// Runs the selected pass on a bound file.
+pub trait ClausesSessionServicePort {
     /// Screens each binding against tree kinds, fields, and words without reading any fact.
-    fn contents<F>(
-        &self,
-        screens: &Screens,
-        bindings: &[BindingNumber],
-        file: &F,
-        scratch: &mut ScreenScratch,
-        verdicts: &mut [Verdict],
-    ) where
-        F: ScreenFile;
+    fn contents(&mut self, screens: &Screens, bindings: &[BindingNumber], verdicts: &mut [Verdict]);
 }

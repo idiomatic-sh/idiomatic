@@ -1,17 +1,17 @@
 //! Bundled read-only inputs for up-front relation filling.
 
+use crate::file_visit::types::PreparedGroup;
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
-use crate::scan::concepts::file_visit::types::PreparedGroup;
 use crate::scan::types::{BindingLayout, ScanFile};
 use crate::screen::types::Verdict;
-use ryo_language::FillCompleteness;
-use ryo_plan::BindingNumber;
-use ryo_relations::LanguageName;
-use ryo_table::Count;
+
+use ryo_plan::lower::types::BindingNumber;
+use ryo_relations::description::types::LanguageName;
+use ryo_table::table::types::Count;
 
 /// One enabled rule entry grouped under its target `(load, language)` group.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct GroupRuleEntry {
+pub struct GroupRuleEntry {
     /// Position in `ScanFile.rules.rules`.
     pub rule_index: Count,
     /// Per-group binding ordinal.
@@ -21,7 +21,7 @@ pub(crate) struct GroupRuleEntry {
 }
 
 /// Bundled read-only inputs for `fill_group_upfront`.
-pub(crate) struct UpfrontFillContext<'a, P, O> {
+pub struct UpfrontFillContext<'a> {
     /// Captured catalog metadata snapshot.
     pub catalog: &'a CatalogSnapshot,
     /// Prepared immutable group.
@@ -32,12 +32,19 @@ pub(crate) struct UpfrontFillContext<'a, P, O> {
     pub binding_nums: &'a [BindingNumber],
     /// Contents-pass verdicts matching `entries`.
     pub verdicts: &'a [Verdict],
-    /// Whether every fill of this file is guaranteed complete.
-    pub fills_complete: FillCompleteness,
     /// Producing language name for provider diagnostics.
     pub language_name: &'a LanguageName,
     /// Source file byte length.
     pub source_bytes: Count,
     /// File request being scanned.
-    pub file: &'a ScanFile<'a, P, O>,
+    pub file: &'a ScanFile<'a>,
+}
+
+/// Which groups of relations are ready to fill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FillStage {
+    /// Populate witnesses before evaluating checks.
+    Upfront,
+    /// Populate surviving deferred relations.
+    Tail,
 }

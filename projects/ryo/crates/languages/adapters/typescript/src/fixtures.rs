@@ -1,16 +1,16 @@
 //! Private typed fixtures of the TypeScript provider for unit tests.
+use contract::{Fixtures, Unfilled};
+use reading::Expected;
 
 pub(crate) mod contract;
 pub(crate) mod contracts;
 pub(crate) mod kinds;
-pub(crate) mod projects;
+#[cfg(test)]
+pub(crate) mod manifest;
+pub(crate) mod project;
 #[cfg(test)]
 pub(crate) mod reading;
-#[cfg(not(bless))]
-mod relations;
-pub(crate) mod workspaces;
-
-use contract::{Expected, Fixtures, Unfilled};
+pub(crate) mod relations;
 
 /// The fixtures of the language for unit-test wiring.
 #[must_use = "caller inspects the language fixture bundle"]

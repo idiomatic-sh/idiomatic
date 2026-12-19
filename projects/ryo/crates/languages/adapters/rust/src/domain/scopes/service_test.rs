@@ -1,16 +1,19 @@
 //! The `scopes` service's cases, on trees written by hand: each answers what the service said, in full.
-
-use crate::domain::nodes::types::Node;
-use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
-use ryo_language::{Position, Tree};
-
 use super::types::Namelessness;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::service::kind;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::navigation::interface::NavigationServicePort as _;
+use crate::domain::nodes::types::Node;
+use crate::domain::scopes::interface::ScopesServicePort;
+
 use crate::domain::syntax::types::Kind;
-use crate::outbound::syntax::fixtures::script::table_of;
-use crate::outbound::syntax::fixtures::trees::tree_of;
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::fixtures::{script, trees};
+use ryo_language::FileId;
+use ryo_language::Position;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
+use ryo_language::author::concepts::element_reads::types::Tree;
+use ryo_language::author::types::ByteSlice;
 
 /// What a row asks of the first element of a kind.
 #[derive(Clone, Copy)]
@@ -39,25 +42,29 @@ type Failure = ();
 
 fn subject((source, question): Input) -> Result<Value, Failure> {
     let (elements, _symbols, _) =
-        table_of(&tree_of(source).expect("a tree is written for the source"));
+        script::table_of(&trees::tree_of(source).expect("a tree is written for the source"));
     let tree = Tree {
         elements: &elements,
-        source: ryo_language::ByteSlice::from(source.as_bytes()),
-        file: ryo_language::FileId::from(0),
+        source: ByteSlice::from(source.as_bytes()),
+        file: FileId::from(0),
     };
     let first = |wanted: Kind| -> Result<Position, Failure> {
-        ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, tree.elements)
-            .find(|at| kind(&tree, *at) == wanted)
-            .ok_or(())
+        ElementReads::positions(
+            &ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+            tree.elements,
+        )
+        .find(|at| crate::fixtures::contracts::navigation(QuietKit).kind(&tree, *at) == wanted)
+        .ok_or(())
     };
+    let scopes = crate::fixtures::contracts::scopes(QuietKit);
     Ok(match question {
-        Question::Enclosing(of) => ScopesService
+        Question::Enclosing(of) => scopes
             .enclosing_function(&tree, first(of)?)
             .map_or(Answer::Free, |function| {
                 Answer::Enclosed(u32::from(function))
             }),
         Question::Nameless(of) => {
-            Answer::Namelessness(ScopesService.is_nameless_function(&tree, first(of)?))
+            Answer::Namelessness(scopes.is_nameless_function(&tree, first(of)?))
         }
     })
 }
@@ -89,7 +96,33 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
+/// A named top-level function belongs to the file and does not enclose itself.
+fn check(service: &impl ScopesServicePort) {
+    let source = "fn f() {}";
+    let (elements, _, _) = script::table_of(&trees::tree_of(source).expect("parse named function"));
+    let tree = Tree {
+        elements: &elements,
+        source: ByteSlice::from(source.as_bytes()),
+        file: FileId::from(2_u32),
+    };
+    let function = Position::from(1_u32);
+    assert_eq!(service.enclosing_function(&tree, function), None);
+    assert_eq!(
+        service.enclosing_scope(&tree, function),
+        Position::from(0_u32)
+    );
+    assert_eq!(
+        service.owner(&tree, function),
+        ryo_language::NodeId::from(0x2_0000_0000_u64)
+    );
+    assert_eq!(
+        service.is_nameless_function(&tree, function),
+        Namelessness::Named
+    );
+}
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    check(&crate::fixtures::contracts::scopes(QuietKit));
+
+    cases::run(CASES, Word::Succeeds, subject);
 }

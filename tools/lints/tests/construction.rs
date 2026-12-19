@@ -9,6 +9,8 @@ pub struct Unit;
 pub trait ServiceInterface { fn answer(&self) -> Answer; }
 pub mod adapters {
     #[derive(Default)] pub struct Native;
+    #[derive(Clone)] pub struct SharedConnection;
+    pub struct TupleConnection(pub u8);
     impl super::ServiceInterface for Native { fn answer(&self) -> super::Answer { super::Answer(7) } }
     impl Native { pub fn new() -> Self { Self } }
 }
@@ -375,5 +377,391 @@ fn assert_macro_result(consumer: &NativeConsumer, source: &str, name: &str, pass
                 || stderr.contains("composition_construction"),
             "{name}: wrong refusal: {stdout}\n{stderr}"
         );
+    }
+}
+
+#[test]
+fn resources_reserve_selection_for_the_top_level_build() {
+    let consumer = NativeConsumer::new("resource-construction");
+    write(
+        consumer.root.path(),
+        "foreign/src/lib.rs",
+        &format!(
+            "{SERVICES}\n{}",
+            r#"
+pub trait Open { fn open(&self) -> adapters::Native; }
+impl Open for Shared { fn open(&self) -> adapters::Native { adapters::Native } }
+pub trait QueryServicePort {}
+impl QueryServicePort for adapters::Native {}
+pub fn opaque() -> impl QueryServicePort { adapters::Native }
+pub struct Wrapped<T>(pub T);
+pub struct Shared(pub adapters::Native);
+impl Shared {
+    pub fn read(&self) -> adapters::Native { adapters::Native }
+}
+pub trait RunUseCase {}
+pub struct SqliteRun;
+impl RunUseCase for SqliteRun {}
+impl SqliteRun { pub fn open() -> Self { Self } }
+pub struct Selector;
+impl Selector {
+    pub fn choose(&self) -> impl QueryServicePort { adapters::Native }
+}
+"#
+        ),
+    );
+    for (name, choice, pass) in [
+        (
+            "production path",
+            "crate::resources::query::run::composition::build(foreign::SqliteRun)",
+            true,
+        ),
+        (
+            "direct operation factory",
+            "crate::resources::query::run::factory::new(foreign::SqliteRun)",
+            false,
+        ),
+        (
+            "renamed operation factory",
+            "{ use crate::resources::query::run::factory::new as make; make(foreign::SqliteRun) }",
+            false,
+        ),
+        (
+            "aliased operation module",
+            "{ use crate::resources::query::run as q; q::factory::new(foreign::SqliteRun) }",
+            false,
+        ),
+        (
+            "second constructor",
+            "crate::resources::query::run::composition::compose(unrelated)",
+            false,
+        ),
+        ("runner", "crate::resources::factory::new()", true),
+    ] {
+        let source = format!(
+            r"#![allow(dead_code)]
+            mod resources {{
+                pub mod factory {{ pub fn new() {{}} }}
+                pub mod query {{ pub mod run {{
+                    pub mod command {{}}
+                    pub mod factory {{ pub fn new(op: impl foreign::RunUseCase) -> impl foreign::RunUseCase {{ op }} }}
+                    pub mod composition {{
+                        pub fn build(op: impl foreign::RunUseCase) -> impl foreign::RunUseCase {{ super::factory::new(op) }}
+                        pub fn compose(bind: fn()) {{ bind() }}
+                    }}
+                }} }}
+            }}
+            mod factory {{ fn unrelated() {{}} pub fn new() {{ let _ = {choice}; }} }}"
+        );
+        let output = consumer.check(&source);
+        assert_eq!(output.status.success(), pass, "{name}: {output:?}");
+        if !pass {
+            assert!(
+                String::from_utf8_lossy(&output.stdout).contains("composition_construction")
+                    || String::from_utf8_lossy(&output.stderr).contains("composition_construction"),
+                "{name}: {output:?}"
+            );
+        }
+    }
+    for (name, body, pass) in [
+        (
+            "no operation input",
+            "pub(crate) fn build() { super::factory::new() }",
+            false,
+        ),
+        (
+            "top-level selector",
+            "pub(crate) fn build() -> impl foreign::ServiceInterface { foreign::factory::selected() }",
+            false,
+        ),
+        (
+            "only forwards",
+            "fn helper<T>(x: T) -> T { x } fn compose<T>(x: T) -> T { helper(x) }",
+            true,
+        ),
+        (
+            "parts and wrappers retain supplied values",
+            "struct Parts<T> { dep: T } fn assemble(dep: impl foreign::QueryServicePort) { let _ = Parts { dep: foreign::Wrapped(dep) }; }",
+            true,
+        ),
+        (
+            "renamed method returns an adapter",
+            "fn compose(c: foreign::Shared) { let _ = c.read(); }",
+            false,
+        ),
+        (
+            "borrowed connection handle",
+            "fn compose(c: super::connections::Shared) { let _ = c.read(); }",
+            true,
+        ),
+        (
+            "method creates a new connection",
+            "fn compose(c: super::connections::Shared) { let _ = c.replace(); }",
+            false,
+        ),
+        (
+            "aliased tuple adapter",
+            "use foreign::adapters::TupleConnection as Wrap; fn prepare() { let _ = Wrap(4); }",
+            false,
+        ),
+        (
+            "trait method returns a new adapter",
+            "use foreign::Open as _; fn prepare(c: foreign::Shared) { let _ = c.open(); }",
+            false,
+        ),
+        (
+            "local trait declaration without default body",
+            "trait Open { fn open(&self) -> foreign::adapters::Native; } fn prepare(c: impl Open) { let _ = c.open(); }",
+            false,
+        ),
+        (
+            "use case unit constructor",
+            "fn prepare() -> foreign::SqliteRun { foreign::SqliteRun }",
+            false,
+        ),
+        (
+            "retain supplied adapter through clone",
+            "fn prepare(c: foreign::adapters::SharedConnection) { let _ = c.clone(); }",
+            true,
+        ),
+        (
+            "concrete use case replacement",
+            "fn prepare(_: impl foreign::RunUseCase) -> foreign::SqliteRun { foreign::SqliteRun::open() }",
+            false,
+        ),
+        (
+            "concrete service carried in a record",
+            "struct Parts { dep: foreign::adapters::Native } fn prepare(dep: foreign::adapters::Native) { let _ = Parts { dep }; }",
+            true,
+        ),
+        (
+            "concrete service chosen in a record",
+            "struct Parts<T> { dep: T } fn prepare() { let _ = Parts { dep: foreign::adapters::Native }; }",
+            false,
+        ),
+        (
+            "opaque use case replacement",
+            "fn prepare(_: impl foreign::RunUseCase) -> impl foreign::RunUseCase { foreign::SqliteRun::open() }",
+            false,
+        ),
+        (
+            "supplied use case",
+            "fn prepare(op: impl foreign::RunUseCase) -> impl foreign::RunUseCase { op }",
+            true,
+        ),
+        (
+            "old builder prefix",
+            "fn build_other() { let _ = foreign::factory::selected(); }",
+            false,
+        ),
+        (
+            "renamed alias",
+            "use foreign::factory::selected as alias; fn choose() { let _ = alias(); }",
+            false,
+        ),
+        (
+            "method named build",
+            "struct Other; impl Other { fn build(&self) { let _ = foreign::factory::selected(); } }",
+            false,
+        ),
+        (
+            "hidden method",
+            "struct Other; impl Other { fn choose(&self) { let _ = foreign::factory::selected(); } } fn compose() { Other.choose(); }",
+            false,
+        ),
+        (
+            "external opaque helper",
+            "fn compose() { let _ = foreign::opaque(); }",
+            false,
+        ),
+        (
+            "external function value",
+            "fn compose() { let selector = foreign::opaque; let _ = selector(); }",
+            false,
+        ),
+        (
+            "nested composition",
+            "mod composition { fn choose() { let _ = foreign::factory::selected(); } }",
+            false,
+        ),
+        (
+            "foreign selector",
+            "fn compose(s: foreign::Selector) { let _ = s.choose(); }",
+            false,
+        ),
+        (
+            "nested builder",
+            "mod nested { fn build() { let _ = foreign::factory::selected(); } }",
+            false,
+        ),
+        (
+            "macro selection",
+            "macro_rules! selected { () => { foreign::factory::selected() } } fn compose() { let _ = selected!(); }",
+            false,
+        ),
+    ] {
+        let source = format!(
+            "#![allow(dead_code)]\nmod resources {{ mod query {{ mod run {{
+                mod entry {{}}
+                mod factory {{ pub fn new() {{}} }}
+                mod connections {{
+                    pub struct Shared(pub foreign::adapters::SharedConnection);
+                    impl Shared {{
+                        pub fn read(&self) -> foreign::adapters::SharedConnection {{ self.0.clone() }}
+                        pub fn replace(&self) -> foreign::adapters::SharedConnection {{ foreign::adapters::SharedConnection }}
+                    }}
+                }}
+                mod composition {{ {body} }} }} }} }}"
+        );
+        let output = consumer.check(&source);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.success(), pass, "{name}: {stderr}\n{stdout}");
+        if !pass {
+            assert!(
+                stdout.contains("composition_construction")
+                    || stderr.contains("composition_construction"),
+                "{name}: {stderr}\n{stdout}"
+            );
+        }
+    }
+}
+
+#[test]
+fn edge_operation_builds_only_forward_to_the_adjacent_factory() {
+    let consumer = NativeConsumer::new("edge-operation");
+    let direct = "super::factory::new(op, settings, output)";
+    for (name, role, body, outside, pass) in [
+        ("ordered CLI arguments", "command", direct, "", true),
+        ("ordered SDK arguments", "entry", direct, "", true),
+        (
+            "resolved local factory alias",
+            "command",
+            "forward(op, settings, output)",
+            "",
+            true,
+        ),
+        (
+            "other operation",
+            "entry",
+            "crate::resources::query::other::factory::new(op, settings, output)",
+            "",
+            false,
+        ),
+        (
+            "same named unrelated factory",
+            "entry",
+            "crate::unrelated::factory::new(op, settings, output)",
+            "",
+            false,
+        ),
+        (
+            "replacement",
+            "command",
+            "super::factory::new(0, settings, output)",
+            "",
+            false,
+        ),
+        (
+            "swapped",
+            "entry",
+            "super::factory::new(op, output, settings)",
+            "",
+            false,
+        ),
+        (
+            "duplicated",
+            "entry",
+            "super::factory::new(op, settings, settings)",
+            "",
+            false,
+        ),
+        (
+            "rebound",
+            "command",
+            "let op = 0; super::factory::new(op, settings, output)",
+            "",
+            false,
+        ),
+        (
+            "function value",
+            "command",
+            "let make = super::factory::new; make(op, settings, output)",
+            "",
+            false,
+        ),
+        (
+            "dispatcher",
+            "command",
+            direct,
+            "mod commands { pub fn run() { crate::resources::query::run::factory::new(1,2,3); } }",
+            false,
+        ),
+        (
+            "escaped function",
+            "entry",
+            direct,
+            "mod entries { pub const F: fn(u8,u8,u8) = crate::resources::query::run::factory::new; }",
+            false,
+        ),
+        (
+            "macro",
+            "entry",
+            direct,
+            "macro_rules! bypass { () => { crate::resources::query::run::factory::new(1,2,3) }; } fn run() { bypass!() }",
+            false,
+        ),
+        (
+            "test-shaped production module",
+            "command",
+            direct,
+            "mod command_test { fn run() { crate::resources::query::run::factory::new(1,2,3); } }",
+            false,
+        ),
+        (
+            "unit tests",
+            "entry",
+            direct,
+            "#[cfg(test)] mod tests { fn subject() { crate::resources::query::run::factory::new(1,2,3) } #[test] fn runs() { subject() } }",
+            true,
+        ),
+        (
+            "unrelated resource",
+            "workflow",
+            "crate::unrelated::factory::new(0,0,0)",
+            "fn run() { crate::resources::query::run::factory::new(1,2,3) }",
+            true,
+        ),
+    ] {
+        let source = format!(
+            r"#![allow(dead_code, unused_imports, unused_variables)]
+            mod unrelated {{ pub mod factory {{ pub fn new(_:u8,_:u8,_:u8) {{}} }} }}
+            mod resources {{ pub mod query {{
+                pub mod other {{ pub mod entry {{}} pub mod factory {{ pub fn new(_:u8,_:u8,_:u8) {{}} }} }}
+                pub mod run {{
+                    pub mod {role} {{}}
+                    pub mod factory {{ pub fn new(_:u8,_:u8,_:u8) {{}} }}
+                    pub mod composition {{
+                        use super::factory::new as forward;
+                        pub(crate) fn build(op:u8,settings:u8,output:u8) {{ {body} }}
+                    }}
+                }}
+            }} }}
+            {outside}"
+        );
+        let output = if outside.contains("#[cfg(test)]") {
+            consumer.check_tests(&source)
+        } else {
+            consumer.check(&source)
+        };
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.success(), pass, "{name}: {stderr}");
+        if !pass {
+            assert!(
+                stderr.contains("composition_construction")
+                    || String::from_utf8_lossy(&output.stdout).contains("composition_construction"),
+                "{name}: {stderr}"
+            );
+        }
     }
 }

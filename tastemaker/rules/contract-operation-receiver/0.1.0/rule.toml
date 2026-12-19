@@ -1,0 +1,161 @@
+description = "Call executable trait operations on the implementation selected at composition."
+why = "A static operation has no instance on which to retain injected capabilities. A receiver makes the implementation and its configuration available without adding collaborators to each request. The rule covers handwritten trait declarations, including default bodies. The compiler enforces the same signature on every implementation. Constructor names are limited to new, from_parts and default. Their result must be Self, Option<Self> or Result<Self, E>. Specs select executable contracts and keep passive schema declarations separate. Macro definitions need their own checks."
+
+query = '''
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let children = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*((?:[^()]|\([^()]*\))*,\s*)?test\s*(,.*)?\))\s*\z");
+let test-children = axis(from=test-only, relation="syntax-child", direction=descendant, domain=nodes);
+let test-ids = select related as id from test-children;
+let test-nodes = union(left=test-only, right=test-ids);
+let contracts = select id from nodes where kind = "trait";
+let lists = select t.id as owner, c.id as list from contracts as t join children as c on t.id = c.parent where c.kind = "assoc-item-list";
+let members = select c.id as id from lists as l join children as c on l.list = c.parent where c.kind = "fn";
+let methods = antijoin(left=members, right=test-nodes, left-on=["id"], right-on=["id"]);
+let params = select m.id as id, c.id as list from methods as m join children as c on m.id = c.parent where c.kind = "param-list";
+let receivers = select m.id as id from params as m join children as c on m.list = c.parent where c.kind = "self-param";
+let static = antijoin(left=methods, right=receivers, left-on=["id"], right-on=["id"]);
+let associated = select m.id as id, f.file as file, f.span as span, f.name as name from static as m join "function" as f on m.id = f.id;
+let new-methods = select id from associated where glob_any(name, "{new,from_parts,default}");
+let returns = select l.id as id, r.id as ret from new-methods as l join children as r on l.id = r.parent where r.kind = "ret-type";
+let types = select parent, id from children where kind = "path-type";
+let paths = select l.parent as parent, r.id as path from types as l join children as r on l.id = r.parent where r.kind = "path";
+let segments = select l.parent as parent, r.id as segment from paths as l join children as r on l.path = r.parent where r.kind = "path-segment";
+let names = select l.parent as parent, r.id as ref from segments as l join children as r on l.segment = r.parent where r.kind = "name-ref";
+let tokens = select l.parent as parent, r.child as token from names as l join "syntax-child" as r on l.ref = r.parent;
+let direct-types = select l.parent as parent, r.text as name from tokens as l join "syntax-tree" as r on l.token = r.id;
+let results = select l.id as id, r.name as name from returns as l join direct-types as r on l.ret = r.parent;
+let wrappers = select l.id as id, r.segment as segment from returns as l join segments as r on l.ret = r.parent;
+let containers = select l.id as id, l.segment as segment from wrappers as l join results as r on l.id = r.id where glob_any(r.name, "{Result,Option}");
+let generics = select l.id as id, r.id as args from containers as l join children as r on l.segment = r.parent where r.kind = "generic-arg-list";
+let args = select l.parent as args, l.child as arg, l.ordinal as pos from "syntax-child" as l join nodes as r on l.child = r.id where r.kind = "type-arg";
+let later = select l.arg as arg from args as l join args as r on l.args = r.args where l.pos > r.pos;
+let first = antijoin(left=args, right=later, left-on=["arg"], right-on=["arg"]);
+let values = select l.id as id, r.arg as arg from generics as l join first as r on l.args = r.args;
+let inner = select l.id as id, r.name as name from values as l join direct-types as r on l.arg = r.parent;
+let outcomes = union(left=results, right=inner);
+let constructors = select id from outcomes where name = "Self";
+let findings = antijoin(left=associated, right=constructors, left-on=["id"], right-on=["id"]);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "trait operation `{name}` has no receiver"
+help = "Bind collaborators at construction and call the operation on self. Keep request data in the parameters."
+
+[given]
+include = ["**/src/**/*.rs"]
+
+[[scenarios]]
+id = "static-and-default"
+scenario = "Both required and provided operations need the selected instance."
+given.files.'sample/src/nested/interface.rs' = '''
+trait Reservoir {
+    fn read(key: Key) -> Value;
+    fn ready() -> bool { true }
+    fn write(&mut self, value: Value);
+    fn into_bytes(self) -> Vec<u8>;
+    fn poll(self: Pin<&mut Self>);
+    fn project(&self) -> Item;
+    const SIZE: usize;
+}
+'''
+then.findings = [
+  { path = "sample/src/nested/interface.rs", line = 2 },
+  { path = "sample/src/nested/interface.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "construction"
+scenario = "Only a constructor returning the implementing type qualifies. An error type or a function named new alone cannot substitute for it."
+given.files.'demo/src/port.rs' = '''
+trait Plain { fn new(source: Source) -> Self; }
+trait Fallible { fn new(source: Source) -> Result<Self, Error>; }
+trait Maybe { fn new() -> Option<Self>; }
+trait Other { fn new(source: Source) -> Record; }
+trait Accident { fn new() -> Result<Record, Self>; }
+trait Factory { fn fresh() -> Self; }
+trait Handle { type Output; fn new() -> Self::Output; }
+'''
+then.findings = [
+  { path = "demo/src/port.rs", line = 4 },
+  { path = "demo/src/port.rs", line = 5 },
+  { path = "demo/src/port.rs", line = 6 },
+  { path = "demo/src/port.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "production-ownership"
+scenario = "Nested declarations count once. Tests, private helpers, and the matching implementation do not duplicate findings."
+given.files.'demo/src/lib.rs' = '''
+mod nested {
+    trait Encode { fn encode(row: Row) -> Bytes; }
+    impl Encode for Binary { fn encode(row: Row) -> Bytes { bytes(row) } }
+    fn bytes(row: Row) -> Bytes { todo!() }
+    #[cfg(test)]
+    trait Fixture { fn build() -> Input; }
+}
+#[cfg(test)]
+mod tests { trait Fixture { fn build() -> Input; } }
+trait Production {
+    #[cfg(not(test))]
+    fn check(request: Request);
+    #[cfg(test)]
+    fn fixture();
+}
+'''
+then.findings = [
+  { path = "demo/src/lib.rs", line = 2 },
+  { path = "demo/src/lib.rs", line = 11 },
+]
+
+[[scenarios]]
+id = "selected-implementation"
+scenario = "An implementation can retain its configuration and receive only work data."
+given.files.'demo/src/entry.rs' = '''
+trait Drain {
+    type Work;
+    fn new(source: Source) -> Self;
+    fn deliver<'a>(&'a mut self, row: &'a Self::Work);
+    fn close(self);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "feature-selection"
+scenario = "An all predicate with a required test member is test-only. A production feature can still enable an any predicate."
+given.files.'demo/src/lib.rs' = '''
+#[cfg(all(test, not(miri)))]
+trait Test { fn build(); }
+#[cfg(all(feature = "preview", test))]
+trait Preview { fn build(); }
+#[cfg(all(any(unix, windows), test))]
+trait Platform { fn build(); }
+#[cfg(any(test))]
+trait Fixture { fn build(); }
+#[cfg(any(test, feature = "preview"))]
+trait Live { fn build(); }
+#[cfg(all(unix, any(windows, test)))]
+trait Mixed { fn build(); }
+'''
+then.findings = [
+  { path = "demo/src/lib.rs", line = 10 },
+  { path = "demo/src/lib.rs", line = 12 },
+]
+
+[[scenarios]]
+id = "qualified-results"
+scenario = "Constructor names and result types must agree even with qualified standard paths."
+given.files.'s/src/lib.rs' = '''
+trait Input { fn new() -> std::io::Result<Self>; }
+trait Parser { fn from_parts() -> std::result::Result<Self, Fault>; }
+trait Capacity { fn default() -> Self; }
+trait Invalid { fn from_parts() -> Result<Item, Self>; }
+trait Other { fn default() -> u32; }
+'''
+then.findings = [
+  { path = "s/src/lib.rs", line = 4 },
+  { path = "s/src/lib.rs", line = 5 },
+]

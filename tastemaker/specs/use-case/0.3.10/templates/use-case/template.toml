@@ -1,0 +1,327 @@
+description = "A workflow implementing the inbound contract through an injected operation."
+why = "The edge supplies the operation and instruments at construction. Only the request enters the inbound method."
+content = '''
+//! The `{{ part }}` workflow coordinates ports bound to the edge’s selected instruments.
+{#- Tastemaker renders list<table> parameters as canonical TOML text. -#}
+{% set ns = namespace(contract=part | pascal ~ "UseCase") -%}
+{% if ('use_case = "' ~ part ~ '"') in implements -%}
+{% for entry in (implements | split("{") | list)[1:] %}
+{%- if ('use_case = "' ~ part ~ '"') in entry %}
+{%- set crate = ((entry | split('crate = "') | list)[1] | split('"') | list)[0] %}
+{%- set interface = ((entry | split('interface = "') | list)[1] | split('"') | list)[0] %}
+{%- set ns.contract = crate ~ "::" ~ interface %}
+{%- endif %}
+{%- endfor %}
+{%- else %}
+use super::interface::{{ part | pascal }}UseCase;
+{%- endif %}
+{% if scaffold | default(false) -%}
+{% if "::" in ns.contract -%}
+compile_error!("TM: import the request, report and error for {{ ns.contract }}");
+{% else -%}
+use super::errors::{{ part | pascal }}Error;
+use super::types::{{ "{" }}{{ part | pascal }}Report, {{ part | pascal }}Request};
+{% endif %}
+compile_error!("TM: import the operation required by {{ part }} as OperationServicePort");
+compile_error!("TM: import the instruments contract as Instruments");
+
+pub(super) struct {{ part | pascal }}UseCaseImpl<S: OperationServicePort, I: Instruments> {
+    operation: S,
+    kit: I,
+}
+
+impl<S: OperationServicePort, I: Instruments> {{ part | pascal }}UseCaseImpl<S, I> {
+    #[must_use = "Use the configured instance to run the operation."]
+    pub(super) fn new(operation: S, kit: I) -> Self {
+        Self { operation, kit }
+    }
+}
+
+impl<S: OperationServicePort, I: Instruments> {{ ns.contract }} for {{ part | pascal }}UseCaseImpl<S, I> {
+    fn {{ part }}(&self, request: {{ part | pascal }}Request) -> Result<{{ part | pascal }}Report, {{ part | pascal }}Error> {
+        let result = compile_error!("TM: run the request through self.operation using the injected self.kit");
+        compile_error!("TM: translate the operation result into the {{ part }} report or error")
+    }
+}
+{%- else -%}
+struct {{ part | pascal }}UseCaseImpl;
+
+impl {{ part | pascal }}UseCaseImpl {
+    fn new() -> Self { Self }
+}
+
+impl {{ ns.contract }} for {{ part | pascal }}UseCaseImpl {
+    {% if not ("::" in ns.contract or present["use-case-contract"] | default(false)) %}
+    fn {{ part }}(&self) {}
+    {% endif %}
+}
+{%- endif %}
+'''
+
+[params]
+part = { type = "identifier", from = "directory-name", description = "The part's directory name: the stem of every name in it." }
+implements = { type = "list<table>", description = "The nu-hex `implements` list; a use case it names implements the other crate's trait it gives instead of its own." }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.file = 'use_case.rs'
+given.params = { implements = [], part = 'greet' }
+given.files.'use_case.rs' = '''
+//! The `greet` use case: the struct holding only the ports it calls.
+
+use super::interface::GreetUseCase;
+
+/// `greet`, over only the ports it calls, each a private field the edge injects.
+struct GreetUseCaseImpl;
+
+impl GreetUseCaseImpl {
+    /// `greet` over the ports it calls, which the edge injects.
+    fn new() -> Self {
+        Self
+    }
+}
+
+impl GreetUseCase for GreetUseCaseImpl {
+    fn greet(&self) {}
+}
+'''
+
+[[scenarios]]
+id = 'crate-use-case'
+scenario = 'The crate keeps the struct and its constructor to itself.'
+given.file = 'use_case.rs'
+given.params = { implements = [], part = 'greet' }
+given.files.'use_case.rs' = '''
+//! The `greet` use case: the struct holding only the ports it calls.
+
+use super::interface::GreetUseCase;
+
+/// `greet`, over only the ports it calls, each a private field the edge injects.
+pub(crate) struct GreetUseCaseImpl;
+
+impl GreetUseCaseImpl {
+    /// `greet` over the ports it calls, which the edge injects.
+    pub(crate) fn new() -> Self {
+        Self
+    }
+}
+
+impl GreetUseCase for GreetUseCaseImpl {
+    fn greet(&self) {}
+}
+'''
+
+[[scenarios]]
+id = 'static-ports'
+scenario = 'The component injects its outbound port through a bounded generic.'
+given.file = 'use_case.rs'
+given.params = { implements = [], part = 'greet' }
+given.files.'use_case.rs' = '''
+//! The `greet` use case: the struct holding only the ports it calls.
+
+use super::interface::GreetUseCase;
+use crate::outbound::names::interface::NamesOutboundPort;
+
+/// `greet`, over only the ports it calls, each a private field the edge injects.
+pub(super) struct GreetUseCaseImpl<N: NamesOutboundPort> {
+    names: N,
+}
+
+impl<N: NamesOutboundPort> GreetUseCaseImpl<N> {
+    /// `greet` over `names`, which the edge injects.
+    #[must_use]
+    pub(super) fn new(names: N) -> Self {
+        Self { names }
+    }
+}
+
+impl<N: NamesOutboundPort> GreetUseCase for GreetUseCaseImpl<N> {
+    fn greet(&self) {
+        self.names.stored();
+    }
+}
+'''
+
+[[scenarios]]
+id = 'multi-word'
+scenario = 'The stem of a multi-word name is its PascalCase for a use case.'
+given.file = 'use_case.rs'
+given.params = { implements = [], part = 'list_names' }
+given.files.'use_case.rs' = '''
+//! The `list_names` use case: the struct holding only the ports it calls.
+
+use super::interface::ListNamesUseCase;
+
+/// `list_names`, over only the ports it calls, each a private field the edge injects.
+struct ListNamesUseCaseImpl;
+
+impl ListNamesUseCaseImpl {
+    /// `list_names` over the ports it calls, which the edge injects.
+    fn new() -> Self {
+        Self
+    }
+}
+
+impl ListNamesUseCase for ListNamesUseCaseImpl {
+    fn list_names(&self) {}
+}
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+given.file = 'use_case.rs'
+given.params = { implements = [], part = 'greet' }
+then.findings = [
+  { rule = 'use-case#count', path = '.' },
+]
+
+[[scenarios]]
+id = 'use-case-s-struct-named-use-case'
+scenario = "The use case's struct is not named for the use case."
+given.file = 'use_case.rs'
+given.params = { implements = [], part = 'greet' }
+given.files.'use_case.rs' = '''
+//! The `greet` use case: the struct holding only the ports it calls.
+
+use super::interface::GreetUseCase;
+
+/// `greet`, over only the ports it calls, each a private field the edge injects.
+struct GreetingUseCaseImpl;
+
+impl GreetingUseCaseImpl {
+    /// `greet` over the ports it calls, which the edge injects.
+    fn new() -> Self {
+        Self
+    }
+}
+
+impl GreetUseCase for GreetingUseCaseImpl {
+    fn greet(&self) {}
+}
+'''
+then.findings = [
+  { rule = 'use-case#template', path = 'use_case.rs' },
+  { rule = 'use-case#template', path = 'use_case.rs' },
+  { rule = 'use-case#template', path = 'use_case.rs' },
+  { rule = 'use-case#template', path = 'use_case.rs' },
+  { rule = 'use-case#template', path = 'use_case.rs' },
+]
+
+[[scenarios]]
+id = 'no-constructor'
+scenario = 'The use case has no constructor the edge can call.'
+given.file = 'use_case.rs'
+given.params = { implements = [], part = 'greet' }
+given.files.'use_case.rs' = '''
+//! The `greet` use case: the struct holding only the ports it calls.
+
+use super::interface::GreetUseCase;
+
+/// `greet`, over only the ports it calls, each a private field the edge injects.
+struct GreetUseCaseImpl;
+
+impl GreetUseCase for GreetUseCaseImpl {
+    fn greet(&self) {}
+}
+'''
+then.findings = [
+  { rule = 'use-case#template', path = 'use_case.rs' },
+  { rule = 'use-case#template', path = 'use_case.rs' },
+]
+
+[[scenarios]]
+id = 'old-interface-suffix'
+scenario = 'The struct implements a trait with the retired Interface suffix.'
+given.file = 'use_case.rs'
+given.params = { implements = [], part = 'greet' }
+given.files.'use_case.rs' = '''
+//! The `greet` use case: the struct holding only the ports it calls.
+
+use super::interface::GreetInterface;
+
+/// `greet`, over only the ports it calls, each a private field the edge injects.
+struct GreetUseCaseImpl;
+
+impl GreetUseCaseImpl {
+    /// `greet` over the ports it calls, which the edge injects.
+    fn new() -> Self {
+        Self
+    }
+}
+
+impl GreetInterface for GreetUseCaseImpl {
+    fn greet(&self) {}
+}
+'''
+then.findings = [
+  { rule = 'use-case#template', path = 'use_case.rs' },
+  { rule = 'use-case#template', path = 'use_case.rs' },
+]
+
+[[scenarios]]
+id = 'use-case-implements-another-crate-s-trait'
+scenario = "A use case that implements another crate's trait."
+given.file = 'use_case.rs'
+given.params = { part = 'greet', implements = [{ use_case = 'greet', crate = 'example_api', interface = 'greeting::Greeter' }] }
+given.files.'use_case.rs' = '''
+//! The `greet` use case: it implements the contract another crate declares, with nothing of its own beside it.
+
+/// `greet`, implementing `example_api::greeting::Greeter`.
+pub struct GreetUseCaseImpl;
+
+impl GreetUseCaseImpl {
+    /// `greet` over the ports it calls, which the edge injects.
+    #[must_use]
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl example_api::greeting::Greeter for GreetUseCaseImpl {}
+'''
+
+[[scenarios]]
+id = 'implementing-parse'
+scenario = "A language's parse use case reads into the worker's table through a builder."
+given.file = 'use_case.rs'
+given.params = { part = 'parse', implements = [{ use_case = 'parse', crate = 'example_api', interface = 'languages::Parse' }] }
+given.files.'use_case.rs' = '''
+//! The `parse` use case: it implements the contract another crate declares, with nothing of its own beside it.
+
+/// `parse`, implementing `example_api::languages::Parse`.
+pub struct ParseUseCaseImpl;
+
+impl ParseUseCaseImpl {
+    /// `parse` over the ports it calls, which the edge injects.
+    #[must_use]
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl example_api::languages::Parse for ParseUseCaseImpl {}
+'''
+
+[[scenarios]]
+id = 'implementing-project'
+scenario = "A language's project use case answers every manifest relation of the catalog."
+given.file = 'use_case.rs'
+given.params = { part = 'project', implements = [{ use_case = 'project', crate = 'example_api', interface = 'languages::Project' }] }
+given.files.'use_case.rs' = '''
+//! The `project` use case: it implements the contract another crate declares, with nothing of its own beside it.
+
+/// `project`, implementing `example_api::languages::Project`.
+pub struct ProjectUseCaseImpl;
+
+impl ProjectUseCaseImpl {
+    /// `project` over the ports it calls, which the edge injects.
+    #[must_use]
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl example_api::languages::Project for ProjectUseCaseImpl {}
+'''

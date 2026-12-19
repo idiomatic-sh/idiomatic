@@ -1,19 +1,55 @@
-//! Implementation of `FileView`: splitting a walked Rust file view, iterating positions, and converting cells.
-
-use super::interface::{FileCell, FileView, RustFill};
+//! Implementation of `FileViewServicePort`: splitting a walked Rust file view, iterating positions, and converting cells.
+use super::interface::FileViewServicePort;
+use super::types::RelationScope;
 use super::types::{FileParts, RustFile, VisitScope};
-use ryo_language::{
-    ByteSlice, ByteSpan, CatalogMembership, DeclarationKind, Dictionary, ElementReads as _,
-    ElementReadsService, Elements, FileId, Flag, Integer, Intern as _, NO_SYMBOL, NodeId,
-    ParameterKind, Position, RelationsItem, Rows, Symbol, SymbolTable as _, SymbolTableService,
-    SymbolText, Symbols, TextBytes, Tree,
-};
+use ryo_language::Dictionary;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::TextBytes;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
+use ryo_language::author::concepts::element_reads::types::Elements;
+use ryo_language::author::concepts::element_reads::types::Tree;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
 
-/// Stateless service implementing `FileView`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FileViewService;
+/// Walked-file access shared by all readers on a worker.
+#[derive(Clone, Debug)]
+pub(super) struct FileViewService<I, E, S, D> {
+    /// Resolve worker-local spellings.
+    dictionaries: D,
+    /// The provider's recorder.
+    instruments: I,
+    /// Traversal of original and expanded elements.
+    elements: E,
+    /// Resolve symbol bytes from the source or the derived table.
+    symbols: S,
+}
 
-impl FileView for FileViewService {
+impl<D: Dictionaries, I: Instruments, E, S> FileViewService<I, E, S, D> {
+    /// Bind the worker's recorder and traversal policy.
+    pub(super) const fn new(instruments: I, dictionaries: D, elements: E, symbols: S) -> Self {
+        Self {
+            dictionaries,
+            instruments,
+            elements,
+            symbols,
+        }
+    }
+}
+
+impl<D: Dictionaries, I: Instruments, E: ElementReads, S: SymbolTable> FileViewServicePort
+    for FileViewService<I, E, S, D>
+{
+    fn clear_symbols(&self, symbols: &mut Symbols) {
+        self.symbols.clear_symbols(symbols);
+    }
+
     fn split<'a>(&self, file: &'a mut RustFile<'_>) -> FileParts<'a> {
         FileParts {
             tree: Tree {
@@ -27,70 +63,60 @@ impl FileView for FileViewService {
     }
 
     fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position> {
-        let own =
-            u32::try_from(ElementReadsService.positions(elements).count()).unwrap_or(u32::MAX);
+        let own = u32::try_from(self.elements.positions(elements).count()).unwrap_or(u32::MAX);
         let end = match scope {
-            VisitScope::WithExpansions => u32::from(ElementReadsService.end_of(elements)),
+            VisitScope::WithExpansions => u32::from(self.elements.end_of(elements)),
             VisitScope::OwnOnly => own,
         };
         (0_u32..end).map(Position::from)
     }
 
-    fn cell<T>(
+    fn intern_derived(
         &self,
-        value: T,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        text: NameText<'_>,
+    ) -> Symbol {
+        self.symbols.intern_derived(symbols, source, text)
+    }
+
+    /// Read source or derived spelling from this worker's symbol table.
+    fn text_of<'a>(
+        &self,
+        symbols: &'a Symbols,
+        source: ByteSlice<'a>,
+        value: Symbol,
+    ) -> SymbolText<'a> {
+        self.symbols.text_of(symbols, source, value)
+    }
+
+    fn cell(
+        &self,
+        value: Symbol,
         symbols: &Symbols,
         source: ByteSlice<'_>,
         words: &mut Dictionary,
-    ) -> T
-    where
-        T: FileCell,
-    {
-        value.cell(symbols, source, words)
-    }
-
-    fn fill_relation<F>(
-        &self,
-        file: &mut RustFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<<F::Relation as RelationsItem>::Row>,
-    ) where
-        F: RustFill,
-        CatalogMembership: From<[F::Relation; 0]>,
-    {
-        F::fill(file, words, rows);
-    }
-}
-
-impl FileCell for Symbol {
-    fn cell(self, symbols: &Symbols, source: ByteSlice<'_>, words: &mut Dictionary) -> Self {
-        match SymbolTableService.text_of(symbols, source, self) {
+    ) -> Symbol {
+        match self.text_of(symbols, source, value) {
             SymbolText::Text(text) => {
-                let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
+                let id = self
+                    .dictionaries
+                    .intern(words, TextBytes::from(<&str>::from(text).as_bytes()));
                 Symbol::from(u32::from(id))
             }
-            SymbolText::NoBytes | SymbolText::NotUtf8 => NO_SYMBOL,
+            SymbolText::NoBytes | SymbolText::NotUtf8 => Symbol::NO_SYMBOL,
+        }
+    }
+
+    fn fill_relation<'a>(&'a self, file: &'a mut RustFile<'_>) -> impl AsMut<FileParts<'a>> + 'a {
+        let start = self.instruments.span(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FileViewService.fill_relation)
+        )));
+        RelationScope {
+            parts: self.split(file),
+            _span: start,
         }
     }
 }
-
-/// Implements `FileCell` as an identity conversion for non-symbol column types.
-macro_rules! plain_cells {
-    ($($kind:ty),* $(,)?) => {$(
-        impl FileCell for $kind {
-            fn cell(self, _symbols: &Symbols, _source: ByteSlice<'_>, _words: &mut Dictionary) -> Self {
-                self
-            }
-        }
-    )*};
-}
-
-plain_cells!(
-    NodeId,
-    ByteSpan,
-    FileId,
-    Flag,
-    Integer,
-    ParameterKind,
-    DeclarationKind
-);

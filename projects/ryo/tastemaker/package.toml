@@ -1,3 +1,8 @@
 name = "idiomatic.ryo"
-description = "Ryo's own architecture: the language a ryo language fulfils."
-dependencies = [{ package = "idiomatic.arch", path = "../../../tastemaker" }]
+description = "Ryo's product workspace composition across arch, kernel, engine, and language packages."
+dependencies = [
+  { package = "idiomatic.arch", path = "../../../tastemaker" },
+  { package = "idiomatic.ryo.kernel", path = "../crates/kernel/tastemaker" },
+  { package = "idiomatic.ryo.engine", path = "../crates/engine/tastemaker" },
+  { package = "idiomatic.ryo.language", path = "../crates/languages/interface/tastemaker" },
+]

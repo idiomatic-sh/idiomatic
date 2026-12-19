@@ -1,11 +1,15 @@
 //! project_missing_a_manifest_relation: the compiler rejects this.
-
-use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::{
-    AbsenceCause, Bytes, FileId, ManifestName, ManifestReader, ObservedEntries, PrimaryFileRole,
-    ProjectEntries, ProjectError, ProjectRequest, Resolved, RowWriter, SourcePath, Support,
-    Symbols, absent,
+use ryo_language::author::types::{
+    EntryObservation, ManifestName, ObservedEntries, PrimaryFileRole, SourcePath,
 };
+use ryo_language::connection::concepts::manifest::interface::ManifestReader;
+use ryo_language::connection::concepts::manifest::types::{ProjectRequest, Resolved, Support};
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
+use ryo_language::project::concepts::provider::interface::PerFileHandle;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::types::NoPerFileReader;
+use ryo_relations::terms::types::AbsenceCause;
 
 macro_rules! all_but_package_dependency {
     (
@@ -17,10 +21,10 @@ macro_rules! all_but_package_dependency {
     };
     (@one package_dependency PackageDependency) => {};
     (@one $module:ident $variant:ident) => {
-        fn $module(
+        fn $module<Worker>(
             &self,
-        ) -> Support<ManifestReader<ryo_language::$variant, Self::Derived>> {
-            absent(AbsenceCause::NoManifests)
+        ) -> Support<ManifestReader<ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort {
+            Support::from(AbsenceCause::NoManifests)
         }
     };
 }
@@ -30,18 +34,14 @@ struct Missing;
 impl ProjectUseCase for Missing {
     type Derived = ();
 
-    fn file_entries(&self, _: &ProjectRequest, _: FileId, _: &Bytes, _: &mut ProjectEntries) {}
+    type PerFile = NoPerFileReader;
 
-    fn file_rows(
-        &self,
-        _: &ProjectRequest,
-        _: FileId,
-        _: &Bytes,
-        _: &ObservedEntries,
-        _: &mut Symbols,
-        _: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
+        observed.as_ref()
+    }
+
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+        PerFileHandle::Unsupported
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -52,13 +52,15 @@ impl ProjectUseCase for Missing {
         PrimaryFileRole::Source
     }
 
-    fn project_entries(&self, _: &ProjectRequest, _: &mut ProjectEntries) {}
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
+        ProjectEntrySource::Absent
+    }
 
-    fn resolve(&self, _: &ProjectRequest) -> Result<Resolved<Self::Derived>, ProjectError> {
+    fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
         Ok(Resolved::default())
     }
 
-    ryo_language::each_relation!(all_but_package_dependency);
+    ryo_relations::each_relation!(all_but_package_dependency);
 }
 
 fn main() {}

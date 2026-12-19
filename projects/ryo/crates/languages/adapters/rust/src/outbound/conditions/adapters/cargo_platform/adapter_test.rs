@@ -1,10 +1,10 @@
 //! The `cargo-platform` adapter of the conditions port: the port's contract rows run through it, then the cases specific to it.
-
-use super::adapter::ConditionsCargoPlatformAdapter;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::rust_targets::types::Platform;
-use crate::outbound::conditions::fixtures::contract::check;
-use crate::outbound::conditions::interface::ConditionsPort as _;
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::conditions::interface::ConditionsOutboundPort as _;
+use ryo_replay::PointProbe;
 
 /// The platform as a manifest writes it.
 type Input = &'static str;
@@ -31,7 +31,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(platform: Input) -> Value {
     // The answer is leaked: a row compares it with text that lives for the whole run.
     Box::leak(
-        ConditionsCargoPlatformAdapter
+        super::factory::new(QuietKit)
             .show(&Platform(platform.into()))
             .0,
     )
@@ -39,6 +39,27 @@ fn subject(platform: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    check(&ConditionsCargoPlatformAdapter);
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::outbound::conditions::fixtures::contract::check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let wiring = [Case {
+        name: CaseName("factory_uses_the_callers_recorder"),
+        word: Word::Succeeds,
+        input: || {
+            PointProbe::new(
+                "ryo_rust::outbound::conditions::adapters::cargo_platform::adapter::ConditionsCargoPlatformAdapter.show",
+            )
+        },
+        expect: Expect::Value("cfg(unix)".into()),
+    }];
+    cases::run(&wiring, Word::Succeeds, |input| {
+        Ok::<_, ()>(factory_uses_the_callers_recorder(&input))
+    });
+}
+
+fn factory_uses_the_callers_recorder(point: &PointProbe) -> Box<str> {
+    let adapter = super::factory::new(point.worker());
+    let answer = point
+        .verify_once(|| adapter.show(&Platform("cfg( unix )".into())))
+        .expect("one measured show");
+    answer.0
 }

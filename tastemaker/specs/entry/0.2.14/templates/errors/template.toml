@@ -1,0 +1,59 @@
+description = "The typed failures of an SDK entry."
+why = "The completed error identifies this operation and preserves the reason for each failure."
+content = '''
+//! Failures of {{ resource }} {{ part }}.
+{% if scaffold | default(false) %}
+#[derive(PartialEq)]
+{% endif %}
+#[derive(Debug, thiserror::Error)]
+pub enum {{ part | pascal }}Error {
+{% if scaffold | default(false) %}
+    #[error("TM: describe the {{ part }} failure")]
+    Failure(compile_error!("TM: define the {{ part }} failure variants and their error messages")),
+{% endif %}
+}
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource captured from the entry path." }
+part = { type = "identifier", from = "directory-name", description = "The operation name." }
+
+[given]
+file = "src/resources/maps/locate/errors.rs"
+params = { resource = "maps", part = "locate" }
+
+[[scenarios]]
+id = "completed"
+scenario = "The entry supplies the required declarations."
+given.files."src/resources/maps/locate/errors.rs" = '''
+#[derive(Debug, thiserror::Error)]
+pub enum LocateError { #[error("unknown point")] UnknownPoint }
+'''
+
+[[scenarios]]
+id = "missing-declaration"
+scenario = "The entry omits required declarations."
+given.files."src/resources/maps/locate/errors.rs" = '''
+pub enum LocateError { UnknownPoint }
+'''
+then.findings = [
+  { rule = "errors#template", path = "src/resources/maps/locate/errors.rs" },
+]
+
+[[scenarios]]
+id = "internal-error"
+scenario = "A crate-private error cannot satisfy the public contract."
+given.files.'src/resources/maps/locate/errors.rs' = '''
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum LocateError { #[error("invalid input")] InvalidInput }
+'''
+then.findings = [{ rule = "errors#template", path = "src/resources/maps/locate/errors.rs" }]
+
+[[scenarios]]
+id = "missing-error-derive"
+scenario = "The public enum still needs its error derive after the author supplies the variants."
+given.files.'src/resources/maps/locate/errors.rs' = '''
+#[derive(Debug, PartialEq, Eq)]
+pub enum LocateError { InvalidInput }
+'''
+then.findings = [{ rule = "errors#template", path = "src/resources/maps/locate/errors.rs" }]

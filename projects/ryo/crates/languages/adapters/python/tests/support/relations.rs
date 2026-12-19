@@ -1,7 +1,10 @@
 //! Expected fixture rows for every Python relation fixture under `tests/fixtures/relations/`.
 
-use super::contract::Expected;
+use super::contract::{Expected, Reading};
+use super::tables_fake::Expected as TypedExpected;
 use ryo_language::Relation;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FillExtent;
 
 /// Declares one fixture module by including its `expected.rs` file without `#[path]`.
 macro_rules! fixture_module {
@@ -12,6 +15,14 @@ macro_rules! fixture_module {
     };
 }
 
+fixture_module!(format_specs, "../fixtures/format_specs/expected.rs");
+fixture_module!(callee_category, "../fixtures/callee_category/expected.rs");
+fixture_module!(terminal_branch, "../fixtures/terminal_branch/expected.rs");
+fixture_module!(number_keys, "../fixtures/number_keys/expected.rs");
+fixture_module!(percent, "../fixtures/percent/expected.rs");
+fixture_module!(mutations, "../fixtures/mutations/expected.rs");
+fixture_module!(semantic_diagnostics, "../fixtures/diagnostics/expected.rs");
+fixture_module!(python37, "../fixtures/python37/expected.rs");
 fixture_module!(annotates, "../fixtures/relations/annotates/expected.rs");
 fixture_module!(
     annotation_evaluation,
@@ -186,14 +197,33 @@ pub(crate) struct RelationFixture {
 }
 
 /// Builds one `RelationFixture` entry.
-fn fixture(relation: Relation, expected: Expected) -> RelationFixture {
-    RelationFixture { relation, expected }
+fn fixture(relation: Relation, expected: TypedExpected) -> RelationFixture {
+    let answer = if matches!(
+        relation,
+        Relation::SemanticChild
+            | Relation::SemanticSyntax
+            | Relation::SyntaxTree
+            | Relation::SyntaxChild
+    ) {
+        None
+    } else {
+        Some(FactAnswer::Answered(all_columns_extent(relation)))
+    };
+    RelationFixture {
+        relation,
+        expected: Expected {
+            relation: expected.relation,
+            reading: Reading {
+                rows: expected.rows,
+                answer,
+            },
+        },
+    }
 }
 
-/// Returns all 52 catalog relation fixtures for Python.
-#[must_use = "returns all 52 catalog relation fixtures for conformance testing"]
-pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
-    vec![
+/// Typed expected rows for each member of this provider’s production collection.
+pub(crate) fn item_fixtures() -> Vec<RelationFixture> {
+    Vec::from([
         fixture(Relation::Annotates, annotates::expected()),
         fixture(
             Relation::AnnotationEvaluation,
@@ -205,8 +235,6 @@ pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
         fixture(Relation::BindingResolution, binding_resolution::expected()),
         fixture(Relation::BindingShadow, binding_shadow::expected()),
         fixture(Relation::BindingUse, binding_use::expected()),
-        fixture(Relation::BraceFormatField, brace_format_field::expected()),
-        fixture(Relation::BraceFormatParse, brace_format_parse::expected()),
         fixture(Relation::BytesLiteral, bytes_literal::expected()),
         fixture(Relation::CallArgument, call_argument::expected()),
         fixture(Relation::Comment, comment::expected()),
@@ -220,12 +248,6 @@ pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
         ),
         fixture(Relation::ExpressionShape, expression_shape::expected()),
         fixture(Relation::ExpressionType, expression_type::expected()),
-        fixture(Relation::FormatField, format_field::expected()),
-        fixture(Relation::FormatParse, format_parse::expected()),
-        fixture(
-            Relation::FormatSpecification,
-            format_specification::expected(),
-        ),
         fixture(Relation::Function, function::expected()),
         fixture(Relation::FunctionTerminal, function_terminal::expected()),
         fixture(Relation::Identifier, identifier::expected()),
@@ -236,39 +258,120 @@ pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
             interpolated_string_literal::expected(),
         ),
         fixture(Relation::LanguageTarget, language_target::expected()),
-        fixture(
-            Relation::LiteralExpressionParse,
-            literal_expression_parse::expected(),
-        ),
         fixture(Relation::LiteralProperties, literal_properties::expected()),
         fixture(Relation::LookupScope, lookup_scope::expected()),
         fixture(Relation::NumericLiteral, numeric_literal::expected()),
         fixture(Relation::Parameter, parameter::expected()),
         fixture(Relation::QualifiedName, qualified_name::expected()),
-        fixture(Relation::RawFormatField, raw_format_field::expected()),
-        fixture(Relation::RawFormatSegment, raw_format_segment::expected()),
         fixture(Relation::Reference, reference::expected()),
         fixture(Relation::Resolves, resolves::expected()),
         fixture(Relation::Scope, scope::expected()),
-        fixture(Relation::SemanticChild, semantic_child::expected()),
-        fixture(Relation::SemanticSyntax, semantic_syntax::expected()),
-        fixture(Relation::SourceLocation, source_location::expected()),
         fixture(
             Relation::StandardLibraryImport,
             standard_library_import::expected(),
         ),
         fixture(Relation::StaticCall, static_call::expected()),
+        fixture(Relation::SourceLocation, source_location::expected()),
         fixture(Relation::StaticImport, static_import::expected()),
         fixture(Relation::StringLiteral, string_literal::expected()),
-        fixture(Relation::SyntaxChild, syntax_child::expected()),
         fixture(Relation::SyntaxError, syntax_error::expected()),
-        fixture(Relation::SyntaxTree, syntax_tree::expected()),
         fixture(Relation::TokenLink, token_link::expected()),
-    ]
+    ])
+}
+
+/// All catalog fixtures, including independently handled projections and readers.
+pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
+    let mut cases = item_fixtures();
+    cases.extend([
+        fixture(Relation::BraceFormatField, brace_format_field::expected()),
+        fixture(Relation::BraceFormatParse, brace_format_parse::expected()),
+        fixture(Relation::FormatField, format_field::expected()),
+        fixture(Relation::FormatParse, format_parse::expected()),
+        fixture(
+            Relation::FormatSpecification,
+            format_specification::expected(),
+        ),
+        fixture(
+            Relation::LiteralExpressionParse,
+            literal_expression_parse::expected(),
+        ),
+        fixture(Relation::RawFormatField, raw_format_field::expected()),
+        fixture(Relation::RawFormatSegment, raw_format_segment::expected()),
+        fixture(Relation::SemanticChild, semantic_child::expected()),
+        fixture(Relation::SemanticSyntax, semantic_syntax::expected()),
+        fixture(Relation::SyntaxChild, syntax_child::expected()),
+        fixture(Relation::SyntaxTree, syntax_tree::expected()),
+    ]);
+    cases
 }
 
 /// Returns expected decoded rows for Python's named `indent-region` relation fixture.
 #[must_use = "returns expected decoded rows for indent-region"]
-pub(crate) fn indent_region_expected() -> Expected {
+pub(crate) fn indent_region_expected() -> TypedExpected {
     indent_region::expected()
+}
+
+/// The specification belonging to the interpolated price field.
+pub(super) fn format_specs_expected() -> TypedExpected {
+    format_specs::expected()
+}
+
+/// Returns the diagnostics of the module containing conflicting declarations.
+#[must_use = "returns the semantic diagnostic rows"]
+pub(super) fn semantic_diagnostics_expected() -> TypedExpected {
+    semantic_diagnostics::expected()
+}
+
+/// Unsupported type alias on Python 3.7.
+pub(super) fn python37_expected() -> TypedExpected {
+    python37::expected()
+}
+
+/// A loop-carried mutation changes the read on the next iteration.
+pub(super) fn mutations_expected() -> TypedExpected {
+    mutations::expected()
+}
+
+/// Complete scalar grammar answers for the two independent percent-format requests.
+pub(super) fn percent_fields_expected() -> TypedExpected {
+    percent::fields()
+}
+
+/// The adapter must preserve the diagnostic of the malformed conversion.
+pub(super) fn percent_error_expected() -> TypedExpected {
+    percent::malformed()
+}
+
+/// The complete `ConstantKey` answer for the `number_keys` fixture.
+pub(super) fn number_keys_expected() -> TypedExpected {
+    number_keys::expected()
+}
+
+/// The complete `FunctionTerminal` answer for the `terminal_branch` fixture.
+pub(super) fn terminal_branch_expected() -> TypedExpected {
+    terminal_branch::expected()
+}
+
+/// The complete `StaticCall` answer for the `callee_category` fixture.
+pub(super) fn callee_category_expected() -> TypedExpected {
+    callee_category::expected()
+}
+/// Exact response promised to an all-column request. The format reader
+/// emits a complete batch independent of the requested projection.
+pub(super) fn all_columns_extent(relation: Relation) -> FillExtent {
+    if matches!(
+        relation,
+        Relation::FormatSpecification
+            | Relation::LiteralExpressionParse
+            | Relation::FormatParse
+            | Relation::FormatField
+            | Relation::RawFormatSegment
+            | Relation::RawFormatField
+            | Relation::BraceFormatField
+            | Relation::BraceFormatParse
+    ) {
+        FillExtent::Whole
+    } else {
+        FillExtent::Asked
+    }
 }

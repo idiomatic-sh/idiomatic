@@ -1,15 +1,18 @@
 //! Lowering, logical merging, and query judgment.
 
-pub(crate) mod concepts;
+pub mod concepts;
 pub(crate) mod constants;
 /// Plan and judgment error types.
 pub mod errors;
 #[cfg(test)]
 mod errors_test;
-/// Public [`crate::Lower`] trait.
+pub mod factory;
+/// Public [`crate::lower::interface::LowerServicePort`] trait.
 pub mod interface;
-/// Concrete [`crate::LowerService`] and `StepNodes` helpers.
-pub mod service;
+pub mod schema;
+#[cfg(test)]
+mod schema_test;
+mod service;
 #[cfg(test)]
 mod service_test;
 /// Public plan request and output types.

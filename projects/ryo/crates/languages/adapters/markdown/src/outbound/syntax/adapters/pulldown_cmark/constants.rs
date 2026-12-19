@@ -1,7 +1,7 @@
 //! What the `pulldown_cmark` adapter reads with.
 
 use pulldown_cmark::Options;
-use ryo_language::{NameText, name_literal};
+use ryo_language::NameText;
 
 /// The extensions the language reads with: GitHub Flavored Markdown (tables, footnotes, strikethrough, task lists, alerts), math as
 /// GitHub writes it, and front matter. Smart punctuation is off: it rewrites the text the events carry. The extensions GitHub does
@@ -25,10 +25,10 @@ pub(super) const WHITE_SPACE: &[u8] = b" \t\r\n";
 
 /// The depth of a heading, as the text the adapter carries on its marker, from one to six.
 pub(super) const DEPTHS: [NameText<'static>; 6] = [
-    name_literal(b"1"),
-    name_literal(b"2"),
-    name_literal(b"3"),
-    name_literal(b"4"),
-    name_literal(b"5"),
-    name_literal(b"6"),
+    NameText("1"),
+    NameText("2"),
+    NameText("3"),
+    NameText("4"),
+    NameText("5"),
+    NameText("6"),
 ];

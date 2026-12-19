@@ -1,7 +1,8 @@
 //! Read dictionary entries by spelling or by ID.
 
+pub mod factory;
 pub mod interface;
-pub mod service;
+mod service;
 pub mod types;
 
 #[cfg(test)]

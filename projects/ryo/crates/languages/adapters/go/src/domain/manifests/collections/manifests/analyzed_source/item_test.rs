@@ -2,9 +2,11 @@
 //! was refused.
 
 use super::item::AnalyzedSourceItem;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::projects::{IMPORTS, Reading, WITH_A_BROKEN_MANIFEST, reading};
-
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::manifest as projects;
+use crate::fixtures::manifest::{IMPORTS, Reading, WITH_A_BROKEN_MANIFEST};
+use ryo_language::Relation;
 /// The manifests and files of a repository: each file with its path and its text.
 type Input = &'static [(&'static str, &'static str)];
 /// What the item writes for it: every row, every column shown, and why it reads the relation only in part.
@@ -43,10 +45,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Value {
-    reading::<AnalyzedSourceItem>(files)
+    projects::reading::<AnalyzedSourceItem, _>(&crate::fixtures::manifest::worker(), files)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(
+        &crate::fixtures::manifest::worker(),
+        &AnalyzedSourceItem,
+        Relation::AnalyzedSource,
+        CASES,
+    );
 }

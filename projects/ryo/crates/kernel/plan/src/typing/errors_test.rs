@@ -1,11 +1,16 @@
 //! Unit tests covering every [`TypingError`] variant's display wording and [`CheckError`] conversion.
 
-use crate::lower::types::WrittenText;
+use crate::lower::errors::WrittenText;
 use crate::typing::constants::{ARITY_ONE, FAULT_MISSING};
 use crate::typing::errors::TypingError;
 use crate::typing::types::LocatedFault;
-use ryo_ryoql::{Attribution, CheckError, QueryOrigin, QuerySourceId, QuerySpan, QueryView};
-use ryo_table::Count;
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::query_tokens::types::Attribution;
+use ryo_ryoql::query_tokens::types::QueryOrigin;
+use ryo_ryoql::query_tokens::types::QuerySourceId;
+use ryo_ryoql::query_tokens::types::QuerySpan;
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_table::table::types::Count;
 
 fn sample_span() -> QuerySpan {
     QuerySpan {

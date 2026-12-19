@@ -2,7 +2,8 @@
 
 use crate::domain::fact_notes::types::{ImportSpelling, Specifier};
 use crate::domain::packages::types::{ManifestPath, PackageSet, PathAlias};
-use ryo_language::{FileId, Offset};
+use ryo_language::FileId;
+use ryo_language::Offset;
 
 /// An import written in one file that names another file of the repository, by the files' numbers.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -52,17 +53,9 @@ pub(crate) enum ImportOutcome {
     Unresolved,
 }
 
-/// The place of a file among the files the run lists, in the order of their numbers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FilePlace(pub usize);
-
 /// Why the relation is read in part: an import that names a file of the repository no file is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Cause(pub Box<str>);
-
-/// A path a specifier may name, from the repository root, its `.` and `..` parts gone.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Candidate(pub Box<str>);
 
 /// The text the `*` of a pattern of `paths` stands for in a specifier; empty for a pattern without one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

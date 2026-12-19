@@ -1,29 +1,25 @@
 # idiomatic-sh-ryo-plan
 
-Lower checked RyoQL rule packs into per-rule plans, cuts, merged logical programs, and typed judgments.
+This crate validates checked RyoQL queries and turns rules into execution plans. Use `factory::new` for typing and `lower::factory::new` with `LowerParts` and `LowerStages` for planning. When merging rules, build `LogicalInputs::from(&prepared)` from the result of `logical` and pass those inputs to `program`.
 
-## Domains
+## Usage example
 
-### expansion
+```rust
+use instrumentation::Off;
+use ryo_plan::typing::interface::TypingServicePort as _;
+use ryo_plan::typing::types::{LocatedFault, TypedQuery};
+use ryo_plan::typing_sessions::interface::TypingSessionsServicePort;
+use ryo_relations::catalog::interface::CatalogServicePort;
+use ryo_ryoql::check::types::CheckedQuery;
 
-Expand parsed RyoQL rules and fragments into hash-consed operator steps and reader adjacency.
-
-### kind_check
-
-Verify syntax-tree kind comparisons and patterns against the linked language vocabularies.
-
-### lower
-
-Orchestrate pack lowering, per-rule splitting, logical program merging, and query judgment.
-
-### partition
-
-Compute each rule's file-local or cross-file cut, crossing columns, keys, bounds, and file slice.
-
-### passes
-
-Mark expanded steps with semijoin, count, axis, and filtered-probe optimizations.
-
-### typing
-
-Validate column kinds, scopes, closed vocabularies, and literal patterns during query judgment.
+fn validate(
+    query: &CheckedQuery,
+    catalog: impl CatalogServicePort + Send + Sync,
+    sessions: impl TypingSessionsServicePort,
+) -> Result<TypedQuery, Box<LocatedFault>> {
+    let description = catalog.description();
+    let terms = catalog.terms();
+    let checker = ryo_plan::factory::new(catalog, description, terms, sessions, Off);
+    checker.check(query)
+}
+```

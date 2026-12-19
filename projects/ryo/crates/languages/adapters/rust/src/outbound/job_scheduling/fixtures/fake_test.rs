@@ -1,8 +1,7 @@
 //! The `job_scheduling` port's fake runs the port's contract, and runs the jobs in order.
-
-use super::super::contract::{check, turns};
 use super::JobSchedulingFake;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 
 /// What a row of the cases asks of the fake: how many jobs to run.
 type Input = u32;
@@ -20,12 +19,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Calls the fake on one input: the turn each job ran at, in the order of the jobs.
 fn subject(count: Input) -> Value {
-    let leaked: &'static [u32] = Box::leak(turns(&JobSchedulingFake, count).into_boxed_slice());
+    let leaked: &'static [u32] = Box::leak(
+        crate::outbound::job_scheduling::fixtures::contract::turns(&JobSchedulingFake(()), count)
+            .into_boxed_slice(),
+    );
     leaked
 }
 
 #[test]
 fn succeeds() {
-    check(&JobSchedulingFake);
-    run(CASES, Word::Succeeds, |count| Ok(subject(count)));
+    crate::outbound::job_scheduling::fixtures::contract::check(&JobSchedulingFake(()));
+    cases::run(CASES, Word::Succeeds, |count| Ok(subject(count)));
 }

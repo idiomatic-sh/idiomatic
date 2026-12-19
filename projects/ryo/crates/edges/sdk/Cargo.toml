@@ -41,16 +41,21 @@ ryo_programs = { package = "idiomatic-sh-ryo-programs", path = "../../kernel/pro
 ryo_query = { package = "idiomatic-sh-ryo-query", path = "../../workflows/query", version = "0.2.0" }
 ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../../kernel/relations", version = "0.2.0" }
 ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../../kernel/ryoql", version = "0.2.0" }
+ryo_column_pool = { package = "idiomatic-sh-ryo-column-pool", path = "../../kernel/table/adapters/column_pool", version = "0.2.0" }
 ryo_store = { package = "idiomatic-sh-ryo-store", path = "../../kernel/table/adapters/store", version = "0.2.0" }
+ryo_symbols = { package = "idiomatic-sh-ryo-symbols", path = "../../kernel/symbols", version = "0.2.0" }
 ryo_table = { package = "idiomatic-sh-ryo-table", path = "../../kernel/table/interface", version = "0.2.0" }
 ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../../kernel/tree", version = "0.2.0" }
 ryo_validate = { package = "idiomatic-sh-ryo-validate", path = "../../workflows/validate", version = "0.2.0" }
 thiserror.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 dhat.workspace = true
 divan.workspace = true
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay" }
 tempfile.workspace = true
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

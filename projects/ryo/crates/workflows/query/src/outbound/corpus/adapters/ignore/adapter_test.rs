@@ -1,23 +1,32 @@
-//! Contract, gitignore, skipped-directory, stability, and cache-bound tests for [`CorpusIgnoreAdapter`].
-
-use super::adapter::{CorpusIgnoreAdapter, read_is_stable};
-use super::constants::OBSERVED_ENTRIES_CACHE;
-use super::types::ObservedEntriesCache;
+//! Contract, gitignore, skipped-directory, stability, and live observation tests for `CorpusIgnoreAdapter`.
+use super::adapter;
+use super::adapter::{CorpusIgnoreAdapter, read_is_stable_for_test};
 use super::types::ReadStability;
+use crate::outbound::corpus::constants::MAX_READ_FILE_BYTES;
 use crate::outbound::corpus::errors::CorpusError;
-use crate::outbound::corpus::factory::ignore as ignore_factory;
-use crate::outbound::corpus::fixtures::contract::check;
 use crate::outbound::corpus::fixtures::fake::NoopInstruments;
-use crate::outbound::corpus::interface::CorpusPort as _;
+use crate::outbound::corpus::interface::CorpusOutboundPort as _;
 use crate::outbound::corpus::types::{
-    CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, FileExecutable,
-    FileOrigin, FileSize, FileStat, OriginatingRoot, OwnedCorpusEntry, OwnedFileBytes, PathList,
+    ConsultedAncestor, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
+    FileExecutable, FileOrigin, FileSize, FileStat, OwnedCorpusEntry, OwnedFileBytes, PathList,
     RootState, SkippedDirectories, Stamp, StampedEntry,
 };
 use instrumentation::recording::Recorder;
-use ryo_language::{FilePath, ObservedEntryState, RootPath};
+use ryo_language::author::types::{FilePath, ObservedEntryState, RootPath};
+#[cfg(unix)]
+use std::ffi::OsString;
 use std::fs;
+#[cfg(unix)]
+use std::fs::Permissions;
+#[cfg(unix)]
+use std::os::unix::ffi::OsStringExt as _;
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
+#[cfg(unix)]
+use std::process::Command;
 use tempfile::TempDir;
 
 /// Creates a temp directory populated with the standard contract files (`a/one.rs`, `b/two.rs`).
@@ -34,21 +43,26 @@ fn contract_dir() -> TempDir {
 fn passes_contract() {
     let dir = contract_dir();
     let root = RootPath::from(dir.path().to_string_lossy().into_owned());
-    let adapter = CorpusIgnoreAdapter::new(
-        root.clone(),
-        Vec::new(),
-        SkippedDirectories::default(),
-        NoopInstruments,
-    );
-    check(&adapter);
-
-    let via_factory = ignore_factory(
+    let adapter = super::factory::new(
         root,
         Vec::new(),
         SkippedDirectories::default(),
         NoopInstruments,
     );
-    check(&via_factory);
+    crate::outbound::corpus::fixtures::contract::check(&adapter);
+    #[cfg(unix)]
+    {
+        let path = FilePath::from("a/one.rs".to_owned());
+        let native = fs::metadata(dir.path().join(path.as_ref())).expect("seed file");
+        let version = adapter
+            .read(CorpusEntry::Listed(&path))
+            .expect("seeded file");
+        let FileOrigin::Disk { identity, .. } = version.stamp.origin else {
+            panic!("a disk corpus must retain native identity");
+        };
+        assert_eq!(identity.device.0, native.dev());
+        assert_eq!(identity.inode.0, native.ino());
+    }
 }
 
 #[test]
@@ -68,7 +82,7 @@ fn walked_respects_gitignore_skipped_directories_and_deterministic_sort() {
         FilePath::from(String::from("vendor")),
         FilePath::from(String::from("./exact/sub")),
     ]);
-    let adapter = CorpusIgnoreAdapter::new(root, Vec::new(), skipped, NoopInstruments);
+    let adapter = super::factory::new(root, Vec::new(), skipped, NoopInstruments);
     let walked = adapter
         .inventory(CorpusListing::Walked)
         .expect("walked inventory succeeds");
@@ -79,9 +93,7 @@ fn walked_respects_gitignore_skipped_directories_and_deterministic_sort() {
         .iter()
         .map(|input| match input {
             CorpusInput::Available(OwnedCorpusEntry::Stamped(entry)) => entry.path.as_ref(),
-            CorpusInput::Available(OwnedCorpusEntry::Listed(_))
-            | CorpusInput::ReadFailed { .. }
-            | CorpusInput::Unreadable { .. } => panic!("expected stamped available entry"),
+            CorpusInput::Unreadable { .. } => panic!("expected stamped available entry"),
         })
         .collect();
     assert_eq!(paths, vec![".gitignore", "a/one.rs", "b/two.rs"]);
@@ -97,8 +109,7 @@ fn beside_overrides_read_stat_executable_but_not_observe_entry() {
         path: overlay_path.clone(),
         bytes: OwnedFileBytes::from(b"overlay bytes".as_slice()),
     }];
-    let adapter =
-        CorpusIgnoreAdapter::new(root, beside, SkippedDirectories::default(), NoopInstruments);
+    let adapter = super::factory::new(root, beside, SkippedDirectories::default(), NoopInstruments);
 
     let read = adapter
         .read(CorpusEntry::Listed(&overlay_path))
@@ -109,10 +120,6 @@ fn beside_overrides_read_stat_executable_but_not_observe_entry() {
 
     let stat = adapter.stat(&overlay_path).expect("overlay stat succeeds");
     assert!(matches!(stat, FileStat::Found(entry) if entry.stamp.origin == FileOrigin::Given));
-    assert_eq!(
-        adapter.executable(&overlay_path),
-        Ok(FileExecutable::PosixExecutable)
-    );
     assert_eq!(
         adapter.observe_entry(Path::new("given/only.rs")),
         ObservedEntryState::Missing,
@@ -125,7 +132,7 @@ fn stability_check_directory_stat_root_states_and_recorder_points() {
     let dir = contract_dir();
     let recorder = Recorder::default();
     let root = RootPath::from(dir.path().to_string_lossy().into_owned());
-    let adapter = CorpusIgnoreAdapter::new(
+    let adapter = super::factory::new(
         root.clone(),
         Vec::new(),
         SkippedDirectories::default(),
@@ -151,7 +158,7 @@ fn stability_check_directory_stat_root_states_and_recorder_points() {
         stamp: stale_stamp,
     };
     assert_eq!(
-        read_is_stable(FileSize::from(11_u64), &stale_stamp, None),
+        read_is_stable_for_test(FileSize::from(11_u64), &stale_stamp, None),
         ReadStability::Changed
     );
     let unstable = adapter
@@ -159,14 +166,8 @@ fn stability_check_directory_stat_root_states_and_recorder_points() {
         .expect_err("mismatched stamp must yield Unstable");
     assert_eq!(unstable, CorpusError::Unstable { path: one_path });
 
-    let reopened = adapter.missing_contribution(
-        &OriginatingRoot::from(root),
-        &FilePath::from(String::from("a/one.rs")),
-    );
-    assert_eq!(reopened.as_ref(), "cannot read the file");
-
     let file_as_root = RootPath::from(dir.path().join("a/one.rs").to_string_lossy().into_owned());
-    let not_dir_adapter = CorpusIgnoreAdapter::new(
+    let not_dir_adapter = super::factory::new(
         file_as_root,
         Vec::new(),
         SkippedDirectories::default(),
@@ -184,7 +185,7 @@ fn stability_check_directory_stat_root_states_and_recorder_points() {
             .to_string_lossy()
             .into_owned(),
     );
-    let unavailable = CorpusIgnoreAdapter::new(
+    let unavailable = super::factory::new(
         missing_root,
         Vec::new(),
         SkippedDirectories::default(),
@@ -209,17 +210,72 @@ fn stability_check_directory_stat_root_states_and_recorder_points() {
 }
 
 #[test]
-fn observed_entries_cache_respects_bound_constant() {
-    const {
-        assert!(OBSERVED_ENTRIES_CACHE > 0_usize);
-    }
-    let cache = ObservedEntriesCache::default();
-    assert!(
-        cache
-            .entries
-            .lock()
-            .expect("lock observed cache")
-            .is_empty()
+fn ignore_observes_live_filesystem_changes_and_enforces_beside_stamp_stability() {
+    let dir = contract_dir();
+    let root = RootPath::from(dir.path().to_string_lossy().into_owned());
+    let overlay_path = FilePath::from(String::from("overlay/file.rs"));
+    let beside = vec![CorpusFile {
+        executable: FileExecutable::PosixNotExecutable,
+        path: overlay_path.clone(),
+        bytes: OwnedFileBytes::from(b"fn overlay() {}\n".as_slice()),
+    }];
+    let adapter =
+        CorpusIgnoreAdapter::new(root, beside, SkippedDirectories::default(), NoopInstruments);
+    let stale_overlay = StampedEntry {
+        path: overlay_path.clone(),
+        stamp: Stamp {
+            origin: FileOrigin::Given,
+            size: FileSize::from(999_u64),
+            executable: FileExecutable::PosixNotExecutable,
+        },
+    };
+    assert_eq!(
+        adapter.read(CorpusEntry::Stamped(&stale_overlay)),
+        Err(CorpusError::Unstable { path: overlay_path }),
+        "beside overlay read must enforce expected_stamp identically to disk and memory"
+    );
+
+    assert_eq!(
+        adapter.observe_entry(Path::new("a/one.rs")),
+        ObservedEntryState::File
+    );
+    assert_eq!(
+        adapter.observe_entry(Path::new("marker.txt")),
+        ObservedEntryState::Missing
+    );
+    fs::write(dir.path().join("marker.txt"), b"created\n").expect("create marker.txt");
+    assert_eq!(
+        adapter.observe_entry(Path::new("marker.txt")),
+        ObservedEntryState::File,
+        "newly created file must be observed immediately on the same adapter"
+    );
+    fs::remove_file(dir.path().join("marker.txt")).expect("remove marker.txt");
+    assert_eq!(
+        adapter.observe_entry(Path::new("marker.txt")),
+        ObservedEntryState::Missing,
+        "deleted file must be observed as Missing immediately on the same adapter"
+    );
+}
+
+#[test]
+fn read_size_ceiling_accepts_only_sizes_within_limit() {
+    let huge_path = FilePath::from(String::from("huge.bin"));
+    adapter::check_read_size_ceiling_for_test(&huge_path, FileSize::from(MAX_READ_FILE_BYTES))
+        .expect("exact MAX_READ_FILE_BYTES boundary must pass");
+    let oversized = FileSize::from(MAX_READ_FILE_BYTES.saturating_add(1_u64));
+    assert_eq!(
+        adapter::check_read_size_ceiling_for_test(&huge_path, oversized),
+        Err(CorpusError::TooLarge {
+            path: huge_path.clone(),
+            size: oversized,
+        })
+    );
+    assert_eq!(
+        adapter::check_read_size_ceiling_for_test(&huge_path, FileSize::from(u64::MAX)),
+        Err(CorpusError::TooLarge {
+            path: huge_path,
+            size: FileSize::from(u64::MAX),
+        })
     );
 }
 
@@ -227,7 +283,7 @@ fn observed_entries_cache_respects_bound_constant() {
 fn rejects_path_traversal_and_absolute_paths_and_non_regular_files() {
     let dir = contract_dir();
     let root = RootPath::from(dir.path().to_string_lossy().into_owned());
-    let adapter = CorpusIgnoreAdapter::new(
+    let adapter = super::factory::new(
         root.clone(),
         Vec::new(),
         SkippedDirectories::default(),
@@ -248,24 +304,10 @@ fn rejects_path_traversal_and_absolute_paths_and_non_regular_files() {
             matches!(adapter.stat(bad), Err(CorpusError::Unreadable { .. })),
             "stat must reject escaping/absolute path {bad:?}"
         );
-        let exec_err = adapter.executable(bad).expect_err(&format!(
-            "executable must reject escaping/absolute path {bad:?}"
-        ));
-        assert!(
-            !exec_err.to_string().is_empty(),
-            "executable error must carry a diagnostic for {bad:?}"
-        );
         assert_eq!(
             adapter.observe_entry(Path::new(bad.as_ref())),
             ObservedEntryState::Unknown,
             "observe_entry must reject escaping/absolute path {bad:?} as Unknown"
-        );
-        assert_eq!(
-            adapter
-                .missing_contribution(&OriginatingRoot::from(root.clone()), bad)
-                .as_ref(),
-            "path must be relative and stay within root",
-            "missing_contribution must refuse escaping/absolute path {bad:?}"
         );
     }
 
@@ -295,7 +337,7 @@ fn parent_gitignore_does_not_hide_corpus_files_and_malformed_gitignore_does_not_
     fs::write(child.join("sub/.gitignore"), b"[z-a]\n").expect("write bad gitignore");
 
     let root = RootPath::from(child.to_string_lossy().into_owned());
-    let adapter = CorpusIgnoreAdapter::new(
+    let adapter = super::factory::new(
         root,
         Vec::new(),
         SkippedDirectories::default(),
@@ -311,9 +353,7 @@ fn parent_gitignore_does_not_hide_corpus_files_and_malformed_gitignore_does_not_
         .iter()
         .filter_map(|input| match input {
             CorpusInput::Available(OwnedCorpusEntry::Stamped(entry)) => Some(entry.path.as_ref()),
-            CorpusInput::Available(OwnedCorpusEntry::Listed(_))
-            | CorpusInput::ReadFailed { .. }
-            | CorpusInput::Unreadable { .. } => None,
+            CorpusInput::Unreadable { .. } => None,
         })
         .collect();
     assert!(
@@ -332,16 +372,12 @@ fn parent_gitignore_does_not_hide_corpus_files_and_malformed_gitignore_does_not_
 
 #[cfg(unix)]
 fn check_unix_non_utf8_and_fifo() {
-    use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt as _;
-    use std::os::unix::fs::PermissionsExt as _;
-
-    struct RestorePermissions(std::path::PathBuf);
+    struct RestorePermissions(PathBuf);
     impl Drop for RestorePermissions {
         fn drop(&mut self) {
             drop(fs::set_permissions(
                 &self.0,
-                fs::Permissions::from_mode(0o755_u32),
+                Permissions::from_mode(0o755_u32),
             ));
         }
     }
@@ -353,7 +389,7 @@ fn check_unix_non_utf8_and_fifo() {
     let locked_dir = dir.path().join("locked_subdir");
     fs::create_dir_all(&locked_dir).expect("create locked_subdir");
     fs::write(locked_dir.join("hidden.txt"), b"secret").expect("write hidden.txt");
-    fs::set_permissions(&locked_dir, fs::Permissions::from_mode(0o000_u32))
+    fs::set_permissions(&locked_dir, Permissions::from_mode(0o000_u32))
         .expect("chmod 000 locked_subdir");
     let _restore = RestorePermissions(locked_dir.clone());
 
@@ -363,13 +399,13 @@ fn check_unix_non_utf8_and_fifo() {
 
     // Named FIFO must be rejected immediately by `read` without blocking (M13).
     let fifo_path = dir.path().join("pipe.fifo");
-    let status = std::process::Command::new("mkfifo")
+    let status = Command::new("mkfifo")
         .arg(&fifo_path)
         .status()
         .expect("invoke mkfifo");
     assert!(status.success(), "mkfifo must succeed");
     let root = RootPath::from(dir.path().to_string_lossy().into_owned());
-    let adapter = CorpusIgnoreAdapter::new(
+    let adapter = super::factory::new(
         root,
         Vec::new(),
         SkippedDirectories::default(),
@@ -418,4 +454,88 @@ fn check_unix_non_utf8_and_fifo() {}
 #[test]
 fn non_utf8_paths_and_non_regular_files_fail_cleanly() {
     check_unix_non_utf8_and_fifo();
+}
+
+#[test]
+fn consulted_ancestor_validates_parent_dependency_without_widening_containment() {
+    let outer = TempDir::new().expect("create outer temp dir");
+    let repo = outer.path().join("repo");
+    fs::create_dir_all(&repo).expect("create repo dir");
+    fs::write(repo.join("sample.txt"), b"ok\n").expect("write sample.txt");
+
+    let root = RootPath::from(repo.to_string_lossy().into_owned());
+    let adapter = super::factory::new(
+        root,
+        Vec::new(),
+        SkippedDirectories::default(),
+        NoopInstruments,
+    );
+    let ancestor = FilePath::from(String::from("../.workspace/settings.cfg"));
+
+    // Containment on observe_entry / stat / read stays strictly closed.
+    assert_eq!(
+        adapter.observe_entry(Path::new(ancestor.as_ref())),
+        ObservedEntryState::Unknown
+    );
+    drop(
+        adapter
+            .stat(&ancestor)
+            .expect_err("stat must reject ancestor path"),
+    );
+    drop(
+        adapter
+            .read(CorpusEntry::Listed(&ancestor))
+            .expect_err("read must reject ancestor path"),
+    );
+
+    // Missing ancestor file validates as Missing.
+    assert_eq!(
+        adapter.consulted_ancestor(&ancestor),
+        ConsultedAncestor::Missing
+    );
+
+    // Present ancestor file validates with exact 128-bit FNV-1a fingerprint and changes on edit.
+    let cfg_dir = outer.path().join(".workspace");
+    fs::create_dir_all(&cfg_dir).expect("create outer/.workspace");
+    let cfg_path = cfg_dir.join("settings.cfg");
+    fs::write(&cfg_path, b"[section]\nvalue = \"v1\"\n").expect("write config v1");
+    let first = adapter.consulted_ancestor(&ancestor);
+    let ConsultedAncestor::Present(fp_v1) = first else {
+        panic!("expected Present for existing ancestor file, got {first:?}");
+    };
+    fs::write(&cfg_path, b"[section]\nvalue = \"v2\"\n").expect("write config v2");
+    let second = adapter.consulted_ancestor(&ancestor);
+    let ConsultedAncestor::Present(fp_v2) = second else {
+        panic!("expected Present after edit, got {second:?}");
+    };
+    assert_ne!(fp_v1, fp_v2);
+
+    // Non-file ancestor (directory), in-root path, absolute path, and embedded `..` are Unverifiable.
+    assert_eq!(
+        adapter.consulted_ancestor(&FilePath::from(String::from("../.workspace"))),
+        ConsultedAncestor::Unverifiable
+    );
+    assert_eq!(
+        adapter.consulted_ancestor(&FilePath::from(String::from("sample.txt"))),
+        ConsultedAncestor::Unverifiable
+    );
+    assert_eq!(
+        adapter.consulted_ancestor(&FilePath::from(String::from(
+            "../a/../.workspace/settings.cfg"
+        ))),
+        ConsultedAncestor::Unverifiable
+    );
+    assert_eq!(
+        adapter.consulted_ancestor(&FilePath::from(String::from("/etc/passwd"))),
+        ConsultedAncestor::Unverifiable
+    );
+    #[cfg(unix)]
+    {
+        let link = cfg_dir.join("settings");
+        std::os::unix::fs::symlink(&cfg_path, &link).expect("create ancestor symlink");
+        assert_eq!(
+            adapter.consulted_ancestor(&FilePath::from(String::from("../.workspace/settings"))),
+            ConsultedAncestor::Unverifiable
+        );
+    }
 }

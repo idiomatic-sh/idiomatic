@@ -1,86 +1,35 @@
 //! Shared unit-test helpers and local collaborator fixtures for `ryo_plan`.
-
-use crate::lower::service::{LowerEnv, LowerParts, LowerService};
-use crate::lower::types::{
-    BaseAlias, BindingNumber, BindingSlice, GivenBase, PackPrograms, PackRule, RuleContext, RuleId,
-    RuleRole, WorkerRule, WrittenText,
-};
-use crate::partition::service::PartitionService;
-use crate::passes::service::PassesService;
-use crate::typing::types::{
-    ClosedWordSet, NativeEdges, TypedColumn, TypedStep, TypedStepCount, TypingState,
-};
+use crate::lower::types::BaseAlias;
+use crate::lower::types::BindingNumber;
+use crate::lower::types::BindingSlice;
+use crate::lower::types::GivenBase;
+use crate::lower::types::WorkerRule;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use ryo_operators::{
-    CompareService, OperatorCall, OperatorCatalogService, RelationInput, RowsArguments,
-    RuleOrdinal, StepScope,
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::RowsArguments;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::RelationInput;
+use ryo_ryoql::ryo_ql_syntax::{
+    schema::{QueryBundle, QueryModuleCatalog, QueryModuleSource, RyoQlQuery},
+    types::QueryModuleText,
 };
-use ryo_relations::{
-    Catalog as _, CatalogService, Description as _, DescriptionService, HostedRelation,
-    KindVocabularies, KindVocabulary, KindWord, LanguageName, NameRef, RelationLookup,
-    RelationName, RowScope, Terms as _, TermsService, TreeReading, Vocabulary,
-};
-use ryo_ryoql::check::service::observation_binding_name_text;
-use ryo_ryoql::syntax::service::{
-    query_module_catalog_try_new, query_module_source_try_new, with_modules, written_literal_text,
-    written_relation_text,
-};
-use ryo_ryoql::{
-    ArgumentValue, BoundObservationInput, Check as _, CheckEnv, CheckService, CheckedQuery,
-    Expression, Joining, NamedRelationSchema, Parse as _, ParseService, ParsedModules,
-    QueryRequest, QuerySourceId, QueryText, QueryView, RuleProgram, RuleText, SourceReference,
-    SyntaxEnv, SyntaxService,
-};
-use ryo_table::{ColumnName, Count};
-use std::collections::HashMap;
+
+use ryo_relations::description::types::HostedRelation;
+use ryo_relations::description::types::KindVocabularies;
+use ryo_relations::description::types::KindVocabulary;
+use ryo_relations::description::types::KindWord;
+use ryo_relations::description::types::LanguageName;
+use ryo_ryoql::check::interface::CheckServicePort as _;
+use ryo_ryoql::check::types::BoundObservationInput;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::check::types::NamedRelationSchema;
+use ryo_ryoql::check::types::QueryRequest;
+use ryo_table::table::types::Count;
 use std::sync::{Arc, Mutex};
 
-/// Standard test environment using real lower-layer services and `Off` instrumentation.
-pub(crate) struct TestEnv;
-
-impl LowerEnv for TestEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Expand = crate::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
-    type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
-    type Passes = PassesService<Off>;
-    type Partition = PartitionService<Off>;
-    type Instruments = Off;
-}
-
-/// Recording test environment wiring [`TestEventLog`] through `LowerService`, `PassesService`, and `PartitionService`.
-pub(crate) struct RecordingEnv;
-
-impl LowerEnv for RecordingEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Expand =
-        crate::ExpansionService<CatalogService, OperatorCatalogService<Off>, TestEventLog>;
-    type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, TestEventLog>;
-    type Typing =
-        crate::TypingService<CatalogService, DescriptionService, TermsService, TestEventLog>;
-    type Passes = PassesService<TestEventLog>;
-    type Partition = PartitionService<TestEventLog>;
-    type Instruments = TestEventLog;
-}
-
-/// Syntax environment for `ryo_ryoql::SyntaxService` in unit tests.
-pub(crate) struct TestSyntaxEnv;
-
-impl SyntaxEnv for TestSyntaxEnv {
-    type Instruments = Off;
-}
-
-/// Check environment for `ryo_ryoql::CheckService` in unit tests.
-pub(crate) struct TestCheckEnv;
-
-impl CheckEnv for TestCheckEnv {
-    type Syntax = SyntaxService<TestSyntaxEnv>;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Instruments = Off;
-}
+/// Normalization point expected by callers of the canonical service.
+pub(crate) const NORMALIZE_SELECT: &str =
+    "ryo_plan::lower::concepts::canonical::service::normalize_select";
 
 /// Recorded instrumentation event for unit tests.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,6 +58,15 @@ pub(crate) struct TestEventLog {
     /// Recorded events and token table.
     inner: Arc<Mutex<(Vec<LogEvent>, Vec<String>)>>,
 }
+
+// A recorder is identified by its event sink. Two fresh logs remain distinct
+// even when both are empty, while a cloned handle denotes the same recorder.
+impl PartialEq for TestEventLog {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
+}
+impl Eq for TestEventLog {}
 
 impl TestEventLog {
     /// Snapshot all recorded events.
@@ -156,206 +114,6 @@ impl Instruments for TestEventLog {
     }
 }
 
-/// Build a [`LowerService`] with real lower-layer services and `Off` instrumentation.
-pub(crate) fn lower_service() -> LowerService<TestEnv> {
-    LowerService::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
-        expand: crate::ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), Off),
-        kind_check: crate::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
-        typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
-        passes: PassesService::new(Off),
-        partition: PartitionService::new(Off),
-        instruments: Off,
-    })
-}
-
-/// Build a [`LowerService`] recording all plan events into `log`.
-pub(crate) fn recording_lower_service(log: TestEventLog) -> LowerService<RecordingEnv> {
-    LowerService::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
-        expand: crate::ExpansionService::new(
-            CatalogService,
-            OperatorCatalogService::new(Off),
-            log.clone(),
-        ),
-        kind_check: crate::KindCheckService::new(
-            CatalogService,
-            CompareService::new(Off),
-            log.clone(),
-        ),
-        typing: crate::TypingService::new(
-            CatalogService,
-            DescriptionService,
-            TermsService,
-            log.clone(),
-        ),
-        passes: PassesService::new(log.clone()),
-        partition: PartitionService::new(log.clone()),
-        instruments: log,
-    })
-}
-
-/// Collect every relation name referenced anywhere in `query`.
-fn query_relation_names(query: &CheckedQuery) -> Vec<NameRef<'_>> {
-    let mut names = Vec::new();
-    for step in &query.linked.steps {
-        match &step.expression {
-            Expression::Select(select) => {
-                if let SourceReference::Relation(rel) = &select.from.reference {
-                    names.push(NameRef::from(<&str>::from(written_relation_text(rel))));
-                }
-                if let Joining::Joined(join) = &select.join
-                    && let SourceReference::Relation(rel) = &join.source.reference
-                {
-                    names.push(NameRef::from(<&str>::from(written_relation_text(rel))));
-                }
-            }
-            Expression::Call(call) => {
-                for arg in &call.arguments {
-                    if let ArgumentValue::Text(rel) = &arg.value {
-                        names.push(NameRef::from(<&str>::from(written_literal_text(rel))));
-                    }
-                }
-            }
-        }
-    }
-    for contract in &query.linked.fragment_contracts {
-        for input in &contract.inputs {
-            if let ArgumentValue::Text(rel) = &input.value {
-                names.push(NameRef::from(<&str>::from(written_literal_text(rel))));
-            }
-        }
-    }
-    for obs in &query.observations {
-        names.push(NameRef::from(<&str>::from(observation_binding_name_text(
-            &obs.name,
-        ))));
-    }
-    names
-}
-
-/// Build a pre-resolved [`TypingState`] backed by the built-in catalog, descriptions, and terms.
-pub(crate) fn typing_state(query: &CheckedQuery) -> TypingState<'_> {
-    let mut steps = Vec::with_capacity(query.hosted.len() + query.linked.steps.len());
-    for host in &query.hosted {
-        let fields = host
-            .columns
-            .iter()
-            .map(|col| TypedColumn {
-                name: ColumnName::from(col.name.as_ref().to_owned()),
-                kind: CatalogService.host_cell_kind(col.kind),
-                words: Vocabulary::Open,
-            })
-            .collect();
-        steps.push(TypedStep {
-            name: None,
-            fields,
-            scope: StepScope::CrossFile,
-            native_edges: NativeEdges::Other,
-        });
-    }
-    let mut catalog_steps = HashMap::new();
-    let mut closed_words = HashMap::new();
-    for name in query_relation_names(query) {
-        let key = RelationName::from(<&str>::from(name).to_owned());
-        if catalog_steps.contains_key(&key) {
-            continue;
-        }
-        let RelationLookup::Found(rel) = CatalogService.relation_named(name) else {
-            continue;
-        };
-        let fields: Vec<TypedColumn> = CatalogService
-            .columns(rel)
-            .iter()
-            .map(|&col| {
-                let col_name: &str = CatalogService.column_name(col).into();
-                let words = DescriptionService.vocabulary_of(col);
-                if let Vocabulary::Closed(block) = words {
-                    let _entry = closed_words.entry(block).or_insert_with(|| ClosedWordSet {
-                        owner: TermsService.owner_of(block),
-                        words: TermsService.words_of(block),
-                    });
-                }
-                TypedColumn {
-                    name: ColumnName::from(col_name.to_owned()),
-                    kind: CatalogService.kind(col),
-                    words,
-                }
-            })
-            .collect();
-        let scope = match CatalogService.scope_of(rel) {
-            RowScope::File => StepScope::PerFile,
-            RowScope::Project => StepScope::CrossFile,
-        };
-        let native_edges = if CatalogService.tree_reading(rel) == TreeReading::Edges {
-            NativeEdges::Native
-        } else {
-            NativeEdges::Other
-        };
-        let _prev = catalog_steps.insert(
-            key,
-            TypedStep {
-                name: None,
-                fields,
-                scope,
-                native_edges,
-            },
-        );
-    }
-    let step_count = TypedStepCount(steps.len());
-    TypingState {
-        query,
-        catalog_steps,
-        closed_words,
-        steps,
-        step_count,
-        span: query.linked.emit.span,
-    }
-}
-
-/// Parse one RyoQL rule document.
-pub(crate) fn parse_rule(source: &str) -> RuleProgram {
-    let parser = ParseService::new(SyntaxService::<TestSyntaxEnv>::new(Off), Off);
-    let rule_text = RuleText::Written(QueryText::from(source.to_owned()));
-    parser
-        .rules(&[&rule_text])
-        .into_iter()
-        .next()
-        .expect("one parsed rule")
-}
-
-/// Parse a slice of `(module_id, source)` fragment documents.
-pub(crate) fn parse_modules(modules: &[(&str, &str)]) -> ParsedModules {
-    let parser = ParseService::new(SyntaxService::<TestSyntaxEnv>::new(Off), Off);
-    let catalog = query_module_catalog_try_new(modules.iter().map(|&(id, src)| {
-        query_module_source_try_new(id.into(), src.into()).expect("valid fixture module")
-    }))
-    .expect("distinct fixture module ids");
-    parser.modules(&catalog).expect("parsed fixture modules")
-}
-
-/// Build a `PackRule` with default context and `Emits` role.
-pub(crate) fn pack_rule(ordinal: u32, id: &str, source: &str) -> PackRule {
-    PackRule {
-        rule: RuleId::try_from(WrittenText::from(id.to_owned())).expect("valid rule id"),
-        source: QuerySourceId::from(QueryView::from(id)),
-        program: parse_rule(source),
-        role: RuleRole::Emits,
-        ordinal: RuleOrdinal::from(ordinal),
-        context: RuleContext::default(),
-    }
-}
-
-/// Build a single-rule pack with no fragments.
-pub(crate) fn single_pack(id: &str, source: &str) -> PackPrograms {
-    PackPrograms {
-        rules: vec![pack_rule(0, id, source)],
-        fragments: parse_modules(&[]),
-    }
-}
-
 /// Run `ryo_ryoql::CheckService::check` over a query string with optional modules, named, hosted, and observation bindings.
 pub(crate) fn check_query_with(
     source: &str,
@@ -364,19 +122,28 @@ pub(crate) fn check_query_with(
     hosted: Vec<HostedRelation>,
     observations: Vec<BoundObservationInput>,
 ) -> CheckedQuery {
-    let checker = CheckService::<TestCheckEnv>::new(
-        SyntaxService::<TestSyntaxEnv>::new(Off),
-        CatalogService,
-        OperatorCatalogService::new(Off),
-        Off,
-    );
-    let catalog = query_module_catalog_try_new(modules.iter().map(|&(id, src)| {
-        query_module_source_try_new(id.into(), src.into()).expect("valid fixture module")
-    }))
+    let checker = crate::cases_test::graph::checker(Off);
+    let catalog = QueryModuleCatalog::try_from(
+        modules
+            .iter()
+            .map(|&(id, src)| {
+                QueryModuleSource::try_from(QueryModuleText {
+                    id: id.into(),
+                    text: src.into(),
+                })
+                .expect("valid fixture module")
+            })
+            .collect::<Vec<_>>(),
+    )
     .expect("distinct fixture module ids");
     checker
         .check(QueryRequest {
-            text: with_modules("test-query".into(), source.into(), &catalog).expect("valid root"),
+            text: RyoQlQuery::try_from(QueryBundle {
+                id: "test-query".into(),
+                text: source.into(),
+                catalog: &catalog,
+            })
+            .expect("valid root"),
             named,
             hosted,
             observations,
@@ -440,7 +207,7 @@ pub(crate) fn find_rows(steps: &[OperatorCall]) -> &RowsArguments {
         .iter()
         .find_map(|call| {
             if let OperatorCall::Rows(args) = call {
-                Some(ryo_operators::operator_catalog::service::arguments(args))
+                Some(args.as_ref())
             } else {
                 None
             }

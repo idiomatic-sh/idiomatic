@@ -1,17 +1,23 @@
 //! The `document_link` relation: a link in a document, with its enclosing node and target as written.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::DocumentLink;
 
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `document_link`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct DocumentLink;
+impl RelationDeclaration for Declaration {
+    type Item = DocumentLink;
+}
 
 /// The declaration of `document_link`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! document_link {
+    (@marker) => {
+        /// `document_link`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct DocumentLink;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -49,5 +55,3 @@ macro_rules! document_link {
         }
     };
 }
-
-document_link!(row_types, @for DocumentLink;);

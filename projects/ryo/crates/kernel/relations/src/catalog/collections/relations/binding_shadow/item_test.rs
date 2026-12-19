@@ -1,9 +1,9 @@
 //! Independent distinct cells guard the public binding fact layout.
-use super::super::interface::RelationsItem as _;
-use super::item::{BindingShadow, BindingShadowRow};
-use crate::Symbol;
-use crate::{FileId, NodeId};
-use ryo_table::CellWord;
+use super::item::Declaration;
+use crate::catalog::schema::BindingShadowRow;
+use crate::cells::types::{FileId, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::CellWord;
 
 #[test]
 fn distinct_identities_and_state_preserve_their_columns() {
@@ -16,7 +16,7 @@ fn distinct_identities_and_state_preserve_their_columns() {
         CellWord::from(13_u64),
         CellWord::from(15_u64),
     ];
-    let actual = BindingShadow::words(BindingShadowRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(BindingShadowRow {
         binding: NodeId::from(3_u64),
         previous: NodeId::from(5_u64),
         scope: NodeId::from(7_u64),

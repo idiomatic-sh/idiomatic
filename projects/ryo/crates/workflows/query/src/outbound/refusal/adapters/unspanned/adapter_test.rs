@@ -1,25 +1,19 @@
-//! Contract and instrumentation proofs for [`RefusalUnspannedAdapter`].
-
-use super::adapter::RefusalUnspannedAdapter;
+//! Contract and instrumentation proofs for `RefusalUnspannedAdapter`.
 use crate::outbound::cache::fixtures::fake::NoopInstruments;
-use crate::outbound::refusal::factory::unspanned as unspanned_factory;
-use crate::outbound::refusal::fixtures::contract::check;
-use crate::outbound::refusal::interface::RefusalPort as _;
+use crate::outbound::refusal::interface::RefusalOutboundPort as _;
 use crate::outbound::refusal::types::{Refusal, RefusalPoint};
 use instrumentation::PointName;
 use instrumentation::recording::Recorder;
-use ryo_ryoql::{QueryView, RyoQlQuery};
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 
 #[test]
 fn passes_contract_and_records_unspanned_outcome() {
-    let adapter = RefusalUnspannedAdapter::new(NoopInstruments);
-    check(&adapter);
-
-    let built = unspanned_factory(NoopInstruments);
-    check(&built);
+    let adapter = super::factory::new(NoopInstruments);
+    crate::outbound::refusal::fixtures::contract::check(&adapter);
 
     let recorder = Recorder::default();
-    let metered = RefusalUnspannedAdapter::new(recorder.clone());
+    let metered = super::factory::new(recorder.clone());
     let query = RyoQlQuery::try_from(QueryView::from(
         "let rows = select * from \"unknown\";\nemit rows subject id key(id);",
     ))

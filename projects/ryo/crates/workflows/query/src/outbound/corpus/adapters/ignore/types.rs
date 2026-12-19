@@ -1,16 +1,32 @@
 //! Adapter-local types for the `ignore` corpus adapter.
 
-use crate::outbound::corpus::types::{CorpusInput, OwnedCorpusEntry, ReadFailure, StampedEntry};
+use crate::outbound::corpus::types::{
+    CorpusFile, CorpusInput, EntryIndex, OwnedCorpusEntry, ReadFailure, SkippedDirectories,
+    StampedEntry,
+};
 use rustc_hash::FxHashMap;
-use ryo_language::{FilePath, ObservedEntryState};
+use ryo_language::author::types::FilePath;
 use std::path::PathBuf;
-use std::sync::Mutex;
 
-/// Bounded per-corpus memo of physical entry observations keyed by native path.
-#[derive(Debug, Default)]
-pub(super) struct ObservedEntriesCache {
-    /// Cached physical entry states, bounded by [`super::constants::OBSERVED_ENTRIES_CACHE`].
-    pub(super) entries: Mutex<FxHashMap<PathBuf, ObservedEntryState>>,
+/// Resolved parent directories and final file path for one ancestor dependency check.
+#[derive(Debug)]
+pub(super) struct AncestorTarget {
+    /// Intermediate ancestor subdirectories traversed before `file` (checked against symlinks).
+    pub(super) dirs: Vec<PathBuf>,
+    /// Final ancestor file path to validate and fingerprint.
+    pub(super) file: PathBuf,
+}
+
+/// Shared immutable overlay and skip configuration cloned cheaply via `Arc` when re-rooting
+/// [`super::adapter::CorpusIgnoreAdapter`] across dynamic per-request roots.
+#[derive(Debug)]
+pub(super) struct IgnoreCorpusShared {
+    /// Overlay files served ahead of disk for reads, stats, and executable checks.
+    pub(super) beside: Vec<CorpusFile>,
+    /// O(1) index mapping overlay path to its last-occurrence index in `beside`.
+    pub(super) beside_by_path: FxHashMap<FilePath, EntryIndex>,
+    /// Directories skipped during walked discovery.
+    pub(super) skipped: SkippedDirectories,
 }
 
 /// Whether the directory walker descends into an entry.

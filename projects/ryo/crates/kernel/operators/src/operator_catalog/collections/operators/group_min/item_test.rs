@@ -1,5 +1,12 @@
 //! Signed group order with stable ties, repeated rows and independent partitions.
-use crate::{GroupOrderArguments, OperatorCall};
+use super::super::interface::OperatorsItem as _;
+use crate::cases::Recipe;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::{
+    operator_catalog::types::GroupOrderArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName,
+};
+
 #[test]
 fn minimum_keeps_all_signed_ties_in_input_order() {
     let neg = (-3_i64).cast_unsigned();
@@ -8,6 +15,10 @@ fn minimum_keeps_all_signed_ties_in_input_order() {
         keys: vec!["0".to_owned().into()],
         order: "1".to_owned().into(),
     };
+    assert_eq!(
+        super::factory::new(&arguments).shape(&[]),
+        Err(OperatorFault::MissingInput)
+    );
     let call = OperatorCall::GroupMin(arguments);
     let rows: &[&[u64]] = &[
         &[1, 5, 50],
@@ -27,5 +38,17 @@ fn minimum_keeps_all_signed_ties_in_input_order() {
     assert_eq!(
         crate::test_dispatch::hosted_rowset(&call, &[(3, &[])]).unwrap(),
         Vec::<Vec<u64>>::new()
+    );
+}
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &crate::cases::operator_calls(),
+        operator_sample!(GroupMin, super::factory::new),
+        OperatorName::GroupMin,
+        &[0],
+        crate::test_operations::schema(),
+        Recipe::Read,
     );
 }

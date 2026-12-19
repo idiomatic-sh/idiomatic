@@ -5,7 +5,8 @@ use crate::domain::model_definitions::types::DefinitionModel;
 use crate::domain::model_lexical::types::{LexicalModel, NamespaceKey, TypedTree};
 use crate::domain::model_names::types::{KeyHasher, NameTable};
 use crate::domain::qualification::types::Version;
-use ryo_language::{Count, Position};
+use ryo_language::Count;
+use ryo_language::Position;
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 

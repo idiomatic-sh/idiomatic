@@ -1,9 +1,7 @@
-//! Runs the shared `PathGlobsPort` contract against [`PathGlobsFake`].
-
-use super::super::contract::check;
+//! Runs the shared `PathGlobsOutboundPort` contract against [`PathGlobsFake`].
 use super::PathGlobsFake;
 
 #[test]
 fn passes_contract() {
-    check(&PathGlobsFake);
+    crate::outbound::path_globs::fixtures::contract::check(&PathGlobsFake);
 }

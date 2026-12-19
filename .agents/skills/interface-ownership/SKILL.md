@@ -1,36 +1,54 @@
 ---
 name: interface-ownership
-description: Decide where data, decisions, and operations belong across a boundary, and enforce single-path design with compiler-checked Rust patterns.
+description: Decide where data, operations and policy belong across Rust boundaries. Review Ryo traits, dependency inversion, constructor injection and composition roots.
 ---
 
 # Interface ownership
 
-Keep logic with the code that needs it, and give shared concepts a small interface for what callers actually share.
+Follow the [Tastemaker scaffold workflow](../enforce-with-tools/SKILL.md#start-from-tastemaker) for every role. Keep the architecture in shared specs, templates and rules. The edge must be able to swap implementations without changing the consumer.
 
-## The abstraction drives; adapters plug in only leaf primitives
+## Define the contract
 
-- **Wrapper / abstraction** owns 100% of the driving logic, routing, gating, lifecycle, containment, caching, and error policy — **ONCE**.
-- **Adapters** plug in ONLY the tiniest leaf-specific primitives (e.g., *"which paths do I recognize?"*, *"parse these bytes into a `FileTree`"*, *"fill this one relation"*).
-- **Never leak policy or hint parameters down to adapters.** If an implementor shouldn't have a choice, delete the parameter from the trait — never hand `needs`, `naming`, `demand`, or raw unvalidated paths to N implementors and hope they agree.
-- **Caller** owns its filters, intermediate choices, and requested output fields; call concrete functions directly when no shared boundary exists.
+Apply the dependency inversion principle (DIP) at every behavior boundary. Call through the smallest trait the consumer needs, even with one implementation. Reuse the owning contract across implementations. Use static dispatch through generics, associated types and `impl Trait`. Keep concrete adapter types out of consumer fields, signatures, aliases, defaults and imports. Core stays independent of providers, rules and benchmarks. Providers stay independent of rules and benchmarks.
 
-## Rust patterns that necessarily enforce one path
+- Name inbound contracts `*UseCase`, outbound contracts `*OutboundPort`, domain and application services (including callbacks) `*ServicePort`, and collection contracts `*Item`. Each `service.rs`, including nested concepts, defines a `*Service`. Outbound implementations end in `*Adapter`. Generated items follow the same contracts.
+- Keep pure helpers private. They cannot choose dependencies or bypass contracts. Data and declarations stay passive.
 
-1. **Template-method wrapper over a narrow leaf trait:** Put routing (`Detected` vs `Named`), gating (`wanted` intersection), lifecycle, and error mapping in one concrete wrapper (e.g., `TypedWalkReader::visit`, `ProjectEngine::project`) that calls a minimal leaf trait (`recognizes(path)`, `walk(bytes, writer)`).
-2. **Parse, don't validate — private-constructor capability newtypes:** Construct validated proofs ONCE at the boundary (`ContainedPath`, `RepoPath`, `VersionText`, `ManifestPlan`) and make every port method accept the proof. No sibling method can forget a check (e.g., `stats()`/`digests()` bypassing `read()`'s containment).
-3. **Mandatory lifecycle trait bounds:** Bind reusable scratch to an explicit trait (`type Scratch: WorkerScratch` with `fn reset(&mut self, cap: ScratchCap)`) and invoke it unconditionally from the wrapper on every return path (including `Err`). Never split `clear()` vs `clear_and_shrink()`.
-4. **Static capabilities / `Option<&dyn SubPort>` over runtime stubs:** Model optional capabilities statically instead of asking non-supporting adapters to hand-write `NotApplicable` / `Unsupported` / fake `Ok(empty)` stubs that drift across siblings.
-5. **Fallible boundaries, zero silent defaults:** I/O, serialization, path-joining, and security boundaries return `Result` — never infallible types or `Option`s that pressure callers into `.unwrap_or_default()` (silently wiping locks, corrupting stores, or rewriting `..` escapes to root).
-6. **One shared request constructor + exhaustive contract tests:** Engine and tests construct requests through the exact same function (never `needs = &[]` / `Unwanted` test-only paths). Every port's `fixtures/contract.rs` exercises **every** trait method on real non-empty workloads, error/security edges, and high-water shrink — with zero adapter-masking `if` branches.
+## Minimize the public surface
 
-## Keep contracts complete and unified
+Expose the inbound trait, its request, report and typed failures, plus narrow construction. Flat domains expose immediate concept contracts. A domain adapter supplies an implementation through its consumer's contract. Keep nested service implementations, storage and outbound types private, including through aliases, generic arguments, re-exports and error variants.
 
-- Make all parameters, fields, dependencies, and return values required in contracts we own. Model meaningful absence as a named domain outcome (e.g. `Pending | Settled(date)`), not sentinels or mode flags.
-- Inject dependencies at construction from the composition root — never hide them in globals or service locators.
-- Commit to **one unified execution path** — no optional dual backends, no opt-in fast/slow modes, no compatibility shims, deprecated tombstones, or forwarding re-exports. Update callers and delete the old API.
+Borrow call data or move buffers. Prefer producing the public result directly. Translate failures once and preserve categories, spans and source context. Check compiled API reachability and a real external caller. Compare allocation and timing at both the public entry and the inner replay.
 
-## Evolve interfaces systematically
+## Wire at the edge
 
-- Before adding a parameter or method to a trait, ask: *can the wrapper do this once instead?* If yes, keep it out of the trait.
-- Whenever you see `_param` ignored by most implementors, or N adapters repeating the same `if` check, stop and pull that policy up into the owning abstraction immediately.
-- Whenever you change one instance of a family (adapters, operators, workflows, checks), enforce the invariant across every registered instance via the owning trait and shared contract suite.
+1. **Dependency inversion (DIP).** The consumer specifies the capability it needs. Its domain owns the shared trait and vocabulary. The provider depends on that contract and implements it. The domain must build without the adapter. A second trait with the same methods is a different contract.
+2. **Dependency injection (DI).** The final caller selects implementations, typed settings, lifetimes and instruments. It passes instances to the crate’s `factory::new`. If the caller chooses a service, accept that service through its contract. Choosing the service’s client alone leaves the service fixed.
+3. **Construction.** For domain and domain-adapter crates, forward every argument unchanged to `crate::<entry>::factory::new`. That private entry uses `pub(crate)`. Give each selectable dependency a reachable contract and `pub fn new` in its own factory. Keep implementations private. The factory binds direct collaborators once. No fallback, global lookup, mode switch, alternate constructor or new recorder. A grouping directory has no factory.
+4. **Execution.** Store dependencies on the owner. Bind readers, writers, visitors and factories when building a worker or session. Bind reusable state at construction, even when a session only borrows it. Reserve types ending in `Scratch` or `WorkerState` and bindings named `scratch`, `*_scratch`, `worker_state` or `*_worker_state` for that role. Use these names consistently so TM can distinguish reusable state from plain buffers. Per-call inputs and output buffers can be borrowed. Operations take only runtime data. Never hide a dependency in a request.
+
+In the [external caller example](../../../tools/perf/e2e-gate/specs/composition.md), the edge chooses both the archive and the weighing service.
+
+```rust
+let archive = storage::factory::new(source, position, kit.clone());
+let operation = weighing::factory::new(archive, kit.clone());
+let planner = atlas::factory::new(operation, kit);
+let report = planner.plan(request)?;
+```
+
+Expose the contract through its owner’s public API. Never make an internal application or outbound module public to reach its constructor.
+
+## Prove a swap
+
+Test at the boundary that promises the choice. Use a separate caller crate to swap a public dependency. For a private collaborator, inject a second instance in its component test. Run the same production entry, fixture and independent expected results. Verify which implementation and recorder ran. A caller that imports an implementation must fail to compile.
+
+For performance work, also compare exact findings and spans on a fixed workload and a one-file edit. Measure time and allocations. Keep the oracle in the harness.
+
+## Keep one owner
+
+- Callers choose filters and output. The shared wrapper owns routing, gating, caching, containment, errors and lifecycle. Adapters perform leaf operations without policy hints. The wrapper calls one scratch reset-and-shrink trait method on success and failure.
+- Restrict constructors. Validate values like `ContainedPath` once and require them across related methods. Return I/O, serialization and path errors through `Result`. Never swallow failures as absence or defaults.
+- Require every input, field, dependency and result in contracts we own. Name meaningful absence. Give each optional capability a small trait and bind it at construction. Keep capability selection out of operation parameters. Reject ignored inputs and stubs such as `NotApplicable`, `Unsupported` or a fake `Ok(empty)`.
+- Migrate all callers and delete obsolete APIs, shims, aliases, forwarding exports and duplicate policy.
+
+Use [enforcement](../enforce-with-tools/SKILL.md) for structural checks and [contract tests](../testing-contracts/SKILL.md) to prove substitutability and wiring.

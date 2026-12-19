@@ -1,0 +1,150 @@
+description = "Require a unit type and exactly one measured SDK read."
+why = "Only the selected worker holds services. Extra executable items, hidden state or an unrelated macro break the type-level route."
+query = '''
+let files = select path as file from "filesystem.file" where glob_any(path, "{item.rs,**/item.rs}");
+let tree = select id, kind, text, file from "syntax-tree";
+let ids = select id, text from tree where kind = "ident";
+let edges = select parent, child from "syntax-child";
+let roots = select id from tree where kind = "source-file";
+let children = select e.child as id from roots as r join edges as e on r.id = e.parent;
+let guarded = select declaration as id from "decorates" where glob_any(target, "{cfg,cfg_attr}");
+let active = antijoin(left=children, right=guarded, left-on=["id"], right-on=["id"]);
+let macros = select t.id as id from tree as t join active as a on t.id = a.id where t.kind = "macro-call";
+let macro-children = select m.id as site, e.child as node from macros as m join edges as e on m.id = e.parent;
+let paths = select m.site as site, m.node as id from macro-children as m join tree as t on m.node = t.id where t.kind = "path";
+let import-shadows = select file from "static-import" where binding="ryo_language" and target!="ryo_language";
+let module-shadows = select file from "defines" where name="ryo_language" and kind!="import";
+let redirects = union(left=import-shadows, right=module-shadows);
+let sdk-uses = select p.site as site,r.file as file from paths as p join "reference" as r on p.id=r.occurrence where r.target="ryo_language::reads";
+let sdk-read = antijoin(left=sdk-uses, right=redirects, left-on=["file"], right-on=["file"]);
+let reads = select site from sdk-read;
+let groups = select m.site as site, m.node as node from macro-children as m join tree as t on m.node = t.id where t.kind = "token-tree";
+let arguments = select g.site as site, g.node as node from groups as g join reads as l on g.site = l.site;
+let tokens = select a.site as site, e.ordinal as pos, e.child as child from arguments as a join "syntax-child" as e on a.node = e.parent;
+let words = select t.site as site, t.pos as pos, w.text as text from tokens as t join tree as w on t.child = w.id where w.kind != "whitespace" and w.kind != "comment";
+let earlier = select a.site as site, a.pos as first, a.text as lhs, b.pos as last, b.text as rhs from words as a join words as b on a.site = b.site where a.pos < b.pos;
+let separated = select a.site as site, a.first as first, a.last as last from earlier as a join words as b on a.site = b.site where a.first < b.pos and b.pos < a.last;
+let adjacent = antijoin(left=earlier, right=separated, left-on=["site","first","last"], right-on=["site","first","last"]);
+let subsequent = select site, last as pos from earlier where lhs != "{";
+let leading = antijoin(left=words, right=subsequent, left-on=["site","pos"], right-on=["site","pos"]);
+
+let headers = select site, first as pos, lhs as name from adjacent where rhs = "=" or rhs = "=>";
+let names = select a.id as id, d.name as name from active as a join "defines" as d on a.id = d.id;
+let declared = select t.file as file, a.name as name from names as a join tree as t on a.id = t.id where t.kind = "struct";
+let owners = select g.site as site, g.name as name from headers as g join leading as l on g.site = l.site and g.pos = l.pos;
+let header = select t.file as file, g.name as name from owners as g join tree as t on g.site = t.id;
+let bound = select h.file as file from header as h join declared as d on h.file = d.file and h.name = d.name;
+
+let declarations = select t.file as file, t.id as id,t.kind as kind from tree as t join children as c on t.id=c.id;
+let extra = select file from declarations where kind!="struct" and kind!="macro-call" and kind!="use" and kind!="comment" and kind!="whitespace";
+let bodies = select file,id from declarations where kind="struct" or kind="macro-call";
+let counts = group-count(from=bodies,keys=["file"],count="total",distinct="id");
+let pairs = select file from counts where total=2;
+let members = select b.file as file,e.child as id from bodies as b join edges as e on b.id=e.parent;
+let fields = select m.file as file from members as m join tree as t on m.id=t.id where glob_any(t.kind,"{record-field-list,tuple-field-list,generic-param-list,attr}");
+let complete = select p.file as file from pairs as p join bound as b on p.file=b.file;
+let import-sites = select id from declarations where kind="use";
+let unsafe-tokens = select id from tree where text="*" or text="pub" or text="factory";
+let invalid-imports = axis(from=import-sites,relation="syntax-child",direction=descendant,domain=unsafe-tokens);
+let redirects-or-exports = select t.file as file from invalid-imports as i join tree as t on i.id=t.id;
+let executable = select id from tree where glob_any(text,"{factory,Factory,fn,impl,trait,struct,mod,static,const,type,enum,extern,use,macro_rules}");
+let nested = axis(from=macros,relation="syntax-child",direction=descendant,domain=executable);
+let unexpected = select t.file as file from nested as n join tree as t on n.id=t.id;
+let invalid = union(left=redirects-or-exports,right=unexpected);
+let extra-members = union(left=extra,right=fields);
+let state = union(left=extra-members,right=invalid);
+let valid = antijoin(left=complete,right=state,left-on=["file"],right-on=["file"]);
+let missing = antijoin(left=files,right=valid,left-on=["file"],right-on=["file"]);
+emit missing subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "Each manifest route must be a unit marker with one matching ryo_language::reads! declaration."
+help = "Keep services on the injected worker and put the proof in item_test.rs."
+
+[given]
+include = ["**/item.rs"]
+
+[[scenarios]]
+id = "unit"
+scenario = "Check the unit declaration."
+given.files."files/item.rs" = "use crate::Linked; pub(crate) struct FilesItem; ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| {} }"
+
+[[scenarios]]
+id = "state"
+scenario = "Check the state declaration."
+given.files."files/item.rs" = "pub(crate) struct FilesItem { value: State } ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| {} }"
+then.findings = [{ path = "files/item.rs" }]
+
+[[scenarios]]
+id = "tuple"
+scenario = "Check the tuple declaration."
+given.files."files/item.rs" = "pub(crate) struct FilesItem(State); ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| {} }"
+then.findings = [{ path = "files/item.rs" }]
+
+[[scenarios]]
+id = "twice"
+scenario = "Check the twice declaration."
+given.files."files/item.rs" = "pub(crate) struct FilesItem; ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| {} }ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| {} }"
+then.findings = [{ path = "files/item.rs" }]
+
+[[scenarios]]
+id = "function"
+scenario = "Check the function declaration."
+given.files."files/item.rs" = "pub(crate) struct FilesItem; ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| {} } fn other() {}"
+then.findings = [{ path = "files/item.rs" }]
+
+[[scenarios]]
+id = "wrong"
+scenario = "Check the wrong declaration."
+given.files."files/item.rs" = "pub(crate) struct FilesItem; ryo_language::reads! { Other => Files, manifests(Linked) |i, s| {} }"
+then.findings = [{ path = "files/item.rs" }]
+
+[[scenarios]]
+id = "hidden"
+scenario = "Check the hidden declaration."
+given.files."files/item.rs" = "pub(crate) struct FilesItem; #[cfg(test)] ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| {} }"
+then.findings = [{ path = "files/item.rs" }]
+
+[[scenarios]]
+id = "shadow"
+scenario = "Check the shadow declaration."
+given.files."files/item.rs" = "use fake as ryo_language; pub(crate) struct FilesItem; ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| {} }"
+then.findings = [{ path = "files/item.rs" }]
+
+[[scenarios]]
+id = "glob"
+scenario = "Reject glob inside the type-level route."
+given.files."files/item.rs" = "use fake::*; pub(crate) struct FilesItem; ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| {} }"
+then.findings = [{ path = "files/item.rs" }]
+
+[[scenarios]]
+id = "export"
+scenario = "Reject export inside the type-level route."
+given.files."files/item.rs" = "pub use crate::internal::Secret; pub(crate) struct FilesItem; ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| {} }"
+then.findings = [{ path = "files/item.rs" }]
+
+[[scenarios]]
+id = "factory"
+scenario = "Reject factory inside the type-level route."
+given.files."files/item.rs" = "pub(crate) struct FilesItem; ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| { let _ = dep::factory::new(); } }"
+then.findings = [{ path = "files/item.rs" }]
+
+[[scenarios]]
+id = "hidden-factory"
+scenario = "Reject hidden-factory inside the type-level route."
+given.files."files/item.rs" = "use dep::factory::new as make; pub(crate) struct FilesItem; ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| { let _ = make(); } }"
+then.findings = [{ path = "files/item.rs" }]
+
+[[scenarios]]
+id = "nested"
+scenario = "Reject nested inside the type-level route."
+given.files."files/item.rs" = "pub(crate) struct FilesItem; ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| { fn hidden() {} } }"
+then.findings = [{ path = "files/item.rs" }]
+
+[[scenarios]]
+id = "embedded-constant"
+scenario = "A marker cannot introduce a second item inside the reader body."
+given.files."files/item.rs" = "pub(crate) struct FilesItem; ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| { const X: Type = dep::make(); } }"
+then.findings = [{ path = "files/item.rs" }]

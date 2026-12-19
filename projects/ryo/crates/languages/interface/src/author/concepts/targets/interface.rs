@@ -4,7 +4,7 @@ use super::types::{ResolvedTarget, TargetReach, WrittenTarget};
 use crate::author::types::SourcePath;
 
 /// Classifies external vs. internal targets and resolves relative repository paths.
-pub trait Targets {
+pub trait TargetsServicePort {
     /// Determines whether `written` points inside the repository or outside it.
     fn reach_of(&self, written: WrittenTarget<'_>) -> TargetReach;
 

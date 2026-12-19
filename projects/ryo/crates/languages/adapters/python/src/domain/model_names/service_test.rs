@@ -1,10 +1,16 @@
 //! The `names` service's cases, on values alone.
-
-use super::interface::ModelNames as _;
-use super::service::ModelNamesService;
-use super::types::{NameCode, NameTable};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::interface::{
+    FindNameServicePort as _, InternNamesServicePort as _, ModelNamesServicePort as _,
+    NameBatchServicePort,
+};
+use super::types::{FixedWords, NameCode, NameTable};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as Dictionaries;
 use ryo_language::NameText;
+use ryo_language::Symbol;
 
 /// The names interned, in order, and the name asked about.
 type Input = (&'static [&'static str], &'static str);
@@ -55,21 +61,45 @@ const MANY: [&str; 100] = [
 fn subject((names, asked): Input) -> Value {
     let mut table = NameTable::default();
     for name in names {
-        let _: NameCode = ModelNamesService.intern(&mut table, NameText::from(*name));
+        let _: NameCode =
+            crate::fixtures::contracts::spelling().intern(&mut table, NameText::from(*name));
     }
-    let code = ModelNamesService.find(&table, NameText::from(asked))?;
-    let text = ModelNamesService
+    let code = crate::fixtures::contracts::spelling().find(&table, NameText::from(asked))?;
+    let text = crate::fixtures::contracts::spelling()
         .text_of(&table, code)
         .filter(|text| <&str>::from(*text) == asked)
         .map(|_| asked)?;
     Some((
         code,
         text,
-        ModelNamesService.builtin_of(&table, code).is_some(),
+        crate::fixtures::contracts::spelling()
+            .builtin_of(&table, code)
+            .is_some(),
     ))
+}
+
+fn check(service: &impl NameBatchServicePort) {
+    let mut words = Dictionaries::layer(
+        &ryo_provider_fixtures::dictionaries(QuietKit),
+        &FrozenDictionary::default(),
+    );
+    let mut known = FixedWords::default();
+    let labels = ["import", "local", "import", ""].map(NameText::from);
+    // Empty input uses the protocol sentinel even when the first interned word has id zero.
+    let expected = [
+        Symbol::from(0_u32),
+        Symbol::from(1_u32),
+        Symbol::from(0_u32),
+        super::constants::EMPTY_WORD,
+    ];
+    assert_eq!(
+        service.fixed_words(&mut words, &mut known, labels),
+        expected
+    );
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&crate::fixtures::contracts::spelling());
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

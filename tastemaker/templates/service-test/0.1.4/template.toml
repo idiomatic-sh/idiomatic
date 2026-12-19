@@ -1,0 +1,145 @@
+description = "Test a service through its ServicePort with a generic checker and the unit cases of its role."
+why = "Every supplied implementation runs the same checker against independent answers. Flat domains use direct assertions. Layered roles also run their case tables. The application checker is required in both the generated and completed file. Other roles can group tests by declaring their modules here."
+content = '''
+{% if kind == "domain" -%}
+//! The `{{ part }}` service's behavior through its contract.
+{%- elif kind == "application" -%}
+//! Behavioral proof of `{{ part }}` through its injected ports.
+{%- elif kind == "use-case" -%}
+//! The `{{ part }}` use case's focused cases, beside its behavioral proof.
+{%- else -%}
+//! The `{{ part }}` service's cases, on values alone.
+{%- endif %}
+{% if scaffold | default(false) %}
+compile_error!("TM: import the production contract as {{ part | pascal }}ServicePort");
+
+{% endif -%}
+{% if kind == "application" or (scaffold | default(false)) -%}
+fn check(service: &impl {{ part | pascal }}ServicePort) {
+    assert_eq!(
+        service.{{ part }}(compile_error!("TM: supply a valid request")),
+        Ok(compile_error!("TM: supply the independent expected report")),
+    );
+    assert_eq!(
+        service.{{ part }}(compile_error!("TM: supply a refused request")),
+        Err(compile_error!("TM: supply the exact expected refusal")),
+    );
+}
+{% endif -%}
+{% if scaffold | default(false) %}
+{% if kind == "domain" -%}
+#[test]
+fn succeeds() {
+    check(&super::factory::new(compile_error!("TM: inject the service's test dependencies")));
+}
+{% else -%}
+compile_error!("TM: import the case table types, runner and the {{ part }} input, value and failure types");
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("succeeds for valid input"),
+        word: Word::Succeeds,
+        input: compile_error!("TM: supply the valid {{ part }} input"),
+        expect: compile_error!("TM: supply the independently expected value"),
+    },
+    Case {
+        name: CaseName("refuses for invalid input"),
+        word: Word::Refuses,
+        input: compile_error!("TM: supply the invalid {{ part }} input"),
+        expect: compile_error!("TM: supply the independently expected failure"),
+    },
+];
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    compile_error!("TM: construct the subject with test dependencies and invoke {{ part }} through its contract")
+}
+
+#[test]
+fn succeeds() {
+    check(&super::factory::new(compile_error!("TM: inject the service's test dependencies")));
+    run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
+}
+{% endif %}
+{% endif %}
+'''
+
+[params]
+kind = { type = { one-of = ["concept", "application", "use-case", "domain"] }, description = "The owning role, with direct assertions for a flat domain and case tables for a layered concept, application or use case." }
+part = { type = "identifier", from = "directory-name", description = "The part's directory name." }
+
+[[scenarios]]
+id = "case-table"
+scenario = "A service test that is a case table has no finding."
+given.file = "short/service_test.rs"
+given.params = { kind = "concept" }
+given.files.'short/service_test.rs' = '''
+//! The `short` service's cases, on values alone.
+
+use crate::cases::{Case, Word, run};
+
+type Input = u8;
+type Value = u8;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[];
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    Ok(input)
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+
+[[scenarios]]
+id = "namespace-of-groups"
+scenario = "A service test that only declares its groups of cases has no finding."
+given.file = "short/service_test.rs"
+given.params = { kind = "concept" }
+given.files.'short/service_test.rs' = '''
+//! The `short` service's cases, on values alone.
+
+#[cfg(test)]
+mod order;
+'''
+
+[[scenarios]]
+id = "service-test-missing"
+scenario = "A placed service test cannot disappear."
+given.file = "short/service_test.rs"
+given.params = { kind = "application" }
+then.findings = [{ rule = "#count", path = "tastemaker.toml" }]
+
+[[scenarios]]
+id = "application-checker"
+scenario = "Check the checker name and visibility. The contract determines the inputs, including any probe for observed effects."
+given.file = "short/service_test.rs"
+given.params = { kind = "application" }
+given.files.'short/service_test.rs' = '''
+fn check(operation: &mut impl ShortServicePort, observed: &Cell<usize>) {
+    operation.clear();
+    assert_eq!(observed.get(), 0);
+}
+'''
+
+[[scenarios]]
+id = "renamed-application-checker"
+scenario = "Renaming the application checker drops a required declaration."
+given.file = "short/service_test.rs"
+given.params = { kind = "application" }
+given.files.'short/service_test.rs' = 'fn unrelated() {}'
+then.findings = [{ rule = "service-test#template", path = "short/service_test.rs" }]
+
+[[scenarios]]
+id = "domain-proof-groups"
+scenario = "A domain can organize its tests into groups without a file-level checker."
+given.file = "short/service_test.rs"
+given.params = { kind = "domain" }
+given.files.'short/service_test.rs' = 'mod boundary;'

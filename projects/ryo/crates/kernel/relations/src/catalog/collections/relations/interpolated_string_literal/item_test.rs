@@ -1,10 +1,10 @@
 //! Decoded fragments keep their owning string, text, file and source interval in typed columns.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{InterpolatedStringLiteral, InterpolatedStringLiteralRow};
-use crate::Symbol;
-use crate::{FileId, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::InterpolatedStringLiteralRow;
+use crate::cells::types::{FileId, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn a_fragment_keeps_its_owner_text_file_and_span() {
@@ -15,7 +15,7 @@ fn a_fragment_keeps_its_owner_text_file_and_span() {
         CellWord::from(11_u64),
         CellWord::from(55_834_574_861_u64),
     ];
-    let actual = InterpolatedStringLiteral::words(InterpolatedStringLiteralRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(InterpolatedStringLiteralRow {
         id: NodeId::from(3_u64),
         owner: NodeId::from(5_u64),
         value: Symbol::from(7_u32),

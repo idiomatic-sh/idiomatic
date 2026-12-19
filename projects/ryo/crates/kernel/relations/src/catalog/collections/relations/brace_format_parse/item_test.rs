@@ -1,9 +1,9 @@
 //! Typed item contract for brace-format outcomes.
-use super::super::interface::RelationsItem as _;
-use super::item::{BraceFormatParse, BraceFormatParseRow};
-use crate::Symbol;
-use crate::{FileId, Integer, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::BraceFormatParseRow;
+use crate::cells::types::{FileId, Integer, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn brace_format_parse_preserves_typed_columns() {
@@ -19,7 +19,7 @@ fn brace_format_parse_preserves_typed_columns() {
         CellWord::from(9_u64),
         CellWord::from((0xa_u64 << 32_u32) | 0xa),
     ];
-    let actual = BraceFormatParse::words(BraceFormatParseRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(BraceFormatParseRow {
         id: NodeId::from(1_u64),
         representation: Symbol::from(2_u32),
         outcome: Symbol::from(3_u32),

@@ -1,16 +1,13 @@
 //! What every `manifest` adapter must pass.
-
-use crate::domain::paths::types::FileText;
-use crate::domain::rust_targets::types::Inheritance;
+use super::super::errors::ManifestError;
+use super::super::interface::ManifestOutboundPort;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Matched, Word};
+use crate::domain::paths::types::{FileText, Section};
+use crate::domain::rust_targets::types::{Config, Inheritance, Manifest};
 use ryo_language::DependencyKind;
 use ryo_language::Optionality;
-
-use super::super::errors::ManifestError;
-use super::super::interface::ManifestPort;
-use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
-use crate::domain::paths::types::Section;
-use crate::domain::rust_targets::types::Config;
-use crate::domain::rust_targets::types::Manifest;
+use std::ops::Deref;
 
 /// What a row of the contract is given: the text of a manifest.
 type Input = &'static str;
@@ -32,7 +29,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Refuses,
         input: || "",
         expect: Expect::Refusal(|error| {
-            selects(Matched(
+            cases::selects(Matched(
                 matches!(error, ManifestError::Unreadable { reason } if !reason.is_empty()),
             ))
         }),
@@ -58,7 +55,7 @@ pub(crate) const CONFIGURATION_CASES: &[Case<Input, Value, Failure>] = &[
 /// A part of a manifest that may be absent, as its text.
 fn text<T>(section: &Section<T>) -> String
 where
-    T: std::ops::Deref<Target = str>,
+    T: Deref<Target = str>,
 {
     match section {
         Section::Absent => String::new(),
@@ -69,7 +66,7 @@ where
 /// The texts of a list, joined by commas.
 fn texts<T>(list: &[T]) -> String
 where
-    T: std::ops::Deref<Target = str>,
+    T: Deref<Target = str>,
 {
     list.iter()
         .map(|each| &**each)
@@ -131,20 +128,24 @@ fn configured(config: &Config) -> &'static str {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl ManifestPort) {
-    run(CASES, Word::Succeeds, |text| {
+pub(crate) fn check(adapter: &impl ManifestOutboundPort) {
+    cases::run(CASES, Word::Succeeds, |text| {
         adapter
             .read(&FileText(text.into()))
             .map(|manifest| shown(&manifest))
     });
-    run(CASES, Word::Refuses, |text| {
+    cases::run(CASES, Word::Refuses, |text| {
         adapter
             .read(&FileText(text.into()))
             .map(|manifest| shown(&manifest))
     });
-    run(CONFIGURATION_CASES, Word::Succeeds, |text| {
+    cases::run(CONFIGURATION_CASES, Word::Succeeds, |text| {
         adapter
             .configuration(&FileText(text.into()))
             .map(|config| configured(&config))
     });
+    let _refusal = adapter
+        .configuration(&FileText("[build]\ntarget-dir = \"\"".into()))
+        .expect_err("empty target directory");
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

@@ -1,0 +1,4 @@
+let nodes = select id, file, span from "syntax-tree";
+let domain_nodes = select id from "syntax-tree" where kind = "call";
+let ancestors = axis(from=nodes, relation="syntax-child", direction=ancestor, domain=domain_nodes);
+emit ancestors subject file key(related);

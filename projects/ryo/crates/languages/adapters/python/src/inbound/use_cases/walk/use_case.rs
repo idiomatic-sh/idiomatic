@@ -1,106 +1,174 @@
-//! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
-
+//! The provider recognizes Python files. The walk use case builds the syntax tree
+//! and lends the parsed file to `ParsedVisitServicePort`.
+use super::constants::PYTHON_SOURCE_WORD_COLUMNS;
+use super::readers::IndexedGuard;
+use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
+use crate::domain::fact_notes::interface::FactNotesServicePort;
+use crate::domain::format_syntax::interface::FormatSyntaxServicePort;
 use crate::domain::indent_region::constants::INDENT_REGION;
-use crate::domain::language::service::reads;
-use crate::domain::lexical_facts::constants::{BUILTIN_ATTRIBUTES, MODULE_GLOBALS};
-use crate::domain::model_lexical::interface::ModelLexical as _;
-use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::model_lexical::types::TypedTree;
-use crate::domain::model_view::types::Built;
-use crate::domain::model_view::types::QualifiedPath;
-use crate::domain::model_view::types::{
-    Analysed, PythonFile, PythonScratch, PythonWalk, PythonWalkFile,
-};
-use crate::domain::node::types::{SyntaxFile, WalkBuffers, Walked, WalkedTree};
-use crate::domain::nodes::types::Node;
-use crate::domain::qualification::constants::{
-    AMBIGUOUS, BUILTIN, BUILTIN_NAMES, LOCAL, UNRESOLVED,
-};
-use crate::domain::standard_library::types::TargetVersion;
-use crate::domain::string_annotations::interface::StringAnnotations as _;
-use crate::domain::string_annotations::service::StringAnnotationsService;
+use crate::domain::indent_region::interface::IndentProjectionServicePort as _;
+use crate::domain::indent_region::interface::IndentRegionServicePort;
+use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
+use crate::domain::literal_facts::interface::LiteralFactsServicePort;
+use crate::domain::model_names::interface::NameBatchServicePort;
 
-use crate::domain::string_annotations::types::{FormImports, FormSource};
-use crate::domain::tokens::types::Token;
-use crate::outbound::brace_format::interface::BraceFormatSyntaxPort;
-use crate::outbound::format_syntax::interface::FormatSyntaxPort;
-use crate::outbound::literal_expression::interface::LiteralExpressionSyntaxPort;
-use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{PythonSourceKind, ReportedSyntax, SyntaxSource};
-use crate::settings::parser_settings::value::PythonParserSettings;
-use crate::types::PythonPoint;
-use ryo_language::walk::interface::WalkUseCase;
-use ryo_language::{
-    Connection as _, ConnectionService, Count, CountName, Expansions, FileFacts, FileRelation,
-    FileTree, FileTreeWriter, FileVisit, FixedNames, IdentifierTest, Instruments, LanguageNaming,
-    MeasurementCount, NameText, OptionalCapability, ParseConfigurationIdentity, PointName,
-    Position, ProjectUse, Recognition, Relation, RelationNeeds, SkippedDirectory, SourcePath,
-    SourceWords, TreeRead as _, UnknownName, WalkError, WalkRequest, WordForm, count_from_le_bytes,
-    finished,
+use crate::domain::buffers::interface::BuffersServicePort;
+use crate::domain::model_view::types::{
+    Analysed, FillBuffers, ParsedModule, PythonScratch, PythonWalkScratch, PythonWalkState,
+    WalkFileState,
 };
-use std::collections::HashSet;
+use crate::domain::node::interface::NodeServicePort;
+use crate::domain::node::types::{WalkedAstView, Wholeness};
+use crate::domain::nodes::types::Node;
+use crate::domain::raw_format::interface::RawFormatServicePort;
+use crate::domain::rendering::interface::RenderingServicePort;
+use crate::domain::standard_format_spec::interface::StandardFormatSpecServicePort;
+
+use crate::domain::standard_library::types::{ReleaseCatalog, TargetVersion};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::tokens::types::Token;
+use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
+use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
+use crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
+use crate::outbound::syntax::interface::ParsedModuleServicePort as _;
+
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use crate::types::{PythonPoint, PythonWalk};
+use core::cell::OnceCell;
+use ryo_language::author::types::{ByteSlice, Bytes, FixedNames, SourcePath, SyntaxCompleteness};
+use ryo_language::connection::concepts::fillers::interface::{
+    FileNotes, FillersServicePort, NamedFills, SyntaxRenderer, SyntaxWriter,
+};
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::{
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary, WordForm,
+};
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::{
+    Coverage, FieldRequest, FileCompleteness, FileRelation, Fill, FillCompleteness, FillExtent,
+    ProjectUse, Recognition, WalkRequest,
+};
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
+use ryo_language::walk::concepts::walk_provider::interface::{
+    WalkProviderServicePort, WalkServicePort as WalkUseCase,
+};
+use ryo_language::{
+    AbsenceCause, BraceFormatField, BraceFormatParse, Count, CountName, Demand, Dictionary,
+    Expansions, FileColumns, FileSummary, FormatField, FormatParse, FormatSpecification,
+    Instruments, KindBits, LiteralExpressionParse, MeasurementCount, NameText, OptionalCapability,
+    PointName, RawFormatField, RawFormatSegment, Relation, RelationsItem, RowsServicePort as Rows,
+    TableFillServicePort as TableFill, TextCarriage, TreeReadServicePort as TreeRead, UnknownName,
+};
 use strum::EnumCount as _;
 
-use crate::domain::language::constants::STUB_EXTENSION;
+/// Delegate each relation request to its worker-bound reader.
+macro_rules! forward {
+    ($view:ty; $( $module:ident: $relation:ident => $contract:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut Dictionary,
+                demand: &Demand,
+                rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
+            ) -> Fill {
+                self.direct().fills.$module::<$view>(self.indexed(file), words, demand, rows)
+            }
+        )*
+    };
+}
 
 /// Whether `text` is a valid Python identifier (`XID_Start` or `_`, then `XID_Continue`).
-pub(crate) fn is_identifier(text: NameText<'_>) -> ryo_language::Flag {
-    let mut chars = <&str>::from(text).chars();
-    let valid = chars
-        .next()
-        .is_some_and(|ch| ch == '_' || unicode_ident::is_xid_start(ch))
-        && chars.all(unicode_ident::is_xid_continue);
-    if valid {
-        ryo_language::Flag::Raised
-    } else {
-        ryo_language::Flag::Lowered
+pub(super) struct Identifier(pub(super) WordForm);
+impl From<NameText<'_>> for Identifier {
+    fn from(text: NameText<'_>) -> Self {
+        let mut chars = <&str>::from(text).chars();
+        let valid = chars
+            .next()
+            .is_some_and(|ch| ch == '_' || unicode_ident::is_xid_start(ch))
+            && chars.all(unicode_ident::is_xid_continue);
+        Self(if valid {
+            WordForm::Identifier
+        } else {
+            WordForm::NotIdentifier
+        })
     }
 }
 
-/// Unit identifier classifier exposed through `WalkUseCase::source_words`.
-struct PythonIdentifierTest;
-
-impl IdentifierTest for PythonIdentifierTest {
-    fn classify(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
-        for (text, slot) in texts.iter().zip(out.iter_mut()) {
-            *slot = if is_identifier(*text) == ryo_language::Flag::Raised {
-                WordForm::Identifier
-            } else {
-                WordForm::NotIdentifier
-            };
-        }
-    }
+/// Collaborators lent together when a walk is asked for project notes.
+#[derive(Debug)]
+pub(crate) struct WalkNotes<N, E> {
+    /// Extract the imports from the file view.
+    pub(crate) facts: E,
+    /// Serialize those facts into the project note.
+    pub(crate) codec: N,
 }
 
-/// Select stubs by a non-empty stem with the exact lowercase `.pyi` suffix.
-#[must_use = "returns a value that should be used by the caller"]
-pub(crate) fn source_kind(path: SourcePath<'_>) -> PythonSourceKind {
-    let name = <&str>::from(path)
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or_default();
-    if name
-        .rsplit_once('.')
-        .is_some_and(|(stem, extension)| !stem.is_empty() && extension == STUB_EXTENSION)
-    {
-        PythonSourceKind::Stub
-    } else {
-        PythonSourceKind::Python
+/// The Python worker keeps the provider's chosen ports for every file in the walk.
+pub(super) struct WalkProviderService<P> {
+    /// The selected worker ports.
+    ports: P,
+}
+
+impl<P> WalkProviderService<P> {
+    /// Bind the selected ports once for the lifetime of the worker.
+    #[must_use = "the worker owns its bound ports"]
+    pub(super) const fn new(ports: P) -> Self {
+        Self { ports }
     }
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, N, I, B, F, L> {
-    /// The settings the files are read under.
-    pub(crate) settings: PythonParserSettings,
+pub(super) struct WalkPorts<
+    S,
+    N,
+    I: Instruments,
+    B,
+    F,
+    L,
+    A,
+    E,
+    R,
+    D,
+    P,
+    T,
+    U,
+    H: NameBatchServicePort,
+    J: LiteralFactsServicePort + Clone + Send + Sync + 'static,
+    G: NodeServicePort + Clone + Send + Sync + 'static,
+    Y: SyntaxServicePort + Send + Sync + 'static,
+    K: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
+    M: StandardFormatSpecServicePort + Send + Sync + 'static,
+    Q: BuffersServicePort,
+> {
+    /// Reset policy selected before this worker admits files.
+    pub(super) buffers: Q,
+    /// Worker projection for formats.
+    pub(crate) formats: D,
+    /// Worker projection for raw fields.
+    pub(crate) raw_fields: P,
+    /// Worker projection for literal parses.
+    pub(crate) literal_parses: T,
+    /// Interpolation rows for the standard format grammar.
+    pub(crate) spelling: H,
+    /// Worker interpolation projection.
+    pub(crate) fstrings: M,
+    /// Readers shared by direct and lazy file views.
+    pub(crate) direct: PythonWalk<I, R, U, J, G, Y, K>,
+
+    /// Native file recognition, bound at provider construction.
+    pub(crate) language: A,
+
     /// The parser adapter.
     pub(crate) syntax: S,
-    /// The per-file notes codec, composed once at link time.
-    pub(crate) notes: N,
-    /// The measuring kit.
-    pub(crate) instruments: I,
+    /// The per-file note collaborators, composed once at link time.
+    pub(crate) notes: WalkNotes<N, E>,
     /// The brace-format parser adapter.
     pub(crate) brace_format: B,
     /// The percent-format parser adapter.
@@ -109,54 +177,68 @@ pub(crate) struct WalkPorts<S, N, I, B, F, L> {
     pub(crate) literal_expression: L,
 }
 
-/// The buffers a worker's walk keeps from file to file: the file view's, and what it decides the type expressions through.
-#[derive(Debug)]
-pub(crate) struct PythonWalkScratch {
-    /// The model's and the fillers' buffers.
-    pub(crate) file: PythonScratch,
-    /// The imports of the file in hand that can name a typing form.
-    pub(crate) forms: FormImports,
-    /// The qualified name in hand while the walk asks what a name is.
-    pub(crate) path: QualifiedPath,
-    /// Reusable syntax-walk buffers handed to the syntax adapter and returned from file to file.
-    pub(crate) walk: WalkBuffers,
-}
-
 impl Default for PythonWalkScratch {
     /// A worker's buffers, born with the fixed names the language states for the run: its fillers write each by its handle,
     /// the same word in every file, so no word is forgotten when a file begins.
     fn default() -> Self {
         let mut file = PythonScratch::default();
-        file.model.words.get_mut().fixed.declared = fixed_names().0;
+        file.model.words.get_mut().fixed.declared =
+            FixedNames::from(super::constants::FIXED_CATALOG).0;
         Self {
             file,
-            forms: FormImports::default(),
-            path: QualifiedPath::default(),
-            walk: WalkBuffers::default(),
+            buffers: FillBuffers::default(),
         }
     }
 }
 
-impl<S, N, I, B, F, L> WalkUseCase for PythonWalk<WalkPorts<S, N, I, B, F, L>>
+impl<
+    S,
+    N,
+    I,
+    B,
+    F,
+    L,
+    A,
+    E,
+    U: IndentRegionServicePort + Send + Sync + 'static,
+    R: FillsServicePort<I>,
+    D: FormatSyntaxServicePort<Nodes = G> + Send + Sync + 'static,
+    P: RawFormatServicePort<Nodes = G> + Send + Sync + 'static,
+    T: LiteralExpressionParsingServicePort<Nodes = G> + Send + Sync + 'static,
+    H: NameBatchServicePort,
+    J: LiteralFactsServicePort + Clone + Send + Sync + 'static,
+    G: NodeServicePort + Clone + Send + Sync + 'static,
+    K: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
+    M: StandardFormatSpecServicePort + Send + Sync + 'static,
+    Q: BuffersServicePort,
+    Y: SyntaxServicePort + Send + Sync + 'static,
+> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>>
 where
-    S: SyntaxPort + 'static,
-    N: NotesPort + 'static,
+    E: FactNotesServicePort,
+    A: LanguageServicePort + Send + Sync + 'static,
+    S: SyntaxOutboundPort<I>,
+    N: NotesOutboundPort + 'static,
     I: Instruments,
-    B: BraceFormatSyntaxPort,
-    F: FormatSyntaxPort,
-    L: LiteralExpressionSyntaxPort,
+    B: BraceFormatOutboundPort,
+    F: FormatSyntaxOutboundPort,
+    L: LiteralExpressionOutboundPort,
 {
-    type Scratch = PythonWalkScratch;
+    type Scratch = Q::Storage<PythonWalkScratch>;
+    fn parser_scratch(&self) -> Self::Scratch {
+        self.ports.buffers.parser_scratch()
+    }
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<'a, Tree, Self, V>;
 
-    const KIND_COUNT: Count =
-        count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
+    const KIND_COUNT: Count = Count(Node::COUNT + Token::COUNT + Extra::COUNT);
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[OptionalCapability::ModuleIdentity]
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
-        self.ports.settings.identity()
+        self.ports.syntax.settings().into()
     }
 
     fn includes_expansions(&self, relation: Relation) -> Expansions {
@@ -250,11 +332,8 @@ where
         &[INDENT_REGION]
     }
 
-    fn recognizes(&self, path: SourcePath<'_>, naming: LanguageNaming) -> Recognition {
-        match naming {
-            LanguageNaming::Named => Recognition::Reads,
-            LanguageNaming::Detected => reads(path),
-        }
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        self.ports.language.recognizes(path)
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {
@@ -263,8 +342,13 @@ where
 
     fn source_words(&self) -> SourceWords {
         SourceWords::Declared {
-            identifier: &PythonIdentifierTest,
-            columns: &[],
+            columns: PYTHON_SOURCE_WORD_COLUMNS,
+        }
+    }
+
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (text, slot) in texts.iter().zip(out) {
+            *slot = Identifier::from(*text).0;
         }
     }
 
@@ -275,224 +359,400 @@ where
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Reads
     }
+}
 
-    fn walk(
-        &self,
-        request: WalkRequest<'_>,
-        needs: RelationNeeds<'_>,
-        tree: &mut FileTreeWriter<'_>,
-        scratch: &mut PythonWalkScratch,
-        visit: &mut impl FileVisit,
-    ) -> Result<(), WalkError> {
-        if request.naming == LanguageNaming::Detected && reads(request.path) != Recognition::Reads {
-            return Err(WalkError::Unsupported);
+/// Walks a file with the provider and the caller's borrowed state.
+pub(super) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
+    /// Language services shared across files.
+    provider: &'a W,
+    /// Destination for the file's syntax tree.
+    tree: &'a mut Tree,
+    /// Reusable per-file working storage.
+    scratch: &'a mut W::Scratch,
+    /// Consumer of the completed tree and parsed model.
+    visit: &'a mut V,
+}
+
+impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
+    From<(&'a W, &'a mut Tree, &'a mut W::Scratch, &'a mut V)> for WalkUseCaseImpl<'a, Tree, W, V>
+{
+    fn from(
+        (provider, tree, scratch, visit): (&'a W, &'a mut Tree, &'a mut W::Scratch, &'a mut V),
+    ) -> Self {
+        Self {
+            provider,
+            tree,
+            scratch,
+            visit,
         }
+    }
+}
+
+impl<
+    S,
+    N,
+    I,
+    B,
+    F,
+    L,
+    A,
+    E,
+    U: IndentRegionServicePort + Send + Sync + 'static,
+    R: FillsServicePort<I>,
+    D: FormatSyntaxServicePort<Nodes = G> + Send + Sync + 'static,
+    P: RawFormatServicePort<Nodes = G> + Send + Sync + 'static,
+    T: LiteralExpressionParsingServicePort<Nodes = G> + Send + Sync + 'static,
+    Tree: TreeRead,
+    V,
+    H: NameBatchServicePort,
+    J: LiteralFactsServicePort + Clone + Send + Sync + 'static,
+    G: NodeServicePort + Clone + Send + Sync + 'static,
+    K: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
+    M: StandardFormatSpecServicePort + Send + Sync + 'static,
+    Q: BuffersServicePort,
+    Y: SyntaxServicePort + Send + Sync + 'static,
+> WalkUseCase
+    for WalkUseCaseImpl<
+        '_,
+        Tree,
+        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>>,
+        V,
+    >
+where
+    E: FactNotesServicePort,
+    A: LanguageServicePort + Send + Sync + 'static,
+    S: SyntaxOutboundPort<I>,
+    N: NotesOutboundPort + 'static,
+    I: Instruments,
+    B: BraceFormatOutboundPort,
+    F: FormatSyntaxOutboundPort,
+    L: LiteralExpressionOutboundPort,
+    V: ParsedVisitServicePort<
+        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>>,
+    >,
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let provider = self.provider;
+        let tree = &mut *self.tree;
+        let scratch = self.scratch.as_mut();
         let mut elements_written = 0_u64;
-        let syntax_mark = self
+        let syntax_mark = provider
             .ports
+            .direct
             .instruments
             .enter(PointName::from(PythonPoint::WalkSyntax));
-        let reported = if needs.0.contains(&Relation::SyntaxError) {
-            ReportedSyntax::Every
-        } else {
-            ReportedSyntax::Refusals
-        };
-        scratch.file.model.target = TargetVersion::from(self.ports.settings.target_version());
-        let mut buffers = std::mem::take(&mut scratch.walk);
-        ModelLexicalService.cleared(&mut buffers.names);
-        let mut built = Built::default();
-        let mut consume = |walked: Walked<'_, '_, '_>, hosts: &mut Vec<Position>| match walked {
-            Walked::Strings(walked_tree) => {
-                self.type_hosts(scratch, &mut built, walked_tree, hosts);
-            }
-            Walked::Whole(written, walked_tree) => {
-                let finish_mark = self
-                    .ports
-                    .instruments
-                    .enter(PointName::from(PythonPoint::WalkFinished));
-                let finalized = finished(written);
-                self.ports.instruments.leave(finish_mark, &[]);
-                elements_written =
-                    u64::try_from(usize::from(finalized.element_count())).unwrap_or(u64::MAX);
-                let mut walk_file = PythonWalkFile {
-                    file: file_view(
-                        finalized,
-                        walked_tree,
-                        request.file,
-                        &mut scratch.file,
-                        built,
-                    ),
-                    notes: &self.ports.notes,
-                    brace_format: &self.ports.brace_format,
-                    format_syntax: &self.ports.format_syntax,
-                    literal_expression: &self.ports.literal_expression,
-                };
-                let mut source = ConnectionService
-                    .file_source::<Self, I>(&mut walk_file, &self.ports.instruments);
-                visit.visit(FileFacts {
-                    tree: finalized,
-                    source: request.source,
-                    file: request.file,
-                    path: request.path,
-                    facts: &mut source,
-                });
-            }
-        };
-        let source = SyntaxSource(<&[u8]>::from(request.source));
-        let kind = source_kind(request.path);
-        scratch.walk = self
-            .ports
-            .syntax
-            .read(source, kind, reported, tree, buffers, &mut consume);
-        self.ports.instruments.leave(
+        scratch.file.model.target =
+            TargetVersion::from(provider.ports.syntax.settings().target_version());
+        let result = (|| {
+            let mut reader = S::Session::from((&provider.ports.syntax, tree, &mut scratch.file));
+            // Python relation readers use grammar fields even when the caller omits them.
+            reader.read(&WalkRequest {
+                fields: FieldRequest::Wanted,
+                ..request
+            })?;
+            let ParsedModule {
+                table: finalized,
+                ast: walked_ast,
+                model,
+                built: file_built,
+            } = reader.parsed()?;
+            elements_written = u64::try_from(usize::from(FileSummary::from(finalized).elements))
+                .unwrap_or(u64::MAX);
+            let target = model.target;
+            let text = match walked_ast.recovered.as_ref().map(|text| text.0.as_str()) {
+                Some(text) => text,
+                None => std::str::from_utf8(request.source.into())
+                    .map_err(|_invalid_utf8| WalkError::Library)?,
+            };
+            let mut walk_file = PythonWalkState {
+                file: WalkFileState {
+                    table: finalized,
+                    ast: walked_ast,
+                    text: NameText::from(text),
+                    file_id: request.file,
+                    target,
+                    model,
+                    built: file_built,
+                    analysed: Analysed::default(),
+                    buffers: &mut scratch.buffers,
+                },
+                typed: OnceCell::new(),
+            };
+            self.visit.visit(ParsedFile {
+                tree: finalized,
+                request,
+                model: &mut walk_file,
+            });
+            Ok(())
+        })();
+        provider.ports.direct.instruments.leave(
             syntax_mark,
             &[MeasurementCount {
                 name: CountName::from(crate::domain::language::constants::COUNT_ELEMENTS),
                 value: elements_written.into(),
             }],
         );
-        Ok(())
+        result
     }
 }
 
-/// Where a name comes from, as the fillers write it: the same in every file.
-const PROVENANCE: &[&str] = &[BUILTIN, LOCAL, UNRESOLVED, AMBIGUOUS];
-
-/// The texts Python's fillers write that are the same in every file: the fixed names of the run.
-pub(crate) fn fixed_names() -> FixedNames {
-    let concepts: [&[&'static str]; 18] = [
-        crate::domain::token_links::constants::FIXED_NAMES,
-        crate::domain::relations::collections::relations::expression_type::constants::FIXED_NAMES,
-        crate::domain::expression_types::constants::FIXED_NAMES,
-        crate::domain::literal_facts::constants::FIXED_NAMES,
-        crate::domain::semantic_syntax::constants::FIXED_NAMES,
-        crate::domain::relations::collections::relations::compiler_feature::constants::FIXED_NAMES,
-        crate::domain::annotation_evaluation::constants::FIXED_NAMES,
-        crate::domain::spec_facts::constants::FIXED_NAMES,
-        crate::inbound::use_cases::walk::readers::format_specification::constants::FIXED_NAMES,
-        crate::inbound::use_cases::walk::readers::format::constants::FIXED_NAMES,
-        crate::inbound::use_cases::walk::readers::literal_expression::constants::FIXED_NAMES,
-        crate::domain::literal_expression_parsing::constants::FIXED_NAMES,
-        &crate::domain::format_syntax::constants::FLAG_SPELLINGS,
-        crate::domain::name_facts::constants::FIXED_NAMES,
-        crate::domain::terminal_flow::constants::FIXED_NAMES,
-        crate::inbound::use_cases::walk::readers::brace_format::constants::FIXED_NAMES,
-        crate::domain::binding_facts::constants::FIXED_NAMES,
-        PROVENANCE,
-    ];
-    let implicit = crate::domain::lexical_facts::constants::FIXED_NAMES;
-    let catalogs = BUILTIN_ATTRIBUTES
-        .iter()
-        .chain(MODULE_GLOBALS)
-        .map(|entry| entry.name);
-    let mut stated = HashSet::new();
-    FixedNames(
-        concepts
-            .into_iter()
-            .chain([implicit])
-            .flatten()
-            .map(|&text| NameText::from(text))
-            .chain(BUILTIN_NAMES.iter().copied())
-            .chain(catalogs)
-            .filter(|name| {
-                let text = <&str>::from(*name);
-                !text.is_empty() && stated.insert(text)
-            })
-            .collect(),
-    )
-}
-
-impl<S, N, I, B, F, L> PythonWalk<WalkPorts<S, N, I, B, F, L>>
-where
-    S: SyntaxPort,
-    N: NotesPort,
-    I: Instruments,
-    B: BraceFormatSyntaxPort,
-    F: FormatSyntaxPort,
-    L: LiteralExpressionSyntaxPort,
-{
-    /// The places of the strings the walk met since it last asked that the language reads as type expressions.
-    fn type_hosts(
-        &self,
-        scratch: &mut PythonWalkScratch,
-        built: &mut Built,
-        tree: &WalkedTree<'_>,
-        hosts: &mut Vec<Position>,
-    ) {
-        *built = Built::default();
-        hosts.clear();
-        if tree.strings.is_empty() {
-            return;
+/// Shared completeness body.
+impl From<Wholeness> for FileCompleteness {
+    fn from(completeness: Wholeness) -> Self {
+        FileCompleteness {
+            syntax: completeness.syntax,
+            lexical: completeness.lexical,
         }
-        let strings_examined = u64::try_from(tree.strings.len()).unwrap_or(u64::MAX);
-        let model_mark = self
+    }
+}
+/// Shared fill-completeness body without eagerly building deferred semantic parts.
+///
+/// Strictly flow-independent: checks only syntax completeness and standard-library target verification.
+/// Per-relation flow partiality (`FlowState::Incomplete`) is reported lazily via `rows.partial(...)`
+/// when a flow-dependent relation is actually filled.
+pub(super) struct FillQuality(pub(super) Wholeness, pub(super) TargetVersion);
+impl From<FillQuality> for FillCompleteness {
+    fn from(FillQuality(completeness, target): FillQuality) -> Self {
+        let complete = completeness.syntax == SyntaxCompleteness::Complete
+            && ReleaseCatalog::from(target).0.is_some();
+        if complete {
+            FillCompleteness::Complete
+        } else {
+            FillCompleteness::Incomplete
+        }
+    }
+}
+impl<
+    S,
+    N,
+    I: Instruments,
+    B,
+    F,
+    L,
+    A,
+    E,
+    R,
+    D,
+    P,
+    T,
+    U,
+    H: NameBatchServicePort,
+    J: LiteralFactsServicePort + Clone + Send + Sync + 'static,
+    G: NodeServicePort + Clone + Send + Sync + 'static,
+    K: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
+    M: StandardFormatSpecServicePort + Send + Sync + 'static,
+    Q: BuffersServicePort,
+    Y: SyntaxServicePort + Send + Sync + 'static,
+> WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>>
+{
+    /// Readers shared by lazy and direct views.
+    const fn direct(&self) -> &PythonWalk<I, R, U, J, G, Y, K> {
+        &self.ports.direct
+    }
+
+    /// Lazily materialize the pre-order typed node index for `source` and return a scoped guard.
+    fn indexed<'a>(&self, source: &'a mut PythonWalkState<'_>) -> IndexedGuard<'a> {
+        let index = source.typed.get_or_init(|| {
+            self.direct()
+                .nodes
+                .index_ast(WalkedAstView::from(source.file.ast))
+        });
+        IndexedGuard::from_index(&mut source.file, index)
+    }
+
+    /// Extracts and encodes the file's project note into `out`.
+    fn write_notes(
+        &self,
+        state: &mut PythonWalkState<'_>,
+        tree: &FileColumns,
+        bytes: ByteSlice<'_>,
+        out: &mut Bytes,
+    ) where
+        E: FactNotesServicePort,
+        N: NotesOutboundPort,
+    {
+        let target = self.indexed(state);
+        let note = self
             .ports
-            .instruments
-            .enter(PointName::from(PythonPoint::WalkModel));
-        let typed = TypedTree {
-            segments: &tree.segments,
-            parents: &tree.parents,
-            ends: &tree.ends,
-            nodes: &tree.nodes,
-            annotations: tree.annotations,
-            declarations: tree.declarations,
-            named: &tree.names,
-        };
-        StringAnnotationsService.form_imports(typed, &tree.imports, &mut scratch.forms);
-        StringAnnotationsService.type_strings(
-            &mut FormSource {
-                tree: typed,
-                imports: &scratch.forms,
-                model: &mut scratch.file.model,
-                built,
-                path: &mut scratch.path,
-            },
-            &tree.strings,
-            hosts,
-        );
-        self.ports.instruments.leave(
-            model_mark,
-            &[MeasurementCount {
-                name: CountName::from(crate::domain::language::constants::COUNT_STRINGS),
-                value: strings_examined.into(),
-            }],
-        );
+            .notes
+            .facts
+            .noted_walk(&target.syntax, tree, bytes);
+        self.ports.notes.codec.write(&note, out);
     }
 }
 
-/// Builds the borrowed file view used by both catalog and column suppliers.
-pub(crate) fn file_view<'a>(
-    table: &'a FileTree,
-    tree: &'a WalkedTree<'_>,
-    file: ryo_language::FileId,
-    scratch: &'a mut PythonScratch,
-    built: Built,
-) -> PythonFile<'a> {
-    let own = tree.segments.first().map_or(tree.nodes.len(), |segment| {
-        usize::try_from(u32::from(segment.first)).unwrap_or(usize::MAX)
+impl<
+    S,
+    N,
+    I,
+    B,
+    F,
+    L,
+    A,
+    E,
+    U: IndentRegionServicePort + Send + Sync + 'static,
+    R: FillsServicePort<I>,
+    D: FormatSyntaxServicePort<Nodes = G> + Send + Sync + 'static,
+    P: RawFormatServicePort<Nodes = G> + Send + Sync + 'static,
+    T: LiteralExpressionParsingServicePort<Nodes = G> + Send + Sync + 'static,
+    H: NameBatchServicePort,
+    J: LiteralFactsServicePort + Clone + Send + Sync + 'static,
+    G: NodeServicePort + Clone + Send + Sync + 'static,
+    K: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
+    M: StandardFormatSpecServicePort + Send + Sync + 'static,
+    Q: BuffersServicePort,
+    Y: SyntaxServicePort + Send + Sync + 'static,
+>
+    SyntaxRenderer<
+        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>>,
+    > for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>>
+where
+    E: FactNotesServicePort,
+    A: LanguageServicePort + Send + Sync + 'static,
+    S: SyntaxOutboundPort<I>,
+    N: NotesOutboundPort + 'static,
+    I: Instruments,
+    B: BraceFormatOutboundPort,
+    F: FormatSyntaxOutboundPort,
+    L: LiteralExpressionOutboundPort,
+{
+    type Callback = SyntaxWriter<Self>;
+    const RENDER: Option<SyntaxWriter<Self>> = Some(|worker, file, request, words| {
+        let renderer = &worker.direct().renderer;
+        let target = worker.indexed(file);
+        Ok(renderer.render_file(&target.syntax, &request, words))
     });
-    let target = scratch.model.target;
-    PythonFile {
-        syntax: SyntaxFile {
-            table,
-            nodes: tree.nodes.get(..own).unwrap_or_default(),
-            tree: TypedTree {
-                segments: &tree.segments,
-                parents: &tree.parents,
-                ends: &tree.ends,
-                nodes: &tree.nodes,
-                annotations: tree.annotations,
-                declarations: tree.declarations,
-                named: &tree.names,
-            },
-            text: tree.text,
-            file,
-            completeness: tree.completeness,
-        },
-        target,
-        model: &mut scratch.model,
-        built,
-        analysed: Analysed::default(),
-        buffers: &mut scratch.buffers,
+}
+
+impl<
+    S,
+    N,
+    I,
+    B,
+    F,
+    L,
+    A,
+    E,
+    U: IndentRegionServicePort + Send + Sync + 'static,
+    R: FillsServicePort<I>,
+    D: FormatSyntaxServicePort<Nodes = G> + Send + Sync + 'static,
+    P: RawFormatServicePort<Nodes = G> + Send + Sync + 'static,
+    T: LiteralExpressionParsingServicePort<Nodes = G> + Send + Sync + 'static,
+    H: NameBatchServicePort,
+    J: LiteralFactsServicePort + Clone + Send + Sync + 'static,
+    G: NodeServicePort + Clone + Send + Sync + 'static,
+    K: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
+    M: StandardFormatSpecServicePort + Send + Sync + 'static,
+    Q: BuffersServicePort,
+    Y: SyntaxServicePort + Send + Sync + 'static,
+> FillersServicePort
+    for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>>
+where
+    E: FactNotesServicePort,
+    A: LanguageServicePort + Send + Sync + 'static,
+    S: SyntaxOutboundPort<I>,
+    N: NotesOutboundPort + 'static,
+    I: Instruments,
+    B: BraceFormatOutboundPort,
+    F: FormatSyntaxOutboundPort,
+    L: LiteralExpressionOutboundPort,
+{
+    type Instruments = I;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.ports.direct.instruments
+    }
+    type File<'f>
+        = PythonWalkState<'f>
+    where
+        Self: 'f;
+
+    type Renderer = Self;
+
+    each_reader!(forward, IndexedGuard<'_>);
+    each_absent!(absent);
+
+    project! {
+        |worker| (&worker.ports.brace_format, &worker.direct().nodes, &worker.ports.spelling, &worker.direct().literals, ());
+        brace_format_parse: BraceFormatParse => whole fill_brace_parse;
+        brace_format_field: BraceFormatField => whole fill_brace_field;
+    }
+    project! {
+        |worker| (&worker.ports.format_syntax, &worker.ports.formats, &worker.direct().nodes, &worker.direct().literals);
+        format_parse: FormatParse => whole fill_format_parse;
+        format_field: FormatField => whole fill_format_field;
+    }
+    project! {
+        |worker| (&worker.ports.brace_format, &worker.direct().nodes, &worker.ports.spelling, &worker.direct().literals, &worker.ports.fstrings);
+        format_specification: FormatSpecification => whole fill_spec;
+    }
+    project! {
+        |worker| (&worker.ports.literal_expression, &worker.ports.literal_parses, &worker.direct().nodes, &worker.direct().literals);
+        literal_expression_parse: LiteralExpressionParse => whole fill_literal_expression_parse;
+    }
+    project! {
+        |worker| (&worker.ports.format_syntax, &worker.ports.raw_fields, &worker.direct().nodes, &worker.direct().literals, &worker.ports.spelling);
+        raw_format_segment: RawFormatSegment => keyed fill_raw_segment;
+        raw_format_field: RawFormatField => whole fill_raw_field;
+    }
+
+    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
+        file.file.ast.completeness.into()
+    }
+
+    fn coverage(&self, relation: Relation) -> Coverage {
+        self.direct().fills.coverage(relation)
+    }
+
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
+        FillQuality(file.file.ast.completeness, file.file.target).into()
+    }
+
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
+    where
+        Sink: TableFill + ?Sized,
+    {
+        NamedFills::Provider(|worker, file, request, out| {
+            if !request.relations.iter().any(|rel| **rel == INDENT_REGION) {
+                return request
+                    .relations
+                    .iter()
+                    .map(|_| Err(WalkError::Unsupported))
+                    .collect();
+            }
+            let indentation = &worker.direct().indentation;
+            let target = &mut *worker.indexed(file);
+            let mut results = Vec::with_capacity(request.relations.len());
+            for (idx, relation) in request.relations.iter().enumerate() {
+                if **relation == INDENT_REGION {
+                    if let Some(sink) = out.get_mut(idx) {
+                        results.push(Ok(U::Projection::from((indentation, &mut **sink)).fill(
+                            &target.syntax,
+                            &mut target.buffers.regions,
+                            &mut target.buffers.open_regions,
+                            request.words,
+                        )));
+                    } else {
+                        results.push(Err(WalkError::Unsupported));
+                    }
+                } else {
+                    results.push(Err(WalkError::Unsupported));
+                }
+            }
+            results
+        })
+    }
+
+    fn notes(&self) -> FileNotes<Self> {
+        FileNotes::FromSource(|worker, file, tree, bytes, out| {
+            worker.write_notes(file, tree, bytes, out);
+        })
+    }
+
+    fn spells(&self, kind: KindBits) -> TextCarriage {
+        syntax_types::kind_of(kind).into()
+    }
+
+    fn vocabulary(&self) -> WalkVocabulary {
+        self.ports.direct.vocabulary.vocabulary()
     }
 }

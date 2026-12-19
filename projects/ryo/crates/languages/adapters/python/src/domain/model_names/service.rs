@@ -1,23 +1,27 @@
 //! The `names` service of the model: free functions named by verb over the names of one file, with no IO and no ports.
-
 use super::constants::{EMPTY_WORD, HASH_START, HASH_STEP, UNKNOWN_NAME};
-use super::interface::ModelNames;
+use super::interface::{
+    FindNameServicePort, InternNamesServicePort, ModelNamesServicePort, NameBatchServicePort,
+};
 use super::types::{
     FactWords, FixedWords, KeyHasher, NameCode, NameEntry, NameHash, NameSlot, NameTable,
     NameWords, TextPlace,
 };
-use crate::domain::qualification::interface::Qualification as _;
-use crate::domain::qualification::service::QualificationService;
-use crate::domain::unresolved_names::interface::UnresolvedNames as _;
-use crate::domain::unresolved_names::service::UnresolvedNamesService;
-use std::hash::Hasher;
-
-use crate::domain::unresolved_names::types::Unresolved;
-
+use crate::domain::qualification::constants::BUILTINS;
 use crate::domain::qualification::types::Version;
-use ryo_language::{
-    Dictionary, FixedWord, Intern as _, Lookup as _, NameText, Offset, Symbol, TextBytes, TextId,
-};
+use crate::domain::unresolved_names::interface::UnresolvedNamesServicePort;
+use crate::domain::unresolved_names::types::Unresolved;
+use ryo_language::Dictionary;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::Symbol;
+use ryo_language::TextBytes;
+use ryo_language::TextId;
+use ryo_language::author::types::FixedWord;
+use std::hash::Hasher;
 
 /// The hash of `text`, eight bytes at a time: the slot a name is looked for in. Codes are given in the order names are first
 /// interned, so the hash places names and never numbers them.
@@ -97,40 +101,9 @@ fn grow(table: &mut NameTable) {
     }
 }
 
-/// The `model_names` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModelNamesService;
-
-impl ModelNames for ModelNamesService {
-    fn copy(&self, into: &mut NameTable, from: &NameTable) {
-        into.texts.0.clone_from(&from.texts.0);
-        into.entries.clone_from(&from.entries);
-        into.slots.clone_from(&from.slots);
-    }
-
-    fn find(&self, table: &NameTable, text: NameText<'_>) -> Option<NameCode> {
-        found(table, text, hashed(text))
-    }
-
-    fn intern(&self, table: &mut NameTable, text: NameText<'_>) -> NameCode {
-        let hash = hashed(text);
-        if let Some(code) = found(table, text, hash) {
-            return code;
-        }
-        grow(table);
-        let code = NameCode(u32::try_from(table.entries.len()).unwrap_or(u32::MAX));
-        let start = Offset::from(u32::try_from(table.texts.0.len()).unwrap_or(u32::MAX));
-        table.texts.0.push_str(<&str>::from(text));
-        table.entries.push(NameEntry {
-            start,
-            end: Offset::from(u32::try_from(table.texts.0.len()).unwrap_or(u32::MAX)),
-            hash,
-            builtin: QualificationService.builtin_named(text),
-        });
-        place(table, code, hash);
-        code
-    }
-
+impl<I: Instruments, D: Dictionaries, U: UnresolvedNamesServicePort + Clone + Send + Sync + 'static>
+    ModelNamesServicePort for ModelNamesService<I, D, U>
+{
     fn text_of<'a>(&self, table: &'a NameTable, code: NameCode) -> Option<NameText<'a>> {
         if code >= UNKNOWN_NAME {
             return None;
@@ -146,8 +119,67 @@ impl ModelNames for ModelNamesService {
         entry.builtin
     }
 
+    fn clear_words(&self, known: &mut FactWords) {
+        known.names.0.clear();
+    }
+}
+
+impl Hasher for KeyHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.write_u64(u64::from(*byte));
+        }
+    }
+
+    fn write_u32(&mut self, i: u32) {
+        self.write_u64(u64::from(i));
+    }
+
+    fn write_usize(&mut self, i: usize) {
+        self.write_u64(u64::try_from(i).unwrap_or(u64::MAX));
+    }
+
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+/// The worker's measured projection of the model names vocabulary.
+#[derive(Clone)]
+pub(super) struct ModelNamesService<I, D, U> {
+    /// The vocabulary for unresolvable names.
+    unknowns: U,
+    /// Worker dictionary operations.
+    dictionaries: D,
+    /// Recorder selected at worker construction.
+    instruments: I,
+}
+
+impl<I: Instruments, D, U> ModelNamesService<I, D, U> {
+    /// Bind the selected collaborators and recorder for this worker.
+    pub(super) const fn new(instruments: I, dictionaries: D, unknowns: U) -> Self {
+        Self {
+            unknowns,
+            dictionaries,
+            instruments,
+        }
+    }
+}
+
+impl<I: Instruments, D: Dictionaries, U: UnresolvedNamesServicePort + Clone + Send + Sync + 'static>
+    NameBatchServicePort for ModelNamesService<I, D, U>
+{
+    fn unknown(&self, reason: Unresolved) -> Symbol {
+        self.unknowns.unknown(reason)
+    }
     fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
-        let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
+        let id = self
+            .dictionaries
+            .intern(words, TextBytes::from(<&str>::from(text).as_bytes()));
         Symbol::from(u32::from(id))
     }
 
@@ -158,16 +190,18 @@ impl ModelNames for ModelNamesService {
         known: &mut NameWords,
         code: NameCode,
     ) -> Symbol {
-        let Some(text) = ModelNamesService.text_of(names, code) else {
-            return UnresolvedNamesService.unknown(Unresolved::WildcardImport);
+        let Some(text) = self.text_of(names, code) else {
+            return self.unknown(Unresolved::WildcardImport);
         };
         if let Some(Some(found)) = known.0.get(usize::from(code))
-            && <&[u8]>::from(words.text(TextId::from(u32::from(*found))))
-                == <&str>::from(text).as_bytes()
+            && <&[u8]>::from(
+                self.dictionaries
+                    .text(&*words, TextId::from(u32::from(*found))),
+            ) == <&str>::from(text).as_bytes()
         {
             return *found;
         }
-        let found = ModelNamesService.word(words, text);
+        let found = self.word(words, text);
         if known.0.len() < names.entries.len() {
             known.0.resize(names.entries.len(), None);
         }
@@ -202,40 +236,64 @@ impl ModelNames for ModelNamesService {
         match held {
             Some(handle) => {
                 let candidate = TextId::from(u32::from(handle).saturating_add(1_u32));
-                if <&[u8]>::from(words.text(candidate)) == raw.as_bytes() {
+                if <&[u8]>::from(self.dictionaries.text(&*words, candidate)) == raw.as_bytes() {
                     return Symbol::from(u32::from(candidate));
                 }
-                ModelNamesService.word(words, text)
+                self.word(words, text)
             }
-            None => ModelNamesService.word(words, text),
+            None => self.word(words, text),
         }
     }
 
-    fn clear_words(&self, known: &mut FactWords) {
-        known.names.0.clear();
+    fn fixed_words<const N: usize>(
+        &self,
+        words: &mut Dictionary,
+        known: &mut FixedWords,
+        names: [NameText<'static>; N],
+    ) -> [Symbol; N] {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(NameBatch.fixed_words)
+        )));
+        let symbols = names.map(|name| self.fixed_word(words, known, name));
+        self.instruments.leave(mark, &[]);
+        symbols
     }
 }
 
-impl Hasher for KeyHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.write_u64(u64::from(*byte));
+impl<I: Instruments, D: Dictionaries, U: UnresolvedNamesServicePort + Clone + Send + Sync + 'static>
+    InternNamesServicePort for ModelNamesService<I, D, U>
+{
+    fn intern(&self, table: &mut NameTable, text: NameText<'_>) -> NameCode {
+        let hash = hashed(text);
+        if let Some(code) = found(table, text, hash) {
+            return code;
         }
+        grow(table);
+        let code = NameCode(u32::try_from(table.entries.len()).unwrap_or(u32::MAX));
+        let start = Offset::from(u32::try_from(table.texts.0.len()).unwrap_or(u32::MAX));
+        table.texts.0.push_str(<&str>::from(text));
+        table.entries.push(NameEntry {
+            start,
+            end: Offset::from(u32::try_from(table.texts.0.len()).unwrap_or(u32::MAX)),
+            hash,
+            builtin: BUILTINS
+                .get(
+                    BUILTINS.partition_point(|entry| <&str>::from(entry.name) < <&str>::from(text)),
+                )
+                .filter(|entry| entry.name == text)
+                .map(|entry| entry.since),
+        });
+        place(table, code, hash);
+        code
     }
+}
 
-    fn write_u32(&mut self, i: u32) {
-        self.write_u64(u64::from(i));
-    }
-
-    fn write_usize(&mut self, i: usize) {
-        self.write_u64(u64::try_from(i).unwrap_or(u64::MAX));
-    }
-
-    fn write_u64(&mut self, i: u64) {
-        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
+impl<I: Instruments, D: Dictionaries, U: UnresolvedNamesServicePort + Clone + Send + Sync + 'static>
+    FindNameServicePort for ModelNamesService<I, D, U>
+{
+    fn find(&self, table: &NameTable, text: NameText<'_>) -> Option<NameCode> {
+        found(table, text, hashed(text))
     }
 }

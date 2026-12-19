@@ -1,7 +1,10 @@
 //! The types of the `model` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
 use crate::domain::key_slots::types::{ChildKey, KeyDigestKind, NamedKey};
-use ryo_language::{Integer, MappingKind, Position, ValueKind};
+use ryo_language::Integer;
+use ryo_language::MappingKind;
+use ryo_language::Position;
+use ryo_language::ValueKind;
 use std::collections::HashMap;
 
 /// What a mapping of a document is, as the `mapping` relation writes it.

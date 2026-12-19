@@ -1,9 +1,9 @@
 //! Cells data and conversions.
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, Offset};
 
 /// Unsigned half of the 64-bit node and span representation.
 type WordHalf = u32;
-/// The signed representation of an integer cell.
-type SignedWord = i64;
 /// The four bytes of the external file identifier.
 pub(super) type FileBytes = [u8; 4];
 /// The eight bytes of the external signed integer.
@@ -33,13 +33,13 @@ pub enum Value {
     /// A node.
     Node(NodeId),
     /// A name, in the file being read.
-    Symbol(crate::terms::types::Symbol),
+    Symbol(Symbol),
     /// A name that left its file.
     Name(Name),
     /// Its rows are read for one file at a time.
     File(FileId),
     /// A stretch of a file.
-    Span(ryo_table::ByteSpan),
+    Span(ByteSpan),
     /// A whole number.
     Number(Integer),
     /// A yes or no.
@@ -78,10 +78,6 @@ impl From<Integer> for i64 {
     fn from(value: Integer) -> Self {
         value.0
     }
-}
-/// Attach the checked integer representation.
-pub(super) const fn wrap_integer(value: SignedWord) -> Integer {
-    Integer(value)
 }
 
 /// A node of a file: the file in the high half, where the node starts in the low half.
@@ -128,13 +124,13 @@ pub struct NamePlace {
     /// File containing the spelling.
     pub file: FileId,
     /// Beginning of the spelling, in bytes.
-    pub start: ryo_table::Offset,
+    pub start: Offset,
     /// Exclusive byte offset after the spelling.
-    pub end: ryo_table::Offset,
+    pub end: Offset,
 }
 
 /// The number of a place in the log a table of names keeps; a name the steps after the files made has the symbol that holds it, with
-/// [`crate::CROSS_PLACE`] set.
+/// [`crate::cells::types::PlaceNumber::CROSS_PLACE`] set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PlaceNumber(u32);
 
@@ -185,4 +181,26 @@ impl From<WorkerNumber> for u32 {
 /// Attach the checked worker number representation.
 pub(super) const fn wrap_worker_number(value: WordHalf) -> WorkerNumber {
     WorkerNumber(value)
+}
+
+/// Conversion of every typed field of a declared row to its stored word.
+#[derive(strum::IntoStaticStr)]
+pub(super) enum EncodingPoint {
+    /// Encode a complete relation row.
+    #[strum(serialize = "relations.cells.encode-row")]
+    Row,
+}
+
+impl From<FileBytes> for FileId {
+    /// Decode the file identifier stored in little-endian order.
+    fn from(bytes: FileBytes) -> Self {
+        Self(u32::from_le_bytes(bytes))
+    }
+}
+
+impl From<IntegerBytes> for Integer {
+    /// Decode the signed word stored in little-endian order.
+    fn from(bytes: IntegerBytes) -> Self {
+        Self(i64::from_le_bytes(bytes))
+    }
 }

@@ -1,13 +1,20 @@
 //! Observe the operation through its real file-worker and store ports.
+use crate::cases::Recipe;
+use crate::{
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, operator_catalog::types::RenderSyntaxArguments,
+};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
 
 #[test]
-fn physical_render() -> Result<(), crate::OperatorFault> {
+fn physical_render() -> Result<(), OperatorFault> {
     let source = "crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/render/item_test.rs";
-    let shape = ryo_table::Shape::from(vec![ryo_table::ShapeColumn {
+    let shape = Shape::from(vec![ryo_table::table::types::ShapeColumn {
         name: "node".to_owned().into(),
-        kind: ryo_table::CellKind::Node,
+        kind: CellKind::Node,
     }]);
-    let call = crate::OperatorCall::RenderSyntax(crate::RenderSyntaxArguments {
+    let call = OperatorCall::RenderSyntax(RenderSyntaxArguments {
         from: 0.into(),
         node: "node".to_owned().into(),
         context: "positional_argument".to_owned().into(),
@@ -32,4 +39,16 @@ fn physical_render() -> Result<(), crate::OperatorFault> {
         &crate::test_dispatch::project_entered("operators.render")?,
     );
     Ok(())
+}
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &crate::cases::operator_calls(),
+        operator_sample!(RenderSyntax, super::factory::new),
+        OperatorName::RenderSyntax,
+        &[0],
+        crate::cases::appended(&[("output", CellKind::Symbol)]),
+        Recipe::Read,
+    );
 }

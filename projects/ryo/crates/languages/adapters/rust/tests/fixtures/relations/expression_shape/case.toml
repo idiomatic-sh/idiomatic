@@ -1,0 +1,73 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.rs"
+roles = ["input"]
+sha256 = "eb0aadd99ff8abaafcc5caea951192e3607b8301b0616a6c212162847ab431af"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "ffb7ca9b0fcaa1a108342496142eb819e57b10e545d152a03d326c41023d94af"
+
+[components]
+"structural_keys.build" = "src/domain/structural_keys/service.rs"
+"shapes.prepare" = "src/domain/rust_shapes/service.rs"
+"fill.expression_shape" = "src/domain/relations/collections/relations/expression_shape/item.rs"
+
+[operations]
+"structural_keys.build" = 35
+"shapes.prepare" = 1
+"fill.expression_shape" = 1
+
+[[points]]
+operation = "fill.expression_shape"
+point = "ryo_rust::domain::relations::collections::relations::expression_shape::item::ExpressionShapeItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"structural_keys.build" = ["decoded-rows"]
+"shapes.prepare" = ["decoded-rows"]
+"fill.expression_shape" = ["decoded-rows"]
+
+[entry_clocks]
+"shapes.prepare" = "ryo_rust::domain::rust_shapes::service::RustShapesService.prepare"
+
+[[points]]
+operation = "shapes.prepare"
+point = "ryo_rust::domain::rust_shapes::service::RustShapesService.prepare"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.expression_shape"
+point = "ryo_rust::domain::rust_shapes::service::RustShapesService.prepare"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.expression_shape"
+point = "language.shapes.index"
+calls = 1
+# One root, 34 classed nodes, and 38 token leaves including trivia.
+counts = { elements = 73 }
+
+[batch_clocks]
+"structural_keys.build" = "ryo_rust::domain::structural_keys::service::StructuralKeysService.build"
+
+[[points]]
+operation = "structural_keys.build"
+point = "ryo_rust::domain::structural_keys::service::StructuralKeysService.build"
+# The root and the 34 syntax nodes specified by expected.rs receive keys. The 38 token leaves are skipped.
+calls = 35
+counts = {}
+
+[[points]]
+operation = "fill.expression_shape"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
+calls = 34
+counts = {}

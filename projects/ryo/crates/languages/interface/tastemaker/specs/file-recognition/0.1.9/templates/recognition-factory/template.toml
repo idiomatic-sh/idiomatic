@@ -1,0 +1,39 @@
+description = "Bind the recognition component to its shared walk contract."
+why = "The caller can select a substitute only through the same trait implemented by the private component."
+content = '''
+//! Construct the native path recognizer.
+
+/// Bind the provider’s measuring kit for all path queries.
+pub(crate) fn new<I>(
+    instruments: I,
+) -> impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static
+where
+    I: ryo_language::Instruments,
+{
+    super::service::LanguageService::new(instruments)
+}
+'''
+[given]
+file = "factory.rs"
+
+[[scenarios]]
+id = "shared"
+scenario = "The private factory returns the shared contract."
+given.files.'factory.rs' = '''
+//! Construct the native path recognizer.
+
+/// Bind the provider’s measuring kit for all path queries.
+pub(crate) fn new<I>(
+    instruments: I,
+) -> impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static
+where
+    I: ryo_language::Instruments,
+{
+    super::service::LanguageService::new(instruments)
+}
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "The implementation needs its own constructor."
+then.findings = [{ rule = "recognition-factory#count", path = "." }]

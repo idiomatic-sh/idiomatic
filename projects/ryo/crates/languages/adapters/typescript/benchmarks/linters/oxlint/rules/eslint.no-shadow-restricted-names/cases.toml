@@ -62,3 +62,168 @@ expected = []
 name = "directive"
 files = { "case.ts" = "// eslint-disable-next-line no-shadow-restricted-names\nlet undefined = 1;\n" }
 expected = []
+
+[[cases]]
+name = "ambient-declarations"
+files = { "case.ts" = "declare var NaN: number;\ndeclare function eval(x: string): any;\n" }
+expected = [{ file = "case.ts", start = 12, end = 15 }, { file = "case.ts", start = 42, end = 46 }]
+
+[[cases]]
+name = "typed-parameter"
+files = { "case.ts" = "function f(Infinity: number) {}\n" }
+expected = [{ file = "case.ts", start = 11, end = 19 }]
+
+[[cases]]
+name = "namespace-binding"
+files = { "case.ts" = "declare namespace globalThis {}\n" }
+expected = [{ file = "case.ts", start = 18, end = 28 }]
+
+[[cases]]
+name = "parameter-property"
+files = { "case.ts" = "class X { constructor(private NaN: number) {} }\n" }
+expected = [{ file = "case.ts", start = 30, end = 33 }]
+
+[[cases]]
+name = "mapped-type-key"
+files = { "case.ts" = "type X = { [Infinity in 'a']: string };\n" }
+expected = [{ file = "case.ts", start = 12, end = 20 }]
+
+[[cases]]
+name = "initialized-after-declaration"
+files = { "case.ts" = "let undefined: number;\nundefined = 3;\n" }
+expected = [{ file = "case.ts", start = 4, end = 13 }]
+
+[[cases]]
+name = "type-name-use"
+files = { "case.ts" = "type T = typeof globalThis;\n" }
+expected = []
+
+[[cases]]
+name = "export-local"
+files = { "case.ts" = "const NaN = 1; export { NaN };\n" }
+expected = [{ file = "case.ts", start = 6, end = 9 }]
+
+[[cases]]
+name = "interface-signature"
+files = { "case.ts" = "interface X { f(NaN: string): void; (Infinity: string): string; }\n" }
+expected = [{ file = "case.ts", start = 16, end = 19 }, { file = "case.ts", start = 37, end = 45 }]
+
+[[cases]]
+name = "named-import"
+files = { "case.ts" = "import { x as NaN } from \"m\";\n" }
+expected = [{ file = "case.ts", start = 14, end = 17 }]
+
+[[cases]]
+name = "namespace-import"
+files = { "case.ts" = "import * as NaN from \"m\";\n" }
+expected = [{ file = "case.ts", start = 12, end = 15 }]
+
+[[cases]]
+name = "nested-pattern"
+files = { "case.ts" = "const { a: { NaN = 1 } } = obj;\n" }
+expected = [{ file = "case.ts", start = 13, end = 16 }]
+
+[[cases]]
+name = "reexport"
+files = { "case.ts" = "export { eval as e } from \"m\";\n" }
+expected = []
+
+[[cases]]
+name = "type-function-parameter"
+files = { "case.ts" = "type F = (NaN: number) => void;\n" }
+expected = [{ file = "case.ts", start = 10, end = 13 }]
+
+[[cases]]
+name = "unwritten-typed"
+files = { "case.ts" = "let undefined: number;\n" }
+expected = []
+
+[[cases]]
+name = "arrow"
+files = { "case.ts" = "const f = (NaN: number) => 1;\n" }
+expected = [{ file = "case.ts", start = 11, end = 14 }]
+
+[[cases]]
+name = "catch-pattern"
+files = { "case.ts" = "try {} catch ({NaN}) {}\n" }
+expected = [{ file = "case.ts", start = 15, end = 18 }]
+
+[[cases]]
+name = "import-alias"
+files = { "case.ts" = "import NaN = require(\"m\");\n" }
+expected = [{ file = "case.ts", start = 7, end = 10 }]
+
+[[cases]]
+name = "index-signature"
+files = { "case.ts" = "interface O { [NaN: string]: any }\n" }
+expected = []
+
+[[cases]]
+name = "loop-declare"
+files = { "case.ts" = "for (var undefined of xs);\n" }
+expected = []
+
+[[cases]]
+name = "loop-key"
+files = { "case.ts" = "for (var undefined in o);\n" }
+expected = []
+
+[[cases]]
+name = "loop-target"
+files = { "case.ts" = "for ([NaN] of xs);\n" }
+expected = []
+
+[[cases]]
+name = "write-array"
+files = { "case.ts" = "[NaN] = a;\n" }
+expected = []
+
+[[cases]]
+name = "write-default"
+files = { "case.ts" = "[NaN = 1] = a;\n" }
+expected = []
+
+[[cases]]
+name = "write-object"
+files = { "case.ts" = "({ NaN } = o);\n" }
+expected = []
+
+[[cases]]
+name = "write-rest"
+files = { "case.ts" = "[...undefined] = a;\n" }
+expected = []
+
+[[cases]]
+name = "enum-name"
+files = { "case.ts" = "enum NaN { X }\n" }
+expected = [{ file = "case.ts", start = 5, end = 8 }]
+
+[[cases]]
+name = "generic-name"
+files = { "case.ts" = "const f = <NaN>() => 1;\n" }
+expected = [{ file = "case.ts", start = 11, end = 14 }]
+
+[[cases]]
+name = "global-function"
+files = { "case.ts" = "function globalThis() {}\n" }
+expected = [{ file = "case.ts", start = 9, end = 19 }]
+
+[[cases]]
+name = "global-lexical"
+files = { "case.ts" = "let globalThis = 1;\n" }
+expected = [{ file = "case.ts", start = 4, end = 14 }]
+
+[[cases]]
+name = "global-parameter"
+files = { "case.ts" = "function f(globalThis) {}\n" }
+expected = [{ file = "case.ts", start = 11, end = 21 }]
+
+[[cases]]
+name = "interface-name"
+files = { "case.ts" = "interface NaN {}\n" }
+expected = [{ file = "case.ts", start = 10, end = 13 }]
+
+[[cases]]
+name = "type-alias"
+files = { "case.ts" = "type NaN = 1;\n" }
+expected = [{ file = "case.ts", start = 5, end = 8 }]

@@ -1,8 +1,9 @@
 //! The manifest reading port, implemented for the tables Poetry reads in `pyproject.toml`.
 
-pub(crate) mod adapter;
+mod adapter;
 mod constants;
-pub(crate) mod schemas;
+pub(crate) mod factory;
+mod schemas;
 
 #[cfg(test)]
 mod adapter_test;

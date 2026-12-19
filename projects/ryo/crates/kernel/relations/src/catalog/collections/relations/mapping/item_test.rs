@@ -1,10 +1,10 @@
 //! The `mapping` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{Mapping, MappingRow};
-use crate::MappingKind;
-use crate::{FileId, Integer, NodeId};
-use ryo_table::CellWord;
+use super::item::Declaration;
+use crate::catalog::schema::MappingRow;
+use crate::cells::types::{FileId, Integer, NodeId};
+use crate::terms::types::MappingKind;
+use ryo_table::table::types::CellWord;
 
 fn row() -> MappingRow {
     MappingRow {
@@ -25,6 +25,6 @@ fn a_row_is_5_numbers_in_column_order() {
         CellWord::from(11_u64),
         CellWord::from(13_u64),
     ];
-    let actual = Mapping::words(row());
+    let actual = crate::cells::service_test::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

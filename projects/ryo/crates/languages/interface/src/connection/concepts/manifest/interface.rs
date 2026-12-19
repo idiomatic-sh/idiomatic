@@ -1,63 +1,42 @@
-//! Erased `ProjectEngine` contract stored inside `LanguageConnection`.
-
-use super::types::{ProjectRequest, Resolved};
+//! Stop at the first requested relation supported by the language.
+use super::types::{ManifestInput, ManifestSink};
 use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author::types::{
-    Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
-};
+use crate::connection::concepts::declared::types::WantedMatch;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
-use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
-use ryo_relations::{FileId, Relation, RowWriter};
+use core::marker::PhantomData;
+use instrumentation::Instruments;
+use ryo_relations::catalog::types::CatalogMembership;
+use ryo_relations::cells::interface::RelationsItem;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
+use ryo_relations::terms::types::Symbol;
+use ryo_table::table::types::NameText;
 
-/// Erased project engine stored inside `LanguageConnection`.
-pub trait ProjectEngine: Send + Sync {
-    /// Static coverage verdict for `relation` from the project reader.
-    fn coverage(&self, relation: Relation) -> Coverage;
+/// A registered reader specialized to the caller’s concrete row sink.
+pub enum ManifestReader<R, D, I, Out = ProjectFileRows>
+where
+    R: RelationsItem,
+    CatalogMembership: From<[R; 0]>,
+    Out: Rows<R::Row>,
+{
+    /// Emits rows of relation `R` and interns names into `Symbols`.
+    Declared {
+        /// Emits rows of relation `R` and interns names into `Symbols`.
+        read: fn(&I, &ManifestInput<'_, D>, &mut Symbols, ManifestSink<'_, R, Out>),
+        /// Phantom marker tying this reader to catalog relation `R`.
+        relation: PhantomData<fn() -> R>,
+    },
+}
 
-    /// Appends candidate entries needed for one file's project relations.
-    fn file_entries(
-        &self,
-        request: &ProjectRequest,
-        file: FileId,
-        bytes: &Bytes,
-        entries: &mut ProjectEntries,
-    );
+/// The project worker shared by manifest selection and all registered readers.
+pub trait ManifestServicePort: Send + Sync {
+    /// Recorder used to measure the linked project.
+    type Kit: Instruments;
+    /// Borrow the recorder for provider-specific measurements.
+    fn instruments(&self) -> &Self::Kit;
+    /// Intern a derived project spelling without borrowing source file bytes.
+    fn intern(&self, symbols: &mut Symbols, name: NameText<'_>) -> Symbol;
 
-    /// Emits project rows for one file into a concrete `ProjectFileRows` sink.
-    ///
-    /// # Errors
-    ///
-    /// Returns `ProjectError` when per-file project reading is unsupported or fails.
-    fn file_rows(
-        &self,
-        request: &ProjectRequest,
-        file: FileId,
-        bytes: &Bytes,
-        observed: &ObservedEntries,
-        symbols: &mut Symbols,
-        rows: &mut ProjectFileRows,
-    ) -> Result<Resolved, ProjectError>;
-
-    /// Manifest filenames recognized by this language.
-    fn manifest_names(&self) -> &'static [ManifestName];
-
-    /// Classifies an explicitly requested primary file without IO.
-    fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole;
-
-    /// Resolves manifests and emits all requested project relations into `out`.
-    ///
-    /// # Errors
-    ///
-    /// Returns `ProjectError` when project resolution fails.
-    fn project(
-        &self,
-        request: &ProjectRequest,
-        symbols: &mut Symbols,
-        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-        out: &mut dyn RowWriter,
-    ) -> Result<Resolved, ProjectError>;
-
-    /// Appends candidate entries needed for the whole project read.
-    fn project_entries(&self, request: &ProjectRequest, entries: &mut ProjectEntries);
+    /// Stop at the first requested relation supported by the language.
+    fn select(&self, requested: impl Iterator<Item = Coverage>) -> WantedMatch;
 }

@@ -1,0 +1,32 @@
+description = "A private collection module with the local contract and its entries."
+why = "Link each entry to the same interface without exposing concrete items through the public crate surface."
+content = '''
+//! The `{{ collection }}` collection.
+{% if scaffold | default(false) %}
+pub mod interface;
+{%- for role in ["constants", "errors", "types"] %}
+{%- if present["collection-" ~ role] | default(false) %}
+pub(crate) mod {{ role }};
+{%- endif %}
+{%- endfor %}
+{%- for name in captures.entry | default([]) | unique %}
+pub mod {{ name }};
+{%- endfor %}
+{% endif %}
+'''
+[params]
+collection = { type = "identifier", description = "The collection captured from its module path." }
+
+[given]
+file = 'collections/colors.rs'
+params = { collection = 'colors' }
+
+[[scenarios]]
+id = 'multiple-entries'
+scenario = 'A collection declares its interface and several entries.'
+given.files.'collections/colors.rs' = 'mod interface; mod red; mod blue;'
+
+[[scenarios]]
+id = 'missing-module'
+scenario = 'The collection module is absent.'
+then.findings = [{ rule = "collection-module#count", path = "." }]

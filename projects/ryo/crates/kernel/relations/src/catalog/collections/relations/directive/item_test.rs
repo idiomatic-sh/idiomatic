@@ -1,10 +1,10 @@
 //! The `directive` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{Directive, DirectiveRow};
-use crate::FileId;
-use crate::Symbol;
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::DirectiveRow;
+use crate::cells::types::FileId;
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 fn row() -> DirectiveRow {
     DirectiveRow {
@@ -26,6 +26,6 @@ fn a_row_is_4_numbers_in_column_order() {
         CellWord::from(5_u64),
         CellWord::from(9_u64),
     ];
-    let actual = Directive::words(row());
+    let actual = crate::cells::service_test::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

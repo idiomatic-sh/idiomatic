@@ -1,9 +1,12 @@
 //! Declared words, unknowns and their stable symbols.
 
-pub(crate) mod collections;
-pub mod constants;
+#[macro_use]
+mod schema;
+pub mod collections;
+mod constants;
+pub mod factory;
 pub mod interface;
-pub mod service;
+mod service;
 pub mod types;
 
 #[cfg(test)]

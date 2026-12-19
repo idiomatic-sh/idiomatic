@@ -1,29 +1,25 @@
 //! Reachability compaction, associative need grouping, and lazy neighbor edge extraction.
-
+use super::interface::CompactServicePort;
+use super::types::CompactArena;
+use super::types::LazyEdges;
+use super::types::ReachableCompactor;
+use crate::screen::concepts::compile::constants::{DOMAIN_ANY, DOMAIN_EMPTY, NEED_ANY, NEED_EMPTY};
 use crate::screen::concepts::compile::types::{
-    ConjunctionKind, DOMAIN_ANY, DOMAIN_EMPTY, DomainId, NEED_ANY, NEED_EMPTY, NeedId, ReachMode,
-    ScreenDomain, ScreenNeed, StepDirection, SyntaxOnlyFlag, WitnessEdge, WitnessProgram,
+    ConjunctionKind, DomainId, NeedId, ReachMode, ScreenDomain, ScreenNeed, StepDirection,
+    SyntaxOnlyFlag, WitnessEdge, WitnessProgram,
 };
-use crate::screen::concepts::patterns::service::pattern_validity;
-use crate::screen::concepts::patterns::types::{CompiledPattern, PatternValidity};
-use ryo_table::Count;
+use crate::screen::concepts::word_patterns::types::PatternValidity;
+use crate::screen::types::ScreenPoint;
+use instrumentation::Instruments;
+use rustc_hash::FxHashMap;
+use ryo_table::table::types::Count;
 
 /// Sentinel count marking an instruction not yet copied during compaction.
 const UNSEEN_INDEX: usize = usize::MAX;
 
-/// Compaction map remapping old instruction indices to compact surviving indices.
-struct CompactArena<T> {
-    /// Original instruction vector consumed in place.
-    old: Vec<T>,
-    /// Remapped destination index per old index, or `Count::from(UNSEEN_INDEX)`.
-    remap: Vec<Count>,
-    /// Surviving compacted instructions.
-    kept: Vec<T>,
-}
-
-impl<T> CompactArena<T> {
+impl<T> From<Vec<T>> for CompactArena<T> {
     /// Initializes a compaction arena over `old`.
-    fn new(old: Vec<T>) -> Self {
+    fn from(old: Vec<T>) -> Self {
         let len = old.len();
         Self {
             old,
@@ -31,7 +27,9 @@ impl<T> CompactArena<T> {
             kept: Vec::new(),
         }
     }
+}
 
+impl<T> CompactArena<T> {
     /// Appends `value` as the compacted representation of `old_idx` and returns its new index.
     fn keep(&mut self, old_idx: Count, value: T) -> Count {
         let next_idx = Count::from(self.kept.len());
@@ -41,20 +39,6 @@ impl<T> CompactArena<T> {
         self.kept.push(value);
         next_idx
     }
-}
-
-/// Reachability compactor preserving canonical `ANY`/`EMPTY` slots and algebraic identities.
-struct ReachableCompactor<'a> {
-    /// Compiled patterns checked when resolving `InvalidPattern`.
-    patterns: &'a [CompiledPattern],
-    /// Node domain compaction arena.
-    domains: CompactArena<ScreenDomain>,
-    /// File need compaction arena.
-    needs: CompactArena<ScreenNeed>,
-    /// Deduplication map from compacted `DomainId` to compacted `NeedId` for `Need::Some`.
-    some_by_domain: Vec<Count>,
-    /// Original `NeedId` index for each kept compacted need.
-    need_origins: Vec<Count>,
 }
 
 impl ReachableCompactor<'_> {
@@ -74,7 +58,7 @@ impl ReachableCompactor<'_> {
                 let valid = self
                     .patterns
                     .get(pat_slot.0)
-                    .is_some_and(|pat| pattern_validity(pat) == PatternValidity::Valid);
+                    .is_some_and(|pat| PatternValidity::from(pat) == PatternValidity::Valid);
                 let resolved = if valid { NEED_EMPTY } else { NEED_ANY };
                 if let Some(entry) = self.needs.remap.get_mut(old.0) {
                     *entry = Count::from(resolved.0);
@@ -105,8 +89,18 @@ impl ReachableCompactor<'_> {
             }
             return mapped;
         }
+        if let Some(&existing) = self.need_dedup.get(&value) {
+            if let Some(entry) = self.needs.remap.get_mut(old.0) {
+                *entry = Count::from(existing.0);
+            }
+            return existing;
+        }
         self.need_origins.push(Count::from(old.0));
-        NeedId(usize::from(self.needs.keep(Count::from(old.0), value)))
+        let kept = NeedId(usize::from(
+            self.needs.keep(Count::from(old.0), value.clone()),
+        ));
+        let _old = self.need_dedup.insert(value, kept);
+        kept
     }
 
     /// Applies algebraic identities to avoid storing redundant file needs.
@@ -220,7 +214,17 @@ impl ReachableCompactor<'_> {
             }
             return mapped;
         }
-        DomainId(usize::from(self.domains.keep(Count::from(old.0), value)))
+        if let Some(&existing) = self.domain_dedup.get(&value) {
+            if let Some(entry) = self.domains.remap.get_mut(old.0) {
+                *entry = Count::from(existing.0);
+            }
+            return existing;
+        }
+        let kept = DomainId(usize::from(
+            self.domains.keep(Count::from(old.0), value.clone()),
+        ));
+        let _old = self.domain_dedup.insert(value, kept);
+        kept
     }
 }
 
@@ -311,7 +315,7 @@ fn group_associative_needs(state: &mut WitnessProgram, costs: &[Count]) {
 
 /// Compiles lazy neighbor edge descriptors for `Both(candidates, Parents/Children)`.
 #[must_use = "Store the compiled edge descriptors on WitnessProgram."]
-pub(crate) fn compile_lazy_edges(domains: &[ScreenDomain]) -> Vec<Option<WitnessEdge>> {
+fn compile_lazy_edges(domains: &[ScreenDomain]) -> Vec<Option<WitnessEdge>> {
     let mut edges = vec![None; domains.len()];
     for (idx, domain) in domains.iter().enumerate() {
         let ScreenDomain::Both { left, right } = *domain else {
@@ -368,7 +372,7 @@ pub(crate) fn compile_lazy_edges(domains: &[ScreenDomain]) -> Vec<Option<Witness
 
 /// Computes whether each domain depends solely on syntax or reads filled facts.
 #[must_use = "Store syntax-only flags on WitnessProgram for pre-fill scheduling."]
-pub(crate) fn compute_syntax_only(domains: &[ScreenDomain]) -> Vec<SyntaxOnlyFlag> {
+fn compute_syntax_only(domains: &[ScreenDomain]) -> Vec<SyntaxOnlyFlag> {
     let mut flags = vec![SyntaxOnlyFlag::SyntaxOnly; domains.len()];
     for (idx, domain) in domains.iter().enumerate() {
         let reads = |id: DomainId| flags.get(id.0).copied() == Some(SyntaxOnlyFlag::ReadsFacts);
@@ -396,14 +400,16 @@ pub(crate) fn compute_syntax_only(domains: &[ScreenDomain]) -> Vec<SyntaxOnlyFla
 }
 
 /// Compacts reachable instructions, folds associative terms, and extracts lazy neighbor edges.
-pub(crate) fn compact_and_optimize(state: &mut WitnessProgram, need_costs: &[Count]) {
+fn compact_and_optimize(state: &mut WitnessProgram, need_costs: &[Count]) {
     let old_domains = core::mem::take(&mut state.domains);
     let old_needs = core::mem::take(&mut state.needs);
     let mut compactor = ReachableCompactor {
         patterns: &state.patterns,
-        domains: CompactArena::new(old_domains),
-        needs: CompactArena::new(old_needs),
+        domains: CompactArena::from(old_domains),
+        needs: CompactArena::from(old_needs),
         some_by_domain: Vec::new(),
+        domain_dedup: FxHashMap::default(),
+        need_dedup: FxHashMap::default(),
         need_origins: Vec::new(),
     };
     let _any_d = compactor
@@ -441,6 +447,41 @@ pub(crate) fn compact_and_optimize(state: &mut WitnessProgram, need_costs: &[Cou
     state.domains = compactor.domains.kept;
     state.needs = compactor.needs.kept;
     group_associative_needs(state, &compact_costs);
-    state.edges = compile_lazy_edges(&state.domains);
+    state.edges = LazyEdges::from(state.domains.as_slice()).0;
     state.syntax_only = compute_syntax_only(&state.domains);
+}
+
+/// Compact the reachable portion of a scheduled witness program.
+#[derive(Clone, Debug)]
+pub(super) struct CompactService<I> {
+    /// Recorder shared with the pricing service.
+    instruments: I,
+}
+
+impl<I> CompactService<I>
+where
+    I: Instruments,
+{
+    /// Bind the recorder at screen construction.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I> CompactServicePort for CompactService<I>
+where
+    I: Instruments,
+{
+    fn compact(&self, program: &mut WitnessProgram, costs: &[Count]) {
+        self.instruments
+            .measure(ScreenPoint::PrepareCompact.into(), || {
+                compact_and_optimize(program, costs);
+            });
+    }
+}
+
+impl From<&[ScreenDomain]> for LazyEdges {
+    fn from(domains: &[ScreenDomain]) -> Self {
+        Self(compile_lazy_edges(domains))
+    }
 }

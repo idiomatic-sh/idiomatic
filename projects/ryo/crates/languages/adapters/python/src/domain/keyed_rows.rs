@@ -2,8 +2,10 @@
 //! own row, the reference or the static resolution at one name, the reads of one name, the shadows of one binding), written
 //! from the model without walking the file.
 
+pub(crate) mod factory;
 pub(crate) mod interface;
-pub(crate) mod service;
+mod service;
+pub(crate) mod types;
 
 #[cfg(test)]
 mod service_test;

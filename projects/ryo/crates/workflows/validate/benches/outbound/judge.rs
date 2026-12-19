@@ -1,98 +1,156 @@
-//! Replay the `judge` outbound port (`judge`) across all four corpora.
-
-use crate::inbound::use_cases::validate::{
-    BenchLowerEnv, check_service, expected_lines, load_inputs, lower_service, matches_rows,
+//! Replay the production adapter through validation with only its own clock selected.
+use super::{Adapter, AdapterInput};
+use crate::inbound::use_cases::validate;
+use crate::inbound::use_cases::validate::{CorpusLanguage, RuleAnswers};
+use instrumentation::Off;
+use ryo_operators::prepare::types::LogicalProgram;
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::{
+    JudgedQuery, LogicalInputs, LowerRequest, Plan, PreparedLogical, WorkerRule,
 };
-use instrumentation::Instruments;
-use ryo_plan::{JudgedQuery, LowerService, PlanError};
-use ryo_relations::KindVocabularies;
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_ryoql::{Check as _, CheckedQuery};
-use ryo_validate::outbound::judge::factory::plan as judge_adapter;
-use ryo_validate::outbound::judge::interface::JudgePort as _;
-use std::marker::PhantomData;
+use ryo_relations::description::types::KindVocabularies;
+use ryo_replay::{
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
+};
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
+use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
+use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 
-/// Replay case measuring `JudgePort::judge` via `factory::plan`.
-pub(crate) struct JudgeReplay<I>(PhantomData<I>);
-
-/// Prepared state for [`JudgeReplay`], keeping the lower service concrete for static dispatch.
-pub(crate) struct JudgeInput<I: Instruments> {
-    /// Underlying lowering service wrapped by `factory::plan` in `run`.
-    service: Option<LowerService<BenchLowerEnv>>,
-    /// Active recording kit.
-    kit: I,
-    /// Front-checked queries prepared outside timing.
-    checked: Vec<CheckedQuery>,
-    /// Corpus syntax kind vocabulary.
-    kinds: KindVocabularies,
+/// Retain the complete judge answer only on the untimed verification pass.
+struct JudgeProbe<'a, L> {
+    /// Production planner selected for the verification pass.
+    inner: L,
+    /// Complete judgments in request order.
+    observed: &'a Mutex<Vec<Result<JudgedQuery, PlanError>>>,
+    /// Keep a mismatched vocabulary as a failed oracle check.
+    mismatched: &'a AtomicBool,
+    /// Independent expected vocabulary.
+    vocabularies: &'a KindVocabularies,
+}
+impl<L: LowerServicePort> LowerServicePort for JudgeProbe<'_, L> {
+    fn lower(&self, request: LowerRequest<'_>) -> Plan {
+        self.inner.lower(request)
+    }
+    fn logical<'p>(&self, plan: &'p Plan, rules: &[WorkerRule]) -> PreparedLogical<'p> {
+        self.inner.logical(plan, rules)
+    }
+    fn program<'a>(&self, inputs: &'a LogicalInputs<'a>) -> LogicalProgram<'a> {
+        self.inner.program(inputs)
+    }
+    fn judge(
+        &self,
+        query: &CheckedQuery,
+        kinds: &KindVocabularies,
+    ) -> Result<JudgedQuery, PlanError> {
+        if kinds != self.vocabularies {
+            self.mismatched.store(true, Ordering::Relaxed);
+        }
+        let answer = self.inner.judge(query, kinds);
+        self.observed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(answer.clone());
+        answer
+    }
 }
 
-/// Expected oracle rows for [`JudgeReplay`].
-pub(crate) struct JudgeExpected {
-    /// Expected `JUDGE` rows.
-    rows: Vec<String>,
-    /// Rule identifiers matching `checked`.
-    rule_ids: Vec<String>,
-}
-
-impl<I: Instruments + 'static> ReplayCase<I> for JudgeReplay<I> {
-    const OPERATION: OperationId = OperationId::new("validate.judge");
-    type Prepared = JudgeInput<I>;
-    type Expected = JudgeExpected;
-    type Output<'a>
-        = Vec<Result<JudgedQuery, PlanError>>
-    where
-        Self::Prepared: 'a;
-
+/// Replay one real adapter call or the complete recorded batch.
+pub(crate) struct JudgeReplay<const SINGLE: bool = false>;
+impl<const SINGLE: bool, C: CheckServicePort + 'static, L: LowerServicePort + 'static>
+    ReplayCase<RecordingKit, (RecordingKit, C, L)> for JudgeReplay<SINGLE>
+{
+    const OPERATION: OperationId = OperationId::new(if SINGLE {
+        "validate.judge.plan"
+    } else {
+        "validate.judge"
+    });
+    type Prepared = AdapterInput<C, L>;
+    type Expected = RuleAnswers;
+    type Output<'a> = (
+        Vec<Result<ValidateReport, ValidateError>>,
+        &'a AdapterInput<C, L>,
+    );
     fn prepare(
         capture: &Capture,
-        kit: I,
+        (kit, check, lower): (RecordingKit, C, L),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = load_inputs(capture)?;
-        let front = check_service();
-        let checked = inputs
-            .check_requests
-            .into_iter()
-            .map(|request| {
-                front
-                    .check(request)
-                    .map_err(|error| ReplayError::new(error.to_string()))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        if u64::try_from(checked.len()).ok() != Some(capture.operation_count(Self::OPERATION)?) {
-            return Err(ReplayError::new("judge query count differs from capture"));
-        }
-        let rows = expected_lines(capture, "JUDGE\t")?;
-        Ok(Preparation {
-            prepared: JudgeInput {
-                service: Some(lower_service()),
-                kit,
-                checked,
-                kinds: inputs.kinds,
-            },
-            expected: JudgeExpected {
-                rows,
-                rule_ids: inputs.rule_ids,
-            },
-        })
-    }
-
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let Some(service) = state.service.take() else {
-            return Vec::new();
+        let clock = if SINGLE {
+            kit.at_point("validate.judge.plan")
+        } else {
+            kit.at_batch_point("validate.judge.plan")
         };
-        let adapter = judge_adapter(service, state.kit.clone());
-        state
-            .checked
-            .iter()
-            .map(|query| adapter.judge(query, &state.kinds))
-            .collect()
+        AdapterInput::prepare(
+            capture,
+            <Self as ReplayCase<RecordingKit, (RecordingKit, C, L)>>::OPERATION,
+            SINGLE,
+            Adapter::Judge,
+            clock,
+            check,
+            lower,
+        )
     }
-
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state.run()
+    }
+    fn verify<'a>(
+        expected: &Self::Expected,
+        (reports, inputs): Self::Output<'a>,
+        checks: &mut OracleChecks,
+    ) where
         Self::Prepared: 'a,
     {
+        let observed = Mutex::new(Vec::new());
+        let mismatched = AtomicBool::new(false);
+        let probe = ryo_validate::factory::new(
+            validate::check_service(),
+            JudgeProbe {
+                inner: validate::lower_service(),
+                observed: &observed,
+                mismatched: &mismatched,
+                vocabularies: &inputs.kinds,
+            },
+            CorpusLanguage::new(inputs.kinds.clone(), &[]),
+            Off,
+        );
+        if !inputs
+            .requests
+            .iter()
+            .map(|request| probe.validate(request.clone()))
+            .eq(reports)
+        {
+            checks.check(
+                "judge-steps-and-headings",
+                Err(ReplayError::new(
+                    "measured and observed validation disagree",
+                )),
+            );
+            return;
+        }
+        drop(probe);
+        if mismatched.into_inner() {
+            checks.check(
+                "judge-steps-and-headings",
+                Err(ReplayError::new(
+                    "judge did not receive the captured vocabulary",
+                )),
+            );
+            return;
+        }
+        let actual = observed
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        if actual.len() != expected.rule_ids.len() {
+            checks.check(
+                "judge-steps-and-headings",
+                Err(ReplayError::new("wrong number of judge results")),
+            );
+            return;
+        }
         let mut found = Vec::with_capacity(actual.len());
         for (rule_id, verdict) in expected.rule_ids.iter().zip(actual) {
             match verdict {
@@ -111,6 +169,6 @@ impl<I: Instruments + 'static> ReplayCase<I> for JudgeReplay<I> {
                 Err(error) => found.push(format!("JUDGE\t{rule_id}\trefused={error}")),
             }
         }
-        matches_rows(checks, "judge-steps-and-headings", &expected.rows, &found);
+        validate::matches_rows(checks, "judge-steps-and-headings", &expected.rows, &found);
     }
 }

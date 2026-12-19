@@ -1,12 +1,11 @@
 //! The schemas' cases: each of the library's tokens is the kind of the same meaning, each error says what the library says, and every
 //! kind the library names is mapped to a kind of the language or dropped with its reason.
-
-use super::{error_message, met, token_kind};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::TextBuffer;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{kind_bits, kind_of};
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token as Lexeme;
 use crate::outbound::syntax::adapters::cssparser::types::Met;
@@ -288,8 +287,9 @@ fn accounted(piece: Piece) -> bool {
     dropped(piece).map_or_else(
         || {
             let token = sample(piece);
-            let kind = token_kind(&token);
-            piece_of(&token) == piece && kind_of(kind_bits(kind)) == kind
+            let kind = super::token_kind(&token);
+            piece_of(&token) == piece
+                && syntax_types::kind_of(syntax_types::kind_bits(kind)) == kind
         },
         |reason| !reason.is_empty(),
     )
@@ -300,12 +300,14 @@ fn subject(given: Input) -> Value {
     match given {
         Given::One(piece) => {
             let token = sample(piece);
-            Seen::Kind(token_kind(&token), met(&token))
+            Seen::Kind(super::token_kind(&token), super::met(&token))
         }
         Given::InvalidRule => {
             let kind = ParseErrorKind::<()>::Basic(BasicParseErrorKind::QualifiedRuleInvalid);
             let mut text = TextBuffer::default();
-            error_message(&kind, &mut text);
+            let range = super::append_error_message(&kind, &mut text);
+            assert_eq!(range.start.0, 0);
+            assert_eq!(range.end.0, text.0.len());
             Seen::Message(Box::leak(text.0.into_boxed_str()))
         }
         Given::Every => Seen::Accounted(library_kinds().into_iter().all(accounted)),
@@ -314,7 +316,7 @@ fn subject(given: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| {
+    cases::run(CASES, Word::Succeeds, |input| {
         Ok::<Value, Failure>(subject(input))
     });
 }

@@ -1,23 +1,69 @@
 //! `LinkedProject::new` and `ProjectEngine` implementation with manifest dispatch.
-
-use super::types::LinkedProject;
+use super::interface::LinkedServicePort;
+use super::interface::ManifestPlan;
+use super::types::RegisteredManifest;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
-use crate::connection::concepts::manifest::interface::ProjectEngine;
+use crate::connection::concepts::declared::types::WantedMatch;
+use crate::connection::concepts::manifest::interface::{ManifestReader, ManifestServicePort};
 use crate::connection::concepts::manifest::types::{
-    ManifestInput, ProjectRequest, Resolved, SupportAnswer,
+    ManifestInput, PerFileSupport, ProjectRequest, Resolved, SupportAnswer,
 };
+use crate::connection::concepts::manifest_item::interface::ManifestRoute;
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
-use crate::project::interface::ProjectUseCase;
+use crate::project::concepts::project_entry::interface::{
+    CollectServicePort as _, ProjectEntryServicePort,
+};
+use crate::project::concepts::provider::interface::{
+    PerFileHandle, PerFileServicePort, ProviderServicePort as ProjectUseCase,
+};
+use crate::project::concepts::provider::types::NoPerFileReader;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_relations::{FileId, Relation, RowWriter};
+use ryo_relations::catalog::types::{CatalogMembership, Relation};
+use ryo_relations::cells::interface::RelationsItem;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
+
+/// Hold one provider and a shared worker kit for every project operation.
+pub(super) struct LinkedService<P, I, D, M, A> {
+    /// Provider for repository requests.
+    project: P,
+    /// Recorder shared by this worker.
+    instruments: I,
+    /// Manifest routing selected when linking.
+    plan: D,
+    /// Checks which manifest relations are requested.
+    manifests: M,
+    /// Collector for additional observation paths.
+    entries: A,
+}
+impl<P, I: Instruments, D, M, A> LinkedService<P, I, D, M, A> {
+    /// Bind a project provider to its manifest and entry policies.
+    pub(super) fn new(project: P, plan: D, instruments: I, manifests: M, entries: A) -> Self {
+        Self {
+            project,
+            instruments,
+            plan,
+            manifests,
+            entries,
+        }
+    }
+}
+impl<P, I, D: Debug, M, A> Debug for LinkedService<P, I, D, M, A> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(LinkedService))
+            .field(stringify!(plan), &self.plan)
+            .finish_non_exhaustive()
+    }
+}
 
 /// Generates manifest coverage lookup and wanted-relation dispatch across the catalog.
 macro_rules! manifest_readings {
@@ -27,30 +73,38 @@ macro_rules! manifest_readings {
         engine { $( $engine_variant:ident $engine_module:ident $engine_row:ident $engine_column:ident ; )* }
     ) => {
         /// Emits rows for every wanted manifest relation supported by `language`.
-        fn write_wanted<P>(
-            language: &P,
+        fn write_wanted<P,I,D,M,A>(
+            language: &LinkedService<P,I,D,M,A>,
             input: &ManifestInput<'_, P::Derived>,
             symbols: &mut Symbols,
-            out: &mut dyn RowWriter,
+            out: &mut ProjectFileRows,
         ) where
-            P: ProjectUseCase + ?Sized,
+            P: ProjectUseCase,
+            I: Instruments,
+            D: ManifestPlan<P,M>,
+            M: ManifestServicePort,
+
         {
             $(
                 if input.request.wanted.contains(&Relation::$variant) {
-                    if let SupportAnswer::Reads(reader) = language.$module().as_answer() {
-                        (reader.read)(input, symbols, out);
+                    let supported=language.project.$module::<M>();
+                    if let SupportAnswer::Reads(registered) = <&SupportAnswer<_>>::from(&supported) {
+                        let item = <D::$variant as ManifestRoute<ryo_relations::catalog::schema::$variant,P::Derived,M>>::ROUTE;
+                        let ManifestReader::Declared { read, .. } = item.as_ref().unwrap_or(registered);
+                        read(&language.manifests,input,symbols,(&mut *out).into());
                     }
                 }
             )*
         }
 
         /// Returns static project coverage for `relation`.
-        fn manifest_coverage<P>(language: &P, relation: Relation) -> Coverage
+        fn manifest_coverage<P, M>(language: &P, relation: Relation) -> Coverage
         where
-            P: ProjectUseCase + ?Sized,
+            M: ManifestServicePort,
+    P: ProjectUseCase + ?Sized,
         {
             match relation {
-                $( Relation::$variant => match language.$module().as_answer() {
+                $( Relation::$variant => match <&SupportAnswer<_>>::from(&language.$module::<M>()) {
                     SupportAnswer::Reads(_) => Coverage::Answers,
                     SupportAnswer::NotInThisLanguage(cause) => Coverage::Absent(*cause),
                 }, )*
@@ -63,41 +117,95 @@ macro_rules! manifest_readings {
 
 ryo_relations::each_relation!(manifest_readings);
 
-impl<P, I> LinkedProject<P, I>
-where
-    P: ProjectUseCase,
-    I: Instruments,
-{
-    /// Wraps a language's `ProjectUseCase` and measuring kit as a `ProjectEngine`.
-    #[must_use = "discarding the linked project drops the configured project engine"]
-    pub fn new(project: P, instruments: I) -> Self {
-        Self {
-            project,
-            instruments,
-        }
+/// Test the requested set against the provider's declared file support.
+fn wants_per_file(
+    wanted: &[Relation],
+    support: PerFileSupport,
+    relations: &[Relation],
+) -> WantedMatch {
+    if support == PerFileSupport::Supported
+        && wanted.iter().any(|relation| relations.contains(relation))
+    {
+        WantedMatch::Matched
+    } else {
+        WantedMatch::Unmatched
+    }
+}
+/// Keep each relation's existing SDK reader when the caller has supplied no custom plan.
+macro_rules! registered_readers {
+    (
+        syntax { $( $syntax:tt )* }
+        manifest { $( $variant:ident $module:ident $row:ident $column:ident ; )* }
+        engine { $( $engine:tt )* }
+    ) => {
+        $(type $variant = RegisteredManifest;)*
     }
 }
 
-impl<P, I> ProjectEngine for LinkedProject<P, I>
+impl<P: ProjectUseCase, I> ManifestPlan<P, I> for RegisteredManifest {
+    ryo_relations::each_relation!(registered_readers);
+}
+
+impl<R: RelationsItem, D, I> ManifestRoute<R, D, I> for RegisteredManifest
 where
+    CatalogMembership: From<[R; 0]>,
+    ProjectFileRows: Rows<R::Row>,
+{
+    const ROUTE: Option<ManifestReader<R, D, I>> = None;
+}
+impl<
+    P: ProjectUseCase,
+    I: Instruments,
+    D: ManifestPlan<P, M>,
+    M: ManifestServicePort,
+    A: ProjectEntryServicePort,
+> LinkedService<P, I, D, M, A>
+{
+    /// Check for a requested relation supported by the provider.
+    fn wants_any_supported(&self, wanted: &[Relation]) -> WantedMatch {
+        self.manifests
+            .select(wanted.iter().map(|&relation| self.coverage(relation)))
+    }
+}
+
+impl<P, I, D, M: ManifestServicePort, A: ProjectEntryServicePort> LinkedServicePort
+    for LinkedService<P, I, D, M, A>
+where
+    D: ManifestPlan<P, M>,
     P: ProjectUseCase,
     I: Instruments,
 {
     fn coverage(&self, relation: Relation) -> Coverage {
-        manifest_coverage(&self.project, relation)
+        manifest_coverage::<_, M>(&self.project, relation)
+    }
+
+    fn per_file_support(&self) -> PerFileSupport {
+        P::PerFile::SUPPORT
+    }
+
+    fn per_file_relations(&self) -> &'static [Relation] {
+        P::PerFile::RELATIONS
     }
 
     fn file_entries(
         &self,
-        request: &ProjectRequest,
+        request: &ProjectRequest<'_>,
         file: FileId,
         bytes: &Bytes,
         entries: &mut ProjectEntries,
     ) {
+        if wants_per_file(request.wanted, P::PerFile::SUPPORT, P::PerFile::RELATIONS)
+            == WantedMatch::Unmatched
+        {
+            return;
+        }
+        let PerFileHandle::Supported(per_file) = self.project.per_file() else {
+            return;
+        };
         let instruments = &self.instruments;
         let start = instruments.enter(PointName::from(LanguagePoint::ProjectFileEntries));
         let before = entries.0.len();
-        self.project.file_entries(request, file, bytes, entries);
+        per_file.file_entries(request, file, bytes, entries);
         let added = u64::try_from(entries.0.len().saturating_sub(before)).unwrap_or(u64::MAX);
         instruments.leave(
             start,
@@ -110,7 +218,7 @@ where
 
     fn file_rows(
         &self,
-        request: &ProjectRequest,
+        request: &ProjectRequest<'_>,
         file: FileId,
         bytes: &Bytes,
         observed: &ObservedEntries,
@@ -120,9 +228,26 @@ where
         let instruments = &self.instruments;
         let point = PointName::from(LanguagePoint::ProjectFileRows);
         let start = instruments.enter(point);
-        let outcome = self
-            .project
-            .file_rows(request, file, bytes, observed, symbols, rows);
+        let outcome = if P::PerFile::SUPPORT == PerFileSupport::Unsupported {
+            Err(ProjectError::Unsupported)
+        } else if wants_per_file(request.wanted, P::PerFile::SUPPORT, P::PerFile::RELATIONS)
+            == WantedMatch::Unmatched
+        {
+            Ok(Resolved {
+                refused: Vec::new(),
+                unlisted: Vec::new(),
+                consulted: Vec::new(),
+                observed_entries: self.project.receipt(observed).to_vec(),
+                derived: (),
+            })
+        } else {
+            match self.project.per_file() {
+                PerFileHandle::Unsupported => Err(ProjectError::Unsupported),
+                PerFileHandle::Supported(per_file) => {
+                    per_file.file_rows(request, file, bytes, observed, symbols, rows)
+                }
+            }
+        };
         let verdict = match &outcome {
             Ok(_) => OutcomeName::from(LanguageOutcome::Resolved),
             Err(ProjectError::Context { .. }) => OutcomeName::from(LanguageOutcome::Context),
@@ -144,14 +269,30 @@ where
 
     fn project(
         &self,
-        request: &ProjectRequest,
+        request: &ProjectRequest<'_>,
         symbols: &mut Symbols,
-        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-        out: &mut dyn RowWriter,
+        out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         let instruments = &self.instruments;
         let point = PointName::from(LanguagePoint::ProjectResolve);
         let start = instruments.enter(point);
+        if self.wants_any_supported(request.wanted) == WantedMatch::Unmatched {
+            instruments.outcome(point, OutcomeName::from(LanguageOutcome::Resolved));
+            instruments.leave(
+                start,
+                &[MeasurementCount {
+                    name: CountName::from(LanguageCount::Refused),
+                    value: CountAmount::from(0_u64),
+                }],
+            );
+            return Ok(Resolved {
+                refused: Vec::new(),
+                unlisted: Vec::new(),
+                consulted: Vec::new(),
+                observed_entries: self.project.receipt(request.observed_entries).to_vec(),
+                derived: (),
+            });
+        }
         let resolved = self.project.resolve(request);
         match resolved {
             Ok(resolved) => {
@@ -159,7 +300,7 @@ where
                     request,
                     derived: &resolved.derived,
                 };
-                write_wanted(&self.project, &input, symbols, out);
+                write_wanted(self, &input, symbols, out);
                 let refused_count = u64::try_from(resolved.refused.len()).unwrap_or(u64::MAX);
                 instruments.outcome(point, OutcomeName::from(LanguageOutcome::Resolved));
                 instruments.leave(
@@ -190,7 +331,35 @@ where
         }
     }
 
-    fn project_entries(&self, request: &ProjectRequest, entries: &mut ProjectEntries) {
-        self.project.project_entries(request, entries);
+    fn project_entries(&self, request: &ProjectRequest<'_>, entries: &mut ProjectEntries) {
+        if self.wants_any_supported(request.wanted) == WantedMatch::Unmatched {
+            return;
+        }
+        A::Collector::from((&self.entries, self.project.entry_source())).collect(request, entries);
+    }
+}
+impl PerFileServicePort for NoPerFileReader {
+    const SUPPORT: PerFileSupport = PerFileSupport::Unsupported;
+    const RELATIONS: &'static [Relation] = &[];
+
+    fn file_entries(
+        &self,
+        request: &ProjectRequest<'_>,
+        file: FileId,
+        bytes: &Bytes,
+        out: &mut ProjectEntries,
+    ) {
+        match (request, file, bytes, out, *self) {}
+    }
+    fn file_rows(
+        &self,
+        request: &ProjectRequest<'_>,
+        file: FileId,
+        bytes: &Bytes,
+        observed: &ObservedEntries,
+        symbols: &mut Symbols,
+        rows: &mut ProjectFileRows,
+    ) -> Result<Resolved, ProjectError> {
+        match (request, file, bytes, observed, symbols, rows, *self) {}
     }
 }

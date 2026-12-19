@@ -1,0 +1,35 @@
+description = "The unit fixture module for one relation."
+why = "The unit tests can read the same typed rows as the integration suite. Capture the relation name from the module and include only its own oracle."
+match = "declarations"
+content = '''
+//! Typed expectations for the `{{ relation }}` relation.
+
+include!("../../../tests/fixtures/relations/{{ relation }}/expected.rs");
+'''
+
+[params]
+relation = { type = "identifier", description = "The relation whose rows this unit module reads." }
+
+[given]
+file = "src/fixtures/relations/{relation}.rs"
+count = { min = 1 }
+
+[[scenarios]]
+id = "matching-rows"
+scenario = "The unit module imports the expected rows for its relation."
+given.files.'src/fixtures/relations/comment.rs' = 'include!("../../../tests/fixtures/relations/comment/expected.rs");'
+
+[[scenarios]]
+id = "missing"
+scenario = "A nested helper does not supply a relation module."
+given.files.'src/fixtures/relations/comment/helper.rs' = "fn setup() {}"
+then.findings = [{ rule = "#count", path = "." }]
+
+[[scenarios]]
+id = "helper-disguised-as-relation"
+scenario = "The unit relation role cannot also host a helper function."
+given.files.'src/fixtures/relations/comment.rs' = '''
+include!("../../../tests/fixtures/relations/comment/expected.rs");
+fn helper() {}
+'''
+then.findings = [{ rule = "#template", path = "src/fixtures/relations/comment.rs" }]

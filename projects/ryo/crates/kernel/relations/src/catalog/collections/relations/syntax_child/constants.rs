@@ -1,16 +1,25 @@
 //! Rule-language spellings of this relation and its columns.
+use super::item::Declaration;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::{constants, types as catalog_types};
+use crate::catalog::{
+    schema::SyntaxChildColumn,
+    types::{NameRef, Relation},
+};
+use crate::cells::interface::RelationsItem;
 
-use super::item::SyntaxChildColumn;
-use crate::catalog::constants;
-use crate::catalog::types::{NameRef, wrap_name_ref};
+/// Identity paired with this spelling in the catalog.
+pub(crate) const ID: Relation = Declaration::ID;
 
 /// The relation spelling accepted in queries and printed in listings.
-pub(crate) const NAME: NameRef<'static> = wrap_name_ref("syntax-child");
+pub(crate) const NAME: NameRef<'static> = catalog_types::wrap_name_ref("syntax-child");
 
 /// The spelling of one typed column.
-pub(crate) const fn column_name(column: SyntaxChildColumn) -> NameRef<'static> {
+pub(crate) const fn column_name(
+    column: <<Declaration as RelationDeclaration>::Item as RelationsItem>::Column,
+) -> NameRef<'static> {
     match column {
-        SyntaxChildColumn::Parent => constants::PARENT,
+        SyntaxChildColumn::Parent => NameRef::PARENT,
         SyntaxChildColumn::Child => constants::CHILD,
         SyntaxChildColumn::Ordinal => constants::ORDINAL,
         SyntaxChildColumn::Field => constants::FIELD,

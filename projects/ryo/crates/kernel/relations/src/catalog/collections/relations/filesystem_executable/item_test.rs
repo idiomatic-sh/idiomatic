@@ -1,11 +1,9 @@
 //! Public schema and typed row words of an engine-owned input fact.
-use super::super::interface::RelationsItem as _;
-use super::{
-    constants,
-    item::{FilesystemExecutable, FilesystemExecutableColumn, FilesystemExecutableRow},
-};
-use crate::{FileId, Flag};
-use ryo_table::CellWord;
+use super::constants;
+use super::item::Declaration;
+use crate::catalog::schema::{FilesystemExecutableColumn, FilesystemExecutableRow};
+use crate::cells::types::{FileId, Flag};
+use ryo_table::table::types::CellWord;
 
 /// What the schema and the words of both flags answer.
 #[derive(Debug, PartialEq, Eq)]
@@ -28,10 +26,11 @@ fn schema_and_rows_preserve_file_then_boolean_without_an_unknown_sentinel() {
         executable_column: constants::column_name(FilesystemExecutableColumn::Executable).into(),
     };
     for (executable, bit) in [(Flag::Lowered, 0_u64), (Flag::Raised, 1_u64)] {
-        let actual_words = FilesystemExecutable::words(FilesystemExecutableRow {
-            path: FileId::from(7_u32),
-            executable,
-        });
+        let actual_words =
+            crate::cells::service_test::encode::<Declaration>(FilesystemExecutableRow {
+                path: FileId::from(7_u32),
+                executable,
+            });
         crate::cases::words(&actual_words, &[CellWord::from(7_u64), CellWord::from(bit)]);
     }
     assert_eq!(actual, expected);

@@ -1,0 +1,36 @@
+description = "The public request and report of a use case."
+why = "The caller supplies request data and receives a report. Keep dependencies out of both values."
+content = '''
+//! The request and report for `{{ part }}`.
+{% if scaffold | default(false) %}
+#[derive(Debug, PartialEq, Eq)]
+pub struct {{ part | pascal }}Request {
+    pub input: compile_error!("TM: define the request fields for {{ part }}"),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct {{ part | pascal }}Report {
+    pub output: compile_error!("TM: define the report fields for {{ part }}"),
+}
+{% endif %}
+'''
+
+[params]
+part = { type = "identifier", from = "directory-name", description = "The use case name." }
+
+[given]
+file = 'types.rs'
+params = { part = 'greet' }
+
+[[scenarios]]
+id = 'call-data'
+scenario = 'The use case owns the values passed through its trait.'
+given.files.'types.rs' = '''
+pub struct GreetRequest { pub name: String }
+pub struct GreetReport { pub text: String }
+'''
+
+[[scenarios]]
+id = 'missing-types'
+scenario = 'The use case must declare its call data.'
+then.findings = [{ rule = '#count', path = '.' }]

@@ -1,7 +1,7 @@
 //! The `project` use case: manifest reading, cross-file links, module identity, and namespace membership.
 
-pub(crate) mod service;
-pub(crate) mod use_case;
+pub(crate) mod factory;
+mod use_case;
 
 #[cfg(test)]
 mod fixtures;

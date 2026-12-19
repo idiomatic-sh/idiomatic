@@ -1,9 +1,31 @@
-pub(crate) mod arguments;
-pub(crate) mod columns;
-pub(crate) mod name;
-pub(crate) mod ordered_match_groups;
-pub(crate) mod ordered_match_keys;
-pub(crate) mod select_execution;
-pub(crate) mod tokens;
-pub(crate) mod worklist_lattice;
-pub(crate) mod worklist_traversal;
+pub mod candidate_cursor;
+pub mod capture_dictionary;
+pub mod capture_walk;
+pub(crate) mod column_access;
+pub(crate) mod line_fit;
+pub mod occurrence_sink;
+/// Built-in operator behavior and the contract for replacement collections.
+pub mod operator_bindings;
+/// Share a selected collection across catalog and worker calls.
+pub mod operator_selection;
+pub(crate) mod ordered_dfs_execution;
+/// Bind ordered traversal to an open pair and caller-owned storage.
+pub mod ordered_dfs_kernel;
+pub mod ordered_match_groups;
+/// Merge ordered key streams on the worker.
+pub mod ordered_match_keys;
+pub mod ordered_pair;
+pub mod output_binding;
+/// Built-in base, literal rows, and union output policy selection.
+pub mod output_policies;
+pub mod paired_columns;
+/// Row and column streams supplied to the selected output.
+pub mod row_write;
+/// Compile the candidate source for each predicate.
+pub mod select_execution;
+pub(crate) mod span_endpoints;
+pub(crate) mod span_interval;
+pub mod worklist_columns;
+pub(crate) mod worklist_execution;
+pub mod worklist_lattice;
+pub mod worklist_traversal;

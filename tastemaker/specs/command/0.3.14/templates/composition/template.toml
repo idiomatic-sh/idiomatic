@@ -1,0 +1,59 @@
+description = "Forward the caller’s selected workflow, settings and output to the command factory."
+why = "Production and substitution tests call the same build function. The command factory receives every supplied input exactly once."
+content = '''
+//! Composition root for `{{ resource }} {{ part }}`.
+{% if scaffold | default(false) %}
+//! Carry opened connections in the supplied settings when this operation needs clients.
+use super::interface::{Output, Settings, {{ part | pascal }}CommandServicePort};
+compile_error!("TM: import the inbound {{ part | pascal }}UseCase contract");
+{%- endif %}
+
+pub(crate) fn build(
+    operation: impl {{ part | pascal }}UseCase,
+    settings: Settings,
+    output: Output,
+) -> impl {{ part | pascal }}CommandServicePort {
+    super::factory::new(operation, settings, output)
+}
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource name." }
+part = { type = "identifier", from = "directory-name", description = "The command name." }
+
+[[scenarios]]
+id = 'composition-passes'
+scenario = 'Composition takes the prepared output and keeps the workflow chosen at startup.'
+given.file = 'src/resources/query/run/composition.rs'
+given.params = { resource = 'query', part = 'run' }
+given.files.'src/resources/query/run/composition.rs' = '''
+//! Wiring for `query run`.
+use super::interface::{Output, RunCommandServicePort, Settings};
+use queries::interface::RunUseCase;
+
+pub(crate) fn build(operation: impl RunUseCase, settings: Settings, output: Output) -> impl RunCommandServicePort {
+    super::factory::new(operation, settings, output)
+}
+'''
+
+[[scenarios]]
+id = 'composition-missing'
+scenario = 'A missing composition file fails.'
+given.file = 'src/resources/query/run/composition.rs'
+given.params = { resource = 'query', part = 'run' }
+then.findings = [
+  { rule = 'composition#count', path = '.' },
+]
+
+[[scenarios]]
+id = "missing-build"
+scenario = "Imports alone cannot supply the command builder."
+given.file = "src/resources/query/run/composition.rs"
+given.params = { resource = "query", part = "run" }
+given.files.'src/resources/query/run/composition.rs' = '''
+//! Wiring for `query run`.
+use super::interface::{Output, RunCommandServicePort, Settings};
+use queries::interface::RunUseCase;
+
+'''
+then.findings = [{ rule = "composition#template", path = "src/resources/query/run/composition.rs" }]

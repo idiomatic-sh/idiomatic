@@ -1,9 +1,13 @@
-//! Contract for the `conditions` domain concept.
-
+//! Read requested Cargo platform conditions.
 use super::types::PlatformCondition;
+use crate::domain::paths::types::Asked;
+use crate::domain::rust_targets::types::Platform;
+use std::collections::BTreeSet;
 
-/// Operations over Cargo dependency platform conditions.
-pub(crate) trait Conditions {
-    /// Returns the empty platform condition used for unconditional dependencies.
+/// Platform condition policy for project discovery.
+pub(crate) trait ConditionsServicePort {
+    /// An omitted platform includes every target.
     fn unconditional(&self) -> PlatformCondition;
+    /// Take outstanding platforms in stable order, preserving settled answers.
+    fn pending(&self, asked: &mut Asked<Platform, PlatformCondition>) -> BTreeSet<Platform>;
 }

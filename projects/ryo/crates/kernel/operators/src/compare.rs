@@ -1,16 +1,18 @@
 //! Binds scalar predicates to worker resources and evaluates them against typed cells.
 /// Registered scalar function implementations.
-pub(crate) mod collections;
+pub mod collections;
 pub(crate) mod constants;
+pub mod factory;
 pub mod interface;
-pub(crate) mod schema;
-pub mod service;
+/// Cells, spellings and cache lookups shared with scalar evaluators.
+pub mod schema;
+mod service;
 #[cfg(test)]
-mod service_test;
+pub(crate) mod service_test;
 pub mod types;
 
-/// Internal scalar comparison sub-concepts.
-pub(crate) mod concepts;
+/// scalar comparison sub-concepts.
+pub mod concepts;
 #[cfg(test)]
 mod schema_test;
 #[cfg(test)]

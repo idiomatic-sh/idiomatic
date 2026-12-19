@@ -1,7 +1,9 @@
-//! Private parser diagnostic storage and query-name helpers.
+//! Parser diagnostic storage and syntax-error row projection.
 
 pub(crate) mod constants;
-pub(crate) mod service;
+pub mod factory;
+pub mod interface;
+mod service;
 #[cfg(test)]
 mod service_test;
 pub(crate) mod types;

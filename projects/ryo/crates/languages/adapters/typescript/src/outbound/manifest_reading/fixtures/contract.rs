@@ -1,11 +1,14 @@
 //! Every project parser accepts an empty package and rejects truncated JSON.
-
-use super::super::interface::ManifestReadingPort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
+use super::super::interface::ManifestReadingOutboundPort;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::packages::interface::PackageLocationsServicePort as _;
 use crate::domain::packages::types::{Catalog, CatalogTable, Declared, RepositoryPath};
-use ryo_language::{FilePath, ManifestFile, ManifestText};
+use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use crate::outbound::manifest_reading::types::ManifestRequest;
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
 use std::collections::BTreeMap;
 
 /// The text of the manifest a row hands the adapter.
@@ -45,21 +48,22 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Checks `adapter` against the port's contract: the shared rows, a claim, and facts about the package beside the manifest read.
-pub(crate) fn check(adapter: &impl ManifestReadingPort) {
+pub(crate) fn check(adapter: &impl ManifestReadingOutboundPort) {
     let subject = |text: Input| {
         adapter
-            .declared(&ManifestFile {
-                path: FilePath::from("package.json".to_owned()),
-                text: ManifestText::from(text.to_owned()),
+            .declared(ManifestRequest {
+                manifest: &ManifestFile {
+                    path: FilePath::from("package.json".to_owned()),
+                    text: ManifestText::from(text.to_owned()),
+                },
+                candidates: &[],
             })
             .map_err(|error| match error {
-                crate::outbound::manifest_reading::errors::ManifestReadingError::Unreadable(
-                    _message,
-                ) => (),
+                ManifestReadingError::Unreadable(_message) => (),
             })
     };
-    run(CASES, Word::Succeeds, subject);
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Refuses, subject);
     // An adapter claims manifest files, and its facts are about a package manifest in the directory of the one it read.
     assert!(
         !adapter.claims().is_empty(),
@@ -69,9 +73,11 @@ pub(crate) fn check(adapter: &impl ManifestReadingPort) {
         path: FilePath::from("packages/core/package.json".to_owned()),
         text: ManifestText::from("{}".to_owned()),
     };
+    let paths = crate::fixtures::contracts::packages();
     assert_eq!(
-        PackagesService.directory(RepositoryPath(&adapter.about(&manifest).0)),
-        PackagesService.directory(RepositoryPath(manifest.path.as_ref())),
+        paths.directory(RepositoryPath(&adapter.about(&manifest).0)),
+        paths.directory(RepositoryPath(manifest.path.as_ref())),
         "the facts of a manifest are about a package manifest in its own directory"
     );
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

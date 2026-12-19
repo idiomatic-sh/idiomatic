@@ -1,8 +1,10 @@
 //! The `language` service's cases.
-
-use super::service::reads;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::{Recognition, SourcePath};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::Recognition;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 
 /// A path.
 type Input = &'static str;
@@ -41,10 +43,23 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Evaluates whether `path` is recognized as Markdown.
 fn subject(path: Input) -> Value {
-    reads(SourcePath::from(path)) == Recognition::Reads
+    super::factory::new(QuietKit).recognizes(SourcePath::from(path)) == Recognition::Reads
+}
+
+/// A native suffix followed by another extension no longer matches.
+fn check(service: &impl LanguageServicePort) {
+    assert_eq!(
+        service.recognizes(SourcePath::from("guide.md")),
+        Recognition::Reads
+    );
+    assert_eq!(
+        service.recognizes(SourcePath::from("guide.md.txt")),
+        Recognition::Declines
+    );
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

@@ -1,23 +1,48 @@
 //! Verify scalar expression binding resolves columns, literals, and patterns.
-use super::service::bind_pure;
-use crate::compare::types::{
-    ExpressionColumn, Function, FunctionCall, PlanConstant, PlanExpression, Scalar, SourceAlias,
+use self::literals::fixtures::CompilerRequest;
+use super::interface::BindingServicePort;
+use super::types::FoldedPredicate;
+use crate::compare::collections::functions::interface::FunctionKind;
+use crate::compare::concepts::binding::schema::{
+    BoundColumns, LiteralPatterns, SelectBindStep, SelectBinder,
 };
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
+use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
+use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort as _;
+use crate::compare::concepts::glob_pattern::types::GlobText;
+use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
+use crate::compare::concepts::scalar_evaluation::service_test::CellWorker;
+use crate::compare::concepts::scalar_literals::interface::ScalarLiteralsServicePort as _;
+use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort as _;
+use crate::compare::schema::ScalarCell;
+use crate::compare::types::BuiltScalar;
+use crate::compare::types::{AnswerScope, BoundComparison, BoundPredicate, PlanNumber};
+use crate::compare::types::{
+    Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, Membership,
+    MembershipList, PlanConstant, PlanExpression, PredicateOutcome, RowComparison, Scalar,
+    SourceAlias,
+};
+use crate::operator_catalog::collections::operators::select::types::Candidates;
+use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
+use crate::operator_catalog::errors::InvalidPatternFault;
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_symbols::{FrozenDictionary, intern::service::layer};
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use crate::run::service_test::Calls;
+use crate::test_worker::Context;
+use crate::{
+    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectedColumns, operator_catalog::types::SelectArguments,
+};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
-/// Minimal `ScalarWords` implementation for binding unit tests.
-struct TestWords(ryo_symbols::Dictionary);
-
-impl super::interface::ScalarWords for TestWords {
-    fn path(&self, _file: ryo_table::CellWord) -> ryo_symbols::TextBytes<'_> {
-        b"".as_slice().into()
-    }
-    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary {
-        &mut self.0
-    }
-}
+mod literals;
 
 #[test]
 fn binds_columns_literals_and_patterns() {
@@ -27,7 +52,7 @@ fn binds_columns_literals_and_patterns() {
     }]);
     let shapes = [&shape];
     let aliases = [SourceAlias::Unwritten];
-    let mut symbols = layer(&FrozenDictionary::default());
+    let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let mut admission = None;
     let expr = PlanExpression::Call(FunctionCall {
         function: Function::Matches,
@@ -39,8 +64,12 @@ fn binds_columns_literals_and_patterns() {
             PlanExpression::Literal(PlanConstant::Text(String::from("^a+$").into())),
         ],
     });
-    let bound = bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
-        .expect("valid pattern binds");
+    let bound = PureBinder::new(
+        crate::kernel_fixture::symbols(Off),
+        crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off),
+    )
+    .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
+    .expect("valid pattern binds");
     assert!(matches!(bound, Scalar::Test(..)));
     assert!(admission.is_none());
 
@@ -54,21 +83,21 @@ fn binds_columns_literals_and_patterns() {
             PlanExpression::Literal(PlanConstant::Text(String::from("[unclosed").into())),
         ],
     });
-    let deferred = bind_pure(&bad, &shapes, aliases.iter(), &mut symbols, &mut admission)
-        .expect("invalid regex is deferred to reached rows");
+    let deferred = PureBinder::new(
+        crate::kernel_fixture::symbols(Off),
+        crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off),
+    )
+    .bind_pure(&bad, &shapes, aliases.iter(), &mut symbols, &mut admission)
+    .expect("invalid regex is deferred to reached rows");
     assert!(matches!(deferred, Scalar::RejectedPattern(..)));
     assert!(matches!(
         admission.as_deref(),
-        Some(OperatorFault::InvalidPattern { .. })
+        Some(OperatorFault::InvalidPattern(_))
     ));
 }
 
 #[test]
 fn folds_28_leaf_or_into_one_member_set_and_candidate() {
-    use crate::compare::types::{Comparator, ExpressionPair, Membership, RowComparison};
-    use crate::operator_catalog::collections::operators::select::types::Candidates;
-    use crate::operator_catalog::concepts::select_execution::service::candidates;
-
     let shape = Shape::from(vec![
         ShapeColumn {
             name: String::from("id").into(),
@@ -81,7 +110,7 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
     ]);
     let shapes = [&shape];
     let aliases = [SourceAlias::Unwritten];
-    let mut symbols = layer(&FrozenDictionary::default());
+    let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let mut admission = None;
 
     let leaf = |idx: usize| {
@@ -104,8 +133,12 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
         });
     }
 
-    let bound = bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
-        .expect("28-leaf Or binds");
+    let bound = PureBinder::new(
+        crate::kernel_fixture::symbols(Off),
+        crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off),
+    )
+    .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
+    .expect("28-leaf Or binds");
     assert!(admission.is_none());
     let Scalar::MemberSet(left, CellKind::Symbol, set, Membership::Inside) = &bound else {
         panic!("expected folded Scalar::MemberSet, got {bound:?}");
@@ -116,7 +149,8 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
             if usize::from(*src) == 0 && u32::from(*col) == 1
     ));
     assert_eq!(set.words.len(), 28);
-    let cand = candidates(&bound, 1.into());
+    let cand = crate::operator_catalog::concepts::select_execution::factory::new(Off)
+        .plan_candidates(&bound, 1.into());
     let Candidates::Member { column, keys } = cand else {
         panic!("expected Candidates::Member, got {cand:?}");
     };
@@ -126,12 +160,6 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
 
 #[test]
 fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
-    use crate::compare::schema::ScalarCell;
-    use crate::compare::service::{evaluate_member_set, verdict};
-    use crate::compare::types::{
-        Comparator, ExpressionPair, Membership, PredicateOutcome, RowComparison,
-    };
-
     let shape = Shape::from(vec![
         ShapeColumn {
             name: String::from("kind").into(),
@@ -144,7 +172,7 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
     ]);
     let shapes = [&shape];
     let aliases = [SourceAlias::Unwritten];
-    let mut symbols = layer(&FrozenDictionary::default());
+    let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let mut admission = None;
 
     let ne_text = |name: &str| {
@@ -180,8 +208,12 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
         })),
     });
 
-    let bound = bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
-        .expect("And of NotEqual binds");
+    let bound = PureBinder::new(
+        crate::kernel_fixture::symbols(Off),
+        crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off),
+    )
+    .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
+    .expect("And of NotEqual binds");
     let Scalar::And(left, right) = &bound else {
         panic!("expected And(MemberSet, eq_kind), got {bound:?}");
     };
@@ -196,26 +228,395 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
     ));
 
     // Verify u64::MAX (absent) fails OutsidePresent (matching `col != lit`) while holding Outside (`not in`).
-    let mut res = TestWords(symbols);
+    let mut res = Context {
+        dictionaries: crate::kernel_fixture::symbols(Off),
+        dictionary: symbols,
+        rendered: BTreeMap::new(),
+        bytes: Vec::new(),
+    };
+    let worker = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
+    let cells = CellWorker::from(&worker);
+    let mut res = cells.loan(&mut res);
     let null_cell = ScalarCell(CellKind::Symbol, u64::MAX.into());
     assert_eq!(
-        verdict(evaluate_member_set(
+        PredicateOutcome::from(res.evaluate_member_set(
             null_cell,
             CellKind::Symbol,
             set,
             Membership::OutsidePresent,
-            &mut res,
         )),
         PredicateOutcome::Fails
     );
     assert_eq!(
-        verdict(evaluate_member_set(
+        PredicateOutcome::from(res.evaluate_member_set(
             null_cell,
             CellKind::Symbol,
             set,
             Membership::Outside,
-            &mut res,
         )),
         PredicateOutcome::Holds
     );
+}
+
+impl From<&SelectBindStep> for CompilerRequest {
+    fn from(step: &SelectBindStep) -> Self {
+        match step {
+            SelectBindStep::Done(bound) => Self::Completed {
+                value: if let Scalar::Value(kind, word) = bound.condition {
+                    Some(ScalarCell(kind, word))
+                } else {
+                    None
+                },
+                width: match &bound.columns {
+                    BoundColumns::All => None,
+                    BoundColumns::Items(items) => Some(items.len()),
+                },
+                admission: bound.admission.as_deref().cloned(),
+            },
+            SelectBindStep::NeedGlobs(patterns) => Self::Globs(patterns.clone()),
+            SelectBindStep::NeedLiteral(function, literal) => {
+                Self::Literal(*function, literal.clone())
+            }
+        }
+    }
+}
+
+#[test]
+fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
+    let kit = Recorder::default();
+    let words = Recorder::default();
+    check(
+        &super::factory::new(kit.clone(), crate::kernel_fixture::symbols(words.clone())),
+        &words,
+    );
+    let snapshot = kit.snapshot().expect("binding faults close their own call");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::compare::concepts::binding::service::bind_select_step"];
+    assert_eq!(point.calls, 6);
+    assert_eq!(point.outcomes["Done"], 1);
+    assert_eq!(point.outcomes["NeedGlobs"], 2);
+    assert_eq!(point.outcomes["Failed"], 3);
+}
+
+fn check(service: &impl BindingServicePort, words: &Recorder) {
+    let seed = crate::kernel_fixture::symbols(Off);
+    let mut base = seed.layer(&FrozenDictionary::default());
+    let inherited = b"beta".as_slice().into();
+    let known = seed.intern(&mut base, inherited);
+    let mut symbols = service.literals().layer(&seed.freeze(base));
+    let text = b"alpha".as_slice().into();
+    assert_eq!(service.literals().intern(&mut symbols, text), 1.into());
+    assert_eq!(service.literals().intern(&mut symbols, inherited), known);
+    assert_eq!(words, &Calls("symbols.intern", 2));
+    let literal =
+        |value: &str| PlanExpression::Literal(PlanConstant::Text(value.to_owned().into()));
+    let args = SelectArguments {
+        sources: vec![],
+        columns: SelectedColumns::All,
+        condition: RowCondition::Tested(
+            PlanExpression::Call(FunctionCall {
+                function: Function::GlobAny,
+                arguments: vec![
+                    literal("alpha"),
+                    PlanExpression::List(vec![literal("a*"), literal("*ha")]),
+                ],
+            })
+            .into(),
+        ),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    };
+    let mut binder = SelectBinder::from(&args);
+    assert_eq!(
+        service
+            .bind_select_step(
+                &mut binder,
+                Some(Err(OperatorFault::NotRun)).into(),
+                &[],
+                &mut symbols
+            )
+            .map(|step| CompilerRequest::from(&step)),
+        Err(OperatorFault::WrongBinding)
+    );
+    let mut active = SelectBinder::from(&args);
+    assert_eq!(
+        service
+            .bind_select_step(&mut active, None.into(), &[], &mut symbols)
+            .map(|step| CompilerRequest::from(&step)),
+        Ok(CompilerRequest::Globs(vec![
+            "a*".to_owned().into(),
+            "*ha".to_owned().into()
+        ]))
+    );
+    assert_eq!(
+        service
+            .bind_select_step(
+                &mut active,
+                Some(Err(OperatorFault::NotRun)).into(),
+                &[],
+                &mut symbols
+            )
+            .map(|step| CompilerRequest::from(&step)),
+        Err(OperatorFault::NotRun)
+    );
+    assert!(active.admission.is_none());
+    let mut deferred = SelectBinder::from(&args);
+    deferred.admission = Some(Box::new(OperatorFault::SourceNotText));
+    assert_eq!(
+        service
+            .bind_select_step(&mut deferred, None.into(), &[], &mut symbols)
+            .map(|step| CompilerRequest::from(&step)),
+        Ok(CompilerRequest::Globs(vec![
+            "a*".to_owned().into(),
+            "*ha".to_owned().into()
+        ]))
+    );
+    assert_eq!(
+        service
+            .bind_select_step(
+                &mut deferred,
+                Some(Err(OperatorFault::NotRun)).into(),
+                &[],
+                &mut symbols
+            )
+            .map(|step| CompilerRequest::from(&step)),
+        Err(OperatorFault::SourceNotText)
+    );
+    assert!(deferred.admission.is_none());
+
+    let every = SelectArguments {
+        condition: RowCondition::Every,
+        ..args
+    };
+    let mut all = SelectBinder::from(&every);
+    assert_eq!(
+        service
+            .bind_select_step(&mut all, None.into(), &[], &mut symbols)
+            .map(|step| CompilerRequest::from(&step)),
+        Ok(CompilerRequest::Completed {
+            value: Some(ScalarCell(CellKind::Flag, 1_u64.into())),
+            width: None,
+            admission: None
+        })
+    );
+}
+
+/// Test binding with the supplied dictionary and scalar services.
+pub(crate) struct PureBinder<C, Words> {
+    dictionaries: Words,
+    functions: C,
+}
+impl<C, Words> PureBinder<C, Words> {
+    /// Keep both services together while binding the expression.
+    pub(crate) fn new(dictionaries: Words, functions: C) -> Self {
+        Self {
+            dictionaries,
+            functions,
+        }
+    }
+}
+
+impl<C: ScalarDispatchServicePort + GlobCompilerServicePort, Words: InternServicePort>
+    PureBinder<C, Words>
+{
+    /// Bind a call expression using pure literal compilation (for unit tests).
+    fn bind_pure_call<'a>(
+        &self,
+        expression: &FunctionCall,
+        shapes: &[&Shape],
+        aliases: &(impl Iterator<Item = &'a SourceAlias> + Clone),
+        symbols: &mut Dictionary,
+        admission: &mut Option<Box<OperatorFault>>,
+    ) -> Result<Scalar, OperatorFault> {
+        let bound = if expression.function == Function::GlobAny
+            && let [left, PlanExpression::List(items)] = &*expression.arguments
+        {
+            let LiteralPatterns(patterns) = LiteralPatterns::try_from(items.as_slice())?;
+            let program = self
+                .functions
+                .glob_compiler()
+                .compile_globs(patterns.iter().map(|pattern| GlobText(pattern.as_ref())));
+            Ok(Scalar::Test(
+                BoundComparison(BoundPredicate::Globs(program)),
+                Box::new(self.bind_pure(left, shapes, aliases.clone(), symbols, admission)?),
+                AnswerScope::Shared,
+            ))
+        } else if matches!(
+            FunctionKind::from(expression.function),
+            FunctionKind::Predicate
+        ) && let [left, PlanExpression::Literal(PlanConstant::Text(right))] =
+            &*expression.arguments
+        {
+            self.functions
+                .bind_literal(expression.function, right.as_ref().as_bytes().into())
+                .and_then(|test| {
+                    Ok(Scalar::Test(
+                        test,
+                        Box::new(self.bind_pure(
+                            left,
+                            shapes,
+                            aliases.clone(),
+                            symbols,
+                            admission,
+                        )?),
+                        AnswerScope::Shared,
+                    ))
+                })
+        } else {
+            let mut arguments = Vec::with_capacity(expression.arguments.len());
+            for value in &expression.arguments {
+                arguments.push(self.bind_pure(
+                    value,
+                    shapes,
+                    aliases.clone(),
+                    symbols,
+                    admission,
+                )?);
+            }
+            Ok(Scalar::Call(expression.function, arguments))
+        };
+        match bound {
+            Err(OperatorFault::InvalidPattern(detail))
+                if expression.function == Function::Matches =>
+            {
+                let InvalidPatternFault { pattern, reason } = *detail;
+                let _first = admission.get_or_insert_with(|| {
+                    Box::new(OperatorFault::InvalidPattern(Box::new(
+                        InvalidPatternFault {
+                            pattern: pattern.clone(),
+                            reason: reason.clone(),
+                        },
+                    )))
+                });
+                let mut arguments = Vec::with_capacity(expression.arguments.len());
+                for value in &expression.arguments {
+                    arguments.push(self.bind_pure(
+                        value,
+                        shapes,
+                        aliases.clone(),
+                        symbols,
+                        admission,
+                    )?);
+                }
+                Ok(Scalar::RejectedPattern(
+                    pattern,
+                    Arc::new(reason),
+                    arguments,
+                ))
+            }
+            other => other,
+        }
+    }
+    /// Resolve column aliases and bind literal patterns using pure literal compilation (for unit tests).
+    pub(crate) fn bind_pure<'a>(
+        &self,
+        expr: &PlanExpression,
+        shapes: &[&Shape],
+        aliases: impl Iterator<Item = &'a SourceAlias> + Clone,
+        symbols: &mut Dictionary,
+        admission: &mut Option<Box<OperatorFault>>,
+    ) -> Result<Scalar, OperatorFault> {
+        self.bind_pure_raw(expr, shapes, aliases, symbols, admission)
+            .map(|expression| FoldedPredicate::from(expression).0)
+    }
+    /// Inner recursive helper for `bind_pure` before folding membership operands.
+    fn bind_pure_raw<'a>(
+        &self,
+        expr: &PlanExpression,
+        shapes: &[&Shape],
+        aliases: impl Iterator<Item = &'a SourceAlias> + Clone,
+        symbols: &mut Dictionary,
+        admission: &mut Option<Box<OperatorFault>>,
+    ) -> Result<Scalar, OperatorFault> {
+        Ok(match expr {
+            PlanExpression::Column(reference) => {
+                return self.column(reference, shapes, aliases, symbols);
+            }
+            PlanExpression::Literal(PlanConstant::Text(text)) => {
+                self.literal(symbols, text.as_ref().as_bytes().into())
+            }
+            PlanExpression::Number(PlanNumber::Whole(number))
+            | PlanExpression::Literal(PlanConstant::Number(PlanNumber::Whole(number))) => {
+                Scalar::Value(
+                    CellKind::Number,
+                    (i64::from(*number).cast_unsigned()).into(),
+                )
+            }
+            PlanExpression::Compare(cmp) => Scalar::Compare(
+                cmp.comparator,
+                Box::new(self.bind_pure_raw(
+                    &cmp.left,
+                    shapes,
+                    aliases.clone(),
+                    symbols,
+                    admission,
+                )?),
+                Box::new(self.bind_pure_raw(&cmp.right, shapes, aliases, symbols, admission)?),
+            ),
+            PlanExpression::And(pair) => Scalar::And(
+                Box::new(self.bind_pure_raw(
+                    &pair.left,
+                    shapes,
+                    aliases.clone(),
+                    symbols,
+                    admission,
+                )?),
+                Box::new(self.bind_pure_raw(&pair.right, shapes, aliases, symbols, admission)?),
+            ),
+            PlanExpression::Or(pair) => Scalar::Or(
+                Box::new(self.bind_pure_raw(
+                    &pair.left,
+                    shapes,
+                    aliases.clone(),
+                    symbols,
+                    admission,
+                )?),
+                Box::new(self.bind_pure_raw(&pair.right, shapes, aliases, symbols, admission)?),
+            ),
+            PlanExpression::Not(operand) => Scalar::Not(Box::new(
+                self.bind_pure_raw(operand, shapes, aliases, symbols, admission)?,
+            )),
+            PlanExpression::In(pair) | PlanExpression::NotIn(pair) => {
+                let PlanExpression::List(items) = pair.right.as_ref() else {
+                    return Err(OperatorFault::WrongBinding);
+                };
+                let left =
+                    self.bind_pure_raw(&pair.left, shapes, aliases.clone(), symbols, admission)?;
+                let mut bound_items = Vec::with_capacity(items.len());
+                for item in items {
+                    bound_items.push(self.bind_pure_raw(
+                        item,
+                        shapes,
+                        aliases.clone(),
+                        symbols,
+                        admission,
+                    )?);
+                }
+                BuiltScalar::from(MembershipList {
+                    subject: left,
+                    items: bound_items,
+                    membership: if matches!(expr, PlanExpression::NotIn(_)) {
+                        Membership::Outside
+                    } else {
+                        Membership::Inside
+                    },
+                })
+                .0
+            }
+            PlanExpression::Call(expression) => {
+                return self.bind_pure_call(expression, shapes, &aliases, symbols, admission);
+            }
+            PlanExpression::List(_)
+            | PlanExpression::Literal(_)
+            | PlanExpression::Number(PlanNumber::Fraction(_)) => {
+                return Err(OperatorFault::WrongBinding);
+            }
+        })
+    }
+}
+
+impl<I, Words: InternServicePort> BindingWordsServicePort for PureBinder<I, Words> {
+    type Words = Words;
+    fn literals(&self) -> &Words {
+        &self.dictionaries
+    }
 }

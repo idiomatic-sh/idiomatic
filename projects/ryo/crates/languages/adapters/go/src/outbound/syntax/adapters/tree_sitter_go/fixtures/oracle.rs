@@ -3,9 +3,9 @@
 //! `output.txt` states them, against the rows of the relations that read them. A reader that loses, adds or misreads one is a difference.
 
 use crate::fixtures::contract::OracleRows;
-use crate::fixtures::decode::{Cell, Point};
+use crate::lib_test::observe::{Cell, Point};
 use ryo_language::Relation;
-
+use std::path::Path;
 /// What the dump states of a relation: the word its lines start with, and where the cells it states are in a row, in the order it
 /// states them.
 struct Fact {
@@ -79,8 +79,7 @@ const UNPINNED: &str =
 
 /// Loads the pinned `go/ast` dump from `tests/fixtures/standard/output.txt`.
 fn load_dump() -> String {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard/output.txt");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard/output.txt");
     let read = std::fs::read_to_string(&path);
     assert!(read.is_ok(), "failed to read {}: {read:?}", path.display());
     read.unwrap_or_default()

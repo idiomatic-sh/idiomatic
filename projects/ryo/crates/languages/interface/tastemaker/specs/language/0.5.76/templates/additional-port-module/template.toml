@@ -1,0 +1,36 @@
+description = "Declare the provider port's interface, adapters and shared test fixtures."
+why = "The port owns its contract and adapter registry. Optional data and errors stay local to providers that need them."
+content = '''
+//! Provider port and its implementations.
+
+pub(crate) mod adapters;
+pub(crate) mod interface;
+
+#[cfg(test)]
+pub(crate) mod fixtures;
+'''
+
+[given]
+file = "src/outbound/archive.rs"
+
+[[scenarios]]
+id = "local-types"
+scenario = "A port can also define its own request types."
+given.files.'src/outbound/archive.rs' = '''
+pub(crate) mod adapters;
+pub(crate) mod interface;
+pub(crate) mod types;
+#[cfg(test)]
+pub(crate) mod fixtures;
+'''
+then.findings = []
+
+[[scenarios]]
+id = "missing-registry"
+scenario = "A port cannot leave its selected implementations out of the crate."
+given.files.'src/outbound/archive.rs' = '''
+pub(crate) mod interface;
+#[cfg(test)]
+pub(crate) mod fixtures;
+'''
+then.findings = [{ rule = "additional-port-module#template", path = "src/outbound/archive.rs" }]

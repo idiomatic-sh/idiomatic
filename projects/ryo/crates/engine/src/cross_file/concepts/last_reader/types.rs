@@ -1,17 +1,19 @@
 //! Last-reader bookkeeping types (`WorkScope`, `ReaderItem`, `ReaderUsage`, `ReaderTracker`).
 
 use crate::cross_file::concepts::joined::types::{BlockKey, FrontierSlotKey};
-use crate::scan::concepts::outcomes::types::BindingPlace;
+use crate::scan::types::BindingPlace;
+
 use crate::scan::types::RequestPlace;
 use rustc_hash::FxHashMap;
-use ryo_language::FilePath;
-use ryo_relations::FileId;
-use ryo_table::Count;
+use ryo_language::author::types::FilePath;
+use ryo_relations::cells::types::FileId;
+use ryo_table::table::types::Count;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 
 /// Whether more than one work item shares a [`WorkScope`] and may reuse evaluations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RepeatEligibility {
+pub enum RepeatEligibility {
     /// Only one work item uses this scope.
     Single,
     /// Two or more work items share this scope.
@@ -20,7 +22,7 @@ pub(crate) enum RepeatEligibility {
 
 /// Repeat-eligibility scope key identifying `(binding, inventory_list, admitted_files_list)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct WorkScope {
+pub struct WorkScope {
     /// Canonical binding ordinal.
     pub binding: BindingPlace,
     /// Interned inventory path list ordinal.
@@ -29,8 +31,9 @@ pub(crate) struct WorkScope {
     pub files: Count,
 }
 
-/// Input work descriptor consumed by [`super::service::LastReaderService::count_readers`].
-pub(crate) struct ReaderItem<'a> {
+/// Input work descriptor consumed by [`super::interface::LastReaderServicePort::count_readers`].
+#[derive(Debug)]
+pub struct ReaderItem<'a> {
     /// Canonical binding place for this rule.
     pub binding: BindingPlace,
     /// Request ordinal.
@@ -45,7 +48,7 @@ pub(crate) struct ReaderItem<'a> {
 
 /// Frontier slots and carried blocks read by one cross-file work item.
 #[derive(Debug, Default)]
-pub(crate) struct ReaderUsage {
+pub struct ReaderUsage {
     /// Whether this work item's reader counts have already been released.
     pub released: AtomicBool,
     /// Frontier slots consulted by this work item.
@@ -54,10 +57,23 @@ pub(crate) struct ReaderUsage {
     pub blocks: Vec<BlockKey>,
 }
 
+/// Retained cut frontier or carried block slot borrowed from [`super::interface::HandoverRetentionServicePort`].
+#[derive(Debug)]
+pub enum RetainedSlot<T> {
+    /// Handle is still live and retained until its final reader releases it.
+    Live(RetainedHandle<T>),
+    /// Handle has already been released by its final reader or `release_all`.
+    Released,
+}
+
+/// Shared reference handle keeping a retained frontier or carried block alive during use.
+#[derive(Debug)]
+pub struct RetainedHandle<T>(pub Arc<T>);
+
 /// Thread-safe reference counts across all requests in a call so carried tables release
 /// immediately inside shard execution after their final reader finishes.
 #[derive(Debug, Default)]
-pub(crate) struct ReaderTracker {
+pub struct ReaderTracker {
     /// Scope assigned to each work item index.
     pub scopes: Vec<WorkScope>,
     /// Distinct work items sharing each [`WorkScope`].

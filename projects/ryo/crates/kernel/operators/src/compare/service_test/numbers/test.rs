@@ -1,17 +1,22 @@
 //! Signed build-139 scalar results for the complete migrated numeric operand sets.
 #![cfg(test)]
-use crate::compare::service::{CompareService, holds};
-use crate::{Compare as _, Function, PredicateOutcome};
+use crate::{
+    compare::interface::CompareServicePort as _, compare::types::Function,
+    compare::types::PredicateOutcome,
+};
 use instrumentation::Off;
+
 const ORIGINAL: &str = "crates/ryo/crates/operators/src/domain/numeric_values/service_test.rs";
 
 #[test]
 fn integer_float_and_wide_mixed_ordering_is_exact() {
-    let service = CompareService::new(Off);
+    let service = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     let evaluate = |left: &str, right: &str| {
         service
             .bind(Function::NumericGreaterOrEqual, right.as_bytes().into())
-            .is_ok_and(|test| holds(&test, left.as_bytes().into()) == PredicateOutcome::Holds)
+            .is_ok_and(|test| {
+                PredicateOutcome::from((&test, left.as_bytes().into())) == PredicateOutcome::Holds
+            })
     };
     let rows = [
         ("0", "-0", [true, true]),
@@ -91,11 +96,13 @@ fn integer_float_and_wide_mixed_ordering_is_exact() {
 }
 #[test]
 fn a_wider_integer_than_binary64_orders_against_its_extremes() {
-    let service = CompareService::new(Off);
+    let service = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     let evaluate = |left: &str, right: &str| {
         service
             .bind(Function::NumericGreaterOrEqual, right.as_bytes().into())
-            .is_ok_and(|test| holds(&test, left.as_bytes().into()) == PredicateOutcome::Holds)
+            .is_ok_and(|test| {
+                PredicateOutcome::from((&test, left.as_bytes().into())) == PredicateOutcome::Holds
+            })
     };
     let rows = [
         (
@@ -122,11 +129,13 @@ fn a_wider_integer_than_binary64_orders_against_its_extremes() {
 }
 #[test]
 fn nan_never_forms_an_ordered_pair() {
-    let service = CompareService::new(Off);
+    let service = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     let evaluate = |left: &str, right: &str| {
         service
             .bind(Function::NumericGreaterOrEqual, right.as_bytes().into())
-            .is_ok_and(|test| holds(&test, left.as_bytes().into()) == PredicateOutcome::Holds)
+            .is_ok_and(|test| {
+                PredicateOutcome::from((&test, left.as_bytes().into())) == PredicateOutcome::Holds
+            })
     };
     let rows = [
         ("NaN", "0", [false, false]),
@@ -146,11 +155,13 @@ fn nan_never_forms_an_ordered_pair() {
 }
 #[test]
 fn existing_whole_numbers_do_not_round_through_float() {
-    let service = CompareService::new(Off);
+    let service = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     let evaluate = |left: &str, right: &str| {
         service
             .bind(Function::NumericGreaterOrEqual, right.as_bytes().into())
-            .is_ok_and(|test| holds(&test, left.as_bytes().into()) == PredicateOutcome::Holds)
+            .is_ok_and(|test| {
+                PredicateOutcome::from((&test, left.as_bytes().into())) == PredicateOutcome::Holds
+            })
     };
     let rows = [
         ("9223372036854775807", "9223372036854775807", [true, true]),
@@ -173,11 +184,13 @@ fn existing_whole_numbers_do_not_round_through_float() {
 }
 #[test]
 fn integer_successor_preserves_sign_and_precision() {
-    let service = CompareService::new(Off);
+    let service = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     let evaluate = |left: &str, right: &str| {
         service
             .bind(Function::IntegerSuccessor, right.as_bytes().into())
-            .is_ok_and(|test| holds(&test, left.as_bytes().into()) == PredicateOutcome::Holds)
+            .is_ok_and(|test| {
+                PredicateOutcome::from((&test, left.as_bytes().into())) == PredicateOutcome::Holds
+            })
     };
     let rows = [
         ("-2", "-1", [true, false, false]),
@@ -218,11 +231,13 @@ fn integer_successor_preserves_sign_and_precision() {
 }
 #[test]
 fn integer_successor_refuses_floats_and_gaps() {
-    let service = CompareService::new(Off);
+    let service = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     let evaluate = |left: &str, right: &str| {
         service
             .bind(Function::IntegerSuccessor, right.as_bytes().into())
-            .is_ok_and(|test| holds(&test, left.as_bytes().into()) == PredicateOutcome::Holds)
+            .is_ok_and(|test| {
+                PredicateOutcome::from((&test, left.as_bytes().into())) == PredicateOutcome::Holds
+            })
     };
     let rows = [
         ("1.0", "2", [false, false, false]),
@@ -248,11 +263,13 @@ fn integer_successor_refuses_floats_and_gaps() {
 }
 #[test]
 fn malformed_source_spellings_never_read() {
-    let service = CompareService::new(Off);
+    let service = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     let evaluate = |left: &str, right: &str| {
         service
             .bind(Function::NumericGreaterOrEqual, right.as_bytes().into())
-            .is_ok_and(|test| holds(&test, left.as_bytes().into()) == PredicateOutcome::Holds)
+            .is_ok_and(|test| {
+                PredicateOutcome::from((&test, left.as_bytes().into())) == PredicateOutcome::Holds
+            })
     };
     let rows = [
         ("", "", [false, false]),

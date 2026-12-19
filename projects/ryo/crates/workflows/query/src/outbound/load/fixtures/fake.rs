@@ -1,47 +1,59 @@
-//! In-memory fake of the `load` port for core unit tests.
-
-use super::super::interface::LoadPort;
+//! In-memory fake of the `load` port and test kernel loader delegation.
+use super::super::interface::LoadOutboundPort;
 use super::super::types::LoadGroups;
-use ryo_programs::{LoadedRules, programs};
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
+use crate::cases_test::catalog;
+use crate::cases_test::loader;
+use instrumentation::{Instruments, Off};
+use ryo_programs::load::interface::LoadServicePort;
+use ryo_programs::load::types::{LoadedRules, ProgramParts, Programs};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
-/// Builds an empty [`LoadedRules`] backed by a valid frozen dictionary and reserved absent word.
-#[must_use = "use the constructed empty LoadedRules in load tests"]
+/// Builds a real `LoadServicePort` backed by the crate's test plan wiring.
+pub(crate) fn real_loader(kit: impl Instruments) -> impl LoadServicePort {
+    loader::load(kit)
+}
+
+/// Builds an empty [`LoadedRules`] value via [`Programs::from`].
+#[must_use = "supply this empty LoadedRules value to a test double"]
 pub(crate) fn empty_loaded_rules() -> LoadedRules {
-    let mut dictionary = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let _empty = dictionary.intern(TextBytes::from(&b""[..]));
-    let absent = dictionary.reserve(TextBytes::from(&b""[..]));
-    let frozen = ryo_symbols::intern::service::freeze(dictionary);
+    let words = catalog::dictionaries(Off);
+    let mut dict = words.layer(&FrozenDictionary::default());
+    let absent = words.reserve(&mut dict, TextBytes::from(&[][..]));
+    let frozen = words.freeze(dict);
     LoadedRules {
-        programs: programs(frozen, absent, Vec::new(), Vec::new()),
+        programs: Programs::from(ProgramParts {
+            symbols: frozen,
+            absent,
+            catalogs: Vec::new(),
+            rules: Vec::new(),
+        }),
         refused: Vec::new(),
     }
 }
 
-/// Genuine in-memory fake implementing [`LoadPort`] with optional scripted responses.
-#[derive(Clone, Debug, Default)]
+/// Deterministic in-memory double of [`LoadOutboundPort`] with scripted FIFO results and call count.
+#[derive(Debug, Default)]
 pub(crate) struct LoadFake {
-    /// Optional scripted per-group answers returned in FIFO order.
-    scripted: Arc<Mutex<VecDeque<LoadedRules>>>,
-    /// Number of groups seen across all `load` calls.
-    groups_loaded: Arc<Mutex<usize>>,
+    scripted: Mutex<VecDeque<LoadedRules>>,
+    groups_loaded: Mutex<usize>,
 }
 
 impl LoadFake {
-    /// Creates an in-memory fake answering one empty [`LoadedRules`] per requested group.
-    #[must_use = "use LoadFake in unit tests"]
+    /// Builds a fake returning empty [`LoadedRules`] for every requested group.
+    #[must_use = "exercise this load fake in tests"]
     pub(crate) fn new() -> Self {
         Self::default()
     }
 
-    /// Creates a fake returning `answers` in FIFO order (falling back to empty rules if exhausted).
-    #[must_use = "use scripted LoadFake in unit tests"]
-    pub(crate) fn scripted(answers: Vec<LoadedRules>) -> Self {
+    /// Builds a fake returning `scripted` results in FIFO order before falling back to empty rules.
+    #[must_use = "exercise this scripted load fake in tests"]
+    pub(crate) fn scripted(scripted: Vec<LoadedRules>) -> Self {
         Self {
-            scripted: Arc::new(Mutex::new(answers.into())),
-            groups_loaded: Arc::new(Mutex::new(0_usize)),
+            scripted: Mutex::new(VecDeque::from(scripted)),
+            groups_loaded: Mutex::new(0_usize),
         }
     }
 
@@ -55,7 +67,7 @@ impl LoadFake {
     }
 }
 
-impl LoadPort for LoadFake {
+impl LoadOutboundPort for LoadFake {
     fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
         let mut count = self
             .groups_loaded

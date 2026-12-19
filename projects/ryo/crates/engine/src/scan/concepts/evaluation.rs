@@ -1,6 +1,8 @@
 //! Per-file evaluation driver, project layout population, and cross-file carry flushing.
 
-pub(crate) mod service;
+pub mod factory;
+pub mod interface;
+mod service;
 #[cfg(test)]
 mod service_test;
-pub(crate) mod types;
+mod types;

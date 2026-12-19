@@ -1,5 +1,5 @@
 description = "Each item's `item_test.rs` runs the collection's shared cases, `contract::check`, when the collection has a `fixtures/contract.rs`."
-why = "A collection is N implementations of one shape, so every item runs the cases the collection states once, as an adapter runs its port's contract; the item's own cases come beside them. A collection with no `fixtures/contract.rs` has no shared cases and its items state their own (`unit-cases`). The call is recognised as a written path call, `…::contract::check(..)` or `check_with(..)`, or a call of the name a file imports that as; a call through a re-export is not seen."
+why = "A collection is N implementations of one shape, so every item runs the cases the collection states once, as an adapter runs its port's contract; the item's own cases come beside them. A collection with no `fixtures/contract.rs` has no shared cases and its items state their own (`unit-cases`). The top-level succeeds test must run unconditionally under cfg(test). It calls the checker directly or runs the subject through run(CASES, Word::Succeeds, subject) or its Ok-wrapped closure. The call is recognised as a written path call, `…::contract::check(..)` or `check_with(..)`, or a call of the name a file imports that as; a call through a re-export is not seen."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -8,7 +8,45 @@ let item-tests = capture(from=files, path="file", pattern="{*root}/collections/{
 let contracts = capture(from=files, path="file", pattern="{*root}/collections/{collection}/fixtures/contract.rs", captures=["root", "collection"]);
 let contract-keys = project(from=contracts, columns=["root", "collection"]);
 let required = select l."file" as "file", l."span" as "span" from item-tests as l join contract-keys as r on l."root" = r."root" and l."collection" = r."collection";
-let path-calls = select l."file" as "file", l."span" as "span", l."target" as "target" from "static-call" as l join "reference" as r on l."file" = r."file" and l."span" = r."span" and l."target" = r."target";
+let edges = select c.parent as parent,n.id as id,n.kind as kind from "syntax-child" as c join tree-nodes as n on c.child=n.id;
+let top = select e.id as id,e.parent as root from edges as e join tree-nodes as n on e.parent=n.id where n.kind="source-file" and e.kind="fn";
+let guarded = select declaration as id,occurrence from "decorates" where glob_any(target,"{ignore,should_panic,cfg}") or (target="cfg_attr" and matches(arguments,",\s*(ignore|should_panic|cfg|cfg_attr)\b"));
+let enabled = select occurrence from "decorates" where target="cfg" and matches(arguments,"\A\s*test\s*\z");
+let gates = antijoin(left=guarded,right=enabled,left-on=["occurrence"],right-on=["occurrence"]);
+let eligible = antijoin(left=top,right=gates,left-on=["root"],right-on=["id"]);
+let live = antijoin(left=eligible,right=gates,left-on=["id"],right-on=["id"]);
+let functions = select f.id as id,f.file as file,f.name as name from live as a join "function" as f on a.id=f.id;
+let blocks = select f.id as owner,e.id as id from functions as f join edges as e on f.id=e.parent where e.kind="block-expr";
+let bodies = select b.owner as owner,e.id as id from blocks as b join edges as e on b.id=e.parent where e.kind="stmt-list";
+let statements = select b.owner as owner,e.id as id,e.kind as kind from bodies as b join edges as e on b.id=e.parent;
+let unguarded = antijoin(left=statements,right=gates,left-on=["id"],right-on=["id"]);
+let expressions = select s.owner as owner,e.id as id,e.kind as kind from unguarded as s join edges as e on s.id=e.parent where s.kind="expr-stmt";
+let direct = union(left=unguarded,right=expressions);
+let invoked = antijoin(left=direct,right=gates,left-on=["id"],right-on=["id"]);
+let sites = select c.owner as owner,e.id as id from invoked as c join edges as e on c.id=e.parent where c.kind="call-expr" and e.kind="path-expr";
+let marked = select declaration as id from "decorates" where target="test";
+let tests = select f.id as id from functions as f join marked as m on f.id=m.id where f.name="succeeds";
+let tested = select s.id as id from sites as s join tests as t on s.owner=t.id;
+let runs = select c.occurrence as id,c.file as file from "static-call" as c join tested as t on c.occurrence=t.id where c.target="run" or ends_with(c.target,"::run");
+let tables = select r.id as id,r.file as file from runs as r join "call-argument" as a on r.id=a.call where a.position=0 and a.passes="CASES";
+let words = select r.id as id,r.file as file,a.expression as expr from tables as r join "call-argument" as a on r.id=a.call where a.position=1;
+let paths = select w.id as id,w.file as file,e.id as path from words as w join edges as e on w.expr=e.parent where e.kind="path";
+let positive = select p.id as id,p.file as file from paths as p join "reference" as r on p.path=r.occurrence where r.target="Word::Succeeds";
+let callbacks = select r.file as file,a.expression as id,a.passes as name from positive as r join "call-argument" as a on r.id=a.call where a.position=2;
+let plain = select file from callbacks where name="subject";
+let closures = select c.file as file,e.id as id from callbacks as c join edges as e on c.id=e.id where e.kind="closure-expr";
+let results = select c.file as file,e.id as id from closures as c join edges as e on c.id=e.parent where e.kind="call-expr";
+let wrappers = select r.file as file,e.id as id from results as r join edges as e on r.id=e.parent where e.kind="path-expr";
+let success = select w.file as file,w.id as id from wrappers as w join "static-call" as c on w.id=c.occurrence where c.target="Ok";
+let values = select s.file as file,a.expression as id from success as s join "call-argument" as a on s.id=a.call where a.position=0;
+let inner = select v.file as file,e.id as id from values as v join edges as e on v.id=e.parent where e.kind="path-expr";
+let wrapped = select i.file as file from inner as i join "static-call" as c on i.id=c.occurrence where c.target="subject";
+let driven = union(left=plain,right=wrapped);
+let subjects = select f.id as id from functions as f join driven as d on f.file=d.file where f.name="subject";
+let reached = union(left=tests,right=subjects);
+let verified = select s.id as id from sites as s join reached as r on s.owner=r.id;
+let reachable = select c.file as file,c.span as span,c.target as target from "static-call" as c join verified as v on c.occurrence=v.id;
+let path-calls = select l."file" as "file", l."span" as "span", l."target" as "target" from reachable as l join "reference" as r on l."file" = r."file" and l."span" = r."span" and l."target" = r."target";
 let qualified-calls = select * from path-calls where glob_any(target, "{contract::check,contract::check_with,*::contract::check,*::contract::check_with}");
 let qualified = project(from=qualified-calls, columns=["file"]);
 let check-imports = select * from "static-import" where glob_any(target, "{contract::check,contract::check_with,*::contract::check,*::contract::check_with}");
@@ -21,7 +59,7 @@ emit silent subject "file" key("file");
 [diagnostic]
 primary = "span"
 message = "this item's test never runs the collection's shared cases"
-help = "Call the collection's contract from this item_test.rs: `super::super::fixtures::contract::check(&Item)` with the item built from its fixtures, then state the item's own cases in `CASES`."
+help = "Call the collection's contract directly in the active `#[test] fn succeeds()` in item_test.rs: `super::super::fixtures::contract::check(&Item)` with the item built from its fixtures, then state the item's own cases in `CASES`."
 
 [given]
 include = ['**/*.rs']
@@ -207,3 +245,128 @@ given.files.'src/collections/steps/step_a/item_test.rs' = '''
 #[test]
 fn succeeds() {}
 '''
+
+[[scenarios]]
+id = "verified-callback"
+scenario = "Check the shared contract through the verified callback."
+given.files.'src/collections/passes/fixtures/contract.rs' = "pub fn check(item: &Item) {}"
+given.files.'src/collections/passes/pass_a/item_test.rs' = '''
+use super::super::fixtures::contract::check;
+fn subject(input: Input) -> Value { check(&item); reading(input) }
+#[cfg(test)] #[test] fn succeeds() { run(CASES, Word::Succeeds, |input| Ok(subject(input))); }
+'''
+
+[[scenarios]]
+id = "named-callback"
+scenario = "Check the shared contract through the named callback."
+given.files.'src/collections/passes/fixtures/contract.rs' = "pub fn check(item: &Item) {}"
+given.files.'src/collections/passes/pass_a/item_test.rs' = '''
+use super::super::fixtures::contract::check;
+fn subject(input: Input) -> Value { check(&item); reading(input) }
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "uncalled-helper"
+scenario = "Check the shared contract through the uncalled helper."
+given.files.'src/collections/passes/fixtures/contract.rs' = "pub fn check(item: &Item) {}"
+given.files.'src/collections/passes/pass_a/item_test.rs' = '''
+use super::super::fixtures::contract::check;
+fn subject(input: Input) -> Value { check(&item); reading(input) }
+#[test] fn succeeds() { run(CASES, Word::Succeeds, other); }
+'''
+then.findings = [{ path = 'src/collections/passes/pass_a/item_test.rs', line = 1 }]
+
+[[scenarios]]
+id = "wrong-word"
+scenario = "Check the shared contract through the wrong word."
+given.files.'src/collections/passes/fixtures/contract.rs' = "pub fn check(item: &Item) {}"
+given.files.'src/collections/passes/pass_a/item_test.rs' = '''
+use super::super::fixtures::contract::check;
+fn subject(input: Input) -> Value { check(&item); reading(input) }
+#[test] fn succeeds() { run(CASES, Word::Fails, |input| Ok(subject(input))); }
+'''
+then.findings = [{ path = 'src/collections/passes/pass_a/item_test.rs', line = 1 }]
+
+[[scenarios]]
+id = "inactive-test"
+scenario = "Check the shared contract through the inactive test."
+given.files.'src/collections/passes/fixtures/contract.rs' = "pub fn check(item: &Item) {}"
+given.files.'src/collections/passes/pass_a/item_test.rs' = '''
+use super::super::fixtures::contract::check;
+fn subject(input: Input) -> Value { check(&item); reading(input) }
+#[ignore] #[test] fn succeeds() { check(&item); }
+'''
+then.findings = [{ path = 'src/collections/passes/pass_a/item_test.rs', line = 1 }]
+
+[[scenarios]]
+id = "guarded-call"
+scenario = "Check the shared contract through the guarded call."
+given.files.'src/collections/passes/fixtures/contract.rs' = "pub fn check(item: &Item) {}"
+given.files.'src/collections/passes/pass_a/item_test.rs' = '''
+use super::super::fixtures::contract::check;
+fn subject(input: Input) -> Value { check(&item); reading(input) }
+#[test] fn succeeds() { #[cfg(any())] check(&item); }
+'''
+then.findings = [{ path = 'src/collections/passes/pass_a/item_test.rs', line = 1 }]
+
+[[scenarios]]
+id = "dead-branch"
+scenario = "Check the shared contract through the dead branch."
+given.files.'src/collections/passes/fixtures/contract.rs' = "pub fn check(item: &Item) {}"
+given.files.'src/collections/passes/pass_a/item_test.rs' = '''
+use super::super::fixtures::contract::check;
+fn subject(input: Input) -> Value { check(&item); reading(input) }
+#[test] fn succeeds() { if false { check(&item); } }
+'''
+then.findings = [{ path = 'src/collections/passes/pass_a/item_test.rs', line = 1 }]
+
+[[scenarios]]
+id = "wrong-test"
+scenario = "Check the shared contract through the wrong test."
+given.files.'src/collections/passes/fixtures/contract.rs' = "pub fn check(item: &Item) {}"
+given.files.'src/collections/passes/pass_a/item_test.rs' = '''
+use super::super::fixtures::contract::check;
+fn subject(input: Input) -> Value { check(&item); reading(input) }
+#[test] fn unrelated() { check(&item); }
+'''
+then.findings = [{ path = 'src/collections/passes/pass_a/item_test.rs', line = 1 }]
+
+[[scenarios]]
+id = "disabled-file"
+scenario = "A module-level gate disables every item test."
+given.files.'src/collections/passes/fixtures/contract.rs' = "pub fn check(item: &Item) {}"
+given.files.'src/collections/passes/pass_a/item_test.rs' = '''
+#![cfg(any())]
+#[test] fn succeeds() { super::super::fixtures::contract::check(&item); }
+'''
+then.findings = [{ path = 'src/collections/passes/pass_a/item_test.rs', line = 1 }]
+
+[[scenarios]]
+id = "lint"
+scenario = "A conditional lint leaves the shared checker active."
+given.files.'src/collections/passes/fixtures/contract.rs' = "pub fn check(item: &Item) {}"
+given.files.'src/collections/passes/pass_a/item_test.rs' = '''
+use super::super::fixtures::contract::check;
+#[cfg_attr(test, doc = "see cfg")] #[cfg_attr(test, allow(dead_code))] #[test] fn succeeds() { check(&item); }
+'''
+
+[[scenarios]]
+id = "conditional-ignore"
+scenario = "A conditional ignore suppresses the positive unit test."
+given.files.'src/collections/passes/fixtures/contract.rs' = "pub fn check(item: &Item) {}"
+given.files.'src/collections/passes/pass_a/item_test.rs' = '''
+use super::super::fixtures::contract::check;
+#[cfg_attr(test, ignore)] #[test] fn succeeds() { check(&item); }
+'''
+then.findings = [{ path = 'src/collections/passes/pass_a/item_test.rs', line = 1 }]
+
+[[scenarios]]
+id = "inline-module"
+scenario = "Role files declare the canonical item test at file scope."
+given.files.'src/collections/passes/fixtures/contract.rs' = "pub fn check(item: &Item) {}"
+given.files.'src/collections/passes/pass_a/item_test.rs' = '''
+use super::super::fixtures::contract::check;
+#[cfg(test)] mod tests { use super::check; #[test] fn succeeds() { check(&item); } }
+'''
+then.findings = [{ path = 'src/collections/passes/pass_a/item_test.rs', line = 1 }]

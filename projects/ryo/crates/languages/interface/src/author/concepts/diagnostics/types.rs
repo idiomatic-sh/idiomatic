@@ -1,16 +1,21 @@
 //! Retained diagnostic columns and syntax-completeness classification.
 
-use ryo_table::Offset;
-use ryo_tree::{DiagnosticCode, DiagnosticPhase, TreeImpact};
+use core::marker::PhantomData;
+use instrumentation::{CountAmount, Instruments};
+use ryo_table::table::types::Offset;
+use ryo_tree::tree_read::types::{DiagnosticCode, DiagnosticPhase, TreeImpact};
 
-/// Whether a file's syntax or lexical stream remained complete.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum SyntaxCompleteness {
-    /// No diagnostic compromised completeness.
-    #[default]
-    Complete,
-    /// At least one diagnostic indicates missing or recovered syntax.
-    Incomplete,
+/// Measures one non-empty diagnostic row batch on the thread that opened it.
+#[derive(Debug)]
+pub(super) struct DiagnosticBatch<'a, I: Instruments> {
+    /// Observes this worker's nonempty batch.
+    pub(super) instruments: &'a I,
+    /// Filled by the first pull, then consumed on close.
+    pub(super) start: Option<I::Start>,
+    /// Rows already returned to the consumer.
+    pub(super) emitted: CountAmount,
+    /// Always close the span on its opening thread.
+    pub(super) thread_bound: PhantomData<*const ()>,
 }
 
 /// Concatenated UTF-8 buffer storing retained diagnostic messages.

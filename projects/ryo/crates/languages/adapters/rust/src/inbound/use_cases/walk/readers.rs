@@ -1,3 +1,4 @@
-//! Walk readers composed over the file view.
+//! The readers of the contract, one concept each.
 
-pub(crate) mod source_location;
+#[macro_use]
+pub(crate) mod fills;

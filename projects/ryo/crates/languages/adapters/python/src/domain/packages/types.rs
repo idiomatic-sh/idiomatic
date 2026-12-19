@@ -1,10 +1,27 @@
 //! The types of the `packages` concept: plain data, public fields and derives, with no constructor and no inherent impl.
-
-use crate::domain::patterns::types::Pattern;
+use crate::domain::patterns::types::{Directory, Pattern};
+use ryo_language::ByteSpan;
+use ryo_language::DependencyKind;
+use ryo_language::DependencyOrigin;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::Optionality;
+use ryo_language::Symbol;
 
 /// The path of a manifest, relative to the root of the repository.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ManifestPath(pub Box<str>);
+
+/// Borrow the parent directory, including the empty repository root.
+impl<'a> From<&'a ManifestPath> for Directory<'a> {
+    fn from(path: &'a ManifestPath) -> Self {
+        Self(
+            path.0
+                .rsplit_once(crate::domain::patterns::constants::SEPARATOR)
+                .map_or(super::constants::ROOT, |(directory, _)| directory),
+        )
+    }
+}
 
 /// A package's name, as the manifest writes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,7 +113,7 @@ pub(crate) struct Redirect {
     /// The directory it is found in; none when the source is no path, or a path outside the repository, which matches no package of it.
     pub location: Option<PackageLocation>,
     /// Where the source says the package comes from.
-    pub origin: ryo_language::DependencyOrigin,
+    pub origin: DependencyOrigin,
     /// The condition under which the source is the one used, as written; empty when it carries none.
     pub marker: Marker,
     /// The revision of its git repository the source names.
@@ -109,17 +126,17 @@ pub(crate) struct Requirement {
     /// The requirement, as the manifest writes it.
     pub written: Written,
     /// How the package needs it, from the table it is in.
-    pub kind: ryo_language::DependencyKind,
+    pub kind: DependencyKind,
     /// Whether it is needed only when asked for.
-    pub optional: ryo_language::Optionality,
+    pub optional: Optionality,
     /// Where it says the package is.
     pub reference: Reference,
     /// Where it says the package comes from, before a source the manifest gives it elsewhere sends it on.
-    pub origin: ryo_language::DependencyOrigin,
+    pub origin: DependencyOrigin,
     /// The version it asks for, as the manifest writes it.
     pub specifier: Specifier,
     /// Whether that version requirement admits one version only, read in the grammar of the manifest that writes it.
-    pub exact: ryo_language::Flag,
+    pub exact: Flag,
     /// The revision of a git repository it names.
     pub checkout: Checkout,
     /// The versions of Python it applies under, as written on it.
@@ -170,6 +187,20 @@ pub(crate) struct PackageSet {
     pub refused: Vec<PythonManifestRefusal>,
 }
 
+/// Written and normalized spellings are either both known or share one unknown term.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DependencyName {
+    /// A named distribution.
+    Named {
+        /// The spelling from the requirement or the located package.
+        binding: PackageName,
+        /// The canonical distribution name.
+        package: Normalized,
+    },
+    /// A path or URL without a distribution name.
+    Unnamed(Symbol),
+}
+
 /// A requirement of a package, on another package of the repository or on one outside it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Dependency {
@@ -177,37 +208,26 @@ pub(crate) struct Dependency {
     pub source: ManifestPath,
     /// The manifest of the package needed; none when the repository does not hold it.
     pub target: Option<ManifestPath>,
-    /// The name as the manifest writes it; none for a requirement that writes no name.
-    pub binding: Option<PackageName>,
-    /// The name, normalized; none for a requirement that writes no name.
-    pub package: Option<Normalized>,
+    /// Distribution identity, including an explicit unnamed requirement.
+    pub name: DependencyName,
     /// Where the manifest says the package comes from.
-    pub origin: ryo_language::DependencyOrigin,
+    pub origin: DependencyOrigin,
     /// How it is needed.
-    pub kind: ryo_language::DependencyKind,
+    pub kind: DependencyKind,
     /// The marker, as written.
     pub condition: Marker,
     /// Whether it is needed only when asked for.
-    pub optional: ryo_language::Optionality,
+    pub optional: Optionality,
     /// The version it asks for, as the manifest writes it; empty when it asks for none.
     pub requirement: Specifier,
     /// Whether that version requirement admits one version only.
-    pub exact: ryo_language::Flag,
+    pub exact: Flag,
     /// The revision of a git repository it names, or its source names.
     pub checkout: Checkout,
     /// The versions of Python it applies under, as written on it.
     pub interpreter: Interpreter,
     /// What its workspace puts in its place, as written.
     pub replacement: Replacement,
-}
-
-/// A package a workspace holds.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PackageMembership {
-    /// The manifest of the workspace.
-    pub workspace: ManifestPath,
-    /// The manifest of the member.
-    pub package: ManifestPath,
 }
 
 /// What a requirement says: the name as written, the same normalized, and the marker.
@@ -230,7 +250,7 @@ pub(crate) struct PackageTarget<'a> {
     /// The environment marker the source adds to the requirement's own, when it adds one.
     pub condition: Option<&'a Marker>,
     /// Where the source says the package comes from.
-    pub origin: ryo_language::DependencyOrigin,
+    pub origin: DependencyOrigin,
     /// The revision of a git repository the source names, when the requirement has one.
     pub checkout: Option<&'a Checkout>,
 }
@@ -239,9 +259,9 @@ pub(crate) struct PackageTarget<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Wiring {
     /// The file of the manifest of the package that needs.
-    pub source: ryo_language::FileId,
+    pub source: FileId,
     /// The file of the manifest of the package needed.
-    pub target: ryo_language::FileId,
+    pub target: FileId,
     /// What the requirement is.
     pub dependency: Dependency,
 }
@@ -250,18 +270,18 @@ pub(crate) struct Wiring {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct WorkspaceMembership {
     /// The file of the manifest of the workspace.
-    pub workspace: ryo_language::FileId,
+    pub workspace: FileId,
     /// The file of the manifest of the member.
-    pub package: ryo_language::FileId,
+    pub package: FileId,
 }
 
 /// A file of the run and the manifest of its package, as the relation `file_package` writes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FilePlacement {
     /// The file.
-    pub path: ryo_language::FileId,
+    pub path: FileId,
     /// The file of the manifest of its package.
-    pub package: ryo_language::FileId,
+    pub package: FileId,
 }
 
 /// What a reader of the project writes its rows from: the rows themselves, and the manifests that were refused, for which the relation is
@@ -272,6 +292,15 @@ pub(crate) struct Wired<Row> {
     pub rows: Vec<Row>,
     /// Why each manifest the tool refused is missing from them.
     pub refused: Vec<Cause>,
+}
+
+impl<Row> Default for Wired<Row> {
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            refused: Vec::new(),
+        }
+    }
 }
 
 /// Which metadata result the caller requested from an existing manifest read.
@@ -296,7 +325,7 @@ pub(crate) enum Phase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Location {
     /// An actual source byte range retained by the deserializer.
-    Span(ryo_language::ByteSpan),
+    Span(ByteSpan),
     /// The error genuinely supplied no finer location; this means file origin, not guessed offsets.
     FileOrigin,
 }
@@ -323,7 +352,7 @@ pub(crate) struct Validation {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FileValidation {
     /// Existing requested file identity, never an invented manifest index.
-    pub file: ryo_language::FileId,
+    pub file: FileId,
     /// Independent validation result.
     pub validation: Validation,
 }

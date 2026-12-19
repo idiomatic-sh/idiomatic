@@ -1,32 +1,33 @@
 //! The `dependencies` service's cases, on values alone.
-
-use crate::domain::dependencies::interface::Dependencies as _;
-use crate::domain::dependencies::service::DependenciesService;
-use ryo_language::{DependencyKind, DependencyOrigin, Optionality};
-
-use super::types::Shared;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::paths::types::RepoPath;
-use crate::domain::paths::types::Section;
-use crate::domain::rust_targets::types::BindingName;
-use crate::domain::rust_targets::types::Checkout;
-use crate::domain::rust_targets::types::DependencySection;
-use crate::domain::rust_targets::types::Inheritance;
-use crate::domain::rust_targets::types::Manifest;
-use crate::domain::rust_targets::types::PackageName;
-use crate::domain::rust_targets::types::Patch;
-use crate::domain::rust_targets::types::Platform;
-use crate::domain::rust_targets::types::Replacement;
-use crate::domain::rust_targets::types::Revision;
-use crate::domain::rust_targets::types::Source;
-use crate::domain::rust_targets::types::Version;
-use crate::domain::rust_targets::types::WorkspaceDependency;
-use crate::domain::rust_targets::types::WrittenPath;
-use crate::domain::workspaces::fixtures::answering;
+use super::interface::BatchServicePort as _;
+use super::interface::ReadDeclarationsServicePort as _;
+use super::types::{Dependency, Shared};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::conditions::interface::ConditionsServicePort as Conditions;
+use crate::domain::conditions::types::PlatformCondition;
+use crate::domain::dependencies::interface::DependenciesServicePort;
+use crate::domain::paths::types::{Asked, RepoPath, Section};
+use crate::domain::rust_targets::interface::CrateNamesServicePort as RustTargets;
+use crate::domain::rust_targets::types::{
+    BindingName, Checkout, DependencySection, Inheritance, Library, Manifest, PackageName, Patch,
+    Platform, Replacement, Revision, Source, TargetName, Version, WorkspaceDependency, WrittenPath,
+};
+use crate::domain::workspaces::fixtures;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::project::RestrictedPaths;
+use ryo_language::DependencyKind;
+use ryo_language::DependencyOrigin;
+use ryo_language::Flag;
+use ryo_language::Optionality;
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 /// What a row of the cases does.
 #[derive(Clone, Copy)]
 enum Scenario {
+    /// Local bindings with and without renames, alongside absent, missing-library and self targets.
+    Externs,
     /// A dependency by path, renamed, optional, for a platform.
     ByPath,
     /// A dependency that takes its path from the workspace, under another name.
@@ -99,13 +100,16 @@ fn shared_fixtures() -> ([WorkspaceDependency; 1], [Patch; 3]) {
 
 /// Evaluates one dependency scenario.
 fn subject(scenario: Input) -> Value {
+    if let Scenario::Externs = scenario {
+        return externs();
+    }
     if let Scenario::Requirement(written) = scenario {
         let requirement = if written.is_empty() {
             Section::Absent
         } else {
             Section::Present(Version(written.into()))
         };
-        return if DependenciesService.exactness(&requirement) == ryo_language::Flag::Raised {
+        return if Flag::from(&requirement) == Flag::Raised {
             "exact"
         } else {
             "a range"
@@ -137,15 +141,26 @@ fn subject(scenario: Input) -> Value {
                 version: Section::Present(Version("1".into())),
                 ..dependency("fromgit")
             },
-            Scenario::Patched | Scenario::Requirement(_) => DependencySection {
+            Scenario::Externs | Scenario::Patched | Scenario::Requirement(_) => DependencySection {
                 version: Section::Present(Version("1".into())),
                 ..dependency("patched")
             },
         }],
         ..Manifest::default()
     };
-    let found = answering(&[], |looking| {
-        DependenciesService.declared_of(
+    if matches!(scenario, Scenario::Inherited) {
+        verify_selection(
+            &directory,
+            &manifest,
+            Shared {
+                directory: &root,
+                dependencies: &workspace,
+                patches: &patches,
+            },
+        );
+    }
+    let found = fixtures::answering(&[], |looking| {
+        crate::factory::declarations(QuietKit).declared_of(
             &directory,
             &manifest,
             Shared {
@@ -169,11 +184,11 @@ fn subject(scenario: Input) -> Value {
                     each.kind,
                     each.condition,
                     (each.optional == Optionality::Optional),
-                    <&str>::from(DependenciesService.catalog_text(each.inheritance)),
-                    <&str>::from(DependenciesService.replacement_text(&each.replacement)),
-                    <&str>::from(DependenciesService.revision_text(&each.checkout.branch)),
-                    <&str>::from(DependenciesService.revision_text(&each.checkout.tag)),
-                    <&str>::from(DependenciesService.revision_text(&each.checkout.rev)),
+                    <&str>::from(ryo_language::NameText::from(each.inheritance)),
+                    <&str>::from(ryo_language::NameText::from(&each.replacement)),
+                    <&str>::from(ryo_language::NameText::from(&each.checkout.branch)),
+                    <&str>::from(ryo_language::NameText::from(&each.checkout.tag)),
+                    <&str>::from(ryo_language::NameText::from(&each.checkout.rev)),
                 )
             })
             .collect::<Vec<_>>()
@@ -183,6 +198,12 @@ fn subject(scenario: Input) -> Value {
 }
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("externs_skip_absent_self_and_missing_library_and_keep_aliases_in_order"),
+        word: Word::Succeeds,
+        input: || Scenario::Externs,
+        expect: Expect::Value("library, renamed_crate"),
+    },
     Case {
         name: CaseName(
             "a_dependency_by_path_names_the_manifest_its_kind_its_platform_and_its_optionality",
@@ -267,7 +288,120 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
+fn check(service: &impl DependenciesServicePort) {
+    let directory = RepoPath("root".into());
+    let declarations = service.declared_of(
+        &directory,
+        &Manifest::default(),
+        Shared {
+            directory: &directory,
+            dependencies: &[],
+            patches: &[],
+        },
+        &mut Asked::default(),
+    );
+    assert_eq!(declarations.len(), 0);
+}
+
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let service = crate::factory::declarations(QuietKit);
+    check(&service);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Both the current package and its neighbor have a library, but only the neighbor is external.
+fn externs() -> Value {
+    let source = RepoPath("app/Cargo.toml".into());
+    let target = RepoPath("dep/Cargo.toml".into());
+    let library = Library {
+        root: RepoPath("dep/src/lib.rs".into()),
+        name: TargetName("library".into()),
+    };
+    let libraries = BTreeMap::from([(source.clone(), library.clone()), (target.clone(), library)]);
+    let local = Dependency {
+        source: source.clone(),
+        target: Some(target),
+        origin: DependencyOrigin::Path,
+        binding: BindingName("dep".into()),
+        package: PackageName("dep".into()),
+        kind: DependencyKind::Normal,
+        condition: PlatformCondition(Box::default()),
+        optional: Optionality::Required,
+        requirement: Section::Absent,
+        checkout: Checkout::default(),
+        inheritance: Inheritance::Own,
+        replacement: Section::Absent,
+    };
+    let dependencies = [
+        Dependency {
+            target: None,
+            ..local.clone()
+        },
+        Dependency {
+            target: Some(source),
+            ..local.clone()
+        },
+        local.clone(),
+        Dependency {
+            target: Some(RepoPath("bin/Cargo.toml".into())),
+            ..local.clone()
+        },
+        Dependency {
+            binding: BindingName("renamed-crate".into()),
+            ..local
+        },
+    ];
+    let reader = super::factory::new(
+        crate::domain::paths::factory::new(QuietKit),
+        AlternateConditions,
+        RenamedTargets,
+        QuietKit,
+    );
+    let selected = reader.visit_externs(&dependencies, &libraries);
+    let directory = RepoPath("app".into());
+    let selected = &selected.by_package[&directory];
+    assert_eq!(selected.len(), 2);
+    assert!(selected.keys().any(|name| &*name.0 == "alternate"));
+    assert!(selected.keys().any(|name| &*name.0 == "library"));
+    let actual =
+        crate::factory::dependency_batch(QuietKit).visit_externs(&dependencies, &libraries);
+    let actual: Vec<_> = actual.by_package[&directory]
+        .keys()
+        .map(|name| &*name.0)
+        .collect();
+    Box::leak(actual.join(", ").into_boxed_str())
+}
+
+/// Use a recognizable spelling for the default dependency condition.
+struct AlternateConditions;
+impl Conditions for AlternateConditions {
+    fn pending(&self, asked: &mut Asked<Platform, PlatformCondition>) -> BTreeSet<Platform> {
+        std::mem::take(&mut asked.wanted)
+    }
+    fn unconditional(&self) -> PlatformCondition {
+        PlatformCondition("selected".into())
+    }
+}
+
+/// Give aliases a spelling independent of the package name.
+struct RenamedTargets;
+impl RustTargets for RenamedTargets {
+    fn crate_name(&self, _: &PackageName) -> TargetName {
+        TargetName("alternate".into())
+    }
+}
+
+/// Verify both dependencies against the inherited path declaration.
+fn verify_selection(directory: &RepoPath, manifest: &Manifest, shared: Shared<'_>) {
+    let reader = super::factory::new(
+        RestrictedPaths(crate::domain::paths::factory::new(QuietKit)),
+        AlternateConditions,
+        RenamedTargets,
+        QuietKit,
+    );
+    let found = reader.declared_of(directory, manifest, shared, &mut Asked::default());
+    assert_eq!(found.len(), 1);
+    assert!(found[0].target.is_none());
+    assert_eq!(&*found[0].condition.0, "selected");
 }

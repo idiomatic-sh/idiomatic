@@ -1,31 +1,38 @@
 //! Typing service: validates column kinds, scopes, closed words, and literal regexes in `judge`.
-
-use crate::lower::constants::{PlanCount, PlanPoint};
-use crate::typing::concepts::calls::service::type_call;
-use crate::typing::concepts::checks::service::find_column;
-use crate::typing::concepts::resolve::service::{find_step, step_identity};
-use crate::typing::concepts::select::service::{
-    check_fragment_inputs, check_fragment_output, type_select,
-};
+use crate::lower::constants::PlanCount;
+use crate::lower::constants::PlanPoint;
+use crate::statement_typing::interface::StatementTypingServicePort as _;
 use crate::typing::errors::TypingError;
-use crate::typing::interface::Typing;
+use crate::typing::interface::TypingServicePort;
+use crate::typing::types::StepLabel;
 use crate::typing::types::{
-    ClosedWordSet, ColumnKey, LocatedFault, NativeEdges, TypedColumn, TypedQuery, TypedStep,
-    TypedStepCount, TypingState,
+    ClosedWordSet, LocatedFault, NativeEdges, PreparedTyping, TypedQuery, TypedStep,
 };
-use instrumentation::{Instruments, MeasurementCount};
-use ryo_operators::{StepCount, StepScope};
-use ryo_relations::{
-    Catalog, Description, NameRef, RelationLookup, RelationName, RowScope, Terms, TreeReading,
-    Vocabulary, WordBlock,
-};
-use ryo_ryoql::check::service::observation_binding_name_text;
-use ryo_ryoql::syntax::service::{written_literal_text, written_relation_text};
-use ryo_ryoql::{
-    ArgumentValue, Attribution, CheckError, CheckedQuery, Expression, Joining, RefusalMessage,
-    SourceReference,
-};
-use ryo_table::ColumnName;
+use crate::typing_sessions::interface::TypingSessionsServicePort;
+use instrumentation::Instruments;
+use instrumentation::MeasurementCount;
+use ryo_operators::prepare::types::StepScope;
+use ryo_relations::catalog::interface::CatalogServicePort;
+use ryo_relations::catalog::types::NameRef;
+use ryo_relations::catalog::types::RowScope;
+use ryo_relations::catalog::types::SourceLookup;
+use ryo_relations::catalog::types::TreeReading;
+use ryo_relations::description::interface::DescriptionServicePort;
+use ryo_relations::description::types::ColumnDescription;
+use ryo_relations::description::types::RelationName;
+use ryo_relations::terms::interface::TermsServicePort;
+use ryo_relations::terms::types::Vocabulary;
+use ryo_relations::terms::types::WordBlock;
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::query_syntax::types::ArgumentValue;
+use ryo_ryoql::query_syntax::types::Expression;
+use ryo_ryoql::query_syntax::types::Joining;
+use ryo_ryoql::query_syntax::types::SourceReference;
+use ryo_ryoql::query_tokens::types::Attribution;
+use ryo_ryoql::query_tokens::types::RefusalMessage;
+use ryo_ryoql::query_tokens::types::StepName;
+use ryo_table::table::types::ColumnName;
 use std::collections::HashMap;
 
 impl From<LocatedFault> for CheckError {
@@ -84,51 +91,62 @@ impl From<LocatedFault> for CheckError {
     }
 }
 
-/// Concrete [`Typing`] service backed by injected collaborators and `Instruments`.
+/// Concrete [`TypingServicePort`] service backed by injected collaborators and `Instruments`.
 #[derive(Debug)]
-pub struct TypingService<C, D, T, I> {
+pub(super) struct TypingService<C, D, T, S, I> {
     /// Built-in relation catalog.
     catalog: C,
     /// Column descriptions for vocabulary lookup.
     description: D,
     /// Closed vocabulary terms for `UnknownWord`.
     terms: T,
-    /// Measuring adapter injected at construction.
+    /// Bind statement checks for the current query.
+    sessions: S,
+    /// Measure query checks.
     instruments: I,
 }
 
-impl<C, D, T, I> TypingService<C, D, T, I>
+impl<C, D, T, S, I> TypingService<C, D, T, S, I>
 where
-    C: Catalog,
-    D: Description,
-    T: Terms,
+    C: CatalogServicePort,
+    D: DescriptionServicePort,
+    T: TermsServicePort,
+    S: TypingSessionsServicePort,
+    I: Instruments,
 {
     /// Construct the typing service with its collaborators and measuring adapter.
     #[must_use = "Constructing TypingService has no effect unless the service is used."]
-    pub const fn new(catalog: C, description: D, terms: T, instruments: I) -> Self {
+    pub(super) const fn new(
+        catalog: C,
+        description: D,
+        terms: T,
+        sessions: S,
+        instruments: I,
+    ) -> Self {
         Self {
             catalog,
             description,
             terms,
+            sessions,
             instruments,
         }
     }
 
     /// Resolve all catalog relations, hosted shapes, and closed vocabularies needed for `query`.
-    fn prepare_state<'q>(&self, query: &'q CheckedQuery) -> TypingState<'q> {
+    fn prepare_query<'q>(&self, query: &'q CheckedQuery) -> PreparedTyping<'q> {
         let mut steps = Vec::with_capacity(query.hosted.len() + query.linked.steps.len());
         for host in &query.hosted {
             let fields = host
                 .columns
                 .iter()
-                .map(|col| TypedColumn {
+                .map(|col| ColumnDescription {
                     name: ColumnName::from(col.name.as_ref().to_owned()),
                     kind: self.catalog.host_cell_kind(col.kind),
                     words: Vocabulary::Open,
                 })
                 .collect();
             steps.push(TypedStep {
-                name: None,
+                name: StepLabel::Input,
                 fields,
                 scope: StepScope::CrossFile,
                 native_edges: NativeEdges::Other,
@@ -139,14 +157,11 @@ where
         for name in referenced_relation_names(query) {
             self.record_catalog_step(name, &mut catalog_steps, &mut closed_words);
         }
-        let step_count = TypedStepCount(steps.len());
-        TypingState {
+        PreparedTyping {
             query,
             catalog_steps,
             closed_words,
-            steps,
-            step_count,
-            span: query.linked.emit.span,
+            hosted: steps,
         }
     }
 
@@ -161,34 +176,28 @@ where
         if catalog_steps.contains_key(&key) {
             return;
         }
-        let RelationLookup::Found(rel) = self.catalog.relation_named(name) else {
+        let SourceLookup::Found(shape) = self.catalog.resolve(name) else {
             return;
         };
-        let fields: Vec<TypedColumn> = self
-            .catalog
-            .columns(rel)
-            .iter()
-            .map(|&col| {
-                let col_name: &str = self.catalog.column_name(col).into();
-                let words = self.description.vocabulary_of(col);
-                if let Vocabulary::Closed(block) = words {
-                    let _entry = closed_words.entry(block).or_insert_with(|| ClosedWordSet {
-                        owner: self.terms.owner_of(block),
-                        words: self.terms.words_of(block),
-                    });
-                }
-                TypedColumn {
-                    name: ColumnName::from(col_name.to_owned()),
-                    kind: self.catalog.kind(col),
-                    words,
-                }
-            })
-            .collect();
-        let scope = match self.catalog.scope_of(rel) {
+        let fields = self.description.describe(
+            self.catalog
+                .declared_fields(shape.relation)
+                .iter()
+                .map(|&column| self.catalog.field(column)),
+        );
+        for field in &fields {
+            if let Vocabulary::Closed(block) = field.words {
+                let _entry = closed_words.entry(block).or_insert_with(|| ClosedWordSet {
+                    owner: self.terms.owner_of(block),
+                    words: self.terms.words_of(block),
+                });
+            }
+        }
+        let scope = match shape.scope {
             RowScope::File => StepScope::PerFile,
             RowScope::Project => StepScope::CrossFile,
         };
-        let native_edges = if self.catalog.tree_reading(rel) == TreeReading::Edges {
+        let native_edges = if shape.reading == TreeReading::Edges {
             NativeEdges::Native
         } else {
             NativeEdges::Other
@@ -196,7 +205,7 @@ where
         let _prev = catalog_steps.insert(
             key,
             TypedStep {
-                name: None,
+                name: StepLabel::Input,
                 fields,
                 scope,
                 native_edges,
@@ -205,26 +214,31 @@ where
     }
 }
 
-impl<C, D, T, I> Typing for TypingService<C, D, T, I>
+impl<C, D, T, S, I> TypingServicePort for TypingService<C, D, T, S, I>
 where
-    C: Catalog + Send + Sync,
-    D: Description + Send + Sync,
-    T: Terms + Send + Sync,
+    C: CatalogServicePort + Send + Sync,
+    D: DescriptionServicePort + Send + Sync,
+    T: TermsServicePort + Send + Sync,
+    S: TypingSessionsServicePort,
     I: Instruments,
 {
     fn check(&self, query: &CheckedQuery) -> Result<TypedQuery, Box<LocatedFault>> {
-        let start = self.instruments.enter(PlanPoint::Typing.into());
-        let mut checker = self.prepare_state(query);
-        let result = run_typing(&mut checker);
-        let typed_steps = checker.step_count.0;
-        self.instruments.leave(
+        let instruments = &self.instruments;
+        let start = instruments.enter(PlanPoint::Typing.into());
+        let prepared = self.prepare_query(query);
+        let result = self.sessions.session().run_typing(prepared);
+        let typed_steps = match &result {
+            Ok(typed) => typed.steps,
+            Err(refusal) => refusal.steps,
+        };
+        instruments.leave(
             start,
             &[MeasurementCount {
                 name: PlanCount::RowsIn.into(),
-                value: u64::try_from(typed_steps).unwrap_or(u64::MAX).into(),
+                value: u64::from(typed_steps).into(),
             }],
         );
-        result
+        result.map_err(|refusal| refusal.fault)
     }
 }
 
@@ -235,18 +249,18 @@ fn referenced_relation_names(query: &CheckedQuery) -> Vec<NameRef<'_>> {
         match &step.expression {
             Expression::Select(select) => {
                 if let SourceReference::Relation(rel) = &select.from.reference {
-                    names.push(NameRef::from(<&str>::from(written_relation_text(rel))));
+                    names.push(NameRef::from(rel.as_ref()));
                 }
                 if let Joining::Joined(join) = &select.join
                     && let SourceReference::Relation(rel) = &join.source.reference
                 {
-                    names.push(NameRef::from(<&str>::from(written_relation_text(rel))));
+                    names.push(NameRef::from(rel.as_ref()));
                 }
             }
             Expression::Call(call) => {
                 for arg in &call.arguments {
                     if let ArgumentValue::Text(rel) = &arg.value {
-                        names.push(NameRef::from(<&str>::from(written_literal_text(rel))));
+                        names.push(NameRef::from(rel.as_ref()));
                     }
                 }
             }
@@ -255,79 +269,27 @@ fn referenced_relation_names(query: &CheckedQuery) -> Vec<NameRef<'_>> {
     for contract in &query.linked.fragment_contracts {
         for input in &contract.inputs {
             if let ArgumentValue::Text(rel) = &input.value {
-                names.push(NameRef::from(<&str>::from(written_literal_text(rel))));
+                names.push(NameRef::from(rel.as_ref()));
             }
         }
     }
     for obs in &query.observations {
-        names.push(NameRef::from(<&str>::from(observation_binding_name_text(
-            &obs.name,
-        ))));
+        names.push(NameRef::from(obs.name.as_ref()));
     }
     names
 }
 
-/// Box a located typing fault.
-fn box_fault(origin: Attribution, error: TypingError) -> Box<LocatedFault> {
-    Box::new(LocatedFault { origin, error })
+impl<'a> From<&'a StepLabel> for Option<&'a StepName> {
+    fn from(label: &'a StepLabel) -> Self {
+        match label {
+            StepLabel::Input => None,
+            StepLabel::Named(name) => Some(name),
+        }
+    }
 }
 
-/// Run all typed checks in statement order and verify emit/observation columns.
-fn run_typing(state: &mut TypingState<'_>) -> Result<TypedQuery, Box<LocatedFault>> {
-    let program = &state.query.linked;
-    for let_step in &program.steps {
-        let identity = step_identity(&let_step.name);
-        for contract in program
-            .fragment_contracts
-            .iter()
-            .filter(|contract| Some(contract.first) == identity)
-        {
-            check_fragment_inputs(state, contract)
-                .map_err(|error| box_fault(Attribution::Unlocated, error))?;
-        }
-        state.span = let_step.span;
-        let origin = identity
-            .and_then(|id| program.step_origins.get(&id).cloned())
-            .map_or(Attribution::Unlocated, Attribution::Located);
-        let typed = match &let_step.expression {
-            Expression::Select(select) => type_select(state, &let_step.name, select),
-            Expression::Call(call) => type_call(state, &let_step.name, call),
-        };
-        let step = typed.map_err(|error| box_fault(origin.clone(), error))?;
-        state.steps.push(step);
-        state.step_count.0 += 1;
-        for contract in program
-            .fragment_contracts
-            .iter()
-            .filter(|contract| Some(contract.result) == identity)
-        {
-            check_fragment_output(state, contract)
-                .map_err(|error| box_fault(Attribution::Unlocated, error))?;
-        }
+impl AsRef<CheckedQuery> for PreparedTyping<'_> {
+    fn as_ref(&self) -> &CheckedQuery {
+        self.query
     }
-
-    state.span = program.emit.span;
-    let emit_origin = program.emit_origin.clone();
-    let emit_step = find_step(state, &program.emit.step)
-        .map_err(|error| box_fault(emit_origin.clone(), error))?;
-    let emit_fields = emit_step.fields.clone();
-    for obs in &program.observations {
-        let _obs_step =
-            find_step(state, &obs.step).map_err(|error| box_fault(obs.origin.clone(), error))?;
-    }
-    let _subject_col = find_column(
-        &emit_fields,
-        ColumnKey(program.emit.subject.as_ref()),
-        state.span,
-    )
-    .map_err(|error| box_fault(emit_origin.clone(), error))?;
-    for key in &program.emit.key {
-        let _key_col = find_column(&emit_fields, ColumnKey(key.as_ref()), state.span)
-            .map_err(|error| box_fault(emit_origin.clone(), error))?;
-    }
-    let headings = emit_fields.into_iter().map(|col| col.name).collect();
-    Ok(TypedQuery {
-        steps: StepCount::from(u64::try_from(state.step_count.0).unwrap_or(u64::MAX)),
-        headings,
-    })
 }

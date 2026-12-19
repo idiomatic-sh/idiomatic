@@ -1,16 +1,27 @@
-//! Implementation of `Grammar`: navigation over the parser library's concrete Go tree.
+//! Implementation of `GrammarServicePort`: navigation over the parser library's concrete Go tree.
 
-use ryo_language::Count;
-
-use super::interface::Grammar;
+use super::interface::{GrammarAssemblyServicePort, GrammarServicePort, GrammarSpanServicePort};
 use super::types::{
-    ByteIndex, Concrete, GoText, GrammarForm, Index, Naming, NodePresence, Raw, Role,
+    ByteIndex, Concrete, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw, Role,
 };
 use crate::domain::tokens::types::Token;
+use ryo_language::Count;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use std::num::NonZeroU32;
+/// Navigate and assemble concrete Go trees.
+#[derive(Clone, Debug)]
+pub(super) struct GrammarService<I> {
+    /// Worker measurement handle.
+    instruments: I,
+}
 
-/// Stateless service implementing `Grammar`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct GrammarService;
+impl<I: Instruments> GrammarService<I> {
+    /// Retain the worker's collaborators and measurement handle.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// Fallback empty node returned if an out-of-range index is ever queried.
 const EMPTY: Raw = Raw {
@@ -27,10 +38,16 @@ const EMPTY: Raw = Raw {
     previous: None,
 };
 
-impl Grammar for GrammarService {
+/// Converts a compact 1-based node link into a 0-based `Index`.
+const fn index_of(link: NodeLink) -> Index {
+    Index(link.0.get() - 1_u32)
+}
+
+impl<I: Instruments> GrammarServicePort for GrammarService<I> {
     fn raw(&self, tree: &Concrete<'_>, at: Index) -> Raw {
+        let place = usize::try_from(at.0).unwrap_or(usize::MAX);
         tree.nodes
-            .get(at.0)
+            .get(place)
             .copied()
             .unwrap_or_else(|| tree.nodes.first().copied().unwrap_or(EMPTY))
     }
@@ -39,36 +56,46 @@ impl Grammar for GrammarService {
         self.raw(tree, at).form
     }
 
-    fn start(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
-        self.raw(tree, at).start
-    }
-
     fn stop(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
         self.raw(tree, at).end
     }
 
     fn parent_form(&self, tree: &Concrete<'_>, at: Index) -> Option<GrammarForm> {
-        self.raw(tree, at).parent.map(|each| self.form(tree, each))
+        self.raw(tree, at)
+            .parent
+            .map(|each| self.form(tree, index_of(each)))
     }
 
-    fn children<'a>(&self, tree: &'a Concrete<'_>, at: Index) -> impl Iterator<Item = Index> + 'a {
-        let mut next = self.raw(tree, at).first;
+    fn children<'a>(
+        &'a self,
+        tree: &'a Concrete<'_>,
+        at: Index,
+    ) -> impl Iterator<Item = Index> + 'a {
+        let nodes = &tree.nodes;
+        let mut next = self.raw(tree, at).first.map(index_of);
         std::iter::from_fn(move || {
-            let current = next?;
-            next = GrammarService.raw(tree, current).next;
+            let current = next.take()?;
+            next = nodes
+                .get(usize::try_from(current.0).unwrap_or(usize::MAX))?
+                .next
+                .map(index_of);
             Some(current)
         })
     }
 
     fn children_back<'a>(
-        &self,
+        &'a self,
         tree: &'a Concrete<'_>,
         at: Index,
     ) -> impl Iterator<Item = Index> + 'a {
-        let mut next = self.raw(tree, at).last;
+        let nodes = &tree.nodes;
+        let mut next = self.raw(tree, at).last.map(index_of);
         std::iter::from_fn(move || {
-            let current = next?;
-            next = GrammarService.raw(tree, current).previous;
+            let current = next.take()?;
+            next = nodes
+                .get(usize::try_from(current.0).unwrap_or(usize::MAX))?
+                .previous
+                .map(index_of);
             Some(current)
         })
     }
@@ -85,9 +112,9 @@ impl Grammar for GrammarService {
         )
     }
 
-    fn named<'a>(&self, tree: &'a Concrete<'_>, at: Index) -> impl Iterator<Item = Index> + 'a {
+    fn named<'a>(&'a self, tree: &'a Concrete<'_>, at: Index) -> impl Iterator<Item = Index> + 'a {
         self.children(tree, at).filter(move |each| {
-            let node = GrammarService.raw(tree, *each);
+            let node = self.raw(tree, *each);
             node.naming == Naming::Named && node.form != GrammarForm::Comment
         })
     }
@@ -105,16 +132,16 @@ impl Grammar for GrammarService {
     }
 
     fn first(&self, tree: &Concrete<'_>, at: Index) -> Option<Index> {
-        self.raw(tree, at).first
+        self.raw(tree, at).first.map(index_of)
     }
 
     fn next_token(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
         let mut current = at;
         loop {
-            match self.raw(tree, current).next {
+            match self.raw(tree, current).next.map(index_of) {
                 Some(next) if self.form(tree, next) == GrammarForm::Comment => current = next,
                 Some(next) => return self.start(tree, next),
-                None => match self.raw(tree, current).parent {
+                None => match self.raw(tree, current).parent.map(index_of) {
                     Some(up) => current = up,
                     None => return self.stop(tree, at),
                 },
@@ -125,6 +152,61 @@ impl Grammar for GrammarService {
     fn empty_label(&self, tree: &Concrete<'_>, at: Index) -> Option<ByteIndex> {
         (self.form(tree, at) == GrammarForm::Labeled && self.named(tree, at).count() == 1)
             .then(|| self.next_token(tree, at))
+    }
+
+    fn written<'a>(&self, tree: &Concrete<'a>, at: Index) -> GoText<'a> {
+        let from = usize::try_from(self.start(tree, at).0).unwrap_or(usize::MAX);
+        let to = usize::try_from(self.stop(tree, at).0).unwrap_or(usize::MAX);
+        GoText(tree.text.0.get(from..to).unwrap_or_default())
+    }
+}
+
+/// Resolve a compact parent or sibling link in the assembled prefix.
+fn linked_node(nodes: &mut [Raw], link: NodeLink) -> Option<&mut Raw> {
+    nodes.get_mut(usize::try_from(index_of(link).0).unwrap_or(usize::MAX))
+}
+
+impl<I: Instruments> GrammarAssemblyServicePort for GrammarService<I> {
+    fn assemble<'t>(
+        &self,
+        text: GoText<'t>,
+        nodes: &mut Vec<Raw>,
+        records: impl Iterator<Item = Raw>,
+    ) -> Concrete<'t> {
+        // Preserve the published replay point for this file-wide pass.
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(GrammarAssembler.assemble)
+        )));
+        nodes.clear();
+        for mut raw in records {
+            let at = Index(u32::try_from(nodes.len()).unwrap_or(u32::MAX));
+            let link = NonZeroU32::new(at.0.saturating_add(1_u32)).map(NodeLink);
+            if let Some(parent) = raw.parent.and_then(|each| linked_node(nodes, each)) {
+                raw.previous = parent.last;
+                parent.last = link;
+                if raw.previous.is_none() {
+                    parent.first = link;
+                }
+            }
+            if let Some(before) = raw.previous.and_then(|each| linked_node(nodes, each)) {
+                before.next = link;
+            }
+            nodes.push(raw);
+        }
+        let tree = Concrete {
+            nodes: std::mem::take(nodes),
+            text,
+        };
+        self.instruments.leave(mark, &[]);
+        tree
+    }
+}
+
+impl<I: Instruments> GrammarSpanServicePort for GrammarService<I> {
+    fn start(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
+        self.raw(tree, at).start
     }
 
     fn ending(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
@@ -144,14 +226,5 @@ impl Grammar for GrammarService {
             };
         }
         self.stop(tree, at)
-    }
-
-    fn written<'a>(&self, tree: &Concrete<'a>, at: Index) -> GoText<'a> {
-        GoText(
-            tree.text
-                .0
-                .get(self.start(tree, at).0..self.stop(tree, at).0)
-                .unwrap_or_default(),
-        )
     }
 }

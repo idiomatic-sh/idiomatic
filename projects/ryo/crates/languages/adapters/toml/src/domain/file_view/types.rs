@@ -2,23 +2,19 @@
 //! file the fillers read, and the buffers a worker keeps from file to file.
 
 use crate::domain::model::types::TomlModel;
-use crate::domain::syntax::types::Kind;
-use ryo_language::{ByteSlice, ByteSpan, Count, FileId, FileTree, Offset};
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
 use std::collections::HashMap;
 
-/// The TOML language as the engine walks it, over the ports `P` its walk calls. Its fillers call no port, so a `fills!` item names
-/// the language with none (`TomlWalk`), and the same fillers serve the walk an edge composes over its ports.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct TomlWalk<P = ()> {
-    /// The ports the walk calls.
-    pub(crate) ports: P,
-}
-
 /// A walked file's syntax: its file tree in place, and its text.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct TomlSyntax<'f> {
     /// The finished file tree.
-    pub(crate) table: &'f FileTree,
+    pub(crate) table: &'f FileColumns,
     /// The bytes of the file.
     pub(crate) text: ByteSlice<'f>,
     /// The number the run gave the file.
@@ -41,7 +37,7 @@ pub(crate) struct TomlFile<'f> {
 }
 
 /// Materialized logical document model alongside the walked file's syntax view.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct ModelledFile<'a> {
     /// Built document model for the file.
     pub(crate) model: &'a TomlModel,
@@ -66,51 +62,31 @@ pub(crate) struct WrittenSlice<'a>(pub(crate) &'a str);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DecodedSlice<'a>(pub(crate) &'a str);
 
-/// White space or text the parser could not read, met after a part of a key, written once the key goes on or is closed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct HeldSpace {
-    /// What it is.
-    pub(crate) kind: Kind,
-    /// Where it starts.
-    pub(crate) start: Offset,
-    /// Where it ends.
-    pub(crate) end: Offset,
-}
-
-/// Reusable text buffer for decoding tokens and scalars.
+/// Reusable scratch owned by `WorkerScratch` and lent to the syntax adapter per file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DecodeBuffer(pub(crate) String);
-
-/// Reusable text buffer for formatting scalar digits without separators.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DigitBuffer(pub(crate) String);
-
-/// Reusable traversal stacks and scratch text owned by `TomlScratch` and lent to the syntax adapter per file.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ParserScratch {
-    /// Open constructs tracked by the event writer.
-    pub(crate) writer_open: Vec<Kind>,
-    /// Trivia held after a key part until the key continues or closes.
-    pub(crate) held: Vec<HeldSpace>,
-    /// Open constructs tracked by the numbered tree sink.
-    pub(crate) numbered_open: Vec<Kind>,
-    /// Reusable text buffer for decoding tokens and scalars.
-    pub(crate) decode_buf: DecodeBuffer,
-    /// Reusable text buffer for formatting float digits without separators.
-    pub(crate) digit_buf: DigitBuffer,
-}
-
-/// The buffers a worker keeps from file to file: refilled for each file, never reallocated.
-#[derive(Debug, Default)]
-pub(crate) struct TomlScratch {
+pub(crate) struct ParserScratch<P = ()> {
     /// What the library decoded of the tokens of the file in hand.
     pub(crate) decodings: Decodings,
+    /// Adapter-owned reusable parser buffers kept across walks.
+    pub(crate) adapter: P,
+}
+
+/// The domain buffers a worker lends to file views from file to file: refilled for each file, never reallocated.
+#[derive(Debug, Default)]
+pub(crate) struct TomlScratch {
     /// The model's tables.
     pub(crate) model: TomlModel,
     /// Reusable line-start offsets for `source_location`.
     pub(crate) line_starts: Vec<Offset>,
-    /// Reusable parser traversal buffers.
-    pub(crate) parser: ParserScratch,
+}
+
+/// All per-worker storage retained from file to file: domain view buffers alongside syntax-adapter scratch.
+#[derive(Debug, Default)]
+pub(crate) struct WorkerScratch<P = ()> {
+    /// Domain model and line-start offsets lent to file views.
+    pub(crate) view: TomlScratch,
+    /// Reusable parser decodings and adapter-owned traversal buffers.
+    pub(crate) parser: ParserScratch<P>,
 }
 
 /// Byte bounds of one decoded token string inside `DecodedArena`.
@@ -135,4 +111,13 @@ pub(crate) struct Decodings {
     pub(crate) places: HashMap<ByteSpan, TextSlice>,
     /// The decoded texts, one after another.
     pub(crate) text: DecodedArena,
+}
+
+/// Collaborators retained by a view worker between files.
+#[derive(Clone, Debug)]
+pub(super) struct ViewPorts<C, D> {
+    /// Worker dictionary operations.
+    pub(super) dictionaries: D,
+    /// Node identity encoding for relation rows.
+    pub(super) cells: C,
 }

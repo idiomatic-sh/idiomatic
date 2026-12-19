@@ -3,23 +3,65 @@
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 use cpu_time::ProcessTime;
-use ryo::query::report::{RoundTally, SessionReportPort};
+use instrumentation::{
+    Instruments, MeasurementCount, Off as InstrumentsOff, OutcomeName, PointName, outcome_literal,
+    point_literal,
+};
+use ryo::query::report::{
+    ReportDelivery, ReportEntryServicePort, RoundTally, SessionReportBytes, TallyDelivery,
+};
 use ryo::query::{
-    Cell, ClosedInventory, ColumnName, Corpus, CorpusListing, FilePath, GivenProjectInventory,
-    Glob, GlobSchema, HostColumnName, HostKind, HostRelation, HostRelationName, HostRow, HostText,
-    HostedColumn, InstrumentsOff, LanguageName, LanguageRegistrations, Linter, NamedQuery,
-    ObservationBinding, ObservationName, ProducerSelection, ProjectAuthorityInputs,
-    ProjectSearchScope, QueryApplicability, QueryModuleCatalog, QueryReport, QueryRequest,
-    QueryView, RepositorySource, RuleId, RyoQlQuery, Slot, SourceLanguage, WorkerPool, Workers,
-    WrittenText, cache,
+    CacheAdapter, CaseSource, Cell, ClosedInventory, ColumnName, Corpus, CorpusListing,
+    ExecutablePermission, FilePath, FlagState, GivenProjectInventory, Glob, GlobSchema, HostCell,
+    HostColumnName, HostKind, HostRelation, HostRelationName, HostRow, HostText, HostedColumn,
+    LanguageName, LanguageRegistrations, Linter, NamedQuery, ObservationBinding, ObservationName,
+    ParameterCell, ParameterName, ParameterNumber, ParameterNumbers, ParameterTable, ParameterText,
+    ParameterValue, PathList, ProducerSelection, ProjectAuthorityInputs, ProjectSearchScope,
+    QueryApplicability, QueryBundleSchema, QueryCatalogSchema, QueryModuleCatalog,
+    QueryModuleSchema, QueryModuleSource, QueryReport, QueryRequest, QueryView, ReportAdapter,
+    RepositorySource, RuleId, RyoQlQuery, Slot, SourceLanguage, SourceText, WorkerPool, Workers,
 };
-use ryo_python::settings::parser_settings::value::PythonParserSettings;
-use ryo_python::settings::types::PythonTargetVersion;
-use ryo_query::domain::admit::types::HostCell;
-use ryo_query::outbound::corpus::types::PathList;
-use ryo_ryoql::syntax::service::{
-    query_module_catalog_try_new, query_module_source_try_new, with_modules,
+use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::concepts::{
+    builders, decoded, diagnostics, element_reads, expansion_marks, files, flow, keys, names,
+    project_context, shapes, source_trees, symbol_table, targets,
 };
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::{
+    Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectDependencies, ProjectEntries,
+    SourcePath,
+};
+use ryo_language::connection::concepts::manifest::types::{
+    PerFileSupport, ProjectRequest, Resolved,
+};
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort, VisitServicePort,
+};
+use ryo_language::connection::concepts::vocabulary::types::{
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary, WordForm,
+};
+use ryo_language::connection::concepts::walk_engine::interface::{
+    NumberedReaderServicePort, WalkEngineServicePort,
+};
+use ryo_language::connection::errors::{ProjectError, WalkError};
+use ryo_language::connection::interface::ConnectionServicePort as _;
+use ryo_language::connection::types::{
+    Coverage, FileRelation, LanguageConnection, ProjectUse, Recognition, RenderSupport,
+    VisitRequest,
+};
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::project::types::{
+    BaseRoles, ExpansionRoles, FlowRoles, ReaderRoles, TargetRoles, TextRoles,
+};
+use ryo_language::{
+    Count, Expansions, FileId, InternServicePort, KindBits, NameText, OptionalCapability, Relation,
+    TermsServicePort, TextCarriage, TreesServicePort, UnknownName,
+};
+use ryo_python::settings::{PythonTargetVersion, Settings};
+use ryo_query::inbound::use_cases::query::types::SessionReportSelection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,19 +69,69 @@ use std::fs;
 use std::io::{BufWriter, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+
+#[derive(Clone, Default)]
+struct PackHitInstruments {
+    hits: Arc<AtomicUsize>,
+    misses: Arc<AtomicUsize>,
+}
+
+impl PackHitInstruments {
+    fn counts(&self) -> (usize, usize) {
+        (
+            self.hits.load(Ordering::Relaxed),
+            self.misses.load(Ordering::Relaxed),
+        )
+    }
+}
+
+impl Instruments for PackHitInstruments {
+    type Start = ();
+
+    #[inline]
+    fn enter(&self, _point: PointName) -> Self::Start {}
+
+    #[inline]
+    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
+
+    #[inline]
+    fn outcome(&self, point: PointName, outcome: OutcomeName) {
+        if point == const { point_literal(b"load.group") } {
+            if outcome == const { outcome_literal(b"hit") } {
+                self.hits.fetch_add(1, Ordering::Relaxed);
+            } else if outcome == const { outcome_literal(b"miss") } {
+                self.misses.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+}
 
 #[derive(Clone, Default)]
 struct TallyCollector {
     rounds: Arc<Mutex<Vec<RoundTally>>>,
 }
 
-impl SessionReportPort for TallyCollector {
-    fn round(&self, tally: &RoundTally) {
+impl ReportEntryServicePort for TallyCollector {
+    fn report(&self, tally: &RoundTally) -> ReportDelivery {
         if let Ok(mut guard) = self.rounds.lock() {
             guard.push(tally.clone());
         }
+        ReportDelivery::Forwarded
+    }
+
+    fn render_lines(&self) -> SessionReportBytes {
+        SessionReportBytes::default()
+    }
+
+    fn session_report_selection(&self) -> SessionReportSelection {
+        SessionReportSelection::Off
+    }
+
+    fn tally_delivery(&self) -> TallyDelivery {
+        TallyDelivery::Deliver
     }
 }
 
@@ -114,6 +206,52 @@ enum ObsProducerJson {
     },
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+enum SerializedParam {
+    Flag(bool),
+    Number(i64),
+    Text(String),
+    Numbers(Vec<i64>),
+    Texts(Vec<String>),
+    TextSets(Vec<Vec<String>>),
+    Tables(Vec<Vec<(String, String)>>),
+}
+
+#[derive(Deserialize)]
+struct ExportedRule {
+    id: String,
+    category: String,
+    query: String,
+    parameters: BTreeMap<String, SerializedParam>,
+    include: Vec<String>,
+    exclude: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct ExportedPlacedRow {
+    path: String,
+    entry: String,
+    package: String,
+    template: String,
+    version: String,
+    spec: String,
+}
+
+#[derive(Deserialize)]
+struct ExportedBesideFile {
+    path: String,
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct ExportedPack {
+    corpus_files: Vec<String>,
+    placed: Vec<ExportedPlacedRow>,
+    beside: Vec<ExportedBesideFile>,
+    rules: Vec<ExportedRule>,
+}
+
 #[derive(Serialize, Ord, PartialOrd, Eq, PartialEq)]
 struct CanonicalFinding {
     rule: String,
@@ -148,24 +286,59 @@ struct PassSummary {
     tally_step_runs: usize,
     tally_nodes_made: usize,
     tally_literal_positions: usize,
+    tally_certified: usize,
     tally_bound_proofs: usize,
     tally_requirement_programs: usize,
     tally_bulk_screen_files: usize,
     unknown_samples: Vec<String>,
     unread_samples: Vec<String>,
     skipped_by_reason: BTreeMap<String, usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    edited_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    incremental_scope: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ryopack_hits: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ryopack_misses: Option<usize>,
+}
+
+#[derive(Serialize)]
+struct Workload<'a> {
+    files: Vec<&'a str>,
+    rules: Vec<String>,
+}
+
+impl<'a> Workload<'a> {
+    fn from_request(request: &'a QueryRequest) -> Result<Self, String> {
+        let Corpus::Disk(CorpusListing::Listed(paths)) = &request.corpus else {
+            return Err("workload inventory requires an explicit disk listing".into());
+        };
+        Ok(Self {
+            files: paths.0.iter().map(AsRef::as_ref).collect(),
+            rules: request.rules.keys().map(ToString::to_string).collect(),
+        })
+    }
 }
 
 struct Cli {
+    print_workload: bool,
     mode: String,
     repo_root: PathBuf,
+    subdir: Option<PathBuf>,
     files_list: Option<PathBuf>,
     request_json: Option<PathBuf>,
     python_pack: Option<PathBuf>,
     rust_pack: Option<PathBuf>,
+    typescript_pack: Option<PathBuf>,
+    tastemaker_pack: Option<PathBuf>,
+    subset: String,
     workers: usize,
     cache_dir: Option<PathBuf>,
     warm_second_pass: bool,
+    incremental_edit_one_file: bool,
+    incremental_file: Option<String>,
+    incremental_scope: String,
     include_ruf100: bool,
     exclude_rules: BTreeSet<String>,
     source_language: String,
@@ -176,15 +349,24 @@ struct Cli {
 
 fn parse_cli() -> Result<Cli, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut print_workload = false;
     let mut mode = String::new();
     let mut repo_root = PathBuf::new();
+    let mut subdir = None;
     let mut files_list = None;
     let mut request_json = None;
     let mut python_pack = None;
     let mut rust_pack = None;
+    let mut typescript_pack = None;
+    let mut tastemaker_pack = None;
+    let mut subset = String::from("placed");
     let mut workers = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
     let mut cache_dir = None;
     let mut warm_second_pass = false;
+    let mut incremental_edit_one_file = false;
+    let mut incremental_file = None;
+    let mut incremental_scope = String::from("file");
+    let mut incremental_scope_set = false;
     let mut include_ruf100 = false;
     let mut exclude_rules = BTreeSet::new();
     let mut source_language = String::from("recognized");
@@ -202,12 +384,17 @@ fn parse_cli() -> Result<Cli, String> {
                 .ok_or_else(|| format!("missing value for {arg}"))
         };
         match arg {
+            "--print-workload" => print_workload = true,
             "--mode" => mode = next(&mut i)?,
             "--repo-root" => repo_root = PathBuf::from(next(&mut i)?),
+            "--subdir" => subdir = Some(PathBuf::from(next(&mut i)?)),
             "--files-list" => files_list = Some(PathBuf::from(next(&mut i)?)),
             "--request-json" => request_json = Some(PathBuf::from(next(&mut i)?)),
             "--python-pack" => python_pack = Some(PathBuf::from(next(&mut i)?)),
             "--rust-pack" => rust_pack = Some(PathBuf::from(next(&mut i)?)),
+            "--typescript-pack" => typescript_pack = Some(PathBuf::from(next(&mut i)?)),
+            "--tastemaker-pack" => tastemaker_pack = Some(PathBuf::from(next(&mut i)?)),
+            "--subset" => subset = next(&mut i)?,
             "--workers" => {
                 let raw = next(&mut i)?;
                 workers = if raw == "auto" {
@@ -218,6 +405,12 @@ fn parse_cli() -> Result<Cli, String> {
             }
             "--cache-dir" => cache_dir = Some(PathBuf::from(next(&mut i)?)),
             "--warm-second-pass" => warm_second_pass = true,
+            "--incremental-edit-one-file" => incremental_edit_one_file = true,
+            "--incremental-file" => incremental_file = Some(next(&mut i)?),
+            "--incremental-scope" => {
+                incremental_scope = next(&mut i)?;
+                incremental_scope_set = true;
+            }
             "--include-ruf100" => include_ruf100 = true,
             "--exclude-rules" => {
                 for item in next(&mut i)?.split(',') {
@@ -236,21 +429,41 @@ fn parse_cli() -> Result<Cli, String> {
         i += 1;
     }
     if mode.is_empty() {
-        return Err("missing --mode (python|rust|mixed-single|mixed-batch)".into());
+        return Err(
+            "missing --mode (python|rust|typescript|mixed-single|mixed-batch|tastemaker)".into(),
+        );
     }
     if repo_root.as_os_str().is_empty() {
         return Err("missing --repo-root".into());
     }
+    if incremental_scope != "file" && incremental_scope != "full" {
+        return Err(format!(
+            "invalid --incremental-scope `{incremental_scope}` (expected `file` or `full`)"
+        ));
+    }
+    if !incremental_edit_one_file && (incremental_file.is_some() || incremental_scope_set) {
+        return Err(
+            "--incremental-file and --incremental-scope require --incremental-edit-one-file".into(),
+        );
+    }
     Ok(Cli {
+        print_workload,
         mode,
         repo_root,
+        subdir,
         files_list,
         request_json,
         python_pack,
         rust_pack,
+        typescript_pack,
+        tastemaker_pack,
+        subset,
         workers,
         cache_dir,
         warm_second_pass,
+        incremental_edit_one_file,
+        incremental_file,
+        incremental_scope,
         include_ruf100,
         exclude_rules,
         source_language,
@@ -261,8 +474,7 @@ fn parse_cli() -> Result<Cli, String> {
 }
 
 fn rule_id(name: &str) -> Result<RuleId, String> {
-    RuleId::try_from(WrittenText::from(name.to_owned()))
-        .map_err(|e| format!("invalid RuleId `{name}`: {e}"))
+    RuleId::try_from(name).map_err(|e| format!("invalid RuleId `{name}`: {e}"))
 }
 
 fn glob_of(pattern: &str) -> Result<Glob, String> {
@@ -280,8 +492,8 @@ fn load_module_catalog(
     if manifest_path.is_file() {
         let text = fs::read_to_string(&manifest_path)
             .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
-        let manifest: PackManifest = toml::from_str(&text)
-            .map_err(|e| format!("parse {}: {e}", manifest_path.display()))?;
+        let manifest: PackManifest =
+            toml::from_str(&text).map_err(|e| format!("parse {}: {e}", manifest_path.display()))?;
         map.extend(manifest.query_modules);
     }
     if let Some(prefix) = fallback_prefix {
@@ -315,11 +527,14 @@ fn load_module_catalog(
         }
         let body = fs::read_to_string(&full)
             .map_err(|e| format!("read module {}: {e}", full.display()))?;
-        let src = query_module_source_try_new(QueryView::from(name.as_str()), QueryView::from(body.as_str()))
-            .map_err(|e| format!("module `{name}`: {e}"))?;
+        let src = QueryModuleSource::try_from(QueryModuleSchema {
+            id: QueryView::from(name.as_str()),
+            text: QueryView::from(body.as_str()),
+        })
+        .map_err(|e| format!("module `{name}`: {e}"))?;
         sources.push(src);
     }
-    query_module_catalog_try_new(sources).map_err(|e| format!("catalog: {e}"))
+    QueryModuleCatalog::try_from(QueryCatalogSchema(sources)).map_err(|e| format!("catalog: {e}"))
 }
 
 fn load_pack_observations(pack: &Path) -> Result<BTreeMap<String, Vec<ObsJson>>, String> {
@@ -329,16 +544,16 @@ fn load_pack_observations(pack: &Path) -> Result<BTreeMap<String, Vec<ObsJson>>,
     }
     let text = fs::read_to_string(&manifest_path)
         .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
-    let manifest: PackManifest = toml::from_str(&text)
-        .map_err(|e| format!("parse {}: {e}", manifest_path.display()))?;
+    let manifest: PackManifest =
+        toml::from_str(&text).map_err(|e| format!("parse {}: {e}", manifest_path.display()))?;
     Ok(manifest.rule_observations)
 }
 
 fn discover_rule_names(pack: &Path) -> Result<Vec<String>, String> {
     let rules_dir = pack.join("rules");
     let mut names = Vec::new();
-    for entry in fs::read_dir(&rules_dir)
-        .map_err(|e| format!("read {}: {e}", rules_dir.display()))?
+    for entry in
+        fs::read_dir(&rules_dir).map_err(|e| format!("read {}: {e}", rules_dir.display()))?
     {
         let entry = entry.map_err(|e| e.to_string())?;
         if entry.path().is_dir() && entry.path().join("query.ryoql").is_file() {
@@ -433,38 +648,42 @@ fn build_hosted_tables(
     Ok(relations)
 }
 
-fn load_rules_into_map(
-    pack: &Path,
-    catalog: &QueryModuleCatalog,
-    rule_names: &[String],
-    applicability: &BTreeMap<String, String>,
-    observations: &BTreeMap<String, Vec<ObsJson>>,
+struct RuleLoadSpec<'a> {
+    pack: &'a Path,
+    catalog: &'a QueryModuleCatalog,
+    rule_names: &'a [String],
+    applicability: &'a BTreeMap<String, String>,
+    observations: &'a BTreeMap<String, Vec<ObsJson>>,
     default_applicability: QueryApplicability,
-    include_globs: &[Glob],
-    id_prefix: Option<&str>,
+    include_globs: &'a [Glob],
+    id_prefix: Option<&'a str>,
+}
+
+fn load_rules_into_map(
+    spec: &RuleLoadSpec<'_>,
     out: &mut BTreeMap<RuleId, NamedQuery>,
 ) -> Result<usize, String> {
-    let selected_set: BTreeSet<&str> = rule_names.iter().map(String::as_str).collect();
+    let selected_set: BTreeSet<&str> = spec.rule_names.iter().map(String::as_str).collect();
     let mut count = 0usize;
-    for name in rule_names {
-        let query_path = pack.join("rules").join(name).join("query.ryoql");
+    for name in spec.rule_names {
+        let query_path = spec.pack.join("rules").join(name).join("query.ryoql");
         let text = fs::read_to_string(&query_path)
             .map_err(|e| format!("read {}: {e}", query_path.display()))?;
         let doc_id = format!("rules/{name}");
-        let query: RyoQlQuery = with_modules(
-            QueryView::from(doc_id.as_str()),
-            QueryView::from(text.as_str()),
-            catalog,
-        )
+        let query: RyoQlQuery = RyoQlQuery::try_from(QueryBundleSchema {
+            id: QueryView::from(doc_id.as_str()),
+            text: QueryView::from(text.as_str()),
+            catalog: spec.catalog,
+        })
         .map_err(|e| format!("bundle {name}: {e}"))?;
-        let app = match applicability.get(name).map(String::as_str) {
+        let app = match spec.applicability.get(name).map(String::as_str) {
             Some("accepted-syntax") => QueryApplicability::AcceptedSyntax,
             Some("always") => QueryApplicability::Always,
-            None => default_applicability,
+            None => spec.default_applicability,
             Some(other) => return Err(format!("unknown applicability {other} for {name}")),
         };
         let mut obs_bindings = Vec::new();
-        if let Some(obs_list) = observations.get(name) {
+        if let Some(obs_list) = spec.observations.get(name) {
             for obs in obs_list {
                 let mut prod_ids = Vec::new();
                 let mut prod_output = obs.name.clone();
@@ -473,7 +692,7 @@ fn load_rules_into_map(
                         && selected_set.contains(rule.as_str())
                     {
                         prod_output = output.clone();
-                        let pid = match id_prefix {
+                        let pid = match spec.id_prefix {
                             Some(pref) => format!("{pref}{rule}"),
                             None => rule.clone(),
                         };
@@ -492,7 +711,7 @@ fn load_rules_into_map(
                 });
             }
         }
-        let full_id = match id_prefix {
+        let full_id = match spec.id_prefix {
             Some(pref) => format!("{pref}{name}"),
             None => name.clone(),
         };
@@ -502,7 +721,7 @@ fn load_rules_into_map(
                 query,
                 applicability: app,
                 parameters: BTreeMap::new(),
-                include: include_globs.to_vec(),
+                include: spec.include_globs.to_vec(),
                 exclude: Vec::new(),
                 observations: obs_bindings,
             },
@@ -533,9 +752,23 @@ fn load_files_list(root: &Path, list_path: &Path) -> Result<Vec<FilePath>, Strin
     Ok(out)
 }
 
-fn walk_matching_files(root: &Path, exts: &[&str]) -> Result<Vec<FilePath>, String> {
+fn walk_matching_files(
+    root: &Path,
+    subdir: Option<&Path>,
+    exts: &[&str],
+) -> Result<Vec<FilePath>, String> {
+    let walk_root = match subdir {
+        Some(rel) => root.join(rel),
+        None => root.to_path_buf(),
+    };
+    if !walk_root.is_dir() {
+        return Err(format!(
+            "walk root is not a directory: {}",
+            walk_root.display()
+        ));
+    }
     let mut out = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
+    let mut stack = vec![walk_root];
     while let Some(dir) = stack.pop() {
         let entries = match fs::read_dir(&dir) {
             Ok(e) => e,
@@ -545,7 +778,12 @@ fn walk_matching_files(root: &Path, exts: &[&str]) -> Result<Vec<FilePath>, Stri
             let path = entry.path();
             let fname = entry.file_name();
             let fname_str = fname.to_string_lossy();
-            if fname_str == ".git" || fname_str == "target" || fname_str == ".ryo_cache" || fname_str == ".ruff_cache" {
+            if fname_str == ".git"
+                || fname_str == "target"
+                || fname_str == ".ryo_cache"
+                || fname_str == ".ruff_cache"
+                || fname_str == "node_modules"
+            {
                 continue;
             }
             let ft = match entry.file_type() {
@@ -554,13 +792,12 @@ fn walk_matching_files(root: &Path, exts: &[&str]) -> Result<Vec<FilePath>, Stri
             };
             if ft.is_dir() {
                 stack.push(path);
-            } else if ft.is_file() {
-                if let Some(ext) = path.extension().and_then(|s| s.to_str())
-                    && exts.contains(&ext)
-                    && let Ok(rel) = path.strip_prefix(root)
-                {
-                    out.push(FilePath::from(rel.to_string_lossy().into_owned()));
-                }
+            } else if ft.is_file()
+                && let Some(ext) = path.extension().and_then(|s| s.to_str())
+                && exts.contains(&ext)
+                && let Ok(rel) = path.strip_prefix(root)
+            {
+                out.push(FilePath::from(rel.to_string_lossy().into_owned()));
             }
         }
     }
@@ -568,8 +805,312 @@ fn walk_matching_files(root: &Path, exts: &[&str]) -> Result<Vec<FilePath>, Stri
     Ok(out)
 }
 
-fn build_registrations(py_target: &str) -> Result<LanguageRegistrations<InstrumentsOff>, String> {
-    let mut regs = LanguageRegistrations::default();
+macro_rules! define_runner_languages {
+    ($($lang:ident),+ $(,)?) => {
+        enum RunnerVisitSessionReader<$($lang),+> {
+            $($lang($lang),)+
+        }
+
+        impl<$($lang: VisitServicePort),+> VisitServicePort
+            for RunnerVisitSessionReader<$($lang),+>
+        {
+            fn visit(
+                &mut self,
+                visit: VisitRequest<'_>,
+                symbols: &mut Symbols,
+            ) -> Result<(), WalkError> {
+                match self {
+                    $(Self::$lang(inner) => inner.visit(visit, symbols),)+
+                }
+            }
+        }
+
+        enum RunnerReader<$($lang),+> {
+            $($lang($lang),)+
+        }
+
+        impl<'a, C, $($lang),+> From<(&'a mut RunnerReader<$($lang),+>, &'a mut C)>
+            for RunnerVisitSessionReader<$($lang::Session<'a, C>),+>
+        where
+            C: NumberedConsumerServicePort + 'a,
+            $($lang: NumberedReaderServicePort + 'a,)+
+        {
+            fn from((reader, consumer): (&'a mut RunnerReader<$($lang),+>, &'a mut C)) -> Self {
+                match reader {
+                    $(RunnerReader::$lang(inner) => {
+                        Self::$lang($lang::Session::from((inner, consumer)))
+                    })+
+                }
+            }
+        }
+
+        impl<$($lang: NumberedReaderServicePort),+> NumberedReaderServicePort
+            for RunnerReader<$($lang),+>
+        {
+            fn release_tree(&mut self) {
+                match self {
+                    $(Self::$lang(inner) => inner.release_tree(),)+
+                }
+            }
+
+            type Session<'a, C>
+                = RunnerVisitSessionReader<$($lang::Session<'a, C>),+>
+            where
+                Self: 'a,
+                C: NumberedConsumerServicePort + 'a;
+        }
+
+        enum RunnerWalkService<$($lang),+> {
+            $($lang(Arc<$lang>),)+
+        }
+
+        impl<$($lang: WalkEngineServicePort),+> WalkEngineServicePort
+            for RunnerWalkService<$($lang),+>
+        {
+            fn capabilities(&self) -> Vec<OptionalCapability> {
+                match self {
+                    $(Self::$lang(inner) => inner.capabilities(),)+
+                }
+            }
+
+            fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+                match self {
+                    $(Self::$lang(inner) => inner.configuration_identity(),)+
+                }
+            }
+
+            fn coverage(&self, relation: Relation) -> Coverage {
+                match self {
+                    $(Self::$lang(inner) => inner.coverage(relation),)+
+                }
+            }
+
+            fn includes_expansions(&self, relation: Relation) -> Expansions {
+                match self {
+                    $(Self::$lang(inner) => inner.includes_expansions(relation),)+
+                }
+            }
+
+            fn kind_count(&self) -> Count {
+                match self {
+                    $(Self::$lang(inner) => inner.kind_count(),)+
+                }
+            }
+
+            fn named_declarations(&self) -> &'static [FileRelation] {
+                match self {
+                    $(Self::$lang(inner) => inner.named_declarations(),)+
+                }
+            }
+
+            type Reader<'a>
+                = RunnerReader<$($lang::Reader<'a>),+>
+            where
+                Self: 'a;
+
+            fn open(&self) -> Self::Reader<'_> {
+                match self {
+                    $(Self::$lang(inner) => RunnerReader::$lang(inner.open()),)+
+                }
+            }
+
+            fn projections(&self) -> &'static [Relation] {
+                match self {
+                    $(Self::$lang(inner) => inner.projections(),)+
+                }
+            }
+
+            fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+                match self {
+                    $(Self::$lang(inner) => inner.recognizes(path),)+
+                }
+            }
+
+            fn render_support(&self) -> RenderSupport {
+                match self {
+                    $(Self::$lang(inner) => inner.render_support(),)+
+                }
+            }
+
+            fn skips(&self) -> &'static [SkippedDirectory] {
+                match self {
+                    $(Self::$lang(inner) => inner.skips(),)+
+                }
+            }
+
+            fn source_words(&self) -> SourceWords {
+                match self {
+                    $(Self::$lang(inner) => inner.source_words(),)+
+                }
+            }
+
+            fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+                match self {
+                    $(Self::$lang(inner) => inner.classify_source_words(texts, out),)+
+                }
+            }
+
+            fn spells(&self, kind: KindBits) -> TextCarriage {
+                match self {
+                    $(Self::$lang(inner) => inner.spells(kind),)+
+                }
+            }
+
+            fn unknown_reasons(&self) -> &'static [UnknownName] {
+                match self {
+                    $(Self::$lang(inner) => inner.unknown_reasons(),)+
+                }
+            }
+
+            fn uses_project(&self) -> ProjectUse {
+                match self {
+                    $(Self::$lang(inner) => inner.uses_project(),)+
+                }
+            }
+
+            fn vocabulary(&self) -> WalkVocabulary {
+                match self {
+                    $(Self::$lang(inner) => inner.vocabulary(),)+
+                }
+            }
+        }
+
+        enum RunnerProjectService<$($lang),+> {
+            $($lang(Arc<$lang>),)+
+        }
+
+        impl<$($lang: LinkedServicePort),+> LinkedServicePort
+            for RunnerProjectService<$($lang),+>
+        {
+            fn coverage(&self, relation: Relation) -> Coverage {
+                match self {
+                    $(Self::$lang(inner) => inner.coverage(relation),)+
+                }
+            }
+
+            fn per_file_support(&self) -> PerFileSupport {
+                match self {
+                    $(Self::$lang(inner) => inner.per_file_support(),)+
+                }
+            }
+
+            fn per_file_relations(&self) -> &'static [Relation] {
+                match self {
+                    $(Self::$lang(inner) => inner.per_file_relations(),)+
+                }
+            }
+
+            fn file_entries(
+                &self,
+                request: &ProjectRequest<'_>,
+                file: FileId,
+                bytes: &Bytes,
+                entries: &mut ProjectEntries,
+            ) {
+                match self {
+                    $(Self::$lang(inner) => inner.file_entries(request, file, bytes, entries),)+
+                }
+            }
+
+            fn file_rows(
+                &self,
+                request: &ProjectRequest<'_>,
+                file: FileId,
+                bytes: &Bytes,
+                observed: &ObservedEntries,
+                symbols: &mut Symbols,
+                rows: &mut ProjectFileRows,
+            ) -> Result<Resolved, ProjectError> {
+                match self {
+                    $(Self::$lang(inner) => {
+                        inner.file_rows(request, file, bytes, observed, symbols, rows)
+                    })+
+                }
+            }
+
+            fn manifest_names(&self) -> &'static [ManifestName] {
+                match self {
+                    $(Self::$lang(inner) => inner.manifest_names(),)+
+                }
+            }
+
+            fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
+                match self {
+                    $(Self::$lang(inner) => inner.primary_role(path),)+
+                }
+            }
+
+            fn project(
+                &self,
+                request: &ProjectRequest<'_>,
+                symbols: &mut Symbols,
+                out: &mut ProjectFileRows,
+            ) -> Result<Resolved, ProjectError> {
+                match self {
+                    $(Self::$lang(inner) => inner.project(request, symbols, out),)+
+                }
+            }
+
+            fn project_entries(&self, request: &ProjectRequest<'_>, entries: &mut ProjectEntries) {
+                match self {
+                    $(Self::$lang(inner) => inner.project_entries(request, entries),)+
+                }
+            }
+        }
+    };
+}
+
+define_runner_languages!(
+    Css, Go, Html, Json, Markdown, Python, Rust, Toml, Typescript
+);
+
+fn pack_connection<W, P, RW, RP>(
+    linked: &LanguageConnection<W, P>,
+    wrap_walk: fn(Arc<W>) -> RW,
+    wrap_project: fn(Arc<P>) -> RP,
+) -> LanguageConnection<RW, RP>
+where
+    RW: WalkEngineServicePort + 'static,
+    RP: LinkedServicePort + 'static,
+{
+    let reg = linked.as_ref();
+    ryo_language::connection::factory::new(
+        wrap_walk(Arc::clone(&reg.walk)),
+        wrap_project(Arc::clone(&reg.project)),
+        InstrumentsOff,
+    )
+    .connect(reg.identity.name.clone(), reg.identity.build.clone())
+}
+
+fn default_source_trees<I, T>(observer: I, terms: T) -> impl SourceTreesServicePort
+where
+    I: Instruments,
+    T: TermsServicePort + Clone + Send + Sync + 'static,
+{
+    let syms = symbol_table::factory::new(terms, observer.clone());
+    let reads = element_reads::factory::new(observer.clone());
+    let builder = builders::factory::new(observer.clone(), reads, syms);
+    source_trees::factory::new(observer, builder, |_, _, _| {})
+}
+
+fn build_registrations<K: Instruments>(
+    py_target: &str,
+    kit: K,
+) -> Result<
+    LanguageRegistrations<
+        K,
+        impl InternServicePort<Instruments = K>,
+        impl TreesServicePort,
+        impl ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort
+        + Clone
+        + Send
+        + Sync
+        + 'static,
+        impl WalkEngineServicePort + 'static,
+        impl LinkedServicePort + 'static,
+    >,
+    String,
+> {
     let tv = match py_target {
         "3.7" => PythonTargetVersion::Py37,
         "3.8" => PythonTargetVersion::Py38,
@@ -581,30 +1122,200 @@ fn build_registrations(py_target: &str) -> Result<LanguageRegistrations<Instrume
         "latest" => PythonTargetVersion::Latest,
         other => return Err(format!("unsupported py-target: {other}")),
     };
-    ryo_rust::register(InstrumentsOff, &mut regs)
-        .map_err(|e| format!("rust register vocab: {e}"))?
-        .map_err(|e| format!("rust register: {e}"))?;
-    ryo_python::register_with_settings(PythonParserSettings::new(tv), InstrumentsOff, &mut regs)
-        .map_err(|e| format!("python register vocab: {e}"))?
-        .map_err(|e| format!("python register: {e}"))?;
+    let (regs, _) = LanguageRegistrations::instrumented(kit)
+        .with_connections(move |wiring| -> Result<_, FixedNamesError> {
+            let kit = wiring.kit().clone();
+            let words = wiring.dictionaries().clone();
+            let lookup = TreesServicePort::lookup(wiring.trees()).clone();
+            let registrar = wiring.registrar();
+            let cel = wiring.cells();
+            let terms = wiring.terms();
+            let cat = || wiring.catalog();
+            let des = || wiring.description();
+            let keys = keys::factory::new(kit.clone());
+
+            macro_rules! bind_roles {
+                (|$observer:ident: $kit_ty:ty, $ww:ident, $cc:ident, $tt:ident| ($source:expr, $diag:expr, $rel:expr)) => {{
+                    let reg_words = words.clone();
+                    let worker_words = words.clone();
+                    let worker_lookup = lookup.clone();
+                    let worker_cells = cel.clone();
+                    let worker_terms = terms.clone();
+                    let project_kit = kit.clone();
+                    let selected = ryo_language::factory::new(
+                        kit.clone(),
+                        move || ProjectDependencies {
+                            files: files::factory::new(project_kit.clone()),
+                            context: project_context::factory::new(project_kit.clone()),
+                        },
+                        move |$observer: $kit_ty| {
+                            let $ww = worker_words.clone();
+                            let $cc = worker_cells.clone();
+                            let $tt = worker_terms.clone();
+                            TextRoles {
+                                dictionaries: worker_words.clone(),
+                                lookup: worker_lookup.clone(),
+                                cells: worker_cells.clone(),
+                                source: $source,
+                                diagnostics: $diag,
+                                relations: $rel,
+                            }
+                        },
+                    );
+                    (reg_words, selected)
+                }};
+            }
+
+            let (w_css, s_css) = bind_roles!(|observer: K, ww, cc, tt| (
+                default_source_trees(observer.clone(), tt.clone()),
+                diagnostics::factory::new(observer.clone(), ww, cc),
+                TargetRoles {
+                    targets: targets::factory::new(observer),
+                    unknown_symbol: move |reason| TermsServicePort::unknown_symbol(&tt, reason),
+                }
+            ));
+            let linked_css = ryo_css::factory::new(s_css, w_css, cel.clone(), cat(), des(), &registrar)?;
+
+            let (w_go, s_go) = bind_roles!(|observer: K, ww, cc, tt| (
+                default_source_trees(observer.clone(), tt.clone()),
+                diagnostics::factory::new(observer, ww, cc),
+                tt
+            ));
+            let linked_go = ryo_go::factory::new(s_go, w_go, cel.clone(), cat(), des(), &registrar)?;
+
+            let (w_htm, s_htm) = bind_roles!(|observer: K, ww, cc, tt| (
+                default_source_trees(observer.clone(), tt),
+                diagnostics::factory::new(observer.clone(), ww, cc),
+                BaseRoles {
+                    links: targets::factory::new(observer.clone()),
+                    base: targets::factory::new(observer),
+                }
+            ));
+            let linked_html = ryo_html::factory::new(s_htm, w_htm, cel.clone(), cat(), des(), &registrar)?;
+
+            let (w_jso, s_jso) = bind_roles!(|observer: K, ww, cc, tt| (
+                default_source_trees(observer.clone(), tt),
+                diagnostics::factory::new(observer.clone(), ww, cc),
+                decoded::factory::new(observer)
+            ));
+            let linked_json = ryo_json::factory::new(s_jso, w_jso, cel.clone(), cat(), des(), &registrar)?;
+
+            let (w_mar, s_mar) = bind_roles!(|observer: K, ww, cc, tt| (
+                default_source_trees(observer.clone(), tt),
+                diagnostics::factory::new(observer.clone(), ww, cc),
+                targets::factory::new(observer)
+            ));
+            let linked_markdown =
+                ryo_markdown::factory::new(s_mar, w_mar, cel.clone(), cat(), des(), &registrar)?;
+
+            let py_settings = Settings::new(tv);
+            let (w_pyt, s_pyt) = bind_roles!(|observer: K, ww, cc, tt| (
+                ReaderRoles {
+                    terms: tt,
+                    selector: ryo_language::walk::factory::new(observer.clone()),
+                },
+                diagnostics::factory::new(observer, ww, cc),
+                py_settings.clone()
+            ));
+            let linked_python =
+                ryo_python::factory::new(s_pyt, w_pyt, cel.clone(), cat(), des(), &registrar)?;
+
+            let rust_keys = keys.clone();
+            let (w_rus, s_rus) = bind_roles!(|observer: K, _ww, _cc, tt| (
+                (),
+                (),
+                {
+                    let reads = element_reads::factory::new(observer.clone());
+                    let syms = symbol_table::factory::new(tt, observer.clone());
+                    ExpansionRoles {
+                        elements: reads.clone(),
+                        decoded: decoded::factory::new(observer.clone()),
+                        symbols: syms.clone(),
+                        names: names::factory::new(syms.clone(), observer.clone()),
+                        builders: builders::factory::new(observer.clone(), reads.clone(), syms),
+                        expansion_marks: expansion_marks::factory::new(observer.clone(), reads),
+                        shapes: shapes::factory::new(observer, rust_keys.clone()),
+                        index: rust_keys.clone(),
+                    }
+                }
+            ));
+            let linked_rust =
+                ryo_rust::factory::new(s_rus, w_rus, cel.clone(), cat(), des(), &registrar)?;
+
+            let (w_tom, s_tom) = bind_roles!(|observer: K, ww, cc, tt| (
+                default_source_trees(observer.clone(), tt),
+                diagnostics::factory::new(observer, ww, cc),
+                ()
+            ));
+            let linked_toml =
+                ryo_toml::factory::new(s_tom, w_tom, cel.clone(), cat(), des(), &registrar)?;
+
+            let ts_keys = keys;
+            let (w_typ, s_typ) = bind_roles!(|observer: K, ww, cc, tt| (
+                default_source_trees(observer.clone(), tt.clone()),
+                diagnostics::factory::new(observer.clone(), ww, cc),
+                FlowRoles {
+                    terms: tt.clone(),
+                    flow_words: flow::factory::new(observer.clone()),
+                    keys: ts_keys.clone(),
+                    flow_source: default_source_trees(observer.clone(), tt),
+                    decoded: decoded::factory::new(observer),
+                }
+            ));
+            let linked_typescript =
+                ryo_typescript::factory::new(s_typ, w_typ, cel, cat(), des(), &registrar)?;
+
+            Ok(vec![
+                pack_connection(&linked_css, RunnerWalkService::Css, RunnerProjectService::Css),
+                pack_connection(&linked_go, RunnerWalkService::Go, RunnerProjectService::Go),
+                pack_connection(&linked_html, RunnerWalkService::Html, RunnerProjectService::Html),
+                pack_connection(&linked_json, RunnerWalkService::Json, RunnerProjectService::Json),
+                pack_connection(
+                    &linked_markdown,
+                    RunnerWalkService::Markdown,
+                    RunnerProjectService::Markdown,
+                ),
+                pack_connection(
+                    &linked_python,
+                    RunnerWalkService::Python,
+                    RunnerProjectService::Python,
+                ),
+                pack_connection(&linked_rust, RunnerWalkService::Rust, RunnerProjectService::Rust),
+                pack_connection(&linked_toml, RunnerWalkService::Toml, RunnerProjectService::Toml),
+                pack_connection(
+                    &linked_typescript,
+                    RunnerWalkService::Typescript,
+                    RunnerProjectService::Typescript,
+                ),
+            ])
+        })
+        .map_err(|e| format!("language register: {e}"))?;
     Ok(regs)
 }
 
-fn build_worker_pool(workers: usize) -> Result<WorkerPool<ryo::query::DefaultScheduler<InstrumentsOff>>, String> {
+fn build_worker_pool<K: Instruments>(workers: usize, kit: K) -> Result<WorkerPool<K>, String> {
     let nz = NonZeroUsize::new(workers).ok_or("workers must be >= 1")?;
-    Ok(WorkerPool::with_workers(Workers(nz), InstrumentsOff))
+    Ok(WorkerPool::with_workers(Workers(nz), kit))
+}
+
+struct PassMeta<'a> {
+    pass_name: &'a str,
+    rules_loaded: usize,
+    files_listed: usize,
+    dump_jsonl: Option<&'a Path>,
+    dump_dedup_jsonl: Option<&'a Path>,
+}
+
+struct PassTiming {
+    wall_ms: f64,
+    cpu_ms: f64,
 }
 
 fn summarize_report(
-    pass_name: &str,
-    rules_loaded: usize,
-    files_listed: usize,
-    wall_ms: f64,
-    cpu_ms: f64,
+    meta: &PassMeta<'_>,
+    timing: PassTiming,
     answers: Vec<Result<QueryReport, ryo::query::QueryError>>,
     rounds: &[RoundTally],
-    dump_jsonl: Option<&Path>,
-    dump_dedup_jsonl: Option<&Path>,
 ) -> Result<PassSummary, String> {
     let mut rows_emitted = 0usize;
     let mut canonical_lines: Vec<Vec<u8>> = Vec::new();
@@ -631,7 +1342,9 @@ fn summarize_report(
                         .find(|c| c.name.as_ref() == "span")
                         .map(|c| &c.value)
                     {
-                        Some(Slot::Value(Cell::Span(sp))) => (u32::from(sp.start), u32::from(sp.end)),
+                        Some(Slot::Value(Cell::Span(sp))) => {
+                            (u32::from(sp.start), u32::from(sp.end))
+                        }
                         _ => (0, 0),
                     };
                     let finding = CanonicalFinding {
@@ -640,14 +1353,17 @@ fn summarize_report(
                         start,
                         end,
                     };
-                    canonical_lines.push(
-                        serde_json::to_vec(&finding).map_err(|e| e.to_string())?,
-                    );
+                    canonical_lines.push(serde_json::to_vec(&finding).map_err(|e| e.to_string())?);
                 }
                 unknowns += report.unknowns.len();
                 for u in report.unknowns.iter().take(10) {
                     if unknown_samples.len() < 10 {
-                        unknown_samples.push(format!("{}: {} -> {:?}", u.rule, u.path.as_ref(), u.explanation));
+                        unknown_samples.push(format!(
+                            "{}: {} -> {:?}",
+                            u.rule,
+                            u.path.as_ref(),
+                            u.explanation
+                        ));
                     }
                 }
                 unread += report.unread.len();
@@ -675,7 +1391,7 @@ fn summarize_report(
     canonical_lines.sort_unstable();
     let canonical_findings = canonical_lines.len();
     let mut hasher_all = Sha256::new();
-    if let Some(path) = dump_jsonl {
+    if let Some(path) = meta.dump_jsonl {
         let mut w = BufWriter::new(fs::File::create(path).map_err(|e| e.to_string())?);
         for line in &canonical_lines {
             w.write_all(line).map_err(|e| e.to_string())?;
@@ -692,7 +1408,7 @@ fn summarize_report(
     let mut dedup_lines = canonical_lines;
     dedup_lines.dedup();
     let canonical_dedup_findings = dedup_lines.len();
-    if let Some(path) = dump_dedup_jsonl {
+    if let Some(path) = meta.dump_dedup_jsonl {
         let mut w = BufWriter::new(fs::File::create(path).map_err(|e| e.to_string())?);
         for line in &dedup_lines {
             w.write_all(line).map_err(|e| e.to_string())?;
@@ -717,6 +1433,7 @@ fn summarize_report(
     let mut tally_step_runs = 0usize;
     let mut tally_nodes_made = 0usize;
     let mut tally_literal_positions = 0usize;
+    let mut tally_certified = 0usize;
     let mut tally_bound_proofs = 0usize;
     let mut tally_requirement_programs = 0usize;
     let mut tally_bulk_screen_files = 0usize;
@@ -731,17 +1448,18 @@ fn summarize_report(
         tally_step_runs += usize::from(t.step_runs);
         tally_nodes_made += usize::from(t.nodes_made);
         tally_literal_positions += usize::from(t.literal_positions);
-        tally_bound_proofs += usize::from(t.certified);
+        tally_certified += usize::from(t.certified);
+        tally_bound_proofs += usize::from(t.bound_proofs);
         tally_requirement_programs += usize::from(t.requirement_programs);
         tally_bulk_screen_files += usize::from(t.bulk_screen_files);
     }
 
     Ok(PassSummary {
-        pass_name: pass_name.to_owned(),
-        rules_loaded,
-        files_listed,
-        wall_ms,
-        cpu_ms,
+        pass_name: meta.pass_name.to_owned(),
+        rules_loaded: meta.rules_loaded,
+        files_listed: meta.files_listed,
+        wall_ms: timing.wall_ms,
+        cpu_ms: timing.cpu_ms,
         rows_emitted,
         canonical_findings,
         canonical_dedup_findings,
@@ -761,54 +1479,41 @@ fn summarize_report(
         tally_step_runs,
         tally_nodes_made,
         tally_literal_positions,
+        tally_certified,
         tally_bound_proofs,
         tally_requirement_programs,
         tally_bulk_screen_files,
         unknown_samples,
         unread_samples,
         skipped_by_reason,
+        edited_file: None,
+        incremental_scope: None,
+        ryopack_hits: None,
+        ryopack_misses: None,
     })
 }
 
-fn run_once(
-    pass_name: &str,
+fn run_once_cached<K: Instruments>(
+    meta: &PassMeta<'_>,
     py_target: &str,
     workers: usize,
-    cache_dir: Option<&Path>,
+    dir: &Path,
     requests: Vec<QueryRequest>,
-    rules_loaded: usize,
-    files_listed: usize,
-    dump_jsonl: Option<&Path>,
-    dump_dedup_jsonl: Option<&Path>,
+    kit: K,
 ) -> Result<PassSummary, String> {
-    let regs = build_registrations(py_target)?;
-    let pool = build_worker_pool(workers)?;
+    let regs = build_registrations(py_target, kit.clone())?;
+    let pool = build_worker_pool(workers, kit.clone())?;
     let collector = TallyCollector::default();
 
     let t0 = Instant::now();
     let c0 = ProcessTime::now();
-    let answers = match cache_dir {
-        Some(dir) => {
-            let linter = Linter::instrumented(
-                regs,
-                pool,
-                cache::at(dir.to_path_buf()),
-                InstrumentsOff,
-                collector.clone(),
-            );
-            linter.lint(requests)
-        }
-        None => {
-            let linter = Linter::instrumented(
-                regs,
-                pool,
-                cache::off(),
-                InstrumentsOff,
-                collector.clone(),
-            );
-            linter.lint(requests)
-        }
-    };
+    let linter = Linter::instrumented(
+        regs,
+        pool,
+        CacheAdapter::at_with(dir.to_path_buf(), kit),
+        ReportAdapter::custom(collector.clone()),
+    );
+    let answers = linter.lint(requests);
     let cpu_ms = c0.elapsed().as_secs_f64() * 1000.0;
     let wall_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
@@ -817,30 +1522,63 @@ fn run_once(
         .lock()
         .map_err(|_| "lock poisoned")?
         .clone();
-    summarize_report(
-        pass_name,
-        rules_loaded,
-        files_listed,
-        wall_ms,
-        cpu_ms,
-        answers,
-        &rounds,
-        dump_jsonl,
-        dump_dedup_jsonl,
-    )
+    summarize_report(meta, PassTiming { wall_ms, cpu_ms }, answers, &rounds)
+}
+
+fn run_once_uncached<K: Instruments>(
+    meta: &PassMeta<'_>,
+    py_target: &str,
+    workers: usize,
+    requests: Vec<QueryRequest>,
+    kit: K,
+) -> Result<PassSummary, String> {
+    let regs = build_registrations(py_target, kit.clone())?;
+    let pool = build_worker_pool(workers, kit.clone())?;
+    let collector = TallyCollector::default();
+
+    let t0 = Instant::now();
+    let c0 = ProcessTime::now();
+    let linter = Linter::instrumented(
+        regs,
+        pool,
+        CacheAdapter::off_with(kit),
+        ReportAdapter::custom(collector.clone()),
+    );
+    let answers = linter.lint(requests);
+    let cpu_ms = c0.elapsed().as_secs_f64() * 1000.0;
+    let wall_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+    let rounds = collector
+        .rounds
+        .lock()
+        .map_err(|_| "lock poisoned")?
+        .clone();
+    summarize_report(meta, PassTiming { wall_ms, cpu_ms }, answers, &rounds)
+}
+
+fn run_once<K: Instruments>(
+    meta: &PassMeta<'_>,
+    py_target: &str,
+    workers: usize,
+    cache_dir: Option<&Path>,
+    requests: Vec<QueryRequest>,
+    kit: K,
+) -> Result<PassSummary, String> {
+    match cache_dir {
+        Some(dir) => run_once_cached(meta, py_target, workers, dir, requests, kit),
+        None => run_once_uncached(meta, py_target, workers, requests, kit),
+    }
 }
 
 fn build_python_request(
     cli: &Cli,
     include_globs: &[Glob],
 ) -> Result<(QueryRequest, usize, usize, String), String> {
-    let pack = cli
-        .python_pack
-        .as_deref()
-        .ok_or("missing --python-pack")?;
+    let pack = cli.python_pack.as_deref().ok_or("missing --python-pack")?;
     let req_json: Option<BenchRequestJson> = match &cli.request_json {
         Some(path) => {
-            let raw = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+            let raw =
+                fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
             Some(serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display()))?)
         }
         None => None,
@@ -883,14 +1621,16 @@ fn build_python_request(
 
     let mut rules = BTreeMap::new();
     let rules_loaded = load_rules_into_map(
-        pack,
-        &catalog,
-        &rule_names,
-        &applicability,
-        &observations,
-        QueryApplicability::AcceptedSyntax,
-        include_globs,
-        None,
+        &RuleLoadSpec {
+            pack,
+            catalog: &catalog,
+            rule_names: &rule_names,
+            applicability: &applicability,
+            observations: &observations,
+            default_applicability: QueryApplicability::AcceptedSyntax,
+            include_globs,
+            id_prefix: None,
+        },
         &mut rules,
     )?;
 
@@ -901,17 +1641,22 @@ fn build_python_request(
 
     let files: Vec<FilePath> = if let Some(list_path) = &cli.files_list {
         load_files_list(&cli.repo_root, list_path)?
-    } else if let Some(r) = &req_json && !r.files.is_empty() {
+    } else if let Some(r) = &req_json
+        && !r.files.is_empty()
+    {
         r.files.iter().map(|f| FilePath::from(f.clone())).collect()
     } else {
-        walk_matching_files(&cli.repo_root, &["py", "pyi"])?
+        walk_matching_files(&cli.repo_root, cli.subdir.as_deref(), &["py", "pyi"])?
     };
     let files_count = files.len();
 
-    let search_scope = match req_json.as_ref().and_then(|r| r.project_search_roots.as_ref()) {
-        Some(roots) => ProjectSearchScope::Declared(
-            roots.iter().map(|s| FilePath::from(s.clone())).collect(),
-        ),
+    let search_scope = match req_json
+        .as_ref()
+        .and_then(|r| r.project_search_roots.as_ref())
+    {
+        Some(roots) => {
+            ProjectSearchScope::Declared(roots.iter().map(|s| FilePath::from(s.clone())).collect())
+        }
         None => ProjectSearchScope::Declared(vec![
             FilePath::from(String::new()),
             FilePath::from(String::from("src")),
@@ -948,7 +1693,8 @@ fn build_rust_request(
     let pack = cli.rust_pack.as_deref().ok_or("missing --rust-pack")?;
     let req_json: Option<BenchRequestJson> = match &cli.request_json {
         Some(path) => {
-            let raw = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+            let raw =
+                fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
             Some(serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display()))?)
         }
         None => None,
@@ -972,28 +1718,121 @@ fn build_rust_request(
 
     let mut rules = BTreeMap::new();
     let rules_loaded = load_rules_into_map(
-        pack,
-        &catalog,
-        &rule_names,
-        &applicability,
-        &BTreeMap::new(),
-        QueryApplicability::Always,
-        include_globs,
-        None,
+        &RuleLoadSpec {
+            pack,
+            catalog: &catalog,
+            rule_names: &rule_names,
+            applicability: &applicability,
+            observations: &BTreeMap::new(),
+            default_applicability: QueryApplicability::Always,
+            include_globs,
+            id_prefix: None,
+        },
         &mut rules,
     )?;
 
     let files: Vec<FilePath> = if let Some(list_path) = &cli.files_list {
         load_files_list(&cli.repo_root, list_path)?
-    } else if let Some(r) = &req_json && !r.files.is_empty() {
+    } else if let Some(r) = &req_json
+        && !r.files.is_empty()
+    {
         r.files.iter().map(|f| FilePath::from(f.clone())).collect()
     } else {
-        walk_matching_files(&cli.repo_root, &["rs"])?
+        walk_matching_files(&cli.repo_root, cli.subdir.as_deref(), &["rs"])?
     };
     let files_count = files.len();
 
     let source_language = match cli.source_language.as_str() {
         "rust" => SourceLanguage::Named(LanguageName::from(String::from("rust"))),
+        _ => SourceLanguage::Recognized,
+    };
+
+    let request = QueryRequest {
+        project_inputs: ProjectAuthorityInputs {
+            repository: RepositorySource::FromCorpus,
+            inventory: ClosedInventory::FromCorpus,
+        },
+        given_project_inventory: GivenProjectInventory::default(),
+        source_language,
+        root: cli.repo_root.clone(),
+        project_search_scope: ProjectSearchScope::Undeclared,
+        rules,
+        files: Vec::new(),
+        hosted: Vec::new(),
+        corpus: Corpus::Disk(CorpusListing::Listed(PathList::from(files))),
+        beside: Vec::new(),
+    };
+    Ok((request, rules_loaded, files_count))
+}
+
+fn build_typescript_request(
+    cli: &Cli,
+    include_globs: &[Glob],
+) -> Result<(QueryRequest, usize, usize), String> {
+    let pack = cli
+        .typescript_pack
+        .as_deref()
+        .ok_or("missing --typescript-pack")?;
+    let req_json: Option<BenchRequestJson> = match &cli.request_json {
+        Some(path) => {
+            let raw =
+                fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+            Some(serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display()))?)
+        }
+        None => None,
+    };
+
+    let catalog = load_module_catalog(
+        pack,
+        req_json.as_ref().and_then(|r| r.query_modules.as_ref()),
+        Some("typescript/oxlint"),
+    )?;
+
+    let mut rule_names = match &req_json {
+        Some(r) if !r.selected_rules.is_empty() => r.selected_rules.clone(),
+        _ => discover_rule_names(pack)?,
+    };
+    if !cli.exclude_rules.is_empty() {
+        rule_names.retain(|r| !cli.exclude_rules.contains(r));
+    }
+
+    let applicability = req_json
+        .as_ref()
+        .map(|r| r.rule_applicability.clone())
+        .unwrap_or_default();
+
+    let mut rules = BTreeMap::new();
+    let rules_loaded = load_rules_into_map(
+        &RuleLoadSpec {
+            pack,
+            catalog: &catalog,
+            rule_names: &rule_names,
+            applicability: &applicability,
+            observations: &BTreeMap::new(),
+            default_applicability: QueryApplicability::AcceptedSyntax,
+            include_globs,
+            id_prefix: None,
+        },
+        &mut rules,
+    )?;
+
+    let files: Vec<FilePath> = if let Some(list_path) = &cli.files_list {
+        load_files_list(&cli.repo_root, list_path)?
+    } else if let Some(r) = &req_json
+        && !r.files.is_empty()
+    {
+        r.files.iter().map(|f| FilePath::from(f.clone())).collect()
+    } else {
+        walk_matching_files(
+            &cli.repo_root,
+            cli.subdir.as_deref(),
+            &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"],
+        )?
+    };
+    let files_count = files.len();
+
+    let source_language = match cli.source_language.as_str() {
+        "typescript" => SourceLanguage::Named(LanguageName::from(String::from("typescript"))),
         _ => SourceLanguage::Recognized,
     };
 
@@ -1045,30 +1884,34 @@ fn build_mixed_single_request(cli: &Cli) -> Result<(QueryRequest, usize, usize),
 
     let mut rules = BTreeMap::new();
     let py_loaded = load_rules_into_map(
-        py_pack,
-        &py_catalog,
-        &py_rules,
-        &BTreeMap::new(),
-        &py_observations,
-        QueryApplicability::AcceptedSyntax,
-        &py_globs,
-        None,
+        &RuleLoadSpec {
+            pack: py_pack,
+            catalog: &py_catalog,
+            rule_names: &py_rules,
+            applicability: &BTreeMap::new(),
+            observations: &py_observations,
+            default_applicability: QueryApplicability::AcceptedSyntax,
+            include_globs: &py_globs,
+            id_prefix: None,
+        },
         &mut rules,
     )?;
     let rs_loaded = load_rules_into_map(
-        rs_pack,
-        &rs_catalog,
-        &rs_rules,
-        &BTreeMap::new(),
-        &BTreeMap::new(),
-        QueryApplicability::Always,
-        &rs_globs,
-        None,
+        &RuleLoadSpec {
+            pack: rs_pack,
+            catalog: &rs_catalog,
+            rule_names: &rs_rules,
+            applicability: &BTreeMap::new(),
+            observations: &BTreeMap::new(),
+            default_applicability: QueryApplicability::Always,
+            include_globs: &rs_globs,
+            id_prefix: None,
+        },
         &mut rules,
     )?;
 
     let hosted = build_hosted_tables(None, &py_rules)?;
-    let files = walk_matching_files(&cli.repo_root, &["py", "pyi", "rs"])?;
+    let files = walk_matching_files(&cli.repo_root, cli.subdir.as_deref(), &["py", "pyi", "rs"])?;
     let files_count = files.len();
 
     let request = QueryRequest {
@@ -1092,15 +1935,380 @@ fn build_mixed_single_request(cli: &Cli) -> Result<(QueryRequest, usize, usize),
     Ok((request, py_loaded + rs_loaded, files_count))
 }
 
+fn convert_param(p: &SerializedParam) -> ParameterValue {
+    match p {
+        SerializedParam::Flag(true) => ParameterValue::Flag(FlagState::Raised),
+        SerializedParam::Flag(false) => ParameterValue::Flag(FlagState::Lowered),
+        SerializedParam::Number(n) => ParameterValue::Number(ParameterNumber::from(*n)),
+        SerializedParam::Text(t) => ParameterValue::Text(ParameterText::from(t.as_str())),
+        SerializedParam::Numbers(ns) => ParameterValue::Numbers(ParameterNumbers(
+            ns.iter().copied().map(ParameterNumber::from).collect(),
+        )),
+        SerializedParam::Texts(ts) => {
+            ParameterValue::Texts(ts.iter().map(|s| ParameterText::from(s.as_str())).collect())
+        }
+        SerializedParam::TextSets(sets) => ParameterValue::TextSets(
+            sets.iter()
+                .map(|s| s.iter().map(|x| ParameterText::from(x.as_str())).collect())
+                .collect(),
+        ),
+        SerializedParam::Tables(tables) => ParameterValue::Tables(
+            tables
+                .iter()
+                .map(|rows| {
+                    let mut entries = BTreeMap::new();
+                    for (k, v) in rows {
+                        entries.insert(
+                            ColumnName::from(k.clone()),
+                            ParameterCell::Text(ParameterText::from(v.as_str())),
+                        );
+                    }
+                    ParameterTable { entries }
+                })
+                .collect(),
+        ),
+    }
+}
+
+fn build_hosted_placed(rows: &[ExportedPlacedRow]) -> HostRelation {
+    let cols = [
+        ("path", HostKind::File),
+        ("entry", HostKind::Text),
+        ("package", HostKind::Text),
+        ("template", HostKind::Text),
+        ("version", HostKind::Text),
+        ("spec", HostKind::Text),
+    ];
+    HostRelation {
+        name: HostRelationName::from(String::from("tastemaker.placed")),
+        columns: cols
+            .iter()
+            .map(|(name, kind)| HostedColumn {
+                name: HostColumnName::from((*name).to_owned()),
+                kind: *kind,
+            })
+            .collect(),
+        rows: rows
+            .iter()
+            .map(|r| HostRow {
+                cells: vec![
+                    HostCell::File(FilePath::from(r.path.clone())),
+                    HostCell::Text(HostText::from(r.entry.as_str())),
+                    HostCell::Text(HostText::from(r.package.as_str())),
+                    HostCell::Text(HostText::from(r.template.as_str())),
+                    HostCell::Text(HostText::from(r.version.as_str())),
+                    HostCell::Text(HostText::from(r.spec.as_str())),
+                ],
+            })
+            .collect(),
+    }
+}
+
+fn build_tastemaker_request(cli: &Cli) -> Result<(QueryRequest, usize, usize), String> {
+    let pack_path = cli
+        .tastemaker_pack
+        .as_deref()
+        .ok_or("missing --tastemaker-pack")?;
+    let raw =
+        fs::read_to_string(pack_path).map_err(|e| format!("read {}: {e}", pack_path.display()))?;
+    let pack: ExportedPack =
+        serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", pack_path.display()))?;
+
+    let mut glob_cache: BTreeMap<String, Glob> = BTreeMap::new();
+    let mut rules = BTreeMap::new();
+    for r in &pack.rules {
+        let keep_subset = match cli.subset.as_str() {
+            "all" => true,
+            "placed" => r.category == "rule",
+            "placed-and-cond" => r.category == "rule" || r.category == "condition",
+            "no-contracts" => r.category != "builtin_contracts",
+            other => return Err(format!("unknown --subset: {other}")),
+        };
+        if !keep_subset || cli.exclude_rules.contains(&r.id) {
+            continue;
+        }
+        let id = rule_id(&r.id)?;
+        let query = RyoQlQuery::try_from(r.query.as_str())
+            .map_err(|e| format!("RyoQlQuery `{}`: {e}", r.id))?;
+        let mut parse_globs = |list: &[String]| -> Result<Vec<Glob>, String> {
+            list.iter()
+                .map(|g| {
+                    if let Some(existing) = glob_cache.get(g) {
+                        return Ok(existing.clone());
+                    }
+                    let parsed = glob_of(g)?;
+                    glob_cache.insert(g.clone(), parsed.clone());
+                    Ok(parsed)
+                })
+                .collect()
+        };
+        let include = parse_globs(&r.include)?;
+        let exclude = parse_globs(&r.exclude)?;
+        let parameters = r
+            .parameters
+            .iter()
+            .map(|(k, v)| (ParameterName::from(k.clone()), convert_param(v)))
+            .collect();
+        rules.insert(
+            id,
+            NamedQuery {
+                observations: Vec::new(),
+                query,
+                applicability: QueryApplicability::Always,
+                parameters,
+                include,
+                exclude,
+            },
+        );
+    }
+
+    let rules_loaded = rules.len();
+    let beside: Vec<CaseSource> = if cli.subset == "all" {
+        pack.beside
+            .iter()
+            .map(|b| CaseSource {
+                path: FilePath::from(b.path.clone()),
+                text: SourceText::from(b.text.clone()),
+                executable: ExecutablePermission::Unknown,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let files: Vec<FilePath> = pack
+        .corpus_files
+        .iter()
+        .map(|f| FilePath::from(f.clone()))
+        .collect();
+    let files_count = files.len();
+
+    let request = QueryRequest {
+        project_inputs: ProjectAuthorityInputs {
+            repository: RepositorySource::FromCorpus,
+            inventory: ClosedInventory::FromCorpus,
+        },
+        given_project_inventory: GivenProjectInventory::default(),
+        source_language: SourceLanguage::Recognized,
+        root: cli.repo_root.clone(),
+        project_search_scope: ProjectSearchScope::Undeclared,
+        rules,
+        files: Vec::new(),
+        hosted: vec![build_hosted_placed(&pack.placed)],
+        corpus: Corpus::Disk(CorpusListing::Listed(PathList::from(files))),
+        beside,
+    };
+    Ok((request, rules_loaded, files_count))
+}
+
+fn incremental_comment_for(path: &str) -> Option<&'static str> {
+    let ext = Path::new(path).extension().and_then(|s| s.to_str())?;
+    match ext {
+        "py" | "pyi" => Some("# ryo-incremental-edit"),
+        "rs" | "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" | "go" => {
+            Some("// ryo-incremental-edit")
+        }
+        _ => None,
+    }
+}
+
+fn append_harmless_comment(original: &str, comment: &str) -> String {
+    let mut edited = String::with_capacity(original.len() + comment.len() + 4);
+    edited.push_str(original);
+    if original.ends_with("\r\n") {
+        edited.push_str(comment);
+        edited.push_str("\r\n");
+    } else if original.ends_with('\n') || original.is_empty() {
+        edited.push_str(comment);
+        edited.push('\n');
+    } else if original.contains("\r\n") {
+        edited.push_str("\r\n");
+        edited.push_str(comment);
+    } else {
+        edited.push('\n');
+        edited.push_str(comment);
+    }
+    edited
+}
+
+fn escape_glob_literal(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for ch in path.chars() {
+        if matches!(ch, '*' | '?' | '[' | ']' | '{' | '}' | '\\') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn file_executable_permission(path: &Path) -> ExecutablePermission {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        match fs::metadata(path) {
+            Ok(meta) if meta.permissions().mode() & 0o111 != 0 => {
+                ExecutablePermission::PosixExecutable
+            }
+            Ok(_) => ExecutablePermission::PosixNotExecutable,
+            Err(_) => ExecutablePermission::Unknown,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        ExecutablePermission::Unknown
+    }
+}
+
+fn pick_incremental_target_file(
+    root: &Path,
+    paths: &[FilePath],
+    explicit: Option<&str>,
+) -> Result<(String, String, &'static str), String> {
+    if let Some(rel) = explicit {
+        let comment = incremental_comment_for(rel)
+            .ok_or_else(|| format!("unsupported extension for --incremental-file `{rel}`"))?;
+        if !paths.iter().any(|p| p.as_ref() == rel) {
+            return Err(format!(
+                "--incremental-file `{rel}` is not in corpus file list"
+            ));
+        }
+        let full = root.join(rel);
+        let original = fs::read_to_string(&full)
+            .map_err(|e| format!("read --incremental-file {}: {e}", full.display()))?;
+        return Ok((rel.to_owned(), original, comment));
+    }
+
+    let mut fallback: Option<(String, String, &'static str)> = None;
+    for candidate in paths {
+        let rel = candidate.as_ref();
+        let Some(comment) = incremental_comment_for(rel) else {
+            continue;
+        };
+        let full = root.join(rel);
+        let Ok(meta) = fs::metadata(&full) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let Ok(original) = fs::read_to_string(&full) else {
+            continue;
+        };
+        if meta.len() >= 1 && meta.len() <= 16_384 {
+            return Ok((rel.to_owned(), original, comment));
+        }
+        if fallback.is_none() {
+            fallback = Some((rel.to_owned(), original, comment));
+        }
+    }
+    fallback.ok_or_else(|| {
+        format!(
+            "no readable UTF-8 source file found under {} for --incremental-edit-one-file",
+            root.display()
+        )
+    })
+}
+
+fn apply_incremental_edit(
+    cli: &Cli,
+    requests: &mut [QueryRequest],
+) -> Result<(String, String), String> {
+    if requests.len() > 1 {
+        return Err(
+            "--incremental-edit-one-file is not supported for multi-request batches".into(),
+        );
+    }
+    for req in requests.iter_mut() {
+        let listed_paths = match &req.corpus {
+            Corpus::Disk(CorpusListing::Listed(paths)) => &paths.0,
+            _ => continue,
+        };
+        if listed_paths.is_empty() {
+            continue;
+        }
+        let (rel, original, comment) =
+            pick_incremental_target_file(&req.root, listed_paths, cli.incremental_file.as_deref())?;
+        let edited = append_harmless_comment(&original, comment);
+        let full = req.root.join(&rel);
+        let executable = file_executable_permission(&full);
+        req.beside.retain(|entry| entry.path.as_ref() != rel);
+        req.beside.push(CaseSource {
+            path: FilePath::from(rel.clone()),
+            text: SourceText::from(edited),
+            executable,
+        });
+        if cli.incremental_scope == "file" {
+            req.files = vec![glob_of(&escape_glob_literal(&rel))?];
+        }
+        return Ok((rel, cli.incremental_scope.clone()));
+    }
+    Err("no disk corpus request available for --incremental-edit-one-file".into())
+}
+
+fn run_cli_pass(
+    meta: &PassMeta<'_>,
+    py_target: &str,
+    workers: usize,
+    cache_dir: Option<&Path>,
+    requests: Vec<QueryRequest>,
+    measure_pack_hits: bool,
+) -> Result<PassSummary, String> {
+    #[cfg(not(test))]
+    {
+        if measure_pack_hits {
+            let pack_kit = PackHitInstruments::default();
+            let mut summary = run_once(
+                meta,
+                py_target,
+                workers,
+                cache_dir,
+                requests,
+                pack_kit.clone(),
+            )?;
+            let (hits, misses) = pack_kit.counts();
+            summary.ryopack_hits = Some(hits);
+            summary.ryopack_misses = Some(misses);
+            Ok(summary)
+        } else {
+            run_once(
+                meta,
+                py_target,
+                workers,
+                cache_dir,
+                requests,
+                InstrumentsOff,
+            )
+        }
+    }
+    #[cfg(test)]
+    {
+        let _ = (
+            meta,
+            py_target,
+            workers,
+            cache_dir,
+            requests,
+            measure_pack_hits,
+            PackHitInstruments::default().counts(),
+        );
+        unreachable!("CLI main is not executed under unit tests")
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = parse_cli().map_err(|e| format!("CLI error: {e}"))?;
-    let (requests, rules_loaded, files_listed, py_target) = match cli.mode.as_str() {
+    let (mut requests, rules_loaded, files_listed, py_target) = match cli.mode.as_str() {
         "python" => {
             let (req, r, f, tgt) = build_python_request(&cli, &[])?;
             (vec![req], r, f, tgt)
         }
         "rust" => {
             let (req, r, f) = build_rust_request(&cli, &[])?;
+            (vec![req], r, f, cli.py_target.clone())
+        }
+        "typescript" => {
+            let (req, r, f) = build_typescript_request(&cli, &[])?;
             (vec![req], r, f, cli.py_target.clone())
         }
         "mixed-single" => {
@@ -1112,39 +2320,580 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let (rs_req, rr, rf) = build_rust_request(&cli, &[])?;
             (vec![py_req, rs_req], pr + rr, pf + rf, tgt)
         }
+        "tastemaker" => {
+            let (req, r, f) = build_tastemaker_request(&cli)?;
+            (vec![req], r, f, cli.py_target.clone())
+        }
         other => return Err(format!("unknown mode {other}").into()),
     };
 
-    let pass1 = run_once(
-        if cli.cache_dir.is_some() && !cli.warm_second_pass {
-            "single"
+    if cli.print_workload {
+        if cli.incremental_edit_one_file {
+            return Err("--print-workload requires an unedited corpus".into());
+        }
+        let workloads = requests
+            .iter()
+            .map(Workload::from_request)
+            .collect::<Result<Vec<_>, _>>()?;
+        serde_json::to_writer(std::io::stdout().lock(), &workloads)?;
+        println!();
+        return Ok(());
+    }
+
+    let incremental_info = if cli.incremental_edit_one_file {
+        Some(apply_incremental_edit(&cli, &mut requests)?)
+    } else {
+        None
+    };
+
+    let pass1_name = if let Some((_, ref scope)) = incremental_info {
+        if scope == "file" {
+            "inc-1f"
         } else {
-            "cold"
-        },
+            "inc-full"
+        }
+    } else if cli.cache_dir.is_some() && !cli.warm_second_pass {
+        "single"
+    } else {
+        "cold"
+    };
+
+    let pass1_meta = PassMeta {
+        pass_name: pass1_name,
+        rules_loaded,
+        files_listed,
+        dump_jsonl: cli.dump_jsonl.as_deref(),
+        dump_dedup_jsonl: cli.dump_dedup_jsonl.as_deref(),
+    };
+    let mut pass1 = run_cli_pass(
+        &pass1_meta,
         &py_target,
         cli.workers,
         cli.cache_dir.as_deref(),
         requests.clone(),
-        rules_loaded,
-        files_listed,
-        cli.dump_jsonl.as_deref(),
-        cli.dump_dedup_jsonl.as_deref(),
+        incremental_info.is_some(),
     )?;
+    if let Some((ref edited_file, ref scope)) = incremental_info {
+        pass1.edited_file = Some(edited_file.clone());
+        pass1.incremental_scope = Some(scope.clone());
+    }
     println!("{}", serde_json::to_string(&pass1)?);
 
     if cli.warm_second_pass {
-        let pass2 = run_once(
-            "warm",
+        let pass2_meta = PassMeta {
+            pass_name: "warm",
+            rules_loaded,
+            files_listed,
+            dump_jsonl: None,
+            dump_dedup_jsonl: None,
+        };
+        let mut pass2 = run_cli_pass(
+            &pass2_meta,
             &py_target,
             cli.workers,
             cli.cache_dir.as_deref(),
             requests,
-            rules_loaded,
-            files_listed,
-            None,
-            None,
+            incremental_info.is_some(),
         )?;
+        if let Some((edited_file, scope)) = incremental_info {
+            pass2.edited_file = Some(edited_file);
+            pass2.incremental_scope = Some(scope);
+        }
         println!("{}", serde_json::to_string(&pass2)?);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use instrumentation::recording::{Recorder, ThreadSnapshot};
+
+    /// Single test-only `Instruments` enum so unit tests exercise both silent (`Off`) and
+    /// `Recorder` instrumentation without duplicating full 9-language debuginfo instantiations.
+    #[derive(Clone)]
+    enum TestKit {
+        Off,
+        Record(Recorder),
+    }
+
+    enum TestStart {
+        Off,
+        Record(<Recorder as Instruments>::Start),
+    }
+
+    impl Instruments for TestKit {
+        type Start = TestStart;
+
+        fn enter(&self, point: PointName) -> Self::Start {
+            match self {
+                Self::Off => TestStart::Off,
+                Self::Record(recorder) => TestStart::Record(recorder.enter(point)),
+            }
+        }
+
+        fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
+            if let (Self::Record(recorder), TestStart::Record(token)) = (self, start) {
+                recorder.leave(token, counts);
+            }
+        }
+
+        fn outcome(&self, point: PointName, outcome: OutcomeName) {
+            if let Self::Record(recorder) = self {
+                recorder.outcome(point, outcome);
+            }
+        }
+    }
+
+    #[test]
+    fn append_harmless_comment_preserves_eol_and_empty() {
+        assert_eq!(
+            append_harmless_comment("fn main() {}\n", "// ryo-incremental-edit"),
+            "fn main() {}\n// ryo-incremental-edit\n"
+        );
+        assert_eq!(
+            append_harmless_comment("fn main() {}\r\n", "// ryo-incremental-edit"),
+            "fn main() {}\r\n// ryo-incremental-edit\r\n"
+        );
+        assert_eq!(
+            append_harmless_comment("fn main() {}", "// ryo-incremental-edit"),
+            "fn main() {}\n// ryo-incremental-edit"
+        );
+        assert_eq!(
+            append_harmless_comment("a = 1\r\nb = 2", "# ryo-incremental-edit"),
+            "a = 1\r\nb = 2\r\n# ryo-incremental-edit"
+        );
+        assert_eq!(
+            append_harmless_comment("", "# ryo-incremental-edit"),
+            "# ryo-incremental-edit\n"
+        );
+    }
+
+    #[test]
+    fn incremental_comment_for_recognizes_source_extensions() {
+        assert_eq!(
+            incremental_comment_for("pkg/mod.py"),
+            Some("# ryo-incremental-edit")
+        );
+        assert_eq!(
+            incremental_comment_for("src/lib.rs"),
+            Some("// ryo-incremental-edit")
+        );
+        assert_eq!(
+            incremental_comment_for("src/app.tsx"),
+            Some("// ryo-incremental-edit")
+        );
+        assert_eq!(incremental_comment_for("Cargo.lock"), None);
+    }
+
+    #[test]
+    fn escape_glob_literal_matches_exact_metacharacter_path() {
+        let plain = "src/compiler/checker.ts";
+        assert_eq!(escape_glob_literal(plain), plain);
+
+        let tricky = "src/a[1]{x}*?!.py";
+        let escaped = escape_glob_literal(tricky);
+        let glob = glob_of(&escaped).expect("escaped literal must parse as Glob");
+
+        let root = tempfile::tempdir().expect("tempdir");
+        fs::create_dir_all(root.path().join("src")).expect("create src dir");
+        fs::write(root.path().join("src/a1xfoo!.py"), "x = 1\n").expect("write decoy");
+        fs::write(root.path().join(tricky), "x = 2\n").expect("write tricky");
+
+        let request = QueryRequest {
+            project_inputs: ProjectAuthorityInputs {
+                repository: RepositorySource::FromCorpus,
+                inventory: ClosedInventory::FromCorpus,
+            },
+            given_project_inventory: GivenProjectInventory::default(),
+            source_language: SourceLanguage::Recognized,
+            root: root.path().to_owned(),
+            project_search_scope: ProjectSearchScope::Undeclared,
+            rules: BTreeMap::from([(
+                RuleId::try_from("match-file").expect("rule id"),
+                NamedQuery {
+                    query: RyoQlQuery::try_from(
+                        "let f = select path from \"filesystem.file\";\nemit f subject \"path\" key(\"path\");",
+                    )
+                    .expect("query"),
+                    applicability: QueryApplicability::Always,
+                    parameters: BTreeMap::new(),
+                    include: Vec::new(),
+                    exclude: Vec::new(),
+                    observations: Vec::new(),
+                },
+            )]),
+            files: vec![glob],
+            hosted: Vec::new(),
+            corpus: Corpus::Disk(CorpusListing::Listed(PathList::from(vec![
+                FilePath::from("src/a1xfoo!.py".to_owned()),
+                FilePath::from(tricky.to_owned()),
+            ]))),
+            beside: Vec::new(),
+        };
+        let summary = run_once_uncached(
+            &PassMeta {
+                pass_name: "match-file",
+                rules_loaded: 1,
+                files_listed: 2,
+                dump_jsonl: None,
+                dump_dedup_jsonl: None,
+            },
+            "3.10",
+            1,
+            vec![request],
+            TestKit::Off,
+        )
+        .expect("run glob match query");
+        assert_eq!(summary.refused_error, None);
+        assert_eq!(summary.rows_emitted, 1);
+        let expected_line = format!(
+            "{}\n",
+            serde_json::to_string(&CanonicalFinding {
+                rule: "match-file".to_owned(),
+                file: tricky.to_owned(),
+                start: 0,
+                end: 0,
+            })
+            .expect("serialize expected finding")
+        );
+        let expected_digest = format!("{:x}", Sha256::digest(expected_line.as_bytes()));
+        assert_eq!(summary.sha256_all, expected_digest);
+    }
+
+    #[test]
+    fn every_supported_target_builds_tree_backed_registrations() {
+        for target in [
+            "3.7",
+            "3.8",
+            "3.9",
+            "3.10",
+            "python-target=3.10",
+            "3.11",
+            "3.12",
+            "3.13",
+            "latest",
+        ] {
+            let _registrations = super::build_registrations(target, TestKit::Off)
+                .unwrap_or_else(|error| panic!("{target} registration failed: {error}"));
+        }
+        assert!(super::build_registrations("unknown", TestKit::Off).is_err());
+    }
+
+    fn recorded_count(kit: &Recorder, point: &str) -> usize {
+        let snapshot = kit
+            .snapshot()
+            .expect("every worker closed its own instrumentation spans");
+        snapshot
+            .threads
+            .values()
+            .map(|thread| {
+                thread
+                    .points
+                    .get(point)
+                    .map_or(0_usize, |entry| usize::try_from(entry.calls).unwrap_or(0))
+            })
+            .sum()
+    }
+
+    fn build_disk_query_request(
+        root: &Path,
+        files: &[&str],
+        rule: &str,
+        query: &str,
+    ) -> QueryRequest {
+        QueryRequest {
+            project_inputs: ProjectAuthorityInputs {
+                repository: RepositorySource::FromCorpus,
+                inventory: ClosedInventory::FromCorpus,
+            },
+            given_project_inventory: GivenProjectInventory::default(),
+            source_language: SourceLanguage::Recognized,
+            root: root.to_owned(),
+            project_search_scope: ProjectSearchScope::Undeclared,
+            rules: BTreeMap::from([(
+                RuleId::try_from(rule).expect("rule id"),
+                NamedQuery {
+                    query: RyoQlQuery::try_from(query).expect("query"),
+                    applicability: QueryApplicability::Always,
+                    parameters: BTreeMap::new(),
+                    include: Vec::new(),
+                    exclude: Vec::new(),
+                    observations: Vec::new(),
+                },
+            )]),
+            files: Vec::new(),
+            hosted: Vec::new(),
+            corpus: Corpus::Disk(CorpusListing::Listed(PathList::from(
+                files
+                    .iter()
+                    .map(|file| FilePath::from(String::from(*file)))
+                    .collect::<Vec<_>>(),
+            ))),
+            beside: Vec::new(),
+        }
+    }
+
+    fn disk_query_cached(
+        root: &Path,
+        files: &[&str],
+        rule: &str,
+        query: &str,
+        cache_dir: &Path,
+        kit: TestKit,
+    ) -> PassSummary {
+        let request = build_disk_query_request(root, files, rule, query);
+        let summary = run_once_cached(
+            &PassMeta {
+                pass_name: rule,
+                rules_loaded: 1,
+                files_listed: files.len(),
+                dump_jsonl: None,
+                dump_dedup_jsonl: None,
+            },
+            "3.10",
+            2,
+            cache_dir,
+            vec![request],
+            kit,
+        )
+        .expect("run disk query");
+        assert_eq!(summary.refused_error, None);
+        assert_eq!(
+            (summary.unknowns, summary.unread, summary.skipped),
+            (0, 0, 0)
+        );
+        summary
+    }
+
+    fn list_runner_manifest(cache_dir: Option<&Path>) -> (PassSummary, Recorder) {
+        let kit = Recorder::default();
+        // Cargo can reuse this test binary after the previous scratch manifest has gone.
+        let root = std::env::current_dir().expect("Cargo runs tests in the package directory");
+        let files = &["Cargo.toml"];
+        let request = build_disk_query_request(
+            &root,
+            files,
+            "list-files",
+            "let f = select path from \"filesystem.file\";\nemit f subject \"path\" key(\"path\");",
+        );
+        let meta = PassMeta {
+            pass_name: "list-files",
+            rules_loaded: 1,
+            files_listed: files.len(),
+            dump_jsonl: None,
+            dump_dedup_jsonl: None,
+        };
+        let summary = run_once(
+            &meta,
+            "3.10",
+            2,
+            cache_dir,
+            vec![request],
+            TestKit::Record(kit.clone()),
+        )
+        .expect("run list_runner_manifest");
+        assert_eq!(summary.refused_error, None);
+        assert_eq!(
+            (summary.unknowns, summary.unread, summary.skipped),
+            (0, 0, 0)
+        );
+        assert_eq!(summary.rows_emitted, 1);
+        (summary, kit)
+    }
+
+    // Each scheduled slot opens one scratch space, then takes zero or more shards
+    // from the shared queue. In this fixture each shard contains one JSON file.
+    fn syntax_worker_jobs(worker: &ThreadSnapshot) -> Result<u64, &'static str> {
+        let calls = |name| worker.points.get(name).map_or(0, |point| point.calls);
+        let jobs = calls("scheduler.job");
+        if jobs != calls("execute.open") {
+            return Err("each scheduler job must open scan scratch");
+        }
+        let walks = calls("language.walk");
+        if walks > 0 && jobs == 0 {
+            return Err("walk outside a scheduler job");
+        }
+        if let Some(shards) = worker.points.get("query.query.job")
+            && shards.counts.get("rows_in") != Some(&shards.calls)
+        {
+            return Err("expected one file per shard");
+        }
+        if calls("query.query.job") != walks {
+            return Err("expected one walk per scanned file");
+        }
+        Ok(jobs)
+    }
+
+    #[test]
+    fn one_worker_can_drain_both_shards_while_another_opens_only_scratch() {
+        let mut idle = ThreadSnapshot::default();
+        for name in ["scheduler.job", "execute.open"] {
+            idle.points.entry(name).or_default().calls = 1;
+        }
+        let mut busy = idle.clone();
+        let shards = busy.points.entry("query.query.job").or_default();
+        shards.calls = 2;
+        shards.counts.insert("rows_in", 2);
+        busy.points.entry("language.walk").or_default().calls = 2;
+        assert_eq!(syntax_worker_jobs(&idle), Ok(1));
+        assert_eq!(syntax_worker_jobs(&busy), Ok(1));
+
+        for name in [
+            "scheduler.job",
+            "execute.open",
+            "query.query.job",
+            "language.walk",
+        ] {
+            let mut incomplete = busy.clone();
+            incomplete.points.remove(name);
+            assert!(syntax_worker_jobs(&incomplete).is_err(), "{name}");
+        }
+        busy.points
+            .get_mut("query.query.job")
+            .expect("two registered file shards")
+            .counts
+            .clear();
+        assert!(syntax_worker_jobs(&busy).is_err());
+    }
+
+    #[test]
+    fn syntax_workers_report_to_the_supplied_recorder_without_changing_the_answer() {
+        use instrumentation::recording::Recorder;
+        let root = tempfile::tempdir().expect("syntax corpus");
+        let recorded = tempfile::tempdir().expect("recorded cache");
+        let disabled = tempfile::tempdir().expect("unrecorded cache");
+        let query = r#"let s = select file, span from "syntax-tree" where kind = "number";
+emit s subject "file" key("span");"#;
+        let files = &["one.json", "two.json"];
+        fs::write(root.path().join(files[0]), "[1]").expect("first file");
+        fs::write(root.path().join(files[1]), "[2]").expect("second file");
+
+        let first = "{\"rule\":\"json-syntax\",\"file\":\"one.json\",\"start\":1,\"end\":2}\n";
+        let added = "{\"rule\":\"json-syntax\",\"file\":\"one.json\",\"start\":3,\"end\":4}\n";
+        let second = "{\"rule\":\"json-syntax\",\"file\":\"two.json\",\"start\":1,\"end\":2}\n";
+        for phase in ["cold", "warm", "edit"] {
+            let expected = if phase == "edit" {
+                fs::write(root.path().join(files[0]), "[1,3]").expect("edit one file");
+                [first, added, second].concat()
+            } else {
+                [first, second].concat()
+            };
+            let kit = Recorder::default();
+            let plain = disk_query_cached(
+                root.path(),
+                files,
+                "json-syntax",
+                query,
+                disabled.path(),
+                TestKit::Off,
+            );
+            let measured = disk_query_cached(
+                root.path(),
+                files,
+                "json-syntax",
+                query,
+                recorded.path(),
+                TestKit::Record(kit.clone()),
+            );
+            let digest = format!("{:x}", Sha256::digest(expected.as_bytes()));
+            for answer in [&plain, &measured] {
+                assert_eq!(answer.rows_emitted, expected.lines().count(), "{phase}");
+                assert_eq!(answer.sha256_all, digest, "{phase}");
+                assert_eq!(answer.sha256_dedup, digest, "{phase}");
+            }
+
+            let snapshot = kit.snapshot().expect("every worker closed its own spans");
+            let caller = std::thread::current().id();
+            let root_points = &snapshot.threads[&caller].points;
+            assert_eq!(root_points["sdk.linter.lint"].counts["rows_out"], 1);
+            assert_eq!(root_points["scheduler.on_owner"].outcomes["ran"], 1);
+            let mut bytes = 0;
+            let mut walks = 0;
+            let mut reads = 0;
+            let mut jobs = 0;
+            let mut scheduled = 0;
+            let mut routed = 0;
+            // The SDK caps the two requested workers at host parallelism.
+            let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(2) as u64);
+            for (thread, worker) in &snapshot.threads {
+                let points = &worker.points;
+                if let Some(cache) = points.get("cache.read") {
+                    let outcome = if phase == "cold" { "empty" } else { "loaded" };
+                    reads += cache.outcomes[outcome];
+                }
+                let calls = points.get("language.walk").map_or(0, |walk| walk.calls);
+                let worker_jobs = syntax_worker_jobs(worker)
+                    .unwrap_or_else(|reason| panic!("{phase} {thread:?} {reason}"));
+                if worker_jobs > 0 {
+                    assert_ne!(*thread, caller, "{phase}");
+                }
+                jobs += worker_jobs;
+                if let Some(route) = points.get("query.query.route") {
+                    routed += route.counts["rows_out"];
+                }
+                if let Some(spread) = points.get("scheduler.spread") {
+                    assert_eq!(spread.counts["workers_out"], workers, "{phase}");
+                    assert_eq!(spread.outcomes["ran"], spread.calls, "{phase}");
+                    scheduled += spread.counts["jobs_in"];
+                }
+                for point in [
+                    "json.walk.syntax",
+                    concat!(
+                        "ryo_json::outbound::syntax::adapters::jsonc_parser::adapter::",
+                        "SyntaxJsoncParserAdapter.read"
+                    ),
+                    "language.source.prefix",
+                    "tree.write.present",
+                    "language.token_words",
+                    "language.fill.syntax_tree",
+                    "execute.scan.fill",
+                ] {
+                    let observed = points.get(point).map_or(0, |span| span.calls);
+                    assert_eq!(observed, calls, "{phase} {thread:?} {point}");
+                }
+                if calls == 0 {
+                    continue;
+                }
+                assert_ne!(*thread, caller, "{phase}");
+                assert_eq!(points["language.walk"].outcomes["walked"], calls);
+                assert!(points["symbols.intern"].calls > 0);
+                walks += calls;
+                bytes += points["language.source.prefix"].counts["bytes"];
+            }
+            assert_eq!(reads, 1, "{phase}");
+            assert_eq!(jobs, scheduled, "{phase}");
+            assert_eq!(routed, walks, "{phase}");
+            assert_eq!(scheduled, workers.min(routed), "{phase}");
+            match phase {
+                "cold" => assert_eq!((walks, bytes), (2, 6)),
+                "warm" => assert_eq!((walks, bytes), (0, 0)),
+                // The edited file must be read. The unchanged file may be reused.
+                _ => assert!(matches!((walks, bytes), (1, 5) | (2, 8))),
+            }
+        }
+    }
+
+    #[test]
+    fn run_once_reports_scheduler_and_discard_cache_on_the_supplied_kit() {
+        let (_, kit) = list_runner_manifest(None);
+        assert!(recorded_count(&kit, "scheduler.on_owner") > 0);
+        assert_eq!(recorded_count(&kit, "cache.read"), 1);
+        assert_eq!(recorded_count(&kit, "cache.keep"), 0);
+    }
+
+    #[test]
+    fn run_once_reports_cold_and_warm_file_cache_operations_on_each_pass_kit() {
+        let dir = std::env::temp_dir().join(format!("ryo-gate-cache-{}", std::process::id()));
+        fs::create_dir(&dir).expect("fresh cache directory");
+        let (cold, first) = list_runner_manifest(Some(&dir));
+        let (warm, second) = list_runner_manifest(Some(&dir));
+        fs::remove_dir_all(&dir).expect("remove test cache");
+        assert_eq!(cold.sha256_all, warm.sha256_all);
+        assert_eq!(recorded_count(&first, "cache.read"), 1);
+        assert_eq!(recorded_count(&first, "cache.keep"), 1);
+        assert_eq!(recorded_count(&second, "cache.read"), 1);
+        assert_eq!(recorded_count(&second, "cache.read.decode"), 1);
+        assert_eq!(recorded_count(&second, "cache.keep"), 0);
+    }
 }

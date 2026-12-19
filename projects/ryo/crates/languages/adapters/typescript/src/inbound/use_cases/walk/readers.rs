@@ -1,3 +1,4 @@
-//! Readers beside the walk use case.
+//! The readers of the contract, one concept each.
 
-pub(crate) mod source_location;
+#[macro_use]
+pub(crate) mod fills;

@@ -1,9 +1,10 @@
 //! Unit tests for vocabulary value types and literal constructors.
-
 use super::types::{
-    DeclaredColumn, LanguageBuild, LinkedName, ParseConfigurationIdentity, SegmentSeparator,
-    SkippedDirectory, Spelling, WordForm,
+    DeclaredColumn, LinkedName, ParseConfigurationIdentity, SegmentSeparator, SkippedDirectory,
+    Spelling, WordForm,
 };
+use crate::connection::types::LanguageBuild;
+use ryo_relations::catalog::types::NameRef;
 
 #[test]
 fn vocabulary_wrappers_round_trip() {
@@ -46,13 +47,13 @@ fn vocabulary_wrappers_round_trip() {
     assert_eq!(char::from(sep), ':', "SegmentSeparator round-trips char");
 
     let whole = DeclaredColumn {
-        relation: ryo_relations::catalog::service::name_ref_literal(b"defines"),
-        column: ryo_relations::catalog::service::name_ref_literal(b"name"),
+        relation: NameRef::literal("defines"),
+        column: NameRef::literal("name"),
         spelling: Spelling::Whole,
     };
     let qualified = DeclaredColumn {
-        relation: ryo_relations::catalog::service::name_ref_literal(b"reference"),
-        column: ryo_relations::catalog::service::name_ref_literal(b"target"),
+        relation: NameRef::literal("reference"),
+        column: NameRef::literal("target"),
         spelling: Spelling::LastSegment(sep),
     };
     assert_eq!(

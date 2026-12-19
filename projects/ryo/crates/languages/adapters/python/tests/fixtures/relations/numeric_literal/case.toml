@@ -1,0 +1,58 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "6f3497d361db89644429604f03409324a944a80f2f2bec7d20a30c5c40af3801"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "5a3aa6591816ac7836c9f9af8e0549ffd487e989dc022028c9a42cd5b0c397bd"
+
+[components]
+"rows.numeric_literal" = "src/domain/numeric_literals/service.rs"
+"fill.numeric_literal" = "src/domain/relations/collections/relations/numeric_literal/item.rs"
+
+[operations]
+"rows.numeric_literal" = 6
+"fill.numeric_literal" = 1
+
+[[points]]
+operation = "fill.numeric_literal"
+point = "ryo_python::domain::relations::collections::relations::numeric_literal::item::NumericLiteralItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"rows.numeric_literal" = ["decoded-rows"]
+"fill.numeric_literal" = ["decoded-rows"]
+
+[batch_clocks]
+"rows.numeric_literal" = "ryo_python::domain::numeric_literals::service::NumericLiteralWriter.numeric_literal_rows"
+
+[[points]]
+operation = "rows.numeric_literal"
+point = "ryo_python::domain::numeric_literals::service::NumericLiteralWriter.numeric_literal_rows"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "fill.numeric_literal"
+point = "ryo_python::domain::numeric_literals::service::NumericLiteralWriter.numeric_literal_rows"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "fill.numeric_literal"
+point = "symbols.intern"
+calls = 5
+counts = {}
+
+[[points]]
+operation = "fill.numeric_literal"
+point = "relations.cells.encode-row"
+calls = 5
+counts = {}

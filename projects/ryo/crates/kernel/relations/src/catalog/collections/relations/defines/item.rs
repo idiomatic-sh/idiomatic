@@ -1,18 +1,23 @@
 //! The `defines` relation: a name a file declares or brings in, under its shared kind, with the language's own refinement.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::Defines;
 
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::DeclarationKind;
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `defines`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct Defines;
+impl RelationDeclaration for Declaration {
+    type Item = Defines;
+}
 
 /// The declaration of `defines`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! defines {
+    (@marker) => {
+        /// `defines`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Defines;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -39,7 +44,7 @@ macro_rules! defines {
                 /// The declaration: its file and where it starts.
                 id Id: NodeId => Node;
                 /// What it declares, from the shared closed set.
-                kind Kind: DeclarationKind => Symbol(term_symbol);
+                kind Kind: DeclarationKind => Symbol($crate::terms::types::Symbol::from);
                 /// What it is in the language's own words.
                 refinement Refinement: Symbol => Symbol;
                 /// The name, as written.
@@ -54,5 +59,3 @@ macro_rules! defines {
         }
     };
 }
-
-defines!(row_types);

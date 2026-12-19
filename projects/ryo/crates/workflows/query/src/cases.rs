@@ -1,16 +1,10 @@
 //! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
-
-#![expect(
-    unreachable_pub,
-    dead_code,
-    reason = "cases template declares pub types and all four Word variants inside a cfg(test) module"
-)]
-
 use std::fmt::Debug;
+use std::panic::AssertUnwindSafe;
 
 /// The case word of a row: the four a part's cases are named with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Word {
+pub(crate) enum Word {
     /// The operation completes and answers the expected value.
     Succeeds,
     /// The input is refused with the expected error variant.
@@ -23,28 +17,51 @@ pub enum Word {
 
 /// What a row expects: a value or a full error.
 #[derive(Debug)]
-pub enum Expect<V, E> {
+pub(crate) enum Expect<V, E> {
     /// The value the subject answers, compared by equality.
-    Value(V),
+    Value(fn() -> V),
     /// The error the subject fails with, compared in full by equality.
-    Error(E),
+    Error(fn() -> E),
 }
 
 /// What a case shows, in the product's nouns.
 #[derive(Clone, Copy, Debug)]
-pub struct CaseName(pub &'static str);
+pub(crate) struct CaseName(pub(crate) &'static str);
 
 /// One row of a part's cases.
 #[derive(Debug)]
-pub struct Case<I, V, E> {
+pub(crate) struct Case<I, V, E> {
     /// What the case shows.
-    pub name: CaseName,
+    pub(crate) name: CaseName,
     /// The row's one case word.
-    pub word: Word,
+    pub(crate) word: Word,
     /// Builds the row's input from the fixtures or a constructor.
-    pub input: fn() -> I,
+    pub(crate) input: fn() -> I,
     /// The expected value or error.
-    pub expect: Expect<V, E>,
+    pub(crate) expect: Expect<V, E>,
+}
+
+/// Converts a subject's answer into a single `Result<V, E>` for table-driven assertions.
+pub(crate) trait CaseOutcome<V, E> {
+    /// Extracts the single expected `Result` from this outcome.
+    fn into_result(self) -> Result<V, E>;
+}
+
+impl<V, E> CaseOutcome<V, E> for Result<V, E> {
+    fn into_result(self) -> Result<V, E> {
+        self
+    }
+}
+
+impl<V, E> CaseOutcome<V, E> for Vec<Result<V, E>> {
+    fn into_result(mut self) -> Result<V, E> {
+        assert_eq!(
+            self.len(),
+            1_usize,
+            "single-request batch case must return exactly one answer"
+        );
+        self.remove(0_usize)
+    }
 }
 
 /// Runs every row of `cases` whose word is `word` through `subject` and asserts its expectation.
@@ -58,10 +75,11 @@ pub struct Case<I, V, E> {
 /// # Panics
 ///
 /// When a row's expectation is not met, or its kind does not match its word.
-pub fn run<I, V, E>(cases: &[Case<I, V, E>], word: Word, subject: impl Fn(I) -> Result<V, E>)
+pub(crate) fn run<I, V, E, R>(cases: &[Case<I, V, E>], word: Word, subject: impl Fn(I) -> R)
 where
     V: PartialEq + Debug,
     E: PartialEq + Debug,
+    R: CaseOutcome<V, E>,
 {
     assert!(
         cases.iter().any(|case| case.word == word),
@@ -69,14 +87,10 @@ where
     );
     let mut failed: Vec<String> = Vec::new();
     for case in cases.iter().filter(|case| case.word == word) {
-        let kind_matches = matches!(
-            (case.word, &case.expect),
-            (Word::Succeeds, Expect::Value(_))
-                | (
-                    Word::Refuses | Word::Fails | Word::Rejects,
-                    Expect::Error(_)
-                )
-        );
+        let kind_matches = match &case.expect {
+            Expect::Value(_) => case.word == Word::Succeeds,
+            Expect::Error(_) => [Word::Refuses, Word::Fails, Word::Rejects].contains(&case.word),
+        };
         if !kind_matches {
             failed.push(format!(
                 "{}: a {:?} row expects the wrong kind\n",
@@ -84,21 +98,38 @@ where
             ));
             continue;
         }
-        let Ok(answer) =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| subject((case.input)())))
-        else {
+        let Ok(raw) = std::panic::catch_unwind(AssertUnwindSafe(|| subject((case.input)()))) else {
             failed.push(format!("{}: the subject panicked\n", case.name.0));
             continue;
         };
+        let answer = raw.into_result();
+        let expected_display;
         let met = match (&case.expect, &answer) {
-            (Expect::Value(expected), Ok(actual)) => expected == actual,
-            (Expect::Error(expected), Err(actual)) => expected == actual,
-            _ => false,
+            (Expect::Value(expected), Ok(actual)) => {
+                let want = expected();
+                let ok = &want == actual;
+                expected_display = format!("{want:?}");
+                ok
+            }
+            (Expect::Error(expected), Err(actual)) => {
+                let want = expected();
+                let ok = &want == actual;
+                expected_display = format!("{want:?}");
+                ok
+            }
+            (Expect::Value(expected), Err(_)) => {
+                expected_display = format!("Ok({:?})", expected());
+                false
+            }
+            (Expect::Error(expected), Ok(_)) => {
+                expected_display = format!("Err({:?})", expected());
+                false
+            }
         };
         if !met {
             failed.push(format!(
-                "{}: expected {:?}, answered {:?}\n",
-                case.name.0, case.expect, answer
+                "{}: expected {}, answered {:?}\n",
+                case.name.0, expected_display, answer
             ));
         }
     }

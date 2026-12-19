@@ -85,3 +85,28 @@ impl Instruments for EventLog {
         });
     }
 }
+
+/// Recorder whose clones start independent traces. An accidental kit clone loses child events.
+pub(crate) struct IsolatedRecorder(pub EventLog);
+
+impl Clone for IsolatedRecorder {
+    fn clone(&self) -> Self {
+        Self(EventLog::default())
+    }
+}
+
+impl Instruments for IsolatedRecorder {
+    type Start = usize;
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        self.0.enter(point)
+    }
+
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
+        self.0.leave(start, counts);
+    }
+
+    fn outcome(&self, point: PointName, outcome: OutcomeName) {
+        self.0.outcome(point, outcome);
+    }
+}

@@ -1,25 +1,30 @@
 //! Proves how a command's answer is printed in each format, and each error with its next step.
-
-use super::progress::ProgressSlot;
-use super::render::adapters::markdown::adapter::MarkdownRender;
-use super::render::factory::render;
-use super::render::interface::Encoded;
-use super::render::types::Format;
-use super::{FormatSwitch, present, unwritten, written};
+use super::progress::ProgressService;
+use super::render::factory as render_factory;
+use super::render::types::{
+    AnswerForm, DestinationService, DestinationServicePort as _, Document, EncodedAnswer, Format,
+    Held,
+};
+use super::{
+    FormatSwitch, PresentationServicePort as _, ReportWriterServicePort as _, RowWriter, unwritten,
+};
 use crate::outcome::Outcome;
+use crate::output::render::interface::RenderOutboundPort as _;
+use instrumentation::Off;
+use ryo_query::inbound::use_cases::query::types::RunReport;
+use std::io::{ErrorKind, Write as _};
+use std::panic::Location;
 
 /// An answer of one line of text, as a command's `schemas.rs` would write it.
 struct Line(&'static str);
 
-impl std::fmt::Display for Line {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0)
-    }
-}
-
-impl Encoded for Line {
-    fn json(&self, to: &mut dyn std::io::Write) -> std::io::Result<()> {
-        serde_json::to_writer(to, self.0).map_err(std::io::Error::from)
+impl Line {
+    fn encode(&self, form: AnswerForm) -> EncodedAnswer {
+        match form {
+            AnswerForm::Text => EncodedAnswer::Text(self.0.to_owned()),
+            AnswerForm::Json => EncodedAnswer::Json(format!("\"{}\"", self.0)),
+            AnswerForm::None => EncodedAnswer::None,
+        }
     }
 }
 
@@ -70,9 +75,17 @@ fn quiet_succeeds_over_every_other_flag() {
 /// A quiet answer prints nothing and preserves the outcome.
 #[test]
 fn print_succeeds_quietly() {
-    let quiet = render(Format::Quiet, ProgressSlot::default());
+    let quiet = render_factory::render(
+        Format::Quiet,
+        ProgressService::default(),
+        DestinationService::Console,
+        Off,
+    );
     assert_eq!(
-        present(quiet.as_ref(), &Line("an answer"), Outcome::Success),
+        quiet.present(
+            Ok(Line("an answer").encode(quiet.answer_form())),
+            Outcome::Success,
+        ),
         Outcome::Success,
         "quiet render returns the command outcome"
     );
@@ -81,11 +94,30 @@ fn print_succeeds_quietly() {
 /// Markdown is the answer's text with its styles dropped.
 #[test]
 fn markdown_succeeds_without_styles() {
-    assert_eq!(
-        MarkdownRender::strip(&"\u{1b}[1mbold\u{1b}[0m text"),
-        "bold text",
-        "ANSI escapes are stripped in markdown mode"
+    let output = Held::default();
+    let markdown = render_factory::render(
+        Format::Markdown,
+        ProgressService::default(),
+        DestinationService::Captured(output.clone()),
+        Off,
     );
+    markdown
+        .answer(Ok(
+            Line("\x1b[1mbold\x1b[0m text").encode(markdown.answer_form())
+        ))
+        .expect("markdown");
+    assert_eq!(output.take(), b"bold text");
+
+    // The capture stream strips styles too. A zero-capacity raw sink rejects
+    // even one escape byte if the adapter passes styles through.
+    let full = render_factory::render(
+        Format::Markdown,
+        ProgressService::default(),
+        DestinationService::Full,
+        Off,
+    );
+    full.answer(Ok(Line("\x1b[1m\x1b[0m").encode(full.answer_form())))
+        .expect("no style bytes");
 }
 
 /// An answer stdout refused ends the command as an error.
@@ -98,63 +130,198 @@ fn unwritten_refuses_as_an_error() {
     );
 }
 
-/// A stream whose every write ends in `kind`: a reader that closed, or a disk that is full.
-struct Refusing(std::io::ErrorKind);
-
-impl std::io::Write for Refusing {
-    fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
-        Err(std::io::Error::from(self.0))
+/// Writes a report with `document` framing onto a refusing stream and returns the error kind.
+fn report_onto_refusing(
+    document: Document,
+    destination: &DestinationService,
+) -> Result<(), ErrorKind> {
+    let writer = RowWriter::new(ryo_relations::cells::factory::new(Off), document, Off);
+    let mut stream = destination.stream();
+    for chunk in writer.stream_report(&RunReport::default()) {
+        let text = chunk.map_err(|error| error.kind())?;
+        stream
+            .write_all(text.as_bytes())
+            .map_err(|error| error.kind())?;
     }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Err(std::io::Error::from(self.0))
-    }
+    stream.flush().map_err(|error| error.kind())
 }
 
-/// Writes a whole JSON answer onto a stream that refuses every write with `kind`.
-fn json_onto_refusing(kind: std::io::ErrorKind) -> Result<(), std::io::ErrorKind> {
-    let json = render(Format::Json, ProgressSlot::default());
-    written(
-        json.as_ref(),
-        Box::new(Refusing(kind)),
-        |mut held| std::io::Write::write_all(&mut held, b"{}").map_err(|error| error.kind()),
-        std::io::Error::kind,
-    )
-}
-
-/// A JSON answer is held until the run ends well, so the refusal of the stream is the one that comes out.
+/// A JSON report is buffered until encoding succeeds, then surfaces a closed stream (`BrokenPipe`).
 #[test]
 fn written_hands_on_the_refusal_of_a_closed_stream() {
     assert_eq!(
-        json_onto_refusing(std::io::ErrorKind::BrokenPipe),
-        Err(std::io::ErrorKind::BrokenPipe),
+        report_onto_refusing(
+            Document::Whole,
+            &DestinationService::Refusing(ErrorKind::BrokenPipe)
+        ),
+        Err(ErrorKind::BrokenPipe),
+        "BrokenPipe surfaces from write"
+    );
+    assert_eq!(
+        report_onto_refusing(
+            Document::Whole,
+            &DestinationService::RefusingFlush(ErrorKind::BrokenPipe)
+        ),
+        Err(ErrorKind::BrokenPipe),
         "BrokenPipe surfaces from final flush"
     );
 }
 
-/// A write that fails for any other reason is handed on as that reason.
+/// A write or flush failure for any other reason surfaces with that exact error kind.
 #[test]
 fn written_hands_on_the_refusal_of_a_full_disk() {
     assert_eq!(
-        json_onto_refusing(std::io::ErrorKind::StorageFull),
-        Err(std::io::ErrorKind::StorageFull),
-        "StorageFull surfaces from final write"
+        report_onto_refusing(
+            Document::Whole,
+            &DestinationService::Refusing(ErrorKind::StorageFull)
+        ),
+        Err(ErrorKind::StorageFull),
+        "StorageFull surfaces from JSON write"
+    );
+    assert_eq!(
+        report_onto_refusing(
+            Document::Lines,
+            &DestinationService::RefusingFlush(ErrorKind::StorageFull)
+        ),
+        Err(ErrorKind::StorageFull),
+        "StorageFull surfaces from streamed line flush"
     );
 }
 
-/// A run that stops leaves the stream without a prefix of a document: `body`'s failure comes out and nothing was written.
+/// Markdown strips ANSI escapes from opened streams unconditionally via `plain_stream()`
+/// (routing console destinations through `Output::PlainConsole`), even when the underlying
+/// destination preserves ANSI on `stream()`.
 #[test]
-fn written_leaves_nothing_when_the_body_stops() {
-    let json = render(Format::Json, ProgressSlot::default());
-    let outcome: Result<(), &str> = written(
-        json.as_ref(),
-        Box::new(Refusing(std::io::ErrorKind::StorageFull)),
-        |_held| Err("stopped"),
-        |_error| "unwritten",
+fn markdown_stream_strips_styles_unconditionally() {
+    let styled_input = b"\x1b[1mheading\x1b[0m\n";
+
+    // Control: Terminal on an ANSI-preserving destination keeps the escapes on `stream()`.
+    let raw_dest = Held::default();
+    let terminal = render_factory::render(
+        Format::Terminal,
+        ProgressService::default(),
+        DestinationService::StyledCaptured(raw_dest.clone()),
+        Off,
+    );
+    let mut opened_terminal = terminal.open_stream().expect("open terminal stream");
+    let terminal_out = opened_terminal
+        .stream()
+        .expect("terminal supplies a stream");
+    terminal_out
+        .write_all(styled_input)
+        .expect("write styled line to terminal");
+    terminal_out.flush().expect("flush terminal stream");
+    opened_terminal.finish().expect("close terminal stream");
+    assert_eq!(
+        raw_dest.take(),
+        styled_input,
+        "control destination preserves ANSI escapes when `stream()` is used"
+    );
+
+    // Subject: Markdown on the exact same ANSI-preserving destination strips escapes because
+    // `RenderMarkdownAdapter::open_stream()` selects `plain_stream()`.
+    let markdown_dest = Held::default();
+    let markdown = render_factory::render(
+        Format::Markdown,
+        ProgressService::default(),
+        DestinationService::StyledCaptured(markdown_dest.clone()),
+        Off,
+    );
+    let mut opened = markdown.open_stream().expect("open markdown stream");
+    let out = opened.stream().expect("markdown supplies a stream");
+    out.write_all(styled_input)
+        .expect("write styled line to markdown");
+    out.flush().expect("flush markdown stream");
+    opened.finish().expect("close markdown stream");
+    assert_eq!(markdown_dest.take(), b"heading\n");
+
+    // Console destination: Markdown opens `Output::PlainConsole` unconditionally.
+    let console_markdown = render_factory::render(
+        Format::Markdown,
+        ProgressService::default(),
+        DestinationService::Console,
+        Off,
+    );
+    let mut console_opened = console_markdown
+        .open_stream()
+        .expect("open console markdown stream");
+    let console_stream = console_opened
+        .stream()
+        .expect("console markdown supplies a stream");
+    assert!(
+        console_stream.is_plain_console(),
+        "Markdown console stream must use Output::PlainConsole"
+    );
+    console_opened
+        .finish()
+        .expect("close console markdown stream");
+}
+
+/// A redirected command must never mix its answer with another invocation.
+#[test]
+fn redirected_answers_and_streams_use_the_injected_buffer() {
+    for (format, expected) in [
+        (Format::Terminal, "value-stream"),
+        (Format::Markdown, "value-stream"),
+        (Format::Json, "\"value\"\n-stream"),
+        (Format::Quiet, ""),
+    ] {
+        let dest = Held::default();
+        let render = render_factory::render(
+            format,
+            ProgressService::default(),
+            DestinationService::Captured(dest.clone()),
+            Off,
+        );
+        render
+            .answer(Ok(Line("value").encode(render.answer_form())))
+            .expect("answer");
+        let mut opened = render.open_stream().expect("open destination");
+        let out = opened.stream().expect("even quiet must supply a stream");
+
+        out.write_all(b"-stream").expect("stream");
+        out.flush().expect("flush stream");
+        opened.finish().expect("close stream");
+        assert_eq!(dest.take(), expected.as_bytes(), "{format:?}");
+    }
+}
+
+/// A captured terminal has the same plain text as a redirected console.
+#[test]
+fn captured_terminal_strips_styles_from_answers_and_streams() {
+    let dest = Held::default();
+    let render = render_factory::render(
+        Format::Terminal,
+        ProgressService::default(),
+        DestinationService::Captured(dest.clone()),
+        Off,
+    );
+    render
+        .answer(Ok(Line("\x1b[1mvalue\x1b[0m").encode(render.answer_form())))
+        .expect("answer");
+    let mut opened = render.open_stream().expect("open destination");
+    let out = opened.stream().expect("even quiet must supply a stream");
+
+    out.write_all(b"\x1b[").expect("start style");
+    out.flush().expect("flush partial escape");
+    out.write_all(b"1m-stream\x1b[0m").expect("stream");
+    out.flush().expect("flush stream");
+    opened.finish().expect("close stream");
+    assert_eq!(dest.take(), b"value-stream");
+}
+
+/// A missing payload must leave a useful message with or without a source location.
+#[test]
+fn panic_details_preserve_location_and_identify_non_text_payloads() {
+    let at = Location::caller();
+    assert_eq!(
+        super::panic_detail(Some(at), Some("bad input")),
+        format!(" at {}:{}: bad input", at.file(), at.line()),
+        "the original location and message are retained"
     );
     assert_eq!(
-        outcome,
-        Err("stopped"),
-        "failing body never flushes partial JSON to stream"
+        super::panic_detail(None, None),
+        ": panic with a non-text payload",
+        "an opaque payload still explains the internal error"
     );
 }

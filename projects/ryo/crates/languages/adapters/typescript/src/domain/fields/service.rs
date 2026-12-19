@@ -1,22 +1,21 @@
-//! The `fields` service: implements `Fields` for TypeScript-ESTree property roles.
-
-use super::interface::Fields;
+//! Publish the names of TypeScript-ESTree property roles through `FieldsServicePort`.
+use super::interface::FieldsServicePort;
 use super::types::Field;
-use ryo_language::{FieldCode, NameText, field_code_from_le_bytes};
+use ryo_language::FieldCode;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 use strum::IntoEnumIterator as _;
 
 /// Generates an exhaustive `Field -> FieldCode` mapping using typed `u16` literals.
 macro_rules! field_codes {
     ($value:expr; $($variant:ident => $code:expr,)*) => {
         match $value {
-            $(Field::$variant => field_code_from_le_bytes(u16::to_le_bytes($code)),)*
+            $(Field::$variant => ryo_language::FieldCode($code),)*
         }
     };
 }
-
-/// Stateless service implementing `Fields`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FieldsService;
 
 /// Const conversion of `field` to its numeric `FieldCode` without `as` casts.
 #[must_use = "returns the numeric field code for this grammar role"]
@@ -107,16 +106,46 @@ const fn field_bits_const(field: Field) -> FieldCode {
     )
 }
 
-impl Fields for FieldsService {
-    fn field_bits(&self, field: Field) -> FieldCode {
+impl From<Field> for FieldCode {
+    fn from(field: Field) -> Self {
         field_bits_const(field)
     }
+}
 
-    fn field_name(&self, field: Field) -> NameText<'static> {
-        NameText::from(<&'static str>::from(field))
+/// Publish names for the same closed grammar used to encode tree edges.
+#[derive(Debug)]
+pub(super) struct FieldsService<I> {
+    /// The walk worker's recorder.
+    instruments: I,
+}
+
+impl<I> FieldsService<I>
+where
+    I: Instruments,
+{
+    /// Bind this worker's instruments.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
+}
 
-    fn fields(&self) -> impl Iterator<Item = Field> {
-        Field::iter()
+impl<I> FieldsServicePort for FieldsService<I>
+where
+    I: Instruments,
+{
+    fn names(&self) -> FieldNames {
+        // Keep the stable replay point used by saved field-name captures.
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(OrderedFields.names)
+        )));
+        let names = FieldNames(
+            Field::iter()
+                .map(|field| NameText::from(<&'static str>::from(field)))
+                .collect(),
+        );
+        self.instruments.leave(start, &[]);
+        names
     }
 }

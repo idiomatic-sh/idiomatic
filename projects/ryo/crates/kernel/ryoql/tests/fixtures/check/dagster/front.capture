@@ -832,3 +832,9 @@ operation_shapes	RUF200	select
 observation_inputs	RUF200	invalid observation inputs: observation input `function` repeats or shadows an existing source
 validation	RUF200	no relation named `unregistered-capture-source` (from `RUF200` at byte 0)
 program_text	RUF200	expected an `import`, `param`, `let`, `observe` or `emit` line at byte 0
+locate	python/ruff/noqa-line-map	118	140
+input-columns	invalid observation inputs: observation input `observed` has a blank or repeated column `id`
+invocation	invoke	shared/filter	0	33
+invocation	invoke	shared/filter	45	85
+bound-call	nodes	syntax-tree	hits	syntax-tree	call
+written-call	keep	nodes	syntax-tree	wanted	call	45	85

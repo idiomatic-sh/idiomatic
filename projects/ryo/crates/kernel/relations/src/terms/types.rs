@@ -1,30 +1,38 @@
 //! Terms data and conversions.
 
-pub use super::collections::vocabularies::declaration_kind::item::{
-    DeclarationKind, DeclarationKindIter,
-};
-pub use super::collections::vocabularies::dependency_kind::item::{
-    DependencyKind, DependencyKindIter,
-};
-pub use super::collections::vocabularies::dependency_origin::item::{
-    DependencyOrigin, DependencyOriginIter,
-};
-pub use super::collections::vocabularies::mapping_kind::item::{MappingKind, MappingKindIter};
-pub use super::collections::vocabularies::parameter_kind::item::{
-    ParameterKind, ParameterKindIter,
-};
-pub use super::collections::vocabularies::value_kind::item::{ValueKind, ValueKindIter};
+use ryo_table::table::types::NameText;
+
+/// Where each closed set's words begin among the numbers a name can have: a word is a name that
+/// no file has to write down, so it is found by its number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum WordBlock {
+    /// The words of `DeclarationKind`.
+    Declaration,
+    /// A name a callable binds to an argument or to a result.
+    Parameter,
+    /// The words of `ValueKind`.
+    Value,
+    /// The words of `MappingKind`.
+    Mapping,
+    /// The words of `DependencyKind`.
+    Dependency,
+    /// The reasons a language declares for a value it cannot resolve statically, by their place in its list.
+    Unknown,
+    /// The words of `DependencyOrigin`.
+    Origin,
+}
+
+declaration_kind_words!(vocabulary_type);
+dependency_kind_words!(vocabulary_type);
+dependency_origin_words!(vocabulary_type);
+mapping_kind_words!(vocabulary_type);
+parameter_kind_words!(vocabulary_type);
+value_kind_words!(vocabulary_type);
 
 /// Stored numeric identity of a symbol.
 type SymbolBits = u32;
 /// Stored representation of the public unknown-reason identifier.
 type ReasonNumber = u8;
-/// Little-endian bytes of a symbol identity.
-pub(super) type SymbolBytes = [u8; 4];
-/// Single-byte reason identity in its wire representation.
-pub(super) type ReasonBytes = [u8; 1];
-/// UTF-8 bytes of a fixed reason supplied by a language.
-pub(super) type ReasonTextBytes<const N: usize> = [u8; N];
 /// A statically declared spelling of a reason.
 pub(super) type ReasonSpelling = &'static str;
 
@@ -65,7 +73,7 @@ pub enum SymbolMeaning {
     /// The reasons a language declares for a value it cannot resolve statically, by their place in its list.
     Unknown(UnknownReason),
     /// Word.
-    Word(ryo_table::NameText<'static>),
+    Word(NameText<'static>),
 }
 
 /// The words a column of a catalog relation can hold.
@@ -76,8 +84,6 @@ pub enum Vocabulary {
     /// One of a closed set of words, which the block says.
     Closed(WordBlock),
 }
-
-pub use super::collections::vocabularies::interface::WordBlock;
 
 /// Whether a symbol is a word of a closed set, or a name a file wrote.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -90,7 +96,12 @@ pub enum Wordness {
 
 /// What a reason for an unknown value is called.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ReasonName(&'static str);
+pub struct ReasonName(ReasonSpelling);
+
+/// Attach the representation of a declared reason.
+pub(super) const fn wrap_reason_name(value: ReasonSpelling) -> ReasonName {
+    ReasonName(value)
+}
 
 impl From<&'static str> for ReasonName {
     fn from(value: &'static str) -> Self {
@@ -102,11 +113,6 @@ impl From<ReasonName> for &'static str {
         value.0
     }
 }
-/// Attach the checked reason name representation.
-pub(super) const fn wrap_reason_name(value: ReasonSpelling) -> ReasonName {
-    ReasonName(value)
-}
-
 /// A reason a language declares for a value it cannot resolve statically: its number, which is unique among the languages linked
 /// together (each language has a range of its own, in `docs/language-contract.md`), and its name, `wildcard-import`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -120,7 +126,12 @@ pub struct UnknownName {
 /// Why a language cannot say a value of a column: the number of a reason in the closed list the language declares, within the range
 /// the language has of the block of reasons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct UnknownReason(u8);
+pub struct UnknownReason(ReasonNumber);
+
+/// Attach the representation of a declared reason.
+pub(super) const fn wrap_unknown_reason(value: ReasonNumber) -> UnknownReason {
+    UnknownReason(value)
+}
 
 impl From<u8> for UnknownReason {
     fn from(value: u8) -> Self {
@@ -132,23 +143,18 @@ impl From<UnknownReason> for u8 {
         value.0
     }
 }
-/// Attach the checked unknown reason representation.
-pub(super) const fn wrap_unknown_reason(value: ReasonNumber) -> UnknownReason {
-    UnknownReason(value)
-}
-
 /// Declared term in the terms contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeclaredTerm {
     /// The symbol that a language writes for this word.
     pub symbol: Symbol,
     /// Public spelling of this entry.
-    pub text: ryo_table::NameText<'static>,
+    pub text: NameText<'static>,
 }
 
 /// A name, interned once: the same text is the same symbol everywhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Symbol(u32);
+pub struct Symbol(SymbolBits);
 
 impl From<u32> for Symbol {
     fn from(value: u32) -> Self {

@@ -1,8 +1,13 @@
 //! Match an authored glob that needs interpretation.
+use super::interface::GlobPatternServicePort;
 use crate::compare::concepts::glob_pattern::types::{
-    Alternated, Byte, ClassBounds, ClassClose, ClassMembership, GlobIndex, GlobMatch, GlobPiece,
-    GlobText, Letter, Negation, Ruling, Subject,
+    Alternated, AuthoredGlob, Byte, ClassBounds, ClassClose, ClassMembership, ClassOpen, GlobIndex,
+    GlobMatch, GlobPiece, GlobText, Letter, Negation, OwnedGlobText, Ruling, Subject,
 };
+use crate::compare::constants::OPTIONAL_DIRECTORY;
+use instrumentation::Instruments;
+use std::ops::Range;
+
 /// How long the three pieces of a pattern are together.
 fn joined_len(pattern: Alternated<'_>) -> GlobIndex {
     GlobIndex(pattern.before.0.len() + pattern.alternative.0.len() + pattern.after.0.len())
@@ -52,21 +57,35 @@ fn refused_at_the_ends(pattern: Alternated<'_>, text: Subject<'_>) -> Ruling {
 
 /// Where the class that opens at `open` closes, and whether it is negated (`[!a-z]`); none when it never closes, and then
 /// the `[` is itself. A `]` right after the opening is a member of the class.
-pub(crate) fn class_close(pattern: Alternated<'_>, open: GlobIndex) -> Option<ClassClose> {
-    let open = open.0;
-    let negated = matches!(byte_at(pattern, GlobIndex(open + 1)), Byte(b'!' | b'^'))
-        && open + 1 < joined_len(pattern).0;
-    let first = open + 1 + usize::from(negated);
-    (first..joined_len(pattern).0)
-        .find(|index| *index > first && byte_at(pattern, GlobIndex(*index)) == Byte(b']'))
-        .map(|close| ClassClose {
-            close: GlobIndex(close),
-            negation: if negated {
-                Negation::Negated
-            } else {
-                Negation::Plain
-            },
-        })
+impl From<ClassOpen<'_>> for Option<ClassClose> {
+    fn from(ClassOpen(pattern, open): ClassOpen<'_>) -> Self {
+        let open = open.0;
+        let negated = matches!(byte_at(pattern, GlobIndex(open + 1)), Byte(b'!' | b'^'))
+            && open + 1 < joined_len(pattern).0;
+        let first = open + 1 + usize::from(negated);
+        (first..joined_len(pattern).0)
+            .find(|index| *index > first && byte_at(pattern, GlobIndex(*index)) == Byte(b']'))
+            .map(|close| ClassClose {
+                close: GlobIndex(close),
+                negation: if negated {
+                    Negation::Negated
+                } else {
+                    Negation::Plain
+                },
+            })
+    }
+}
+/// Each piece is a complete UTF-8 string. Locate the byte offset in at most three pieces,
+/// then decode just the scalar there, without walking the prefix or joining the pieces.
+fn letter_at(pattern: Alternated<'_>, at: GlobIndex) -> Option<Letter> {
+    let mut index = at.0;
+    for piece in [pattern.before, pattern.alternative, pattern.after] {
+        if index < piece.0.len() {
+            return piece.0.get(index..)?.chars().next().map(Letter);
+        }
+        index -= piece.0.len();
+    }
+    None
 }
 
 /// Whether `found` is a member of the class between `open` and `close`: its single characters and its ranges `a-z`.
@@ -81,14 +100,21 @@ fn in_class(pattern: Alternated<'_>, bounds: ClassBounds, found: Letter) -> Clas
     let mut index = open + 1 + usize::from(negated);
     let mut member = false;
     while index < close {
-        let low = char::from(byte_at(pattern, GlobIndex(index)).0);
-        if index + 2 < close && byte_at(pattern, GlobIndex(index + 1)) == Byte(b'-') {
-            let high = char::from(byte_at(pattern, GlobIndex(index + 2)).0);
-            member |= (low..=high).contains(&found);
-            index += 3;
+        let Some(Letter(low)) = letter_at(pattern, GlobIndex(index)) else {
+            return ClassMembership::Out;
+        };
+        index += low.len_utf8();
+        if index + 1 < close && byte_at(pattern, GlobIndex(index)) == Byte(b'-') {
+            let Some(Letter(high)) = letter_at(pattern, GlobIndex(index + 1)) else {
+                return ClassMembership::Out;
+            };
+            member = (low..=high).contains(&found);
+            index += 1 + high.len_utf8();
         } else {
-            member |= low == found;
-            index += 1;
+            member = low == found;
+        }
+        if member {
+            break;
         }
     }
     if member == negated {
@@ -140,16 +166,18 @@ fn matches_plain(pattern: Alternated<'_>, text: Subject<'_>) -> GlobMatch {
         let class = (at < joined_len(pattern).0
             && here < bytes.len()
             && byte_at(pattern, GlobIndex(at)) == Byte(b'['))
-        .then(|| class_close(pattern, GlobIndex(at)))
+        .then(|| Option::<ClassClose>::from(ClassOpen(pattern, GlobIndex(at))))
         .flatten();
         // The character of the text at `here`, none when `here` is past its end or inside a character.
         let character = text.get(here..).and_then(|rest| rest.chars().next());
-        match class {
-            Some(ClassClose {
-                close: GlobIndex(close),
-                negation,
-            }) => {
-                let found = character.unwrap_or_default();
+        match (class, character) {
+            (
+                Some(ClassClose {
+                    close: GlobIndex(close),
+                    negation,
+                }),
+                Some(found),
+            ) => {
                 let bounds = ClassBounds {
                     open: GlobIndex(at),
                     close: GlobIndex(close),
@@ -161,23 +189,24 @@ fn matches_plain(pattern: Alternated<'_>, text: Subject<'_>) -> GlobMatch {
                     continue;
                 }
             }
-            None if at < joined_len(pattern).0
-                && byte_at(pattern, GlobIndex(at)) != Byte(b'\\')
-                && bytes.get(here).is_some_and(|byte| {
-                    byte_at(pattern, GlobIndex(at)) == Byte(*byte)
-                        || byte_at(pattern, GlobIndex(at)) == Byte(b'?')
-                }) =>
-            {
-                let step = if byte_at(pattern, GlobIndex(at)) == Byte(b'?') {
-                    character.map_or(1, char::len_utf8)
-                } else {
-                    1
-                };
+            (None, Some(found)) if byte_at(pattern, GlobIndex(at)) == Byte(b'?') => {
                 at += 1;
-                here += step;
+                here += found.len_utf8();
                 continue;
             }
-            None => {}
+            (None, _)
+                if at < joined_len(pattern).0
+                    && byte_at(pattern, GlobIndex(at)) != Byte(b'\\')
+                    && bytes
+                        .get(here)
+                        .is_some_and(|byte| byte_at(pattern, GlobIndex(at)) == Byte(*byte)) =>
+            {
+                at += 1;
+                here += 1;
+                continue;
+            }
+            // A missing scalar cannot satisfy a class or wildcard. A preceding star may retry.
+            _ => {}
         }
         let Some((after, reach, directories)) = star else {
             return GlobMatch::Differs;
@@ -185,14 +214,11 @@ fn matches_plain(pattern: Alternated<'_>, text: Subject<'_>) -> GlobMatch {
         // Retry the star over one more character; a directory star may end only after a `/`.
         let mut next = reach;
         loop {
-            if next >= bytes.len() {
+            let Some(letter) = text.get(next..).and_then(|rest| rest.chars().next()) else {
                 return GlobMatch::Differs;
-            }
-            next += text
-                .get(next..)
-                .and_then(|rest| rest.chars().next())
-                .map_or(1, char::len_utf8);
-            if !directories || next.checked_sub(1).and_then(|last| bytes.get(last)) == Some(&b'/') {
+            };
+            next += letter.len_utf8();
+            if !directories || letter == '/' {
                 break;
             }
         }
@@ -260,11 +286,12 @@ fn brace_close(pattern: GlobText<'_>, open: GlobIndex) -> Option<GlobIndex> {
     None
 }
 
-/// Whether any alternative of the group `inside`, split at the commas that are not in a nested group or a class, matches by
-/// `holds`.
+/// Try each alternative outside nested braces or character classes.
 fn any_alternative(
     inside: GlobText<'_>,
-    mut holds: impl FnMut(GlobPiece<'_>) -> GlobMatch,
+    before: GlobPiece<'_>,
+    after: GlobPiece<'_>,
+    subject: Subject<'_>,
 ) -> GlobMatch {
     let text = inside.0;
     let bytes = text.as_bytes();
@@ -276,7 +303,7 @@ fn any_alternative(
             b'\\' => index += 1,
             b',' if depth == 0 => {
                 let piece = GlobPiece(text.get(start..index).unwrap_or_default());
-                if holds(piece) == GlobMatch::Matches {
+                if match_alternative(before, piece, after, subject) == GlobMatch::Matches {
                     return GlobMatch::Matches;
                 }
                 start = index + 1;
@@ -290,42 +317,127 @@ fn any_alternative(
         }
         index += 1;
     }
-    holds(GlobPiece(text.get(start..).unwrap_or_default()))
+    match_alternative(
+        before,
+        GlobPiece(text.get(start..).unwrap_or_default()),
+        after,
+        subject,
+    )
 }
 
-/// Whether the glob `pattern` matches all of `text`: `{a,b}` is one of its alternatives, and groups may follow one another or nest.
-#[must_use = "the verdict determines whether the glob selected the subject"]
-pub(crate) fn matches(pattern: GlobText<'_>, text: Subject<'_>) -> GlobMatch {
-    let Some((open, close)) =
-        brace_open(pattern).and_then(|open| brace_close(pattern, open).map(|close| (open, close)))
-    else {
-        return matches_plain(
-            Alternated {
-                before: GlobPiece(pattern.0),
-                alternative: GlobPiece::default(),
-                after: GlobPiece::default(),
-            },
-            text,
-        );
-    };
-    let glob = pattern.0;
-    // The braces are ASCII, so the places beside them are the boundaries of characters.
-    let before = glob.get(..open.0).unwrap_or_default();
-    let after = glob.get(close.0 + 1..).unwrap_or_default();
-    let inside = glob.get(open.0 + 1..close.0).unwrap_or_default();
-    any_alternative(GlobText(inside), |alternative| {
-        // The common case, one group of plain alternatives, is matched in place; any other is expanded one group at a time.
-        if brace_open(GlobText(alternative.0)).is_none() && brace_open(GlobText(after)).is_none() {
-            matches_plain(
+/// Interpret a full pattern and its subject, including nested brace alternatives.
+impl From<(GlobText<'_>, Subject<'_>)> for GlobMatch {
+    fn from((pattern, text): (GlobText<'_>, Subject<'_>)) -> Self {
+        let Some((open, close)) = brace_open(pattern)
+            .and_then(|open| brace_close(pattern, open).map(|close| (open, close)))
+        else {
+            return matches_plain(
                 Alternated {
-                    before: GlobPiece(before),
-                    alternative,
-                    after: GlobPiece(after),
+                    before: GlobPiece(pattern.0),
+                    alternative: GlobPiece::default(),
+                    after: GlobPiece::default(),
                 },
                 text,
-            )
-        } else {
-            matches(GlobText(&format!("{before}{}{after}", alternative.0)), text)
+            );
+        };
+        let glob = pattern.0;
+        // The braces are ASCII, so the places beside them are the boundaries of characters.
+        let before = glob.get(..open.0).unwrap_or_default();
+        let after = glob.get(close.0 + 1..).unwrap_or_default();
+        let inside = glob.get(open.0 + 1..close.0).unwrap_or_default();
+        any_alternative(GlobText(inside), GlobPiece(before), GlobPiece(after), text)
+    }
+}
+
+/// Test one alternative in place unless it contains another group.
+fn match_alternative(
+    before: GlobPiece<'_>,
+    alternative: GlobPiece<'_>,
+    after: GlobPiece<'_>,
+    text: Subject<'_>,
+) -> GlobMatch {
+    let before = before.0;
+    let after = after.0;
+    // The common case, one group of plain alternatives, is matched in place; any other is expanded one group at a time.
+    if brace_open(GlobText(alternative.0)).is_none() && brace_open(GlobText(after)).is_none() {
+        matches_plain(
+            Alternated {
+                before: GlobPiece(before),
+                alternative,
+                after: GlobPiece(after),
+            },
+            text,
+        )
+    } else {
+        GlobMatch::from((GlobText(&format!("{before}{}{after}", alternative.0)), text))
+    }
+}
+
+/// Longest mandatory byte range available for rejecting an interpreted pattern.
+fn required_literal(pattern: GlobText<'_>) -> Range<GlobIndex> {
+    let text = pattern.0;
+    if !text.is_ascii() || text.contains(['{', '}', '\\']) || text.contains(OPTIONAL_DIRECTORY.0) {
+        return GlobIndex(0)..GlobIndex(0);
+    }
+    let joined = Alternated {
+        before: GlobPiece(text),
+        alternative: GlobPiece::default(),
+        after: GlobPiece::default(),
+    };
+    let mut longest = 0..0;
+    let mut start = 0;
+    while start < text.len() {
+        let end = text
+            .get(start..)
+            .unwrap_or_default()
+            .find(['*', '?', '['])
+            .map_or(text.len(), |offset| start + offset);
+        if end - start > longest.len() {
+            longest = start..end;
         }
-    })
+        if text.as_bytes().get(end) == Some(&b'[') {
+            let Some(class) = Option::<ClassClose>::from(ClassOpen(joined, GlobIndex(end))) else {
+                return GlobIndex(0)..GlobIndex(0);
+            };
+            start = class.close.0 + 1;
+        } else {
+            start = end + 1;
+        }
+    }
+    GlobIndex(longest.start)..GlobIndex(longest.end)
+}
+
+/// Bind the worker's observer to glob preparation.
+#[derive(Clone)]
+pub(super) struct GlobPatternService<I> {
+    /// Worker-selected operation recorder.
+    kit: I,
+}
+
+impl<I: Instruments> GlobPatternService<I> {
+    /// Keep the selected collaborators for the lifetime of this compiler.
+    pub(super) const fn new(kit: I) -> Self {
+        Self { kit }
+    }
+}
+
+impl<I: Instruments> GlobPatternServicePort for GlobPatternService<I> {
+    fn prepare_pattern(&self, pattern: GlobText<'_>) -> OwnedGlobText {
+        let kit = &self.kit;
+        let point = concat!(module_path!(), stringify!(::prepare_pattern)).into();
+        let start = kit.enter(point);
+        let required = required_literal(pattern);
+        let outcome = if required.start == required.end {
+            stringify!(Unfiltered)
+        } else {
+            stringify!(RequiredLiteral)
+        };
+        let owned = OwnedGlobText {
+            pattern: AuthoredGlob(pattern.0.into()),
+            required,
+        };
+        kit.outcome(point, outcome.into());
+        kit.leave(start, &[]);
+        owned
+    }
 }

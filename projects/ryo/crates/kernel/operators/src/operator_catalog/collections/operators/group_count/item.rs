@@ -1,90 +1,138 @@
-//! Arguments of the group-count operator.
-use crate::operator_catalog::concepts::arguments::types::CountedRows;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::prepare::concepts::steps::types::StepNumber;
-use crate::run::concepts::resources::service as groups;
-
-/// `group-count`: one row per key, with how many rows (or distinct values of a column) it has.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct GroupCountArguments {
-    /// The rows counted.
-    pub from: StepNumber,
-    /// The key columns.
-    pub keys: Vec<ryo_table::ColumnName>,
-    /// The column the count is written to.
-    pub count: ryo_table::ColumnName,
-    /// What is counted.
-    pub distinct: CountedRows,
-}
+//! Catalog and execution behavior for the group-count operator.
+use crate::kernels::concepts::group_count_kernel::interface::GroupCountKernelServicePort;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
+use crate::observation::interface::ObservationServicePort as _;
+use crate::operands::types::{CountedRows, FileDomain, StepInputs};
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::schema::{
+    DeclaredFieldIndex, DeclaredFieldIndices, SelectedFields,
+};
+use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::GroupCountArguments;
+use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
+use crate::run::concepts::row_groups::schema::{AggregateCount, Group, Groups};
+use instrumentation::Instruments as _;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &GroupCountArguments) -> StepInputs {
+fn inputs(arguments: &GroupCountArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::{field, first, pick};
-use crate::operator_catalog::errors::OperatorFault;
-use crate::run::concepts::row_groups::schema::Groups;
-use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(
-    arguments: &GroupCountArguments,
-    shapes: &[&Shape],
-) -> Result<Shape, OperatorFault> {
-    let mut output = pick(first(shapes)?, &arguments.keys)?;
-    output.push(field(&arguments.count, CellKind::Number));
+fn shape(arguments: &GroupCountArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
+    let mut output = Vec::from(SelectedFields::try_from((
+        <&Shape>::try_from(InputShapes(shapes))?,
+        arguments.keys.as_slice(),
+    ))?);
+    output.push(ShapeColumn {
+        name: arguments.count.clone(),
+        kind: CellKind::Number,
+    });
     Ok(output.into())
 }
 
-/// Count in first-encounter group order, optionally counting distinct raw values.
-pub(crate) fn run(
-    source: &impl ryo_table::TableColumns,
-    shape: &Shape,
-    arguments: &GroupCountArguments,
-    writer: &mut impl ryo_table::TableWrite,
-) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::columns::service::{
-        cursors, ordinal, ordinals, row_numbers,
-    };
-    let columns = ordinals(shape, &arguments.keys)?;
-    let keys = cursors(source, &columns);
-    let distinct = match &arguments.distinct {
-        CountedRows::Every => None,
-        CountedRows::Distinct(name) => Some(source.column(ordinal(shape, name)?)),
-    };
-    let mut groups = Groups::<usize>::default();
-    let mut distinct_rows = Groups::<()>::default();
-    let mut distinct_keys = keys.clone();
-    if let Some(value) = distinct {
-        distinct_keys.push(value);
+impl<'scan, Session> GroupCountKernelServicePort for Session
+where
+    Session: UnaryServicePort<'scan>,
+{
+    type Arguments = GroupCountArguments;
+    /// Count in first-encounter group order, optionally counting distinct raw values.
+    fn group_count(
+        &mut self,
+        shape: &Shape,
+        arguments: &GroupCountArguments,
+        file_domain: FileDomain,
+    ) -> Result<(), OperatorFault> {
+        let owner = self.worker();
+        let grouping = owner.row_groups();
+        let (source, _, writer) = self.active_io();
+
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
+                let columns = Vec::from(DeclaredFieldIndices::try_from((shape, arguments.keys.as_slice()))?);
+                let keys = source.cursors(&columns);
+                let shape_cols = shape.as_ref();
+                let non_file_columns: Vec<ColumnNumber> =
+                    if file_domain == FileDomain::SingleFileClean && columns.len() >= 2 {
+                        columns
+                            .iter()
+                            .copied()
+                            .filter(|&col| {
+                                shape_cols
+                                    .get(usize::try_from(u32::from(col)).unwrap_or(usize::MAX))
+                                    .is_none_or(|field| field.kind != CellKind::File)
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                let hash_keys =
+                    if non_file_columns.is_empty() || non_file_columns.len() == columns.len() {
+                        keys.clone()
+                    } else {
+                        source.cursors(&non_file_columns)
+                    };
+                let distinct = match &arguments.distinct {
+                    CountedRows::Every => None,
+                    CountedRows::Distinct(name) => Some(
+                        source.column(ColumnNumber::from(DeclaredFieldIndex::try_from((shape, name))?)),
+                    ),
+                };
+                let mut groups = Groups::<usize>::default();
+                let mut distinct_rows = Groups::<()>::default();
+                let mut distinct_keys = hash_keys.clone();
+                if let Some(value) = distinct {
+                    distinct_keys.push(value);
+                }
+                let mut distinct_count = 0;
+                let projected = <<Session::Worker as GroupWorkerServicePort>::Groups as RowGroupsServicePort>::Keys::from((grouping, &hash_keys));
+                let unique = <<Session::Worker as GroupWorkerServicePort>::Groups as RowGroupsServicePort>::Keys::from((grouping, &distinct_keys));
+                for index in RowNumbers::try_from(source.rows())? {
+                    if distinct.is_some() {
+                        let group = unique.position(&mut distinct_rows, index);
+                        if group.0 < distinct_count {
+                            continue;
+                        }
+                        distinct_count += 1;
+                    }
+                    let group = projected.position(&mut groups, index);
+                    *grouping.data(&mut groups, group)? += 1;
+                }
+                for Group {
+                    first,
+                    value: count,
+                } in groups
+                {
+                    let count_word = CellWord::from(AggregateCount(count.into()));
+                    let kind_count = columns.len() + 1;
+                    let key_count = keys.len() + 1;
+                    writer.project_row(ProjectedRow {
+                        kinds: (0..kind_count).map(|index| {
+                            columns
+                                .get(index)
+                                .map_or(CellKind::Number, |&column| source.kind(column))
+                        }),
+                        values: (0..key_count).map(|index| {
+                            keys.get(index)
+                                .map_or(count_word, |cursor| cursor.at(first))
+                        }),
+                    });
+                }
+                Ok(())
+            },
+        )
     }
-    let mut distinct_count = 0;
-    for index in row_numbers(source.rows())? {
-        if distinct.is_some() {
-            let group = groups::position(&mut distinct_rows, &distinct_keys, index);
-            if group.0 < distinct_count {
-                continue;
-            }
-            distinct_count += 1;
-        }
-        let group = groups::position(&mut groups, &keys, index);
-        *groups::data(&mut groups, group)? += 1;
-    }
-    for crate::run::concepts::row_groups::schema::Group {
-        first,
-        value: count,
-    } in groups::ordered(groups)
-    {
-        groups::write_numbers(
-            source,
-            first,
-            &columns,
-            &keys,
-            &[groups::count_word(count.into())],
-            writer,
-        );
-    }
-    Ok(())
 }
 
-item!(GroupCount, GroupCountArguments);
+item!(GroupCountItem, GroupCount, GroupCountArguments);

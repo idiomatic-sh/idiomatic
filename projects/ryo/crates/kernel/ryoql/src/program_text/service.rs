@@ -1,29 +1,39 @@
 //! Read complete root and fragment documents with their written steps and identities.
-use crate::program::service::{identified, identity_of, owned, spelling};
+use super::interface::ProgramTextServicePort;
+use crate::program::interface::ProgramServicePort;
 use crate::program::types::{FragmentProgram, ImportDeclaration, LetStep, WrittenProgram};
-use crate::program_line::service::{FragmentLine, ProgramLine, fragment_line, line};
+use crate::program_line::interface::ProgramLineServicePort;
+use crate::program_line::types::{FragmentLine, ProgramLine};
 use crate::query_syntax::types::{
     ArgumentValue, Call, ColumnReference, Columns, Condition, Expression, Filter, Join, JoinKey,
     Joining, QuerySource, Renaming, Select, SelectColumn, SelectedValue, SourceReference,
     WrittenOperand, WrittenTest,
 };
+use crate::query_tokens::schema::QueryCursor;
+use crate::query_tokens::types::GrammarFault;
 use crate::query_tokens::types::{
-    Attribution, ByteOffset, Linking, QuerySpan, StepIdentified, StepIdentity, StepName,
-    StepSpelling, WrittenLiteral, WrittenRelation,
+    Attribution, ByteOffset, Linking, QuerySpan, QueryView, StepIdentified, StepName, StepSpelling,
+    WrittenLiteral, WrittenRelation,
 };
-use crate::syntax::constants::expectation;
-use crate::syntax::errors::SyntaxError;
-use ryo_operators::{AliasName, SourceAlias};
-use ryo_table::ColumnName;
+use crate::ryo_ql_syntax::constants as ryo_ql_syntax_constants;
+use crate::ryo_ql_syntax::constants::{
+    SYNTAX_CHILD_RELATION, SYNTAX_PATH_STEP_PREFIX, SYNTAX_PATH_STEP_SEP, SYNTAX_TREE_RELATION,
+    SyntaxPathAlias, SyntaxPathArg, SyntaxPathColumn, SyntaxPathRole,
+};
+use crate::ryo_ql_syntax::errors::{SyntaxError, SyntaxPathError, SyntaxPathFault};
+use instrumentation::Instruments;
+use ryo_operators::compare::types::{AliasName, SourceAlias};
+use ryo_table::table::types::ColumnName;
 use std::collections::{BTreeMap, BTreeSet};
 use winnow::ascii::multispace0;
-use winnow::combinator::{eof, opt};
+use winnow::combinator;
+use winnow::combinator::eof;
+use winnow::error::{ContextError, ErrMode, ParseError};
 use winnow::prelude::*;
 use winnow::stream::LocatingSlice;
+
 /// Converts a parser failure into a source span and user-facing message.
-pub(crate) fn unreadable(
-    error: &winnow::error::ParseError<LocatingSlice<&'_ str>, winnow::error::ContextError>,
-) -> SyntaxError {
+fn unreadable(error: &ParseError<LocatingSlice<&'_ str>, ContextError>) -> SyntaxError {
     let said = error.inner().to_string();
     SyntaxError::Unreadable {
         span: QuerySpan {
@@ -31,169 +41,10 @@ pub(crate) fn unreadable(
             end: ByteOffset::from(error.offset()),
         },
         message: if said.is_empty() {
-            expectation().to_owned().into()
+            ryo_ql_syntax_constants::expectation().to_owned().into()
         } else {
             said.into()
         },
-    }
-}
-
-/// The whole text: lines until the end, put together as parameters, steps and the one `emit`.
-pub(crate) fn program(input: &mut LocatingSlice<&'_ str>) -> ModalResult<WrittenProgram> {
-    let mut parameters = Vec::new();
-    let mut imports = Vec::new();
-    let mut steps = Vec::new();
-    let mut emit = None;
-    let mut observations = Vec::new();
-    loop {
-        multispace0.void().parse_next(input)?;
-        if opt(eof).parse_next(input)?.is_some() {
-            break;
-        }
-        match line.parse_next(input)? {
-            ProgramLine::Import(import) => imports.push(import),
-            ProgramLine::Parameter(parameter) => parameters.push(parameter),
-            ProgramLine::Step(step) => steps.push(step),
-            ProgramLine::Observe(output) => observations.push(output),
-            ProgramLine::Emit(found) => {
-                if emit.replace(found).is_some() {
-                    return Err(winnow::error::ErrMode::Cut(
-                        winnow::error::ContextError::new(),
-                    ));
-                }
-            }
-        }
-    }
-    match emit {
-        Some(mut emit) => {
-            assign_step_identities(&mut steps, &mut emit.step);
-            for output in &mut observations {
-                output.step.1 = identified(
-                    steps
-                        .iter()
-                        .rev()
-                        .find(|step| step.name.0 == output.step.0)
-                        .and_then(|step| identity_of(step.name.1)),
-                );
-            }
-            Ok(WrittenProgram {
-                linked: Linking::Unlinked,
-                imports,
-                origins: Vec::new(),
-                fragment_contracts: Vec::new(),
-                step_origins: BTreeMap::new(),
-                observations,
-                emit_origin: Attribution::Unlocated,
-                parameters,
-                steps,
-                emit,
-            })
-        }
-        None => Err(winnow::error::ErrMode::Cut(
-            winnow::error::ContextError::new(),
-        )),
-    }
-}
-
-/// A fragment module document: signature, steps and the one returned step.
-pub(crate) fn fragment_program(input: &mut LocatingSlice<&'_ str>) -> ModalResult<FragmentProgram> {
-    let mut imports = Vec::new();
-    let mut inputs = Vec::new();
-    let mut parameters = Vec::new();
-    let mut output = None;
-    let mut output_span = None;
-    let mut steps = Vec::new();
-    let mut result = None;
-    loop {
-        multispace0.void().parse_next(input)?;
-        if opt(eof).parse_next(input)?.is_some() {
-            break;
-        }
-        match fragment_line.parse_next(input)? {
-            FragmentLine::Import(value) => imports.push(value),
-            FragmentLine::Input(value) => inputs.push(value),
-            FragmentLine::Parameter(value) => parameters.push(value),
-            FragmentLine::Output {
-                signature: value,
-                span,
-            } => {
-                if output.replace(value).is_some() || output_span.replace(span).is_some() {
-                    return Err(winnow::error::ErrMode::Cut(
-                        winnow::error::ContextError::new(),
-                    ));
-                }
-            }
-            FragmentLine::Step(value) => steps.push(value),
-            FragmentLine::Return(value) => {
-                if result.replace(value).is_some() {
-                    return Err(winnow::error::ErrMode::Cut(
-                        winnow::error::ContextError::new(),
-                    ));
-                }
-            }
-        }
-    }
-    match (output, output_span, result) {
-        (Some(output), Some(output_span), Some(mut result)) => {
-            assign_step_identities(&mut steps, &mut result.step);
-            Ok(FragmentProgram {
-                imports,
-                inputs,
-                parameters,
-                output,
-                output_span,
-                steps,
-                result,
-            })
-        }
-        (None, _, _) | (Some(_), None, _) | (Some(_), Some(_), None) => Err(
-            winnow::error::ErrMode::Cut(winnow::error::ContextError::new()),
-        ),
-    }
-}
-
-/// Gives each definition a source-local identity and binds preceding-step references to that
-/// identity. Unknown and forward references remain unresolved for validation.
-/// Assigns each local step an identity and resolves only preceding local references.
-fn assign_step_identities(steps: &mut [LetStep], result: &mut StepName) {
-    for (place, step) in steps.iter_mut().enumerate() {
-        step.name.1 = identified(Some(StepIdentity::from(
-            u64::try_from(place).unwrap_or(u64::MAX),
-        )));
-    }
-    for place in 0..steps.len() {
-        let (preceding, current) = steps.split_at_mut(place);
-        if let Some(step) = current.first_mut() {
-            match &mut step.expression {
-                Expression::Select(select) => {
-                    resolve_source_step(&mut select.from, preceding);
-                    if let Joining::Joined(join) = &mut select.join {
-                        resolve_source_step(&mut join.source, preceding);
-                    }
-                }
-                Expression::Call(_) => {}
-            }
-        }
-    }
-    result.1 = identified(
-        steps
-            .iter()
-            .rev()
-            .find(|candidate| candidate.name.0 == result.0)
-            .and_then(|candidate| identity_of(candidate.name.1)),
-    );
-}
-
-/// Resolves a step source only when an earlier definition with that name exists.
-fn resolve_source_step(source: &mut QuerySource, preceding: &[LetStep]) {
-    if let SourceReference::Step(reference) = &mut source.reference {
-        reference.1 = identified(
-            preceding
-                .iter()
-                .rev()
-                .find(|candidate| candidate.name.0 == reference.0)
-                .and_then(|candidate| identity_of(candidate.name.1)),
-        );
     }
 }
 
@@ -221,45 +72,11 @@ enum FromParameterMode {
 }
 
 /// Map a `syntax_path(...)` desugaring fault into a consistent `SyntaxError::Unreadable`.
-fn syntax_path_unreadable(error: &crate::syntax::errors::SyntaxPathError) -> SyntaxError {
+fn syntax_path_unreadable(error: &SyntaxPathError) -> SyntaxError {
     SyntaxError::Unreadable {
         span: error.span,
         message: error.fault.to_string().into(),
     }
-}
-
-/// Desugars any built-in `syntax_path(...)` calls in a root program into standard `select` steps.
-pub(crate) fn desugar_program(mut program: WrittenProgram) -> Result<WrittenProgram, SyntaxError> {
-    if has_syntax_path_call(&program.steps, &program.imports) == SyntaxPathPresence::Absent {
-        return Ok(program);
-    }
-    program.steps = desugar_steps(program.steps, FromParameterMode::Reject)
-        .map_err(|error| syntax_path_unreadable(&error))?;
-    assign_step_identities(&mut program.steps, &mut program.emit.step);
-    for output in &mut program.observations {
-        output.step.1 = identified(
-            program
-                .steps
-                .iter()
-                .rev()
-                .find(|step| step.name.0 == output.step.0)
-                .and_then(|step| identity_of(step.name.1)),
-        );
-    }
-    Ok(program)
-}
-
-/// Desugars any built-in `syntax_path(...)` calls in a fragment module into standard `select` steps.
-pub(crate) fn desugar_fragment(
-    mut fragment: FragmentProgram,
-) -> Result<FragmentProgram, SyntaxError> {
-    if has_syntax_path_call(&fragment.steps, &fragment.imports) == SyntaxPathPresence::Absent {
-        return Ok(fragment);
-    }
-    fragment.steps = desugar_steps(fragment.steps, FromParameterMode::Allow)
-        .map_err(|error| syntax_path_unreadable(&error))?;
-    assign_step_identities(&mut fragment.steps, &mut fragment.result.step);
-    Ok(fragment)
 }
 
 /// Whether a document contains at least one unshadowed `syntax_path(...)` call.
@@ -275,14 +92,14 @@ enum SyntaxPathPresence {
 fn has_syntax_path_call(steps: &[LetStep], imports: &[ImportDeclaration]) -> SyntaxPathPresence {
     if imports
         .iter()
-        .any(|import| spelling(&import.alias) == crate::syntax::constants::SYNTAX_PATH_OP)
+        .any(|import| import.alias.as_ref() == crate::ryo_ql_syntax::constants::SYNTAX_PATH_OP)
     {
         return SyntaxPathPresence::Absent;
     }
     if steps.iter().any(|step| {
         matches!(
             &step.expression,
-            Expression::Call(call) if spelling(&call.name) == crate::syntax::constants::SYNTAX_PATH_OP
+            Expression::Call(call) if call.name.as_ref() == crate::ryo_ql_syntax::constants::SYNTAX_PATH_OP
         )
     }) {
         SyntaxPathPresence::Present
@@ -295,15 +112,14 @@ fn has_syntax_path_call(steps: &[LetStep], imports: &[ImportDeclaration]) -> Syn
 fn desugar_steps(
     steps: Vec<LetStep>,
     from_parameter_mode: FromParameterMode,
-) -> Result<Vec<LetStep>, crate::syntax::errors::SyntaxPathError> {
-    use crate::syntax::constants::{SyntaxPathColumn, SyntaxPathRole};
+) -> Result<Vec<LetStep>, SyntaxPathError> {
     let mut used_names: BTreeSet<StepSpelling> =
         steps.iter().map(|step| step.name.0.clone()).collect();
     let mut expanded = Vec::with_capacity(steps.len());
     for step in steps {
         match &step.expression {
             Expression::Call(call)
-                if spelling(&call.name) == crate::syntax::constants::SYNTAX_PATH_OP =>
+                if call.name.as_ref() == crate::ryo_ql_syntax::constants::SYNTAX_PATH_OP =>
             {
                 let args = parse_syntax_path_args(call, from_parameter_mode)?;
                 let out_spelling = step.name.0.clone();
@@ -388,9 +204,7 @@ fn desugar_steps(
 fn parse_syntax_path_args(
     call: &Call,
     from_parameter_mode: FromParameterMode,
-) -> Result<SyntaxPathArgs, crate::syntax::errors::SyntaxPathError> {
-    use crate::syntax::constants::{SyntaxPathArg, SyntaxPathColumn, syntax_path_arg};
-    use crate::syntax::errors::{SyntaxPathError, SyntaxPathFault};
+) -> Result<SyntaxPathArgs, SyntaxPathError> {
     let fail = |fault| SyntaxPathError {
         span: call.span,
         fault,
@@ -399,27 +213,25 @@ fn parse_syntax_path_args(
     let mut id_column: Option<ColumnName> = None;
     let mut kinds: Option<Vec<WrittenLiteral>> = None;
     for argument in &call.arguments {
-        match syntax_path_arg(spelling(&argument.name).into()) {
+        match ryo_ql_syntax_constants::syntax_path_arg(argument.name.as_ref().into()) {
             Some(SyntaxPathArg::From) => {
                 if from.is_some() {
                     return Err(fail(SyntaxPathFault::DuplicateFrom));
                 }
                 from = Some(match &argument.value {
                     ArgumentValue::Word(word) => SourceReference::Step(StepName(
-                        owned::<StepSpelling>(spelling(word).into()),
+                        StepSpelling(word.as_ref().into()),
                         StepIdentified::Unassigned,
                     )),
                     ArgumentValue::Step(step) => SourceReference::Step(step.clone()),
-                    ArgumentValue::Text(relation) if !spelling(relation).trim().is_empty() => {
-                        SourceReference::Relation(owned::<WrittenRelation>(
-                            spelling(relation).into(),
-                        ))
+                    ArgumentValue::Text(relation) if !relation.as_ref().trim().is_empty() => {
+                        SourceReference::Relation(WrittenRelation(relation.as_ref().into()))
                     }
                     ArgumentValue::Parameter(param)
                         if from_parameter_mode == FromParameterMode::Allow =>
                     {
                         SourceReference::Step(StepName(
-                            owned::<StepSpelling>(spelling(param).into()),
+                            StepSpelling(param.as_ref().into()),
                             StepIdentified::Unassigned,
                         ))
                     }
@@ -435,8 +247,8 @@ fn parse_syntax_path_args(
                     return Err(fail(SyntaxPathFault::DuplicateId));
                 }
                 let column = match &argument.value {
-                    ArgumentValue::Text(text) => spelling(text),
-                    ArgumentValue::Word(word) => spelling(word),
+                    ArgumentValue::Text(text) => text.as_ref(),
+                    ArgumentValue::Word(word) => word.as_ref(),
                     ArgumentValue::Number(_)
                     | ArgumentValue::Step(_)
                     | ArgumentValue::Parameter(_)
@@ -463,7 +275,7 @@ fn parse_syntax_path_args(
                     let ArgumentValue::Text(literal) = item else {
                         return Err(fail(SyntaxPathFault::KindNotString));
                     };
-                    if spelling(literal).trim().is_empty() {
+                    if literal.as_ref().trim().is_empty() {
                         return Err(fail(SyntaxPathFault::BlankKind));
                     }
                     parsed.push(literal.clone());
@@ -491,19 +303,16 @@ fn fresh_step_name(
     used_names: &mut BTreeSet<StepSpelling>,
     output: &StepSpelling,
     hop: HopIndex,
-    role: crate::syntax::constants::SyntaxPathRole,
+    role: SyntaxPathRole,
 ) -> StepSpelling {
-    use crate::syntax::constants::{
-        SYNTAX_PATH_STEP_PREFIX, SYNTAX_PATH_STEP_SEP, syntax_path_role_text,
-    };
     let mut base = String::new();
     base.push_str(SYNTAX_PATH_STEP_PREFIX);
-    base.push_str(spelling(output));
+    base.push_str(output.as_ref());
     base.push_str(SYNTAX_PATH_STEP_SEP);
     base.push_str(&hop.0.to_string());
     base.push_str(SYNTAX_PATH_STEP_SEP);
-    base.push_str(syntax_path_role_text(role));
-    let first = owned::<StepSpelling>(base.as_str().into());
+    base.push_str(ryo_ql_syntax_constants::syntax_path_role_text(role));
+    let first = StepSpelling(base.as_str().into());
     if used_names.insert(first.clone()) {
         return first;
     }
@@ -512,7 +321,7 @@ fn fresh_step_name(
         let mut candidate = base.clone();
         candidate.push_str(SYNTAX_PATH_STEP_SEP);
         candidate.push_str(&suffix.to_string());
-        let spelled = owned::<StepSpelling>(candidate.into_boxed_str());
+        let spelled = StepSpelling(candidate.into_boxed_str());
         if used_names.insert(spelled.clone()) {
             return spelled;
         }
@@ -530,22 +339,19 @@ enum KindProjection {
 }
 
 /// Builds a nominal `ColumnName` from a `syntax_path` column token.
-fn column_named(column: crate::syntax::constants::SyntaxPathColumn) -> ColumnName {
-    ColumnName::from(crate::syntax::constants::syntax_path_column_text(column).to_owned())
+fn column_named(column: SyntaxPathColumn) -> ColumnName {
+    ColumnName::from(crate::ryo_ql_syntax::constants::syntax_path_column_text(column).to_owned())
 }
 
 /// Builds a nominal `SourceAlias` from a `syntax_path` alias token.
-fn written_alias(alias: crate::syntax::constants::SyntaxPathAlias) -> SourceAlias {
+fn written_alias(alias: SyntaxPathAlias) -> SourceAlias {
     SourceAlias::Written(AliasName::from(
-        crate::syntax::constants::syntax_path_alias_text(alias).to_owned(),
+        crate::ryo_ql_syntax::constants::syntax_path_alias_text(alias).to_owned(),
     ))
 }
 
 /// Builds a qualified column reference `alias.column`.
-fn qualified_column(
-    alias: crate::syntax::constants::SyntaxPathAlias,
-    column: ColumnName,
-) -> ColumnReference {
+fn qualified_column(alias: SyntaxPathAlias, column: ColumnName) -> ColumnReference {
     ColumnReference {
         alias: written_alias(alias),
         column,
@@ -553,7 +359,7 @@ fn qualified_column(
 }
 
 /// Builds an unqualified column reference `column`.
-fn bare_column(column: crate::syntax::constants::SyntaxPathColumn) -> ColumnReference {
+fn bare_column(column: SyntaxPathColumn) -> ColumnReference {
     ColumnReference {
         alias: SourceAlias::Unwritten,
         column: column_named(column),
@@ -562,9 +368,9 @@ fn bare_column(column: crate::syntax::constants::SyntaxPathColumn) -> ColumnRefe
 
 /// Builds a projected column `alias.column as rename`.
 fn renamed_column(
-    alias: crate::syntax::constants::SyntaxPathAlias,
+    alias: SyntaxPathAlias,
     column: ColumnName,
-    rename: crate::syntax::constants::SyntaxPathColumn,
+    rename: SyntaxPathColumn,
 ) -> SelectColumn {
     SelectColumn {
         column: SelectedValue::Column(qualified_column(alias, column)),
@@ -573,7 +379,7 @@ fn renamed_column(
 }
 
 /// Builds a projected unqualified column `column`.
-fn unchanged_column(column: crate::syntax::constants::SyntaxPathColumn) -> SelectColumn {
+fn unchanged_column(column: SyntaxPathColumn) -> SelectColumn {
     SelectColumn {
         column: SelectedValue::Column(bare_column(column)),
         rename: Renaming::Unchanged,
@@ -589,7 +395,6 @@ fn build_edge_step(
     step_span: QuerySpan,
     call_span: QuerySpan,
 ) -> LetStep {
-    use crate::syntax::constants::{SYNTAX_CHILD_RELATION, SyntaxPathAlias, SyntaxPathColumn};
     LetStep {
         name: StepName(edge_name.clone(), StepIdentified::Unassigned),
         expression: Expression::Select(Select {
@@ -612,7 +417,7 @@ fn build_edge_step(
             },
             join: Joining::Joined(Join {
                 source: QuerySource {
-                    reference: SourceReference::Relation(owned::<WrittenRelation>(
+                    reference: SourceReference::Relation(WrittenRelation(
                         SYNTAX_CHILD_RELATION.into(),
                     )),
                     alias: written_alias(SyntaxPathAlias::Edge),
@@ -640,7 +445,6 @@ fn build_kind_step(
     step_span: QuerySpan,
     call_span: QuerySpan,
 ) -> LetStep {
-    use crate::syntax::constants::{SYNTAX_TREE_RELATION, SyntaxPathColumn};
     let columns = match projection {
         KindProjection::IdOnly => vec![unchanged_column(SyntaxPathColumn::Id)],
         KindProjection::Full => vec![
@@ -655,9 +459,7 @@ fn build_kind_step(
         expression: Expression::Select(Select {
             columns: Columns::Listed(columns),
             from: QuerySource {
-                reference: SourceReference::Relation(owned::<WrittenRelation>(
-                    SYNTAX_TREE_RELATION.into(),
-                )),
+                reference: SourceReference::Relation(WrittenRelation(SYNTAX_TREE_RELATION.into())),
                 alias: SourceAlias::Unwritten,
                 span: call_span,
             },
@@ -682,7 +484,6 @@ fn build_join_step(
     step_span: QuerySpan,
     call_span: QuerySpan,
 ) -> LetStep {
-    use crate::syntax::constants::{SyntaxPathAlias, SyntaxPathColumn};
     let columns = match projection {
         KindProjection::IdOnly => vec![
             renamed_column(
@@ -759,5 +560,214 @@ fn build_join_step(
             filters: Vec::new(),
         }),
         span: step_span,
+    }
+}
+
+/// Read written documents and expand syntax paths.
+#[derive(Debug)]
+pub(super) struct ProgramTextService<D> {
+    /// Grammar components selected at construction.
+    readers: D,
+}
+/// Retained grammar collaborators.
+#[derive(Debug)]
+pub(super) struct ProgramTextReaders<Lines, Ids, I> {
+    /// Root and fragment statements.
+    lines: Lines,
+    /// Local definition binding.
+    identities: Ids,
+    /// Root-selected instrumentation.
+    instruments: I,
+}
+impl<Lines, Ids, I: Instruments> ProgramTextService<ProgramTextReaders<Lines, Ids, I>> {
+    /// Retain the line reader and identity binder for every document.
+    #[must_use = "use this reader for syntax operations"]
+    pub(super) const fn new(lines: Lines, identities: Ids, instruments: I) -> Self {
+        Self {
+            readers: ProgramTextReaders {
+                lines,
+                identities,
+                instruments,
+            },
+        }
+    }
+}
+impl<
+    Lines: for<'source> ProgramLineServicePort<QueryCursor<'source>, GrammarFault>,
+    Ids: ProgramServicePort,
+    I: Instruments,
+> ProgramTextService<ProgramTextReaders<Lines, Ids, I>>
+{
+    /// The whole text: lines until the end, put together as parameters, steps and the one `emit`.
+    fn program(&self, input: &mut LocatingSlice<&str>) -> ModalResult<WrittenProgram> {
+        let point = concat!(module_path!(), stringify!(::program)).into();
+        self.readers.instruments.measure(point, || {
+            let mut parameters = Vec::new();
+            let mut imports = Vec::new();
+            let mut steps = Vec::new();
+            let mut emit = None;
+            let mut observations = Vec::new();
+            loop {
+                multispace0.void().parse_next(input)?;
+                if combinator::opt(eof).parse_next(input)?.is_some() {
+                    break;
+                }
+                match {
+                    let mut at = QueryCursor::from(*input);
+                    let statement = self.readers.lines.line(&mut at);
+                    ryo_ql_syntax_constants::advance(input, at, statement)
+                }? {
+                    ProgramLine::Import(import) => imports.push(import),
+                    ProgramLine::Parameter(parameter) => parameters.push(parameter),
+                    ProgramLine::Step(step) => steps.push(step),
+                    ProgramLine::Observe(output) => observations.push(output),
+                    ProgramLine::Emit(found) => {
+                        if emit.replace(found).is_some() {
+                            return Err(ErrMode::Cut(ContextError::new()));
+                        }
+                    }
+                }
+            }
+            match emit {
+                Some(mut emit) => {
+                    self.readers.identities.assign_root(
+                        &mut steps,
+                        &mut emit.step,
+                        &mut observations,
+                    );
+                    Ok(WrittenProgram {
+                        linked: Linking::Unlinked,
+                        imports,
+                        origins: Vec::new(),
+                        fragment_contracts: Vec::new(),
+                        step_origins: BTreeMap::new(),
+                        observations,
+                        emit_origin: Attribution::Unlocated,
+                        parameters,
+                        steps,
+                        emit,
+                    })
+                }
+                None => Err(ErrMode::Cut(ContextError::new())),
+            }
+        })
+    }
+    /// A fragment module document: signature, steps and the one returned step.
+    fn fragment_program(&self, input: &mut LocatingSlice<&str>) -> ModalResult<FragmentProgram> {
+        let point = concat!(module_path!(), stringify!(::fragment_program)).into();
+        self.readers.instruments.measure(point, || {
+            let mut imports = Vec::new();
+            let mut inputs = Vec::new();
+            let mut parameters = Vec::new();
+            let mut output = None;
+            let mut output_span = None;
+            let mut steps = Vec::new();
+            let mut result = None;
+            loop {
+                multispace0.void().parse_next(input)?;
+                if combinator::opt(eof).parse_next(input)?.is_some() {
+                    break;
+                }
+                match {
+                    let mut at = QueryCursor::from(*input);
+                    let statement = self.readers.lines.fragment_line(&mut at);
+                    ryo_ql_syntax_constants::advance(input, at, statement)
+                }? {
+                    FragmentLine::Import(value) => imports.push(value),
+                    FragmentLine::Input(value) => inputs.push(value),
+                    FragmentLine::Parameter(value) => parameters.push(value),
+                    FragmentLine::Output {
+                        signature: value,
+                        span,
+                    } => {
+                        if output.replace(value).is_some() || output_span.replace(span).is_some() {
+                            return Err(ErrMode::Cut(ContextError::new()));
+                        }
+                    }
+                    FragmentLine::Step(value) => steps.push(value),
+                    FragmentLine::Return(value) => {
+                        if result.replace(value).is_some() {
+                            return Err(ErrMode::Cut(ContextError::new()));
+                        }
+                    }
+                }
+            }
+            match (output, output_span, result) {
+                (Some(output), Some(output_span), Some(mut result)) => {
+                    self.readers
+                        .identities
+                        .assign_fragment(&mut steps, &mut result.step);
+                    Ok(FragmentProgram {
+                        imports,
+                        inputs,
+                        parameters,
+                        output,
+                        output_span,
+                        steps,
+                        result,
+                    })
+                }
+                (None, _, _) | (Some(_), None, _) | (Some(_), Some(_), None) => {
+                    Err(ErrMode::Cut(ContextError::new()))
+                }
+            }
+        })
+    }
+}
+impl<Lines, Ids, I> ProgramTextService<ProgramTextReaders<Lines, Ids, I>> {
+    /// Expand a root syntax path and rebind any generated steps.
+    fn desugar_program(&self, mut program: WrittenProgram) -> Result<WrittenProgram, SyntaxError>
+    where
+        Ids: ProgramServicePort,
+    {
+        if has_syntax_path_call(&program.steps, &program.imports) == SyntaxPathPresence::Absent {
+            return Ok(program);
+        }
+        program.steps = desugar_steps(program.steps, FromParameterMode::Reject)
+            .map_err(|error| syntax_path_unreadable(&error))?;
+        self.readers.identities.assign_root(
+            &mut program.steps,
+            &mut program.emit.step,
+            &mut program.observations,
+        );
+        Ok(program)
+    }
+    /// Expand a module syntax path and bind the returned step.
+    fn desugar_fragment(
+        &self,
+        mut fragment: FragmentProgram,
+    ) -> Result<FragmentProgram, SyntaxError>
+    where
+        Ids: ProgramServicePort,
+    {
+        if has_syntax_path_call(&fragment.steps, &fragment.imports) == SyntaxPathPresence::Absent {
+            return Ok(fragment);
+        }
+        fragment.steps = desugar_steps(fragment.steps, FromParameterMode::Allow)
+            .map_err(|error| syntax_path_unreadable(&error))?;
+        self.readers
+            .identities
+            .assign_fragment(&mut fragment.steps, &mut fragment.result.step);
+        Ok(fragment)
+    }
+}
+
+impl<
+    Lines: for<'source> ProgramLineServicePort<QueryCursor<'source>, GrammarFault>,
+    Ids: ProgramServicePort,
+    I: Instruments,
+> ProgramTextServicePort for ProgramTextService<ProgramTextReaders<Lines, Ids, I>>
+{
+    fn read_program(&self, text: QueryView<'_>) -> Result<WrittenProgram, SyntaxError> {
+        let program = (|input: &mut LocatingSlice<&str>| self.program(input))
+            .parse(LocatingSlice::new(<&str>::from(text)))
+            .map_err(|error| unreadable(&error))?;
+        self.desugar_program(program)
+    }
+    fn read_module(&self, text: QueryView<'_>) -> Result<FragmentProgram, SyntaxError> {
+        let fragment = (|input: &mut LocatingSlice<&str>| self.fragment_program(input))
+            .parse(LocatingSlice::new(<&str>::from(text)))
+            .map_err(|error| unreadable(&error))?;
+        self.desugar_fragment(fragment)
     }
 }

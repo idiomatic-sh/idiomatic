@@ -1,19 +1,20 @@
 //! Dictionary reads and frozen-body identity.
-use super::interface::Lookup;
+use super::interface::LookupServicePort;
 use super::types::{
-    BodyMatch, BoundaryCount, BucketLink, CompactEntry, EncodedTextCount, FragmentHistory,
-    FrozenDictionary, MembershipEdge, OrdinaryCount, OrdinaryIndex, PackedSpellings, PageNode,
-    PublishedView, SlotBounds, SnapshotId, SpellingBits, SpellingHash, SymbolSlots, SymbolSnapshot,
-    TextBytes, TextCount, TextId, TextLookup, VisibleSlots, wrap_text_count,
+    BodyMatch, BoundaryCount, CompactEntry, DictionaryView, FrozenDictionary, OrdinaryCount,
+    OrdinaryIndex, PackedSpellings, SlotBounds, SnapshotId, SpellingBits, SpellingHash,
+    SymbolSlots, SymbolSnapshot, TextBytes, TextCount, TextId, TextLookup, VisibleSlots,
 };
-use crate::history::{
-    service::{branch_digit, page_bucket, segment_for, visible_ids},
-    types::HashShift,
-};
-use crate::intern::types::{Dictionary, ReadPrefix};
+use crate::history::interface::HistoryServicePort;
+use crate::history::types::HistoryPart;
+use crate::intern::types::{Dictionary, DictionaryPoint, ReadPrefix};
+use crate::lookup::types::FragmentHistory;
+use crate::probe::interface::ProbeServicePort;
 use core::hash::BuildHasher as _;
+use instrumentation::Instruments;
+use rustc_hash::FxBuildHasher;
 use std::collections::hash_map::RandomState;
-use std::sync::atomic::Ordering;
+use std::ops::Index;
 
 impl Default for SnapshotId {
     fn default() -> Self {
@@ -24,107 +25,164 @@ impl Default for SnapshotId {
     }
 }
 
-/// Read the exclusive word count from its portable encoding.
-#[must_use = "use the decoded count as the exclusive upper bound on word IDs"]
-pub const fn count_from_le_bytes(bytes: EncodedTextCount) -> TextCount {
-    wrap_text_count(u64::from_le_bytes(bytes))
+/// Read packed suffixes directly, delegating older segments to the branch index.
+#[derive(Clone)]
+pub(super) struct LookupService<I, H> {
+    /// Measurements selected by the caller.
+    kit: I,
+    /// Access to the immutable history indexes.
+    history: H,
 }
 
-/// Compare shared backing identity for a caller's cached translation.
-#[must_use = "check for BodyMatch::Shared before reusing a translation tied to the first snapshot"]
-pub fn same(left: &FrozenDictionary, right: &FrozenDictionary) -> BodyMatch {
-    if left.1 == right.1 {
-        BodyMatch::Shared
-    } else {
-        BodyMatch::Separate
+impl<I: Instruments, H: HistoryServicePort> LookupService<I, H> {
+    /// Bind the selected instruments and direct inputs.
+    pub(super) fn new(kit: I, history: H) -> Self {
+        Self { kit, history }
+    }
+    /// Search the immutable prefix using its own index.
+    fn find_frozen(
+        &self,
+        words: &FrozenDictionary,
+        text: TextBytes<'_>,
+        hash: SpellingHash,
+    ) -> Option<TextId> {
+        match words.0.as_ref() {
+            SymbolSnapshot::Empty => None,
+            SymbolSnapshot::Packed(slots) => find_slot(slots, text, hash),
+            SymbolSnapshot::Paired { first, second, .. } => {
+                find_slot(first, text, hash).or_else(|| {
+                    find_slot(second, text, hash)
+                        .map(|id| TextId::from(u32::from(second.first) + u32::from(id)))
+                })
+            }
+            SymbolSnapshot::Persistent {
+                seed,
+                history,
+                tail,
+                ..
+            } => self
+                .find_frozen(seed, text, hash)
+                .or_else(|| {
+                    match self.history.historical_find(
+                        history,
+                        text,
+                        hash,
+                        VisibleSlots(u64::from(u32::from(tail.first))),
+                    ) {
+                        TextLookup::Found(id) => Some(id),
+                        TextLookup::Missing => None,
+                    }
+                })
+                .or_else(|| {
+                    find_slot(tail, text, hash)
+                        .map(|id| TextId::from(u32::from(tail.first) + u32::from(id)))
+                }),
+        }
+    }
+}
+
+impl<'a> From<&'a FrozenDictionary> for DictionaryView<'a> {
+    fn from(prefix: &'a FrozenDictionary) -> Self {
+        Self {
+            prefix,
+            own: None,
+            next: None,
+        }
+    }
+}
+impl<'a> From<&'a Dictionary> for DictionaryView<'a> {
+    fn from(words: &'a Dictionary) -> Self {
+        Self {
+            prefix: match &words.prefix {
+                ReadPrefix::Base => &words.base,
+                ReadPrefix::Frozen(view) => view,
+            },
+            own: words.own.as_deref(),
+            next: Some(words.next),
+        }
+    }
+}
+impl<'a> From<&'a mut Dictionary> for DictionaryView<'a> {
+    fn from(words: &'a mut Dictionary) -> Self {
+        Self::from(&*words)
+    }
+}
+
+impl From<(&FrozenDictionary, &FrozenDictionary)> for BodyMatch {
+    fn from((left, right): (&FrozenDictionary, &FrozenDictionary)) -> Self {
+        if left.1 == right.1 {
+            Self::Shared
+        } else {
+            Self::Separate
+        }
     }
 }
 
 /// Hash a spelling once for lookup and insertion.
-pub(crate) fn hash(text: TextBytes<'_>) -> SpellingHash {
-    SpellingHash(rustc_hash::FxBuildHasher.hash_one(<&[u8]>::from(text)))
-}
-
-/// Read a sealed ordinary slot's fingerprint. Slot zero retains its intern-time hash.
-pub(crate) fn indexed_hash(words: &SymbolSlots, slot: TextId) -> SpellingHash {
-    let stored = || hash(spelling(words, slot));
-    if u32::from(slot) != 0 {
-        return stored();
-    }
-    debug_assert_eq!(words.first_hash, stored(), "cached slot zero hash");
-    words.first_hash
-}
-
-impl core::fmt::Debug for PublishedView {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        core::fmt::Debug::fmt(&self.0.get().is_some(), f)
-    }
-}
-
-impl Clone for PublishedView {
-    fn clone(&self) -> Self {
-        Self::default()
+impl From<TextBytes<'_>> for SpellingHash {
+    fn from(text: TextBytes<'_>) -> Self {
+        SpellingHash(FxBuildHasher.hash_one(<&[u8]>::from(text)))
     }
 }
 
 /// Read the original bytes directly when rehashing compact membership.
-#[inline]
-pub(crate) fn compact_bytes(bytes: &PackedSpellings, entry: CompactEntry) -> TextBytes<'_> {
-    let start = usize::from(entry.offset.0);
-    let end = start + usize::from(entry.length.0);
-    TextBytes::from(bytes.0.split_at(end).0.split_at(start).1)
+impl Index<CompactEntry> for PackedSpellings {
+    type Output = [u8];
+    #[inline]
+    fn index(&self, index: CompactEntry) -> &Self::Output {
+        let start = usize::from(index.offset.0);
+        let end = start + usize::from(index.length.0);
+        self.0.split_at(end).0.split_at(start).1
+    }
 }
-
 /// Borrow a byte range within one packed segment.
-pub(crate) fn spelling(words: &SymbolSlots, slot: TextId) -> TextBytes<'_> {
-    span_bytes(&words.bytes, &words.boundaries, slot)
+fn spelling(words: &SymbolSlots, slot: TextId) -> TextBytes<'_> {
+    TextBytes::from(&words.bytes[(&words.boundaries, slot)])
 }
 
 /// Borrow an addressable spelling from the packed bytes and their slot ranges.
-pub(crate) fn span_bytes<'a>(
-    bytes: &'a PackedSpellings,
-    boundaries: &SlotBounds,
-    slot: TextId,
-) -> TextBytes<'a> {
-    let index = usize::try_from(u32::from(slot)).unwrap_or(usize::MAX);
-    let pair = index..index.saturating_add(2);
-    let (start, end) = match boundaries {
-        SlotBounds::Small(small) => {
-            let Some(&[left, right]) = small.get(pair) else {
-                return TextBytes::from(&[][..]);
-            };
-            (usize::from(left.0), usize::from(right.0))
-        }
-        SlotBounds::Full(full) => {
-            let Some([left, right]) = full.get(pair) else {
-                return TextBytes::from(&[][..]);
-            };
-            (left.0, right.0)
-        }
-    };
-    let (through_end, _) = bytes.0.split_at(end);
-    let (_, spelling) = through_end.split_at(start);
-    TextBytes::from(spelling)
+impl Index<(&SlotBounds, TextId)> for PackedSpellings {
+    type Output = [u8];
+    fn index(&self, (boundaries, slot): (&SlotBounds, TextId)) -> &Self::Output {
+        let index = usize::try_from(u32::from(slot)).unwrap_or(usize::MAX);
+        let pair = index..index.saturating_add(2);
+        let (start, end) = match boundaries {
+            SlotBounds::Small(small) => {
+                let Some(&[left, right]) = small.get(pair) else {
+                    return &[];
+                };
+                (usize::from(left.0), usize::from(right.0))
+            }
+            SlotBounds::Full(full) => {
+                let Some([left, right]) = full.get(pair) else {
+                    return &[];
+                };
+                (left.0, right.0)
+            }
+        };
+        let (through_end, _) = self.0.split_at(end);
+        through_end.split_at(start).1
+    }
 }
-
 /// Store up to three bytes directly or cover four to eight bytes with two overlapping ends.
-#[inline]
-pub(crate) fn short_key(text: TextBytes<'_>) -> Option<SpellingBits> {
-    let bits = match <&[u8]>::from(text) {
-        [] => 0,
-        [first] => u64::from(*first),
-        [first, second] => u64::from(u16::from_le_bytes([*first, *second])),
-        [first, second, third] => u64::from(u32::from_le_bytes([*first, *second, *third, 0])),
-        bytes if bytes.len() <= 8 => {
-            let first = u32::from_le_bytes(*bytes.first_chunk::<4>()?);
-            let last = u32::from_le_bytes(*bytes.last_chunk::<4>()?);
-            (u64::from(first) << u32::BITS) | u64::from(last)
-        }
-        _ => return None,
-    };
-    Some(SpellingBits(bits))
+impl From<TextBytes<'_>> for Option<SpellingBits> {
+    #[inline]
+    fn from(text: TextBytes<'_>) -> Self {
+        let bits = match <&[u8]>::from(text) {
+            [] => 0,
+            [first] => u64::from(*first),
+            [first, second] => u64::from(u16::from_le_bytes([*first, *second])),
+            [first, second, third] => u64::from(u32::from_le_bytes([*first, *second, *third, 0])),
+            bytes if bytes.len() <= 8 => {
+                let first = u32::from_le_bytes(*bytes.first_chunk::<4>()?);
+                let last = u32::from_le_bytes(*bytes.last_chunk::<4>()?);
+                (u64::from(first) << u32::BITS) | u64::from(last)
+            }
+            _ => return None,
+        };
+        Some(SpellingBits(bits))
+    }
 }
-
 /// Probe immutable or writable ordinary membership without chasing an ID for a second span lookup.
 #[inline]
 fn find_slot(words: &SymbolSlots, text: TextBytes<'_>, hash: SpellingHash) -> Option<TextId> {
@@ -142,7 +200,7 @@ fn find_slot(words: &SymbolSlots, text: TextBytes<'_>, hash: SpellingHash) -> Op
         OrdinaryIndex::Wide(index) => index,
     };
     let size = u32::try_from(raw_text.len()).unwrap_or(u32::MAX);
-    if let Some(key) = short_key(text) {
+    if let Some(key) = Option::<SpellingBits>::from(text) {
         return wide
             .find(hash.0, |entry| {
                 entry.length.0 == size && entry.key_or_offset == key
@@ -206,118 +264,91 @@ fn find_slot(words: &SymbolSlots, text: TextBytes<'_>, hash: SpellingHash) -> Op
     .map(|entry| entry.slot)
 }
 
-/// Resolve the worker's current read prefix without duplicating an unchanged base handle.
-pub(crate) const fn read_prefix<'a>(
-    base: &'a FrozenDictionary,
-    prefix: &'a ReadPrefix,
-) -> &'a FrozenDictionary {
-    match prefix {
-        ReadPrefix::Base => base,
-        ReadPrefix::Frozen(view) => view,
+impl<I: Instruments, H: HistoryServicePort> ProbeServicePort for LookupService<I, H> {
+    fn publish_history(&self, part: HistoryPart<'_>) -> FragmentHistory {
+        self.history.publish_history(part)
     }
-}
 
-/// Search the immutable prefix using its own index.
-fn find_frozen(
-    words: &FrozenDictionary,
-    text: TextBytes<'_>,
-    hash: SpellingHash,
-) -> Option<TextId> {
-    match words.0.as_ref() {
-        SymbolSnapshot::Empty => None,
-        SymbolSnapshot::Packed(slots) => find_slot(slots, text, hash),
-        SymbolSnapshot::Paired { first, second, .. } => {
-            find_slot(first, text, hash).or_else(|| {
-                find_slot(second, text, hash)
-                    .map(|id| TextId::from(u32::from(second.first) + u32::from(id)))
-            })
+    /// Probe the read prefix and write suffix using one fingerprint.
+    fn probe(
+        &self,
+        words: DictionaryView<'_>,
+        text: TextBytes<'_>,
+        hash: SpellingHash,
+    ) -> TextLookup {
+        let Some(own) = words.own else {
+            return self
+                .find_frozen(words.prefix, text, hash)
+                .map_or(TextLookup::Missing, TextLookup::Found);
+        };
+        if u32::from(own.first) == 0 {
+            return find_slot(own, text, hash).map_or(TextLookup::Missing, TextLookup::Found);
         }
-        SymbolSnapshot::Persistent {
-            seed,
-            history,
-            tail,
-            ..
-        } => find_frozen(seed, text, hash)
-            .or_else(|| {
-                historical_find(
-                    history,
-                    text,
-                    hash,
-                    VisibleSlots(u64::from(u32::from(tail.first))),
-                )
-            })
-            .or_else(|| {
-                find_slot(tail, text, hash)
-                    .map(|id| TextId::from(u32::from(tail.first) + u32::from(id)))
-            }),
+        let base = || self.find_frozen(words.prefix, text, hash);
+        let suffix = || {
+            find_slot(own, text, hash)
+                .map(|slot| TextId::from(u32::from(own.first) + u32::from(slot)))
+        };
+        let ordinary = OrdinaryCount::from(&own.ordinary).0;
+        let found = if u64::try_from(ordinary).unwrap_or(u64::MAX) > u64::from(u32::from(own.first))
+        {
+            suffix().or_else(base)
+        } else {
+            base().or_else(suffix)
+        };
+        found.map_or(TextLookup::Missing, TextLookup::Found)
     }
 }
-
-/// Probe the read prefix and write suffix using one fingerprint.
-pub(crate) fn find_in_layer(
-    words: &Dictionary,
-    text: TextBytes<'_>,
-    hash: SpellingHash,
-) -> TextLookup {
-    let Some(own) = words.own.as_deref() else {
-        return find_frozen(read_prefix(&words.base, &words.prefix), text, hash)
-            .map_or(TextLookup::Missing, TextLookup::Found);
-    };
-    if u32::from(own.first) == 0 {
-        return find_slot(own, text, hash).map_or(TextLookup::Missing, TextLookup::Found);
-    }
-    let base = || find_frozen(read_prefix(&words.base, &words.prefix), text, hash);
-    let suffix = || {
-        find_slot(own, text, hash).map(|slot| TextId::from(u32::from(own.first) + u32::from(slot)))
-    };
-    let ordinary = ordinary_count(&own.ordinary).0;
-    let found = if u64::try_from(ordinary).unwrap_or(u64::MAX) > u64::from(u32::from(own.first)) {
-        suffix().or_else(base)
-    } else {
-        base().or_else(suffix)
-    };
-    found.map_or(TextLookup::Missing, TextLookup::Found)
-}
-
 /// Count the spellings that publishing the tail would add to its membership index.
-pub(crate) fn ordinary_count(index: &OrdinaryIndex) -> OrdinaryCount {
-    match index {
-        OrdinaryIndex::Compact(index) => OrdinaryCount(index.len()),
-        OrdinaryIndex::Wide(index) => OrdinaryCount(index.len()),
+impl From<&OrdinaryIndex> for OrdinaryCount {
+    fn from(index: &OrdinaryIndex) -> Self {
+        match index {
+            OrdinaryIndex::Compact(index) => OrdinaryCount(index.len()),
+            OrdinaryIndex::Wide(index) => OrdinaryCount(index.len()),
+        }
     }
 }
 
 /// Number of entries in the active boundary representation.
-pub(crate) fn boundary_count(bounds: &SlotBounds) -> BoundaryCount {
-    BoundaryCount(match bounds {
-        SlotBounds::Small(small) => small.len(),
-        SlotBounds::Full(full) => full.len(),
-    })
+impl From<&SlotBounds> for BoundaryCount {
+    fn from(bounds: &SlotBounds) -> Self {
+        BoundaryCount(match bounds {
+            SlotBounds::Small(small) => small.len(),
+            SlotBounds::Full(full) => full.len(),
+        })
+    }
 }
 
 /// Count the visible prefix and all slots in the newly published segment.
-pub(crate) fn segment_end(slots: &SymbolSlots) -> TextCount {
-    let length = boundary_count(&slots.boundaries).0.saturating_sub(1);
-    TextCount::from(u64::from(u32::from(slots.first)) + u64::try_from(length).unwrap_or(u64::MAX))
+fn visible_slots(slots: &SymbolSlots) -> VisibleSlots {
+    let length = BoundaryCount::from(&slots.boundaries).0.saturating_sub(1);
+    VisibleSlots(u64::from(u32::from(slots.first)) + u64::try_from(length).unwrap_or(u64::MAX))
 }
 
-impl Lookup for FrozenDictionary {
-    fn count(&self) -> TextCount {
-        match self.0.as_ref() {
-            SymbolSnapshot::Empty => TextCount::from(0),
-            SymbolSnapshot::Packed(slots) => segment_end(slots),
-            SymbolSnapshot::Persistent { count, .. } | SymbolSnapshot::Paired { count, .. } => {
-                *count
-            }
+impl<I: Instruments, H: HistoryServicePort> LookupServicePort for LookupService<I, H> {
+    fn count<'a>(&self, words: impl Into<DictionaryView<'a>>) -> TextCount {
+        TextCount::from(words.into())
+    }
+
+    fn find<'a>(&self, words: impl Into<DictionaryView<'a>>, text: TextBytes<'_>) -> TextLookup {
+        self.kit.measure(DictionaryPoint::Find.into(), || {
+            self.probe(words.into(), text, SpellingHash::from(text))
+        })
+    }
+    fn text<'a>(&self, words: impl Into<DictionaryView<'a>>, id: TextId) -> TextBytes<'a> {
+        TextBytes::from((words.into(), id))
+    }
+}
+
+/// Resolve a slot against the borrowed suffix or the retained immutable segments.
+impl<'a> From<(DictionaryView<'a>, TextId)> for TextBytes<'a> {
+    fn from((view, id): (DictionaryView<'a>, TextId)) -> Self {
+        if let Some(own) = view.own
+            && let Some(local) = u32::from(id).checked_sub(u32::from(own.first))
+        {
+            return spelling(own, TextId::from(local));
         }
-    }
-
-    fn find(&self, text: TextBytes<'_>) -> TextLookup {
-        find_frozen(self, text, hash(text)).map_or(TextLookup::Missing, TextLookup::Found)
-    }
-
-    fn text(&self, id: TextId) -> TextBytes<'_> {
-        match self.0.as_ref() {
+        match view.prefix.0.as_ref() {
             SymbolSnapshot::Empty => TextBytes::from(&[][..]),
             SymbolSnapshot::Packed(slots) => spelling(slots, id),
             SymbolSnapshot::Paired { first, second, .. } => {
@@ -338,97 +369,55 @@ impl Lookup for FrozenDictionary {
             } => {
                 if u32::from(id) >= u32::from(tail.first) {
                     spelling(tail, TextId::from(u32::from(id) - u32::from(tail.first)))
-                } else if u64::from(u32::from(id)) < u64::from(seed.count()) {
-                    seed.text(id)
+                } else if u64::from(u32::from(id)) < u64::from(TextCount::from(seed)) {
+                    TextBytes::from(&seed[id])
                 } else {
-                    historical_text(history, id)
+                    TextBytes::from(&history[id])
                 }
             }
         }
     }
 }
 
-impl Lookup for Dictionary {
-    fn count(&self) -> TextCount {
-        self.next
-    }
-    fn find(&self, text: TextBytes<'_>) -> TextLookup {
-        find_in_layer(self, text, hash(text))
-    }
-    #[inline]
-    fn text(&self, id: TextId) -> TextBytes<'_> {
-        if let Some(own) = self.own.as_deref()
-            && let Some(local) = u32::from(id).checked_sub(u32::from(own.first))
-        {
-            return spelling(own, TextId::from(local));
+impl From<DictionaryView<'_>> for TextCount {
+    fn from(view: DictionaryView<'_>) -> Self {
+        if let Some(next) = view.next {
+            return next;
         }
-        read_prefix(&self.base, &self.prefix).text(id)
-    }
-}
-/// Read the requested slot from its historical segment.
-fn historical_text(hist: &FragmentHistory, id: TextId) -> TextBytes<'_> {
-    segment_for(hist, id).map_or(TextBytes::from(&[][..]), |part| {
-        spelling(part, TextId::from(u32::from(id) - u32::from(part.first)))
-    })
-}
-
-/// Probe a protected seed before the fork’s private membership.
-pub(crate) fn historical_find(
-    hist: &FragmentHistory,
-    text: TextBytes<'_>,
-    hash: SpellingHash,
-    limit: VisibleSlots,
-) -> Option<TextId> {
-    hist.common
-        .as_ref()
-        .and_then(|edge| find_page(hist, edge, text, hash, limit))
-        .or_else(|| find_page(hist, &hist.members, text, hash, limit))
-}
-
-/// Acquire the bucket head before following its immutable cells.
-fn find_page(
-    hist: &FragmentHistory,
-    mut edge: &MembershipEdge,
-    text: TextBytes<'_>,
-    hash: SpellingHash,
-    mut ceiling: VisibleSlots,
-) -> Option<TextId> {
-    let mut shift = HashShift(0);
-    loop {
-        ceiling = ceiling.min(edge.ceiling);
-        match edge.node.as_deref()? {
-            PageNode::Bucket(page) => {
-                let mut entry = page_bucket(page, hash)?.load(Ordering::Acquire);
-                while entry > 0 {
-                    let index = usize::from(entry) - 1;
-                    let word = page
-                        .words
-                        .get(index)
-                        .or_else(|| page.overflow.get()?.get(index - page.words.len()))?
-                        .get()?;
-                    if u64::from(u32::from(word.id)) < ceiling.0
-                        && word.hash == hash
-                        && historical_text(hist, word.id) == text
-                    {
-                        return Some(word.id);
-                    }
-                    let BucketLink(previous) = word.older;
-                    entry = previous;
-                }
-                return None;
-            }
-            PageNode::Branch(children) => {
-                edge = children.get(branch_digit(hash, shift).0)?;
-                shift.0 += 4;
-            }
-            PageNode::Collision { hash: stored, ids } => {
-                if *stored != hash {
-                    return None;
-                }
-                return visible_ids(ids, ceiling)
-                    .find(|entry| historical_text(hist, entry.record.id) == text)
-                    .map(|entry| entry.record.id);
+        match view.prefix.0.as_ref() {
+            SymbolSnapshot::Empty => TextCount::from(0),
+            SymbolSnapshot::Packed(slots) => TextCount::from(visible_slots(slots.as_ref()).0),
+            SymbolSnapshot::Persistent { count, .. } | SymbolSnapshot::Paired { count, .. } => {
+                *count
             }
         }
+    }
+}
+
+impl From<&Dictionary> for TextCount {
+    fn from(words: &Dictionary) -> Self {
+        words.next
+    }
+}
+impl From<&FrozenDictionary> for TextCount {
+    fn from(words: &FrozenDictionary) -> Self {
+        Self::from(DictionaryView::from(words))
+    }
+}
+impl AsRef<FrozenDictionary> for Dictionary {
+    fn as_ref(&self) -> &FrozenDictionary {
+        &self.base
+    }
+}
+impl Index<TextId> for Dictionary {
+    type Output = [u8];
+    fn index(&self, index: TextId) -> &Self::Output {
+        TextBytes::from((DictionaryView::from(self), index)).into()
+    }
+}
+impl Index<TextId> for FrozenDictionary {
+    type Output = [u8];
+    fn index(&self, index: TextId) -> &Self::Output {
+        TextBytes::from((DictionaryView::from(self), index)).into()
     }
 }

@@ -14,7 +14,102 @@ path = "capture.bin"
 roles = ["input", "expected"]
 sha256 = "47c43b6db86c1dcd4d32b244272088e32d3d9e3a21440030c171db7c8bfde7bc"
 
+# The second manifest's exact receipt path and ordered workspace/member pairs.
+[[files]]
+path = "project-members.capture"
+roles = ["expected"]
+sha256 = "14056d928e55e047d889228bc8e10260b521e5201b7a7cbeed3970f9bf617a7b"
+
+# First file's note path, then nodes in preorder and tokens in source order.
+# Each record holds kind, start, end and exact spelling bytes or '-' for no symbol.
+[[files]]
+path = "first-walk.capture"
+roles = ["expected"]
+sha256 = "83b3ad6ff1f9d17458c567dceeb3c9dbe616cde343568ad1090cdae769c954ce"
+
+# The second file's source and target node IDs, link kind, file ID and span, in column order.
+[[files]]
+path = "token-link-columns.capture"
+roles = ["expected"]
+sha256 = "17150fb6b17dd99e6d004a64d8a885011ffc2c1e67fb2d28ba92dfd824011e37"
+
+# Unique lexical paths from the manifest inventory supplied in reverse with a repeated path.
+[[files]]
+path = "project-entries.capture"
+roles = ["expected"]
+sha256 = "38800adf3915c6a1cccb012c32f9e81504c9ffffb6c7ed05f09a45bf7d8fa096"
+
+# Expected receipt path and the exact ordered source file IDs after validation.
+[[files]]
+path = "project-delivery.capture"
+roles = ["expected"]
+sha256 = "892dd4412adda057d8397b89380246c9fbc2433dde71969a2f3a091207837439"
+
+# Empty spelling followed by the linked grammar's fixed vocabulary in slot order.
+[[files]]
+path = "base-words.capture"
+roles = ["expected"]
+sha256 = "1284d430ec0493e713d0607e2a11b64db08df374b2c8635d058685e17cfdb299"
+
+# Last file's diagnostic ID, file, span and resolved message, phase, impact and code.
+[[files]]
+path = "diagnostics.capture"
+roles = ["expected"]
+sha256 = "254a36825593cb852800fc6d49f8853b3cabad3555c91ab242e613b297013891"
+
+# Largest complete event stream. Preorder representatives for kind and ordered node children, '-' for tokens.
+[[files]]
+path = "shape-classes.capture"
+roles = ["expected"]
+sha256 = "1b66af681ecbe0c77bd5a7ec35487a2330f598da95820514ae691e621c812327"
+
+[entry_clocks]
+"language.registrar.select" = "ryo_language::walk::concepts::registrar::service::RegistrarService.symbol_table"
+"language.shapes.clear" = "ryo_language::author::concepts::shapes::service::ShapesService.clear_shapes"
+"language.keys.clear" = "ryo_language::author::concepts::keys::service::KeysService.clear_keys"
+"language.project_inputs.shapes" = "ryo_language::author::concepts::shapes::service::ShapesService.new"
+
+[components]
+"language.registrar.select" = "src/walk/concepts/registrar/service.rs"
+"language.shapes.clear" = "src/author/concepts/shapes/service.rs"
+"language.keys.clear" = "src/author/concepts/keys/service.rs"
+"language.project_inputs.shapes" = "src/author/concepts/shapes/service.rs"
+"language.project.append" = "src/project/concepts/project_entry/service.rs"
+"language.keys.classify" = "src/author/concepts/key_classes/service.rs"
+"language.shapes.index" = "src/author/concepts/shape_classes/service.rs"
+"language.diagnostics.rows" = "src/author/concepts/diagnostics/service.rs"
+"language.project.manifest_demand" = "src/connection/concepts/manifest/service.rs"
+"language.project.candidates" = "src/connection/concepts/language_port/service.rs"
+"language.vocabulary.freeze" = "src/author/service.rs"
+"language.token_words" = "src/author/concepts/token_words/service.rs"
+"language.project.delivery" = "src/connection/concepts/project_rows/service.rs"
+"language.columns.submit" = "src/connection/concepts/filler_writer/service.rs"
+"language.project_entries" = "src/connection/concepts/language_port/service.rs"
+"language.fill.token_link" = "src/connection/concepts/facts/service.rs"
+"language.walk" = "src/walk/concepts/numbered/service.rs"
+"language.numbered_visit" = "src/connection/concepts/parsed_file_visit/service.rs"
+"language.project.file_rows" = "src/project/concepts/linked/service.rs"
+
 [operations]
+"language.registrar.select" = 1
+"language.project_inputs.shapes" = 1
+"language.project.append" = 1
+"language.keys.classify" = 1
+"language.keys.clear" = 1
+"language.shapes.index" = 1
+"language.shapes.clear" = 1
+"language.diagnostics.rows" = 1
+"language.project.manifest_demand" = 1
+"language.project.candidates" = 1
+"language.vocabulary.freeze" = 1
+"language.token_words" = 1
+"language.project.delivery" = 1
+"language.columns.submit" = 1
+"language.project_entries" = 1
+"language.fill.token_link" = 1
+"language.walk" = 1
+"language.numbered_visit" = 1
+"language.project.file_rows" = 1
 "language.author.build_and_index" = 6
 "language.connection.fill_and_read" = 6
 "language.walk.visit_batch" = 6
@@ -22,10 +117,71 @@ sha256 = "47c43b6db86c1dcd4d32b244272088e32d3d9e3a21440030c171db7c8bfde7bc"
 
 [[points]]
 operation = "language.connection.fill_and_read"
+point = "tree.numbering.postings"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "tree.trees.empty"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "tree.write.present"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "tree.numbering.postings"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "tree.trees.empty"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "tree.write.present"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "performance::connection_fake::ConnTokenLinkFill.fill"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "performance::connection_fake::ConnTokenLinkFill.fill_key"
+calls = 6
+counts = { key_count = 6, key_ordinal = 6 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
 point = "language.fill.token_link"
 calls = 12
 counts = { rows = 53 }
 outcomes = { written = 12 }
+
+# Each whole or keyed token-link row is encoded once before submission.
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "relations.cells.encode-row"
+calls = 53
+counts = {}
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.columns.submit"
+calls = 12
+counts = { rows = 53 }
 
 [[points]]
 operation = "language.connection.fill_and_read"
@@ -42,6 +198,12 @@ counts = {}
 [[points]]
 operation = "language.connection.fill_and_read"
 point = "language.vocabulary.freeze"
+calls = 1
+counts = { entries = 1 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.connection.register"
 calls = 1
 counts = {}
 
@@ -109,8 +271,27 @@ counts = { bytes = 282 }
 
 [[points]]
 operation = "language.walk.visit_batch"
+point = "language.numbered_visit"
+calls = 6
+counts = { elements = 185 }
+
+[[points]]
+operation = "language.walk.visit_batch"
 point = "language.consume"
 calls = 6
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "performance::numbered_fake::BatchTokenLinkFill.fill"
+calls = 6
+counts = {}
+
+# Every submitted walk token-link row requires one cell encoding.
+[[points]]
+operation = "language.walk.visit_batch"
+point = "relations.cells.encode-row"
+calls = 47
 counts = {}
 
 [[points]]
@@ -119,6 +300,12 @@ point = "language.fill.token_link"
 calls = 6
 counts = { rows = 47 }
 outcomes = { written = 6 }
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.columns.submit"
+calls = 6
+counts = { rows = 47 }
 
 [[points]]
 operation = "language.project.resolve_manifests"
@@ -139,3 +326,199 @@ point = "language.project.file_rows"
 calls = 4
 counts = {}
 outcomes = { resolved = 4 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "symbols.intern"
+calls = 17
+counts = {}
+
+[[points]]
+operation = "language.project.file_rows"
+point = "language.project.file_rows"
+calls = 1
+counts = {}
+outcomes = { resolved = 1 }
+
+[[points]]
+operation = "language.numbered_visit"
+point = "language.numbered_visit"
+calls = 1
+counts = { elements = 21 }
+
+[[points]]
+operation = "language.walk"
+point = "language.walk"
+calls = 1
+counts = { elements = 21 }
+outcomes = { walked = 1 }
+
+[[points]]
+operation = "language.fill.token_link"
+point = "language.fill.token_link"
+calls = 1
+counts = { rows = 12 }
+outcomes = { written = 1 }
+
+[[points]]
+operation = "language.columns.submit"
+point = "language.columns.submit"
+calls = 1
+counts = { rows = 12 }
+
+[[points]]
+operation = "language.project_entries"
+point = "language.project_entries"
+calls = 1
+counts = { entries = 4 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.project.delivery"
+calls = 1
+counts = { entries = 6 }
+
+[[points]]
+operation = "language.project.delivery"
+point = "language.project.delivery"
+calls = 1
+counts = { entries = 6 }
+
+[[points]]
+operation = "language.token_words"
+point = "language.token_words"
+calls = 1
+counts = { elements = 21 }
+
+[[points]]
+operation = "language.vocabulary.freeze"
+point = "language.vocabulary.freeze"
+calls = 1
+counts = { entries = 2 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.project.candidates"
+calls = 1
+counts = { entries = 4 }
+
+[[points]]
+operation = "language.project.manifest_demand"
+point = "language.project.manifest_demand"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.project.candidates"
+point = "language.project.candidates"
+calls = 1
+counts = { entries = 5 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.linked_vocabularies"
+calls = 1
+counts = { languages = 1 }
+
+[[points]]
+operation = "language.diagnostics.rows"
+point = "language.diagnostics.rows"
+calls = 1
+counts = { rows = 1 }
+
+[[points]]
+operation = "language.keys.clear"
+point = "ryo_language::author::concepts::keys::service::KeysService.clear_keys"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.keys.classify"
+point = "language.keys.classify"
+calls = 1
+counts = { elements = 85 }
+
+[[points]]
+operation = "language.shapes.clear"
+point = "ryo_language::author::concepts::shapes::service::ShapesService.clear_shapes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.shapes.index"
+point = "language.shapes.index"
+calls = 1
+counts = { elements = 85 }
+
+[[points]]
+operation = "language.project.append"
+point = "language.project.append"
+calls = 1
+counts = { entries = 5 }
+
+[[points]]
+operation = "language.project.resolve_manifests"
+point = "performance::linked_fake::WorkspaceMembersReader.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.project.resolve_manifests"
+point = "performance::linked_fake::PackageDepsReader.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.project.resolve_manifests"
+point = "language.project.append"
+calls = 1
+counts = { entries = 4 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "performance::connection_fake::ConnAnalyzedSource.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.project.append"
+calls = 1
+counts = { entries = 4 }
+
+[[points]]
+operation = "language.project_inputs.shapes"
+point = "ryo_language::author::concepts::shapes::service::ShapesService.new"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"language.registrar.select" = ["fact-slots", "named-slots", "private-file-spelling"]
+"language.project_inputs.shapes" = ["representatives"]
+"language.project.append" = ["ordered-provider-paths"]
+"language.keys.classify" = ["complete", "representatives"]
+"language.keys.clear" = ["complete", "representatives"]
+"language.shapes.index" = ["representatives"]
+"language.shapes.clear" = ["representatives"]
+"language.diagnostics.rows" = ["diagnostic-rows", "complete-batch"]
+"language.project.manifest_demand" = ["distinct-sorted-paths"]
+"language.project.candidates" = ["distinct-sorted-paths"]
+"language.vocabulary.freeze" = ["fact-slots", "named-slots", "private-file-spelling"]
+"language.token_words" = ["visit-completed", "path-notes", "numbered-elements"]
+"language.project.delivery" = ["analyzed-sources", "no-extra-deliveries", "project-answer"]
+"language.columns.submit" = ["fill-extent", "link-columns"]
+"language.project_entries" = ["distinct-sorted-paths"]
+"language.fill.token_link" = ["fill-extent", "link-columns"]
+"language.walk" = ["visit-completed", "path-notes", "numbered-elements"]
+"language.numbered_visit" = ["visit-completed", "path-notes", "numbered-elements"]
+"language.project.file_rows" = ["workspace-members", "project-receipt", "resolution-effects"]
+"language.author.build_and_index" = ["elements", "symbols", "shape-classes", "distinct-keys", "inside-targets", "exact-floats", "flow-words"]
+"language.connection.fill_and_read" = ["filled-rows", "keyed-rows", "named-rows", "syntax-errors", "rendered", "project-rows", "linked-count", "linked-declarations", "fixed-words"]
+"language.walk.visit_batch" = ["files-walked", "elements", "token-words", "filled-rows", "projections"]
+"language.project.resolve_manifests" = ["entries", "workspace-rows", "dep-rows", "file-rows", "refused", "coverage"]
+
+[[points]]
+operation = "language.registrar.select"
+point = "ryo_language::walk::concepts::registrar::service::RegistrarService.symbol_table"
+calls = 1
+counts = {}

@@ -1,6 +1,6 @@
 //! The names of the `annotation_evaluation` concept.
 
-use ryo_language::{NameText, name_literal};
+use ryo_language::NameText;
 
 /// Evaluated when its definition or statement runs.
 pub(crate) const EAGER: &str = "eager";
@@ -27,26 +27,32 @@ pub(crate) struct ClassNames {
 /// The classes of an annotation's root, by their place in a root's bits: the evaluation and the mode of each.
 pub(crate) const CLASSES: [ClassNames; 5] = [
     ClassNames {
-        evaluation: name_literal(b"eager"),
-        mode: name_literal(b"eager"),
+        evaluation: NameText("eager"),
+        mode: NameText("eager"),
     },
     ClassNames {
-        evaluation: name_literal(b"postponed"),
-        mode: name_literal(b"lazy"),
+        evaluation: NameText("postponed"),
+        mode: NameText("lazy"),
     },
     ClassNames {
-        evaluation: name_literal(b"deferred"),
-        mode: name_literal(b"lazy"),
+        evaluation: NameText("deferred"),
+        mode: NameText("lazy"),
     },
     ClassNames {
-        evaluation: name_literal(b"unevaluated"),
-        mode: name_literal(b"lazy"),
+        evaluation: NameText("unevaluated"),
+        mode: NameText("lazy"),
     },
     ClassNames {
-        evaluation: name_literal(b"unevaluated"),
-        mode: name_literal(b"eager"),
+        evaluation: NameText("unevaluated"),
+        mode: NameText("eager"),
     },
 ];
 
 /// The texts of this concept a filler writes that are the same in every file: fixed names of the run.
-pub(crate) const FIXED_NAMES: &[&str] = &[EAGER, POSTPONED, DEFERRED, UNEVALUATED, LAZY];
+pub(crate) const FIXED_NAMES: &[NameText<'static>] = &[
+    NameText(EAGER),
+    NameText(POSTPONED),
+    NameText(DEFERRED),
+    NameText(UNEVALUATED),
+    NameText(LAZY),
+];

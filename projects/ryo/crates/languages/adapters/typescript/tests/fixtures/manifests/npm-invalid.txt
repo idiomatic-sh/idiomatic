@@ -1,0 +1,2 @@
+[[File("package.json"), Span(Point { line: 1, column: 1 }, Point { line: 1, column: 1 }), Name("file-origin"), Name("parse"), Name("package.json"), Name("unreadable-manifest"), Name("invalid type: boolean `false`, expected a map at line 1 column 21")]]
+partials None

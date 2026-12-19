@@ -1,4 +1,7 @@
 //! Source provenance labels shared by the reader and independently asserted fixtures.
+use super::types::{Builtin, Version};
+use crate::domain::qualification::types::{PythonMajor, PythonMinor};
+use ryo_language::NameText;
 /// The language builtin namespace supplies the name.
 pub(crate) const BUILTIN: &str = crate::domain::syntax::constants::BUILTIN;
 /// A local binding supplies a value without an imported path.
@@ -12,387 +15,224 @@ pub(crate) const BUILTIN_MODULE: &str = "builtins";
 /// Why an incomplete syntax tree cannot supply complete provenance facts.
 pub(crate) const INCOMPLETE: &str = "qualified names require a complete syntax tree";
 
-use super::types::{Builtin, Version};
-use ryo_language::NameText;
 /// Version is inapplicable to non-builtin lexical provenance.
 pub(crate) const NOT_APPLICABLE: Version = Version {
-    major: ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
-    minor: ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
+    major: PythonMajor(0),
+    minor: PythonMinor(0),
 };
-/// `CPython` 3.15.0rc2 builtin and default-site inventory, independently captured in standard fixtures.
-pub(crate) const BUILTIN_NAMES: &[NameText<'static>] = &[
-    ryo_language::name_literal(b"ArithmeticError"),
-    ryo_language::name_literal(b"AssertionError"),
-    ryo_language::name_literal(b"AttributeError"),
-    ryo_language::name_literal(b"BaseException"),
-    ryo_language::name_literal(b"BaseExceptionGroup"),
-    ryo_language::name_literal(b"BlockingIOError"),
-    ryo_language::name_literal(b"BrokenPipeError"),
-    ryo_language::name_literal(b"BufferError"),
-    ryo_language::name_literal(b"BytesWarning"),
-    ryo_language::name_literal(b"ChildProcessError"),
-    ryo_language::name_literal(b"ConnectionAbortedError"),
-    ryo_language::name_literal(b"ConnectionError"),
-    ryo_language::name_literal(b"ConnectionRefusedError"),
-    ryo_language::name_literal(b"ConnectionResetError"),
-    ryo_language::name_literal(b"DeprecationWarning"),
-    ryo_language::name_literal(b"EOFError"),
-    ryo_language::name_literal(b"Ellipsis"),
-    ryo_language::name_literal(b"EncodingWarning"),
-    ryo_language::name_literal(b"EnvironmentError"),
-    ryo_language::name_literal(b"Exception"),
-    ryo_language::name_literal(b"ExceptionGroup"),
-    ryo_language::name_literal(b"False"),
-    ryo_language::name_literal(b"FileExistsError"),
-    ryo_language::name_literal(b"FileNotFoundError"),
-    ryo_language::name_literal(b"FloatingPointError"),
-    ryo_language::name_literal(b"FutureWarning"),
-    ryo_language::name_literal(b"GeneratorExit"),
-    ryo_language::name_literal(b"IOError"),
-    ryo_language::name_literal(b"ImportCycleError"),
-    ryo_language::name_literal(b"ImportError"),
-    ryo_language::name_literal(b"ImportWarning"),
-    ryo_language::name_literal(b"IndentationError"),
-    ryo_language::name_literal(b"IndexError"),
-    ryo_language::name_literal(b"InterruptedError"),
-    ryo_language::name_literal(b"IsADirectoryError"),
-    ryo_language::name_literal(b"KeyError"),
-    ryo_language::name_literal(b"KeyboardInterrupt"),
-    ryo_language::name_literal(b"LookupError"),
-    ryo_language::name_literal(b"MemoryError"),
-    ryo_language::name_literal(b"ModuleNotFoundError"),
-    ryo_language::name_literal(b"NameError"),
-    ryo_language::name_literal(b"None"),
-    ryo_language::name_literal(b"NotADirectoryError"),
-    ryo_language::name_literal(b"NotImplemented"),
-    ryo_language::name_literal(b"NotImplementedError"),
-    ryo_language::name_literal(b"OSError"),
-    ryo_language::name_literal(b"OverflowError"),
-    ryo_language::name_literal(b"PendingDeprecationWarning"),
-    ryo_language::name_literal(b"PermissionError"),
-    ryo_language::name_literal(b"ProcessLookupError"),
-    ryo_language::name_literal(b"PythonFinalizationError"),
-    ryo_language::name_literal(b"RecursionError"),
-    ryo_language::name_literal(b"ReferenceError"),
-    ryo_language::name_literal(b"ResourceWarning"),
-    ryo_language::name_literal(b"RuntimeError"),
-    ryo_language::name_literal(b"RuntimeWarning"),
-    ryo_language::name_literal(b"StopAsyncIteration"),
-    ryo_language::name_literal(b"StopIteration"),
-    ryo_language::name_literal(b"SyntaxError"),
-    ryo_language::name_literal(b"SyntaxWarning"),
-    ryo_language::name_literal(b"SystemError"),
-    ryo_language::name_literal(b"SystemExit"),
-    ryo_language::name_literal(b"TabError"),
-    ryo_language::name_literal(b"TimeoutError"),
-    ryo_language::name_literal(b"True"),
-    ryo_language::name_literal(b"TypeError"),
-    ryo_language::name_literal(b"UnboundLocalError"),
-    ryo_language::name_literal(b"UnicodeDecodeError"),
-    ryo_language::name_literal(b"UnicodeEncodeError"),
-    ryo_language::name_literal(b"UnicodeError"),
-    ryo_language::name_literal(b"UnicodeTranslateError"),
-    ryo_language::name_literal(b"UnicodeWarning"),
-    ryo_language::name_literal(b"UserWarning"),
-    ryo_language::name_literal(b"ValueError"),
-    ryo_language::name_literal(b"Warning"),
-    ryo_language::name_literal(b"ZeroDivisionError"),
-    ryo_language::name_literal(b"__build_class__"),
-    ryo_language::name_literal(b"__debug__"),
-    ryo_language::name_literal(b"__import__"),
-    ryo_language::name_literal(b"abs"),
-    ryo_language::name_literal(b"aiter"),
-    ryo_language::name_literal(b"all"),
-    ryo_language::name_literal(b"anext"),
-    ryo_language::name_literal(b"any"),
-    ryo_language::name_literal(b"ascii"),
-    ryo_language::name_literal(b"bin"),
-    ryo_language::name_literal(b"bool"),
-    ryo_language::name_literal(b"breakpoint"),
-    ryo_language::name_literal(b"bytearray"),
-    ryo_language::name_literal(b"bytes"),
-    ryo_language::name_literal(b"callable"),
-    ryo_language::name_literal(b"chr"),
-    ryo_language::name_literal(b"classmethod"),
-    ryo_language::name_literal(b"compile"),
-    ryo_language::name_literal(b"complex"),
-    ryo_language::name_literal(b"copyright"),
-    ryo_language::name_literal(b"credits"),
-    ryo_language::name_literal(b"delattr"),
-    ryo_language::name_literal(b"dict"),
-    ryo_language::name_literal(b"dir"),
-    ryo_language::name_literal(b"divmod"),
-    ryo_language::name_literal(b"enumerate"),
-    ryo_language::name_literal(b"eval"),
-    ryo_language::name_literal(b"exec"),
-    ryo_language::name_literal(b"exit"),
-    ryo_language::name_literal(b"filter"),
-    ryo_language::name_literal(b"float"),
-    ryo_language::name_literal(b"format"),
-    ryo_language::name_literal(b"frozendict"),
-    ryo_language::name_literal(b"frozenset"),
-    ryo_language::name_literal(b"getattr"),
-    ryo_language::name_literal(b"globals"),
-    ryo_language::name_literal(b"hasattr"),
-    ryo_language::name_literal(b"hash"),
-    ryo_language::name_literal(b"help"),
-    ryo_language::name_literal(b"hex"),
-    ryo_language::name_literal(b"id"),
-    ryo_language::name_literal(b"input"),
-    ryo_language::name_literal(b"int"),
-    ryo_language::name_literal(b"isinstance"),
-    ryo_language::name_literal(b"issubclass"),
-    ryo_language::name_literal(b"iter"),
-    ryo_language::name_literal(b"len"),
-    ryo_language::name_literal(b"license"),
-    ryo_language::name_literal(b"list"),
-    ryo_language::name_literal(b"locals"),
-    ryo_language::name_literal(b"map"),
-    ryo_language::name_literal(b"max"),
-    ryo_language::name_literal(b"memoryview"),
-    ryo_language::name_literal(b"min"),
-    ryo_language::name_literal(b"next"),
-    ryo_language::name_literal(b"object"),
-    ryo_language::name_literal(b"oct"),
-    ryo_language::name_literal(b"open"),
-    ryo_language::name_literal(b"ord"),
-    ryo_language::name_literal(b"pow"),
-    ryo_language::name_literal(b"print"),
-    ryo_language::name_literal(b"property"),
-    ryo_language::name_literal(b"quit"),
-    ryo_language::name_literal(b"range"),
-    ryo_language::name_literal(b"repr"),
-    ryo_language::name_literal(b"reversed"),
-    ryo_language::name_literal(b"round"),
-    ryo_language::name_literal(b"sentinel"),
-    ryo_language::name_literal(b"set"),
-    ryo_language::name_literal(b"setattr"),
-    ryo_language::name_literal(b"slice"),
-    ryo_language::name_literal(b"sorted"),
-    ryo_language::name_literal(b"staticmethod"),
-    ryo_language::name_literal(b"str"),
-    ryo_language::name_literal(b"sum"),
-    ryo_language::name_literal(b"super"),
-    ryo_language::name_literal(b"tuple"),
-    ryo_language::name_literal(b"type"),
-    ryo_language::name_literal(b"vars"),
-    ryo_language::name_literal(b"zip"),
-];
-/// Names introduced after Python 3.0, from the Python library version annotations.
-pub(crate) const ADDED_BUILTINS: &[Builtin] = &[
-    Builtin {
-        name: ryo_language::name_literal(b"callable"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((2_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"BaseExceptionGroup"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((11_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"BlockingIOError"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"BrokenPipeError"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"ChildProcessError"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"ConnectionAbortedError"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"ConnectionError"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"ConnectionRefusedError"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"ConnectionResetError"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"EncodingWarning"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((10_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"ExceptionGroup"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((11_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"FileExistsError"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"FileNotFoundError"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"ImportCycleError"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((15_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"InterruptedError"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"IsADirectoryError"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"ModuleNotFoundError"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((6_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"NotADirectoryError"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"PermissionError"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"ProcessLookupError"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"PythonFinalizationError"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((13_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"RecursionError"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((5_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"ResourceWarning"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((2_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"StopAsyncIteration"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((5_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"TimeoutError"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"aiter"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((10_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"anext"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((10_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"breakpoint"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((7_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"frozendict"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((15_i64).to_le_bytes()),
-        },
-    },
-    Builtin {
-        name: ryo_language::name_literal(b"sentinel"),
-        since: Version {
-            major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes((15_i64).to_le_bytes()),
-        },
-    },
-];
-/// Default availability for the remaining Python 3 builtin namespace.
-pub(crate) const PYTHON_THREE: Version = Version {
-    major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
-    minor: ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
+/// One standard builtin and the first Python 3 release that provided it.
+const fn builtin(name: NameText<'static>, since: Version) -> Builtin {
+    Builtin { name, since }
+}
+
+/// Introduced in Python 3.0.
+const PYTHON_3_0: Version = Version {
+    major: PythonMajor(3),
+    minor: PythonMinor(0),
 };
+/// Introduced in Python 3.2.
+const PYTHON_3_2: Version = Version {
+    major: PythonMajor(3),
+    minor: PythonMinor(2),
+};
+/// Introduced in Python 3.3.
+const PYTHON_3_3: Version = Version {
+    major: PythonMajor(3),
+    minor: PythonMinor(3),
+};
+/// Introduced in Python 3.5.
+const PYTHON_3_5: Version = Version {
+    major: PythonMajor(3),
+    minor: PythonMinor(5),
+};
+/// Introduced in Python 3.6.
+const PYTHON_3_6: Version = Version {
+    major: PythonMajor(3),
+    minor: PythonMinor(6),
+};
+/// Introduced in Python 3.7.
+const PYTHON_3_7: Version = Version {
+    major: PythonMajor(3),
+    minor: PythonMinor(7),
+};
+/// Introduced in Python 3.10.
+const PYTHON_3_10: Version = Version {
+    major: PythonMajor(3),
+    minor: PythonMinor(10),
+};
+/// Introduced in Python 3.11.
+const PYTHON_3_11: Version = Version {
+    major: PythonMajor(3),
+    minor: PythonMinor(11),
+};
+/// Introduced in Python 3.13.
+const PYTHON_3_13: Version = Version {
+    major: PythonMajor(3),
+    minor: PythonMinor(13),
+};
+/// Introduced in Python 3.15.
+const PYTHON_3_15: Version = Version {
+    major: PythonMajor(3),
+    minor: PythonMinor(15),
+};
+
+/// Sorted `CPython` 3.15.0rc2 builtin and default-site inventory. Name interning
+/// and reporting share the same introduction versions and declaration order.
+pub(crate) const BUILTINS: &[Builtin] = &[
+    builtin(NameText("ArithmeticError"), PYTHON_3_0),
+    builtin(NameText("AssertionError"), PYTHON_3_0),
+    builtin(NameText("AttributeError"), PYTHON_3_0),
+    builtin(NameText("BaseException"), PYTHON_3_0),
+    builtin(NameText("BaseExceptionGroup"), PYTHON_3_11),
+    builtin(NameText("BlockingIOError"), PYTHON_3_3),
+    builtin(NameText("BrokenPipeError"), PYTHON_3_3),
+    builtin(NameText("BufferError"), PYTHON_3_0),
+    builtin(NameText("BytesWarning"), PYTHON_3_0),
+    builtin(NameText("ChildProcessError"), PYTHON_3_3),
+    builtin(NameText("ConnectionAbortedError"), PYTHON_3_3),
+    builtin(NameText("ConnectionError"), PYTHON_3_3),
+    builtin(NameText("ConnectionRefusedError"), PYTHON_3_3),
+    builtin(NameText("ConnectionResetError"), PYTHON_3_3),
+    builtin(NameText("DeprecationWarning"), PYTHON_3_0),
+    builtin(NameText("EOFError"), PYTHON_3_0),
+    builtin(NameText("Ellipsis"), PYTHON_3_0),
+    builtin(NameText("EncodingWarning"), PYTHON_3_10),
+    builtin(NameText("EnvironmentError"), PYTHON_3_0),
+    builtin(NameText("Exception"), PYTHON_3_0),
+    builtin(NameText("ExceptionGroup"), PYTHON_3_11),
+    builtin(NameText("False"), PYTHON_3_0),
+    builtin(NameText("FileExistsError"), PYTHON_3_3),
+    builtin(NameText("FileNotFoundError"), PYTHON_3_3),
+    builtin(NameText("FloatingPointError"), PYTHON_3_0),
+    builtin(NameText("FutureWarning"), PYTHON_3_0),
+    builtin(NameText("GeneratorExit"), PYTHON_3_0),
+    builtin(NameText("IOError"), PYTHON_3_0),
+    builtin(NameText("ImportCycleError"), PYTHON_3_15),
+    builtin(NameText("ImportError"), PYTHON_3_0),
+    builtin(NameText("ImportWarning"), PYTHON_3_0),
+    builtin(NameText("IndentationError"), PYTHON_3_0),
+    builtin(NameText("IndexError"), PYTHON_3_0),
+    builtin(NameText("InterruptedError"), PYTHON_3_3),
+    builtin(NameText("IsADirectoryError"), PYTHON_3_3),
+    builtin(NameText("KeyError"), PYTHON_3_0),
+    builtin(NameText("KeyboardInterrupt"), PYTHON_3_0),
+    builtin(NameText("LookupError"), PYTHON_3_0),
+    builtin(NameText("MemoryError"), PYTHON_3_0),
+    builtin(NameText("ModuleNotFoundError"), PYTHON_3_6),
+    builtin(NameText("NameError"), PYTHON_3_0),
+    builtin(NameText("None"), PYTHON_3_0),
+    builtin(NameText("NotADirectoryError"), PYTHON_3_3),
+    builtin(NameText("NotImplemented"), PYTHON_3_0),
+    builtin(NameText("NotImplementedError"), PYTHON_3_0),
+    builtin(NameText("OSError"), PYTHON_3_0),
+    builtin(NameText("OverflowError"), PYTHON_3_0),
+    builtin(NameText("PendingDeprecationWarning"), PYTHON_3_0),
+    builtin(NameText("PermissionError"), PYTHON_3_3),
+    builtin(NameText("ProcessLookupError"), PYTHON_3_3),
+    builtin(NameText("PythonFinalizationError"), PYTHON_3_13),
+    builtin(NameText("RecursionError"), PYTHON_3_5),
+    builtin(NameText("ReferenceError"), PYTHON_3_0),
+    builtin(NameText("ResourceWarning"), PYTHON_3_2),
+    builtin(NameText("RuntimeError"), PYTHON_3_0),
+    builtin(NameText("RuntimeWarning"), PYTHON_3_0),
+    builtin(NameText("StopAsyncIteration"), PYTHON_3_5),
+    builtin(NameText("StopIteration"), PYTHON_3_0),
+    builtin(NameText("SyntaxError"), PYTHON_3_0),
+    builtin(NameText("SyntaxWarning"), PYTHON_3_0),
+    builtin(NameText("SystemError"), PYTHON_3_0),
+    builtin(NameText("SystemExit"), PYTHON_3_0),
+    builtin(NameText("TabError"), PYTHON_3_0),
+    builtin(NameText("TimeoutError"), PYTHON_3_3),
+    builtin(NameText("True"), PYTHON_3_0),
+    builtin(NameText("TypeError"), PYTHON_3_0),
+    builtin(NameText("UnboundLocalError"), PYTHON_3_0),
+    builtin(NameText("UnicodeDecodeError"), PYTHON_3_0),
+    builtin(NameText("UnicodeEncodeError"), PYTHON_3_0),
+    builtin(NameText("UnicodeError"), PYTHON_3_0),
+    builtin(NameText("UnicodeTranslateError"), PYTHON_3_0),
+    builtin(NameText("UnicodeWarning"), PYTHON_3_0),
+    builtin(NameText("UserWarning"), PYTHON_3_0),
+    builtin(NameText("ValueError"), PYTHON_3_0),
+    builtin(NameText("Warning"), PYTHON_3_0),
+    builtin(NameText("ZeroDivisionError"), PYTHON_3_0),
+    builtin(NameText("__build_class__"), PYTHON_3_0),
+    builtin(NameText("__debug__"), PYTHON_3_0),
+    builtin(NameText("__import__"), PYTHON_3_0),
+    builtin(NameText("abs"), PYTHON_3_0),
+    builtin(NameText("aiter"), PYTHON_3_10),
+    builtin(NameText("all"), PYTHON_3_0),
+    builtin(NameText("anext"), PYTHON_3_10),
+    builtin(NameText("any"), PYTHON_3_0),
+    builtin(NameText("ascii"), PYTHON_3_0),
+    builtin(NameText("bin"), PYTHON_3_0),
+    builtin(NameText("bool"), PYTHON_3_0),
+    builtin(NameText("breakpoint"), PYTHON_3_7),
+    builtin(NameText("bytearray"), PYTHON_3_0),
+    builtin(NameText("bytes"), PYTHON_3_0),
+    builtin(NameText("callable"), PYTHON_3_2),
+    builtin(NameText("chr"), PYTHON_3_0),
+    builtin(NameText("classmethod"), PYTHON_3_0),
+    builtin(NameText("compile"), PYTHON_3_0),
+    builtin(NameText("complex"), PYTHON_3_0),
+    builtin(NameText("copyright"), PYTHON_3_0),
+    builtin(NameText("credits"), PYTHON_3_0),
+    builtin(NameText("delattr"), PYTHON_3_0),
+    builtin(NameText("dict"), PYTHON_3_0),
+    builtin(NameText("dir"), PYTHON_3_0),
+    builtin(NameText("divmod"), PYTHON_3_0),
+    builtin(NameText("enumerate"), PYTHON_3_0),
+    builtin(NameText("eval"), PYTHON_3_0),
+    builtin(NameText("exec"), PYTHON_3_0),
+    builtin(NameText("exit"), PYTHON_3_0),
+    builtin(NameText("filter"), PYTHON_3_0),
+    builtin(NameText("float"), PYTHON_3_0),
+    builtin(NameText("format"), PYTHON_3_0),
+    builtin(NameText("frozendict"), PYTHON_3_15),
+    builtin(NameText("frozenset"), PYTHON_3_0),
+    builtin(NameText("getattr"), PYTHON_3_0),
+    builtin(NameText("globals"), PYTHON_3_0),
+    builtin(NameText("hasattr"), PYTHON_3_0),
+    builtin(NameText("hash"), PYTHON_3_0),
+    builtin(NameText("help"), PYTHON_3_0),
+    builtin(NameText("hex"), PYTHON_3_0),
+    builtin(NameText("id"), PYTHON_3_0),
+    builtin(NameText("input"), PYTHON_3_0),
+    builtin(NameText("int"), PYTHON_3_0),
+    builtin(NameText("isinstance"), PYTHON_3_0),
+    builtin(NameText("issubclass"), PYTHON_3_0),
+    builtin(NameText("iter"), PYTHON_3_0),
+    builtin(NameText("len"), PYTHON_3_0),
+    builtin(NameText("license"), PYTHON_3_0),
+    builtin(NameText("list"), PYTHON_3_0),
+    builtin(NameText("locals"), PYTHON_3_0),
+    builtin(NameText("map"), PYTHON_3_0),
+    builtin(NameText("max"), PYTHON_3_0),
+    builtin(NameText("memoryview"), PYTHON_3_0),
+    builtin(NameText("min"), PYTHON_3_0),
+    builtin(NameText("next"), PYTHON_3_0),
+    builtin(NameText("object"), PYTHON_3_0),
+    builtin(NameText("oct"), PYTHON_3_0),
+    builtin(NameText("open"), PYTHON_3_0),
+    builtin(NameText("ord"), PYTHON_3_0),
+    builtin(NameText("pow"), PYTHON_3_0),
+    builtin(NameText("print"), PYTHON_3_0),
+    builtin(NameText("property"), PYTHON_3_0),
+    builtin(NameText("quit"), PYTHON_3_0),
+    builtin(NameText("range"), PYTHON_3_0),
+    builtin(NameText("repr"), PYTHON_3_0),
+    builtin(NameText("reversed"), PYTHON_3_0),
+    builtin(NameText("round"), PYTHON_3_0),
+    builtin(NameText("sentinel"), PYTHON_3_15),
+    builtin(NameText("set"), PYTHON_3_0),
+    builtin(NameText("setattr"), PYTHON_3_0),
+    builtin(NameText("slice"), PYTHON_3_0),
+    builtin(NameText("sorted"), PYTHON_3_0),
+    builtin(NameText("staticmethod"), PYTHON_3_0),
+    builtin(NameText("str"), PYTHON_3_0),
+    builtin(NameText("sum"), PYTHON_3_0),
+    builtin(NameText("super"), PYTHON_3_0),
+    builtin(NameText("tuple"), PYTHON_3_0),
+    builtin(NameText("type"), PYTHON_3_0),
+    builtin(NameText("vars"), PYTHON_3_0),
+    builtin(NameText("zip"), PYTHON_3_0),
+];

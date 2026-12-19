@@ -1,10 +1,8 @@
 //! The numbers the `toml_parser` adapter reads with.
 
-use ryo_language::Count;
-
 /// How deep arrays and inline tables may nest before the parser is told to stop: the limit the `toml` crate reads with, so that the
 /// tree and the library's diagnostic stop at the same place.
-pub(super) const NESTING: Count = ryo_language::count_from_le_bytes(80_usize.to_le_bytes());
+pub(super) const NESTING: u16 = 80;
 
 /// What the adapter says of bytes that are not UTF-8.
 pub(super) const NOT_UTF8: &str =
@@ -18,3 +16,9 @@ pub(super) const TRUE_TEXT: &str = "true";
 
 /// Canonical decoded text of a false TOML boolean literal.
 pub(super) const FALSE_TEXT: &str = "false";
+
+/// Maximum parser traversal stack capacity retained in `TomlParserBuffers` across files.
+pub(super) const SOFT_CAP_PARSER_STACK: usize = 512;
+
+/// Maximum parser scratch text byte capacity retained in `TomlParserBuffers` across files (`4 KiB`).
+pub(super) const SOFT_CAP_PARSER_TEXT_BYTES: usize = 4 * 1024;

@@ -1,142 +1,160 @@
-//! Replay the `check` outbound port (`check`, `summary`, `locate`) across all four corpora.
-
-use crate::inbound::use_cases::validate::{
-    BenchCheckEnv, check_service, expected_lines, load_inputs, matches_rows,
+//! Replay the production adapter through validation with only its own clock selected.
+use super::{Adapter, AdapterInput};
+use crate::inbound::use_cases::validate;
+use crate::inbound::use_cases::validate::{CorpusLanguage, RuleAnswers};
+use instrumentation::Off;
+use ryo_operators::prepare::types::LogicalProgram;
+use ryo_plan::lower::errors::{PlanError, UnknownKind};
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::{
+    JudgedQuery, LogicalInputs, LowerRequest, Plan, PreparedLogical, WorkerRule,
 };
-use instrumentation::Instruments;
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_ryoql::{Attribution, CheckError, CheckService, QueryRequest, QuerySummary, QueryView};
-use ryo_validate::outbound::check::factory::ryoql as check_adapter;
-use ryo_validate::outbound::check::interface::CheckPort as _;
-use std::marker::PhantomData;
+use ryo_relations::description::types::{KindVocabularies, KindWord};
+use ryo_replay::{
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
+};
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::query_tokens::types::Attribution;
+use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
+use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
+use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
 
-/// Replay case measuring `CheckPort::check`, `summary`, and `locate` via `factory::ryoql`.
-pub(crate) struct CheckReplay<I>(PhantomData<I>);
-
-/// Prepared state for [`CheckReplay`], keeping the check service concrete for static dispatch.
-pub(crate) struct CheckInput<I: Instruments> {
-    /// Underlying front-check service wrapped by `factory::ryoql` in `run`.
-    service: Option<CheckService<BenchCheckEnv>>,
-    /// Active recording kit.
-    kit: I,
-    /// Front-check requests moved without cloning during the timed run.
-    requests: Vec<QueryRequest>,
-    /// First declared syntax kind word to locate in each checked query.
-    probe_word: String,
+/// Force the production locate branch in the untimed attribution probe.
+struct LocateProbe<L> {
+    /// Production planner selected for the verification pass.
+    inner: L,
+    /// Captured kind used for the location check.
+    word: KindWord,
+}
+impl<L: LowerServicePort> LowerServicePort for LocateProbe<L> {
+    fn lower(&self, request: LowerRequest<'_>) -> Plan {
+        self.inner.lower(request)
+    }
+    fn logical<'p>(&self, plan: &'p Plan, rules: &[WorkerRule]) -> PreparedLogical<'p> {
+        self.inner.logical(plan, rules)
+    }
+    fn program<'a>(&self, inputs: &'a LogicalInputs<'a>) -> LogicalProgram<'a> {
+        self.inner.program(inputs)
+    }
+    fn judge(&self, _: &CheckedQuery, _: &KindVocabularies) -> Result<JudgedQuery, PlanError> {
+        Err(PlanError::UnknownKind(UnknownKind {
+            word: self.word.clone(),
+            languages: Vec::new(),
+        }))
+    }
 }
 
-/// Expected oracle rows for [`CheckReplay`].
-pub(crate) struct CheckExpected {
-    /// Expected `CHECK` rows.
-    rows: Vec<String>,
-    /// Rule identifiers matching `requests`.
-    rule_ids: Vec<String>,
-}
-
-/// Per-rule output of checking, summarizing, and locating.
-pub(crate) struct CheckOutcome {
-    /// Summary collected after check succeeds.
-    summary: QuerySummary,
-    /// Attribution returned by `locate`.
-    attribution: Attribution,
-}
-
-impl<I: Instruments + 'static> ReplayCase<I> for CheckReplay<I> {
-    const OPERATION: OperationId = OperationId::new("validate.check");
-    type Prepared = CheckInput<I>;
-    type Expected = CheckExpected;
-    type Output<'a>
-        = Vec<Result<CheckOutcome, CheckError>>
-    where
-        Self::Prepared: 'a;
-
+/// Replay one real adapter call or the complete recorded batch.
+pub(crate) struct CheckReplay<const SINGLE: bool = false>;
+impl<const SINGLE: bool, C: CheckServicePort + 'static, L: LowerServicePort + 'static>
+    ReplayCase<RecordingKit, (RecordingKit, C, L)> for CheckReplay<SINGLE>
+{
+    const OPERATION: OperationId = OperationId::new(if SINGLE {
+        "validate.check.ryoql"
+    } else {
+        "validate.check"
+    });
+    type Prepared = AdapterInput<C, L>;
+    type Expected = RuleAnswers;
+    type Output<'a> = (
+        Vec<Result<ValidateReport, ValidateError>>,
+        &'a AdapterInput<C, L>,
+    );
     fn prepare(
         capture: &Capture,
-        kit: I,
+        (kit, check, lower): (RecordingKit, C, L),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = load_inputs(capture)?;
-        if u64::try_from(inputs.check_requests.len()).ok()
-            != Some(capture.operation_count(Self::OPERATION)?)
-        {
-            return Err(ReplayError::new("check query count differs from capture"));
-        }
-        let probe_word = inputs
+        let clock = if SINGLE {
+            kit.at_point("validate.check.ryoql")
+        } else {
+            kit.at_batch_point("validate.check.ryoql")
+        };
+        AdapterInput::prepare(
+            capture,
+            <Self as ReplayCase<RecordingKit, (RecordingKit, C, L)>>::OPERATION,
+            SINGLE,
+            Adapter::Check,
+            clock,
+            check,
+            lower,
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state.run()
+    }
+    fn verify<'a>(
+        expected: &Self::Expected,
+        (reports, inputs): Self::Output<'a>,
+        checks: &mut OracleChecks,
+    ) where
+        Self::Prepared: 'a,
+    {
+        let word = inputs
             .kinds
             .0
             .first()
-            .and_then(|vocab| vocab.kinds.first())
-            .map_or_else(
-                || String::from("missing_kind"),
-                |word| word.as_ref().to_owned(),
+            .and_then(|vocabulary| vocabulary.kinds.first())
+            .cloned()
+            .unwrap_or_else(|| KindWord::from(String::from("missing_kind")));
+        let probe = ryo_validate::factory::new(
+            validate::check_service(),
+            LocateProbe {
+                inner: validate::lower_service(),
+                word,
+            },
+            CorpusLanguage::new(inputs.kinds.clone(), &[]),
+            Off,
+        );
+        if reports.len() != expected.rule_ids.len() || reports.len() != inputs.requests.len() {
+            checks.check(
+                "check-summary-and-locate",
+                Err(ReplayError::new("wrong number of check results")),
             );
-        let rows = expected_lines(capture, "CHECK\t")?;
-        Ok(Preparation {
-            prepared: CheckInput {
-                service: Some(check_service()),
-                kit,
-                requests: inputs.check_requests,
-                probe_word,
-            },
-            expected: CheckExpected {
-                rows,
-                rule_ids: inputs.rule_ids,
-            },
-        })
-    }
-
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let Some(service) = state.service.take() else {
-            return Vec::new();
-        };
-        let adapter = check_adapter(service, state.kit.clone());
-        std::mem::take(&mut state.requests)
-            .into_iter()
-            .map(|request| {
-                let checked = adapter.check(request)?;
-                let summary = adapter.summary(&checked);
-                let attribution =
-                    adapter.locate(&checked, QueryView::from(state.probe_word.as_str()));
-                Ok(CheckOutcome {
-                    summary,
-                    attribution,
-                })
-            })
-            .collect()
-    }
-
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        let mut found = Vec::with_capacity(actual.len());
-        for (rule_id, verdict) in expected.rule_ids.iter().zip(actual) {
-            match verdict {
-                Ok(outcome) => {
-                    let relations = outcome
-                        .summary
-                        .relations
-                        .iter()
-                        .map(AsRef::as_ref)
-                        .collect::<Vec<_>>()
-                        .join(",");
-                    let operators = outcome
-                        .summary
-                        .operators
-                        .iter()
-                        .map(|op| format!("{op:?}"))
-                        .collect::<Vec<_>>()
-                        .join(",");
-                    let located = match outcome.attribution {
-                        Attribution::Located(_) => "located",
-                        Attribution::Unlocated => "unlocated",
-                    };
-                    found.push(format!(
-                        "CHECK\t{rule_id}\trelations={relations}\toperators={operators}\tlocated={located}",
-                    ));
-                }
-                Err(error) => found.push(format!("CHECK\t{rule_id}\trefused={error}")),
-            }
+            return;
         }
-        matches_rows(checks, "check-summary-and-locate", &expected.rows, &found);
+        let mut found = Vec::with_capacity(reports.len());
+        for ((rule_id, report), request) in
+            expected.rule_ids.iter().zip(reports).zip(&inputs.requests)
+        {
+            let attribution_probe = probe.validate(request.clone());
+            if let Err(ValidateError::Refused { error }) = &report
+                && attribution_probe == report
+            {
+                found.push(format!("CHECK\t{rule_id}\trefused={error}"));
+                continue;
+            }
+            let (Ok(summary), Err(ValidateError::UnknownKind { origin, .. })) =
+                (report, attribution_probe)
+            else {
+                checks.check(
+                    "check-summary-and-locate",
+                    Err(ReplayError::new(
+                        "expected a valid summary and a located or unlocated probe",
+                    )),
+                );
+                return;
+            };
+            let relations = summary
+                .relations
+                .iter()
+                .map(AsRef::as_ref)
+                .collect::<Vec<_>>()
+                .join(",");
+            let operators = summary
+                .operators
+                .iter()
+                .map(|op| format!("{op:?}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            let located = match origin {
+                Attribution::Located(_) => "located",
+                Attribution::Unlocated => "unlocated",
+            };
+            found.push(format!(
+                "CHECK\t{rule_id}\trelations={relations}\toperators={operators}\tlocated={located}"
+            ));
+        }
+        validate::matches_rows(checks, "check-summary-and-locate", &expected.rows, &found);
     }
 }

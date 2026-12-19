@@ -1,9 +1,10 @@
 //! Two engine borrows or a dependent projection may read the same completed producer.
 #![cfg(test)]
-use crate::NodeRows;
-use crate::run::service::{counts, ended, rows, table};
-use crate::test_streams::{all_selected, file, node, output, project, relation};
+use crate::test_streams::{all_selected, node, output, relation};
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
+use crate::{run::types::NodeRows, run::types::NodeTable, test_streams};
 use instrumentation::Off;
+
 const SOURCE: &str = "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/held_rows/engine_uses/test.rs";
 #[test]
 fn succeeds() {
@@ -32,17 +33,24 @@ fn succeeds() {
             .iter()
             .any(|action| matches!(action, Action::Run(1)));
         if has_reader {
-            calls.push((project(&["node"]), vec![node(0)]));
+            calls.push((test_streams::project(&["node"]), vec![node(0)]));
         }
-        let mut worker = file(&calls, &["a"], [("a", 0), ("a", 0)], Off).unwrap();
+        let mut worker = test_streams::file(
+            crate::run_factory::empty_tree(),
+            crate::kernel_fixture::symbols(Off),
+            &calls,
+            &["a"],
+            [("a", 0), ("a", 0)],
+            Off,
+        )
+        .unwrap();
         let mut readers = Vec::new();
         for &action in sequence {
             match action {
                 Action::Run(0) => assert_eq!(output(&mut worker, 0).unwrap(), producer),
                 Action::Run(id) => assert_eq!(output(&mut worker, id).unwrap(), [vec![0], vec![1]]),
                 Action::Borrow => {
-                    let crate::NodeTable::Materialized(value) = table(&worker.worker, 0.into())
-                    else {
+                    let NodeTable::Materialized(value) = worker.worker.table(0.into()) else {
                         panic!("producer was released before the engine read it")
                     };
                     assert_eq!(value.rows_as_words(), producer);
@@ -50,13 +58,13 @@ fn succeeds() {
                 }
             }
             assert!(matches!(
-                rows(&worker.worker, 0.into()),
+                worker.worker.rows(0.into()),
                 NodeRows::Materialized(_)
             ));
         }
-        let executions = u64::from(counts(&worker.worker).step_runs);
-        ended(&mut worker.worker);
-        assert!(matches!(rows(&worker.worker, 0.into()), NodeRows::Absent));
+        let executions = u64::from(worker.worker.counts().step_runs);
+        worker.worker.ended();
+        assert!(matches!(worker.worker.rows(0.into()), NodeRows::Absent));
         for handle in readers {
             assert_eq!(handle.rows_as_words(), producer);
         }

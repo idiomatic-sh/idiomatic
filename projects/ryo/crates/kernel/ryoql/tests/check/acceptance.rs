@@ -2,25 +2,9 @@
 use super::super::Behavior;
 use cucumber::{given, then, when};
 use instrumentation::Off;
-use ryo_operators::OperatorCatalogService;
-use ryo_relations::CatalogService;
-use ryo_ryoql::{
-    Check as _, CheckEnv, CheckService, QueryRequest, QueryView, SyntaxEnv, SyntaxService,
-};
-
-/// Uses the production service implementations with observations disabled.
-struct Environment;
-
-impl SyntaxEnv for Environment {
-    type Instruments = Off;
-}
-impl CheckEnv for Environment {
-    type Syntax = SyntaxService<Self>;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Instruments = Off;
-}
-
+use ryo_ryoql::check::{interface::CheckServicePort as _, types::QueryRequest};
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::errors::QueryBundleError;
 /// Resolve a named legacy fixture into the query it originally supplied.
 #[given(expr = "the typecheck input {string}")]
 fn input(world: &mut Behavior, name: String) -> Result<(), String> {
@@ -39,13 +23,8 @@ fn input(world: &mut Behavior, name: String) -> Result<(), String> {
 
 /// Parse, link and summarize the retained query.
 #[when("typecheck runs")]
-fn run(world: &mut Behavior) -> Result<(), ryo_ryoql::QueryBundleError> {
-    let checker = CheckService::<Environment>::new(
-        SyntaxService::new(Off),
-        CatalogService,
-        OperatorCatalogService::new(Off),
-        Off,
-    );
+fn run(world: &mut Behavior) -> Result<(), QueryBundleError> {
+    let checker = crate::support::syntax::factory::checker(Off);
     let text = QueryView::from(world.source.as_str()).try_into()?;
     let result = checker.check(QueryRequest {
         text,

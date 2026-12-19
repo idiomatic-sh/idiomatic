@@ -1,18 +1,17 @@
 //! Contract and scripted-spanned proofs for [`RefusalFake`].
-
-use super::super::super::interface::RefusalPort as _;
+use super::super::super::interface::RefusalOutboundPort as _;
 use super::super::super::types::{Refusal, RefusalText};
-use super::super::contract::check;
 use super::RefusalFake;
-use ryo_ryoql::{
+use ryo_ryoql::check::types::{RefusedKind, RefusedQuery};
+use ryo_ryoql::query_tokens::types::{
     Attribution, ByteOffset, QuerySpan, QueryView, RefusalMessage as RyoqlRefusalMessage,
-    RefusedKind, RefusedQuery, RyoQlQuery,
 };
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 
 #[test]
 fn passes_contract_and_returns_spanned_when_configured() {
     let unspanned = RefusalFake::unspanned();
-    check(&unspanned);
+    crate::outbound::refusal::fixtures::contract::check(&unspanned);
     assert_eq!(unspanned.calls(), 2_usize);
 
     let message = RefusalText::from("unknown relation");
@@ -29,7 +28,7 @@ fn passes_contract_and_returns_spanned_when_configured() {
         origin: Attribution::Unlocated,
     };
     let spanned = RefusalFake::answering(Refusal::Spanned(spanned_query.clone()));
-    check(&spanned);
+    crate::outbound::refusal::fixtures::contract::check(&spanned);
 
     let query = RyoQlQuery::try_from(QueryView::from(
         "let rows = select * from \"unknown\";\nemit rows subject id key(id);",

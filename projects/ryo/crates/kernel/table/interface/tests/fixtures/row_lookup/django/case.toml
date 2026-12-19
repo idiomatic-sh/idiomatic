@@ -20,7 +20,12 @@ path = "django-index.bin"
 roles = ["input", "expected"]
 sha256 = "100f5384bbb8149ed27939e8ce8e23b1866792d8cd341d3bc11a3e55809a204f"
 
+[components]
+"table.row_key.first_rows" = "src/row_key/service.rs"
+"table.row_lookup.build" = "src/row_lookup/service.rs"
+
 [operations]
+"table.row_key.first_rows" = 1
 "table.row_lookup.build" = 1
 "table.row_lookup.get" = 7
 "table.row_key.from_cells" = 32
@@ -32,3 +37,16 @@ point = "table.row_lookup.build"
 calls = 1
 rows_in = 1043
 rows_out = 1043
+
+[[points]]
+operation = "table.row_key.first_rows"
+point = "table.row_key.first_rows"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"table.row_key.first_rows" = ["in-range-access", "distinct-count", "ordered-first-rows"]
+"table.row_lookup.build" = ["posting-counts", "ordered-postings"]
+"table.row_lookup.get" = ["reply-lengths", "ordered-replies"]
+"table.row_key.from_cells" = ["key-widths", "ordered-cells"]
+"table.schema.column_number" = ["resolved-columns", "column-ordinals"]

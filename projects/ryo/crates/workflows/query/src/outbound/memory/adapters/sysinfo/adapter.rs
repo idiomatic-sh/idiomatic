@@ -1,9 +1,9 @@
-//! `sysinfo`-backed implementation of [`MemoryPort`].
+//! `sysinfo`-backed implementation of [`MemoryOutboundPort`].
 
 use super::constants::{PROCESS_MISSING_MESSAGE, REFRESH_EMPTY_MESSAGE};
 use crate::outbound::memory::constants::BASIS_POINTS_FULL;
 use crate::outbound::memory::errors::MemoryError;
-use crate::outbound::memory::interface::MemoryPort;
+use crate::outbound::memory::interface::MemoryOutboundPort;
 use crate::outbound::memory::types::{
     MemoryBudget, MemoryBytes, MemoryFailure, MemoryOutcome, MemoryPoint,
 };
@@ -12,7 +12,7 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 
 /// Memory adapter reading host totals and process resident bytes via `sysinfo::System`.
 #[derive(Debug)]
-pub(crate) struct MemorySysinfoAdapter<I> {
+pub(super) struct MemorySysinfoAdapter<I> {
     /// Budget policy configured once at the edge.
     asked: MemoryBudget,
     /// Measuring kit injected at construction.
@@ -21,14 +21,14 @@ pub(crate) struct MemorySysinfoAdapter<I> {
 
 impl<I> MemorySysinfoAdapter<I> {
     /// Builds a `sysinfo` memory adapter held to `asked` with measuring `instruments`.
-    #[must_use = "use the constructed sysinfo memory adapter as a MemoryPort"]
-    pub(crate) const fn new(asked: MemoryBudget, instruments: I) -> Self {
+    #[must_use = "use the constructed sysinfo memory adapter as a MemoryOutboundPort"]
+    pub(super) const fn new(asked: MemoryBudget, instruments: I) -> Self {
         Self { asked, instruments }
     }
 }
 
 /// Resolves `asked` against observed `(available, total)` host memory byte counts.
-pub(super) fn resolve_budget(
+fn resolve_budget(
     asked: MemoryBudget,
     available: MemoryBytes,
     total: MemoryBytes,
@@ -74,6 +74,16 @@ pub(super) fn resolve_budget(
     }
 }
 
+/// Test-only access to the pure budget-resolution calculation.
+#[cfg(test)]
+pub(super) fn resolve_budget_for_test(
+    asked: MemoryBudget,
+    available: MemoryBytes,
+    total: MemoryBytes,
+) -> Result<MemoryBytes, MemoryError> {
+    resolve_budget(asked, available, total)
+}
+
 /// Maps a [`MemoryError`] to its closed [`MemoryOutcome`] label.
 const fn error_outcome(error: &MemoryError) -> MemoryOutcome {
     match error {
@@ -83,7 +93,7 @@ const fn error_outcome(error: &MemoryError) -> MemoryOutcome {
     }
 }
 
-impl<I: Instruments> MemoryPort for MemorySysinfoAdapter<I> {
+impl<I: Instruments> MemoryOutboundPort for MemorySysinfoAdapter<I> {
     fn budget(&self) -> Result<MemoryBytes, MemoryError> {
         let start = self.instruments.enter(MemoryPoint::Budget.into());
         let result = if self.asked == MemoryBudget::Unbounded {

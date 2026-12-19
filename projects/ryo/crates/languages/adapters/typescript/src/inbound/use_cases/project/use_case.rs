@@ -1,132 +1,185 @@
 //! The `project` use case: resolves package manifests and configuration references, and, when requested,
 //! source dependencies and analyzed sources from per-file notes.
-
-use crate::domain::catalogs::interface::Catalogs as _;
-use crate::domain::catalogs::service::CatalogsService;
-use crate::domain::links::interface::Links as _;
-use crate::domain::links::service::LinksService;
+use crate::domain::catalogs::interface::CatalogsServicePort;
+use crate::domain::language::constants::TYPESCRIPT_MANIFESTS;
+use crate::domain::links::interface::LinksServicePort;
 use crate::domain::links::types::Linked;
-use crate::domain::manifests::collections::manifests::{
-    analyzed_source::item::AnalyzedSourceItem, file_package::item::FilePackageItem,
-    manifest_diagnostic::item::ManifestDiagnosticItem,
-    package_dependency::item::PackageDependencyItem, source_dependency::item::SourceDependencyItem,
-    workspace_member::item::WorkspaceMemberItem,
-};
-use crate::domain::manifests::interface::Manifests as _;
-use crate::domain::manifests::service::ManifestsService;
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
-use crate::domain::packages::types::{Fact, PackageSet};
-use crate::outbound::notes::interface::NotesPort;
-use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::{
-    AbsenceCause, Bytes, FileId, FilePath, Files as _, FilesService, ManifestFile, ManifestName,
-    ManifestReader, ObservedEntries, PrimaryFileRole, ProjectContext as _, ProjectContextService,
-    ProjectEntries, ProjectError, ProjectRequest, Refused, Relation, Resolved, RowWriter,
-    SourcePath, Support, Symbols, absent, reads_manifests,
-};
+use crate::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem;
+use crate::domain::manifests::collections::manifests::file_package::item::FilePackageItem;
+use crate::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem;
+use crate::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem;
+use crate::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem;
+use crate::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem;
+use crate::domain::manifests::interface::{LinksDemand, ManifestsServicePort};
+use crate::domain::packages::constants::SEPARATOR;
+use crate::domain::packages::interface::PackagesServicePort;
+use crate::domain::packages::types::{Fact, ManifestPath, PackageSet};
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
+use crate::outbound::manifest_reading::types::ManifestRequest;
+use crate::outbound::notes::interface::NotesOutboundPort;
+use crate::types::{ProjectPorts, TypeScriptManifests};
+use ryo_language::AbsenceCause;
+use ryo_language::AnalyzedSource;
+use ryo_language::CatalogMembership;
+use ryo_language::FilePackage;
+use ryo_language::Instruments;
+use ryo_language::ManifestDiagnostic;
+use ryo_language::ModuleIdentity;
+use ryo_language::NameText;
+use ryo_language::PackageDependency;
+use ryo_language::PointName;
+use ryo_language::ProjectNamespaceMembership;
+use ryo_language::RelationsItem;
+use ryo_language::RowsServicePort;
+use ryo_language::SourceDependency;
+use ryo_language::WorkspaceMember;
+use ryo_language::author::concepts::files::interface::FilesServicePort;
+use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
+use ryo_language::author::types::EntryObservation;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::ManifestName;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::PrimaryFileRole;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::manifest::interface::ManifestReader;
+use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::concepts::manifest::types::Refused;
+use ryo_language::connection::concepts::manifest::types::Resolved;
+use ryo_language::connection::concepts::manifest::types::Support;
+use ryo_language::connection::concepts::manifest_item::interface::ManifestRoute;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::project::concepts::linked::interface::ManifestPlan;
+use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
+use ryo_language::project::concepts::provider::interface::PerFileHandle;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
+use ryo_language::project::concepts::provider::types::NoPerFileReader as NoPerFileProject;
+use std::marker::PhantomData;
 
-/// Static dispatch over the manifest adapters of one TypeScript project request.
-pub(crate) trait ManifestReaders: Send + Sync + 'static {
-    /// Returns the static list of manifest file basenames claimed by these readers.
-    fn manifests(&self) -> &'static [ManifestName];
-
-    /// Reads all claimed `manifests` using `candidates` for workspace-member glob expansion,
-    /// recording declared facts in `facts` and refused manifests in `refused`.
-    fn read_all(
+/// A single bound reader contributes facts only for the basenames it claims.
+trait ReadMatchingServicePort: ManifestReadingOutboundPort {
+    /// Runs one manifest reader over `manifest` when its basename matches, recording facts or a deduplicated refusal.
+    fn read_matching(
         &self,
         candidates: &[FilePath],
-        manifests: &[ManifestFile],
+        file_name: Option<NameText<'_>>,
+        manifest: &ManifestFile,
         facts: &mut Vec<Fact>,
         refused: &mut Vec<Refused>,
     );
 }
 
-/// Collaborators injected into the TypeScript project use case.
-#[derive(Debug)]
-pub(crate) struct ProjectPorts<R, N> {
-    /// Manifest readers factory.
-    pub(crate) readers: R,
-    /// Per-file note codec.
-    pub(crate) notes: N,
-}
-
-/// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<R, N> {
-    /// Injected collaborators for manifest reading and note decoding.
-    ports: ProjectPorts<R, N>,
-}
-
-impl<R, N> ProjectContract<R, N>
+impl<A> ReadMatchingServicePort for A
 where
-    R: ManifestReaders,
-    N: NotesPort,
+    A: ManifestReadingOutboundPort,
 {
-    /// Builds `ProjectContract` from its injected ports.
-    #[must_use = "returns a value that should be used by the caller"]
-    pub(crate) const fn new(ports: ProjectPorts<R, N>) -> Self {
-        Self { ports }
+    fn read_matching(
+        &self,
+        candidates: &[FilePath],
+        file_name: Option<NameText<'_>>,
+        manifest: &ManifestFile,
+        facts: &mut Vec<Fact>,
+        refused: &mut Vec<Refused>,
+    ) {
+        if !self
+            .claims()
+            .iter()
+            .any(|name| Some(<&str>::from(*name)) == file_name.map(<&str>::from))
+        {
+            return;
+        }
+        match self.declared(ManifestRequest {
+            manifest,
+            candidates,
+        }) {
+            Ok(declared) => facts.push(Fact {
+                manifest: ManifestPath(manifest.path.as_ref().to_owned().into()),
+                about: self.about(manifest),
+                declared,
+            }),
+            Err(error) => {
+                if !refused.iter().any(|entry| entry.path == manifest.path) {
+                    refused.push(Refused {
+                        path: manifest.path.clone(),
+                        reason: ToolMessage::from(error.to_string()),
+                    });
+                }
+            }
+        }
     }
 }
 
-impl<R, N> ProjectUseCase for ProjectContract<R, N>
+/// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
+pub(super) struct ProjectUseCaseImpl<I, Ports> {
+    /// The instrument kit supplied by the language composition root.
+    instruments: I,
+    /// Injected collaborators for manifest reading and note decoding.
+    ports: Ports,
+}
+
+impl<I, Ports> ProjectUseCaseImpl<I, Ports> {
+    /// Builds the project reader from its injected ports.
+    #[must_use = "returns a value that should be used by the caller"]
+    pub(super) const fn new(instruments: I, ports: Ports) -> Self {
+        Self { instruments, ports }
+    }
+}
+
+impl<I, Npm, Pnpm, Bun, Config, N, M, P, C, L, X, F> ProviderServicePort
+    for ProjectUseCaseImpl<I, ProjectPorts<Npm, Pnpm, Bun, Config, N, M, P, C, L, X, F>>
 where
-    R: ManifestReaders,
-    N: NotesPort,
+    I: Instruments,
+    Npm: ManifestReadingOutboundPort + 'static,
+    Pnpm: ManifestReadingOutboundPort + 'static,
+    Bun: ManifestReadingOutboundPort + 'static,
+    Config: ManifestReadingOutboundPort + 'static,
+    N: NotesOutboundPort,
+    M: ManifestsServicePort<Instruments = I>,
+    P: PackagesServicePort<Instruments = I>,
+    C: CatalogsServicePort + Send + Sync,
+    L: LinksServicePort + Send + Sync,
+    X: ProjectContextServicePort + Send + Sync,
+    F: FilesServicePort + Send + Sync,
 {
     type Derived = Linked;
+    type PerFile = NoPerFileProject;
+
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+        PerFileHandle::Unsupported
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
-        self.ports.readers.manifests()
+        TYPESCRIPT_MANIFESTS
     }
 
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
-        FilesService.primary_role_from_manifests(path, self.manifests().iter().copied())
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                // Preserve the published clock ID across implementation renames.
+                stringify!(ProjectContract.primary_role)
+            )),
+            || {
+                self.ports
+                    .files
+                    .primary_role_from_manifests(path, self.manifests().iter().copied())
+            },
+        )
     }
 
-    fn project_entries(&self, _request: &ProjectRequest, _entries: &mut ProjectEntries) {}
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
+        ProjectEntrySource::Absent
     }
 
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Ok(Resolved {
-            observed_entries: ProjectContextService.receipt(observed),
-            refused: Vec::new(),
-            unlisted: Vec::new(),
-            consulted: Vec::new(),
-            derived: (),
-        })
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
+        self.ports.context.receipt(observed)
     }
 
-    fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<Linked>, ProjectError> {
-        if !request
-            .wanted
-            .iter()
-            .any(|each| ManifestsService.relations().contains(each))
-        {
-            return Ok(Resolved {
-                observed_entries: ProjectContextService.receipt(&request.observed_entries),
-                refused: Vec::new(),
-                unlisted: Vec::new(),
-                consulted: Vec::new(),
-                derived: Linked::default(),
-            });
-        }
+    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Linked>, ProjectError> {
         let mut packages = PackageSet::default();
         let candidates: Vec<FilePath> = request
             .manifests
@@ -134,14 +187,44 @@ where
             .map(|manifest| manifest.path.clone())
             .collect();
         let mut facts = Vec::new();
-        self.ports.readers.read_all(
-            &candidates,
-            &request.manifests,
-            &mut facts,
-            &mut packages.refused,
-        );
-        packages.entries = PackagesService.assembled(facts);
-        let unresolved = CatalogsService.resolved(&mut packages);
+        for manifest in request.manifests {
+            let file_name = manifest
+                .path
+                .as_ref()
+                .rsplit(SEPARATOR)
+                .next()
+                .map(NameText::from);
+            self.ports.npm.read_matching(
+                &candidates,
+                file_name,
+                manifest,
+                &mut facts,
+                &mut packages.refused,
+            );
+            self.ports.pnpm.read_matching(
+                &candidates,
+                file_name,
+                manifest,
+                &mut facts,
+                &mut packages.refused,
+            );
+            self.ports.bun.read_matching(
+                &candidates,
+                file_name,
+                manifest,
+                &mut facts,
+                &mut packages.refused,
+            );
+            self.ports.tsconfig.read_matching(
+                &candidates,
+                file_name,
+                manifest,
+                &mut facts,
+                &mut packages.refused,
+            );
+        }
+        packages.entries = self.ports.packages.assembled(facts);
+        let unresolved = self.ports.catalogs.resolved(&mut packages);
         packages.refused.extend(unresolved);
         packages
             .entries
@@ -150,20 +233,16 @@ where
             .refused
             .sort_by(|left, right| left.path.as_ref().cmp(right.path.as_ref()));
         let refused = packages.refused.clone();
-        let links_wanted = request
-            .wanted
-            .iter()
-            .any(|each| matches!(each, Relation::SourceDependency | Relation::AnalyzedSource));
-        let derived = if links_wanted {
+        let derived = if self.ports.manifests.links_demand(request.wanted) == LinksDemand::Needed {
             let mut notes = Vec::with_capacity(request.notes.len());
-            for bytes in &request.notes {
+            for &bytes in request.notes {
                 if let Ok(note) = self.ports.notes.note_in(bytes) {
                     notes.push(Some(note));
                 } else {
                     notes.push(None);
                 }
             }
-            LinksService.linked(&request.files, &notes, packages)
+            self.ports.links.linked(request.files, &notes, packages)
         } else {
             Linked {
                 packages,
@@ -171,7 +250,7 @@ where
             }
         };
         Ok(Resolved {
-            observed_entries: ProjectContextService.receipt(&request.observed_entries),
+            observed_entries: self.receipt(request.observed_entries).to_vec(),
             refused,
             unlisted: Vec::new(),
             consulted: Vec::new(),
@@ -179,41 +258,87 @@ where
         })
     }
 
-    fn package_dependency(
+    fn package_dependency<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::PackageDependency, Linked>> {
-        reads_manifests::<PackageDependencyItem>()
+    ) -> Support<ManifestReader<PackageDependency, Linked, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(PhantomData::<(PackageDependencyItem, Worker)>)
     }
 
-    fn workspace_member(&self) -> Support<ManifestReader<ryo_language::WorkspaceMember, Linked>> {
-        reads_manifests::<WorkspaceMemberItem>()
+    fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, Linked, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(PhantomData::<(WorkspaceMemberItem, Worker)>)
     }
 
-    fn manifest_diagnostic(
+    fn manifest_diagnostic<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, Linked>> {
-        reads_manifests::<ManifestDiagnosticItem>()
+    ) -> Support<ManifestReader<ManifestDiagnostic, Linked, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(PhantomData::<(ManifestDiagnosticItem, Worker)>)
     }
 
-    fn module_identity(&self) -> Support<ManifestReader<ryo_language::ModuleIdentity, Linked>> {
-        absent(AbsenceCause::NotYetRead)
+    fn module_identity<Worker>(&self) -> Support<ManifestReader<ModuleIdentity, Linked, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(AbsenceCause::NotYetRead)
     }
 
-    fn project_namespace_membership(
+    fn project_namespace_membership<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, Linked>> {
-        absent(AbsenceCause::NotYetRead)
+    ) -> Support<ManifestReader<ProjectNamespaceMembership, Linked, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(AbsenceCause::NotYetRead)
     }
 
-    fn file_package(&self) -> Support<ManifestReader<ryo_language::FilePackage, Linked>> {
-        reads_manifests::<FilePackageItem>()
+    fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Linked, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(PhantomData::<(FilePackageItem, Worker)>)
     }
 
-    fn source_dependency(&self) -> Support<ManifestReader<ryo_language::SourceDependency, Linked>> {
-        reads_manifests::<SourceDependencyItem>()
+    fn source_dependency<Worker>(&self) -> Support<ManifestReader<SourceDependency, Linked, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(PhantomData::<(SourceDependencyItem, Worker)>)
     }
 
-    fn analyzed_source(&self) -> Support<ManifestReader<ryo_language::AnalyzedSource, Linked>> {
-        reads_manifests::<AnalyzedSourceItem>()
+    fn analyzed_source<Worker>(&self) -> Support<ManifestReader<AnalyzedSource, Linked, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(PhantomData::<(AnalyzedSourceItem, Worker)>)
     }
+}
+
+impl<R: RelationsItem, D, I> ManifestRoute<R, D, I> for TypeScriptManifests
+where
+    CatalogMembership: From<[R; 0]>,
+    ProjectFileRows: RowsServicePort<R::Row>,
+{
+    const ROUTE: Option<ManifestReader<R, D, I>> = None;
+}
+
+impl<P, I: ManifestServicePort> ManifestPlan<P, I> for TypeScriptManifests
+where
+    P: ProviderServicePort<Derived = Linked, PerFile = NoPerFileProject>,
+{
+    type AnalyzedSource = AnalyzedSourceItem;
+    type FilePackage = FilePackageItem;
+    type ManifestDiagnostic = ManifestDiagnosticItem;
+    type ModuleIdentity = Self;
+    type PackageDependency = PackageDependencyItem;
+    type ProjectNamespaceMembership = Self;
+    type SourceDependency = SourceDependencyItem;
+    type WorkspaceMember = WorkspaceMemberItem;
 }

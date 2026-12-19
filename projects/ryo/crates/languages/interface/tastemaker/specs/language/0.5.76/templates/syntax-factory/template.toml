@@ -1,0 +1,23 @@
+description = "Bind the syntax component to its shared walk contract."
+why = "The caller can select a substitute only through the same trait implemented by the private component."
+content = '''
+pub(crate) fn new<I: ryo_language::Instruments, C: ryo_language::CellsServicePort>(instruments: I, cells: C) -> impl ryo_language::walk::concepts::syntax::interface::SyntaxServicePort {
+    super::service::SyntaxService::new(instruments, cells)
+}
+'''
+[given]
+file = "factory.rs"
+
+[[scenarios]]
+id = "shared"
+scenario = "The private factory returns the shared contract."
+given.files.'factory.rs' = '''
+pub(crate) fn new<I: ryo_language::Instruments, C: ryo_language::CellsServicePort>(instruments: I, cells: C) -> impl ryo_language::walk::concepts::syntax::interface::SyntaxServicePort {
+    super::service::SyntaxService::new(instruments, cells)
+}
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "The implementation needs its own constructor."
+then.findings = [{ rule = "syntax-factory#count", path = "." }]

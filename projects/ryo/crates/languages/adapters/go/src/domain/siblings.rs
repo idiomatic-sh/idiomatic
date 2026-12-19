@@ -1,7 +1,8 @@
 //! The go domain's `siblings` concept: where an element stands among the children of its parent, trivia left out.
 
+pub(crate) mod factory;
 pub(crate) mod interface;
-pub(crate) mod service;
+mod service;
 pub(crate) mod types;
 
 #[cfg(test)]

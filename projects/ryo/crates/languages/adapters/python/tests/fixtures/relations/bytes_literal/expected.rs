@@ -1,5 +1,5 @@
 // Decoded octets use hexadecimal, not their original spelling.
-use super::super::contract::{
+use super::super::reading::{
     BytesLiteralExpectedRow, Expected, expected_rows, file, name, node, span,
 };
 /// Independently specified complete decoded rows.

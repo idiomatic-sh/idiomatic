@@ -1,6 +1,17 @@
 //! Plain internal types owned by the on-disk `cache` adapter.
 
-use crate::outbound::cache::types::{CacheOutcome, Kept, KeptRecord};
+use crate::outbound::cache::types::{CacheFailure, CacheOutcome, Kept, KeptRecord};
+
+/// Domain classification of decoding an existing `findings.bin` during `keep`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum ExistingStoreDecode {
+    /// Existing store matched the active build and decoded cleanly.
+    Valid(Kept),
+    /// Existing store was validly framed for a different build and may be replaced.
+    OtherBuild,
+    /// Existing store was corrupt and must not be silently overwritten.
+    Corrupt(CacheFailure),
+}
 
 /// Result of attempting to read raw bytes from `findings.bin`.
 #[derive(Clone, Debug, PartialEq, Eq)]

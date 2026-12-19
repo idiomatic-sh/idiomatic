@@ -1,20 +1,20 @@
 //! Contract for the `siblings` domain concept.
 
-use super::types::{Match, Standing, Triviality, WantedSibling};
+use super::types::{DeclarationPart, Match, Standing, Triviality, WantedSibling};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Count, Position};
-
+use ryo_language::Count;
+use ryo_language::Position;
 /// Operations for inspecting non-trivia siblings of a walked Go syntax tree element.
-pub(crate) trait Siblings {
+pub(crate) trait SiblingsServicePort {
     /// Classifies `each` as trivia or significant.
     fn triviality(&self, each: Kind) -> Triviality;
     /// Classifies whether `each` matches `wanted`.
     fn matching(&self, wanted: WantedSibling, each: Kind) -> Match;
     /// Iterates non-trivia siblings of `at` (including `at`).
     fn siblings<'a>(
-        &self,
+        &'a self,
         tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;
@@ -32,4 +32,6 @@ pub(crate) trait Siblings {
     fn last(&self, tree: &WalkedTree<'_>, at: Position) -> Standing;
     /// Returns the opening delimiter token of a field list, if any.
     fn opening(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Token>;
+    /// Distinguish each name from a type following the name list.
+    fn name_or_type(&self, tree: &WalkedTree<'_>, at: Position) -> DeclarationPart;
 }

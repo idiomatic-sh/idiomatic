@@ -1,10 +1,11 @@
 //! What every `notes` adapter must pass.
-
 use super::super::errors::NotesError;
-use super::super::interface::NotesPort;
-use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
+use super::super::interface::NotesOutboundPort;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Matched, Word};
 use crate::domain::fact_notes::types::{Note, NoteFlag};
-use ryo_language::Bytes;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 
 /// What a row of the contract asks of an adapter.
 #[derive(Clone, Copy, Debug)]
@@ -33,13 +34,17 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("no_bytes_hold_no_note"),
         word: Word::Refuses,
         input: || Probe::NoNote,
-        expect: Expect::Refusal(|error| selects(Matched(matches!(error, NotesError::NotANote)))),
+        expect: Expect::Refusal(|error| {
+            cases::selects(Matched(matches!(error, NotesError::NotANote)))
+        }),
     },
     Case {
         name: CaseName("bytes_that_are_not_a_note_hold_none"),
         word: Word::Refuses,
         input: || Probe::NotANote,
-        expect: Expect::Refusal(|error| selects(Matched(matches!(error, NotesError::NotANote)))),
+        expect: Expect::Refusal(|error| {
+            cases::selects(Matched(matches!(error, NotesError::NotANote)))
+        }),
     },
     Case {
         name: CaseName("writing_a_note_replaces_what_the_room_held"),
@@ -59,11 +64,11 @@ fn shown(present: bool) -> Result<Value, NotesError> {
 }
 
 /// Puts `probe` to `adapter` and says what it answered.
-fn answer(adapter: &impl NotesPort, probe: Probe) -> Result<Value, NotesError> {
+fn answer(adapter: &impl NotesOutboundPort, probe: Probe) -> Result<Value, NotesError> {
     match probe {
-        Probe::NoNote => adapter.note_in(&Bytes::default()).map(|_| SOMETHING),
+        Probe::NoNote => adapter.note_in(ByteSlice::from(&[][..])).map(|_| SOMETHING),
         Probe::NotANote => adapter
-            .note_in(&Bytes::from(vec![2, 0, 0]))
+            .note_in(ByteSlice::from(&[2, 0, 0][..]))
             .map(|_| SOMETHING),
         Probe::Replaces => {
             let mut room = Bytes::from(vec![9, 9, 9, 9, 9, 9, 9, 9]);
@@ -75,7 +80,7 @@ fn answer(adapter: &impl NotesPort, probe: Probe) -> Result<Value, NotesError> {
                 },
                 &mut room,
             );
-            let raw: &[u8] = room.as_slice().into();
+            let raw: &[u8] = room.as_ref();
             shown(!raw.is_empty() && raw != [9, 9, 9, 9, 9, 9, 9, 9])
         }
     }
@@ -86,7 +91,8 @@ fn answer(adapter: &impl NotesPort, probe: Probe) -> Result<Value, NotesError> {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl NotesPort) {
-    run(CASES, Word::Succeeds, |probe| answer(adapter, probe));
-    run(CASES, Word::Refuses, |probe| answer(adapter, probe));
+pub(crate) fn check(adapter: &impl NotesOutboundPort) {
+    cases::run(CASES, Word::Succeeds, |probe| answer(adapter, probe));
+    cases::run(CASES, Word::Refuses, |probe| answer(adapter, probe));
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

@@ -1,21 +1,44 @@
-//! Implementation of `Packages`: pure repository package edges and nearest-package file ownership.
-
+//! Assemble manifest facts and project repository package edges and ownership.
 use super::constants::{CURRENT, EMPTY, PACKAGE, PARENT, SEPARATOR, UNRESOLVED_CATALOG};
-use super::interface::Packages;
+use super::interface::{
+    CombineDeclarationsServicePort, ManifestPathsServicePort, PackageLocationsServicePort,
+    PackagesServicePort, RelativePathsServicePort,
+};
 use super::types::{
-    Containment, Declared, Dependency, Diagnosed, Directory, Fact, ManifestKind, ManifestPath,
-    Package, PackageName, PackageProjection, PackageSet, ReadAs, RepositoryPath, Requirement,
+    Containment, Dependency, Diagnosed, Directory, Fact, ManifestKind, ManifestPath, Package,
+    PackageName, PackageProjection, PackageSet, PackageView, ReadAs, RepositoryPath, Requirement,
     Stage, Version,
 };
-use ryo_language::{
-    ByteSlice, DependencyKind, DependencyOrigin, FileId, FilePackageRow, FilePath, NO_FILE,
-    NameText, Optionality, Refused, Symbol, SymbolTable as _, SymbolTableService, Symbols,
-    ToolMessage, WorkspaceMemberRow,
-};
+use ryo_language::DependencyKind;
+use ryo_language::DependencyOrigin;
+use ryo_language::FileId;
+use ryo_language::FilePackageRow;
+use ryo_language::Instruments;
+use ryo_language::Optionality;
+use ryo_language::PointName;
+use ryo_language::WorkspaceMemberRow;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::manifest::types::Refused;
 
-/// Stateless service implementing `Packages`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct PackagesService;
+/// Assemble declarations using the policy selected by the project.
+#[derive(Clone, Debug)]
+pub(super) struct PackagesService<I, D> {
+    /// Measuring kit supplied by the project.
+    instruments: I,
+    /// Rules for combining facts from multiple manifests.
+    declarations: D,
+}
+
+impl<I: Instruments, D> PackagesService<I, D> {
+    /// Bind the project dependencies once.
+    pub(super) const fn new(instruments: I, declarations: D) -> Self {
+        Self {
+            instruments,
+            declarations,
+        }
+    }
+}
 
 /// Override spec replacing `name` for `package`, read from the workspace root or standalone manifest.
 fn replacement_of(packages: &PackageSet, package: &Package, name: &PackageName) -> Version {
@@ -35,15 +58,49 @@ fn replacement_of(packages: &PackageSet, package: &Package, name: &PackageName) 
         .unwrap_or_else(|| Version(Box::default()))
 }
 
-impl Packages for PackagesService {
+/// Directory containing the file, empty for files at the repository root.
+fn directory(path: RepositoryPath<'_>) -> Directory<'_> {
+    Directory(
+        path.0
+            .rsplit_once(SEPARATOR)
+            .map_or(EMPTY, |(directory, _)| directory),
+    )
+}
+
+/// Check directory boundaries so a sibling with a shared prefix stays outside.
+fn within(directory: Directory<'_>, path: RepositoryPath<'_>) -> Containment {
+    if directory.0.is_empty()
+        || path
+            .0
+            .strip_prefix(directory.0)
+            .is_some_and(|rest| rest.starts_with(SEPARATOR))
+    {
+        Containment::Inside
+    } else {
+        Containment::Outside
+    }
+}
+
+/// Distinguish a package manifest from a configuration file.
+fn is_package(path: RepositoryPath<'_>) -> ManifestKind {
+    if path.0.rsplit(SEPARATOR).next() == Some(PACKAGE) {
+        ManifestKind::Package
+    } else {
+        ManifestKind::Configuration
+    }
+}
+
+impl<I, D> PackageLocationsServicePort for PackagesService<I, D> {
     fn directory<'a>(&self, path: RepositoryPath<'a>) -> Directory<'a> {
-        Directory(
-            path.0
-                .rsplit_once(SEPARATOR)
-                .map_or(EMPTY, |(directory, _)| directory),
-        )
+        directory(path)
     }
 
+    fn within(&self, directory: Directory<'_>, path: RepositoryPath<'_>) -> Containment {
+        within(directory, path)
+    }
+}
+
+impl<I, D> RelativePathsServicePort for PackagesService<I, D> {
     fn relative(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> ManifestPath {
         if path.0.starts_with(SEPARATOR) {
             return ManifestPath(path.0.into());
@@ -68,93 +125,78 @@ impl Packages for PackagesService {
         }
         ManifestPath(parts.join(&SEPARATOR.to_string()).into())
     }
+}
 
+impl<I, D> ManifestPathsServicePort for PackagesService<I, D> {
     fn is_package(&self, path: RepositoryPath<'_>) -> ManifestKind {
-        if path.0.rsplit(SEPARATOR).next() == Some(PACKAGE) {
-            ManifestKind::Package
-        } else {
-            ManifestKind::Configuration
-        }
+        is_package(path)
     }
+}
 
-    fn within(&self, directory: Directory<'_>, path: RepositoryPath<'_>) -> Containment {
-        if directory.0.is_empty()
-            || path
-                .0
-                .strip_prefix(directory.0)
-                .is_some_and(|rest| rest.starts_with(SEPARATOR))
-        {
-            Containment::Inside
-        } else {
-            Containment::Outside
-        }
+/// Find the closest enclosing package by directory length.
+fn owner<'a>(packages: &'a PackageSet, path: RepositoryPath<'_>) -> Option<&'a Package> {
+    packages
+        .entries
+        .iter()
+        .filter(|package| {
+            is_package(RepositoryPath(&package.manifest.0)) == ManifestKind::Package
+                && within(directory(RepositoryPath(&package.manifest.0)), path)
+                    == Containment::Inside
+        })
+        .max_by_key(|package| directory(RepositoryPath(&package.manifest.0)).0.len())
+}
+
+/// Find the file number assigned to a listed manifest.
+fn file(files: &[FilePath], path: &ManifestPath) -> Option<FileId> {
+    let place = files.iter().position(|file| file.as_ref() == &*path.0)?;
+    match u32::try_from(place) {
+        Ok(number) => Some(FileId::from(number)),
+        Err(_) => None,
     }
+}
 
-    fn owner<'a>(&self, packages: &'a PackageSet, path: RepositoryPath<'_>) -> Option<&'a Package> {
-        packages
-            .entries
-            .iter()
-            .filter(|package| {
-                self.is_package(RepositoryPath(&package.manifest.0)) == ManifestKind::Package
-                    && self.within(self.directory(RepositoryPath(&package.manifest.0)), path)
-                        == Containment::Inside
-            })
-            .max_by_key(|package| self.directory(RepositoryPath(&package.manifest.0)).0.len())
-    }
-
-    fn file(&self, files: &[FilePath], path: &ManifestPath) -> Option<FileId> {
-        let place = files.iter().position(|file| file.as_ref() == &*path.0)?;
-        match u32::try_from(place) {
-            Ok(number) => Some(FileId::from(number)),
-            Err(_) => None,
-        }
-    }
-
-    fn diagnoses_in(&self, files: &[FilePath], packages: &PackageSet) -> Vec<Diagnosed> {
+impl From<PackageView<'_>> for Vec<Diagnosed> {
+    fn from(view: PackageView<'_>) -> Self {
+        let PackageView { packages, files } = view;
         packages
             .refused
             .iter()
             .filter_map(|refused| {
                 let raw_path = refused.path.as_ref();
-                self.file(files, &ManifestPath(raw_path.into()))
-                    .map(|at| Diagnosed {
-                        file: at,
-                        read_as: ReadAs(
-                            raw_path.rsplit(SEPARATOR).next().unwrap_or_default().into(),
-                        ),
-                        stage: if refused.reason.as_ref().starts_with(UNRESOLVED_CATALOG) {
-                            Stage::Validation
-                        } else {
-                            Stage::Parse
-                        },
-                        reason: refused.reason.clone(),
-                    })
+                file(files, &ManifestPath(raw_path.into())).map(|at| Diagnosed {
+                    file: at,
+                    read_as: ReadAs(raw_path.rsplit(SEPARATOR).next().unwrap_or_default().into()),
+                    stage: if refused.reason.as_ref().starts_with(UNRESOLVED_CATALOG) {
+                        Stage::Validation
+                    } else {
+                        Stage::Parse
+                    },
+                    reason: refused.reason.clone(),
+                })
             })
             .collect()
     }
+}
 
-    fn dependencies(
-        &self,
-        files: &[FilePath],
-        packages: &PackageSet,
-    ) -> PackageProjection<Dependency> {
+impl From<PackageView<'_>> for PackageProjection<Dependency> {
+    fn from(view: PackageView<'_>) -> Self {
+        let PackageView { packages, files } = view;
         let mut rows = Vec::new();
         let mut refused = packages.refused.clone();
         for package in &packages.entries {
-            if self.is_package(RepositoryPath(&package.manifest.0)) == ManifestKind::Package {
+            if is_package(RepositoryPath(&package.manifest.0)) == ManifestKind::Package {
                 for requirement in package
                     .declared
                     .requirements
                     .iter()
                     .filter(|requirement| requirement.catalog.is_none())
                 {
-                    let Some(source) = self.file(files, &package.manifest) else {
+                    let Some(source) = file(files, &package.manifest) else {
                         continue;
                     };
                     let replacement = replacement_of(packages, package, &requirement.package);
                     let found = packages.entries.iter().find(|candidate| {
-                        self.is_package(RepositoryPath(&candidate.manifest.0))
-                            == ManifestKind::Package
+                        is_package(RepositoryPath(&candidate.manifest.0)) == ManifestKind::Package
                             && requirement.target.as_ref().map_or_else(
                                 || candidate.declared.name.as_ref() == Some(&requirement.package),
                                 |path| path == &candidate.manifest,
@@ -163,13 +205,13 @@ impl Packages for PackagesService {
                     let Some(target) = found else {
                         rows.push(Dependency {
                             source,
-                            target: NO_FILE,
+                            target: FileId::NO_FILE,
                             requirement: requirement.clone(),
                             replacement,
                         });
                         continue;
                     };
-                    if let Some(target_id) = self.file(files, &target.manifest) {
+                    if let Some(target_id) = file(files, &target.manifest) {
                         let mut requirement = requirement.clone();
                         if let Some(name) = &target.declared.name {
                             requirement.package = name.clone();
@@ -185,13 +227,11 @@ impl Packages for PackagesService {
             }
             for reference in &package.declared.references {
                 if let (Some(source), Some(target)) = (
-                    self.owner(packages, RepositoryPath(&package.manifest.0)),
-                    self.owner(packages, RepositoryPath(&reference.0)),
+                    owner(packages, RepositoryPath(&package.manifest.0)),
+                    owner(packages, RepositoryPath(&reference.0)),
                 ) && source.manifest != target.manifest
-                    && let (Some(source_id), Some(target_id)) = (
-                        self.file(files, &source.manifest),
-                        self.file(files, &target.manifest),
-                    )
+                    && let (Some(source_id), Some(target_id)) =
+                        (file(files, &source.manifest), file(files, &target.manifest))
                 {
                     let Some(name) = &target.declared.name else {
                         refused.push(Refused {
@@ -227,8 +267,11 @@ impl Packages for PackagesService {
         }
         PackageProjection { rows, refused }
     }
+}
 
-    fn members(&self, files: &[FilePath], packages: &PackageSet) -> Vec<WorkspaceMemberRow> {
+impl From<PackageView<'_>> for Vec<WorkspaceMemberRow> {
+    fn from(view: PackageView<'_>) -> Self {
+        let PackageView { packages, files } = view;
         packages
             .entries
             .iter()
@@ -242,31 +285,48 @@ impl Packages for PackagesService {
                         return None;
                     }
                     Some(WorkspaceMemberRow {
-                        workspace: self.file(files, &package.manifest)?,
-                        package: self.file(files, member)?,
+                        workspace: file(files, &package.manifest)?,
+                        package: file(files, member)?,
                     })
                 })
             })
             .collect()
     }
+}
 
-    fn combined(&self, mut left: Declared, right: Declared) -> Declared {
-        left.name = left.name.or(right.name);
-        left.members.extend(right.members);
-        left.members.sort();
-        left.members.dedup();
-        left.requirements.extend(right.requirements);
-        left.references.extend(right.references);
-        left.catalogs.default.0.extend(right.catalogs.default.0);
-        left.catalogs.named.extend(right.catalogs.named);
-        left.base_url = left.base_url.or(right.base_url);
-        left.aliases.extend(right.aliases);
-        left.extends.extend(right.extends);
-        left.overrides.extend(right.overrides);
-        left
+impl From<PackageView<'_>> for Vec<FilePackageRow> {
+    fn from(view: PackageView<'_>) -> Self {
+        let PackageView { packages, files } = view;
+        files
+            .iter()
+            .enumerate()
+            .filter_map(|(index, path)| {
+                let package = owner(packages, RepositoryPath(path.as_ref()))?;
+                let Ok(number) = u32::try_from(index) else {
+                    return None;
+                };
+                Some(FilePackageRow {
+                    path: FileId::from(number),
+                    package: file(files, &package.manifest)?,
+                })
+            })
+            .collect()
     }
+}
+
+impl<I: Instruments, D: CombineDeclarationsServicePort> PackagesServicePort
+    for PackagesService<I, D>
+{
+    type Instruments = I;
+    type Declarations = D;
 
     fn assembled(&self, facts: Vec<Fact>) -> Vec<Package> {
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            // Preserve the recorded point across the service migration.
+            stringify!(PackageAssembler.assembled)
+        )));
         let (own, foreign): (Vec<_>, Vec<_>) = facts
             .into_iter()
             .partition(|fact| fact.manifest == fact.about);
@@ -277,8 +337,9 @@ impl Packages for PackagesService {
                 .find(|package| package.manifest == fact.about)
             {
                 Some(package) => {
-                    package.declared =
-                        self.combined(std::mem::take(&mut package.declared), fact.declared);
+                    package.declared = self
+                        .declarations
+                        .combined(std::mem::take(&mut package.declared), fact.declared);
                 }
                 None if fact.manifest == fact.about => packages.push(Package {
                     manifest: fact.about,
@@ -287,38 +348,7 @@ impl Packages for PackagesService {
                 None => {}
             }
         }
+        self.instruments.leave(start, &[]);
         packages
-    }
-
-    fn ownership(&self, files: &[FilePath], packages: &PackageSet) -> Vec<FilePackageRow> {
-        files
-            .iter()
-            .enumerate()
-            .filter_map(|(index, path)| {
-                let package = self.owner(packages, RepositoryPath(path.as_ref()))?;
-                let Ok(number) = u32::try_from(index) else {
-                    return None;
-                };
-                Some(FilePackageRow {
-                    path: FileId::from(number),
-                    package: self.file(files, &package.manifest)?,
-                })
-            })
-            .collect()
-    }
-
-    fn named(&self, symbols: &mut Symbols, name: &PackageName) -> Symbol {
-        SymbolTableService.intern_derived(
-            symbols,
-            ByteSlice::from(&[][..]),
-            NameText::from(name.0.as_ref()),
-        )
-    }
-
-    fn projected<Row>(&self, packages: &PackageSet, rows: Vec<Row>) -> PackageProjection<Row> {
-        PackageProjection {
-            rows,
-            refused: packages.refused.clone(),
-        }
     }
 }

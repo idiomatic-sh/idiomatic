@@ -1,15 +1,29 @@
-//! What every `syntax` adapter must pass, restated over `FileTree` and `FileTreeWriter`.
-
-use super::super::interface::SyntaxPort;
-use super::super::types::{DecodeRequest, SyntaxSource};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+//! What every `syntax` adapter must pass, restated over `FileColumns` and the `TreeRead` writer.
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{Decodings, ParserScratch};
+use crate::domain::file_view::types::Decodings;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_of;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Count, FileTree, Position, TreeRead as _};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::Count;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::Position;
+use ryo_language::SyntaxAcceptance;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use strum::EnumCount as _;
 
 /// What a row of the contract is given: TOML text.
@@ -35,45 +49,65 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-/// Parses `text` through `adapter` into a finished `FileTree`.
+/// Construct a request for an ordinary TOML file.
+pub(crate) fn request(source: &[u8]) -> WalkRequest<'_> {
+    WalkRequest {
+        path: SourcePath::from("a.toml"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(source),
+        fields: FieldRequest::Wanted,
+    }
+}
+
+/// Bind this visit's writer and parser buffers before reading the input.
+pub(crate) fn read<I, S>(
+    parser: &S,
+    writer: &mut impl TreeRead,
+    request: &WalkRequest<'_>,
+    scratch: &mut S::Scratch,
+) where
+    I: Instruments,
+    S: SyntaxReadServicePort<I>,
+{
+    S::Reader::from((parser, writer, scratch))
+        .read(request)
+        .expect("recoverable TOML errors produce diagnostics");
+}
+
+/// Parses `text` through `adapter` into a finished `FileColumns`.
 ///
 /// # Panics
 ///
-/// Panics if `adapter.walk` returns `Err`.
-#[must_use = "returns the finished FileTree produced by the syntax adapter"]
-pub(crate) fn tree_of(adapter: &impl SyntaxPort, text: &[u8]) -> FileTree {
-    let mut tree = FileTree::default();
+/// Panics if `the syntax reader` returns `Err`.
+#[must_use = "returns the finished FileColumns produced by the syntax adapter"]
+pub(crate) fn tree_of(
+    adapter: &impl SyntaxReadServicePort<QuietKit>,
+    text: &[u8],
+) -> impl TreeRead {
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT);
-    let mut writer = ryo_language::writer(&mut tree, kind_count);
-    let mut decodings = Decodings::default();
-    let mut scratch = ParserScratch::default();
-    let walked = adapter.read(
-        SyntaxSource(text),
-        DecodeRequest::ScalarsAndKeys,
-        &mut decodings,
-        &mut scratch,
-        &mut writer,
-    );
-    assert_eq!(walked, Ok(()), "syntax adapter walk must succeed");
-    let _finished = ryo_language::finished(&mut writer);
+    let writer = TreeRead::writer(&mut tree, kind_count);
+    let mut scratch = adapter.scratch();
+    read(adapter, writer, &request(text), &mut scratch);
+    let _finished = TreeRead::finished(writer).as_ref();
     tree
 }
 
 /// Whether `tree` is a pre-order tree: non-empty, root is its own parent, and every other element has an earlier parent.
-fn well_formed(tree: &FileTree) -> bool {
-    let count = usize::from(tree.element_count());
+fn well_formed(tree: &FileColumns) -> bool {
+    let count = usize::from(FileSummary::from(tree).elements);
     if count == 0 {
         return false;
     }
     let limit = u32::try_from(count).unwrap_or(u32::MAX);
     (0_u32..limit).all(|raw| {
         let pos = Position::from(raw);
-        let parent = tree.parent_of(pos);
-        let span = tree.span_of(pos);
+        let parent = Element::from((tree, pos)).parent;
+        let span = Element::from((tree, pos)).span;
         if raw == 0 {
             parent == pos
         } else {
-            let parent_span = tree.span_of(parent);
+            let parent_span = Element::from((tree, parent)).span;
             parent < pos && parent_span.start <= span.start && span.end <= parent_span.end
         }
     })
@@ -84,32 +118,118 @@ fn well_formed(tree: &FileTree) -> bool {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl SyntaxPort) {
-    run(CASES, Word::Succeeds, |text| {
-        Ok(well_formed(&tree_of(adapter, text.as_bytes())))
+pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch: AsRef<Decodings>>) {
+    cases::run(CASES, Word::Succeeds, |text| {
+        Ok(well_formed(tree_of(adapter, text.as_bytes()).as_ref()))
     });
+    check_reuse(adapter);
+    let tree = tree_of(adapter, b"bad");
+    assert_eq!(
+        FileSummary::from(tree.as_ref()).acceptance,
+        SyntaxAcceptance::Rejected
+    );
+    assert!(usize::from(FileSummary::from(tree.as_ref()).errors) > 0);
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
 /// Every element of the tree the adapter reads `source` into, in preorder: its kind and the text it spans.
 #[must_use = "returns preorder (kind, slice) pairs for the syntax adapter's tree"]
-pub(crate) fn elements_of(adapter: &impl SyntaxPort, source: &str) -> Vec<(Kind, String)> {
+pub(crate) fn elements_of(
+    adapter: &impl SyntaxReadServicePort<QuietKit>,
+    source: &str,
+) -> Vec<(Kind, String)> {
     let tree = tree_of(adapter, source.as_bytes());
     let mut out = Vec::new();
-    if usize::from(tree.element_count()) == 0 {
+    if usize::from(FileSummary::from(tree.as_ref()).elements) == 0 {
         return out;
     }
     let mut stack = vec![Position::from(0_u32)];
     while let Some(pos) = stack.pop() {
-        let span = tree.span_of(pos);
+        let span = Element::from((tree.as_ref(), pos)).span;
         let start = usize::try_from(u32::from(span.start)).unwrap_or(0);
         let end = usize::try_from(u32::from(span.end)).unwrap_or(0);
         out.push((
-            kind_of(tree.kind_of(pos)),
+            syntax_types::kind_of(Element::from((tree.as_ref(), pos)).kind),
             source.get(start..end).unwrap_or_default().to_owned(),
         ));
-        for &child in tree.children_of(pos).iter().rev() {
+        for &child in Element::from((tree.as_ref(), pos)).children.iter().rev() {
             stack.push(child);
         }
     }
     out
+}
+
+/// A malformed file between two assignments must not inherit decoded values or diagnostics.
+fn check_reuse(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch: AsRef<Decodings>>) {
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let mut scratch = adapter.scratch();
+    let assignment = [
+        (Kind::Node(Node::Toml), 0, 0, 5),
+        (Kind::Node(Node::Keyval), 0, 0, 5),
+        (Kind::Node(Node::Key), 1, 0, 1),
+        (Kind::Token(Token::UnquotedKey), 2, 0, 1),
+        (Kind::Token(Token::KeyvalSep), 1, 1, 2),
+        (Kind::Token(Token::BasicString), 1, 2, 5),
+    ];
+    let mut integer = assignment;
+    integer[0].3 = 3;
+    integer[1].3 = 3;
+    integer[5] = (Kind::Token(Token::Integer), 1, 2, 3);
+    let malformed = [
+        (Kind::Node(Node::Toml), 0, 0, 1),
+        (Kind::Extra(Extra::Error), 0, 0, 1),
+    ];
+    for (source, expected, acceptance, errors, decoded) in [
+        (
+            br#"a="x""#.as_slice(),
+            assignment.as_slice(),
+            SyntaxAcceptance::Accepted,
+            0_usize,
+            "x",
+        ),
+        (
+            b"\xff",
+            malformed.as_slice(),
+            SyntaxAcceptance::Rejected,
+            1,
+            "",
+        ),
+        (
+            b"a=1",
+            integer.as_slice(),
+            SyntaxAcceptance::Accepted,
+            0,
+            "1",
+        ),
+        (
+            br#"b="y""#,
+            assignment.as_slice(),
+            SyntaxAcceptance::Accepted,
+            0,
+            "y",
+        ),
+    ] {
+        let writer = TreeRead::writer(
+            &mut tree,
+            Count::from(Node::COUNT + Token::COUNT + Extra::COUNT),
+        );
+        read(adapter, writer, &request(source), &mut scratch);
+        let table = TreeRead::finished(writer).as_ref();
+        assert_eq!(FileSummary::from(table).acceptance, acceptance);
+        assert_eq!(usize::from(FileSummary::from(table).errors), errors);
+        assert_eq!(
+            usize::from(FileSummary::from(table).elements),
+            expected.len()
+        );
+        for (index, &(kind, parent, start, end)) in expected.iter().enumerate() {
+            let at = Position::from(u32::try_from(index).expect("small tree"));
+            assert_eq!(syntax_types::kind_of(Element::from((table, at)).kind), kind);
+            assert_eq!(u32::from(Element::from((table, at)).parent), parent);
+            assert_eq!(u32::from(Element::from((table, at)).span.start), start);
+            assert_eq!(u32::from(Element::from((table, at)).span.end), end);
+        }
+        let decodings = scratch.as_ref();
+        assert_eq!(decodings.text.0, decoded);
+        assert_eq!(decodings.places.len(), usize::from(!decoded.is_empty()));
+    }
 }

@@ -1,45 +1,31 @@
 //! The `visibility` relation of the language: the visibility an item, a field or a variant is written with, as written.
+use crate::domain::file_view::types::FileParts;
+use crate::domain::visibilities::interface::VisibilitiesServicePort;
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::interface::RustFill;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
-use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{collapsed, end, kind_bits, start};
-use crate::domain::syntax::types::Kind;
-use crate::domain::visibilities::interface::Visibilities as _;
-use crate::domain::visibilities::service::VisibilitiesService;
-use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Dictionary, ElementReads as _, ElementReadsService, Rows,
-    Visibility, VisibilityRow,
-};
+use ryo_language::Visibility;
 
 /// The reader implementing the `visibility` relation's rows.
-pub(crate) struct VisibilityItem;
+pub(super) struct VisibilityItem<I, W> {
+    /// Recorder selected by the worker.
+    instruments: I,
+    /// Writer for this relation.
+    writer: W,
+}
 
-impl RustFill for VisibilityItem {
-    type Relation = Visibility;
-
-    fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<VisibilityRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
-        let vis_kind = kind_bits(Kind::Node(Node::Visibility));
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
-            if ElementReadsService.kind_at(tree.elements, at) != vis_kind {
-                continue;
-            }
-            for declaration in VisibilitiesService.visible(&tree, at) {
-                let text = collapsed(&tree, symbols, at);
-                rows.write(VisibilityRow {
-                    occurrence: CellsService.node_id(tree.file, at),
-                    declaration: CellsService.node_id(tree.file, declaration),
-                    text: FileViewService.cell(text, symbols, tree.source, words),
-                    file: tree.file,
-                    span: ByteSpan {
-                        start: start(&tree, at),
-                        end: end(&tree, at),
-                    },
-                });
-            }
+impl<I, W> VisibilityItem<I, W> {
+    /// Bind the direct inputs for this reader at worker construction.
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
+        Self {
+            instruments,
+            writer,
         }
+    }
+}
+
+ryo_language::fills! {
+    VisibilityItem<I, W: VisibilitiesServicePort> => Visibility,
+    file<'f>(FileParts<'f>) |file, words, rows, _kit, owner| {
+        for row in owner.writer.visibility_rows(file,words) { rows.write(row); }
+
     }
 }

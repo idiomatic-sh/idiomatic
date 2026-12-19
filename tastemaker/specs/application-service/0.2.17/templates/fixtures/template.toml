@@ -1,0 +1,33 @@
+description = "Test support for an application operation."
+why = "The operation keeps shared inputs and port fakes together in its test build."
+content = '''
+//! Test support for {{ part }}.
+#![cfg(test)]
+compile_error!("TM: provide shared test inputs for {{ part }}");
+'''
+
+[params]
+part = { type = "identifier", from = "directory-name", description = "The operation name." }
+
+[given]
+file = "fixtures.rs"
+params = { part = "weigh" }
+
+[[scenarios]]
+id = "shared-input"
+scenario = "A test build provides a shared sample."
+given.files."fixtures.rs" = '''
+#![cfg(test)]
+pub(super) const SAMPLE: u32 = 8;
+'''
+
+[[scenarios]]
+id = "ungated-input"
+scenario = "A test input needs the test gate."
+given.files."fixtures.rs" = "pub(super) const SAMPLE: u32 = 8;"
+then.findings = [{ rule = "fixtures#template", path = "fixtures.rs" }]
+
+[[scenarios]]
+id = "fixtures-file-missing"
+scenario = "A requested operation fixture file must exist."
+then.findings = [{ rule = "fixtures#count", path = "." }]

@@ -1,13 +1,21 @@
 //! Verify physical graph reads through real file workers, including wide and reordered partition keys.
 #![cfg(test)]
+use crate::file_run::interface::FileSessionServicePort as _;
+use crate::run::interface::RunServicePort as _;
+use crate::test_tables::{PORTS, PortCall, TestTable};
+use crate::test_worker::Inputs;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
-    EdgeArguments, EdgeKeys, NodeTable, OperatorCall, OperatorFault, PlanInput, Run as _,
-    StepInputs, WorklistArguments,
-    test_tables::{PORTS, PortCall, Store, TestTable},
-    test_worker,
+    operands::types::EdgeKeys, operands::types::StepInputs,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::EdgeArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::WorklistArguments,
+    prepare::types::PlanInput, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn, WorkerShare};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
+use std::sync::Arc;
 
 fn names(words: &[&str]) -> Vec<ColumnName> {
     words.iter().map(|name| (*name).to_owned().into()).collect()
@@ -31,31 +39,32 @@ fn read(
     operation: &OperatorCall,
     sources_with_shapes: Vec<(Shape, TestTable)>,
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
-    use ryo_table::StoredRead as _;
     let (shapes, tables): (Vec<_>, Vec<_>) = sources_with_shapes.into_iter().unzip();
     let identities = tables
         .iter()
         .map(|table| {
             (
-                std::sync::Arc::as_ptr(table.as_ref()).addr(),
+                Arc::as_ptr(table.as_ref()).addr(),
                 usize::from(table.width()),
             )
         })
         .collect::<Vec<_>>();
     let sources = (0..u32::try_from(tables.len()).expect("fixture relation count"))
         .map(|index| PlanInput::Relation(index.into()));
-    let work = test_worker::restore(operation, sources, &shapes, tables, Off)?;
-    let mut inputs = test_worker::Inputs::<true>::from(work.input);
-    let mut buffers = crate::run::service::open(&Store::<true>::default(), WorkerShare(1.into()));
+    let work = test_worker::restore(
+        crate::run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
+        operation,
+        sources,
+        &shapes,
+        tables,
+        Off,
+    )?;
+    let mut inputs = Inputs::<_, true>::from(work.input);
+    let mut buffers = crate::test_dispatch::traced(&work.worker, Off);
     let mut context = work.context;
     let _prior = PORTS.replace(Some(Vec::new()));
-    let status = work.driver.run(
-        &work.plan,
-        work.node,
-        &mut buffers,
-        &mut inputs,
-        &mut context,
-    );
+    let status = buffers.file()(&mut inputs, &mut context).run(&work.plan, work.node);
     let trace = PORTS.take().expect("physical store observations");
     status?;
     for (address, width) in identities {
@@ -77,7 +86,7 @@ fn read(
             (0..u32::try_from(width).unwrap()).collect::<Vec<_>>()
         );
     }
-    match crate::run::service::table(&buffers, work.node) {
+    match buffers.table(work.node) {
         NodeTable::Materialized(table) => Ok(table.rows_as_words()),
         NodeTable::Empty => Ok(Vec::new()),
         NodeTable::Absent => Err(OperatorFault::NotRun),

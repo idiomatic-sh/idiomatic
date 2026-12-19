@@ -486,3 +486,7 @@ pub(super) const PY3_15: &[&str] = &[
     "profiling",
     "tomllib",
 ];
+
+/// The text `Python standard-library module catalog is unverified for this target release`.
+pub(crate) const UNVERIFIED_CATALOG: &str =
+    "Python standard-library module catalog is unverified for this target release";

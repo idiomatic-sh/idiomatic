@@ -2,7 +2,6 @@
 
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-
 /// Which siblings are counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WantedSibling {
@@ -41,4 +40,13 @@ pub(crate) enum Standing {
     Edge,
     /// It does not.
     Inside,
+}
+
+/// A child of a value specification before the initializer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeclarationPart {
+    /// A binding at the head or after a comma.
+    Name,
+    /// The type following the name list.
+    Type,
 }

@@ -1,17 +1,15 @@
 //! Plain data types and closed instrumentation vocabularies for `validate`.
-
 use super::constants::{
     OUTCOME_REFUSED, OUTCOME_UNCOMPILABLE, OUTCOME_UNKNOWN_KIND, OUTCOME_VALID, POINT_CHECK,
     POINT_JUDGE, POINT_KINDS, POINT_LOCATE, POINT_SUMMARY, POINT_VALIDATE,
 };
-use super::service::{attributed_origin, write_located_suffix, write_refused_query};
-use core::fmt;
-use instrumentation::{OutcomeName, PointName, outcome_literal, point_literal};
-use ryo_operators::{OperatorName, StepCount};
-use ryo_relations::{HostedRelation, RelationName};
-use ryo_ryoql::{
-    Attribution, BoundObservationInput, NamedRelationSchema, RefusedQuery, RyoQlQuery,
-};
+use instrumentation::{OutcomeName, PointName};
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::run::types::StepCount;
+use ryo_relations::description::types::{HostedRelation, RelationName};
+use ryo_ryoql::check::types::{BoundObservationInput, NamedRelationSchema, RefusedQuery};
+use ryo_ryoql::query_tokens::types::QueryOrigin;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 
 /// One query to validate, as the caller writes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,51 +39,36 @@ pub struct ValidateReport {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct RefusedDisplay<'a>(pub &'a RefusedQuery);
 
-impl fmt::Display for RefusedDisplay<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_refused_query(self.0, f)
-    }
-}
-
-/// Formatting wrapper appending the source and byte suffix once for named or traced attributions.
+/// Named or traced query location shared by error spans and their display.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct LocatedSuffix<'a>(pub &'a Attribution);
+pub(super) struct AttributedOrigin<'a>(pub Option<&'a QueryOrigin>);
 
-impl fmt::Display for LocatedSuffix<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match attributed_origin(self.0) {
-            Some(origin) => write_located_suffix(origin, f),
-            None => Ok(()),
-        }
-    }
-}
-
-/// Crate-private measuring points emitted by [`super::use_case::ValidateUseCaseImpl`].
+/// Measuring points for validation and its injected language resolver.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ValidatePoint {
     /// `validate.validate`: the whole call.
     Validate,
     /// `validate.validate.kinds`: asking linked languages for kind vocabularies.
     Kinds,
-    /// `validate.validate.check`: running front checks through `CheckPort::check`.
+    /// `validate.validate.check`: running front checks through `CheckOutboundPort::check`.
     Check,
-    /// `validate.validate.judge`: lowering and kind-checking through `JudgePort::judge`.
+    /// `validate.validate.judge`: lowering and kind-checking through `JudgeOutboundPort::judge`.
     Judge,
-    /// `validate.validate.locate`: locating an unknown kind through `CheckPort::locate`.
+    /// `validate.validate.locate`: locating an unknown kind through `CheckOutboundPort::locate`.
     Locate,
-    /// `validate.validate.summary`: collecting relations and operators through `CheckPort::summary`.
+    /// `validate.validate.summary`: collecting relations and operators through `CheckOutboundPort::summary`.
     Summary,
 }
 
 impl From<ValidatePoint> for PointName {
     fn from(point: ValidatePoint) -> Self {
         match point {
-            ValidatePoint::Validate => const { point_literal(POINT_VALIDATE) },
-            ValidatePoint::Kinds => const { point_literal(POINT_KINDS) },
-            ValidatePoint::Check => const { point_literal(POINT_CHECK) },
-            ValidatePoint::Judge => const { point_literal(POINT_JUDGE) },
-            ValidatePoint::Locate => const { point_literal(POINT_LOCATE) },
-            ValidatePoint::Summary => const { point_literal(POINT_SUMMARY) },
+            ValidatePoint::Validate => const { instrumentation::point_literal(POINT_VALIDATE) },
+            ValidatePoint::Kinds => const { instrumentation::point_literal(POINT_KINDS) },
+            ValidatePoint::Check => const { instrumentation::point_literal(POINT_CHECK) },
+            ValidatePoint::Judge => const { instrumentation::point_literal(POINT_JUDGE) },
+            ValidatePoint::Locate => const { instrumentation::point_literal(POINT_LOCATE) },
+            ValidatePoint::Summary => const { instrumentation::point_literal(POINT_SUMMARY) },
         }
     }
 }
@@ -106,10 +89,14 @@ pub(super) enum ValidateOutcome {
 impl From<ValidateOutcome> for OutcomeName {
     fn from(outcome: ValidateOutcome) -> Self {
         match outcome {
-            ValidateOutcome::Valid => const { outcome_literal(OUTCOME_VALID) },
-            ValidateOutcome::Refused => const { outcome_literal(OUTCOME_REFUSED) },
-            ValidateOutcome::Uncompilable => const { outcome_literal(OUTCOME_UNCOMPILABLE) },
-            ValidateOutcome::UnknownKind => const { outcome_literal(OUTCOME_UNKNOWN_KIND) },
+            ValidateOutcome::Valid => const { instrumentation::outcome_literal(OUTCOME_VALID) },
+            ValidateOutcome::Refused => const { instrumentation::outcome_literal(OUTCOME_REFUSED) },
+            ValidateOutcome::Uncompilable => {
+                const { instrumentation::outcome_literal(OUTCOME_UNCOMPILABLE) }
+            }
+            ValidateOutcome::UnknownKind => {
+                const { instrumentation::outcome_literal(OUTCOME_UNKNOWN_KIND) }
+            }
         }
     }
 }

@@ -1,20 +1,34 @@
-//! Implementation of `Pieces`: recording and arranging `go/ast` nodes and `go/token` lexemes.
+//! Implementation of `PiecesServicePort`: recording and arranging `go/ast` nodes and `go/token` lexemes.
 
-use ryo_language::NameText;
-
-use super::interface::Pieces;
-use super::types::{AstPieces, DecodedAt, Lexeme, PieceOrder, Placed};
-use crate::domain::grammar::interface::Grammar as _;
-use crate::domain::grammar::service::GrammarService;
+use super::interface::{NodePiecesServicePort, PieceOrderingServicePort, PiecesServicePort};
+use super::types::{AstPieces, Lexeme, PieceOrder, Placed};
+use crate::domain::grammar::interface::GrammarSpanServicePort;
 use crate::domain::grammar::types::{ByteIndex, Concrete, Index};
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use std::cmp::Reverse;
+/// Record syntax pieces and order each finished file.
+#[derive(Clone, Debug)]
+pub(super) struct PiecesService<I, G> {
+    /// Worker measurement handle.
+    instruments: I,
+    /// Source positions and syntax from the concrete Go tree.
+    grammar: G,
+}
 
-/// Stateless service implementing `Pieces`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct PiecesService;
+impl<I: Instruments, G: GrammarSpanServicePort> PiecesService<I, G> {
+    /// Retain the worker's collaborators and measurement handle.
+    pub(super) const fn new(instruments: I, grammar: G) -> Self {
+        Self {
+            instruments,
+            grammar,
+        }
+    }
+}
 
-impl Pieces for PiecesService {
+impl<I: Instruments, G: GrammarSpanServicePort> NodePiecesServicePort for PiecesService<I, G> {
     fn node(&self, pieces: &mut AstPieces, kind: Node, from: ByteIndex, to: ByteIndex) {
         let order = PieceOrder(u32::try_from(pieces.nodes.len()).unwrap_or(u32::MAX));
         pieces.nodes.push(Placed {
@@ -29,42 +43,31 @@ impl Pieces for PiecesService {
         self.node(
             pieces,
             kind,
-            GrammarService.start(tree, at),
-            GrammarService.ending(tree, at),
+            self.grammar.start(tree, at),
+            self.grammar.ending(tree, at),
         );
     }
-
+}
+impl<I: Instruments, G: GrammarSpanServicePort> PiecesServicePort for PiecesService<I, G> {
     fn token(&self, pieces: &mut AstPieces, kind: Token, from: ByteIndex, to: ByteIndex) {
         pieces.lexemes.push(Lexeme {
             kind,
-            start: from,
-            end: to,
-            decoded: None,
+            span: from..to,
         });
     }
+}
 
-    fn string(&self, pieces: &mut AstPieces, from: ByteIndex, to: ByteIndex, value: NameText<'_>) {
-        let before = ByteIndex(pieces.decoded.0.len());
-        pieces.decoded.0.push_str(<&str>::from(value));
-        pieces.lexemes.push(Lexeme {
-            kind: Token::String,
-            start: from,
-            end: to,
-            decoded: Some(DecodedAt {
-                from: before,
-                to: ByteIndex(pieces.decoded.0.len()),
-            }),
-        });
-    }
-
-    fn value_of<'a>(&self, pieces: &'a AstPieces, lexeme: &Lexeme) -> Option<NameText<'a>> {
-        let at = lexeme.decoded?;
-        pieces.decoded.0.get(at.from.0..at.to.0).map(NameText::from)
-    }
-
+impl<I: Instruments, G: GrammarSpanServicePort> PieceOrderingServicePort for PiecesService<I, G> {
     fn arrange(&self, pieces: &mut AstPieces) {
+        // Preserve the published replay point for this file-wide pass.
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(PieceArranger.arrange)
+        )));
         pieces
             .nodes
-            .sort_unstable_by_key(|each| (each.start, std::cmp::Reverse(each.end), each.order));
+            .sort_unstable_by_key(|each| (each.start, Reverse(each.end), each.order));
+        self.instruments.leave(mark, &[]);
     }
 }

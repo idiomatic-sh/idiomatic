@@ -1,46 +1,59 @@
 //! The `decorates` relation of the language: each decorator of a function or a class, in its place, by the dotted name it writes or
 //! calls and the arguments it passes; any other decorator has the unknown value of a dynamic decorator.
-
 use crate::domain::extras::types::Extra;
-use crate::domain::model_view::types::PythonWalk;
-use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
-use crate::domain::unresolved_names::interface::UnresolvedNames as _;
-use crate::domain::unresolved_names::service::UnresolvedNamesService;
-
-use crate::domain::unresolved_names::types::Unresolved;
-
+use crate::domain::model_names::interface::NameBatchServicePort;
+use crate::domain::model_view::types::PythonFile;
+use crate::domain::name_facts::interface::NameFactsServicePort;
+use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::Numbered;
-
 use crate::domain::syntax::types::Kind;
-use ryo_language::TreeRead as _;
+use crate::domain::unresolved_names::types::Unresolved;
+use ryo_language::Decorates;
 
 /// Reads the `decorates` rows of one Python file from its syntax tree.
-pub(crate) struct DecoratesItem;
+pub(super) struct DecoratesItem<I, G, W, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
+    /// Worker recorder.
+    instruments: I,
+    /// Worker node reader.
+    nodes: G,
+    /// Worker projection.
+    writer: W,
+}
 
-// The engine fills `decorates` from the walked file: every row of the file, once.
-ryo_language::fills! {
-    DecoratesItem => ryo_language::Decorates, walk(PythonWalk) |file, words, rows| {
-        /// One row of the relation.
-        type Row = <ryo_language::Decorates as ryo_language::RelationsItem>::Row;
-        let names = &mut file.buffers.text;
-        for Numbered { id, .. } in NodeService.nodes_of_kind(&file.syntax, Kind::Extra(Extra::Decorator)) {
-            let ordinal = NameFactsService.decorator_ordinal(&file.syntax, id);
-            if let Some(found) = NameFactsService.decoration(&file.syntax, id, names) {
-                rows.write(Row {
-                    occurrence: NodeService.node_cell(&file.syntax, id),
-                    declaration: NodeService.node_cell(&file.syntax, (file.syntax.table).parent_of(id)),
-                    ordinal,
-                    target: found
-                        .target
-                        .map_or(UnresolvedNamesService.unknown(Unresolved::DynamicDecorator), |name| NodeService.word(words, name)),
-                    arguments: NodeService.word(words, found.arguments),
-                    file: file.syntax.file,
-                    span: NodeService.span_at(&file.syntax, id),
-                });
-            }
+impl<I, G, W, Voc> DecoratesItem<I, G, W, Voc> {
+    /// Bind the reader at worker construction.
+    pub(super) const fn new(spelling: Voc, instruments: I, nodes: G, writer: W) -> Self {
+        Self {
+            spelling,
+            instruments,
+            nodes,
+            writer,
         }
     }
+}
+
+ryo_language::fills! {
+    DecoratesItem<I, G: NodeServicePort, W: NameFactsServicePort, Voc: NameBatchServicePort> => Decorates, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
+            /// One row of the relation.
+            type Row = <Decorates as ryo_language::RelationsItem>::Row;
+            let names = &mut file.buffers.text;
+            for Numbered { id, .. } in owner.nodes.nodes_of_kind(&file.syntax, Kind::Extra(Extra::Decorator)) {
+                let ordinal = owner.writer.decorator_ordinal(&file.syntax, id);
+                if let Some(found) = owner.writer.decoration(&file.syntax, id, names) {
+                    rows.write(Row {
+                        occurrence: owner.nodes.node_cell(&file.syntax, id),
+                        declaration: owner.nodes.node_cell(&file.syntax, ryo_language::Element::from((file.syntax.table,id)).parent),
+                        ordinal,
+                        target: found
+                            .target
+                            .map_or(owner.spelling.unknown(Unresolved::DynamicDecorator), |name| owner.spelling.word(words, name)),
+                        arguments: owner.spelling.word(words, found.arguments),
+                        file: file.syntax.file,
+                        span: owner.nodes.span_at(&file.syntax, id),
+                    });
+                }
+            }
+        }
 }

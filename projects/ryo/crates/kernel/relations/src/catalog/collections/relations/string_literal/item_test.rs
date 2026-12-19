@@ -1,10 +1,10 @@
 //! The `string_literal` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{StringLiteral, StringLiteralRow};
-use crate::Symbol;
-use crate::{FileId, Flag, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::StringLiteralRow;
+use crate::cells::types::{FileId, Flag, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 fn row() -> StringLiteralRow {
     StringLiteralRow {
@@ -30,6 +30,6 @@ fn a_row_is_6_numbers_in_column_order() {
         CellWord::from(55_834_574_865_u64),
         CellWord::from(1_u64),
     ];
-    let actual = StringLiteral::words(row());
+    let actual = crate::cells::service_test::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

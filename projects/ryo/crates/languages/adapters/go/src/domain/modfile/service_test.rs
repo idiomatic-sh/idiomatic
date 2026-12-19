@@ -1,12 +1,24 @@
 //! Tests for `ModfileService`.
 
-use super::interface::Modfile as _;
-use super::service::ModfileService;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::modfile::types::GoTreeWriter;
-use crate::domain::syntax::service::kinds;
-use ryo_language::{ByteSlice, Count, FileTree, TreeRead as _, TreeText as _, finished, writer};
-
+use super::interface::ModfileServicePort;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::extras::types::Extra;
+use crate::domain::modfile::interface::TreeOutputServicePort as Output;
+use crate::domain::modfile::interface::{ModuleReadServicePort as _, TreeOutputServicePort};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
+use crate::fixtures::contract::QuietKit;
+use ryo_language::Count;
+use ryo_language::FileSummary;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TokenText;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreeReportsServicePort as _;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
 type Input = &'static str;
 type Value = (usize, usize);
 type Failure = ();
@@ -27,20 +39,113 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> Value {
-    let mut table = FileTree::default();
-    let mut builder = writer(&mut table, Count::from(kinds().count()));
-    let mut out = GoTreeWriter {
-        builder: &mut builder,
-    };
-    ModfileService.read(ByteSlice::from(source.as_bytes()), &mut out);
-    let built = finished(&mut builder);
+    let mut table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
+    let out = &mut *builder;
+    read(
+        &super::factory::new(QuietKit),
+        out,
+        ByteSlice::from(source.as_bytes()),
+    );
+    let built = TreeRead::finished(builder).as_ref();
     (
-        usize::from(built.node_count()),
-        usize::from(built.syntax_error_count()),
+        usize::from(FileSummary::from(built).nodes),
+        usize::from(FileSummary::from(built).errors),
     )
+}
+
+/// Ordered manifest events independent of the numbered-tree writer.
+#[derive(Debug, PartialEq)]
+enum Event {
+    /// Open one node.
+    Enter(Kind, Offset),
+    /// Raw token and optional decoded spelling.
+    Token(Kind, Offset, Offset, Option<String>),
+    /// Close one node.
+    Leave(Offset),
+    /// Report a parser error.
+    Error(String, Offset, Offset),
+}
+
+struct Capture(Vec<Event>);
+impl Output for Capture {
+    fn enter(&mut self, kind: Kind, start: Offset) {
+        self.0.push(Event::Enter(kind, start));
+    }
+    fn emit_token(
+        &mut self,
+        kind: Kind,
+        start: Offset,
+        end: Offset,
+        decoded: Option<NameText<'_>>,
+    ) {
+        self.0.push(Event::Token(
+            kind,
+            start,
+            end,
+            decoded.map(|name| <&str>::from(name).to_owned()),
+        ));
+    }
+    fn leave(&mut self, end: Offset) {
+        self.0.push(Event::Leave(end));
+    }
+    fn report(&mut self, message: NameText<'_>, start: Offset, end: Offset) {
+        self.0
+            .push(Event::Error(<&str>::from(message).to_owned(), start, end));
+    }
+}
+
+/// A one-word manifest still has a complete file and line.
+fn check(service: &impl ModfileServicePort) {
+    let mut output = Capture(Vec::new());
+    let start = Offset::from(0_u32);
+    let end = Offset::from(6_u32);
+    let expected = vec![
+        Event::Enter(Kind::Extra(Extra::ModFile), start),
+        Event::Enter(Kind::Extra(Extra::ModLine), start),
+        Event::Token(Kind::Extra(Extra::ModWord), start, end, None),
+        Event::Leave(end),
+        Event::Leave(end),
+    ];
+    assert_ne!(output.0, expected);
+    read(service, &mut output, ByteSlice::from(b"module".as_slice()));
+    assert_eq!(output.0, expected);
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(QuietKit));
+
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+
+    let mut table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
+    let out = &mut *builder;
+    let word = Kind::Extra(Extra::ModWord);
+    out.enter(Kind::Extra(Extra::ModFile), Offset::from(0_u32));
+    Output::emit_token(out, word, Offset::from(0_u32), Offset::from(6_u32), None);
+    Output::emit_token(
+        out,
+        word,
+        Offset::from(6_u32),
+        Offset::from(12_u32),
+        Some(NameText::from("path")),
+    );
+    out.leave(Offset::from(12_u32));
+    let built = TreeRead::finished(builder);
+    assert_eq!(
+        built.decoded_of(Position::from(1_u32)),
+        TokenText::AsWritten
+    );
+    assert_eq!(
+        built.decoded_of(Position::from(2_u32)),
+        TokenText::Decoded(NameText::from("path"))
+    );
+}
+
+fn read<S>(service: &S, out: &mut impl TreeOutputServicePort, source: ByteSlice<'_>)
+where
+    S: ModfileServicePort,
+{
+    S::Reader::from((service, out)).read(source);
 }

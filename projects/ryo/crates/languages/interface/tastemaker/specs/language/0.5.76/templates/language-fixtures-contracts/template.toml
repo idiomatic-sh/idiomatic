@@ -1,0 +1,205 @@
+description = "Test the provider through its production factory with a caller-selected registrar."
+why = "The fixture chooses ordinary registration to obtain a connection from the same factory as every other caller. The provider supplies its worker dependencies. A caller that needs a different result can supply its own implementation of the shared registration contract."
+content = '''
+//! The walk assembled by the provider root for its tests.
+
+use super::contract::QuietKit;
+
+use crate::lib_test::wiring;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::project::types::TextRoles;
+/// Use the production factory with quiet instruments for policy and reader checks.
+pub(crate) fn linked() -> Result<
+    LanguageConnection<
+        impl ryo_language::walk::concepts::numbered::interface::NumberedServicePort,
+        impl ryo_language::project::concepts::linked::interface::LinkedServicePort,
+    >,
+    FixedNamesError,
+> {
+    let kit = QuietKit;
+    let dependencies = move || ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(kit),
+        context: ryo_language::author::concepts::project_context::factory::new(kit),
+    };
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit);
+    let trees = ryo_provider_fixtures::trees(QuietKit);
+    let words = dictionaries.clone();
+    let lookup = FileTrees::lookup(&trees).clone();
+    let cells = ryo_provider_fixtures::cells(kit);
+    let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = ryo_provider_fixtures::cells(observer);
+        TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: worker_cells.clone(),
+            source: wiring::source(observer),
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer,
+                words.clone(),
+                worker_cells.clone(),
+            ),
+            relations: ryo_provider_fixtures::terms(observer),
+        }
+    });
+    crate::factory::new(
+        selected,
+        dictionaries,
+        cells,
+        ryo_provider_fixtures::catalog(kit),
+        ryo_provider_fixtures::description(kit),
+        ryo_language::walk::concepts::registrar::factory::new(
+            ryo_language::author::concepts::token_words::factory::new(
+                wiring::table(kit),
+                kit,
+            ),
+            trees,
+            kit,
+        ),
+    )
+}
+'''
+
+[given]
+file = 'src/fixtures/contracts.rs'
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'src/fixtures/contracts.rs' = '''
+//! The walk assembled by the provider root for its tests.
+
+use super::contract::QuietKit;
+
+use crate::lib_test::wiring;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::project::types::TextRoles;
+/// Use the production factory with quiet instruments for policy and reader checks.
+pub(crate) fn linked() -> Result<
+    LanguageConnection<
+        impl ryo_language::walk::concepts::numbered::interface::NumberedServicePort,
+        impl ryo_language::project::concepts::linked::interface::LinkedServicePort,
+    >,
+    FixedNamesError,
+> {
+    let kit = QuietKit;
+    let dependencies = move || ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(kit),
+        context: ryo_language::author::concepts::project_context::factory::new(kit),
+    };
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit);
+    let trees = ryo_provider_fixtures::trees(QuietKit);
+    let words = dictionaries.clone();
+    let lookup = FileTrees::lookup(&trees).clone();
+    let cells = ryo_provider_fixtures::cells(kit);
+    let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = ryo_provider_fixtures::cells(observer);
+        TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: worker_cells.clone(),
+            source: wiring::source(observer),
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer,
+                words.clone(),
+                worker_cells.clone(),
+            ),
+            relations: ryo_provider_fixtures::terms(observer),
+        }
+    });
+    crate::factory::new(
+        selected,
+        dictionaries,
+        cells,
+        ryo_provider_fixtures::catalog(kit),
+        ryo_provider_fixtures::description(kit),
+        ryo_language::walk::concepts::registrar::factory::new(
+            ryo_language::author::concepts::token_words::factory::new(
+                wiring::table(kit),
+                kit,
+            ),
+            trees,
+            kit,
+        ),
+    )
+}
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'src/fixtures/contracts.rs' = '''
+//! The walk assembled by the provider root for its tests.
+
+use super::contract::QuietKit;
+
+use crate::lib_test::wiring;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::project::types::TextRoles;
+/// Use the production factory with quiet instruments for policy and reader checks.
+pub(crate) fn linked() -> Result<
+    LanguageConnection<
+        impl ryo_language::walk::concepts::numbered::interface::NumberedServicePort,
+        impl ryo_language::project::concepts::linked::interface::LinkedServicePort,
+    >,
+    FixedNamesError,
+> {
+    let kit = QuietKit;
+    let dependencies = move || ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(kit),
+        context: ryo_language::author::concepts::project_context::factory::new(kit),
+    };
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit);
+    let trees = ryo_provider_fixtures::trees(QuietKit);
+    let words = dictionaries.clone();
+    let lookup = FileTrees::lookup(&trees).clone();
+    let cells = ryo_provider_fixtures::cells(kit);
+    let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = ryo_provider_fixtures::cells(observer);
+        TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: worker_cells.clone(),
+            source: wiring::source(observer),
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer,
+                words.clone(),
+                worker_cells.clone(),
+            ),
+            relations: ryo_provider_fixtures::terms(observer),
+        }
+    });
+    crate::factory::new(
+        selected,
+        dictionaries,
+        cells,
+        ryo_provider_fixtures::catalog(kit),
+        ryo_provider_fixtures::description(kit),
+        ryo_language::walk::concepts::registrar::factory::new(
+            ryo_language::author::concepts::token_words::factory::new(
+                wiring::table(kit),
+                kit,
+            ),
+            trees,
+            kit,
+        ),
+    )
+}
+
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-fixtures-contracts#count', path = '.' },
+]

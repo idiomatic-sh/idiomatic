@@ -1,0 +1,997 @@
+description = "In any crate that has benchmark or replay files under `benches/`, every production method of a local service trait or imported ServicePort implemented in that crate's services, use cases or collection items is exercised in `benches/**/*.rs`."
+why = "When a crate ships replay or benchmark workloads under `benches/`, adding a new method to an implemented service contract without exercising it in `benches/` leaves the new entry point unmeasured and unverified against replay corpora. Pure handle or outbound port traits that are not implemented by those roles are excluded, as are crates without `benches/`. Calls under unit-test declarations cannot prove a production route. An explicit call via an imported local trait identifies its implementations even when another service shares the verb. The library and module paths must agree with the contract declaration. A qualified call via a glob or re-export cannot establish the identity of a shared method. A direct self call may continue through a private inherent method on the same type path in file-level implementations in one source file. Multiple same-named helpers on that path require direct evidence. This does not infer aliases, generic specialization or runtime execution."
+
+query = '''
+let all-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let unit-declarations = select declaration as id from "decorates" where target="test" or (target="cfg" and matches(arguments,"\A\s*test\s*\z"));
+let candidates = select id from all-nodes where glob_any(kind,"{impl,trait,fn}");
+let unit-members = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=unit-declarations);
+let nested-units = select id from unit-members;
+let test-only = union(left=unit-declarations, right=nested-units);
+let tree-nodes = antijoin(left=all-nodes, right=test-only, left-on=["id"], right-on=["id"]);
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let token-edges = select l."parent" as "parent", r."text" as "text" from "syntax-child" as l join tree-tokens as r on l."child" = r."id";
+let imports = select l."file" as "file", l."binding" as "binding", l."target" as "resolved" from "static-import" as l;
+let all-files = select l."path" as "file" from "filesystem.file" as l where glob_any(l."path", "{**/*.rs,*.rs}");
+let nested-bench-files = capture(from=all-files, path="file", pattern="{*pkg}/benches/{*rest}", captures=["pkg", "rest"]);
+let nested-benched = select l."file" as "file", l."pkg" as "pkg" from nested-bench-files as l;
+let root-bench-files = capture(from=all-files, path="file", pattern="benches/{*rest}", captures=["rest"]);
+let root-bench-ext = extend(from=root-bench-files, values={"pkg": ""});
+let root-benched = select l."file" as "file", l."pkg" as "pkg" from root-bench-ext as l;
+let bench-files = union(left=nested-benched, right=root-benched);
+let benched-pkgs = project(from=bench-files, columns=["pkg"]);
+let nested-src-files = capture(from=all-files, path="file", pattern="{*pkg}/src/{*rest}", captures=["pkg", "rest"]);
+let nested-src = select l."file" as "file", l."pkg" as "pkg" from nested-src-files as l;
+let root-src-files = capture(from=all-files, path="file", pattern="src/{*rest}", captures=["rest"]);
+let root-src-ext = extend(from=root-src-files, values={"pkg": ""});
+let root-src = select l."file" as "file", l."pkg" as "pkg" from root-src-ext as l;
+let src-files = union(left=nested-src, right=root-src);
+let public-decls = select l."declaration" as "tid" from "visibility" as l where l."text" = "pub";
+let iface-traits-all = select l."id" as "tid", l."name" as "trait_name", l."file" as "file" from "defines" as l where l."kind" = "trait" and glob_any(l."file", "{**/src/**/interface.rs,src/**/interface.rs,**/src/interface.rs,src/interface.rs}");
+let public-traits = select l."tid" as "tid", l."trait_name" as "trait_name", l."file" as "file" from iface-traits-all as l join public-decls as r on l."tid" = r."tid";
+let iface-traits-raw = antijoin(left=public-traits, right=test-only, left-on=["tid"], right-on=["id"]);
+let iface-traits-pkg = select l."tid" as "tid", l."trait_name" as "trait_name", l."file" as "file", r."pkg" as "pkg" from iface-traits-raw as l join src-files as r on l."file" = r."file";
+let benched-iface-traits = select l."tid" as "tid", l."trait_name" as "trait_name", l."file" as "file", l."pkg" as "pkg" from iface-traits-pkg as l join benched-pkgs as r on l."pkg" = r."pkg";
+let svc-impls = select * from tree-nodes where kind = "impl" and glob_any(file, "{**/src/**/service.rs,src/**/service.rs,**/src/**/service/**/*.rs,src/**/service/**/*.rs,**/src/service.rs,src/service.rs,**/src/**/use_case.rs,src/**/use_case.rs,**/src/use_case.rs,src/use_case.rs,**/src/**/collections/*/*/item.rs,src/**/collections/*/*/item.rs,**/src/collections/*/*/item.rs,src/collections/*/*/item.rs}");
+let for-kws = select * from tree-tokens where kind = "for-kw";
+let impl-for = select l."parent" as "id", l."ordinal" as "for_ord" from "syntax-child" as l join for-kws as r on l."child" = r."id";
+let svc-trait-impls = select l."id" as "impl_id", l."file" as "file", r."for_ord" as "for_ord" from svc-impls as l join impl-for as r on l."id" = r."id";
+let svc-impl-children = select l."impl_id" as "impl_id", l."file" as "file", l."for_ord" as "for_ord", r."child" as "child", r."ordinal" as "ord" from svc-trait-impls as l join "syntax-child" as r on l."impl_id" = r."parent";
+let before-for = select l."impl_id" as "impl_id", l."file" as "file", l."child" as "child" from svc-impl-children as l where l."ord" < l."for_ord";
+let path-types = select * from tree-nodes where kind = "path-type";
+let paths = select * from tree-nodes where kind = "path";
+let ptype-edges = select l."id" as "ptype", r."child" as "child" from path-types as l join "syntax-child" as r on l."id" = r."parent";
+let ptype-paths = select l."ptype" as "ptype", r."id" as "path" from ptype-edges as l join paths as r on l."child" = r."id";
+let ptype-refs = select l."ptype" as "ptype", r."file" as "file", r."target" as "target" from ptype-paths as l join "reference" as r on l."path" = r."occurrence";
+let ptype-imp = select l."ptype" as "ptype", r."resolved" as "target" from ptype-refs as l join imports as r on l."file" = r."file" and l."target" = r."binding";
+let ptype-unimp = antijoin(left=ptype-refs, right=ptype-imp, left-on=["ptype"], right-on=["ptype"]);
+let ptype-unimp-proj = project(from=ptype-unimp, columns=["ptype", "target"]);
+let ptype-res = union(left=ptype-imp, right=ptype-unimp-proj);
+let ptype-leaf = replace(from=ptype-res, text="target", pattern="^.*::", replacement="", output="trait_name");
+let svc-impl-traits-raw = select l.impl_id as impl_id, l."file" as "file", r."trait_name" as "trait_name" from before-for as l join ptype-leaf as r on l."child" = r."ptype";
+let svc-impl-traits = select r."pkg" as "pkg", l."trait_name" as "trait_name" from svc-impl-traits-raw as l join src-files as r on l."file" = r."file";
+let owned-traits = select l."tid" as "tid", l."trait_name" as "trait_name", l."file" as "file", l."pkg" as "pkg" from benched-iface-traits as l join svc-impl-traits as r on l."pkg" = r."pkg" and l."trait_name" = r."trait_name";
+let imported-ports = select l.impl_id as tid, l.file as file, r.trait_name as trait_name from before-for as l join ptype-leaf as r on l.child = r.ptype where glob_any(r.trait_name,"?*ServicePort") and glob_any(r.target,"*::*") and not glob_any(r.target,"{self,super,crate}::*");
+let port-packages = select l.tid as tid, l.trait_name as trait_name, l.file as file, r.pkg as pkg from imported-ports as l join src-files as r on l.file = r.file;
+let imported-contracts = select l.tid as tid, l.trait_name as trait_name, l.file as file, l.pkg as pkg from port-packages as l join benched-pkgs as r on l.pkg = r.pkg;
+let checked-traits = union(left=owned-traits, right=imported-contracts);
+let assoc-lists = select * from tree-nodes where kind = "assoc-item-list";
+let fn-nodes = select * from tree-nodes where kind = "fn";
+let name-nodes = select * from tree-nodes where kind = "name";
+let trait-child-edges = select l."tid" as "tid", l."trait_name" as "trait_name", l."file" as "file", l."pkg" as "pkg", r."child" as "child" from checked-traits as l join "syntax-child" as r on l."tid" = r."parent";
+let trait-lists = select l."trait_name" as "trait_name", l."file" as "file", l."pkg" as "pkg", r."id" as "list" from trait-child-edges as l join assoc-lists as r on l."child" = r."id";
+let trait-fn-edges = select l."trait_name" as "trait_name", l."file" as "file", l."pkg" as "pkg", r."child" as "child" from trait-lists as l join "syntax-child" as r on l."list" = r."parent";
+let trait-fns = select l."trait_name" as "trait_name", l."file" as "file", l."pkg" as "pkg", r."id" as "fn" from trait-fn-edges as l join fn-nodes as r on l."child" = r."id";
+let trait-fn-children = select l."trait_name" as "trait_name", l."file" as "file", l."pkg" as "pkg", r."child" as "child" from trait-fns as l join "syntax-child" as r on l."fn" = r."parent";
+let trait-fn-nnodes = select l."trait_name" as "trait_name", l."file" as "file", l."pkg" as "pkg", r."id" as "nnode", r."span" as "span" from trait-fn-children as l join name-nodes as r on l."child" = r."id";
+let required-methods = select l."pkg" as "pkg", l."file" as "file", l."span" as "span", l."trait_name" as "trait_name", r."text" as "method_name" from trait-fn-nnodes as l join token-edges as r on l."nnode" = r."parent";
+let method-calls = select id, file from tree-nodes where kind = "method-call-expr";
+let method-children = select m.id as call, m.file as file, c.child as id from method-calls as m join "syntax-child" as c on m.id = c.parent;
+let method-refs = select m.call as call, m.file as file, m.id as id from method-children as m join tree-nodes as n on m.id = n.id where n.kind = "name-ref";
+let method-names = select m.call as id, m.file as file, t.text as method_name from method-refs as m join token-edges as t on m.id = t.parent;
+let static-targets = project(from="static-call", columns=["occurrence","file","target"]);
+let static-leaves = replace(from=static-targets, text="target", pattern="^.*::", replacement="", output="method_name");
+let static-names = select occurrence as id, file, method_name from static-leaves;
+let calls = union(left=method-names, right=static-names);
+let test-invocations = axis(from=calls, relation="syntax-child", direction=nearest-ancestor, domain=unit-declarations);
+let invocations = antijoin(left=calls, right=test-invocations, left-on=["id"], right-on=["id"]);
+let bench-invocations = select f.pkg as pkg, i.id as id, i.method_name as method_name from invocations as i join bench-files as f on i.file = f.file;
+let impl-links = select i.trait_name as trait_name, c.child as id from svc-impl-traits-raw as i join "syntax-child" as c on i.impl_id = c.parent;
+let impl-lists = select i.trait_name as trait_name, i.id as id from impl-links as i join assoc-lists as l on i.id = l.id;
+let impl-items = select l.trait_name as trait_name, c.child as id from impl-lists as l join "syntax-child" as c on l.id = c.parent;
+let all-impl-functions = select i.trait_name as trait_name, f.id as id, f.file as file, f.name as method_name from impl-items as i join "function" as f on i.id = f.id;
+let impl-functions = antijoin(left=all-impl-functions, right=test-only, left-on=["id"], right-on=["id"]);
+let implementations = select i.trait_name as trait_name, i.id as id, i.method_name as method_name, f.pkg as pkg from impl-functions as i join src-files as f on i.file = f.file;
+let repeated = select l.id as id from implementations as l join implementations as r on l.pkg = r.pkg and l.method_name = r.method_name where l.trait_name != r.trait_name;
+let unambiguous = antijoin(left=implementations, right=repeated, left-on=["id"], right-on=["id"]);
+let source-calls = select f.pkg as pkg, i.id as id, i.method_name as method_name from invocations as i join src-files as f on i.file = f.file;
+let enclosing = axis(from=source-calls, relation="syntax-child", direction=nearest-ancestor, domain=fn-nodes);
+let named-edges = select c.related as caller, i.id as callee from enclosing as c join unambiguous as i on c.pkg = i.pkg and c.method_name = i.method_name;
+let cargo = select id,file from all-nodes where kind="toml" and glob_any(file,"{Cargo.toml,**/Cargo.toml}");
+let tables = select e.occurrence as id,e.key as section,e.file as file from "entry" as e join cargo as c on e.owner=c.id where glob_any(e.key,"{lib,package}");
+let mappings = select m.id as id,t.section as section,t.file as file from tables as t join "mapping" as m on t.id=m.owner;
+let names = select m.file as file,m.section as section,e.decoded as name from mappings as m join "entry" as e on m.id=e.owner where e.key="name" and e.kind="string";
+let lib-names = select file,name from names where section="lib";
+let package-names = select file,name from names where section="package";
+let default-libs = antijoin(left=package-names,right=lib-names,left-on=["file"],right-on=["file"]);
+let normalized = replace(from=default-libs,text="name",pattern="-",replacement="_",output="library");
+let defaults = select file,library from normalized;
+let declared = select file,name as library from lib-names;
+let libraries = union(left=declared,right=defaults);
+let packages = replace(from=libraries,text="file",pattern="/?Cargo[.]toml$",replacement="",output="pkg");
+let local-files = select p.pkg as pkg,p.trait_name as trait_name,p.file as file,l.library as library from owned-traits as p join packages as l on p.pkg=l.pkg;
+let relative = replace(from=local-files,text="file",pattern="^(.*/)?src/",replacement="",output="relative");
+let stems = replace(from=relative,text="relative",pattern="[.]rs$",replacement="",output="stem");
+let addresses = replace(from=stems,text="stem",pattern="/",replacement="::",output="module");
+let source-roots = select id from all-nodes where kind="source-file";
+let root-items = select e.child as id from "syntax-child" as e join source-roots as s on e.parent=s.id;
+let use-items = select n.id as id from all-nodes as n join root-items as r on n.id=r.id where n.kind="use";
+let gates = select declaration as id from "decorates" where glob_any(target,"{cfg,cfg_attr}");
+let live-uses = antijoin(left=use-items,right=gates,left-on=["id"],right-on=["id"]);
+let counts = group-count(from="static-import",keys=["file","binding"],count="n",distinct="occurrence");
+let singles = select i.occurrence as id,i.binding as binding,i.file as file,i.target as target from "static-import" as i join counts as c on i.file=c.file and i.binding=c.binding where c.n=1;
+let shadows = select file,name from "defines" where glob_any(kind,"{type,type-parameter,type-alias,struct,enum,trait,namespace}");
+let distinct-bindings = antijoin(left=singles,right=shadows,left-on=["file","binding"],right-on=["file","name"]);
+let selected-imports = axis(from=distinct-bindings,relation="syntax-child",direction=nearest-ancestor,domain=live-uses);
+let bench-imports = select b.pkg as pkg,i.file as file,i.binding as binding,i.target as target from selected-imports as i join bench-files as b on i.file=b.file;
+let bench-ports = select b.pkg as pkg,b.file as file,b.binding as binding,p.file as declaration,p.module as module,p.trait_name as trait_name from bench-imports as b join addresses as p on b.pkg=p.pkg where b.target=concat(p.library,"::",p.module,"::",p.trait_name);
+let source-imports = select s.pkg as pkg,i.file as file,i.binding as binding,i.target as target from selected-imports as i join src-files as s on i.file=s.file;
+let source-traits = replace(from=source-imports,text="target",pattern="^.*::",replacement="",output="trait_name");
+let source-ports = select s.pkg as pkg,s.file as file,s.binding as binding,p.file as declaration,p.module as module,p.trait_name as trait_name from source-traits as s join addresses as p on s.pkg=p.pkg and s.trait_name=p.trait_name where s.target=concat("crate::",p.module,"::",p.trait_name);
+let selected-ports = union(left=bench-ports,right=source-ports);
+let real-calls = select t.occurrence as id,t.file as file,t.target as target,i.method_name as method_name from static-targets as t join invocations as i on t.occurrence=i.id;
+let children = select e.parent as parent,e.child as id,e.ordinal as pos,t.kind as kind from "syntax-child" as e join tree-nodes as t on e.child=t.id;
+let call-paths = select c.id as id,c.file as file,c.method_name as method_name,e.id as path from real-calls as c join children as e on c.id=e.parent where e.kind="path";
+let qualifiers = select c.id as id,c.file as file,c.method_name as method_name,e.id as path from call-paths as c join children as e on c.path=e.parent where e.kind="path";
+let segments = select c.id as id,c.file as file,c.method_name as method_name,e.id as segment from qualifiers as c join children as e on c.path=e.parent where e.kind="path-segment";
+let anchored = select c.id as id,c.file as file,c.method_name as method_name,e.id as anchor from segments as c join children as e on c.segment=e.parent where e.kind="type-anchor";
+let type-bounds = select e.parent as anchor,e.ordinal as pos from "syntax-child" as e join tree-tokens as t on e.child=t.id where t.text="as";
+let after-as = select a.anchor as anchor,e.id as ptype from type-bounds as a join children as e on a.anchor=e.parent where e.pos>a.pos and e.kind="path-type";
+let trait-paths = select a.anchor as anchor,p.target as binding from after-as as a join ptype-refs as p on a.ptype=p.ptype;
+let typed-calls = select c.id as id,c.file as file,c.method_name as method_name,p.binding as binding from anchored as c join trait-paths as p on c.anchor=p.anchor;
+let path-calls = antijoin(left=real-calls,right=anchored,left-on=["id"],right-on=["id"]);
+let namespaced = select id,file,target,method_name from path-calls where matches(target,"^[a-zA-Z_][a-zA-Z0-9_]*::[a-zA-Z_][a-zA-Z0-9_]*$");
+let qualifiers-by-name = replace(from=namespaced,text="target",pattern="::.*$",replacement="",output="binding");
+let basic-calls = select id,file,method_name,binding from qualifiers-by-name;
+let qualified-calls = union(left=basic-calls,right=typed-calls);
+let import-names = replace(from=imports,text="resolved",pattern="^.*::",replacement="",output="trait_name");
+let imported-calls = select c.id as id,i.trait_name as trait_name from qualified-calls as c join import-names as i on c.file=i.file and c.binding=i.binding;
+let candidate-calls = select b.id as id,b.pkg as pkg,c.trait_name as trait_name from bench-invocations as b join imported-calls as c on b.id=c.id;
+let trait-calls = select c.id as id from candidate-calls as c join owned-traits as p on c.pkg=p.pkg and c.trait_name=p.trait_name;
+let shared-verbs = select i.pkg as pkg,i.method_name as method_name from implementations as i join repeated as r on i.id=r.id;
+let shared-sites = select b.id as id from bench-invocations as b join shared-verbs as v on b.pkg=v.pkg and b.method_name=v.method_name;
+let shared-paths = select c.id as id from call-paths as c join shared-sites as s on c.id=s.id;
+let needs-identity = union(left=trait-calls,right=shared-paths);
+let ordinary-calls = antijoin(left=bench-invocations,right=needs-identity,left-on=["id"],right-on=["id"]);
+let direct = select pkg,method_name from ordinary-calls;
+let explicit-calls = select c.id as site,p.declaration as file,p.pkg as pkg,p.trait_name as trait_name,p.module as module,c.method_name as method_name from qualified-calls as c join selected-ports as p on c.file=p.file and c.binding=p.binding;
+let bound-types = select r.ptype as ptype,i.target as target from ptype-refs as r join selected-imports as i on r.file=i.file and r.target=i.binding;
+let explicit-types = union(left=bound-types,right=ptype-unimp-proj);
+let resolved-impls = select i.impl_id as impl_id,p.target as internal from before-for as i join explicit-types as p on i.child=p.ptype;
+let owners = select c.child as list,t.internal as internal from resolved-impls as t join "syntax-child" as c on t.impl_id=c.parent;
+let method-owners = select c.child as id,o.internal as internal from owners as o join "syntax-child" as c on o.list=c.parent;
+let selected-methods = select i.id as id,i.pkg as pkg,i.trait_name as trait_name,i.method_name as method_name,o.internal as internal from implementations as i join method-owners as o on i.id=o.id;
+let canonical-targets = select c.site as site,i.id as id from explicit-calls as c join selected-methods as i on c.pkg=i.pkg and c.trait_name=i.trait_name and c.method_name=i.method_name where i.internal=concat("crate::",c.module,"::",c.trait_name);
+let local-paths = replace(from=explicit-calls,text="file",pattern="/interface[.]rs$",replacement="",output="sibling");
+let sibling-files = select i.id as id,i.trait_name as trait_name,i.method_name as method_name,f.file as file from selected-methods as i join impl-functions as f on i.id=f.id where i.internal=concat("super::interface::",i.trait_name);
+let siblings = replace(from=sibling-files,text="file",pattern="/(service|use_case|item)[.]rs$",replacement="",output="path");
+let sibling-targets = select c.site as site,i.id as id from local-paths as c join siblings as i on c.sibling=i.path and c.trait_name=i.trait_name and c.method_name=i.method_name;
+let explicit-targets = union(left=canonical-targets,right=sibling-targets);
+let explicit-roots = select t.id as id from explicit-targets as t join bench-invocations as b on t.site=b.id;
+let explicit-edges = select c.related as caller,t.id as callee from enclosing as c join explicit-targets as t on c.id=t.site;
+let inherent = antijoin(left=svc-impls,right=impl-for,left-on=["id"],right-on=["id"]);
+let inherent-types = select i.id as impl_id,i.file as file,c.child as child from inherent as i join "syntax-child" as c on i.id=c.parent;
+let trait-types = select c.impl_id as impl_id,c.file as file,c.child as child from svc-impl-children as c join svc-trait-impls as i on c.impl_id=i.impl_id where c.ord>i.for_ord;
+let receiver-types = union(left=inherent-types,right=trait-types);
+let file-impl-types = select t.impl_id as impl_id,t.file as file,t.child as child from receiver-types as t join root-items as r on t.impl_id=r.id;
+let receivers = select t.impl_id as owner,t.file as file,p.target as receiver from file-impl-types as t join ptype-refs as p on t.child=p.ptype;
+let receiver-children = select r.owner as owner,r.file as file,r.receiver as receiver,c.child as id from receivers as r join "syntax-child" as c on r.owner=c.parent;
+let method-lists = select r.owner as owner,r.file as file,r.receiver as receiver,r.id as id from receiver-children as r join assoc-lists as a on r.id=a.id;
+let receiver-items = select l.owner as owner,l.file as file,l.receiver as receiver,c.child as id from method-lists as l join "syntax-child" as c on l.id=c.parent;
+let impl-members = select i.owner as owner,i.file as file,i.receiver as receiver,f.id as id,f.name as method_name from receiver-items as i join "function" as f on i.id=f.id;
+let members = select m.owner as owner,m.file as file,m.receiver as receiver,m.id as id,m.method_name as method_name,f.pkg as pkg from impl-members as m join src-files as f on m.file=f.file;
+let helper-items = select m.id as id,m.file as file,m.receiver as receiver,m.method_name as method_name,m.pkg as pkg from members as m join inherent as i on m.owner=i.id;
+let visibilities = select id from tree-nodes where kind="visibility";
+let local-keyword = select id from tree-tokens where kind="self-kw";
+let local-visibility = axis(from=visibilities,relation="syntax-child",direction=descendant,domain=local-keyword);
+let nonlocal-visibility = antijoin(left=visibilities,right=local-visibility,left-on=["id"],right-on=["id"]);
+let exposed-helpers = select c.parent as id from nonlocal-visibility as v join "syntax-child" as c on v.id=c.child;
+let private-items = antijoin(left=helper-items,right=exposed-helpers,left-on=["id"],right-on=["id"]);
+let live-items = antijoin(left=private-items,right=test-only,left-on=["id"],right-on=["id"]);
+let self-params = select id from tree-nodes where kind="self-param";
+let receiver-lists = select c.parent as id from self-params as p join "syntax-child" as c on p.id=c.child;
+let receiver-methods = select c.parent as id from receiver-lists as l join "syntax-child" as c on l.id=c.child;
+let receiver-helpers = select m.pkg as pkg,m.id as id,m.file as file,m.receiver as receiver,m.method_name as method_name from live-items as m join receiver-methods as r on m.id=r.id;
+let possible-methods = select m.pkg as pkg,m.id as id,m.receiver as receiver,m.method_name as method_name from members as m join receiver-methods as r on m.id=r.id;
+let competitors = antijoin(left=possible-methods,right=test-only,left-on=["id"],right-on=["id"]);
+let ambiguous-helpers = select l.id as id from receiver-helpers as l join competitors as r on l.pkg=r.pkg and l.receiver=r.receiver and l.method_name=r.method_name where l.id != r.id;
+let helpers = antijoin(left=receiver-helpers,right=ambiguous-helpers,left-on=["id"],right-on=["id"]);
+let receiver-exprs = select c.call as call,c.id as id from method-children as c join tree-nodes as n on c.id=n.id where n.kind="path-expr";
+let receiver-paths = select e.call as call,c.child as id from receiver-exprs as e join "syntax-child" as c on e.id=c.parent;
+let self-calls = select p.call as id from receiver-paths as p join "reference" as r on p.id=r.occurrence where r.target="self";
+let local-sites = select c.related as caller,c.method_name as method_name from enclosing as c join self-calls as s on c.id=s.id;
+let local-calls = select s.caller as caller,m.file as file,m.receiver as receiver,s.method_name as method_name from local-sites as s join members as m on s.caller=m.id;
+let helper-edges = select l.caller as caller,h.id as callee from local-calls as l join helpers as h on l.file=h.file and l.receiver=h.receiver and l.method_name=h.method_name;
+let service-edges = union(left=named-edges,right=explicit-edges);
+let delegations = union(left=service-edges,right=helper-edges);
+let routes = closure(edges=delegations, source="caller", destination="callee");
+let named-roots = select i.id as id from direct as b join unambiguous as i on b.pkg = i.pkg and b.method_name = i.method_name;
+let roots = union(left=named-roots,right=explicit-roots);
+let reached = select r.callee as id from roots as b join routes as r on b.id = r.caller;
+let indirect = select i.pkg as pkg, i.method_name as method_name from reached as r join unambiguous as i on r.id = i.id;
+let bench-called = union(left=direct, right=indirect);
+let live-callers = union(left=roots,right=reached);
+let delegated-sites = select c.id as id from enclosing as c join live-callers as s on c.related=s.id;
+let bench-sites = select id from bench-invocations;
+let exercised = union(left=bench-sites,right=delegated-sites);
+let identified = select c.file as file,c.trait_name as trait_name,c.method_name as method_name from explicit-calls as c join exercised as s on c.site=s.id;
+let remaining = antijoin(left=required-methods,right=identified,left-on=["file","trait_name","method_name"],right-on=["file","trait_name","method_name"]);
+let uncovered = antijoin(left=remaining, right=bench-called, left-on=["pkg", "method_name"], right-on=["pkg", "method_name"]);
+let findings = project(from=uncovered, columns=["file", "span", "trait_name", "method_name"]);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "implemented service trait method `{trait_name}::{method_name}` has no visible call path from `benches/`"
+help = "Exercise `{trait_name}::{method_name}` in a workload under `benches/` directly or through an unambiguous service, use case or collection item. Qualify a shared verb with the imported service trait. Verify execution separately with the replay runner."
+
+[given]
+include = ['Cargo.toml', 'src/**/*.rs', 'benches/**/*.rs']
+
+[[scenarios]]
+id = 'benches-cover-all-implemented-service-methods-and-skip-unimplemented-handles'
+scenario = 'A crate whose benches exercise every method of its implemented service trait passes, even when another interface.rs declares an unimplemented handle trait.'
+given.files.'src/tree/interface.rs' = '''
+pub trait TreeHandle {
+    fn unimplemented_elsewhere(&self) -> usize;
+}
+'''
+given.files.'src/lower/interface.rs' = '''
+pub trait Lower {
+    fn lower(&self) -> usize;
+    fn check(&self) -> bool;
+}
+'''
+given.files.'src/lower/service.rs' = '''
+use super::interface::Lower;
+
+pub struct LowerService;
+
+impl Lower for LowerService {
+    fn lower(&self) -> usize { 1 }
+    fn check(&self) -> bool { true }
+}
+'''
+given.files.'benches/performance.rs' = '''
+fn main() {
+    let svc = LowerService;
+    let _ = svc.lower();
+    let _ = Lower::check(&svc);
+}
+'''
+
+[[scenarios]]
+id = 'crate-without-benches-passes'
+scenario = 'A crate with no benches/ files is not required to cover its service methods in benches.'
+given.files.'src/lower/interface.rs' = '''
+pub trait Lower {
+    fn lower(&self) -> usize;
+}
+'''
+given.files.'src/lower/service.rs' = '''
+use super::interface::Lower;
+
+pub struct LowerService;
+
+impl Lower for LowerService {
+    fn lower(&self) -> usize { 1 }
+}
+'''
+
+[[scenarios]]
+id = 'uncovered-service-method-in-benched-crate-flagged'
+scenario = 'Adding a new method desugar() to an implemented service trait without exercising it in benches/ is reported.'
+given.files.'src/lower/interface.rs' = '''
+pub trait Lower {
+    fn lower(&self) -> usize;
+    fn desugar(&self) -> usize;
+}
+'''
+given.files.'src/lower/service.rs' = '''
+use super::interface::Lower;
+
+pub struct LowerService;
+
+impl Lower for LowerService {
+    fn lower(&self) -> usize { 1 }
+    fn desugar(&self) -> usize { 2 }
+}
+'''
+given.files.'benches/performance.rs' = '''
+fn main() {
+    let svc = LowerService;
+    let _ = svc.lower();
+}
+'''
+then.findings = [
+  { path = 'src/lower/interface.rs', line = 3 },
+]
+
+[[scenarios]]
+id = "unrelated-identifiers"
+scenario = "Module declarations, local bindings and bare method references do not invoke a service."
+given.files.'src/ledger/interface.rs' = '''
+pub trait LedgerServicePort {
+    fn settle(&self);
+}
+'''
+given.files.'src/ledger/service.rs' = '''
+impl LedgerServicePort for LedgerService {
+    fn settle(&self) {}
+}
+'''
+given.files.'benches/performance.rs' = '''
+mod settle {}
+fn main() {
+    let settle = LedgerService::settle;
+    std::hint::black_box(settle);
+}
+'''
+then.findings = [{ path = 'src/ledger/interface.rs', line = 2 }]
+
+[[scenarios]]
+id = "through-public-contract"
+scenario = "A public operation can exercise a private service while leaving its other operations uncovered."
+given.files.'src/ledger/interface.rs' = '''
+pub trait LedgerServicePort {
+    fn settle(&self);
+    fn undo(&self);
+}
+'''
+given.files.'src/ledger/service.rs' = '''
+impl LedgerServicePort for LedgerService {
+    fn settle(&self) {}
+    fn undo(&self) {}
+}
+'''
+given.files.'src/inbound/use_cases/post/use_case.rs' = '''
+impl PostUseCase for PostUseCaseImpl {
+    fn post(&self) { self.ledger.settle(); }
+    fn cancel(&self) { self.ledger.undo(); }
+}
+'''
+given.files.'benches/performance.rs' = '''
+fn main() { factory::new().post(); }
+'''
+then.findings = [{ path = 'src/ledger/interface.rs', line = 3 }]
+
+[[scenarios]]
+id = "unrelated-entry"
+scenario = "A shared entry name cannot make an unrelated service reachable by accident."
+given.files.'src/ledger/interface.rs' = '''
+pub trait LedgerServicePort {
+    fn settle(&self);
+}
+'''
+given.files.'src/ledger/service.rs' = '''
+impl LedgerServicePort for LedgerService {
+    fn settle(&self) {}
+}
+'''
+given.files.'src/first/use_case.rs' = '''
+impl FirstUseCase for First {
+    fn run(&self) { self.ledger.settle(); }
+}
+'''
+given.files.'src/second/use_case.rs' = '''
+impl SecondUseCase for Second {
+    fn run(&self) {}
+}
+'''
+given.files.'benches/performance.rs' = 'fn main() { second.run(); }'
+then.findings = [{ path = 'src/ledger/interface.rs', line = 2 }]
+
+[[scenarios]]
+id = "other-package"
+given.include = ["**/src/**/*.rs", "**/benches/**/*.rs"]
+scenario = "Calling a namesake in another crate cannot cover the local implementation."
+given.files.'a/src/ledger/interface.rs' = 'pub trait LedgerServicePort { fn settle(&self); }'
+given.files.'a/src/ledger/service.rs' = 'impl LedgerServicePort for LedgerService { fn settle(&self) {} }'
+given.files.'a/benches/performance.rs' = 'fn main() {}'
+given.files.'b/benches/performance.rs' = 'fn main() { ledger.settle(); }'
+then.findings = [{ path = 'a/src/ledger/interface.rs', line = 1 }]
+
+[[scenarios]]
+id = "substitutable-implementations"
+scenario = "Two implementations of one service contract still expose one method to a calling use case."
+given.files.'src/ledger/interface.rs' = 'pub trait LedgerServicePort { fn settle(&self); }'
+given.files.'src/ledger/service.rs' = '''
+impl LedgerServicePort for LedgerService { fn settle(&self) {} }
+impl LedgerServicePort for AlternateService { fn settle(&self) {} }
+'''
+given.files.'src/post/use_case.rs' = '''
+impl PostUseCase for Posting { fn post(&self) { self.ledger.settle(); } }
+'''
+given.files.'benches/performance.rs' = 'fn main() { posting.post(); }'
+then.findings = []
+
+[[scenarios]]
+id = "test-only-methods"
+scenario = "A unit-test extension and a test-only implementation have no shipping entry point."
+given.files.'src/book/interface.rs' = '''
+pub trait BookServicePort {
+    fn buy(&self);
+    #[cfg(test)] fn inspect(&self);
+}
+pub trait FakeServicePort { fn fake(&self); }
+'''
+given.files.'src/book/service.rs' = '''
+impl BookServicePort for Book {
+    fn buy(&self) {}
+    #[cfg(test)] fn inspect(&self) {}
+}
+#[cfg(test)] impl FakeServicePort for Fake { fn fake(&self) {} }
+'''
+given.files.'benches/performance.rs' = 'fn main() { book.buy(); }'
+then.findings = []
+
+[[scenarios]]
+id = "test-only-calls"
+scenario = "Test-only functions, nested modules and test-only forwarding cannot establish a benchmark route."
+given.files.'src/book/interface.rs' = '''
+pub trait BookServicePort {
+    fn buy(&self);
+    #[cfg(not(test))] fn sell(&self);
+    #[cfg(feature = "returns")] fn refund(&self);
+    fn read(&self);
+}
+'''
+given.files.'src/book/service.rs' = '''
+impl BookServicePort for Book {
+    fn buy(&self) {}
+    #[cfg(not(test))] fn sell(&self) {}
+    #[cfg(feature = "returns")] fn refund(&self) {}
+    fn read(&self) {}
+}
+impl ProbeServicePort for Probe {
+    #[cfg(test)] fn probe(&self) { self.book.read(); }
+}
+'''
+given.files.'benches/performance.rs' = '''
+fn main() { other.probe(); }
+#[test] fn buy() { book.buy(); }
+#[cfg(test)] fn sell() { BookServicePort::sell(&book); }
+#[cfg(test)] mod helpers { fn refund() { book.refund(); } }
+'''
+then.findings = [
+  { path = 'src/book/interface.rs', line = 2 },
+  { path = 'src/book/interface.rs', line = 3 },
+  { path = 'src/book/interface.rs', line = 4 },
+  { path = 'src/book/interface.rs', line = 5 },
+]
+
+[[scenarios]]
+id = "shipping-static-call"
+scenario = "A shipping static invocation proves coverage even if a unit-only helper makes the same call."
+given.files.'src/book/interface.rs' = 'pub trait BookServicePort { fn sell(&self); }'
+given.files.'src/book/service.rs' = 'impl BookServicePort for Book { fn sell(&self) {} }'
+given.files.'benches/performance.rs' = '''
+fn main() { BookServicePort::sell(&book); }
+#[cfg(test)] fn helper() { BookServicePort::sell(&book); }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "unit-only-neighbors"
+scenario = "Only the guarded methods are unit-only. An adjacent method without a guard and a method available in a production feature both require replay coverage."
+given.files.'src/ledger/interface.rs' = '''
+pub trait LedgerServicePort {
+    fn open(&self);
+    #[cfg(test)]
+    fn inspect(&self);
+    fn close(&mut self);
+    #[cfg(test)]
+    fn seed(&mut self);
+    #[cfg(any(test, feature = "audit"))] fn report(&self);
+    #[cfg(test)]
+    fn split(&mut self);
+}
+'''
+given.files.'src/ledger/service.rs' = '''
+impl LedgerServicePort for Ledger {
+    fn open(&self) {}
+    #[cfg(test)]
+    fn inspect(&self) {}
+    fn close(&mut self) {}
+    #[cfg(test)]
+    fn seed(&mut self) {}
+    #[cfg(any(test, feature = "audit"))] fn report(&self) {}
+    #[cfg(test)]
+    fn split(&mut self) {}
+}
+'''
+given.files.'benches/performance.rs' = 'fn main() { ledger.open(); }'
+then.findings = [
+  { path = 'src/ledger/interface.rs', line = 5 },
+  { path = 'src/ledger/interface.rs', line = 8 },
+]
+
+[[scenarios]]
+id = "collection-routes"
+scenario = "The shipping pipeline reaches the encoder through a collection item. A different operation in a test-only item cannot cover the decoder."
+given.files.'src/codec/interface.rs' = '''
+pub trait CodecServicePort {
+    fn encode(&self);
+    fn decode(&self);
+}
+'''
+given.files.'src/codec/service.rs' = '''
+impl CodecServicePort for Codec {
+    fn encode(&self) {}
+    fn decode(&self) {}
+}
+'''
+given.files.'src/pipeline/service.rs' = 'impl PipelineServicePort for Pipeline { fn run(&self) { self.step.apply(); } }'
+given.files.'src/registry/collections/steps/emit/item.rs' = '''
+impl ApplyServicePort for Emit {
+    fn apply(&self) { self.codec.encode(); }
+}
+#[cfg(test)]
+impl ApplyServicePort for Read {
+    fn apply(&self) { self.codec.decode(); }
+}
+'''
+given.files.'benches/performance.rs' = 'fn main() { pipeline.run(); }'
+then.findings = [{ path = 'src/codec/interface.rs', line = 3 }]
+
+[[scenarios]]
+id = "disconnected-collection-item"
+scenario = "A sibling item which alone calls the encoder is not reachable from the measured operation."
+given.files.'src/codec/interface.rs' = 'pub trait CodecServicePort { fn encode(&self); }'
+given.files.'src/codec/service.rs' = 'impl CodecServicePort for Codec { fn encode(&self) {} }'
+given.files.'src/collections/steps/emit/item.rs' = 'impl ApplyServicePort for Emit { fn apply(&self) {} }'
+given.files.'src/collections/steps/store/item.rs' = 'impl StoreServicePort for Store { fn store(&self) { self.codec.encode(); } }'
+given.files.'benches/performance.rs' = 'fn main() { step.apply(); }'
+then.findings = [{ path = 'src/codec/interface.rs', line = 1 }]
+
+[[scenarios]]
+id = "item-contract-must-run"
+scenario = "A service implemented only by a collection item needs a replay route for every public operation, even when one method already runs."
+given.files.'src/step/interface.rs' = '''
+pub trait StepServicePort {
+    fn apply(&self);
+    fn undo(&self);
+}
+'''
+given.files.'src/collections/steps/start/item.rs' = '''
+impl StepServicePort for Start {
+    fn apply(&self) {}
+    fn undo(&self) {}
+}
+'''
+given.files.'benches/performance.rs' = 'fn main() { start.apply(); }'
+then.findings = [{ path = 'src/step/interface.rs', line = 3 }]
+
+[[scenarios]]
+id = "qualified-dispatch"
+scenario = "An aliased public trait call follows either selected implementation. A different trait with the same verb cannot reach the third operation."
+given.files.'Cargo.toml' = '''
+[package]
+name = "sample"
+[lib]
+name = "records"
+'''
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort {
+    fn save(&self);
+    fn flush(&self);
+    fn delete(&self);
+}
+'''
+given.files.'src/sink/service.rs' = 'impl SinkServicePort for Sink { fn save(&self) {} fn flush(&self) {} fn delete(&self) {} }'
+given.files.'src/commit/interface.rs' = 'pub trait CommitServicePort { fn apply(self); }'
+given.files.'src/commit/service.rs' = '''
+use crate::commit::interface::CommitServicePort;
+impl CommitServicePort for One { fn apply(self) { self.sink.save(); } }
+impl CommitServicePort for Two { fn apply(self) { self.sink.flush(); } }
+impl EraseServicePort for Erase { fn apply(self) { self.sink.delete(); } }
+'''
+given.files.'benches/performance.rs' = '''
+use records::commit::interface::CommitServicePort as Commit;
+fn run<T: Commit>(worker: T) { Commit::apply(worker); }
+'''
+then.findings = [{ path = "src/sink/interface.rs", line = 4 }]
+
+[[scenarios]]
+id = "foreign-or-inactive-dispatch"
+scenario = "A namesake in a dependency, a function reference, and a test-only route cannot prove the local benchmark operation."
+given.files.'Cargo.toml' = '''
+[package]
+name = "local-kit"
+'''
+given.files.'src/sink/interface.rs' = 'pub trait SinkServicePort { fn save(&self); }'
+given.files.'src/sink/service.rs' = 'impl SinkServicePort for Sink { fn save(&self) {} }'
+given.files.'src/commit/interface.rs' = 'pub trait CommitServicePort { fn apply(self); }'
+given.files.'src/commit/service.rs' = '''
+use crate::commit::interface::CommitServicePort;
+impl CommitServicePort for One { fn apply(self) { self.sink.save(); } }
+impl UndoServicePort for Two { fn apply(self) {} }
+'''
+given.files.'benches/performance.rs' = '''
+use other::commit::interface::CommitServicePort as Foreign;
+use local_kit::commit::interface::CommitServicePort as Commit;
+fn run(worker: Other) { Foreign::apply(worker); let _unused = Commit::apply; }
+#[cfg(test)] fn helper(worker: One) { Commit::apply(worker); }
+'''
+then.findings = [
+  { path = "src/commit/interface.rs", line = 1 },
+  { path = "src/sink/interface.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "qualified-local-dispatch"
+scenario = "The selected kit's public entry reaches the collection item through its normal library name. A sibling with the same verb stays uncovered."
+given.files.'Cargo.toml' = '''
+[package]
+name = "local-kit"
+'''
+given.files.'src/write/interface.rs' = 'pub trait WriteServicePort { fn apply(self); }'
+given.files.'src/erase/interface.rs' = 'pub trait EraseServicePort { fn apply(self); }'
+given.files.'src/sink/interface.rs' = 'pub trait SinkServicePort { fn save(&self); }'
+given.files.'src/collections/records/persist/item.rs' = 'impl SinkServicePort for Sink { fn save(&self) {} }'
+given.files.'src/write/service.rs' = '''
+use super::interface::WriteServicePort;
+impl WriteServicePort for Writer { fn apply(self) { self.sink.save(); } }
+'''
+given.files.'src/erase/service.rs' = 'impl EraseServicePort for Eraser { fn apply(self) {} }'
+given.files.'benches/performance.rs' = '''
+use local_kit::write::interface::WriteServicePort;
+fn run<T: WriteServicePort>(worker: T) { WriteServicePort::apply(worker); }
+'''
+then.findings = [{ path = "src/erase/interface.rs", line = 1 }]
+
+[[scenarios]]
+id = "shadowed-dispatch"
+scenario = "A local alias shadows the imported trait. Its call cannot start a path through the imported service."
+given.files.'Cargo.toml' = '''
+[package]
+name = "records"
+'''
+given.files.'src/commit/interface.rs' = 'pub trait CommitServicePort { fn apply(self); }'
+given.files.'src/commit/service.rs' = '''
+use crate::commit::interface::CommitServicePort;
+impl CommitServicePort for One { fn apply(self) { self.sink.save(); } }
+impl UndoServicePort for Two { fn apply(self) {} }
+'''
+given.files.'src/sink/interface.rs' = 'pub trait SinkServicePort { fn save(&self); }'
+given.files.'src/sink/service.rs' = 'impl SinkServicePort for Sink { fn save(&self) {} }'
+given.files.'benches/performance.rs' = '''
+use records::commit::interface::CommitServicePort as Command;
+fn run(worker: Other) {
+    type Command = Other;
+    Command::apply(worker);
+}
+'''
+then.findings = [
+  { path = "src/commit/interface.rs", line = 1 },
+  { path = "src/sink/interface.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "qualified-dispatch-library-and-implementation"
+scenario = "A library override wins over the package name. A namesake implementation in another module cannot supply a delegated route."
+given.include = ["**/Cargo.toml", "**/src/**/*.rs", "**/benches/**/*.rs"]
+given.files.'kit/Cargo.toml' = '''
+[package]
+name = "records"
+[lib]
+name = "record_store"
+'''
+given.files.'kit/src/store/interface.rs' = 'pub trait StoreServicePort { fn apply(self); }'
+given.files.'kit/src/store/service.rs' = '''
+use crate::store::interface::StoreServicePort;
+impl StoreServicePort for Local { fn apply(self) { self.sink.save(); } }
+impl DeleteServicePort for Deletion { fn apply(self) {} }
+'''
+given.files.'kit/src/other/service.rs' = '''
+use other::store::interface::StoreServicePort;
+impl StoreServicePort for Other { fn apply(self) { self.sink.delete(); } }
+'''
+given.files.'kit/src/sink/interface.rs' = '''
+pub trait SinkServicePort {
+    fn save(&self);
+    fn delete(&self);
+}
+'''
+given.files.'kit/src/sink/service.rs' = 'impl SinkServicePort for Sink { fn save(&self) {} fn delete(&self) {} }'
+given.files.'kit/benches/performance.rs' = '''
+use record_store::store::interface::StoreServicePort;
+fn run(worker: Local) { StoreServicePort::apply(worker); }
+'''
+then.findings = [
+  { path = "kit/src/sink/interface.rs", line = 3 },
+  { path = "kit/src/other/service.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "wrapper-over-sibling-items"
+scenario = "An adapter in a benchmark impl invokes the selected item and use case contracts. Each super::interface import belongs to its own directory."
+given.files.'Cargo.toml' = '''
+[package]
+name = "records"
+'''
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort {
+    fn save(&self);
+    fn flush(&self);
+    fn discard(&self);
+}
+'''
+given.files.'src/sink/service.rs' = 'impl SinkServicePort for Sink { fn save(&self) {} fn flush(&self) {} fn discard(&self) {} }'
+given.files.'src/collections/tasks/write/interface.rs' = 'pub trait WriteServicePort { fn apply(self); }'
+given.files.'src/collections/tasks/write/item.rs' = '''
+use super::interface::WriteServicePort;
+impl WriteServicePort for Write { fn apply(self) { self.sink.save(); } }
+'''
+given.files.'src/flush/interface.rs' = 'pub trait FlushServicePort { fn apply(self); }'
+given.files.'src/flush/use_case.rs' = '''
+use super::interface::FlushServicePort;
+impl FlushServicePort for Flush { fn apply(self) { self.sink.flush(); } }
+'''
+given.files.'src/collections/tasks/discard/item.rs' = '''
+use super::interface::WriteServicePort;
+impl WriteServicePort for Discard { fn apply(self) { self.sink.discard(); } }
+'''
+given.files.'benches/performance.rs' = '''
+use records::collections::tasks::write::interface::WriteServicePort;
+use records::flush::interface::FlushServicePort;
+struct Replay<W, F>(W, F);
+impl<W: WriteServicePort, F: FlushServicePort> Replay<W, F> {
+    fn run(self) { WriteServicePort::apply(self.0); FlushServicePort::apply(self.1); }
+}
+'''
+then.findings = [{ path = "src/sink/interface.rs", line = 4 }]
+
+[[scenarios]]
+id = "reexport-is-not-a-direct-import"
+scenario = "A re-export without an exact path to the declaring module cannot identify an implementation by its name alone."
+given.files.'Cargo.toml' = '''
+[package]
+name = "records"
+'''
+given.files.'src/lib.rs' = 'pub use commit::interface::CommitServicePort;'
+given.files.'src/commit/interface.rs' = 'pub trait CommitServicePort { fn apply(self); }'
+given.files.'src/commit/service.rs' = '''
+use super::interface::CommitServicePort;
+impl CommitServicePort for One { fn apply(self) { self.sink.save(); } }
+impl UndoServicePort for Two { fn apply(self) {} }
+'''
+given.files.'src/sink/interface.rs' = 'pub trait SinkServicePort { fn save(&self); }'
+given.files.'src/sink/service.rs' = 'impl SinkServicePort for Sink { fn save(&self) {} }'
+given.files.'benches/performance.rs' = '''
+use records::CommitServicePort;
+fn run<T: CommitServicePort>(worker: T) { CommitServicePort::apply(worker); }
+'''
+then.findings = [
+  { path = "src/commit/interface.rs", line = 1 },
+  { path = "src/sink/interface.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "type-qualified-call"
+scenario = "The trait after as identifies the selected contract in a type-qualified invocation."
+given.files.'Cargo.toml' = '''
+[package]
+name = "records"
+'''
+given.files.'src/commit/interface.rs' = 'pub trait CommitServicePort { fn apply(self); }'
+given.files.'src/commit/service.rs' = '''
+use super::interface::CommitServicePort;
+impl CommitServicePort for One { fn apply(self) { self.sink.save(); } }
+impl UndoServicePort for Two { fn apply(self) {} }
+'''
+given.files.'src/sink/interface.rs' = 'pub trait SinkServicePort { fn save(&self); }'
+given.files.'src/sink/service.rs' = 'impl SinkServicePort for Sink { fn save(&self) {} }'
+given.files.'benches/performance.rs' = '''
+use records::commit::interface::CommitServicePort as Commit;
+fn run<T: Commit>(worker: T) { <T as Commit>::apply(worker); }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "type-qualified-foreign-contract"
+scenario = "The receiver's name cannot stand in for the imported trait after as."
+given.files.'Cargo.toml' = '''
+[package]
+name = "records"
+'''
+given.files.'src/commit/interface.rs' = 'pub trait CommitServicePort { fn apply(self); }'
+given.files.'src/commit/service.rs' = '''
+use super::interface::CommitServicePort;
+impl CommitServicePort for One { fn apply(self) { self.sink.save(); } }
+impl UndoServicePort for Two { fn apply(self) {} }
+'''
+given.files.'src/sink/interface.rs' = 'pub trait SinkServicePort { fn save(&self); }'
+given.files.'src/sink/service.rs' = 'impl SinkServicePort for Sink { fn save(&self) {} }'
+given.files.'benches/performance.rs' = '''
+use other::commit::interface::CommitServicePort as Foreign;
+fn run<CommitServicePort: Foreign>(worker: CommitServicePort) {
+    <CommitServicePort as Foreign>::apply(worker);
+}
+'''
+then.findings = [
+  { path = "src/commit/interface.rs", line = 1 },
+  { path = "src/sink/interface.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "glob-import-is-unproven"
+scenario = "A glob cannot prove which library supplies a shared entry."
+given.files.'Cargo.toml' = '''
+[package]
+name = "records"
+'''
+given.files.'src/commit/interface.rs' = 'pub trait CommitServicePort { fn apply(self); }'
+given.files.'src/commit/service.rs' = '''
+use super::interface::CommitServicePort;
+impl CommitServicePort for One { fn apply(self) { self.sink.save(); } }
+impl UndoServicePort for Two { fn apply(self) {} }
+'''
+given.files.'src/sink/interface.rs' = 'pub trait SinkServicePort { fn save(&self); }'
+given.files.'src/sink/service.rs' = 'impl SinkServicePort for Sink { fn save(&self) {} }'
+given.files.'benches/performance.rs' = '''
+use records::commit::interface::*;
+fn run<T: CommitServicePort>(worker: T) { CommitServicePort::apply(worker); }
+'''
+then.findings = [
+  { path = "src/commit/interface.rs", line = 1 },
+  { path = "src/sink/interface.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "qualified-collection-delegation"
+scenario = "A replay reaches a worker through a measured item. The call selects one contract and includes the worker's delegated operation."
+given.files.'Cargo.toml' = '''
+[package]
+name = "records"
+'''
+given.files.'src/first/interface.rs' = 'pub trait FirstServicePort { fn worker(&self); }'
+given.files.'src/first/service.rs' = '''
+use super::interface::FirstServicePort;
+impl FirstServicePort for Writer { fn worker(&self) { self.sink.save(); } }
+'''
+given.files.'src/second/interface.rs' = 'pub trait SecondServicePort { fn worker(&self); }'
+given.files.'src/second/service.rs' = '''
+use super::interface::SecondServicePort;
+impl SecondServicePort for Reader { fn worker(&self) { self.sink.load(); } }
+'''
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort {
+    fn save(&self);
+    fn load(&self);
+}
+'''
+given.files.'src/sink/service.rs' = 'impl SinkServicePort for Sink { fn save(&self) {} fn load(&self) {} }'
+given.files.'src/collections/tasks/write/item.rs' = '''
+use crate::first::interface::FirstServicePort as Selected;
+use crate::second::interface::SecondServicePort;
+impl WriteServicePort for Writer {
+    fn publish(&self) { Selected::worker(self); }
+    fn disconnected(&self) { SecondServicePort::worker(self); }
+}
+'''
+given.files.'benches/performance.rs' = 'fn run(adapter: Writer) { adapter.publish(); }'
+then.findings = [
+  { path = "src/second/interface.rs", line = 1 },
+  { path = "src/sink/interface.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "private-operation-groups"
+scenario = "Follow a benchmark through a service's private operation group. A disconnected operation still needs a caller."
+given.files.'src/ledger/interface.rs' = 'pub trait LedgerServicePort { fn run(&self); fn unused(&self); }'
+given.files.'src/ledger/service.rs' = 'mod posting; struct LedgerService;'
+given.files.'src/ledger/service/posting.rs' = '''
+use super::LedgerService;
+use crate::ledger::interface::LedgerServicePort;
+impl LedgerServicePort for LedgerService {
+    fn run(&self) { self.save(); }
+    fn unused(&self) {}
+}
+'''
+given.files.'src/store/interface.rs' = 'pub trait StoreServicePort { fn save(&self); }'
+given.files.'src/store/service.rs' = 'impl StoreServicePort for LedgerService { fn save(&self) {} }'
+given.files.'benches/performance.rs' = 'fn run(service: LedgerService) { service.run(); }'
+then.findings = [{ path = "src/ledger/interface.rs", line = 1 }]
+
+[[scenarios]]
+id = "same-receiver-helper"
+scenario = "Follow private self calls on the same implementation, including a generic receiver. Reject calls on an unrelated receiver and dead helpers."
+given.files.'src/post/interface.rs' = 'pub trait PostServicePort { fn post(&self); }'
+given.files.'src/post/service.rs' = '''
+struct Worker<T>(T);
+struct Other;
+impl<T> PostServicePort for Worker<T> {
+    fn post(&self) {
+        struct Inner;
+        impl Inner { fn dead(&self) { self.unused(); } fn unused(&self) {} }
+        self.stage(); self.0.skip();
+    }
+}
+impl<T> Worker<T> {
+    fn stage(&self) { self.dispatch(); }
+    fn dispatch(&self) { self.0.commit(); }
+    fn skip(&self) { self.0.abort(); }
+    fn unused(&self) { self.0.expire(); }
+}
+impl Other { fn stage(&self) { self.cancel(); } }
+mod nested {
+    struct Worker<T>(T);
+    impl<T> Worker<T> { fn stage(&self) { self.cancel(); } }
+}
+'''
+given.files.'src/log/interface.rs' = '''
+pub trait LogServicePort {
+    fn commit(&self);
+    fn abort(&self);
+    fn expire(&self);
+    fn cancel(&self);
+}
+'''
+given.files.'src/log/service.rs' = '''
+impl LogServicePort for LogService {
+    fn commit(&self) {}
+    fn abort(&self) {}
+    fn expire(&self) {}
+    fn cancel(&self) {}
+}
+'''
+given.files.'benches/performance.rs' = 'fn run(worker: impl PostServicePort) { worker.post(); }'
+then.findings = [
+  { path = "src/log/interface.rs", line = 3 },
+  { path = "src/log/interface.rs", line = 4 },
+  { path = "src/log/interface.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "private-route-boundaries"
+scenario = "Test-only, externally callable and other-file helpers do not establish private replay routes."
+given.files.'src/post/interface.rs' = 'pub trait PostServicePort { fn post(&self); }'
+given.files.'src/post/service.rs' = '''
+struct Worker;
+impl PostServicePort for Worker {
+    fn post(&self) { self.preview(); self.publish(); self.flush(); self.rotate(); self.local(); }
+}
+trait Rotation { fn rotate(&self); }
+impl Rotation for Worker { fn rotate(&self) {} }
+impl Worker {
+    pub(self) fn local(&self) { self.complete(); }
+    fn rotate(log: &impl LogServicePort) { log.truncate(); }
+    #[cfg(test)] fn preview(&self) { self.discard(); }
+    pub(crate) fn publish(&self) { self.write(); }
+}
+'''
+given.files.'src/other/service.rs' = 'impl Worker { fn flush(&self) { self.persist(); } }'
+given.files.'src/log/interface.rs' = '''
+pub trait LogServicePort {
+    fn discard(&self);
+    fn write(&self);
+    fn persist(&self);
+    fn truncate(&self);
+    fn complete(&self);
+}
+'''
+given.files.'src/log/service.rs' = '''
+impl LogServicePort for LogService {
+    fn discard(&self) {}
+    fn write(&self) {}
+    fn persist(&self) {}
+    fn truncate(&self) {}
+    fn complete(&self) {}
+}
+'''
+given.files.'benches/performance.rs' = 'fn run(worker: impl PostServicePort) { worker.post(); }'
+then.findings = [
+  { path = "src/log/interface.rs", line = 2 },
+  { path = "src/log/interface.rs", line = 3 },
+  { path = "src/log/interface.rs", line = 4 },
+  { path = "src/log/interface.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "ambiguous-private-receiver"
+scenario = "When a helper has multiple specializations, require direct evidence instead of crediting every implementation."
+given.files.'src/post/interface.rs' = 'pub trait PostServicePort { fn post(&self); }'
+given.files.'src/post/service.rs' = '''
+struct Worker<T>(T);
+impl PostServicePort for Worker<u8> { fn post(&self) { self.stage(); self.prepare(); } }
+trait Prepare { fn prepare(&self); }
+impl Prepare for Worker<u8> { fn prepare(&self) {} }
+impl Worker<u8> { pub(crate) fn stage(&self) {} }
+impl Worker<u16> { fn stage(&self) { self.cancel(); } fn prepare(&self) { self.cancel(); } }
+'''
+given.files.'src/log/interface.rs' = 'pub trait LogServicePort { fn cancel(&self); }'
+given.files.'src/log/service.rs' = 'impl LogServicePort for Worker<u16> { fn cancel(&self) {} }'
+given.files.'benches/performance.rs' = 'fn run(worker: impl PostServicePort) { worker.post(); }'
+then.findings = [{ path = "src/log/interface.rs", line = 1 }]

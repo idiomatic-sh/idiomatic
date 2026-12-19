@@ -1,22 +1,47 @@
 //! The notes port, implemented with `postcard`: a note is written as postcard writes its wire shape, and bytes that are not exactly one
 //! such shape, cut short or followed by more, are nothing. The library's names stop in `schemas.rs`, with the shapes.
 
-use super::schemas::{note_from, write_as};
+use super::schemas;
 use crate::domain::fact_notes::types::Note;
 use crate::outbound::notes::errors::NotesError;
-use crate::outbound::notes::interface::NotesPort;
-use ryo_language::Bytes;
-
+use crate::outbound::notes::interface::NotesOutboundPort;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 /// The `postcard` notes adapter.
 #[derive(Debug)]
-pub(crate) struct NotesPostcardAdapter;
+pub(super) struct NotesPostcardAdapter<I> {
+    /// Kit selected by the provider composition root.
+    instruments: I,
+}
 
-impl NotesPort for NotesPostcardAdapter {
+impl<I> NotesPostcardAdapter<I> {
+    /// Bind the inputs for the lifetime of this worker.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> NotesOutboundPort for NotesPostcardAdapter<I> {
     fn write(&self, note: &Note, out: &mut Bytes) {
-        write_as(note, out);
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(NotesPostcardAdapter.write)
+        )));
+        schemas::write_as(note, out);
+        self.instruments.leave(start, &[]);
     }
 
-    fn note_in(&self, bytes: &Bytes) -> Result<Note, NotesError> {
-        note_from(bytes)
+    fn note_in(&self, bytes: ByteSlice<'_>) -> Result<Note, NotesError> {
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(NotesPostcardAdapter.note_in)
+        )));
+        let result = schemas::note_from(bytes);
+        self.instruments.leave(start, &[]);
+        result
     }
 }

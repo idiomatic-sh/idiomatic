@@ -1,21 +1,30 @@
 //! Original checking phase observations reached through the public checker.
-use super::check::{Input, restore};
+use super::check;
+use super::check::Input;
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use std::marker::PhantomData;
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
+use ryo_ryoql::ryo_ql_syntax::schema::CatalogSources;
+use ryo_ryoql::ryo_ql_syntax::schema::{
+    QueryBundle, QueryModuleCatalog, QueryModuleSource, RyoQlQuery,
+};
+use ryo_ryoql::ryo_ql_syntax::types::QueryModuleText;
+
 /// Replay the authenticated checked fragment output columns expectation.
-pub(crate) struct CheckingReplay<I>(PhantomData<I>);
-impl<I: Instruments> ReplayCase<I> for CheckingReplay<I> {
+pub(crate) struct CheckingReplay;
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for CheckingReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.checking");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
-    type Output<'a> = Vec<Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>>;
+    type Output<'a> = Vec<Result<CheckedQuery, CheckError>>;
     fn prepare(
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        use ryo_ryoql::syntax::service::{modules, root_id, with_modules};
-        let mut data = restore(capture, kit, "checking")?;
+        let mut data = check::restore(capture, kit, "checking")?;
         let mutations = crate::fixtures::mutations(capture)?;
         let mut request = data
             .prepared
@@ -23,11 +32,11 @@ impl<I: Instruments> ReplayCase<I> for CheckingReplay<I> {
             .first()
             .ok_or_else(|| ReplayError::new("missing primary captured root"))?
             .clone();
-        let primary_id = root_id(&request.text).to_string();
+        let primary_id = <&QuerySourceId>::from(&request.text).to_string();
         let mut found = false;
-        let documents = ryo_ryoql::syntax::service::sources(modules(&request.text))
+        let documents = CatalogSources::from(<&QueryModuleCatalog>::from(&request.text))
             .map(|source| {
-                let id = ryo_ryoql::syntax::service::query_source_id_text(source.id);
+                let id = QueryView::from((source.id).as_ref());
                 if <&str>::from(id).rsplit('/').next() == Some(mutations.checking_fragment.as_str())
                 {
                     if found {
@@ -37,12 +46,15 @@ impl<I: Instruments> ReplayCase<I> for CheckingReplay<I> {
                     let changed =
                         original.replacen(&mutations.checking_from, &mutations.checking_to, 1);
                     found = changed != original;
-                    ryo_ryoql::syntax::service::query_module_source_try_new(
+                    QueryModuleSource::try_from(QueryModuleText {
                         id,
-                        changed.as_str().into(),
-                    )
+                        text: changed.as_str().into(),
+                    })
                 } else {
-                    ryo_ryoql::syntax::service::query_module_source_try_new(id, source.text)
+                    QueryModuleSource::try_from(QueryModuleText {
+                        id,
+                        text: source.text,
+                    })
                 }
                 .map_err(|error| ReplayError::new(error.to_string()))
             })
@@ -50,19 +62,19 @@ impl<I: Instruments> ReplayCase<I> for CheckingReplay<I> {
         if !found {
             return Err(ReplayError::new("captured output declaration changed"));
         }
-        let catalog = ryo_ryoql::syntax::service::query_module_catalog_try_new(documents)
+        let catalog = QueryModuleCatalog::try_from(documents)
             .map_err(|error| ReplayError::new(error.to_string()))?;
-        request.text = with_modules(
-            primary_id.as_str().into(),
-            ryo_ryoql::syntax::service::root(&request.text),
-            &catalog,
-        )
+        request.text = RyoQlQuery::try_from(QueryBundle {
+            id: primary_id.as_str().into(),
+            text: QueryView::from(&request.text),
+            catalog: &catalog,
+        })
         .map_err(|error| ReplayError::new(error.to_string()))?;
         data.prepared.requests.push(request);
         Ok(data)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        super::check::checked(state)
+        check::checked(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -79,20 +91,20 @@ impl<I: Instruments> ReplayCase<I> for CheckingReplay<I> {
             .iter()
             .cloned()
             .partition(|row| row.starts_with("checking\trefusal\t"));
-        super::check::matches_rows(
+        check::matches_rows(
             checks,
             "duplicate-output-column-and-declaration-origin",
             &refusal,
             &last,
         );
-        super::check::compare(
+        check::compare(
             &positive,
             answers,
             checks,
             "checked-fragment-output-columns",
             |query, rows| {
                 let id = &query.source;
-                for (name, fragment) in ryo_ryoql::parse::service::fragments(&query.modules) {
+                for (name, fragment) in query.modules.as_ref() {
                     let columns = fragment
                         .output
                         .columns
@@ -101,7 +113,7 @@ impl<I: Instruments> ReplayCase<I> for CheckingReplay<I> {
                             format!(
                                 "{}={}",
                                 col.name.as_ref(),
-                                <&str>::from(ryo_ryoql::syntax::service::type_name_text(&col.kind))
+                                <&str>::from(QueryView::from(col.kind.as_ref()))
                             )
                         })
                         .collect::<Vec<_>>()
@@ -109,6 +121,54 @@ impl<I: Instruments> ReplayCase<I> for CheckingReplay<I> {
                     rows.push(format!("checking\t{id}\t{name}\t{columns}"));
                 }
             },
+        );
+    }
+}
+
+/// Price the declaration checks on the catalog with a duplicate output column.
+pub(crate) struct SignatureReplay;
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for SignatureReplay {
+    const OPERATION: OperationId = OperationId::new("ryoql.fragment-signature");
+    type Prepared = Input<I>;
+    type Expected = Vec<String>;
+    type Output<'a> = Vec<Result<CheckedQuery, CheckError>>;
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let mut data = <CheckingReplay as ReplayCase<K, _>>::prepare(capture, kit)?;
+        let changed = data
+            .prepared
+            .requests
+            .pop()
+            .ok_or_else(|| ReplayError::new("missing mutated declaration"))?;
+        data.prepared.requests = vec![changed];
+        data.expected
+            .retain(|row| row.starts_with("checking\trefusal\t"));
+        Ok(data)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        check::checked(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let rows = actual
+            .into_iter()
+            .map(|result| match result {
+                Err(error @ CheckError::Located { .. }) => {
+                    format!("checking\trefusal\t{error}")
+                }
+                Err(error) => format!("unexpected refusal: {error}"),
+                Ok(_) => String::from("unexpected acceptance"),
+            })
+            .collect::<Vec<_>>();
+        check::matches_rows(
+            checks,
+            "duplicate-output-column-and-declaration-origin",
+            expected,
+            &rows,
         );
     }
 }

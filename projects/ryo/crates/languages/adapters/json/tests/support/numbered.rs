@@ -1,51 +1,102 @@
-//! Numbered walk integration check: verifies `ryo_json::linked` and `ryo_json::register` both
-//! produce a valid numbered walk over a JSON file, with populated vocabulary and token words.
-
-use super::contract::{EmptyProject, QuietKit};
-use ryo_language::walk::interface::WalkUseCase;
-use ryo_language::{
-    ByteSlice, FieldRequest, FileId, FileTree, Instruments, LanguageBuild, LanguageName,
-    LanguageNaming, LanguageRegistration, NoteRequest, NumberedWalk, ProjectEngine, Relation,
-    RelationNeeds, SourcePath, Symbols, TreeRead as _, VisitRequest, WalkEngine as _, WalkRequest,
-};
-
-/// Minimal `LanguageRegistration` capturing the concrete registered walk name and kind count.
-struct CaptureRegistration;
-
-impl LanguageRegistration for CaptureRegistration {
-    type Registered = (LanguageName, usize);
-
-    fn register<W, I, P>(
-        &mut self,
-        name: LanguageName,
-        _build: LanguageBuild,
-        walk: NumberedWalk<W, I>,
-        _project: P,
-    ) -> Self::Registered
-    where
-        W: WalkUseCase,
-        I: Instruments,
-        P: ProjectEngine + 'static,
-    {
-        (name, usize::from(walk.kind_count()))
+//! Checks ordinary and custom registration, then verifies vocabulary and token words
+//! in a numbered walk over a JSON file.
+use super::contract::QuietKit;
+use super::observe::Observe as _;
+use super::wiring;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::concepts::token_words::interface::TokenWordsServicePort;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
+use ryo_language::project::types::TextRoles;
+use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
+/// A typed alternate registrar that retains the caller's storage and token policy.
+struct CaptureRegistrar<T, S> {
+    /// File storage.
+    trees: T,
+    /// Policy for token spellings.
+    tokens: S,
+}
+impl<
+    T: FileTrees,
+    S: TokenWordsServicePort<Table: Send + Sync + 'static> + Clone + Send + Sync + 'static,
+> RegistrarServicePort for CaptureRegistrar<T, S>
+{
+    type Trees = T;
+    fn trees(&self) -> &T {
+        &self.trees
+    }
+    type Table = S;
+    fn symbol_table(&self) -> S {
+        self.tokens.clone()
     }
 }
 
-/// Runs the numbered visit integration check.
-pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
-    let mut registrar = CaptureRegistration;
-    let (reg_name, reg_kinds) = ryo_json::register(QuietKit, &mut registrar)
-        .map_err(|err| format!("ryo_json::register failed: {err}"))?;
+/// Count the kinds published by the alternate registration edge.
+fn registration() -> Result<usize, String> {
+    let registrar = CaptureRegistrar {
+        tokens: ryo_language::author::concepts::token_words::factory::new(
+            wiring::table(QuietKit),
+            QuietKit,
+        ),
+        trees: ryo_provider_fixtures::trees(QuietKit),
+    };
+    let dependencies = || ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(QuietKit),
+        context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+    };
+    let dictionaries = ryo_provider_fixtures::dictionaries(QuietKit);
+    let words = dictionaries.clone();
+    let lookup = FileTrees::lookup(&registrar.trees).clone();
+    let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
+        TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: ryo_provider_fixtures::cells(observer),
+            source: wiring::source(observer),
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer,
+                words.clone(),
+                ryo_provider_fixtures::cells(observer),
+            ),
+            relations: ryo_language::author::concepts::decoded::factory::new(observer),
+        }
+    });
+    let registered = ryo_json::factory::new(
+        selected,
+        dictionaries,
+        ryo_provider_fixtures::cells(QuietKit),
+        ryo_provider_fixtures::catalog(QuietKit),
+        ryo_provider_fixtures::description(QuietKit),
+        &registrar,
+    )
+    .map_err(|err| format!("ryo_json::factory::new failed: {err}"))?;
+    let reg_kinds = usize::from(registered.as_ref().walk.kind_count());
     assert_eq!(
-        reg_name.as_ref(),
+        registered.as_ref().identity.name.as_ref(),
         "json",
         "registered language name must be json"
     );
-    assert_eq!(reg_kinds, 19, "JSON kind count must be 19");
+    assert_eq!(reg_kinds, 19, "JSON defines exactly 19 grammar kinds");
 
-    let language =
-        ryo_json::linked(QuietKit).map_err(|err| format!("ryo_json::linked failed: {err}"))?;
-    let walk = language.walk();
+    Ok(reg_kinds)
+}
+/// Runs the numbered visit integration check.
+pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
+    let reg_kinds = registration()?;
+    let language = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_json::factory::new failed: {err}"))?;
+    let walk = language.as_ref().walk.as_ref();
     assert_eq!(
         usize::from(walk.kind_count()),
         reg_kinds,
@@ -68,34 +119,30 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     );
 
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
     let source = b"{\"name\": \"ryo\", \"items\": [1, true, null]}\n";
-    let needs = [Relation::Entry, Relation::SyntaxTree];
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from("package.json"),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_slice()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        words: WordRequest::Wanted,
     };
     let mut lent = 0_usize;
     reader
-        .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+        .visit(visit, &mut symbols, &mut |file, _syms| {
             lent += 1;
-            let count = usize::from(file.tree.element_count());
+            let count = usize::from(FileSummary::from(file.tree).elements);
             assert!(count > 0, "numbered file tree must hold elements");
             assert_eq!(
                 file.words.len(),
                 count,
-                "numbered words slice must align with FileTree element_count"
+                "numbered words slice must align with FileColumns element_count"
             );
         })
         .map_err(|err| format!("numbered visit failed: {err:?}"))?;

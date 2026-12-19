@@ -1,0 +1,47 @@
+description = "Exercise the member through its collection interface."
+why = "Test an observable result of this member with a request and independently specified expectation."
+content = '''
+//! The `{{ entry }}` member’s contract.
+{% if scaffold | default(false) %}
+{% if declaration is defined %}
+compile_error!("TM: import the {{ entry }} declaration and its shared proof");
+
+#[test]
+fn checks_declaration() {
+    let input = compile_error!("TM: build a representative input for {{ entry }}");
+    let expected = compile_error!("TM: state the independent expected result");
+    compile_error!("TM: exercise the declaration and compare with expected through its shared checker");
+}
+{% else %}
+use super::super::interface::{{ collection | pascal }}Item;
+use super::factory;
+
+#[test]
+fn exercises_member_contract() {
+    let dependencies = compile_error!("TM: select the {{ entry }} test dependencies");
+    let member = factory::new(dependencies);
+    let request = compile_error!("TM: supply a request for {{ entry }}");
+    let expected = compile_error!("TM: state the expected {{ entry }} result");
+    let actual = compile_error!("TM: invoke the {{ collection }} contract on member with request");
+    assert_eq!(actual, expected);
+}
+{% endif %}
+{% endif %}
+'''
+[params]
+collection = { type = "identifier", from = "directory-name", description = "The collection contract." }
+entry = { type = "identifier", description = "The member under test." }
+
+[given]
+file = 'red/item_test.rs'
+params = { collection = 'colors', entry = 'red' }
+
+[[scenarios]]
+id = 'grouped-tests'
+scenario = 'Member proofs can be grouped.'
+given.files.'red/item_test.rs' = 'mod native;'
+
+[[scenarios]]
+id = 'missing-proof'
+scenario = 'An expected member test is absent.'
+then.findings = [{ rule = "item-test#count", path = "." }]

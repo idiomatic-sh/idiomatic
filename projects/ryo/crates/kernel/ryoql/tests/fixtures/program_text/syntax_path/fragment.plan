@@ -1,0 +1,5 @@
+1 syntax-tree:s join syntax-child:e on s.id=e.parent -> s.id:from,e.child:id
+2 syntax-tree where kind=path-type -> id,file,span,text
+0 #1:p join #2:n on p.id=n.id -> p.from:from,n.id:id,n.file:file,n.span:span,n.text:text
+contract #1 #0 id:node,file:file,span:span
+emit #0 file span

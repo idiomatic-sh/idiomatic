@@ -1,0 +1,31 @@
+corpus_revision = "1c56ec5a01131fe9eed002b2b86c0556c07b76ca"
+engine_revision = "1c56ec5a01131fe9eed002b2b86c0556c07b76ca"
+producer = "Provider syntax-child conformance source and independently authored ordered field rows."
+
+[[files]]
+path = "input.rs"
+roles = ["input"]
+sha256 = "21417f01282e0fdeac7f36de5b3393e9bd09e0ba1e80d6cb225de98fe1f311d0"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "271726dcea7c2c1b2f86ab66ceccc71e661001bf124b62a9e6cb23565bc04981"
+
+[components]
+"fields.classify" = "src/domain/fields/service.rs"
+
+[operations]
+"fields.classify" = 1
+
+[entry_clocks]
+"fields.classify" = "ryo_rust::domain::fields::service::FieldClassifier.classify"
+
+[expected_outputs]
+"fields.classify" = ["decoded-rows"]
+
+[[points]]
+operation = "fields.classify"
+point = "ryo_rust::domain::fields::service::FieldClassifier.classify"
+calls = 1
+counts = {}

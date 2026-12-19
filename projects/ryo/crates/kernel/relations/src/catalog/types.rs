@@ -1,10 +1,9 @@
 //! Catalog data and conversions.
+use ryo_table::table::types::CellKind;
+use ryo_tree::tree_read::types::NodeColumn;
 
 /// Borrowed spelling at the catalog source boundary.
 pub(super) type NameSpelling<'a> = &'a str;
-/// UTF-8 bytes of a catalog spelling supplied at compile time.
-pub(super) type NameBytes<const N: usize> = [u8; N];
-
 /// What a relation is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Class {
@@ -49,9 +48,14 @@ pub enum ColumnLookup {
 /// # Examples
 ///
 /// ```
-/// use ryo_relations::{Catalog, CatalogService, FactForm, NodeExtent, Relation};
+/// use ryo_relations::{
+///     catalog::interface::CatalogServicePort,
+///     catalog::types::{FactForm, NodeExtent, Relation},
+/// };
 ///
-/// assert_eq!(CatalogService.fact_form(Relation::SyntaxChild), FactForm::NodeTable(NodeExtent::Own));
+/// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
+/// let catalog = composition::catalog(instrumentation::Off);
+/// assert_eq!(catalog.fact_form(Relation::SyntaxChild), FactForm::NodeTable(NodeExtent::Own));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FactForm {
@@ -71,9 +75,14 @@ pub enum FactForm {
 /// # Examples
 ///
 /// ```
-/// use ryo_relations::{Catalog, CatalogService, FactForm, FilledKey, Relation, RelationSize};
+/// use ryo_relations::{
+///     catalog::interface::CatalogServicePort,
+///     catalog::types::{FactForm, FilledKey, Relation, RelationSize},
+/// };
 ///
-/// assert_eq!(CatalogService.fact_form(Relation::LanguageTarget),
+/// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
+/// let catalog = composition::catalog(instrumentation::Off);
+/// assert_eq!(catalog.fact_form(Relation::LanguageTarget),
 ///     FactForm::Filled { key: FilledKey::Whole, size: RelationSize::PerFile });
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,10 +100,15 @@ pub enum FilledKey {
 /// # Examples
 ///
 /// ```
-/// use ryo_relations::{Catalog, CatalogService, FactForm, NodeExtent, Relation};
+/// use ryo_relations::{
+///     catalog::interface::CatalogServicePort,
+///     catalog::types::{FactForm, NodeExtent, Relation},
+/// };
 ///
-/// assert_eq!(CatalogService.fact_form(Relation::SyntaxTree), FactForm::NodeTable(NodeExtent::Own));
-/// assert_eq!(CatalogService.fact_form(Relation::SemanticSyntax), FactForm::NodeTable(NodeExtent::Embedded));
+/// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
+/// let catalog = composition::catalog(instrumentation::Off);
+/// assert_eq!(catalog.fact_form(Relation::SyntaxTree), FactForm::NodeTable(NodeExtent::Own));
+/// assert_eq!(catalog.fact_form(Relation::SemanticSyntax), FactForm::NodeTable(NodeExtent::Embedded));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum NodeExtent {
@@ -144,10 +158,16 @@ pub enum RelationLookup {
 /// # Examples
 ///
 /// ```
-/// use ryo_relations::{Description, DescriptionService, Relation, RelationNotes};
+/// use ryo_relations::{
+///     catalog::interface::CatalogServicePort,
+///     catalog::types::{Relation, RelationNotes},
+///     description::interface::DescriptionServicePort,
+/// };
 ///
-/// assert_eq!(DescriptionService.needs_notes(Relation::SourceDependency), RelationNotes::Needed);
-/// assert_eq!(DescriptionService.needs_notes(Relation::Function), RelationNotes::Unneeded);
+/// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
+/// let description = composition::catalog(instrumentation::Off).description();
+/// assert_eq!(description.needs_notes(Relation::SourceDependency), RelationNotes::Needed);
+/// assert_eq!(description.needs_notes(Relation::Function), RelationNotes::Unneeded);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RelationNotes {
@@ -171,10 +191,15 @@ pub enum RelationPromise {
 /// # Examples
 ///
 /// ```
-/// use ryo_relations::{Catalog, CatalogService, FactForm, Relation, RelationSize};
+/// use ryo_relations::{
+///     catalog::interface::CatalogServicePort,
+///     catalog::types::{FactForm, Relation, RelationSize},
+/// };
 ///
-/// assert!(matches!(CatalogService.fact_form(Relation::LanguageTarget), FactForm::Filled { size: RelationSize::PerFile, .. }));
-/// assert!(matches!(CatalogService.fact_form(Relation::TokenLink), FactForm::Filled { size: RelationSize::PerElement, .. }));
+/// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
+/// let catalog = composition::catalog(instrumentation::Off);
+/// assert!(matches!(catalog.fact_form(Relation::LanguageTarget), FactForm::Filled { size: RelationSize::PerFile, .. }));
+/// assert!(matches!(catalog.fact_form(Relation::TokenLink), FactForm::Filled { size: RelationSize::PerElement, .. }));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RelationSize {
@@ -191,10 +216,15 @@ pub enum RelationSize {
 /// # Examples
 ///
 /// ```
-/// use ryo_relations::{Catalog, CatalogService, Relation, RowScope};
+/// use ryo_relations::{
+///     catalog::interface::CatalogServicePort,
+///     catalog::types::{Relation, RowScope},
+/// };
 ///
-/// assert_eq!(CatalogService.scope_of(Relation::Function), RowScope::File);
-/// assert_eq!(CatalogService.scope_of(Relation::PackageDependency), RowScope::Project);
+/// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
+/// let catalog = composition::catalog(instrumentation::Off);
+/// assert_eq!(catalog.scope_of(Relation::Function), RowScope::File);
+/// assert_eq!(catalog.scope_of(Relation::PackageDependency), RowScope::Project);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RowScope {
@@ -239,7 +269,7 @@ impl From<Folder> for &'static str {
 
 /// The name a relation or a column is called in the query language, borrowed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NameRef<'a>(&'a str);
+pub struct NameRef<'a>(NameSpelling<'a>);
 
 impl<'a> From<&'a str> for NameRef<'a> {
     fn from(value: &'a str) -> Self {
@@ -262,9 +292,14 @@ pub struct TreeColumn<C> {
     /// The relation's column.
     pub column: C,
     /// The tree's node column it reads.
-    pub node: ryo_tree::NodeColumn,
+    pub node: NodeColumn,
 }
 each_relation!(catalog_types);
+
+/// Membership witness for a declared item. Only the encoder admits a populated row.
+/// An external caller can obtain the empty witness, but cannot wrap a row for storage.
+#[derive(Clone, Copy, Debug)]
+pub struct CatalogMembership<Row = ()>(pub(crate) Row);
 
 /// Capabilities that a language may elect to provide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -359,4 +394,43 @@ pub enum OptionalCapability {
     TypeBound,
     /// The `filesystem_line` relation.
     FilesystemLine,
+}
+
+/// Placement and static reading strategy of a resolved catalog relation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RelationShape {
+    /// Catalog identity used for its columns.
+    pub relation: Relation,
+    /// Scope of the declared rows.
+    pub scope: RowScope,
+    /// Which tree data, if any, supply this relation.
+    pub reading: TreeReading,
+}
+
+/// One static field before its closed vocabulary has been resolved.
+#[derive(Clone, Copy, Debug)]
+pub struct CatalogField {
+    /// Column identity for metadata lookup.
+    pub column: Column,
+    /// Borrowed spelling in the catalog.
+    pub name: NameRef<'static>,
+    /// Physical type of the cell.
+    pub kind: CellKind,
+}
+
+/// Complete lookup of a source name and its static scope and reading.
+#[derive(strum::IntoStaticStr)]
+pub(super) enum LookupPoint {
+    /// Resolve a relation name, including a miss.
+    #[strum(serialize = "relations.catalog.resolve")]
+    Resolve,
+}
+
+/// Resolution of a source name in the built-in catalog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceLookup {
+    /// The relation and the scope of its rows.
+    Found(RelationShape),
+    /// The name is not a built-in source.
+    Missing,
 }

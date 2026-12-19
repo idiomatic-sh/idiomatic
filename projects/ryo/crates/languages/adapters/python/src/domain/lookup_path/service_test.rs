@@ -1,18 +1,23 @@
 //! The clauses of the lookup path, each from a source and the rows of one reference, rendered by source line: the rows (`paths`) and from the semantic model (`stepped`).
+use super::interface::LookupPathServicePort;
+use super::interface::{ScopeProjectionServicePort as _, ScopeStepsServicePort as _};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::model_flow::types::FlowContext;
+use crate::domain::model_lexical::constants::MODULE;
+use crate::domain::model_lexical::interface::ModelLexicalServicePort as _;
+use crate::domain::model_names::types::FactWords;
 
-use super::interface::LookupPath as _;
-use super::service::LookupPathService;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::model_lexical::interface::ModelLexical as _;
-use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::{
-    model_flow::types::FlowContext,
-    model_lexical::constants::MODULE,
-    model_view::interface::SemanticsAccess as _,
-    model_view::types::{ModelPart, ModelRead},
-};
-use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
-use ryo_language::{FileId, Position};
+use crate::domain::model_view::types::{ModelPart, ModelRead};
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts::{Positions, REBIND, node};
+use crate::outbound::syntax::fixtures::library as model_view;
+use crate::outbound::syntax::fixtures::library::{IndexedModel, ModelFixture};
+use ryo_language::FileId;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::Position;
+
 /// A source, and the line and text of the reference whose rows are rendered.
 type Input = (&'static str, u32, &'static str);
 type Value = &'static str;
@@ -127,7 +132,7 @@ fn modelled_node(read: ModelRead<'_>, source: &str, at: Position) -> String {
     if at == MODULE {
         return "module".to_owned();
     }
-    let span = ModelLexicalService.span_of(read.tree, at);
+    let span = crate::fixtures::contracts::scopes().span_of(read.tree, at);
     let (start, end) = (
         usize::try_from(u32::from(span.start)).unwrap_or(0),
         usize::try_from(u32::from(span.end)).unwrap_or(0),
@@ -144,11 +149,18 @@ fn modelled_node(read: ModelRead<'_>, source: &str, at: Position) -> String {
 }
 
 /// The same rows from the semantic model: the path of the read at the line and text, each step as the parse side shows it.
-fn subject((source, line, text): Input) -> &'static str {
+fn subject(input: Input) -> &'static str {
+    subject_with(&crate::fixtures::contracts::lookup(), input)
+}
+/// Read every scope bound to this projection.
+fn subject_with<S>(service: &S, (source, line, text): Input) -> &'static str
+where
+    S: LookupPathServicePort,
+{
     let wanted = format!("{line}:{text}");
     let mut rows: Vec<String> = Vec::new();
-    viewed(
-        &mut ModelFixture::default(),
+    model_view::viewed(
+        &mut ModelFixture::new(&ryo_provider_fixtures::trees(QuietKit)),
         source,
         FileId::from(0),
         &mut |view| {
@@ -162,13 +174,14 @@ fn subject((source, line, text): Input) -> &'static str {
                     FlowContext::Type => "type",
                     FlowContext::Deletion => "deletion",
                 };
-                LookupPathService.stepped(read, each, &mut |scope, depth| {
+                S::Steps::from((service, |scope, depth| {
                     rows.push(format!(
                         "d{} {context} scope=[{}]",
                         i64::from(depth),
                         modelled_node(read, source, scope)
                     ));
-                });
+                }))
+                .stepped(read, each);
             }
         },
     );
@@ -184,8 +197,61 @@ const MODELLED: &[Case<Input, Value, Failure>] = &[Case {
     expect: Expect::Value("d0 deletion scope=[2:def f():]"),
 }];
 
+/// Check the second definition, its predecessor and the read following both assignments.
+fn check<S>(service: &S)
+where
+    S: LookupPathServicePort,
+{
+    let mut fixture = ModelFixture::new(&ryo_provider_fixtures::trees(QuietKit));
+    let parsed = model_view::module(REBIND, fixture.settings);
+    let indexed = IndexedModel::new(&mut fixture, &parsed);
+    let mut file = indexed.view(&mut fixture, FileId::from(0));
+    let mut words = Dictionaries::layer(
+        &ryo_provider_fixtures::dictionaries(QuietKit),
+        &FrozenDictionary::default(),
+    );
+
+    assert_eq!(
+        service.context_word(FlowContext::Deletion),
+        ryo_language::NameText::from("deletion")
+    );
+    let read = file.semantics(ModelPart::Flow);
+    let each = read.model.flow.reads.first().expect("one read");
+    let mut known = FactWords::default();
+    let mut steps = Vec::new();
+    S::Steps::from((service, |scope, depth| steps.push((scope, depth)))).stepped(read, each);
+    assert_eq!(steps, [(Position::from(0), ryo_language::Integer::from(0))]);
+
+    let expected_paths = Positions(vec![node(0)]);
+    let mut paths = Positions::default();
+    assert_ne!(paths, expected_paths);
+    S::Projection::from((service, &mut paths)).paths(read, &mut words);
+    assert_eq!(paths, expected_paths);
+
+    let expected_path_rows = Positions(vec![node(0)]);
+    let mut path_rows = Positions::default();
+    assert_ne!(path_rows, expected_path_rows);
+    S::Projection::from((service, &mut path_rows)).path_rows(read, &mut words, &mut known, each);
+    assert_eq!(path_rows, expected_path_rows);
+}
+
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    run(MODELLED, Word::Succeeds, |input| Ok(subject(input)));
+    let lookups =
+        crate::fixtures::contracts::model_lookups(crate::fixtures::contracts::scopes(), QuietKit);
+    let facts = crate::fixtures::contracts::lexical_facts(
+        crate::fixtures::contracts::spelling(),
+        crate::fixtures::contracts::nodes(),
+        &lookups,
+    );
+    check(&super::factory::new(
+        crate::fixtures::contracts::spelling(),
+        crate::fixtures::contracts::scopes(),
+        facts,
+        lookups.declarations,
+        lookups.definitions,
+        QuietKit,
+    ));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(MODELLED, Word::Succeeds, |input| Ok(subject(input)));
 }

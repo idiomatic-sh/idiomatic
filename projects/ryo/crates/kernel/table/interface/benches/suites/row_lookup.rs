@@ -1,15 +1,17 @@
 //! Replay and synthetic growth cases for `row_lookup`.
 
 use divan::Bencher;
-use instrumentation::Instruments;
-use ryo_replay::{Preparation, ReplayCase};
-use ryo_table::row_lookup::service as index;
-use ryo_table::{CellWord, ColumnIndex, IndexKey, IndexSpare, RowNumber};
+use instrumentation::{Instruments, Off};
+use ryo_replay::{Counterexample, OracleChecks, Preparation, ReplayCase};
+use ryo_table::row_lookup::interface::{FilePostingsServicePort as _, RowLookupServicePort};
+use ryo_table::row_lookup::types::{ColumnIndex, IndexKey, IndexSpare};
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::types::{CellWord, RowNumber};
 use std::collections::BTreeMap;
-use std::hint::black_box;
+use std::hint;
 
 // All four replays and the contract tests share this Django index decoder.
-include!("../../tests/support/row_lookup/builder.rs");
+include!("../../tests/support/row_lookup/factory.rs");
 
 /// Dense, one-cell key equal to the source row ordinal.
 fn ordinal_key(row: u32) -> IndexKey {
@@ -17,8 +19,8 @@ fn ordinal_key(row: u32) -> IndexKey {
 }
 
 /// Two adjacent cell words form an ordered composite key.
-fn adjacent_key(ordinal: u32) -> IndexKey {
-    index::key_of(
+fn adjacent_key(service: &impl RowLookupServicePort, ordinal: u32) -> IndexKey {
+    service.key_of(
         [ordinal, ordinal + 1]
             .map(|value| CellWord::from(u64::from(value)))
             .into_iter(),
@@ -27,27 +29,39 @@ fn adjacent_key(ordinal: u32) -> IndexKey {
 
 /// Build dense and composite postings from generated keys using one worker’s spare.
 pub(crate) fn column_index_build(bencher: Bencher<'_, '_>, count: u32) {
-    let indexes = index::IndexBuilder::new(instrumentation::Off);
-    let mut spare = IndexSpare::default();
+    measure_build(
+        bencher,
+        count,
+        ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+    );
+}
+
+/// Time a worker build and a file-scoped build with distinct retained storage.
+fn measure_build<L>(bencher: Bencher<'_, '_>, count: u32, mut indexes: L)
+where
+    L: RowLookupServicePort,
+{
+    let lookup = indexes.clone();
+    let mut buffers = IndexSpare::default();
     bencher.bench_local(|| {
-        let index = indexes.build((0..count).map(ordinal_key), &mut spare);
-        index::give_back(black_box(index), &mut spare);
-        let batched = indexes.build((0..count).map(adjacent_key), &mut spare);
-        index::give_back(black_box(batched), &mut spare);
+        let index = indexes.build((0..count).map(ordinal_key));
+        let _retained_after_black_box = indexes.give_back(hint::black_box(index));
+        let mut file = L::File::from((&indexes, &mut buffers));
+        let batched = file.build((0..count).map(|ordinal| adjacent_key(&lookup, ordinal)));
+        let _batched_capacity = file.give_back(hint::black_box(batched));
     });
 }
 
 /// Borrow each matching posting; Divan releases the input index after the timed closure.
 pub(crate) fn column_index_get(bencher: Bencher<'_, '_>, count: u32) {
-    let indexes = index::IndexBuilder::new(instrumentation::Off);
+    let mut indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
+    let lookup = indexes.clone();
     bencher
-        .with_inputs(|| {
-            let mut spare = IndexSpare::default();
-            indexes.build((0..count).map(ordinal_key), &mut spare)
-        })
+        .with_inputs(|| indexes.build((0..count).map(ordinal_key)))
         .bench_local_refs(|index| {
             for ordinal in 0..count {
-                let _observed = black_box(index::get(index, IndexKey::from(u64::from(ordinal))));
+                let _observed =
+                    hint::black_box(lookup.get(index, IndexKey::from(u64::from(ordinal))));
             }
         });
 }
@@ -96,7 +110,7 @@ pub(crate) struct BuildReplay;
 
 impl<I: Instruments> ReplayCase<I> for BuildReplay {
     const OPERATION: OperationId = OperationId::new("table.row_lookup.build");
-    type Prepared = (Vec<IndexKey>, IndexSpare, index::IndexBuilder<I>);
+    type Prepared = (Vec<IndexKey>, IndexSpare, I);
     type Expected = BTreeMap<IndexKey, Vec<RowNumber>>;
     type Output<'a> = ColumnIndex;
     fn prepare(
@@ -121,25 +135,29 @@ impl<I: Instruments> ReplayCase<I> for BuildReplay {
             );
         }
         Ok(Preparation {
-            prepared: (keys, spare, index::IndexBuilder::new(kit)),
+            prepared: (keys, spare, kit),
             expected,
         })
     }
-    fn run((keys, spare, indexes): &mut Self::Prepared) -> ColumnIndex {
-        indexes.build(std::mem::take(keys).into_iter(), spare)
+    fn run((keys, spare, kit): &mut Self::Prepared) -> ColumnIndex {
+        ryo_table::factory::new(
+            Off,
+            ryo_table::row_key::factory::new(Off),
+            ryo_table::row_lookup::factory::new(kit.clone(), std::mem::take(spare)),
+        )
+        .row_lookup()
+        .build(std::mem::take(keys).into_iter())
     }
-    fn verify<'a>(
-        expected: &Self::Expected,
-        actual: ColumnIndex,
-        checks: &mut ryo_replay::OracleChecks,
-    ) where
+    fn verify<'a>(expected: &Self::Expected, actual: ColumnIndex, checks: &mut OracleChecks)
+    where
         Self::Prepared: 'a,
     {
+        let lookup = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
         checks.check(
             "posting-counts",
             (expected
                 .iter()
-                .all(|(&key, rows)| index::get(&actual, key).0.len() == rows.len()))
+                .all(|(&key, rows)| lookup.get(&actual, key).0.len() == rows.len()))
             .then_some(())
             .ok_or_else(|| ReplayError::new("posting counts differ from the reference index")),
         );
@@ -147,7 +165,7 @@ impl<I: Instruments> ReplayCase<I> for BuildReplay {
             "ordered-postings",
             (expected
                 .iter()
-                .all(|(&key, rows)| index::get(&actual, key).0 == rows.as_slice()))
+                .all(|(&key, rows)| lookup.get(&actual, key).0 == rows.as_slice()))
             .then_some(())
             .ok_or_else(|| ReplayError::new("ordered postings differ from the reference index")),
         );
@@ -158,7 +176,7 @@ impl<I: Instruments> ReplayCase<I> for BuildReplay {
 pub(crate) struct GetReplay;
 impl<I: Instruments> ReplayCase<I> for GetReplay {
     const OPERATION: OperationId = OperationId::new("table.row_lookup.get");
-    type Prepared = (ColumnIndex, Vec<IndexKey>, Vec<&'static [RowNumber]>);
+    type Prepared = (I, ColumnIndex, Vec<IndexKey>, Vec<&'static [RowNumber]>);
     type Expected = Vec<Vec<RowNumber>>;
     type Output<'a> = Vec<&'a [RowNumber]>;
     fn prepare(
@@ -171,9 +189,9 @@ impl<I: Instruments> ReplayCase<I> for GetReplay {
             <Self as ReplayCase<I>>::OPERATION,
             data.probes.len(),
         )?;
-        let (keys, mut spare) = data.inputs()?;
-        let indexes = index::IndexBuilder::new(kit);
-        let index = indexes.build(keys.into_iter(), &mut spare);
+        let (keys, spare) = data.inputs()?;
+        let mut indexes = ryo_table::row_lookup::factory::new(kit.clone(), spare);
+        let index = indexes.build(keys.into_iter());
         let (probes, expected): (Vec<_>, Vec<_>) = data
             .probes
             .into_iter()
@@ -186,20 +204,18 @@ impl<I: Instruments> ReplayCase<I> for GetReplay {
             .unzip();
         let replies = Vec::with_capacity(probes.len());
         Ok(Preparation {
-            prepared: (index, probes, replies),
+            prepared: (kit, index, probes, replies),
             expected,
         })
     }
-    fn run<'a>((index, keys, empty): &'a mut Self::Prepared) -> Self::Output<'a> {
+    fn run<'a>((kit, index, keys, empty): &'a mut Self::Prepared) -> Self::Output<'a> {
         let mut replies: Vec<&'a [RowNumber]> = std::mem::take(empty);
-        replies.extend(keys.iter().map(|&key| index::get(index, key).0));
+        let lookup = ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default());
+        replies.extend(keys.iter().map(|&key| lookup.get(index, key).0));
         replies
     }
-    fn verify<'a>(
-        expected: &Self::Expected,
-        actual: Self::Output<'a>,
-        checks: &mut ryo_replay::OracleChecks,
-    ) where
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
         Self::Prepared: 'a,
     {
         checks.check(
@@ -220,5 +236,19 @@ impl<I: Instruments> ReplayCase<I> for GetReplay {
             .then_some(())
             .ok_or_else(|| ReplayError::new("probed rows differ from recorded replies")),
         );
+    }
+}
+
+impl Counterexample<BuildReplay> for RowNumber {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = (u32::from(*self) ^ 1).into();
+        Ok(())
+    }
+}
+
+impl Counterexample<GetReplay> for RowNumber {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = (u32::from(*self) ^ 1).into();
+        Ok(())
     }
 }

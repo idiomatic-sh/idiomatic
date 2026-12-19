@@ -1,9 +1,7 @@
 //! Tests for witness algebra types and constants.
 
-use super::types::{
-    DOMAIN_ANY, DOMAIN_EMPTY, DomainId, FactAvailability, NEED_ANY, NEED_EMPTY, NeedId, Polarity,
-    ScreenDomain, ScreenNeed,
-};
+use super::types::{DomainId, FactAvailability, NeedId, Polarity, ScreenDomain, ScreenNeed};
+use crate::screen::concepts::compile::constants::{DOMAIN_ANY, DOMAIN_EMPTY, NEED_ANY, NEED_EMPTY};
 
 #[test]
 fn canonical_domain_and_need_indices_are_distinct() {

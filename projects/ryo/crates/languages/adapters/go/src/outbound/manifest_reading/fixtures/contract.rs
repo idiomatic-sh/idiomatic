@@ -1,11 +1,11 @@
 //! What every `project` adapter must pass.
 
 use super::super::errors::ManifestReadingError;
-use super::super::interface::ManifestReadingPort;
-use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
+use super::super::interface::ManifestReadingOutboundPort;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Selection, Word};
 use crate::domain::modules::types::Manifestness;
-use ryo_language::ManifestText;
-
+use ryo_language::connection::concepts::manifest::types::ManifestText;
 /// What a row of the contract is given: the text of a `go.mod`.
 type Input = &'static str;
 /// The path of the module the manifest declares, as written; empty for none.
@@ -62,12 +62,13 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl ManifestReadingPort) {
+pub(crate) fn check(adapter: &impl ManifestReadingOutboundPort) {
     let subject = |text: Input| -> Result<Value, Failure> {
         let declared =
             adapter.declared(Manifestness::Module, &ManifestText::from(text.to_owned()))?;
         Ok(declared.module.map_or("", |module| Box::leak(module.0)))
     };
-    run(CASES, Word::Succeeds, subject);
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Refuses, subject);
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

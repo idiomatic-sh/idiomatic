@@ -1,6 +1,7 @@
 //! Inline single-threaded sequential adapter for the `scheduler` port.
 
-pub(crate) mod adapter;
+mod adapter;
+pub(crate) mod factory;
 
 #[cfg(test)]
 mod adapter_test;

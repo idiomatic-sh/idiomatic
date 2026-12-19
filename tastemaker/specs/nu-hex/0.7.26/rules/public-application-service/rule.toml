@@ -1,0 +1,67 @@
+description = "Declare a crate-visible application interface and a private behavioral test."
+why = "Callers need the contract to invoke the operation returned by its factory. Every service has a test that compiles only under cfg(test)."
+query = '''
+let nodes = select id, file, kind, span from "syntax-tree" where text = "";
+let roots = select id, file, span from nodes where kind = "source-file";
+let children = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let direct = select l.file as file, r.id as id from roots as l join children as r on l.id = r.parent where r.kind = "module";
+let bodies = select parent as id from children where kind = "item-list";
+let files = antijoin(left=direct, right=bodies, left-on=["id"], right-on=["id"]);
+let modules = select l.file as file, l.id as id, r.name as name from files as l join "defines" as r on l.id = r.id;
+let interfaces = select l.file as file, l.id as id from modules as l join "visibility" as r on l.id = r.declaration where l.name = "interface" and r.text = "pub(crate)";
+let attrs = select declaration as id, target, arguments from "decorates";
+let conditional = select id from attrs where glob_any(target, "{cfg,cfg_attr,path}");
+let contracts = antijoin(left=interfaces, right=conditional, left-on=["id"], right-on=["id"]);
+let gated = select l.file as file, l.id as id from modules as l join attrs as r on l.id = r.id where l.name = "service_test" and r.target = "cfg" and r.arguments = "test";
+let other = select id from attrs where target != "cfg" or arguments != "test";
+let exact = antijoin(left=gated, right=other, left-on=["id"], right-on=["id"]);
+let visible = select parent as id from children where kind = "visibility";
+let tests = antijoin(left=exact, right=visible, left-on=["id"], right-on=["id"]);
+let missing-interface = antijoin(left=roots, right=contracts, left-on=["file"], right-on=["file"]);
+let missing-test = antijoin(left=roots, right=tests, left-on=["file"], right-on=["file"]);
+let violations = union(left=missing-interface, right=missing-test);
+emit violations subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Every application operation needs a crate-visible contract and a private test."
+help = "Declare pub(crate) mod interface; and #[cfg(test)] mod service_test; beside the service and factory."
+
+[given]
+include = ["src/application/*.rs"]
+
+[[scenarios]]
+id = "operation"
+scenario = "The contract is visible within the crate and the test is private."
+given.files.'src/application/weigh.rs' = 'pub(crate) mod interface; #[cfg(test)] mod service_test;'
+
+[[scenarios]]
+id = "contract"
+scenario = "The contract must refer to the operation’s own file and remain available in production."
+given.files.'src/application/absent.rs' = '#[cfg(test)] mod service_test;'
+given.files.'src/application/gated.rs' = '#[cfg(test)] pub(crate) mod interface; #[cfg(test)] mod service_test;'
+given.files.'src/application/public.rs' = 'pub mod interface; #[cfg(test)] mod service_test;'
+given.files.'src/application/inline.rs' = 'pub(crate) mod interface {} #[cfg(test)] mod service_test;'
+then.findings = [
+  { path = "src/application/absent.rs", line = 1 },
+  { path = "src/application/gated.rs", line = 1 },
+  { path = "src/application/public.rs", line = 1 },
+  { path = "src/application/inline.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "test"
+scenario = "The test file needs exactly the test gate and no visibility."
+given.files.'src/application/absent.rs' = 'pub(crate) mod interface;'
+given.files.'src/application/always.rs' = 'pub(crate) mod interface; mod service_test;'
+given.files.'src/application/public.rs' = 'pub(crate) mod interface; #[cfg(test)] pub(crate) mod service_test;'
+given.files.'src/application/extra.rs' = 'pub(crate) mod interface; #[cfg(test)] #[allow(dead_code)] mod service_test;'
+given.files.'src/application/inline.rs' = 'pub(crate) mod interface; #[cfg(test)] mod service_test {}'
+then.findings = [
+  { path = "src/application/absent.rs", line = 1 },
+  { path = "src/application/always.rs", line = 1 },
+  { path = "src/application/public.rs", line = 1 },
+  { path = "src/application/extra.rs", line = 1 },
+  { path = "src/application/inline.rs", line = 1 },
+]

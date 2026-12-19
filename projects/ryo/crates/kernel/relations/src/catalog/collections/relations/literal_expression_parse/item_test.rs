@@ -1,9 +1,9 @@
 //! Every literal parse column has an independently chosen encoding.
-use super::super::interface::RelationsItem as _;
-use super::item::{LiteralExpressionParse, LiteralExpressionParseRow};
-use crate::Symbol;
-use crate::{FileId, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::LiteralExpressionParseRow;
+use crate::cells::types::{FileId, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 /// No parser is needed to verify the row encoding.
 
 #[test]
@@ -15,7 +15,7 @@ fn literal_parse_row_layout() {
         CellWord::from(11_u64),
         CellWord::from(73_014_444_051_u64),
     ];
-    let actual = LiteralExpressionParse::words(LiteralExpressionParseRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(LiteralExpressionParseRow {
         id: NodeId::from(3_u64),
         dialect: Symbol::from(5_u32),
         outcome: Symbol::from(7_u32),

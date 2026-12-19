@@ -1,58 +1,31 @@
-//! Implementation of `Signatures`.
+//! Implementation of `SignaturesServicePort`.
 
-use super::constants::{PARAMETER, RECEIVER, RESULT, VARIADIC};
-use super::interface::Signatures;
-use super::types::{Callable, Listing, Signature, SignatureParam};
+use super::interface::SignaturesServicePort;
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use crate::domain::go_names::interface::GoNames as _;
-use crate::domain::go_names::service::GoNamesService;
+use crate::domain::go_names::interface::GoNamesServicePort;
 use crate::domain::go_names::types::Unresolved;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{child, children, first_token_text, kind, nodes, parent};
+use crate::domain::signature_lookup::constants::{PARAMETER, RECEIVER, RESULT, VARIADIC};
+use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
+use crate::domain::signature_lookup::types::{Listing, SignatureParam};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::ChildNodes;
 use crate::domain::syntax::types::Kind;
-use crate::domain::tokens::types::Token;
-use ryo_language::{Count, Integer, ParameterKind, Position};
-
-/// Stateless service implementing `Signatures`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct SignaturesService;
-
-/// Whether the list at `list` is written between brackets: the type parameters of a function or a type.
-fn bracketed(tree: &WalkedTree<'_>, list: Position) -> Option<Position> {
-    children(tree, list)
-        .next()
-        .filter(|first| kind(tree, *first) == Kind::Token(Token::Lbrack))
-}
-
-/// The parts of the function type at `function_type`.
-fn of_type(tree: &WalkedTree<'_>, function_type: Position) -> Signature {
-    let named = nodes(tree, function_type).any(|each| kind(tree, each) == Kind::Node(Node::Ident));
-    let mut found = Signature::default();
-    let mut passed = false;
-    for each in nodes(tree, function_type) {
-        if kind(tree, each) == Kind::Node(Node::Ident) {
-            found.name = Some(each);
-            passed = true;
-            continue;
-        }
-        if kind(tree, each) == Kind::Node(Node::FieldList) {
-            if named && !passed {
-                found.receiver = Some(each);
-            } else if bracketed(tree, each).is_some() {
-                found.type_parameters = Some(each);
-            } else if found.parameters.is_none() {
-                found.parameters = Some(each);
-            } else {
-                found.results = Some(each);
-            }
-        }
-    }
-    found
-}
-
+use crate::domain::syntax::types::Leaf;
+use crate::domain::syntax::types::Text;
+use ryo_language::Count;
+use ryo_language::Element;
+use ryo_language::FunctionRow;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::NameText;
+use ryo_language::ParameterKind;
+use ryo_language::ParameterRow;
+use ryo_language::PointName;
+use ryo_language::Position;
 /// How many nodes a field holds: all its names, and then their type.
 fn held(tree: &WalkedTree<'_>, field: Position) -> Count {
-    Count::from(nodes(tree, field).count())
+    Count::from(ChildNodes::from((tree.table, field)).count())
 }
 
 /// How many names a field declares: all its nodes but the last, unless it has only one, which is a type.
@@ -70,65 +43,39 @@ fn place(before: Count, offset: Count) -> Integer {
     Integer::from(i64::try_from(usize::from(before) + usize::from(offset)).unwrap_or(i64::MAX))
 }
 
-impl Signatures for SignaturesService {
-    fn signature(&self, tree: &WalkedTree<'_>, function: Position) -> Signature {
-        let Some(function_type) =
-            nodes(tree, function).find(|each| kind(tree, *each) == Kind::Node(Node::FuncType))
-        else {
-            return Signature::default();
-        };
-        let mut found = of_type(tree, function_type);
-        found.body = child(tree, function, Kind::Node(Node::BlockStmt));
-        found
-    }
-
-    fn listing(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Listing> {
-        let holder = parent(tree, list);
-        match kind(tree, holder) {
-            Kind::Node(Node::StructType) => Some(Listing::Members),
-            Kind::Node(Node::InterfaceType) => Some(Listing::Methods),
-            Kind::Node(Node::TypeSpec) => Some(Listing::TypeParameters),
-            Kind::Node(Node::FuncType) => {
-                let parts = of_type(tree, holder);
-                [
-                    (parts.receiver, Listing::Receiver),
-                    (parts.type_parameters, Listing::TypeParameters),
-                    (parts.parameters, Listing::Parameters),
-                    (parts.results, Listing::Results),
-                ]
-                .into_iter()
-                .find(|(place, _)| *place == Some(list))
-                .map(|(_, listing)| listing)
-            }
-            Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
+/// Project rows using the worker's signatures lookup.
+#[derive(Clone)]
+pub(super) struct SignaturesService<I, R, N> {
+    /// Recorder for delivery through the last row.
+    instruments: I,
+    /// Syntax lookup.
+    signatures: R,
+    /// Name resolution.
+    names: N,
+}
+impl<I: Instruments, R: SignatureLookupServicePort, N: GoNamesServicePort>
+    SignaturesService<I, R, N>
+{
+    /// Bind once per worker.
+    pub(super) const fn new(instruments: I, signatures: R, names: N) -> Self {
+        Self {
+            instruments,
+            signatures,
+            names,
         }
     }
-
-    fn callable(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Callable> {
-        let function_type = parent(tree, list);
-        if kind(tree, function_type) != Kind::Node(Node::FuncType) {
-            return None;
-        }
-        let holder = parent(tree, function_type);
-        match kind(tree, holder) {
-            Kind::Node(Node::FuncDecl | Node::FuncLit) => Some(Callable { callable: holder }),
-            Kind::Node(Node::Field)
-                if self.listing(tree, parent(tree, holder)) == Some(Listing::Methods) =>
-            {
-                Some(Callable { callable: holder })
-            }
-            Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
-        }
-    }
-
+    /// Read the parameters for this declaration.
     fn parameters<'a>(
-        &self,
+        &'a self,
         tree: &'a WalkedTree<'_>,
         symbols: &'a WalkWords<'_>,
         field: Position,
     ) -> impl Iterator<Item = SignatureParam> + 'a {
-        let list = parent(tree, field);
-        let listed = self.listing(tree, list).zip(self.callable(tree, list));
+        let list = Element::from((tree.table, field)).parent;
+        let listed = self
+            .signatures
+            .listing(tree, list)
+            .zip(self.signatures.callable(tree, list));
         let declared = named(tree, field);
         let declared_len = usize::from(declared);
         let rows = match listed.map(|(listing, _)| listing) {
@@ -141,13 +88,19 @@ impl Signatures for SignaturesService {
                 Count::from(0_usize)
             }
         };
-        let before = nodes(tree, list)
+        let before = ChildNodes::from((tree.table, list))
             .take_while(|each| *each != field)
             .fold(Count::from(0_usize), |total, each| {
                 Count::from(usize::from(total) + usize::from(width(tree, each)))
             });
-        let variadic = child(tree, field, Kind::Node(Node::Ellipsis)).is_some()
-            || nodes(tree, field).any(|each| kind(tree, each) == Kind::Node(Node::Ellipsis));
+        let variadic = Element::from((tree.table, field))
+            .children
+            .iter()
+            .copied()
+            .find(|each| Kind::from((tree.table, *each)) == Kind::Node(Node::Ellipsis))
+            .is_some()
+            || ChildNodes::from((tree.table, field))
+                .any(|each| Kind::from((tree.table, each)) == Kind::Node(Node::Ellipsis));
         (0..usize::from(rows)).filter_map(move |offset| {
             let (listing, callable) = listed?;
             let (kind, word) = match listing {
@@ -159,12 +112,25 @@ impl Signatures for SignaturesService {
             };
             let (element, name) = if declared_len == 0 {
                 (
-                    nodes(tree, field).next()?,
-                    GoNamesService.unknown(Unresolved::Unnamed),
+                    ChildNodes::from((tree.table, field)).next()?,
+                    self.names.unknown(Unresolved::Unnamed),
                 )
             } else {
-                let element = nodes(tree, field).nth(offset)?;
-                (element, first_token_text(tree, symbols, element)?)
+                let element = ChildNodes::from((tree.table, field)).nth(offset)?;
+                (
+                    element,
+                    self.names.named(
+                        symbols,
+                        Element::from((tree.table, element))
+                            .children
+                            .iter()
+                            .copied()
+                            .find(|each| Leaf::from((tree.table, *each)) == Leaf::Token)
+                            .map(|each| {
+                                NameText::from(Text::from((tree.table, tree.source, each)).0)
+                            })?,
+                    ),
+                )
             };
             Some(SignatureParam {
                 kind,
@@ -175,5 +141,62 @@ impl Signatures for SignaturesService {
                 callable: callable.callable,
             })
         })
+    }
+}
+
+impl<I: Instruments, R: SignatureLookupServicePort, N: GoNamesServicePort> SignaturesServicePort
+    for SignaturesService<I, R, N>
+{
+    fn function_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_>,
+        words: &'a WalkWords<'_>,
+    ) -> impl Iterator<Item = FunctionRow> + 'a {
+        let measurement = self.instruments.span(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(SignatureWriter.function_rows)
+        )));
+        tree.table[syntax_types::kind_bits(Kind::Node(Node::FuncDecl))]
+            .iter()
+            .filter_map(move |&at| {
+                let _span = &measurement;
+                let identifier = self.signatures.signature(tree, at).name?;
+                let name = self.names.name_of(tree, words, identifier)?;
+                Some(FunctionRow {
+                    id: self.names.node(tree, at),
+                    name,
+                    file: tree.file,
+                    span: Element::from((tree.table, at)).span,
+                })
+            })
+    }
+    fn parameter_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_>,
+        words: &'a WalkWords<'_>,
+    ) -> impl Iterator<Item = ParameterRow> + 'a {
+        let measurement = self.instruments.span(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(SignatureWriter.parameter_rows)
+        )));
+        tree.table[syntax_types::kind_bits(Kind::Node(Node::Field))]
+            .iter()
+            .flat_map(move |&at| self.parameters(tree, words, at))
+            .map(move |parameter| {
+                let _span = &measurement;
+                let refinement = self.names.named(words, NameText::from(parameter.word.0));
+                ParameterRow {
+                    id: self.names.node(tree, parameter.named),
+                    kind: parameter.kind,
+                    refinement,
+                    name: parameter.name,
+                    ordinal: parameter.ordinal,
+                    owner: self.names.node(tree, parameter.callable),
+                    file: tree.file,
+                    span: Element::from((tree.table, parameter.named)).span,
+                }
+            })
     }
 }

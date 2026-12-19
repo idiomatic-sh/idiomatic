@@ -1,0 +1,31 @@
+corpus_revision = "edf5bf82489c98d1614ddce5a4fd70364ce67f3e"
+engine_revision = "edf5bf82489c98d1614ddce5a4fd70364ce67f3e"
+producer = "Provider-owned typed conformance fixture for the linked Python reader."
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "f2d57c49c1e70d2176185f344d9621e879b33d091eef4e4bafb1349f3c765e61"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "14f018557284434852c79dbae1d83ae8ce59b446df8fd6cd9543cb2baa2ef74d"
+
+[components]
+"rows.raw_format_field" = "src/domain/raw_format/service.rs"
+
+[operations]
+"rows.raw_format_field" = 1
+
+[entry_clocks]
+"rows.raw_format_field" = "ryo_python::domain::raw_format::service::RawFieldWriter.field_rows"
+
+[expected_outputs]
+"rows.raw_format_field" = ["decoded-rows"]
+
+[[points]]
+operation = "rows.raw_format_field"
+point = "ryo_python::domain::raw_format::service::RawFieldWriter.field_rows"
+calls = 1
+counts = {}

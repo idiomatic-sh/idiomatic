@@ -1,7 +1,8 @@
 //! Structural key interning with retained per-file storage and collision chains.
 
+pub mod factory;
 pub mod interface;
-pub mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;

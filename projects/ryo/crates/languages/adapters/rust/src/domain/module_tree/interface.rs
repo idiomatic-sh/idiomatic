@@ -1,15 +1,14 @@
 //! Contract for the `module_tree` domain concept.
-
-use super::types::{ModuleFacts, ModuleSegment};
+use super::types::{ModuleSegment, ModuleSources, ModuleTree as ModuleTreeData};
 use crate::domain::paths::types::RepoPath;
 use std::collections::BTreeSet;
 
 /// Operations provided by the `module_tree` domain concept.
-pub(crate) trait ModuleTree {
+pub(crate) trait ModuleTreeServicePort {
     /// The files that own the longest module prefix of `written`, seen from `module`.
     fn resolve<'a>(
         &self,
-        tree: &'a super::types::ModuleTree,
+        tree: &'a ModuleTreeData,
         module: &[ModuleSegment],
         written: &[ModuleSegment],
     ) -> Option<&'a [RepoPath]>;
@@ -17,16 +16,16 @@ pub(crate) trait ModuleTree {
     /// The leading segments of `written`, a path from the crate root of `tree`, another crate may name.
     fn exported<'w>(
         &self,
-        tree: &super::types::ModuleTree,
+        tree: &ModuleTreeData,
         written: &'w [ModuleSegment],
     ) -> &'w [ModuleSegment];
 
     /// The tree of the crate rooted at `root`, of the package in `package`, its module files found among `files`.
-    fn tree<'f>(
+    fn tree(
         &self,
         files: &BTreeSet<RepoPath>,
         package: &RepoPath,
         root: &RepoPath,
-        facts_of: &(impl Fn(&RepoPath) -> Option<&'f ModuleFacts> + Sync),
-    ) -> super::types::ModuleTree;
+        sources: ModuleSources<'_>,
+    ) -> ModuleTreeData;
 }

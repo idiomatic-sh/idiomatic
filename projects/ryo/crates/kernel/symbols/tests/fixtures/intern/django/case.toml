@@ -22,3 +22,75 @@ lookup_selection = "Longest consecutive interval of ordinary hits from this trac
 path = "words.bin"
 roles = ["input", "expected"]
 sha256 = "7ad1a6c965f019d0cbdb2c91ac0e5064b87516c0fc2d5351cbce5d1bc6083171"
+
+# One lookup per recorded hit, one intern per captured call, two retained views per 512-call window.
+[components]
+"symbols.intern.insert" = "src/intern/service.rs"
+"symbols.lookup.hit" = "src/lookup/service.rs"
+"symbols.history.publish" = "src/history/service.rs"
+[operations]
+"symbols.intern.insert" = 1
+"symbols.lookup.hit" = 1
+"symbols.history.publish" = 1
+"symbols.intern" = 11075
+"symbols.lookup" = 1218
+"symbols.snapshot" = 44
+
+[[points]]
+operation = "symbols.intern.insert"
+point = "symbols.intern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "symbols.lookup.hit"
+point = "symbols.find"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "symbols.history.publish"
+point = "symbols.history.publish"
+calls = 1
+counts = {}
+
+# Every captured call performs one insert and every hit performs one read.
+# Both snapshot workers find and intern once per call. Publishing occurs on the
+# next changed suffix after the packed pair, excluding the unshared final window.
+[[points]]
+operation = "symbols.intern"
+point = "symbols.intern"
+calls = 11075
+counts = {}
+
+[[points]]
+operation = "symbols.lookup"
+point = "symbols.find"
+calls = 1218
+counts = {}
+
+[[points]]
+operation = "symbols.snapshot"
+point = "symbols.find"
+calls = 22150
+counts = {}
+
+[[points]]
+operation = "symbols.snapshot"
+point = "symbols.intern"
+calls = 22150
+counts = {}
+
+[[points]]
+operation = "symbols.snapshot"
+point = "symbols.history.publish"
+calls = 34
+counts = {}
+
+[expected_outputs]
+"symbols.intern" = ["assigned-ids", "spelling-roundtrip"]
+"symbols.lookup" = ["lookup-replies"]
+"symbols.snapshot" = ["sibling-membership", "sibling-assigned-ids", "sibling-spellings", "snapshot-id-limits", "snapshot-membership", "snapshot-spellings", "first-insert-count"]
+"symbols.intern.insert" = ["inserted-id", "inserted-spelling", "inserted-membership"]
+"symbols.lookup.hit" = ["found-id", "found-spelling"]
+"symbols.history.publish" = ["published-membership", "published-spelling", "newest-membership", "child-history", "retained-prefix"]

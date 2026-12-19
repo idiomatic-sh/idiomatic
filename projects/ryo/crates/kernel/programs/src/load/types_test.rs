@@ -1,7 +1,11 @@
 //! Behavior proofs for [`Programs`] value conversions and projections.
 
-use super::types::{Programs, ProgramsState, SharedPrograms};
-use ryo_symbols::{FrozenDictionary, TextId};
+use super::types::Programs;
+use super::types::ProgramsState;
+use super::types::SharedPrograms;
+use crate::load::types::RestoredPool;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextId;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -21,8 +25,10 @@ fn programs_from_and_as_ref_preserve_state() {
         slice_coverage: BTreeMap::new(),
         coverages: Vec::new(),
         plan_index: BTreeMap::new(),
+        restored_pool: RestoredPool::default(),
+        shared_build: None,
     };
-    let loaded = Programs::from(SharedPrograms(Arc::new(state)));
-    assert_eq!(loaded.as_ref().absent, absent);
-    assert_eq!(loaded.clone().as_ref().absent, absent);
+    let loaded = Programs(SharedPrograms(Arc::new(state)));
+    assert_eq!(loaded.0.0.absent, absent);
+    assert_eq!(loaded.clone().0.0.absent, absent);
 }

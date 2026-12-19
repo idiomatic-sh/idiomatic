@@ -1,9 +1,12 @@
 //! Character columns, cache reuse, reset and event order.
 use crate::recorder::PointLog;
-use ryo_tree::{Locate as _, LocateService, Place};
+use ryo_tree::locate::interface::LocateServicePort as _;
+use ryo_tree::locate::types::*;
+use ryo_tree::trees::interface::TreesServicePort as _;
+
 #[test]
 fn locate_conforms() {
-    let mut locator = LocateService::new(PointLog::default());
+    let mut locator = crate::trees(PointLog::default()).locate();
     let bytes = "é\nx".as_bytes().into();
     assert_eq!(locator.place_of(bytes, 5.into()), Place::Missing);
     assert_eq!(
@@ -32,7 +35,7 @@ fn locate_conforms() {
 #[test]
 fn tree_enters_every_point() {
     let kit = PointLog::default();
-    let mut locator = LocateService::new(kit.clone());
+    let mut locator = crate::trees(kit.clone()).locate();
     for input in ["a", "β"] {
         locator.next_file();
         let bytes = input.as_bytes().into();

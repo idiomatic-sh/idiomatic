@@ -1,17 +1,23 @@
 //! Primitive literal categories and limited parser-derived properties.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::LiteralProperties;
 
-use crate::cells::types::{FileId, Flag, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `literal-properties`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct LiteralProperties;
+impl RelationDeclaration for Declaration {
+    type Item = LiteralProperties;
+}
 
 /// The declaration of `literal-properties`.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! literal_properties {
+    (@marker) => {
+        /// `literal-properties`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct LiteralProperties;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -53,5 +59,3 @@ macro_rules! literal_properties {
         }
     };
 }
-
-literal_properties!(row_types);

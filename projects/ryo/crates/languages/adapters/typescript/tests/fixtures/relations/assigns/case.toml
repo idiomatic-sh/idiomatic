@@ -1,0 +1,34 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.ts"
+roles = ["input"]
+sha256 = "dac9868b567b174005c0815c43a87b4ab95d300769f3c501280e65a5e20d2d2f"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "51e2114785a263e79dca50e56907631a9ddf80f85bf9876c2aba5c7081c353d2"
+
+[components]
+"fill.assigns" = "src/domain/relations/collections/relations/assigns/item.rs"
+
+[operations]
+"fill.assigns" = 1
+
+[[points]]
+operation = "fill.assigns"
+point = "ryo_typescript::domain::relations::collections::relations::assigns::item::AssignsItem.fill"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"fill.assigns" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.assigns"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

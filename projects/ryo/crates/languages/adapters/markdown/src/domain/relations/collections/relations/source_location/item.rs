@@ -1,14 +1,28 @@
 //! The `source_location` relation of the language: where every element of a walked file is, by its lines, its columns and its bytes.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::MarkdownWalk;
-use ryo_language::{
-    ByteSlice, Integer, Offset, Position, SourceLocation, SourceLocationRow, TreeRead as _,
-};
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::MarkdownFile;
+use ryo_language::Integer;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::SourceLocation;
+use ryo_language::SourceLocationRow;
+use ryo_language::author::types::ByteSlice;
 
 /// Fills the `source_location` rows of one Markdown file from its file tree.
-pub(crate) struct SourceLocationItem;
+pub(super) struct SourceLocationItem<I, V> {
+    /// Measuring kit bound once for this worker.
+    instruments: I,
+    /// Worker-bound view operations.
+    view: V,
+}
+
+impl<I, V> SourceLocationItem<I, V> {
+    /// Bind the measuring kit selected by the provider.
+    pub(super) const fn new(instruments: I, view: V) -> Self {
+        Self { instruments, view }
+    }
+}
 
 /// One-based line and zero-based byte column resolved from line-start offsets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,25 +62,26 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
 }
 
 ryo_language::fills! {
-    SourceLocationItem => SourceLocation, walk(MarkdownWalk) |file, _words, rows| {
-        let syntax = file.syntax;
-        fill_line_starts(syntax.text, file.line_starts);
-        let count = u32::try_from(usize::from(syntax.table.element_count())).unwrap_or(u32::MAX);
-        for id in (0..count).map(Position::from) {
-            let span = FileViewService.span_at(&syntax, id);
-            let start = place(file.line_starts, span.start);
-            let end = place(file.line_starts, span.end);
-            rows.write(SourceLocationRow {
-                id: FileViewService.node_cell(&syntax, id),
-                file: syntax.file,
-                span,
-                start_line: start.line,
-                end_line: end.line,
-                start_byte: Integer::from(i64::from(u32::from(span.start))),
-                end_byte: Integer::from(i64::from(u32::from(span.end))),
-                start_column: start.column,
-                end_column: end.column,
-            });
-        }
+    SourceLocationItem<I, V: FileViewServicePort<Instruments = I>> => SourceLocation,
+    file<'f>(MarkdownFile<'f>) |file, _words, rows, _kit, owner| {
+            let syntax = file.syntax;
+            fill_line_starts(syntax.text, file.line_starts);
+            let count = u32::try_from(usize::from(ryo_language::FileSummary::from(syntax.table).elements)).unwrap_or(u32::MAX);
+            for id in (0..count).map(Position::from) {
+                let span = owner.view.span_at(&syntax, id);
+                let start = place(file.line_starts, span.start);
+                let end = place(file.line_starts, span.end);
+                rows.write(SourceLocationRow {
+                    id: owner.view.node_cell(&syntax, id),
+                    file: syntax.file,
+                    span,
+                    start_line: start.line,
+                    end_line: end.line,
+                    start_byte: Integer::from(i64::from(u32::from(span.start))),
+                    end_byte: Integer::from(i64::from(u32::from(span.end))),
+                    start_column: start.column,
+                    end_column: end.column,
+                });
+            }
     }
 }

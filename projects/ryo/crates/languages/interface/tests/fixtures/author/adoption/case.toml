@@ -1,0 +1,35 @@
+format = 1
+corpus = "Adopt a non-root host with one nested node and two direct tokens"
+corpus_revision = "3ba127d0dae77167d2a45dda838d7f9314f7920e"
+engine_revision = "3ba127d0dae77167d2a45dda838d7f9314f7920e"
+workload = "Adopt a non-root host with one nested node and two direct tokens"
+producer = "Handwritten request and independent expected answers from the language author contract."
+
+[components]
+"language.expansion.adopt" = "src/author/concepts/expansion_marks/service.rs"
+
+[entry_clocks]
+"language.expansion.adopt" = "ryo_language::author::concepts::expansion_marks::service::ExpansionMarksService.adopt"
+
+[operations]
+"language.expansion.adopt" = 1
+
+[expected_outputs]
+"language.expansion.adopt" = ["adopted-child"]
+
+[[points]]
+operation = "language.expansion.adopt"
+point = "ryo_language::author::concepts::expansion_marks::service::ExpansionMarksService.adopt"
+calls = 1
+counts = {}
+
+[[files]]
+path = "source.txt.capture"
+literal_path = "source.txt"
+roles = ["input"]
+sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+[[files]]
+path = "child.bin"
+roles = ["expected"]
+sha256 = "3c5dd46a163e634209ea8254ea275072b05cb9caf9d0a2c28568764dbb8db805"

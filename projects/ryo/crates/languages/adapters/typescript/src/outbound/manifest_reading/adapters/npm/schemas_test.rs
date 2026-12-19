@@ -1,9 +1,15 @@
 //! Package manifest shape validation, dependency precedence and workspace forms.
-
-use super::schemas::NpmManifestSchema;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::packages::types::Declared;
-use ryo_language::{DependencyKind, FilePath, ManifestFile, ManifestText, Optionality};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
+use crate::outbound::manifest_reading::types::ManifestRequest;
+use ryo_language::DependencyKind;
+use ryo_language::Optionality;
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
 
 type Input = (&'static str, &'static str);
 /// Members, requirements, references, and where each requirement says its package comes from.
@@ -52,7 +58,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 fn subject((path, text): Input) -> Result<Value, Failure> {
-    let declared = Declared::try_from(NpmManifestSchema {
+    let declared = super::super::factory::new(
+        QuietKit,
+        crate::fixtures::contracts::packages(),
+        crate::fixtures::contracts::catalogs(),
+        crate::domain::requirements::factory::new(QuietKit, crate::fixtures::contracts::packages()),
+    )
+    .declared(ManifestRequest {
         manifest: &ManifestFile {
             path: FilePath::from(path.to_owned()),
             text: ManifestText::from(text.to_owned()),
@@ -60,7 +72,7 @@ fn subject((path, text): Input) -> Result<Value, Failure> {
         candidates: &[FilePath::from("packages/core/package.json".to_owned())],
     })
     .map_err(|error| match error {
-        crate::outbound::manifest_reading::errors::ManifestReadingError::Unreadable(_message) => (),
+        ManifestReadingError::Unreadable(_message) => (),
     })?;
     if path == "package.json" && !declared.requirements.is_empty() {
         assert_eq!(declared.requirements[0].kind, DependencyKind::Normal);
@@ -81,9 +93,9 @@ fn subject((path, text): Input) -> Result<Value, Failure> {
 }
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

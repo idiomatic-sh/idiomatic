@@ -1,0 +1,32 @@
+description = "Declare the use case's contract and test support."
+why = "The tests exercise the published cases through fixtures::contract. The parent module gates all of the fixtures with #[cfg(test)]."
+content = '''
+//! Test support for `{{ part }}`.
+pub(crate) mod contract;
+{% if scaffold | default(false) %}
+compile_error!("TM: provide the {{ part }} fixtures and observable collaborator behavior");
+{%- endif %}
+'''
+
+[params]
+part = { type = "identifier", from = "directory-name", description = "The use case's directory name." }
+
+[given]
+file = 'fixtures.rs'
+params = { part = 'names' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'fixtures.rs' = '''
+//! The test support of the `names` use case: the private cases of this crate.
+
+pub(crate) mod contract;
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'use-case-fixtures#count', path = '.' },
+]

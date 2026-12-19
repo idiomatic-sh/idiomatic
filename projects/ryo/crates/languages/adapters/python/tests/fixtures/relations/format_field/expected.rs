@@ -1,6 +1,6 @@
 // Preserve field order and mapping keys; malformed and escaped-only strings contribute no fields.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, FormatFieldExpectedRow, expected_rows, file, name, node, number, span,
 };
 

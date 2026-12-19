@@ -1,0 +1,35 @@
+format = 1
+corpus = "Binary64 negative zero"
+corpus_revision = "9745135cc3d1fa314dd44d268fcfef067a821f19"
+engine_revision = "9745135cc3d1fa314dd44d268fcfef067a821f19"
+workload = "Format the signed zero bit pattern with an explicit fractional suffix"
+producer = "Handwritten IEEE 754 sign bit and independently specified decimal spelling."
+
+[components]
+"language.decoded.binary64_text" = "src/author/concepts/decoded/service.rs"
+
+[entry_clocks]
+"language.decoded.binary64_text" = "ryo_language::author::concepts::decoded::service::Binary64Writer.binary64_text"
+
+[operations]
+"language.decoded.binary64_text" = 1
+
+[expected_outputs]
+"language.decoded.binary64_text" = ["spelling"]
+
+[[points]]
+operation = "language.decoded.binary64_text"
+point = "ryo_language::author::concepts::decoded::service::Binary64Writer.binary64_text"
+calls = 1
+counts = {}
+
+[[files]]
+path = "bits.bin"
+roles = ["input"]
+sha256 = "e6ad6c9a3a3b7658c35bacf6553fcb8ffe34387534a648fe18f875b8f7a86ddb"
+
+[[files]]
+path = "spelling.txt.capture"
+literal_path = "spelling.txt"
+roles = ["expected"]
+sha256 = "c26617c7ccbcaa6631b45d851b8cf56e21d2ca624bdb1193afdbd4b560702cec"

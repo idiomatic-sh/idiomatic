@@ -1,6 +1,6 @@
 // The rows `relations/expression_shape/input.ts` must give.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, ExpressionShapeExpectedRow, expected_rows, file, node, span,
 };
 

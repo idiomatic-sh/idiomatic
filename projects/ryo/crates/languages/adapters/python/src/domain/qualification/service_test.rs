@@ -1,8 +1,10 @@
 //! The `qualification` service's cases: the builtin catalog answers for builtins only.
-
-use super::interface::Qualification as _;
-use super::service::QualificationService;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::interface::QualificationServicePort;
+use super::types::{Builtin, Version};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::qualification::types::{PythonMajor, PythonMinor};
+use crate::fixtures::contract::QuietKit;
 use ryo_language::NameText;
 
 /// A name.
@@ -29,12 +31,56 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(name: Input) -> bool {
-    QualificationService
-        .builtin_named(NameText::from(name))
-        .is_some()
+    let mut entries = Vec::<Builtin>::new();
+    super::factory::new(super::constants::BUILTINS, QuietKit).builtin_rows(&mut entries);
+    entries
+        .iter()
+        .any(|entry| entry.name == NameText::from(name))
+}
+
+/// All public builtin names in declaration order.
+#[derive(Default, Debug, PartialEq, Eq)]
+struct Catalog(Vec<&'static str>);
+
+impl Extend<Builtin> for Catalog {
+    fn extend<T>(&mut self, iter: T)
+    where
+        T: IntoIterator<Item = Builtin>,
+    {
+        self.0
+            .extend(iter.into_iter().map(|builtin| <&str>::from(builtin.name)));
+    }
+}
+
+fn check(service: &impl QualificationServicePort) {
+    let expected = Catalog(
+        include_str!("../../../tests/fixtures/standard/builtin_names.txt")
+            .lines()
+            .collect(),
+    );
+    let mut output = Catalog::default();
+    assert_ne!(output, expected);
+    service.builtin_rows(&mut output);
+    assert_eq!(output, expected);
+    let mut builtins = Vec::<Builtin>::new();
+    service.builtin_rows(&mut builtins);
+    for (name, minor) in [("exec", 0_i64), ("breakpoint", 7), ("aiter", 10)] {
+        let version = Version {
+            major: PythonMajor(3),
+            minor: PythonMinor(minor),
+        };
+        assert_eq!(
+            builtins
+                .iter()
+                .find(|entry| entry.name == NameText::from(name))
+                .map(|entry| entry.since),
+            Some(version)
+        );
+    }
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(super::constants::BUILTINS, QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

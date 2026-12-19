@@ -1,11 +1,11 @@
 //! The `parameter` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{Parameter, ParameterRow};
-use crate::ParameterKind;
-use crate::Symbol;
-use crate::{FileId, Integer, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use super::item::Declaration;
+use crate::catalog::schema::ParameterRow;
+use crate::cells::types::{FileId, Integer, NodeId};
+use crate::terms::types::ParameterKind;
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 fn row() -> ParameterRow {
     ParameterRow {
@@ -35,6 +35,6 @@ fn a_row_is_8_numbers_in_column_order() {
         CellWord::from(19_u64),
         CellWord::from(98_784_247_835_u64),
     ];
-    let actual = Parameter::words(row());
+    let actual = crate::cells::service_test::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

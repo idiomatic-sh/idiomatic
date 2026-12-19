@@ -1,6 +1,6 @@
 // Assignment binds x before its next-line read; the integer is not a name event.
 
-use super::super::contract::{
+use super::super::reading::{
     BindingEventExpectedRow, Expected, expected_rows, file, name, node, number, span,
 };
 

@@ -1,11 +1,17 @@
 //! What the schemas of this command accept and refuse, one row of `CASES` for each input.
-
-use super::super::command::RunArguments;
+use super::super::interface::RunArguments;
 use super::RunSchemaError;
-use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
-use crate::output::progress::ProgressSlot;
-use crate::output::render::factory::render;
-use crate::output::render::types::Format;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Selection, Word};
+use crate::output::progress::ProgressService;
+use crate::output::render::factory as render_factory;
+use crate::output::render::interface::RenderOutboundPort as _;
+use crate::output::render::types::{DestinationService, Format};
+use crate::output::{PresentationServicePort as _, ReportWriterServicePort as _, RowWriter};
+use clap::Parser;
+use instrumentation::Off;
+use ryo_query::inbound::use_cases::query::types::RunReport;
+use std::io::ErrorKind;
 
 /// What a row gives the schemas: a command line, as clap reads it, or the error a stream refuses
 /// every write of the JSON answer with.
@@ -14,7 +20,7 @@ enum Given {
     /// The command line, one argument at a time.
     Line(Vec<&'static str>),
     /// What the stream the JSON answer is written to refuses each write with.
-    Stream(std::io::ErrorKind),
+    Stream(ErrorKind),
 }
 
 /// What the schemas answer.
@@ -79,13 +85,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_closed_stream_ends_the_json_answer_as_closed"),
         word: Word::Succeeds,
-        input: || Given::Stream(std::io::ErrorKind::BrokenPipe),
+        input: || Given::Stream(ErrorKind::BrokenPipe),
         expect: Expect::Value(Answered::Delivered),
     },
     Case {
         name: CaseName("fails_when_the_disk_fails_saying_why"),
         word: Word::Fails,
-        input: || Given::Stream(std::io::ErrorKind::StorageFull),
+        input: || Given::Stream(ErrorKind::StorageFull),
         expect: Expect::Refusal(|error| match error {
             RunSchemaError::Output(reason) if !reason.is_empty() => Selection::Matches,
             RunSchemaError::BlankText
@@ -105,58 +111,51 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 /// Reads a command line into the request the schemas build of it.
 fn requested(line: Vec<&'static str>) -> Result<Value, Failure> {
-    let parsed = <Line as clap::Parser>::try_parse_from(std::iter::once("ryo").chain(line))
+    let parsed = <Line as Parser>::try_parse_from(std::iter::once("ryo").chain(line))
         .expect("the row's command line is well formed");
-    super::request(
-        parsed.root.unwrap_or_else(|| ".".to_owned()),
-        &parsed.arguments.text,
-        parsed.arguments.limit,
-    )
-    .map(|request| {
-        let limit = usize::from(request.limit);
-        let named = request.queries.len();
-        Answered::Request(limit, named)
-    })
+    parsed
+        .arguments
+        .select()
+        .input
+        .checked(parsed.root.unwrap_or_else(|| ".".to_owned()))
+        .map(|request| {
+            let limit = usize::from(request.limit);
+            let named = request.queries.len();
+            Answered::Request(limit, named)
+        })
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }
 
 #[test]
 fn fails() {
-    run(CASES, Word::Fails, subject);
-}
-
-/// A stream whose every write ends in `kind`: a reader that closed, or a disk that is full.
-struct Refusing(std::io::ErrorKind);
-
-impl std::io::Write for Refusing {
-    fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
-        Err(std::io::Error::from(self.0))
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Err(std::io::Error::from(self.0))
-    }
+    cases::run(CASES, Word::Fails, subject);
 }
 
 /// How the run ends when its whole JSON answer is written onto a refusing stream.
-fn json_ended_by(kind: std::io::ErrorKind) -> Result<(), RunSchemaError> {
-    let json_render = render(Format::Json, ProgressSlot::default());
-    let ended = crate::output::written(
-        json_render.as_ref(),
-        Box::new(Refusing(kind)),
-        |mut held| {
-            std::io::Write::write_all(&mut held, b"{}").map_err(|error| super::unwritten(&error))
-        },
-        super::unwritten,
+fn json_ended_by(kind: ErrorKind) -> Result<(), RunSchemaError> {
+    let json_render = render_factory::render(
+        Format::Json,
+        ProgressService::default(),
+        DestinationService::Refusing(kind),
+        Off,
     );
+    let writer = RowWriter::new(
+        ryo_relations::cells::factory::new(Off),
+        json_render.document(),
+        Off,
+    );
+    let report = RunReport::default();
+    let ended = json_render
+        .write_stream(writer.stream_report(&report))
+        .map_err(|error| super::unwritten(&error));
     super::delivered(ended)
 }

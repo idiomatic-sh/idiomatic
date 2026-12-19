@@ -1,17 +1,23 @@
 //! The fake of the `check` port: what the core's tests stand in for it with.
-
-use super::super::interface::CheckPort;
+use super::super::interface::CheckOutboundPort;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use ryo_operators::{OperatorCatalogService, OperatorName};
-use ryo_relations::{Catalog as _, CatalogService, NameRef, RelationLookup, RelationName};
-use ryo_ryoql::syntax::service::{query_text_text, root};
-use ryo_ryoql::{
-    Attribution, ByteOffset, CheckEnv, CheckError, CheckService, CheckedQuery, Linking,
-    ParsedModules, QueryOrigin, QueryRequest, QuerySourceId, QuerySpan, QuerySummary, QueryText,
-    QueryTrace, QueryView, StepIdentified, StepName, StepSpelling, SyntaxEnv, SyntaxService,
-    WrittenEmit, WrittenProgram,
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_relations::catalog::interface::CatalogServicePort;
+use ryo_relations::catalog::types::{NameRef, RelationLookup};
+use ryo_relations::description::types::RelationName;
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::{
+    CallBinding, CheckCatalogs, CheckedQuery, InputChecks, ModuleChecks, QueryRequest, QuerySummary,
 };
-use ryo_table::{ColumnName, Count};
+use ryo_ryoql::parse::types::ParsedModules;
+use ryo_ryoql::program::types::{WrittenEmit, WrittenProgram};
+use ryo_ryoql::query_tokens::types::{
+    Attribution, ByteOffset, Linking, QueryOrigin, QuerySourceId, QuerySpan, QueryText, QueryTrace,
+    QueryView, StepIdentified, StepName, StepSpelling,
+};
+use ryo_table::table::types::{ColumnName, Count};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -29,31 +35,99 @@ impl Instruments for NoopInstruments {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-/// Syntax environment used by [`real_check_service`].
-pub(crate) struct ContractSyntaxEnv;
-
-impl SyntaxEnv for ContractSyntaxEnv {
-    type Instruments = NoopInstruments;
+/// Assembles the relation catalog with its vocabulary.
+pub(crate) fn relations<I>(kit: I) -> impl CatalogServicePort + Send + Sync
+where
+    I: Instruments,
+{
+    let description = ryo_relations::description::factory::new(kit.clone());
+    let terms = ryo_relations::terms::factory::new(
+        kit.clone(),
+        ryo_relations::terms::collections::vocabularies::declaration_kind::factory::new(
+            kit.clone(),
+        ),
+        ryo_relations::terms::collections::vocabularies::parameter_kind::factory::new(kit.clone()),
+        ryo_relations::terms::collections::vocabularies::value_kind::factory::new(kit.clone()),
+        ryo_relations::terms::collections::vocabularies::mapping_kind::factory::new(kit.clone()),
+        ryo_relations::terms::collections::vocabularies::dependency_kind::factory::new(kit.clone()),
+        ryo_relations::terms::collections::vocabularies::dependency_origin::factory::new(
+            kit.clone(),
+        ),
+    );
+    let cells = ryo_relations::cells::factory::new(kit.clone());
+    let writer = ryo_relations::row_writer::factory::new(kit.clone());
+    let form = ryo_relations::form::factory::new(cells.clone(), writer.clone(), kit.clone());
+    ryo_relations::factory::new(description, terms, cells, writer, form, kit)
 }
 
-/// Check environment used by [`real_check_service`].
-pub(crate) struct ContractCheckEnv;
-
-impl CheckEnv for ContractCheckEnv {
-    type Syntax = SyntaxService<ContractSyntaxEnv>;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<NoopInstruments>;
-    type Instruments = NoopInstruments;
+/// Assembles the operator catalog.
+pub(crate) fn operators<I>(kit: I) -> impl OperatorCatalogServicePort + Send + Sync
+where
+    I: Instruments,
+{
+    ryo_operators::operator_catalog::factory::new(
+        ryo_operators::operator_catalog::concepts::operator_bindings::factory::new(kit.clone()),
+        kit,
+    )
 }
 
 /// Builds a real RyoQL front-check service for adapter tests and fixture construction.
-pub(crate) fn real_check_service() -> CheckService<ContractCheckEnv> {
-    CheckService::new(
-        SyntaxService::new(NoopInstruments),
-        CatalogService,
-        OperatorCatalogService::new(NoopInstruments),
-        NoopInstruments,
+pub(crate) fn real_check_service() -> impl CheckServicePort {
+    let kit = NoopInstruments;
+    let grammar = ryo_ryoql::program_text::factory::new(
+        ryo_ryoql::program_line::factory::new(
+            ryo_ryoql::query_syntax::factory::new(ryo_ryoql::query_tokens::factory::new(kit), kit),
+            ryo_ryoql::query_tokens::factory::new(kit),
+            kit,
+        ),
+        ryo_ryoql::program::factory::new(kit),
+        kit,
+    );
+    let reader = ryo_ryoql::ryo_ql_syntax::factory::new(grammar, kit);
+    ryo_ryoql::check::factory::new(
+        reader,
+        CheckCatalogs {
+            catalog: relations(kit),
+            operators: operators(kit),
+            operation_shapes: ryo_ryoql::operation_shapes::factory::new(operators(kit), kit),
+        },
+        InputChecks {
+            conditions: ryo_ryoql::kind_conditions::factory::new(kit),
+            inputs: ryo_ryoql::observation_inputs::factory::new(kit),
+            validation: ryo_ryoql::validation::factory::new(relations(kit), operators(kit), kit),
+        },
+        ModuleChecks {
+            checking: ryo_ryoql::checking::factory::new(kit),
+            expanding: ryo_ryoql::expanding::factory::new(kit),
+            linking: ryo_ryoql::linking::factory::new(kit),
+            rooting: ryo_ryoql::rooting::factory::new(operators(kit), kit),
+        },
+        CallBinding {
+            binding: ryo_ryoql::fragment_binding::factory::new(kit),
+            remapping: ryo_ryoql::remapping::factory::new(kit),
+        },
+        kit,
     )
+}
+
+/// Exercise the check adapter's front-check operation with a real checker.
+pub(crate) fn real_check_run()
+-> impl Fn(QueryRequest) -> Result<CheckedQuery, CheckError> + Send + Sync {
+    let service = real_check_service();
+    move |request| service.check(request)
+}
+
+/// Exercise the check adapter's summary operation with a real checker.
+pub(crate) fn real_check_summary() -> impl Fn(&CheckedQuery) -> QuerySummary + Send + Sync {
+    let service = real_check_service();
+    move |checked| service.summary(checked)
+}
+
+/// Exercise the check adapter's locate operation with a real checker.
+pub(crate) fn real_check_locate()
+-> impl Fn(&CheckedQuery, QueryView<'_>) -> Attribution + Send + Sync {
+    let service = real_check_service();
+    move |checked, word| service.locate(checked, word)
 }
 
 /// Recorded collaborator crossing step for cross-port call-order proofs.
@@ -63,13 +137,13 @@ pub(crate) enum CallStep {
     Kinds,
     /// `LanguagePort::connections`.
     Connections,
-    /// `CheckPort::check`.
+    /// `CheckOutboundPort::check`.
     Check,
-    /// `JudgePort::judge`.
+    /// `JudgeOutboundPort::judge`.
     Judge,
-    /// `CheckPort::locate`.
+    /// `CheckOutboundPort::locate`.
     Locate,
-    /// `CheckPort::summary`.
+    /// `CheckOutboundPort::summary`.
     Summary,
 }
 
@@ -131,7 +205,7 @@ pub(crate) enum LocatePolicy {
 
 /// Scripted fake together with handles for inspecting captured requests, locate counts, and words.
 pub(crate) struct ScriptedCheck {
-    /// The `CheckPort` fake instance.
+    /// The `CheckOutboundPort` fake instance.
     fake: CheckFake,
     /// Requests received by `check`.
     asked: Arc<Mutex<Vec<QueryRequest>>>,
@@ -245,7 +319,7 @@ fn scan_operators(source: &str) -> Vec<OperatorName> {
 /// Returns true if `relation` is a built-in catalog, hosted, named, or observation relation.
 fn relation_is_known(relation: &str, request: &QueryRequest) -> bool {
     matches!(
-        CatalogService.relation_named(NameRef::from(relation)),
+        relations(NoopInstruments).relation_named(NameRef::from(relation)),
         RelationLookup::Found(_)
     ) || request
         .named
@@ -255,10 +329,10 @@ fn relation_is_known(relation: &str, request: &QueryRequest) -> bool {
             .hosted
             .iter()
             .any(|hosted| hosted.name.as_ref() == relation)
-        || request.observations.iter().any(|obs| {
-            ryo_ryoql::check::service::observation_binding_name_text(&obs.name)
-                == QueryView::from(relation)
-        })
+        || request
+            .observations
+            .iter()
+            .any(|obs| obs.name.as_ref() == relation)
 }
 
 /// Builds a synthetic [`CheckedQuery`] keyed by `id` without invoking `CheckService`.
@@ -336,7 +410,7 @@ pub(crate) struct CheckFake {
 }
 
 impl CheckFake {
-    /// Builds a genuine in-memory fake satisfying the `CheckPort` contract without `CheckService`.
+    /// Builds a genuine in-memory fake satisfying the `CheckOutboundPort` contract without `CheckService`.
     pub(crate) fn in_memory() -> Self {
         Self::in_memory_with_log(None)
     }
@@ -413,15 +487,16 @@ impl CheckFake {
     }
 }
 
-impl CheckPort for CheckFake {
+impl CheckOutboundPort for CheckFake {
     fn check(&self, request: QueryRequest) -> Result<CheckedQuery, CheckError> {
         match &self.mode {
             Mode::InMemory { log, records } => {
                 if let Some(entries) = log {
                     entries.push(CallStep::Check);
                 }
-                let source = <&str>::from(root(&request.text)).to_owned();
-                let mut relations = Vec::new();
+                let source = <&str>::from(QueryView::from(&request.text)).to_owned();
+                let mut relations_found = Vec::new();
+                let catalog = relations(NoopInstruments);
                 for (name, span) in scan_from_relations(&source) {
                     if !relation_is_known(&name, &request) {
                         return Err(CheckError::UnknownRelation {
@@ -430,7 +505,7 @@ impl CheckPort for CheckFake {
                         });
                     }
                     let is_catalog_or_named = matches!(
-                        CatalogService.relation_named(NameRef::from(name.as_str())),
+                        catalog.relation_named(NameRef::from(name.as_str())),
                         RelationLookup::Found(_)
                     ) || request
                         .named
@@ -438,8 +513,8 @@ impl CheckPort for CheckFake {
                         .any(|schema| schema.name.as_ref() == name);
                     if is_catalog_or_named {
                         let rel_name = RelationName::from(name);
-                        if !relations.contains(&rel_name) {
-                            relations.push(rel_name);
+                        if !relations_found.contains(&rel_name) {
+                            relations_found.push(rel_name);
                         }
                     }
                 }
@@ -448,7 +523,7 @@ impl CheckPort for CheckFake {
                 let mut guard = records.lock().unwrap_or_else(PoisonError::into_inner);
                 let id = guard.len();
                 guard.push(InMemoryRecord {
-                    relations,
+                    relations: relations_found,
                     operators,
                     kind_sites,
                 });
@@ -465,14 +540,14 @@ impl CheckPort for CheckFake {
                 if let Some(entries) = log {
                     entries.push(CallStep::Check);
                 }
-                let root_text = <&str>::from(root(&request.text)).to_owned();
+                let root_text = <&str>::from(QueryView::from(&request.text)).to_owned();
                 asked
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .push(request);
                 if let Some(entry) = by_root
                     .iter()
-                    .find(|entry| <&str>::from(query_text_text(&entry.root)) == root_text)
+                    .find(|entry| entry.root.as_ref() == root_text)
                 {
                     return entry.answer.clone();
                 }

@@ -1,17 +1,25 @@
 //! Unit tests for public `cross_file` value types and conversions.
 
 use super::types::{
-    BudgetCheck, ClosedRule, CrossFilePartial, PartialPlace, ProjectAuthority, ProjectReach,
-    ProjectRoot, RequestDependencies, RequestFile, RequestUnread, ShardCount, ShardOrdinal,
+    ClosedRule, CrossFilePartial, PartialPlace, ProjectAuthority, ProjectReach, ProjectRoot,
+    RequestDependencies, RequestFile, RequestUnread, ShardCount, ShardOrdinal,
 };
-use crate::scan::concepts::answers::types::RowKeeping;
-use crate::scan::concepts::outcomes::types::{BindingPlace, PartialRead, PartialRelation};
+use crate::answers::types::RowKeeping;
+use crate::rule_budget::types::BudgetCheck;
+
 use crate::scan::errors::PartialCause;
+use crate::scan::types::PartialRelation;
+use crate::scan::types::{BindingPlace, PartialRead};
 use crate::scan::types::{FileBytes, RequestPlace};
-use ryo_language::{FilePath, Refused, SourcePath, ToolMessage};
-use ryo_operators::RuleOrdinal;
-use ryo_relations::{FileId, Missing, RelationName};
-use ryo_table::Count;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::manifest::types::Refused;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_relations::{
+    cells::types::FileId, description::types::RelationName, row_writer::types::Missing,
+};
+use ryo_table::table::types::Count;
 use std::path::Path;
 
 #[test]
@@ -61,6 +69,19 @@ fn request_file_closed_rule_and_partial_structures() {
         file: FileId::from(2_u32),
         path: SourcePath::from("c.txt"),
     };
+    let disk = RequestFile::OnDisk {
+        file: FileId::from(3_u32),
+        path: SourcePath::from("d.txt"),
+    };
+    for (request, id, name) in [
+        (&read, 0_u32, "a.txt"),
+        (&unread, 1_u32, "b.txt"),
+        (&absent, 2_u32, "c.txt"),
+        (&disk, 3_u32, "d.txt"),
+    ] {
+        assert_eq!(request.as_ref(), &FileId::from(id));
+        assert_eq!(SourcePath::from(request).as_ref(), name);
+    }
     assert_ne!(read, unread);
     assert_ne!(unread, absent);
 

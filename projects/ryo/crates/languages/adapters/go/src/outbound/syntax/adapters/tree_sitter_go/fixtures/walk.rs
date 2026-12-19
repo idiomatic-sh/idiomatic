@@ -3,10 +3,13 @@
 //! the tokens of `go/scanner`, and the white space between the tokens, nested by the bytes they span), `output.txt` pins what it wrote,
 //! and a file is found in it by its length and its hash. This reads those lines and nothing of the parser library or of our own tree.
 
-use crate::domain::syntax::service::{kind_bits, kind_name, kind_of, kinds};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::kind_bits;
 use crate::fixtures::contract::{Leafness, Walked};
-use ryo_language::{KindBits, Offset};
-
+use ryo_language::KindBits;
+use ryo_language::Offset;
+use std::path::{Path, PathBuf};
+use std::str::Split;
 /// The start of the line that heads the block of a file.
 const FILE: &str = "file ";
 
@@ -18,8 +21,7 @@ const TREE: &str = "tree ";
 
 /// Loads the pinned Go standard dump from `tests/fixtures/standard/output.txt`.
 fn load_output() -> String {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard/output.txt");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard/output.txt");
     let read = std::fs::read_to_string(&path);
     assert!(read.is_ok(), "failed to read {}: {read:?}", path.display());
     read.unwrap_or_default()
@@ -47,13 +49,13 @@ fn block(output: &str, text: &str) -> Vec<String> {
 
 /// The number of the kind the standard calls `name`; none for a name the language has no kind for.
 fn number(name: &str) -> Option<KindBits> {
-    kinds()
-        .find(|kind| <&str>::from(kind_name(*kind)) == name)
+    syntax_types::kinds()
+        .find(|kind| <&str>::from(syntax_types::kind_name(*kind)) == name)
         .map(kind_bits)
 }
 
 /// A number of a line of the Go program's output.
-fn field(fields: &mut std::str::Split<'_, char>) -> u32 {
+fn field(fields: &mut Split<'_, char>) -> u32 {
     fields
         .next()
         .and_then(|each| each.parse().ok())
@@ -169,7 +171,7 @@ fn tree(lines: &[&str]) -> Walked {
 
 /// The name of the kind a number stands for.
 fn named(bits: KindBits) -> &'static str {
-    <&str>::from(kind_name(kind_of(bits)))
+    <&str>::from(syntax_types::kind_name(syntax_types::kind_of(bits)))
 }
 
 /// What differs between our tree and the standard's, the first place found; nothing when they agree.
@@ -210,7 +212,7 @@ pub(crate) fn differs(ours: &Walked, theirs: &Walked) -> Option<String> {
 
 /// The paths of the files below `fixtures` that `go/parser` refuses and whose partial tree the language does not reproduce.
 #[must_use = "lists every refused Go fixture file under tests/fixtures/suite/refused"]
-pub(crate) fn refused_files(fixtures: &std::path::Path) -> Vec<std::path::PathBuf> {
+pub(crate) fn refused_files(fixtures: &Path) -> Vec<PathBuf> {
     let dir = fixtures.join("suite/refused");
     let entries = std::fs::read_dir(&dir);
     assert!(
@@ -238,11 +240,7 @@ pub(crate) fn refused_files(fixtures: &std::path::Path) -> Vec<std::path::PathBu
 }
 
 /// Appends subdirectories (excluding `refused`) to `folders` and `.go` files to `found`.
-fn scan_pinned_dir(
-    folder: &std::path::Path,
-    folders: &mut Vec<std::path::PathBuf>,
-    found: &mut Vec<std::path::PathBuf>,
-) {
+fn scan_pinned_dir(folder: &Path, folders: &mut Vec<PathBuf>, found: &mut Vec<PathBuf>) {
     let entries = std::fs::read_dir(folder);
     assert!(
         entries.is_ok(),
@@ -273,7 +271,7 @@ fn scan_pinned_dir(
 
 /// The paths of the files below `fixtures` whose tree is pinned: every relation's input, every file of the corpus and of the suite.
 #[must_use = "lists every pinned Go fixture file across relations, corpus, and suite"]
-pub(crate) fn pinned(fixtures: &std::path::Path) -> Vec<std::path::PathBuf> {
+pub(crate) fn pinned(fixtures: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut folders = vec![
         fixtures.join("relations"),

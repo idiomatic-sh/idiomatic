@@ -1,0 +1,39 @@
+format = 1
+corpus = "Project input selection, observation context"
+corpus_revision = "cb6340670271bb9b0748f00f40d3d6c2f2592764"
+engine_revision = "1d48f96732607b22e3aaf8304a64e8c27339aa08"
+workload = "Select the observation context and look up a directory alongside a conflicting child."
+producer = "The handwritten batch has one directory observation for web. Only its child has conflicting observations."
+
+[components]
+"language.project_inputs.context" = "src/author/concepts/project_context/service.rs"
+
+[entry_clocks]
+"language.project_inputs.context" = "ryo_language::author::concepts::project_context::service::ProjectContextService.new"
+
+[operations]
+"language.project_inputs.context" = 1
+
+[expected_outputs]
+"language.project_inputs.context" = ["entry-state"]
+
+[[points]]
+operation = "language.project_inputs.context"
+point = "ryo_language::author::concepts::project_context::service::ProjectContextService.new"
+calls = 1
+counts = {}
+
+[[files]]
+path = "entries.txt"
+roles = ["input"]
+sha256 = "b650b060fc6ee1db755bed0329f5e73f2e48472aa6afc6ff5831eb3aaac2caa8"
+
+[[files]]
+path = "path.txt"
+roles = ["input"]
+sha256 = "4ded89b3f9f03689b7032b92a091e742e1205e2a54277e52b32498d9fcdf3642"
+
+[[files]]
+path = "answer.txt"
+roles = ["expected"]
+sha256 = "9f794faef912191ac5cf1107429ada4e03bf84b1960f117215fc45b2f1ea0fd0"

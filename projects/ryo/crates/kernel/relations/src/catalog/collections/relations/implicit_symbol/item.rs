@@ -1,13 +1,23 @@
 //! Potential implicit names of a language execution environment; file identity binds the provider catalog.
-use crate::cells::types::{FileId, Integer, NodeId};
-use crate::terms::types::Symbol;
-/// Potential implicit names, their origins and version availability, without fabricated declarations.
-#[derive(Clone, Copy, Debug)]
-pub struct ImplicitSymbol;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::ImplicitSymbol;
+
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = ImplicitSymbol;
+}
+
 /// Declare the reusable builtin catalog relation.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! implicit_symbol {
+    (@marker) => {
+        /// Potential implicit names, their origins and version availability, without fabricated declarations.
+        #[derive(Clone, Copy, Debug)]
+        pub struct ImplicitSymbol;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -41,4 +51,3 @@ macro_rules! implicit_symbol {
         }
     };
 }
-implicit_symbol!(row_types);

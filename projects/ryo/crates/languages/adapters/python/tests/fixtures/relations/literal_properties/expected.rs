@@ -1,6 +1,6 @@
 // Unicode string plus both boolean values distinguish the primitive kind from its truth flag.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, LiteralPropertiesExpectedRow, expected_rows, file, name, node, span,
 };
 

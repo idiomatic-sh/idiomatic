@@ -1,7 +1,7 @@
 //! Unit tests for `points::constants` wire names and relation helpers.
 
 use super::constants::{POINT_WALK, fill_bytes, projection_bytes};
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 
 #[test]
 fn relation_wire_bytes_match_expected_prefixes() {

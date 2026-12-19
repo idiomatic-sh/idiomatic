@@ -1,0 +1,252 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.distinct.py"
+roles = ["input"]
+sha256 = "8353afe579a16d27abc038055bf713459ba6ef418c65b143b526a09dd529e500"
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "2c46fd837b90f3171c7b960332e57fdeb4b91f22400755983e6f6deee444ff9d"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "1e74a7efd3b9a5da9a10ff07e3270ac64d1205b4a457f0d23c85f23678b80117"
+
+[[files]]
+path = "key.binding.txt"
+roles = ["input"]
+sha256 = "25d4f2a86deb5e2574bb3210b67bb24fcc4afb19f93a7b65a057daa874a9d18e"
+
+[components]
+"keyed.binding_shadow" = "src/domain/keyed_rows/service.rs"
+"rows.binding_shadow" = "src/domain/binding_facts/service.rs"
+"fill.binding_shadow.key" = "src/domain/relations/collections/relations/binding_shadow/item.rs"
+"fill.binding_shadow.distinct.py" = "src/domain/relations/collections/relations/binding_shadow/item.rs"
+"fill.binding_shadow.py" = "src/domain/relations/collections/relations/binding_shadow/item.rs"
+
+[operations]
+"keyed.binding_shadow" = 1
+"rows.binding_shadow" = 1
+"fill.binding_shadow.key" = 1
+"fill.binding_shadow.distinct.py" = 1
+"fill.binding_shadow.py" = 1
+
+[[points]]
+operation = "fill.binding_shadow.distinct.py"
+point = "ryo_python::domain::relations::collections::relations::binding_shadow::item::BindingShadowItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.py"
+point = "ryo_python::domain::relations::collections::relations::binding_shadow::item::BindingShadowItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.key"
+point = "ryo_python::domain::relations::collections::relations::binding_shadow::item::BindingShadowItem.fill_key"
+calls = 1
+counts = { key_count = 1, key_ordinal = 1 }
+
+[expected_outputs]
+"keyed.binding_shadow" = ["decoded-rows"]
+"rows.binding_shadow" = ["decoded-rows"]
+"fill.binding_shadow.key" = ["decoded-rows"]
+"fill.binding_shadow.distinct.py" = ["decoded-rows"]
+"fill.binding_shadow.py" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.binding_shadow.distinct.py"
+point = "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.distinct.py"
+point = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.distinct.py"
+point = "ryo_python::domain::model_flow::service::FlowBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.distinct.py"
+point = "ryo_python::domain::model_reaching::service::MutationBuilder.list_mutations"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.distinct.py"
+point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.distinct.py"
+point = "ryo_python::domain::model_schedule::service::ModelScheduleService.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.distinct.py"
+point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.py"
+point = "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.py"
+point = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.py"
+point = "ryo_python::domain::model_flow::service::FlowBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.py"
+point = "ryo_python::domain::model_reaching::service::MutationBuilder.list_mutations"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.py"
+point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.py"
+point = "ryo_python::domain::model_schedule::service::ModelScheduleService.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.py"
+point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.key"
+point = "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.key"
+point = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.key"
+point = "ryo_python::domain::model_flow::service::FlowBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.key"
+point = "ryo_python::domain::model_reaching::service::MutationBuilder.list_mutations"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.key"
+point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.key"
+point = "ryo_python::domain::model_schedule::service::ModelScheduleService.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.key"
+point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[entry_clocks]
+"keyed.binding_shadow" = "ryo_python::domain::keyed_rows::service::KeyedRowsService.binding_shadow_rows_of"
+"rows.binding_shadow" = "ryo_python::domain::binding_facts::service::BindingWriter.binding_shadow_rows"
+
+[[points]]
+operation = "rows.binding_shadow"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_shadow_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.distinct.py"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_shadow_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.py"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_shadow_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "keyed.binding_shadow"
+point = "ryo_python::domain::keyed_rows::service::KeyedRowsService.binding_shadow_rows_of"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.key"
+point = "ryo_python::domain::keyed_rows::service::KeyedRowsService.binding_shadow_rows_of"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.distinct.py"
+point = "ryo_python::domain::model_frames::service::FrameInterpreter.interpret"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.py"
+point = "ryo_python::domain::model_frames::service::FrameInterpreter.interpret"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.key"
+point = "ryo_python::domain::model_frames::service::FrameInterpreter.interpret"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.py"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.key"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

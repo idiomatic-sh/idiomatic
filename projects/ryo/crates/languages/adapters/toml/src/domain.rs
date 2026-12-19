@@ -1,5 +1,6 @@
 //! The toml domain: the concepts the language owns, with no IO and no ports.
 
+pub(crate) mod buffers;
 pub(crate) mod documents;
 pub(crate) mod extras;
 pub(crate) mod file_view;

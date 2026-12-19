@@ -3,28 +3,29 @@
 //! `cli` spec's `command-line-contract` template writes this file whole; a product writes no
 //! line of it. It is a test target of its own, which Cargo finds without a declaration. Its
 //! command tree is held by `command-tree-contract`.
-
+use clap::Command as ClapCommand;
+use std::io::Result as IoResult;
 use std::process::{Command, Output};
 
 /// The binary's name.
 const PRODUCT: &str = "ryo";
 
 /// The command tree as clap builds it, global flags propagated.
-fn tree() -> clap::Command {
+fn tree() -> ClapCommand {
     let mut tree = ryo_cli::resources::command();
     tree.build();
     tree
 }
 
 /// The subcommands of `command`, without clap's own `help`.
-fn children(command: &clap::Command) -> impl Iterator<Item = &clap::Command> {
+fn children(command: &ClapCommand) -> impl Iterator<Item = &ClapCommand> {
     command
         .get_subcommands()
         .filter(|child| child.get_name() != "help")
 }
 
 /// Every command of the tree, the root first, each with its path below the root.
-fn commands(tree: &clap::Command) -> Vec<(Vec<String>, &clap::Command)> {
+fn commands(tree: &ClapCommand) -> Vec<(Vec<String>, &ClapCommand)> {
     let mut found = vec![(Vec::new(), tree)];
     for resource in children(tree) {
         found.push((vec![resource.get_name().to_owned()], resource));
@@ -40,7 +41,7 @@ fn commands(tree: &clap::Command) -> Vec<(Vec<String>, &clap::Command)> {
 }
 
 /// The commands that run: every `<resource> <command>`.
-fn leaves(tree: &clap::Command) -> Vec<(Vec<String>, &clap::Command)> {
+fn leaves(tree: &ClapCommand) -> Vec<(Vec<String>, &ClapCommand)> {
     commands(tree)
         .into_iter()
         .filter(|(path, _)| path.len() == 2_usize)
@@ -48,12 +49,12 @@ fn leaves(tree: &clap::Command) -> Vec<(Vec<String>, &clap::Command)> {
 }
 
 /// The binary run with `arguments`, with no colour variable of the caller's.
-fn run(arguments: &[&str]) -> std::io::Result<Output> {
+fn run(arguments: &[&str]) -> IoResult<Output> {
     run_with(arguments, &[])
 }
 
 /// The binary run with `arguments` and the colour `variables` set on it alone.
-fn run_with(arguments: &[&str], variables: &[(&str, &str)]) -> std::io::Result<Output> {
+fn run_with(arguments: &[&str], variables: &[(&str, &str)]) -> IoResult<Output> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ryo"));
     ["NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "TERM"]
         .into_iter()
@@ -219,7 +220,7 @@ fn an_unknown_flag_is_a_usage_error_on_stderr() {
 #[test]
 fn a_mistyped_or_abbreviated_resource_is_refused_and_named() {
     let tree = tree();
-    let names: Vec<&str> = children(&tree).map(clap::Command::get_name).collect();
+    let names: Vec<&str> = children(&tree).map(ClapCommand::get_name).collect();
     for name in &names {
         let mistyped = format!("{name}x");
         let output = run(&[&mistyped]).unwrap();
@@ -243,7 +244,7 @@ fn a_mistyped_or_abbreviated_resource_is_refused_and_named() {
         }
     }
     for resource in children(&tree) {
-        let verbs: Vec<&str> = children(resource).map(clap::Command::get_name).collect();
+        let verbs: Vec<&str> = children(resource).map(ClapCommand::get_name).collect();
         for verb in &verbs {
             let abbreviated = verb.strip_suffix(|_: char| true).unwrap_or_default();
             if !abbreviated.is_empty() && !verbs.contains(&abbreviated) {

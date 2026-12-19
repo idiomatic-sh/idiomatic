@@ -1,6 +1,6 @@
 // The rows `relations/comment/input.{ts,js,mts}` must give: the hashbang line of a script is a comment row too.
 
-use super::super::contract::{
+use super::super::reading::{
     CommentExpectedRow, Expected, expected_rows, file, name, node, span,
 };
 

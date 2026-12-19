@@ -1,11 +1,11 @@
 //! Failures returned by the `corpus` outbound port.
 
 use super::types::{FileSize, ReadFailure};
-use ryo_language::FilePath;
+use ryo_language::author::types::FilePath;
 
 /// Why a corpus inventory, read, or stat operation failed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum CorpusError {
+pub(crate) enum CorpusError {
     /// The file is absent; known from the read itself, with the host's text.
     #[error("cannot read `{}`: {reason}", path.as_ref())]
     Missing {

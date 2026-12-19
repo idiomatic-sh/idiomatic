@@ -21,3 +21,25 @@ pub(crate) enum Matching {
     /// It is not.
     Differs,
 }
+
+/// A workspace candidate with the caller's manifest identity.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WorkspaceEntry<'a, M> {
+    /// Manifest being matched.
+    pub manifest: &'a M,
+    /// Directory containing the manifest.
+    pub directory: Directory<'a>,
+    /// Relative inclusion patterns.
+    pub members: &'a [Pattern],
+    /// Relative exclusions, applied after inclusion.
+    pub excludes: &'a [Pattern],
+}
+
+/// A membership retaining both manifest identities.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PackageMembership<M> {
+    /// Workspace manifest.
+    pub workspace: M,
+    /// Member manifest.
+    pub package: M,
+}

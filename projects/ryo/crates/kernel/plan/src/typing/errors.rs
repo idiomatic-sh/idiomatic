@@ -1,7 +1,8 @@
-//! Typed refusal errors produced by `Lower::judge` and converted into `ryo_ryoql::CheckError`.
-
-use crate::lower::types::WrittenText;
-use ryo_ryoql::{QueryOrigin, QuerySpan};
+//! Typed refusal errors produced by `LowerServicePort::judge` and converted into `ryo_ryoql::check::errors::CheckError`.
+use crate::lower::errors::WrittenText;
+use ryo_ryoql::query_tokens::types::QueryOrigin;
+use ryo_ryoql::query_tokens::types::QuerySpan;
+use ryo_table::table::types::Count;
 
 /// A typed refusal raised during `judge`, matching historical refusal wording verbatim.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -195,11 +196,11 @@ pub enum TypingError {
     )]
     WrittenRowWidth {
         /// 1-based row index.
-        row: ryo_table::Count,
+        row: Count,
         /// Expected column count.
-        expected: ryo_table::Count,
+        expected: Count,
         /// Actual cell count.
-        found: ryo_table::Count,
+        found: Count,
         /// Call span.
         span: QuerySpan,
     },
@@ -212,7 +213,7 @@ pub enum TypingError {
         /// Function or test name.
         function: WrittenText,
         /// 1-based argument index.
-        argument: ryo_table::Count,
+        argument: Count,
         /// Applied function or filter span.
         span: QuerySpan,
     },
@@ -223,7 +224,7 @@ pub enum TypingError {
     )]
     NaturalLtNotText {
         /// 1-based argument index.
-        argument: ryo_table::Count,
+        argument: Count,
         /// Filter span.
         span: QuerySpan,
     },
@@ -234,7 +235,7 @@ pub enum TypingError {
     )]
     StartsWithNotText {
         /// 1-based argument index.
-        argument: ryo_table::Count,
+        argument: Count,
         /// Filter span.
         span: QuerySpan,
     },
@@ -245,7 +246,7 @@ pub enum TypingError {
     )]
     EndsWithNotText {
         /// 1-based argument index.
-        argument: ryo_table::Count,
+        argument: Count,
         /// Filter span.
         span: QuerySpan,
     },

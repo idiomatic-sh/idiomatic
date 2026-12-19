@@ -1,8 +1,8 @@
 //! Unit tests for `RetainedKeyIndex` defaults and fields.
 
 use super::types::{KeyState, RetainedKeyIndex, ShapeWord};
-use ryo_table::Position;
-use ryo_tree::KindBits;
+use ryo_table::table::types::Position;
+use ryo_tree::tree_read::types::KindBits;
 
 #[test]
 fn retained_key_index_starts_empty_and_fresh() {

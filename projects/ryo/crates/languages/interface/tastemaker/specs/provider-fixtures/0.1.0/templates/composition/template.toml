@@ -1,0 +1,33 @@
+description = "A typed collector bound to the provider caller's instruments."
+why = "Each replay must observe the selected worker and its actual encoding policy."
+content = '''
+{% if scaffold | default(false) -%}
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+use instrumentation::Instruments;
+use ryo_relations::cells::interface::CellsServicePort;
+
+{% endif -%}
+#[cfg(test)]
+mod lib_test;
+pub fn collect(kit: impl Instruments) -> Collect<impl CellsServicePort> {}
+'''
+
+[given]
+file = "src/fixtures.rs"
+
+[[scenarios]]
+id = "typed-collector"
+scenario = "The caller supplies the recorder used by its collector."
+given.files.'src/fixtures.rs' = '#[cfg(test)] mod lib_test; pub fn collect(kit: impl Instruments) -> Collect<impl CellsServicePort> { Collect::new(cells(kit)) }'
+
+[[scenarios]]
+id = "missing-collector"
+scenario = "The public collector entry point must be present."
+given.files.'src/fixtures.rs' = '#[cfg(test)] mod lib_test;'
+then.findings = [{ rule = "#template", path = "src/fixtures.rs" }]
+
+[[scenarios]]
+id = "orphaned-test"
+scenario = "The fixture library must compile its test module."
+given.files.'src/fixtures.rs' = 'pub fn collect(kit: impl Instruments) -> Collect<impl CellsServicePort> { Collect::new(cells(kit)) }'
+then.findings = [{ rule = "#template", path = "src/fixtures.rs" }]

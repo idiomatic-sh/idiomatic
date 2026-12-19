@@ -1,11 +1,11 @@
-//! Shared behavioral contract that every `PathGlobsPort` adapter and fake must pass.
+//! Shared behavioral contract that every `PathGlobsOutboundPort` adapter and fake must pass.
 
-use super::super::interface::PathGlobsPort;
+use super::super::interface::PathGlobsOutboundPort;
 use crate::outbound::path_globs::types::{Glob, GlobPathOrdinal, GlobSchema, SortedPaths};
-use ryo_language::FilePath;
+use ryo_language::author::types::FilePath;
 
-/// Runs the shared `PathGlobsPort` contract against any implementation.
-pub(crate) fn check(adapter: &impl PathGlobsPort) {
+/// Runs the shared `PathGlobsOutboundPort` contract against any implementation.
+pub(crate) fn check(adapter: &impl PathGlobsOutboundPort) {
     let rs_glob =
         Glob::try_from(GlobSchema::from(String::from("src/**/*.txt"))).expect("valid glob");
     adapter.parse(&rs_glob).expect("valid glob passes parse");
@@ -60,4 +60,5 @@ pub(crate) fn check(adapter: &impl PathGlobsPort) {
         vec![GlobPathOrdinal::from(1_u32)],
         "intersection of multiple includes must keep only paths matching all includes"
     );
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

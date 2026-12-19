@@ -2,7 +2,7 @@
 
 use ryo_language::RenderContext;
 
-/// Rendered Python expression text produced by `Rendering::render`.
+/// Rendered Python expression text produced by `RenderingServicePort::render`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RenderedText(pub String);
 

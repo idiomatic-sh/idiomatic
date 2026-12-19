@@ -1,71 +1,102 @@
-//! Construction and inspection helpers for [`super::types::PartialRelation`],
-//! [`super::types::PartialRead`], and [`super::types::FileAnswers`].
+//! Queue split-rule outcomes without materializing every empty crossing.
+use super::interface::OutcomesServicePort;
+use super::types::{CutCarry, FrontierScope, QueuedFrontier, QueuedFrontierKind};
+use crate::file_visit::types::GroupKey;
+use crate::scan::errors::FileRefusal;
+use crate::scan::types::ScanPoint;
+use crate::scan::types::{EnabledRule, PartialRead, RuleCount, ScanCounters};
+use instrumentation::Instruments;
 
-use super::types::{FileAnswers, PartialRead, PartialRelation};
-use crate::scan::errors::PartialCause;
-use ryo_relations::{Missing, Relation, RelationName};
-use ryo_table::Tables;
+/// Reports cross-file handovers to the selected recorder.
+#[derive(Debug)]
+pub(super) struct OutcomesService<I> {
+    /// Recorder shared by this worker.
+    instruments: I,
+}
 
-impl PartialRelation {
-    /// Returns the underlying catalog relation when this is a catalog partial.
-    #[must_use = "Inspect the returned catalog relation if present."]
-    pub(crate) fn catalog_relation(&self) -> Option<Relation> {
-        match *self {
-            Self::Catalog(rel) => Some(rel),
-            Self::Named(_) => None,
-        }
-    }
-
-    /// Returns the underlying relation name when this is a named partial.
-    #[must_use = "Inspect the returned relation name if present."]
-    pub(crate) fn named_relation(&self) -> Option<&RelationName> {
-        match self {
-            Self::Catalog(_) => None,
-            Self::Named(name) => Some(name),
-        }
+impl<I: Instruments> OutcomesService<I> {
+    /// Bind the recorder once for all files.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl PartialRead {
-    /// Constructs a catalog [`PartialRead`].
-    #[must_use = "Record the PartialRead in the file cache or rule answer."]
-    pub(crate) fn catalog(relation: Relation, cause: PartialCause, lacking: Missing) -> Self {
-        Self {
-            relation: relation.into(),
-            cause,
-            lacking,
+impl<I: Instruments> OutcomesServicePort for OutcomesService<I> {
+    fn witness_empty_request(
+        &self,
+        enabled: &EnabledRule,
+        queued_frontiers: &mut Vec<QueuedFrontier>,
+    ) {
+        if queued_frontiers
+            .iter()
+            .any(|queued| queued.request == enabled.request)
+        {
+            return;
         }
+        queued_frontiers.push(QueuedFrontier {
+            binding: enabled.binding,
+            request: enabled.request,
+            group: FrontierScope::Unscoped,
+            kind: QueuedFrontierKind::Empty {
+                partial: Vec::new(),
+            },
+        });
     }
 
-    /// Constructs a named [`PartialRead`].
-    #[must_use = "Record the PartialRead in the named read result."]
-    pub(crate) fn named(name: RelationName, cause: PartialCause, lacking: Missing) -> Self {
-        Self {
-            relation: name.into(),
-            cause,
-            lacking,
+    fn finish_cut_rule_frontier(
+        &self,
+        enabled: &EnabledRule,
+        group: GroupKey,
+        carry: CutCarry,
+        partials: Vec<PartialRead>,
+        queued: &mut Vec<QueuedFrontier>,
+        counters: &mut ScanCounters,
+    ) -> Result<Vec<PartialRead>, FileRefusal> {
+        let start = self.instruments.enter(ScanPoint::RuleFrontier.into());
+        let (kind, answer) = match carry {
+            CutCarry::Refused(refusal) => {
+                counters.refused =
+                    RuleCount::from(u64::from(counters.refused).saturating_add(1_u64));
+                (
+                    Some(QueuedFrontierKind::Refused(refusal.clone())),
+                    Err(refusal),
+                )
+            }
+            CutCarry::Rows(inputs) => {
+                counters.productive =
+                    RuleCount::from(u64::from(counters.productive).saturating_add(1_u64));
+                (
+                    Some(QueuedFrontierKind::Rows {
+                        inputs,
+                        partial: partials.clone(),
+                    }),
+                    Ok(partials),
+                )
+            }
+            CutCarry::Empty => {
+                counters.empty = RuleCount::from(u64::from(counters.empty).saturating_add(1_u64));
+                if partials.is_empty() {
+                    self.witness_empty_request(enabled, queued);
+                    (None, Ok(partials))
+                } else {
+                    (
+                        Some(QueuedFrontierKind::Empty {
+                            partial: partials.clone(),
+                        }),
+                        Ok(partials),
+                    )
+                }
+            }
+        };
+        if let Some(kind) = kind {
+            queued.push(QueuedFrontier {
+                binding: enabled.binding,
+                request: enabled.request,
+                group: FrontierScope::Group(group),
+                kind,
+            });
         }
-    }
-
-    /// Returns the catalog relation if this partial read refers to one.
-    #[must_use = "Check the returned catalog relation against plan inputs."]
-    pub(crate) fn catalog_relation(&self) -> Option<Relation> {
-        self.relation.catalog_relation()
-    }
-
-    /// Returns the named relation if this partial read refers to one.
-    #[must_use = "Check the returned named relation against plan inputs."]
-    pub(crate) fn named_relation(&self) -> Option<&RelationName> {
-        self.relation.named_relation()
-    }
-}
-
-impl<S> FileAnswers<S>
-where
-    S: Tables,
-{
-    /// Clears previously recorded rule outcomes while retaining vector capacity across files.
-    pub fn clear(&mut self) {
-        self.rules.clear();
+        self.instruments.leave(start, &[]);
+        answer
     }
 }

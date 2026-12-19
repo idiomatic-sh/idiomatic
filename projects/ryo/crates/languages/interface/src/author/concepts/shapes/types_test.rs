@@ -1,16 +1,17 @@
 //! Unit tests for `ShapeIndex`, `ShapeClasses`, and `ShapeKey` accessors and growth state.
 
 use super::types::{KeyGrowth, ShapeClasses, ShapeIndex, ShapeKey};
-use crate::author::concepts::keys::types::{KeyState, ShapeWord};
-use ryo_tree::KindBits;
+use crate::author::concepts::keys::types::{KeyState, RetainedKeyIndex, ShapeWord};
+use ryo_tree::tree_read::types::KindBits;
+use std::cell::OnceCell;
 
 #[test]
 fn shape_index_exposes_mutable_and_borrowed_views() {
-    let mut index = ShapeIndex::default();
-    index.get_mut().state = KeyState::Complete;
-    let classes = ShapeClasses::from_ref(index.cell().borrow());
+    let mut index = ShapeIndex(OnceCell::from(RetainedKeyIndex::default()));
+    index.0.get_mut().expect("initialized").state = KeyState::Complete;
+    let classes = ShapeClasses(index.0.get().expect("initialized"));
     assert_eq!(
-        classes.index().state,
+        classes.0.state,
         KeyState::Complete,
         "ShapeClasses borrows the updated key index"
     );
@@ -18,24 +19,27 @@ fn shape_index_exposes_mutable_and_borrowed_views() {
 
 #[test]
 fn shape_key_tracks_growth_and_mutates_index() {
-    let mut index = ShapeIndex::default();
-    let mut key = ShapeKey::new(index.get_mut());
+    let mut index = ShapeIndex(OnceCell::from(RetainedKeyIndex::default()));
+    let mut key = ShapeKey {
+        index: index.0.get_mut().expect("initialized"),
+        growth: KeyGrowth::Whole,
+    };
     assert_eq!(
-        key.growth(),
+        key.growth,
         KeyGrowth::Whole,
         "fresh ShapeKey begins with Whole growth"
     );
-    key.index_mut()
+    key.index
         .scratch
         .push(ShapeWord::Kind(KindBits::from(3_u16)));
     assert_eq!(
-        key.index().scratch.len(),
+        key.index.scratch.len(),
         1_usize,
         "key scratch reflects pushed shape word"
     );
-    key.mark_refused();
+    key.growth = KeyGrowth::Refused;
     assert_eq!(
-        key.growth(),
+        key.growth,
         KeyGrowth::Refused,
         "mark_refused transitions growth to Refused"
     );

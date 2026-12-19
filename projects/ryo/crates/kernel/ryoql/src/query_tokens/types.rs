@@ -1,4 +1,6 @@
 //! Source locations and linking identities.
+use std::ops::Range;
+use std::sync::Arc;
 
 /// The name a `let` gives a step, or a step is read under; identity is separate from spelling.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -53,12 +55,6 @@ pub struct QueryTraceSite {
     pub span: QuerySpan,
 }
 
-/// Private storage borrowed or moved between a lexical value and its conversion.
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct OwnedSpelling(pub Box<str>);
-
-use std::sync::Arc;
-
 /// Borrowed UTF-8 query text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct QueryView<'a>(&'a str);
@@ -74,191 +70,91 @@ impl<'a> From<QueryView<'a>> for &'a str {
 }
 /// Owned query text.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct QueryText(OwnedSpelling);
-impl AsRef<OwnedSpelling> for QueryText {
-    fn as_ref(&self) -> &OwnedSpelling {
+pub struct QueryText(pub(crate) Box<str>);
+impl AsRef<str> for QueryText {
+    fn as_ref(&self) -> &str {
         &self.0
-    }
-}
-impl From<OwnedSpelling> for QueryText {
-    fn from(value: OwnedSpelling) -> Self {
-        Self(value)
-    }
-}
-impl From<QueryText> for OwnedSpelling {
-    fn from(value: QueryText) -> Self {
-        value.0
     }
 }
 
 /// Owned step spelling.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct StepSpelling(OwnedSpelling);
-impl AsRef<OwnedSpelling> for StepSpelling {
-    fn as_ref(&self) -> &OwnedSpelling {
+pub struct StepSpelling(pub(crate) Box<str>);
+impl AsRef<str> for StepSpelling {
+    fn as_ref(&self) -> &str {
         &self.0
-    }
-}
-impl From<OwnedSpelling> for StepSpelling {
-    fn from(value: OwnedSpelling) -> Self {
-        Self(value)
-    }
-}
-impl From<StepSpelling> for OwnedSpelling {
-    fn from(value: StepSpelling) -> Self {
-        value.0
     }
 }
 
 /// Owned written relation.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct WrittenRelation(OwnedSpelling);
-impl AsRef<OwnedSpelling> for WrittenRelation {
-    fn as_ref(&self) -> &OwnedSpelling {
+pub struct WrittenRelation(pub(crate) Box<str>);
+impl AsRef<str> for WrittenRelation {
+    fn as_ref(&self) -> &str {
         &self.0
-    }
-}
-impl From<OwnedSpelling> for WrittenRelation {
-    fn from(value: OwnedSpelling) -> Self {
-        Self(value)
-    }
-}
-impl From<WrittenRelation> for OwnedSpelling {
-    fn from(value: WrittenRelation) -> Self {
-        value.0
     }
 }
 
 /// Owned operation name.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct OperationName(OwnedSpelling);
-impl AsRef<OwnedSpelling> for OperationName {
-    fn as_ref(&self) -> &OwnedSpelling {
+pub struct OperationName(pub(crate) Box<str>);
+impl AsRef<str> for OperationName {
+    fn as_ref(&self) -> &str {
         &self.0
-    }
-}
-impl From<OwnedSpelling> for OperationName {
-    fn from(value: OwnedSpelling) -> Self {
-        Self(value)
-    }
-}
-impl From<OperationName> for OwnedSpelling {
-    fn from(value: OperationName) -> Self {
-        value.0
     }
 }
 
 /// Owned argument name.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ArgumentName(OwnedSpelling);
-impl AsRef<OwnedSpelling> for ArgumentName {
-    fn as_ref(&self) -> &OwnedSpelling {
+pub struct ArgumentName(pub(crate) Box<str>);
+impl AsRef<str> for ArgumentName {
+    fn as_ref(&self) -> &str {
         &self.0
-    }
-}
-impl From<OwnedSpelling> for ArgumentName {
-    fn from(value: OwnedSpelling) -> Self {
-        Self(value)
-    }
-}
-impl From<ArgumentName> for OwnedSpelling {
-    fn from(value: ArgumentName) -> Self {
-        value.0
     }
 }
 
 /// Owned written literal.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct WrittenLiteral(OwnedSpelling);
-impl AsRef<OwnedSpelling> for WrittenLiteral {
-    fn as_ref(&self) -> &OwnedSpelling {
+pub struct WrittenLiteral(pub(crate) Box<str>);
+impl AsRef<str> for WrittenLiteral {
+    fn as_ref(&self) -> &str {
         &self.0
-    }
-}
-impl From<OwnedSpelling> for WrittenLiteral {
-    fn from(value: OwnedSpelling) -> Self {
-        Self(value)
-    }
-}
-impl From<WrittenLiteral> for OwnedSpelling {
-    fn from(value: WrittenLiteral) -> Self {
-        value.0
     }
 }
 
 /// Owned word text.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct WordText(OwnedSpelling);
-impl AsRef<OwnedSpelling> for WordText {
-    fn as_ref(&self) -> &OwnedSpelling {
+pub struct WordText(pub(crate) Box<str>);
+impl AsRef<str> for WordText {
+    fn as_ref(&self) -> &str {
         &self.0
-    }
-}
-impl From<OwnedSpelling> for WordText {
-    fn from(value: OwnedSpelling) -> Self {
-        Self(value)
-    }
-}
-impl From<WordText> for OwnedSpelling {
-    fn from(value: WordText) -> Self {
-        value.0
     }
 }
 
 /// Owned written name.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct WrittenName(OwnedSpelling);
-impl AsRef<OwnedSpelling> for WrittenName {
-    fn as_ref(&self) -> &OwnedSpelling {
+pub struct WrittenName(pub(crate) Box<str>);
+impl AsRef<str> for WrittenName {
+    fn as_ref(&self) -> &str {
         &self.0
-    }
-}
-impl From<OwnedSpelling> for WrittenName {
-    fn from(value: OwnedSpelling) -> Self {
-        Self(value)
-    }
-}
-impl From<WrittenName> for OwnedSpelling {
-    fn from(value: WrittenName) -> Self {
-        value.0
     }
 }
 
 /// Owned written parameter.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct WrittenParameter(OwnedSpelling);
-impl AsRef<OwnedSpelling> for WrittenParameter {
-    fn as_ref(&self) -> &OwnedSpelling {
+pub struct WrittenParameter(pub(crate) Box<str>);
+impl AsRef<str> for WrittenParameter {
+    fn as_ref(&self) -> &str {
         &self.0
-    }
-}
-impl From<OwnedSpelling> for WrittenParameter {
-    fn from(value: OwnedSpelling) -> Self {
-        Self(value)
-    }
-}
-impl From<WrittenParameter> for OwnedSpelling {
-    fn from(value: WrittenParameter) -> Self {
-        value.0
     }
 }
 
 /// Owned type name.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct TypeName(OwnedSpelling);
-impl AsRef<OwnedSpelling> for TypeName {
-    fn as_ref(&self) -> &OwnedSpelling {
+pub struct TypeName(pub(crate) Box<str>);
+impl AsRef<str> for TypeName {
+    fn as_ref(&self) -> &str {
         &self.0
-    }
-}
-impl From<OwnedSpelling> for TypeName {
-    fn from(value: OwnedSpelling) -> Self {
-        Self(value)
-    }
-}
-impl From<TypeName> for OwnedSpelling {
-    fn from(value: TypeName) -> Self {
-        value.0
     }
 }
 
@@ -298,73 +194,137 @@ pub struct QuerySpan {
     pub end: ByteOffset,
 }
 /// Shared import/call sites in source order.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct QueryTrace(TraceSites);
-/// Private field storage of `QueryTrace`.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct TraceSites(pub Arc<[QueryTraceSite]>);
-impl AsRef<TraceSites> for QueryTrace {
-    fn as_ref(&self) -> &TraceSites {
-        &self.0
-    }
-}
-impl From<TraceSites> for QueryTrace {
-    fn from(value: TraceSites) -> Self {
-        Self(value)
-    }
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct QueryTrace {
+    /// One shared allocation for all origins carrying this trace.
+    pub(crate) sites: Arc<[QueryTraceSite]>,
 }
 
 /// Stable identifier of a query document.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct QuerySourceId(SourceBytes);
-/// Private field storage of `QuerySourceId`.
+pub struct QuerySourceId(pub(crate) Arc<str>);
+
+/// Exact source bytes retained for a module.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct SourceBytes(pub Arc<str>);
-impl AsRef<SourceBytes> for QuerySourceId {
-    fn as_ref(&self) -> &SourceBytes {
-        &self.0
-    }
-}
-impl From<SourceBytes> for QuerySourceId {
-    fn from(value: SourceBytes) -> Self {
-        Self(value)
-    }
-}
-
 /// Owned refusal message.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RefusalMessage(OwnedSpelling);
-impl AsRef<OwnedSpelling> for RefusalMessage {
-    fn as_ref(&self) -> &OwnedSpelling {
+pub struct RefusalMessage(pub(crate) Box<str>);
+impl AsRef<str> for RefusalMessage {
+    fn as_ref(&self) -> &str {
         &self.0
-    }
-}
-impl From<OwnedSpelling> for RefusalMessage {
-    fn from(value: OwnedSpelling) -> Self {
-        Self(value)
-    }
-}
-impl From<RefusalMessage> for OwnedSpelling {
-    fn from(value: RefusalMessage) -> Self {
-        value.0
     }
 }
 
 /// Owned observation name.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ObservationName(OwnedSpelling);
-impl AsRef<OwnedSpelling> for ObservationName {
-    fn as_ref(&self) -> &OwnedSpelling {
+pub struct ObservationName(pub(crate) Box<str>);
+impl AsRef<str> for ObservationName {
+    fn as_ref(&self) -> &str {
         &self.0
     }
 }
-impl From<OwnedSpelling> for ObservationName {
-    fn from(value: OwnedSpelling) -> Self {
-        Self(value)
-    }
+
+/// Borrowed source word recognised by the lexer.
+#[derive(Debug)]
+pub struct BareWord<'i>(pub &'i str);
+
+/// Half-open source interval from a successful grammar production.
+pub(crate) struct SourceExtent(pub(crate) Range<usize>);
+/// Crate-internal wrapper for a [`QuerySpan`] converted from [`SourceExtent`].
+pub(crate) struct ParsedSpan(pub(crate) QuerySpan);
+
+/// A word of the grammar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keyword {
+    /// `param`.
+    Param,
+    /// `import`.
+    Import,
+    /// `input`.
+    Input,
+    /// `output`.
+    Output,
+    /// `return`.
+    Return,
+    /// `relation`.
+    Relation,
+    /// `let`.
+    Let,
+    /// `emit`.
+    Emit,
+    /// `observe`.
+    Observe,
+    /// `subject`.
+    Subject,
+    /// `key`.
+    Key,
+    /// `select`.
+    Select,
+    /// `from`.
+    From,
+    /// `as`.
+    As,
+    /// `join`.
+    Join,
+    /// `on`.
+    On,
+    /// `where`.
+    Where,
+    /// `and`.
+    And,
+    /// `or`.
+    Or,
+    /// `not`.
+    Not,
+    /// `in`.
+    In,
+    /// `glob_any`.
+    GlobAny,
+    /// `float_text_gte`.
+    FloatTextGte,
+    /// `numeric_gte`.
+    NumericGte,
+    /// `integer_successor`.
+    IntegerSuccessor,
+    /// `starts_with`.
+    StartsWith,
+    /// `matches`.
+    Matches,
+    /// `ends_with`.
+    EndsWith,
+    /// `concat`.
+    Concat,
+    /// `pascal`.
+    Pascal,
+    /// `camel`.
+    Camel,
+    /// `snake`.
+    Snake,
+    /// `kebab`.
+    Kebab,
+    /// `lower`.
+    Lower,
+    /// `natural_lt`.
+    NaturalLt,
 }
-impl From<ObservationName> for OwnedSpelling {
-    fn from(value: ObservationName) -> Self {
-        value.0
-    }
+
+/// A mark of the grammar made of more than one character.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// `!=`.
+    Different,
+    /// `<=`.
+    AtMost,
+    /// `>=`.
+    AtLeast,
+}
+
+/// Whether another grammar alternative can be attempted on complete source text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrammarFault {
+    /// This production did not match.
+    Backtrack,
+    /// This production matched but the rest of it was malformed.
+    Cut,
 }

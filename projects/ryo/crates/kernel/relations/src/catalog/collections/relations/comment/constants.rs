@@ -1,19 +1,28 @@
 //! Rule-language spellings of this relation and its columns.
+use super::item::Declaration;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::{constants, types as catalog_types};
+use crate::catalog::{
+    schema::CommentColumn,
+    types::{NameRef, Relation},
+};
+use crate::cells::interface::RelationsItem;
 
-use super::item::CommentColumn;
-use crate::catalog::constants;
-use crate::catalog::types::{NameRef, wrap_name_ref};
+/// Identity paired with this spelling in the catalog.
+pub(crate) const ID: Relation = Declaration::ID;
 
 /// The relation spelling accepted in queries and printed in listings.
-pub(crate) const NAME: NameRef<'static> = wrap_name_ref("comment");
+pub(crate) const NAME: NameRef<'static> = catalog_types::wrap_name_ref("comment");
 
 /// The spelling of one typed column.
-pub(crate) const fn column_name(column: CommentColumn) -> NameRef<'static> {
+pub(crate) const fn column_name(
+    column: <<Declaration as RelationDeclaration>::Item as RelationsItem>::Column,
+) -> NameRef<'static> {
     match column {
         CommentColumn::Id => constants::ID,
         CommentColumn::Text => constants::TEXT,
         CommentColumn::File => constants::FILE,
         CommentColumn::Span => constants::SPAN,
-        CommentColumn::Doc => wrap_name_ref("doc"),
+        CommentColumn::Doc => catalog_types::wrap_name_ref("doc"),
     }
 }

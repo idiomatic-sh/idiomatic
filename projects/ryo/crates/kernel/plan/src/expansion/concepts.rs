@@ -1,12 +1,8 @@
-//! Private sub-concepts implementing `expansion`.
+//! Caller-selected collaborators for `expansion`.
 
-pub(crate) mod arguments;
-pub(crate) mod filters;
-pub(crate) mod join;
-pub(crate) mod operators;
-pub(crate) mod pack;
-pub(crate) mod parsers;
-pub(crate) mod relations;
-pub(crate) mod state;
-pub(crate) mod statements;
-pub(crate) mod text_ops;
+pub mod fragment_statements;
+pub mod join;
+pub mod pack;
+pub mod relations;
+pub mod select_conditions;
+pub mod state;

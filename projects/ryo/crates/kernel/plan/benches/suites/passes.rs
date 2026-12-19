@@ -1,114 +1,102 @@
 //! Replay marking passes directly over real captured expanded steps.
 
-use crate::suites::kind_check::{
-    CorpusInputs, default_inputs, expected_lines, load_inputs, matches_rows,
-};
-use instrumentation::{Instruments, Off};
-use ryo_operators::{
-    CompareService, CountMark, ExistsMark, OperatorCall, OperatorCatalogService, ProbeMark,
-    RuleOrdinal,
-};
-use ryo_plan::expansion::service::calls;
+use crate::factory;
+use crate::graph as setup;
+use crate::suites::kind_check;
+use crate::suites::kind_check::CorpusInputs;
+use divan::Bencher;
+use instrumentation::Off;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ExistsMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_plan::expansion::types::Readers;
 use ryo_plan::expansion::types::Steps;
-use ryo_plan::lower::service::LowerEnv;
-use ryo_plan::partition::interface::Partition;
-use ryo_plan::partition::service::PartitionService;
+use ryo_plan::lower::interface::LowerServicePort as _;
+use ryo_plan::lower::types::LowerRequest;
+use ryo_plan::partition::interface::PartitionServicePort;
 use ryo_plan::partition::types::PartitionedRule;
-use ryo_plan::passes::interface::Passes;
-use ryo_plan::passes::service::PassesService;
-use ryo_plan::{Lower as _, LowerParts, LowerRequest, LowerService};
-use ryo_relations::{CatalogService, DescriptionService, TermsService};
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use std::hint::black_box;
+use ryo_plan::passes::interface::PassesServicePort;
+use ryo_replay::Capture;
+use ryo_replay::Counterexample;
+use ryo_replay::OperationId;
+use ryo_replay::OracleChecks;
+use ryo_replay::Preparation;
+use ryo_replay::RecordingKit;
+use ryo_replay::ReplayCase;
+use ryo_replay::ReplayError;
+use std::collections::BTreeSet;
+use std::hint;
 use std::marker::PhantomData;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::PoisonError;
 
 /// Real intermediate [`Steps`] captured outside timing for direct pass and partition replay.
 pub(crate) struct CapturedSteps {
-    /// Unmarked pack steps handed to [`Passes::mark`].
+    /// Unmarked pack steps handed to [`PassesServicePort::mark`].
     pub pack: Steps,
-    /// Marked per-rule steps handed to [`Partition::cut`] with rule ordinal and name.
+    /// Marked per-rule steps handed to [`PartitionServicePort::cut`] with rule ordinal and name.
     pub rules: Vec<(RuleOrdinal, String, Steps)>,
 }
 
-/// Capturing [`Passes`] adapter recording unmarked pack steps before running passes.
-struct CapturePasses {
+/// Capturing [`PassesServicePort`] adapter recording unmarked pack steps before running passes.
+struct CapturePasses<P> {
     /// Captured unmarked pack steps.
     saved: Arc<Mutex<Option<Steps>>>,
     /// Real marking service executed after cloning.
-    inner: PassesService<Off>,
+    inner: P,
 }
 
-impl Passes for CapturePasses {
+impl<P: PassesServicePort> PassesServicePort for CapturePasses<P> {
     fn mark(&self, steps: &mut Steps) {
-        let mut guard = self
-            .saved
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
         *guard = Some(steps.clone());
         drop(guard);
         self.inner.mark(steps);
     }
 }
 
-/// Capturing [`Partition`] adapter recording each marked rule's steps before cutting.
-struct CapturePartition {
+/// Capturing [`PartitionServicePort`] adapter recording each marked rule's steps before cutting.
+struct CapturePartition<P> {
     /// Captured `(RuleOrdinal, Steps)` entries in cut order.
     saved: Arc<Mutex<Vec<(RuleOrdinal, Steps)>>>,
     /// Real partition service executed after cloning.
-    inner: PartitionService<Off>,
+    inner: P,
 }
 
-impl Partition for CapturePartition {
+impl<P: PartitionServicePort> PartitionServicePort for CapturePartition<P> {
     fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
-        let mut guard = self
-            .saved
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
         guard.push((rule, steps.clone()));
         drop(guard);
         self.inner.cut(steps, rule)
     }
 }
 
-/// Environment capturing real intermediate [`Steps`] without recording instrumentation.
-struct CaptureEnv;
-
-impl LowerEnv for CaptureEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Off>;
-    type Passes = CapturePasses;
-    type Partition = CapturePartition;
-    type Instruments = Off;
-}
-
 /// Capture the real unmarked pack [`Steps`] and marked per-rule [`Steps`] outside timing.
 pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, ReplayError> {
     let saved_pack = Arc::new(Mutex::new(None));
     let saved_rules = Arc::new(Mutex::new(Vec::new()));
-    let runner = LowerService::<CaptureEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
-        expand: ryo_plan::ExpansionService::new(
-            CatalogService,
-            OperatorCatalogService::new(Off),
-            Off,
-        ),
-        kind_check: ryo_plan::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
-        typing: ryo_plan::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
-        passes: CapturePasses {
+    let runner = setup::lower_with(
+        Off,
+        ryo_plan::lower::concepts::canonical::factory::new(Off),
+        CapturePasses {
             saved: Arc::clone(&saved_pack),
-            inner: PassesService::new(Off),
+            inner: setup::passes(Off),
         },
-        partition: CapturePartition {
+        CapturePartition {
             saved: Arc::clone(&saved_rules),
-            inner: PartitionService::new(Off),
+            inner: setup::partition(Off),
         },
-        instruments: Off,
-    });
+    );
     let plan = runner.lower(LowerRequest {
         packs: std::slice::from_ref(&inputs.pack),
         hosted: &[],
@@ -123,14 +111,11 @@ pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, Repl
     }
     let pack = saved_pack
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .unwrap_or_else(PoisonError::into_inner)
         .take()
         .ok_or_else(|| ReplayError::new("failed to capture pack steps"))?;
-    let raw_rules = std::mem::take(
-        &mut *saved_rules
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-    );
+    let raw_rules =
+        std::mem::take(&mut *saved_rules.lock().unwrap_or_else(PoisonError::into_inner));
     let mut rules = Vec::with_capacity(raw_rules.len());
     for (ordinal, steps) in raw_rules {
         let index = usize::try_from(u32::from(ordinal))
@@ -145,48 +130,48 @@ pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, Repl
     Ok(CapturedSteps { pack, rules })
 }
 
-/// Replay case measuring [`PassesService::mark`] over unmarked pack steps.
+/// Replay case measuring [`PassesServicePort::mark`] over unmarked pack steps.
 pub(crate) struct PassesReplay<I>(PhantomData<I>);
 
 /// Prepared state for [`PassesReplay`] and pass sub-concept replays.
-pub(crate) struct PassesInput<I>
+pub(crate) struct PassesInput<P>
 where
-    I: Instruments,
+    P: PassesServicePort + 'static,
 {
     /// Marking passes service bound to the active recording kit.
-    passes: PassesService<I>,
+    passes: P,
     /// Unmarked expanded pack steps captured during preparation.
     steps: Steps,
 }
 
 /// Prepare unmarked captured steps for a passes replay operation.
-fn prepare_passes<I>(
+fn prepare_passes<P>(
     capture: &Capture,
-    kit: I,
+    passes: P,
     operation: OperationId,
-) -> Result<Preparation<PassesInput<I>, Vec<String>>, ReplayError>
+) -> Result<Preparation<PassesInput<P>, Vec<String>>, ReplayError>
 where
-    I: Instruments,
+    P: PassesServicePort + 'static,
 {
-    let inputs = load_inputs(capture)?;
+    let inputs = kind_check::load_inputs(capture)?;
     if capture.operation_count(operation)? != 1_u64 {
         return Err(ReplayError::new("expected one passes mark operation"));
     }
     let captured = capture_steps(&inputs)?;
-    let expected = expected_lines(capture, "PASSES\t")?;
+    let expected = kind_check::expected_lines(capture, "PASSES\t")?;
     Ok(Preparation {
         prepared: PassesInput {
-            passes: PassesService::new(kit),
+            passes,
             steps: captured.pack,
         },
         expected,
     })
 }
 
-/// Run [`PassesService::mark`] over the prepared steps.
-fn run_passes<I>(state: &mut PassesInput<I>) -> &Steps
+/// Run [`PassesServicePort::mark`] over the prepared steps.
+fn run_passes<P>(state: &mut PassesInput<P>) -> &Steps
 where
-    I: Instruments,
+    P: PassesServicePort + 'static,
 {
     state.passes.mark(&mut state.steps);
     &state.steps
@@ -194,7 +179,8 @@ where
 
 /// Verify pass marks summary against the captured `PASSES` oracle row.
 fn verify_passes(check_name: &str, expected: &[String], actual: &Steps, checks: &mut OracleChecks) {
-    let step_calls = calls(actual);
+    let step_calls = &actual[..];
+    let mut selects = 0_usize;
     let mut probed = 0_usize;
     let mut filtered = 0_usize;
     let mut counted = 0_usize;
@@ -202,6 +188,7 @@ fn verify_passes(check_name: &str, expected: &[String], actual: &Steps, checks: 
     for call in step_calls {
         match call {
             OperatorCall::Select(select) => {
+                selects += 1;
                 match select.probe {
                     ProbeMark::Probed(_) => probed += 1_usize,
                     ProbeMark::Filtered(_) => filtered += 1_usize,
@@ -251,18 +238,18 @@ fn verify_passes(check_name: &str, expected: &[String], actual: &Steps, checks: 
         }
     }
     let found = vec![format!(
-        "PASSES\tsteps={}\tprobed={probed}\tfiltered={filtered}\tcounted={counted}\texists={exists}",
+        "PASSES\tsteps={}\tprobed={probed}\tfiltered={filtered}\tcounted={counted}\texists={exists}\tselects={selects}",
         step_calls.len(),
     )];
-    matches_rows(checks, check_name, expected, &found);
+    factory::matches_rows(checks, check_name, expected, &found);
 }
 
-impl<I> ReplayCase<I> for PassesReplay<I>
+impl<P> ReplayCase<RecordingKit, P> for PassesReplay<RecordingKit>
 where
-    I: Instruments,
+    P: PassesServicePort + 'static,
 {
     const OPERATION: OperationId = OperationId::new("plan.passes");
-    type Prepared = PassesInput<I>;
+    type Prepared = PassesInput<P>;
     type Expected = Vec<String>;
     type Output<'a>
         = &'a Steps
@@ -271,9 +258,13 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: P,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        prepare_passes(capture, kit, Self::OPERATION)
+        prepare_passes(
+            capture,
+            kit,
+            <Self as ReplayCase<RecordingKit, P>>::OPERATION,
+        )
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -288,21 +279,341 @@ where
     }
 }
 
-/// Measure [`PassesService::mark`] on freshly cloned unmarked steps across `size` iterations.
-pub(crate) fn passes_mark(
-    bencher: divan::Bencher<'_, '_>,
-    size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let inputs = default_inputs()?;
+/// Measure [`PassesServicePort::mark`] on freshly cloned unmarked steps across `size` iterations.
+pub(crate) fn passes_mark(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
+    let inputs = kind_check::default_inputs()?;
     let captured = capture_steps(&inputs)?;
-    let passes = PassesService::new(Off);
+    let passes = setup::passes(Off);
     bencher
         .with_inputs(|| vec![captured.pack.clone(); usize::from(size)])
         .bench_local_values(|mut batch| {
             for steps in &mut batch {
-                passes.mark(black_box(steps));
+                passes.mark(hint::black_box(steps));
             }
-            drop(black_box(batch));
+            drop(hint::black_box(batch));
         });
     Ok(())
+}
+
+/// Archived mark counts and probe sides derived from the unmarked graph.
+#[derive(Eq, PartialEq)]
+pub(crate) struct ProbeExpected {
+    /// Captured pass counters.
+    summary: Vec<String>,
+    /// Independent probe side for each eligible step.
+    probes: Vec<String>,
+}
+
+impl<Owner: ?Sized> Counterexample<Owner> for ProbeExpected {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        let probe = self
+            .probes
+            .first_mut()
+            .ok_or_else(|| ReplayError::new("no probe side"))?;
+        let (step, side) = probe
+            .split_once(':')
+            .ok_or_else(|| ReplayError::new("missing probe side"))?;
+        let opposite = match side {
+            "0" => "1",
+            "1" => "0",
+            _ => return Err(ReplayError::new("invalid probe side")),
+        };
+        *probe = format!("{step}:{opposite}");
+        Ok(())
+    }
+}
+
+/// Price only the semijoin analysis within the production pass sequence.
+pub(crate) struct SemijoinsReplay;
+
+impl<P: PassesServicePort + 'static> ReplayCase<RecordingKit, P> for SemijoinsReplay {
+    const OPERATION: OperationId = OperationId::new("plan.passes.semijoins");
+    type Prepared = PassesInput<P>;
+    type Expected = ProbeExpected;
+    type Output<'a> = &'a Steps;
+
+    fn prepare(
+        capture: &Capture,
+        kit: P,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_semijoins(
+            capture,
+            kit,
+            <Self as ReplayCase<RecordingKit, P>>::OPERATION,
+        )
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        run_passes(state)
+    }
+
+    fn verify<'a>(
+        ProbeExpected { summary, probes }: &Self::Expected,
+        actual: Self::Output<'a>,
+        checks: &mut OracleChecks,
+    ) where
+        Self::Prepared: 'a,
+    {
+        verify_passes("archived-mark-counts", summary, actual, checks);
+        let found = actual[..]
+            .iter()
+            .enumerate()
+            .filter_map(|(index, call)| {
+                let OperatorCall::Select(select) = call else {
+                    return None;
+                };
+                let ProbeMark::Probed(side) = select.probe else {
+                    return None;
+                };
+                Some(format!("{index}:{}", usize::from(side)))
+            })
+            .collect::<Vec<_>>();
+        factory::matches_rows(checks, "semijoin-probe-sides", probes, &found);
+    }
+}
+
+/// These packs have two ordering barriers for probes. Work backwards from the
+/// ordering inputs through their row-preserving paths in the unmarked DAG.
+fn ordering_inputs(steps: &Steps) -> BTreeSet<usize> {
+    let mut observed = BTreeSet::new();
+    let graph = &steps[..];
+    for index in (0..graph.len()).rev() {
+        let step = index.into();
+        let feeds_order = steps[Readers(step)].iter().any(|reader| {
+            let target = usize::from(*reader);
+            let Some(consumer) = graph.get(target) else {
+                return false;
+            };
+            matches!(
+                consumer,
+                OperatorCall::GroupMax(_)
+                    | OperatorCall::GroupMin(_)
+                    | OperatorCall::OrderedMatch(_)
+            ) || (observed.contains(&target)
+                && (matches!(
+                    consumer,
+                    OperatorCall::Select(_)
+                        | OperatorCall::SpanBetween(_)
+                        | OperatorCall::SourceMatches(_)
+                ) || matches!(consumer, OperatorCall::Antijoin(join) if join.left == step)))
+        });
+        if feeds_order {
+            let _added = observed.insert(index);
+        }
+    }
+    observed
+}
+
+/// Outside the ordering inputs, the other source of a two-way column join
+/// supplies existence only. Derive its ordinal before any passes run.
+fn projected_probes(steps: &Steps) -> Vec<String> {
+    let observed = ordering_inputs(steps);
+    steps[..]
+        .iter()
+        .enumerate()
+        .filter_map(|(index, call)| {
+            let OperatorCall::Select(select) = call else {
+                return None;
+            };
+            let [left, right] = select.sources.as_slice() else {
+                return None;
+            };
+            let SelectedColumns::Items(columns) = &select.columns else {
+                return None;
+            };
+            let RowCondition::Tested(_) = &select.condition else {
+                return None;
+            };
+            let columns = columns.as_ref();
+            let mut aliases = columns.iter().filter_map(|item| {
+                if let PlanExpression::Column(column) = &item.value {
+                    Some(&column.alias)
+                } else {
+                    None
+                }
+            });
+            if observed.contains(&index) {
+                return None;
+            }
+            let first = aliases.next()?;
+            if !aliases.all(|other| other == first) {
+                return None;
+            }
+            let probe: usize = if first == &left.alias {
+                1
+            } else if first == &right.alias {
+                0
+            } else {
+                return None;
+            };
+            Some(format!("{index}:{probe}"))
+        })
+        .collect()
+}
+
+/// Determine expected probe sides from unmarked steps before executing the pass.
+fn prepare_semijoins<P>(
+    capture: &Capture,
+    passes: P,
+    operation: OperationId,
+) -> Result<Preparation<PassesInput<P>, ProbeExpected>, ReplayError>
+where
+    P: PassesServicePort + 'static,
+{
+    let Preparation { prepared, expected } = prepare_passes(capture, passes, operation)?;
+    let probes = projected_probes(&prepared.steps);
+    Ok(Preparation {
+        prepared,
+        expected: ProbeExpected {
+            summary: expected,
+            probes,
+        },
+    })
+}
+
+/// Measure candidate analysis before semijoin rewrites begin.
+pub(crate) struct ProbeAnalysisReplay;
+impl<P: PassesServicePort + 'static> ReplayCase<RecordingKit, P> for ProbeAnalysisReplay {
+    const OPERATION: OperationId = OperationId::new("plan.passes.probe-analysis");
+    type Prepared = PassesInput<P>;
+    type Expected = ProbeExpected;
+    type Output<'a> = &'a Steps;
+    fn prepare(
+        capture: &Capture,
+        kit: P,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_semijoins(
+            capture,
+            kit,
+            <Self as ReplayCase<RecordingKit, P>>::OPERATION,
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        run_passes(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        <SemijoinsReplay as ReplayCase<RecordingKit, P>>::verify(expected, actual, checks);
+    }
+}
+
+/// Restore an unmarked graph from a captured control query.
+fn control_passes<P>(
+    capture: &Capture,
+    path: &str,
+    prefix: &str,
+    passes: P,
+) -> Result<Preparation<PassesInput<P>, Vec<String>>, ReplayError>
+where
+    P: PassesServicePort + 'static,
+{
+    let inputs = kind_check::control_inputs(capture, path)?;
+    let captured = capture_steps(&inputs)?;
+    Ok(Preparation {
+        prepared: PassesInput {
+            passes,
+            steps: captured.pack,
+        },
+        expected: kind_check::expected_lines(capture, prefix)?,
+    })
+}
+
+/// Discarded ancestor identities permit existence tests. Returned descendants require all rows.
+pub(crate) struct AxisExistsReplay;
+impl<P: PassesServicePort + 'static> ReplayCase<RecordingKit, P> for AxisExistsReplay {
+    const OPERATION: OperationId = OperationId::new("plan.passes.axis-exists");
+    type Prepared = PassesInput<P>;
+    type Expected = Vec<String>;
+    type Output<'a> = &'a Steps;
+    fn prepare(
+        capture: &Capture,
+        kit: P,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        control_passes(capture, "controls/axes.ryoql", "AXIS\t", kit)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        run_passes(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let mut found = Vec::new();
+        for call in &actual[..] {
+            if let OperatorCall::Axis(axis) = call {
+                found.push(format!(
+                    "AXIS\tdirection={:?}\texists={:?}",
+                    axis.direction, axis.exists
+                ));
+            }
+        }
+        factory::matches_rows(checks, "related-column-use", expected, &found);
+    }
+}
+
+/// Check both sides of the translated equality and the scalar predicate on the right source.
+pub(crate) struct FilterExpressionsReplay;
+impl<P: PassesServicePort + 'static> ReplayCase<RecordingKit, P> for FilterExpressionsReplay {
+    const OPERATION: OperationId = OperationId::new("plan.passes.filter-expressions");
+    type Prepared = PassesInput<P>;
+    type Expected = Vec<String>;
+    type Output<'a> = &'a Steps;
+    fn prepare(
+        capture: &Capture,
+        kit: P,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        control_passes(capture, "controls/filters.ryoql", "JOIN-FILTER\t", kit)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        run_passes(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let mut found = Vec::new();
+        for call in &actual[..] {
+            let OperatorCall::Select(join) = call else {
+                continue;
+            };
+            let ProbeMark::Filtered(filter) = &join.probe else {
+                continue;
+            };
+            let row = if let PlanExpression::And(pair) = filter.as_ref()
+                && let (PlanExpression::Compare(key), PlanExpression::Compare(test)) =
+                    (pair.left.as_ref(), pair.right.as_ref())
+                && key.comparator == Comparator::Equal
+                && test.comparator == Comparator::Equal
+                && let (PlanExpression::Column(lhs), PlanExpression::Column(rhs)) =
+                    (key.left.as_ref(), key.right.as_ref())
+                && let (
+                    PlanExpression::Column(column),
+                    PlanExpression::Literal(PlanConstant::Text(kind)),
+                ) = (test.left.as_ref(), test.right.as_ref())
+                && let [left, right] = join.sources.as_slice()
+                && lhs.alias == left.alias
+                && rhs.alias == right.alias
+                && column.alias == right.alias
+                && let (SourceAlias::Written(left_alias), SourceAlias::Written(right_alias)) =
+                    (&left.alias, &right.alias)
+            {
+                format!(
+                    "JOIN-FILTER\tkey={}.{}={}.{}\ttest={}.{}={}",
+                    left_alias.as_ref(),
+                    lhs.column.as_ref(),
+                    right_alias.as_ref(),
+                    rhs.column.as_ref(),
+                    right_alias.as_ref(),
+                    column.column.as_ref(),
+                    kind.as_ref()
+                )
+            } else {
+                String::from("unexpected filtered predicate")
+            };
+            found.push(row);
+        }
+        factory::matches_rows(checks, "translated-filter", expected, &found);
+    }
 }

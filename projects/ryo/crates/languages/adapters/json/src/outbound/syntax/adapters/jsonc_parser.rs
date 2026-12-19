@@ -1,10 +1,10 @@
 //! The `jsonc_parser` adapter for the JSON `syntax` outbound port.
 
-pub(crate) mod adapter;
+mod adapter;
 mod constants;
+pub(crate) mod factory;
 mod schemas;
-pub(crate) mod types;
-mod writer;
+mod types;
 
 #[cfg(test)]
 mod adapter_test;

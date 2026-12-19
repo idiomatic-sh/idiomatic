@@ -1,9 +1,11 @@
 //! What the `check` port asks of RyoQL: front check, success summary, and unknown-kind location.
 
-use ryo_ryoql::{Attribution, CheckError, CheckedQuery, QueryRequest, QuerySummary, QueryView};
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::types::{CheckedQuery, QueryRequest, QuerySummary};
+use ryo_ryoql::query_tokens::types::{Attribution, QueryView};
 
 /// The front check, success summary, and unknown-word location that validate consumes.
-pub trait CheckPort: Send + Sync {
+pub(crate) trait CheckOutboundPort: Send + Sync {
     /// Parses and checks the query; returns the linked query with its inputs or the check's refusal.
     ///
     /// # Errors

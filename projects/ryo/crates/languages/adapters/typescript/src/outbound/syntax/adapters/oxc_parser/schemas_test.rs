@@ -1,11 +1,12 @@
 //! The standard distinctions Oxc stores in discriminants rather than distinct node types.
-
-use super::node_kind;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::Kind as SyntaxKind;
 use oxc_allocator::Allocator;
-use oxc_ast::{AstKind, ast::Statement};
-use oxc_parser::Parser;
+use oxc_ast::AstKind;
+use oxc_ast::ast::Statement;
+use oxc_parser::{Kind, Parser};
 use oxc_span::SourceType;
 
 #[derive(Clone, Copy, Debug)]
@@ -50,37 +51,37 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Every lexer kind comes from Oxc's own inventory, including kinds not emitted as source tokens.
-fn library_kinds() -> Vec<oxc_parser::Kind> {
-    oxc_parser::Kind::VARIANTS.to_vec()
+fn library_kinds() -> Vec<Kind> {
+    Kind::VARIANTS.to_vec()
 }
 /// Parser-control markers have no token in the standard tree; comments are supplied separately.
-const DROPPED: &[(oxc_parser::Kind, &str)] = &[
-    (oxc_parser::Kind::Eof, "end of input is not a source token"),
+const DROPPED: &[(Kind, &str)] = &[
+    (Kind::Eof, "end of input is not a source token"),
     (
-        oxc_parser::Kind::Skip,
+        Kind::Skip,
         "comments and whitespace are written from their source ranges",
     ),
     (
-        oxc_parser::Kind::Undetermined,
+        Kind::Undetermined,
         "unrecognized input is an error, never a mapped token",
     ),
     (
-        oxc_parser::Kind::HashbangComment,
+        Kind::HashbangComment,
         "hashbang is retained as an extra, outside AST_TOKEN_TYPES",
     ),
 ];
-fn dropped(kind: oxc_parser::Kind) -> Option<&'static str> {
+fn dropped(kind: Kind) -> Option<&'static str> {
     DROPPED
         .iter()
         .find_map(|&(candidate, reason)| (candidate == kind).then_some(reason))
 }
 /// A lexer kind is mapped or has a documented reason not to produce a standard token.
-fn accounted(kind: oxc_parser::Kind) -> bool {
+fn accounted(kind: Kind) -> bool {
     match super::token_kind(kind) {
         Ok(token) => {
-            crate::domain::syntax::service::kind_of(crate::domain::syntax::service::kind_bits(
-                crate::domain::syntax::types::Kind::Token(token),
-            )) == crate::domain::syntax::types::Kind::Token(token)
+            crate::domain::syntax::types::kind_of(crate::domain::syntax::types::kind_bits(
+                SyntaxKind::Token(token),
+            )) == SyntaxKind::Token(token)
         }
         Err(unrecognized) => dropped(unrecognized).is_some_and(|reason| !reason.is_empty()),
     }
@@ -92,13 +93,13 @@ fn subject(given: Input) -> Value {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
     Seen::Kind(match parsed.program.body.first() {
-        Some(Statement::FunctionDeclaration(node)) => node_kind(AstKind::Function(node)),
-        Some(Statement::ClassDeclaration(node)) => node_kind(AstKind::Class(node)),
+        Some(Statement::FunctionDeclaration(node)) => super::node_kind(AstKind::Function(node)),
+        Some(Statement::ClassDeclaration(node)) => super::node_kind(AstKind::Class(node)),
         _ => None,
     })
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+    cases::run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }

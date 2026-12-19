@@ -1,11 +1,12 @@
-//! Private sub-concepts implementing `partition`.
+//! Caller-selected collaborators for `partition`.
 
-pub(crate) mod anchors;
-pub(crate) mod classify;
-pub(crate) mod columns;
-pub(crate) mod crossings;
-pub(crate) mod demand;
-pub(crate) mod filters;
-pub(crate) mod locality;
-pub(crate) mod origin;
-pub(crate) mod subtree;
+pub mod anchors;
+pub mod classify;
+pub mod columns;
+pub mod crossings;
+pub mod filters;
+pub mod locality;
+pub mod origin;
+pub mod partition_demand;
+pub mod pushdown;
+pub mod subtree;

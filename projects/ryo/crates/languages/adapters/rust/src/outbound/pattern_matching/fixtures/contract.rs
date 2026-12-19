@@ -1,10 +1,9 @@
 //! What every `pattern_matching` adapter must pass.
-
 use super::super::errors::PatternMatchingError;
-use super::super::interface::PatternMatchingPort;
-use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
-use crate::domain::paths::types::EntryName;
-use crate::domain::paths::types::Matching;
+use super::super::interface::PatternMatchingOutboundPort;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Matched, Word};
+use crate::domain::paths::types::{EntryName, Matching};
 use crate::domain::rust_targets::types::Pattern;
 
 /// What a row of the contract is given: a pattern and a path.
@@ -39,7 +38,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Refuses,
         input: || ("crates/[", "crates/core"),
         expect: Expect::Refusal(|error| {
-            selects(Matched(
+            cases::selects(Matched(
                 matches!(error, PatternMatchingError::Invalid { pattern, reason }
                 if &*pattern.0 == "crates/[" && !reason.is_empty()),
             ))
@@ -52,11 +51,11 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl PatternMatchingPort) {
-    run(CASES, Word::Succeeds, |(pattern, text)| {
+pub(crate) fn check(adapter: &impl PatternMatchingOutboundPort) {
+    cases::run(CASES, Word::Succeeds, |(pattern, text)| {
         adapter.matches(&Pattern(pattern.into()), &EntryName(text.into()))
     });
-    run(CASES, Word::Refuses, |(pattern, text)| {
+    cases::run(CASES, Word::Refuses, |(pattern, text)| {
         adapter.matches(&Pattern(pattern.into()), &EntryName(text.into()))
     });
     let alpha = EntryName("crates/core".into());
@@ -72,4 +71,12 @@ pub(crate) fn check(adapter: &impl PatternMatchingPort) {
         matches!(invalid_batch, Err(PatternMatchingError::Invalid { .. })),
         "match_batch must refuse invalid patterns"
     );
+    assert!(
+        matches!(
+            adapter.match_batch(&Pattern("crates/[".into()), &[]),
+            Err(PatternMatchingError::Invalid { .. })
+        ),
+        "invalid patterns must fail even without entries"
+    );
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

@@ -1,0 +1,7 @@
+error[E0046]: not all trait items implemented, missing: `entry_source`
+  --> tests/ui/fail_project_missing_entry_source.rs:70:1
+   |
+70 | impl ProjectUseCase for DeclaredProject {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `entry_source` in implementation
+   |
+   = help: implement the missing item: `fn entry_source(&self) -> ProjectEntrySource<'_, Self> { todo!() }`

@@ -1,16 +1,32 @@
 //! Linear growth check over generated Go files and `go.mod` manifests of size N and 4N: verifies
 //! non-refused fills, positive per-relation row counts, and linear element and row scaling.
 
-use super::contract::{EmptyProject, QuietKit, all_columns};
+use super::contract;
+use super::observe::QuietKit;
+use super::tables_fake::CheckFile;
 use super::tables_fake::ColumnSink;
-use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, Coverage, FactAnswer, FieldRequest, FileId, FileTree,
-    LanguageConnection, LanguageNaming, NoteRequest, Relation, RelationNeeds, SourcePath, Symbols,
-    TreeRead as _, VisitRequest, WalkRequest,
-};
+use ryo_language::CatalogServicePort as _;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Relation;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-
 /// Generates a realistic Go file with `count` structs, interfaces, embedded types, methods,
 /// functions, comments, build constraints, imports, assignments, string literals, and calls.
 #[must_use = "generates a Go source module for growth testing"]
@@ -53,51 +69,43 @@ pub(super) fn generated_go_mod(count: usize) -> String {
 
 /// Walks `source` at `path` filling `relations` and returns `(element_count, per_relation_rows)`.
 fn walk_relations(
-    linked: &LanguageConnection,
+    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
     path: &str,
     source: &str,
     relations: &[Relation],
 ) -> Result<(usize, BTreeMap<Relation, usize>), String> {
-    let walk = linked.walk();
+    let walk = linked.as_ref().walk.as_ref();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from(path),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_bytes()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(relations),
-        named: &[],
-        project: &project,
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        words: WordRequest::Unwanted,
     };
-    let mut called = false;
     let mut elements = 0_usize;
     let mut per_relation = BTreeMap::new();
     let mut sink = ColumnSink::default();
-    reader
-        .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
-            called = true;
-            elements = usize::from(file.tree.element_count());
-            for &rel in relations {
-                sink.recycle();
-                let demand = all_columns(CatalogService.kinds(rel).len());
-                let answer = file.facts.fill(rel, &demand, file.fact_words, &mut sink);
-                assert!(
-                    !matches!(answer, FactAnswer::Refused(_)),
-                    "growth fill unexpectedly refused {rel:?}: {answer:?}"
-                );
-                let count = sink.columns.first().map_or(0, Vec::len);
-                let _: Option<usize> = per_relation.insert(rel, count);
-            }
-        })
-        .map_err(|err| format!("growth walk failed for {path}: {err:?}"))?;
-    assert!(called, "growth visit callback did not run for {path}");
+
+    super::tables_fake::check_file(
+        &mut reader,
+        visit,
+        &mut symbols,
+        Growth {
+            elements: &mut elements,
+            per_relation: &mut per_relation,
+            relations,
+            sink: &mut sink,
+        },
+    )
+    .map_err(|err| format!("growth walk failed for {path}: {err:?}"))?;
+
     Ok((elements, per_relation))
 }
 
@@ -142,9 +150,10 @@ fn assert_linear_band(
 /// Verifies row and element counts scale linearly between N and 4N generated Go modules and
 /// `go.mod` manifests, with every non-error catalog relation producing positive rows.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
-    let linked = ryo_go::linked(QuietKit).map_err(|err| format!("ryo_go::linked failed: {err}"))?;
-    let walk = linked.walk();
-    let go_relations: Vec<Relation> = CatalogService
+    let linked = contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_go::factory::new failed: {err}"))?;
+    let walk = linked.as_ref().walk.as_ref();
+    let go_relations: Vec<Relation> = ryo_provider_fixtures::catalog(QuietKit)
         .all()
         .iter()
         .copied()
@@ -185,4 +194,45 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         &large_mod_rels,
     );
     Ok(())
+}
+
+/// Inputs and observations for a single growth visit.
+struct Growth<'a> {
+    /// Total number of visited elements.
+    elements: &'a mut usize,
+    /// Delivered row counts by relation.
+    per_relation: &'a mut BTreeMap<Relation, usize>,
+    /// Relations to read.
+    relations: &'a [Relation],
+    /// Reusable column storage.
+    sink: &'a mut ColumnSink,
+}
+impl CheckFile for Growth<'_> {
+    fn inspect(
+        self,
+        file: NumberedFile<'_>,
+        _symbols: &mut Symbols,
+        facts: &mut impl FileFactsServicePort,
+    ) {
+        let Self {
+            elements,
+            per_relation,
+            relations,
+            sink,
+        } = self;
+
+        *elements = usize::from(FileSummary::from(file.tree).elements);
+        for &rel in relations {
+            sink.recycle();
+            let demand =
+                contract::all_columns(ryo_provider_fixtures::catalog(QuietKit).kinds(rel).len());
+            let answer = super::tables_fake::fill(facts, rel, &demand, file.fact_words, sink);
+            assert!(
+                !matches!(answer, FactAnswer::Refused(_)),
+                "growth fill unexpectedly refused {rel:?}: {answer:?}"
+            );
+            let count = sink.columns.first().map_or(0, Vec::len);
+            let _: Option<usize> = per_relation.insert(rel, count);
+        }
+    }
 }

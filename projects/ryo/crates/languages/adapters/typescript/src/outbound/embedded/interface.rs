@@ -1,13 +1,16 @@
 //! What the `embedded` port asks of the outside: the blocks of typescript a file of another format carries.
 
-use super::types::{Blocks, Markup};
-use ryo_language::{Recognition, SourcePath};
+use super::types::Markup;
+use crate::domain::syntax::types::Stretch;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::Recognition;
 
 /// What every `embedded` adapter implements.
-pub(crate) trait EmbeddedPort: Send + Sync {
+pub(crate) trait EmbeddedOutboundPort: Send + Sync {
     /// Whether the adapter reads the format of the file at `path`.
     fn claims(&self, path: SourcePath<'_>) -> Recognition;
 
-    /// The blocks of `text`, in file order, each with its start in the file. A file with no block gives none.
-    fn blocks<'a>(&self, text: Markup<'a>) -> Blocks<'a>;
+    /// Replace `out` with non-overlapping script byte ranges of `text` in file order.
+    /// Reuse existing storage when the ranges fit the available capacity.
+    fn blocks(&self, text: Markup<'_>, out: &mut Vec<Stretch>);
 }

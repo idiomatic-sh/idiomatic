@@ -1,6 +1,6 @@
 // Falling through pass has an implicit terminal result, without an explicit return.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, FunctionTerminalExpectedRow, expected_rows, file, name, node, span,
 };
 

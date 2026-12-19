@@ -1,12 +1,13 @@
 //! The `postcard` adapter of the `notes` port: the port's contract and what is specific to postcard's wire format.
-
-use super::adapter::NotesPostcardAdapter;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::types::{ImportNote, ImportSpelling, Note, Specifier};
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::notes::errors::NotesError;
-use crate::outbound::notes::fixtures::contract::check;
-use crate::outbound::notes::interface::NotesPort as _;
-use ryo_language::{Bytes, Offset};
+use crate::outbound::notes::interface::NotesOutboundPort as _;
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 
 /// A scenario: what is written and read, and what it comes to.
 type Input = fn() -> Result<String, NotesError>;
@@ -35,30 +36,30 @@ fn note() -> Note {
 
 fn written_bytes(note: &Note) -> Bytes {
     let mut out = Bytes::from(vec![9, 9, 9]);
-    NotesPostcardAdapter.write(note, &mut out);
+    super::factory::new(QuietKit).write(note, &mut out);
     out
 }
 
 fn read_back() -> Result<String, NotesError> {
     let bytes = written_bytes(&note());
-    NotesPostcardAdapter
-        .note_in(&bytes)
+    super::factory::new(QuietKit)
+        .note_in(ByteSlice::from(&bytes))
         .map(|each| (each == note()).to_string())
 }
 
 fn cut_short() -> Result<String, NotesError> {
     let bytes = written_bytes(&note());
-    let slice = <&[u8]>::from(bytes.as_slice());
-    NotesPostcardAdapter
-        .note_in(&Bytes::from(slice[..slice.len() - 1].to_vec()))
+    let slice = <&[u8]>::from(ByteSlice::from(&bytes));
+    super::factory::new(QuietKit)
+        .note_in(ByteSlice::from(&slice[..slice.len() - 1]))
         .map(|_| String::new())
 }
 
 fn trailing() -> Result<String, NotesError> {
     let mut raw = Vec::from(written_bytes(&note()));
     raw.push(0);
-    NotesPostcardAdapter
-        .note_in(&Bytes::from(raw))
+    super::factory::new(QuietKit)
+        .note_in(ByteSlice::from(raw.as_slice()))
         .map(|_| String::new())
 }
 
@@ -71,13 +72,16 @@ fn tiny_bytes() -> String {
             text: ImportSpelling("a".into()),
         }],
     };
-    format!("{:?}", <&[u8]>::from(written_bytes(&tiny).as_slice()))
+    format!(
+        "{:?}",
+        <&[u8]>::from(ByteSlice::from(&written_bytes(&tiny)))
+    )
 }
 
 fn no_import_bytes() -> String {
     format!(
         "{:?}",
-        <&[u8]>::from(written_bytes(&Note::default()).as_slice())
+        <&[u8]>::from(ByteSlice::from(&written_bytes(&Note::default())))
     )
 }
 
@@ -122,7 +126,7 @@ fn subject(shown: String) -> Value {
 
 #[test]
 fn succeeds() {
-    check(&NotesPostcardAdapter);
-    run(CASES, Word::Succeeds, |input| input().map(subject));
-    run(CASES, Word::Refuses, |input| input().map(subject));
+    crate::outbound::notes::fixtures::contract::check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| input().map(subject));
+    cases::run(CASES, Word::Refuses, |input| input().map(subject));
 }

@@ -1,6 +1,6 @@
 // The rows `relations/pattern_child/input.ts` must give.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, PatternChildExpectedRow, expected_rows, file, name, node, number,
 };
 

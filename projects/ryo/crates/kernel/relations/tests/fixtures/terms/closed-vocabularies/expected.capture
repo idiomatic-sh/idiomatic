@@ -1,0 +1,6 @@
+function method class struct enum enum-member trait interface type type-alias type-parameter namespace package import variable constant parameter property macro section label implementation
+receiver positional positional-or-keyword keyword-only variadic-positional variadic-keyword result
+string integer float boolean datetime sequence inline-mapping mapping sequence-of-mappings null
+standard implicit dotted inline sequence-member
+normal dev build peer
+registry path git url workspace

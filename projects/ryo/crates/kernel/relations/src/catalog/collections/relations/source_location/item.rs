@@ -1,16 +1,23 @@
 //! The `source-location` relation: source coordinates shared by all language readers.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::SourceLocation;
 
-use crate::cells::types::{FileId, Integer, NodeId};
-use ryo_table::ByteSpan;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// Source coordinates for a node or token.
-#[derive(Clone, Copy, Debug)]
-pub struct SourceLocation;
+impl RelationDeclaration for Declaration {
+    type Item = SourceLocation;
+}
 
 /// Declares the columns of source locations.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! source_location {
+    (@marker) => {
+        /// Source coordinates for a node or token.
+        #[derive(Clone, Copy, Debug)]
+        pub struct SourceLocation;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -50,5 +57,3 @@ macro_rules! source_location {
         }
     };
 }
-
-source_location!(row_types);

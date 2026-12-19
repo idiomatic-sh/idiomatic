@@ -1,18 +1,43 @@
 //! Keyed probes and demand-driven producer evaluation.
 #![cfg(test)]
-use crate::run::service::{counts, ended, protect, rows};
-use crate::run::service_test::all_selected;
+use crate::compare::types::Function;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::AntijoinArguments;
+use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::UnionArguments;
+use crate::plan_inputs::interface::PlanInputsServicePort as _;
+use crate::prepare::types::PlanInput;
+use crate::run::interface::RunServicePort;
+use crate::run::service_test;
+use crate::run::types::FactRows;
+use crate::run::types::NodeRows;
+use crate::run::types::NodeTable;
+use crate::test_probes;
+use crate::test_probes::{anti, filter};
+use crate::test_streams;
+use crate::test_streams::{node, number, relation};
+use crate::test_tables::Store;
 use crate::test_tables::TestTable;
-use crate::test_worker as builder;
-use crate::{NodeRows, NodeTable, OperatorCall, PlanInput};
+use crate::test_worker as run_factory;
+use crate::test_worker::Work;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use std::sync::atomic::Ordering;
 
 pub(in crate::run::service_test::streaming) fn anti_fixture(
     right: &OperatorCall,
     right_inputs: &[PlanInput<'_>],
     left_rows: &[&[u64]],
-) -> builder::Work<Off> {
+) -> Work<
+    impl TreeReadServicePort + use<>,
+    impl InternServicePort + use<>,
+    impl RunServicePort<Store> + use<>,
+> {
     let schema = Shape::from(vec![
         ShapeColumn {
             name: String::from("key").into(),
@@ -37,13 +62,15 @@ pub(in crate::run::service_test::streaming) fn anti_fixture(
     );
     let other = TestTable::from_rows(&schema, &[&[9, 999], &[9, 90], &[40, 20]]);
     let names = || vec![String::from("key").into(), String::from("payload").into()];
-    let outer = OperatorCall::Antijoin(crate::AntijoinArguments {
+    let outer = OperatorCall::Antijoin(AntijoinArguments {
         left: 0.into(),
         right: 1.into(),
         left_on: names(),
         right_on: names(),
     });
-    builder::restore_graph(
+    run_factory::restore_graph(
+        run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
         &[
             (right, right_inputs),
             (
@@ -72,45 +99,32 @@ fn keyed_antijoin_does_not_make_its_right_whole() {
             vec![4, 8, 9],
         ),
     ] {
-        use crate::PlanInputs as _;
-        use ryo_table::Tables as _;
         let mut work = anti_fixture(
-            &all_selected(),
+            &service_test::all_selected(),
             &[PlanInput::Relation(1.into())],
             &left_rows,
         );
-        let crate::FactRows::Lent(lhs) = work.input.facts(0.into()) else {
+        let FactRows::Lent(lhs) = work.input.facts(0.into()) else {
             panic!("left facts");
         };
         let yielded = work
             .worker
             .as_ref()
-            .store
             .each_key(&lhs, 0.into())
             .map(u64::from)
             .collect::<Vec<_>>();
         assert_eq!(yielded, unique_keys);
-        let before = work
-            .worker
-            .as_ref()
-            .store
-            .key_reads()
-            .load(std::sync::atomic::Ordering::Relaxed);
-        let NodeTable::Materialized(actual) = builder::execute(&mut work).unwrap() else {
+        let before = work.worker.as_ref().key_reads().load(Ordering::Relaxed);
+        let NodeTable::Materialized(actual) = run_factory::execute(&mut work).unwrap() else {
             panic!("missing anti output");
         };
         assert_eq!(actual.rows_as_words(), expected);
-        assert!(matches!(rows(&work.worker, 0.into()), NodeRows::Absent));
+        assert!(matches!(work.worker.rows(0.into()), NodeRows::Absent));
         assert_eq!(
-            work.worker
-                .as_ref()
-                .store
-                .key_reads()
-                .load(std::sync::atomic::Ordering::Relaxed)
-                - before,
+            work.worker.as_ref().key_reads().load(Ordering::Relaxed) - before,
             1
         );
-        assert_eq!(u64::from(counts(&work.worker).step_runs), 2);
+        assert_eq!(u64::from(work.worker.counts().step_runs), 2);
     }
 }
 
@@ -119,16 +133,20 @@ fn keyed_read_matches_whole() {
     let names = || vec![String::from("key").into(), String::from("payload").into()];
     let left = [&[9, 91][..], &[4, 20], &[4, 21], &[9, 90]];
     for (right, inputs) in [
-        (all_selected(), vec![PlanInput::Relation(1.into())]),
         (
-            OperatorCall::Union(crate::UnionArguments {
+            service_test::all_selected(),
+            vec![PlanInput::Relation(1.into())],
+        ),
+        (
+            OperatorCall::Union(UnionArguments {
                 left: 0.into(),
                 right: 1.into(),
+                extra: Vec::new(),
             }),
             vec![PlanInput::Relation(1.into()), PlanInput::Relation(2.into())],
         ),
         (
-            OperatorCall::Antijoin(crate::AntijoinArguments {
+            OperatorCall::Antijoin(AntijoinArguments {
                 left: 0.into(),
                 right: 1.into(),
                 left_on: names(),
@@ -138,17 +156,17 @@ fn keyed_read_matches_whole() {
         ),
     ] {
         let mut work = anti_fixture(&right, &inputs, &left);
-        let NodeTable::Materialized(keyed) = builder::execute(&mut work).unwrap() else {
+        let NodeTable::Materialized(keyed) = run_factory::execute(&mut work).unwrap() else {
             panic!("no keyed output");
         };
-        assert!(matches!(rows(&work.worker, 0.into()), NodeRows::Absent));
-        ended(&mut work.worker);
-        protect(&mut work.worker, &[0.into()]);
-        let NodeTable::Materialized(whole) = builder::execute(&mut work).unwrap() else {
+        assert!(matches!(work.worker.rows(0.into()), NodeRows::Absent));
+        work.worker.ended();
+        work.worker.protect(&[0.into()]);
+        let NodeTable::Materialized(whole) = run_factory::execute(&mut work).unwrap() else {
             panic!("no whole output");
         };
         assert!(matches!(
-            rows(&work.worker, 0.into()),
+            work.worker.rows(0.into()),
             NodeRows::Materialized(_)
         ));
         assert_eq!(keyed.rows_as_words(), whole.rows_as_words());
@@ -157,50 +175,51 @@ fn keyed_read_matches_whole() {
 
 #[test]
 fn producer_not_read_is_absent() {
-    let mut work = anti_fixture(&all_selected(), &[PlanInput::Relation(1.into())], &[]);
+    let mut work = anti_fixture(
+        &service_test::all_selected(),
+        &[PlanInput::Relation(1.into())],
+        &[],
+    );
     assert!(matches!(
-        builder::execute(&mut work).unwrap(),
+        run_factory::execute(&mut work).unwrap(),
         NodeTable::Empty
     ));
-    assert!(matches!(rows(&work.worker, 0.into()), NodeRows::Absent));
-    assert!(!work.worker.as_ref().fills.contains(&1.into()));
+    assert!(matches!(work.worker.rows(0.into()), NodeRows::Absent));
+    assert!(!work.worker.frame().scratch.fills.contains(&1.into()));
 }
 
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/streaming/probes/test.rs";
 #[test]
 fn paired_rows() {
-    use crate::Function;
-    use crate::test_probes::{anti, both, candidate_rows, filter, paired, set};
-    use crate::test_streams::{equals, join, node, output, relation};
     const WIDTH: usize = 7_020;
-    let left = crate::test_probes::left_columns();
-    let regular = || vec![(all_selected(), vec![relation()])];
+    let left = test_probes::left_columns();
+    let regular = || vec![(service_test::all_selected(), vec![relation()])];
     let scenario = |mut calls: Vec<_>, call, inputs| {
         calls.push((call, inputs));
         calls
     };
-    let all = candidate_rows(WIDTH);
+    let all = test_probes::candidate_rows(WIDTH);
     let matched = |n: usize, only_suffix: bool| {
         (0..u64::try_from(n).unwrap())
             .filter(|i| !only_suffix || (i / 2) % 10 == 1)
             .flat_map(|i| [vec![i, (i / 2) * 2], vec![i, (i / 2) * 2 + 1]])
             .collect::<Vec<_>>()
     };
-    let right = scenario(
-        regular(),
-        crate::test_probes::filtered_pair(),
-        vec![node(0), relation()],
-    );
+    let pair_inputs = || vec![node(0), relation()];
+    let right = scenario(regular(), test_probes::filtered_pair(), pair_inputs());
     let twice = vec![
-        (all_selected(), vec![relation()]),
-        (join("name", "name", &left), vec![node(0), relation()]),
-        (OperatorCall::Intersection(set()), vec![node(1), relation()]),
+        (service_test::all_selected(), vec![relation()]),
+        (test_streams::join("name", "name", &left), pair_inputs()),
+        (
+            OperatorCall::Intersection(test_probes::set()),
+            vec![node(1), relation()],
+        ),
     ];
     for (label, calls, size, expected) in [
         (
             "a_probe_left_pipeline_streams_into_it",
-            scenario(regular(), both(), vec![node(0), relation()]),
+            scenario(regular(), test_probes::both(), pair_inputs()),
             WIDTH,
             matched(WIDTH, false),
         ),
@@ -208,8 +227,8 @@ fn paired_rows() {
             "a_probe_left_pipeline_streams_into_a_semi_probe_dropping_repeats",
             scenario(
                 regular(),
-                OperatorCall::Intersection(set()),
-                vec![node(0), relation()],
+                OperatorCall::Intersection(test_probes::set()),
+                pair_inputs(),
             ),
             WIDTH,
             all.clone(),
@@ -217,8 +236,8 @@ fn paired_rows() {
         (
             "a_probe_left_pipeline_streams_into_an_anti_probe_of_an_empty_right",
             vec![
-                (equals("name", "absent"), vec![relation()]),
-                (all_selected(), vec![relation()]),
+                (test_streams::equals("name", "absent"), vec![relation()]),
+                (service_test::all_selected(), vec![relation()]),
                 (anti(), vec![node(1), node(0)]),
             ],
             WIDTH,
@@ -240,8 +259,8 @@ fn paired_rows() {
             "an_inner_probe_of_a_held_nodes_table_answers_as_the_held_twin",
             vec![
                 (filter(Function::StartsWith, "n"), vec![relation()]),
-                (all_selected(), vec![relation()]),
-                (both(), vec![node(1), node(0)]),
+                (service_test::all_selected(), vec![relation()]),
+                (test_probes::both(), vec![node(1), node(0)]),
             ],
             WIDTH,
             matched(WIDTH, false),
@@ -250,7 +269,7 @@ fn paired_rows() {
             "an_anti_probe_of_a_held_nodes_table_answers_as_the_held_twin",
             vec![
                 (filter(Function::EndsWith, "1"), vec![relation()]),
-                (all_selected(), vec![relation()]),
+                (service_test::all_selected(), vec![relation()]),
                 (anti(), vec![node(1), node(0)]),
             ],
             WIDTH,
@@ -258,41 +277,43 @@ fn paired_rows() {
         ),
     ] {
         let last = u32::try_from(calls.len() - 1).unwrap();
-        let whole = paired(&calls, size);
-        let mut kept = paired(&calls, size);
-        protect(
-            &mut kept.worker,
-            &(0..last).map(Into::into).collect::<Vec<_>>(),
-        );
+        let whole = test_probes::paired(&calls, size);
+        let mut kept = test_probes::paired(&calls, size);
+        kept.worker
+            .protect(&(0..last).map(Into::into).collect::<Vec<_>>());
         let mut unprotected = whole;
-        let value = output(&mut unprotected, last).unwrap();
-        assert_eq!(output(&mut kept, last).unwrap(), value);
+        let value = test_streams::output(&mut unprotected, last).unwrap();
+        assert_eq!(test_streams::output(&mut kept, last).unwrap(), value);
         crate::cases::check(SOURCE, label, &expected, &value);
     }
 }
 #[test]
 fn one_large_match() {
-    use crate::test_streams::{equals, extend, file, join, node, number, output, relation};
     let calls = [
-        (equals("name", "y"), vec![relation()]),
+        (test_streams::equals("name", "y"), vec![relation()]),
         (
-            join(
+            test_streams::join(
                 "file",
                 "file",
                 &[("left", "l", "node"), ("right", "r", "node")],
             ),
             vec![node(0), relation()],
         ),
-        (extend(vec![("one", number(1))]), vec![node(1)]),
+        (
+            test_streams::extend(vec![("one", number(1))]),
+            vec![node(1)],
+        ),
     ];
-    let mut worker = file(
+    let mut worker = test_streams::file(
+        run_factory::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &["x", "y"],
         std::iter::repeat_n(("x", 1), 20_000).chain([("y", 1)]),
         Off,
     )
     .unwrap();
-    let actual = output(&mut worker, 2).unwrap();
+    let actual = test_streams::output(&mut worker, 2).unwrap();
     let expected = (0..20_001_u64)
         .map(|id| vec![20_000, id, 1])
         .collect::<Vec<_>>();
@@ -305,11 +326,11 @@ fn one_large_match() {
 }
 #[test]
 fn physical_tree_probe() {
-    let mut work = crate::test_probes::wide_tree();
-    let children = crate::test_streams::output(&mut work, 2).unwrap();
-    let expect = crate::test_probes::tree_edges();
+    let mut work = test_probes::wide_tree();
+    let children = test_streams::output(&mut work, 2).unwrap();
+    let expect = test_probes::tree_edges();
     assert_eq!(children, expect);
-    let rows = crate::test_streams::output(&mut work, 1).unwrap();
+    let rows = test_streams::output(&mut work, 1).unwrap();
     let pairs = expect
         .into_iter()
         .map(|mut row| {
@@ -326,9 +347,6 @@ fn physical_tree_probe() {
 }
 #[test]
 fn ordered_refusals() {
-    use crate::OperatorFault;
-    use crate::test_probes::{bad_regex, both};
-    use crate::test_streams::{between, file, node, output, relation};
     let columns: &[&str] = &["n0", "n1", "n2", "n3", "["];
     for (label, bad, prior, span_fault) in [
         (
@@ -351,17 +369,17 @@ fn ordered_refusals() {
         ),
     ] {
         let left = if span_fault {
-            between()
+            test_streams::between()
         } else {
-            all_selected()
+            service_test::all_selected()
         };
         let mut calls = vec![
-            (crate::test_probes::self_pattern(), vec![relation()]),
+            (test_probes::self_pattern(), vec![relation()]),
             (left, vec![relation()]),
-            (both(), vec![node(1), node(0)]),
+            (test_probes::both(), vec![node(1), node(0)]),
         ];
         if prior {
-            calls.push((both(), vec![node(1), relation()]));
+            calls.push((test_probes::both(), vec![node(1), relation()]));
         }
         let shape = |invalid: bool| {
             (0..8_usize).map(move |i| {
@@ -375,26 +393,50 @@ fn ordered_refusals() {
                 )
             })
         };
-        let mut work = file(&calls, columns, shape(span_fault), Off).unwrap();
+        let mut work = test_streams::file(
+            run_factory::empty_tree(),
+            crate::kernel_fixture::symbols(Off),
+            &calls,
+            columns,
+            shape(span_fault),
+            Off,
+        )
+        .unwrap();
         if prior {
-            let first = output(&mut work, 3).unwrap();
+            let first = test_streams::output(&mut work, 3).unwrap();
             assert_eq!(first.len(), 14);
         }
-        let refusal = output(&mut work, 2).unwrap_err();
-        assert!(matches!(rows(&work.worker, 0.into()), NodeRows::Absent));
+        let refusal = test_streams::output(&mut work, 2).unwrap_err();
+        assert!(matches!(work.worker.rows(0.into()), NodeRows::Absent));
         assert_eq!(
-            matches!(rows(&work.worker, 1.into()), NodeRows::Materialized(_)),
+            matches!(work.worker.rows(1.into()), NodeRows::Materialized(_)),
             !span_fault
         );
         if span_fault {
             crate::cases::check(SOURCE, label, &OperatorFault::InvalidSpan, &refusal);
-            let mut fixed = file(&calls, columns, shape(false), Off).unwrap();
-            assert_eq!(bad_regex(output(&mut fixed, 2).unwrap_err()), "[");
+            let mut fixed = test_streams::file(
+                run_factory::empty_tree(),
+                crate::kernel_fixture::symbols(Off),
+                &calls,
+                columns,
+                shape(false),
+                Off,
+            )
+            .unwrap();
+            assert_eq!(
+                test_probes::bad_regex(test_streams::output(&mut fixed, 2).unwrap_err()),
+                "["
+            );
         } else {
-            crate::cases::check(SOURCE, label, &"[".to_owned(), &bad_regex(refusal));
+            crate::cases::check(
+                SOURCE,
+                label,
+                &"[".to_owned(),
+                &test_probes::bad_regex(refusal),
+            );
         }
-        assert!(matches!(rows(&work.worker, 2.into()), NodeRows::Absent));
-        let answer = output(&mut work, 0).unwrap_err();
-        assert_eq!(bad_regex(answer), "[");
+        assert!(matches!(work.worker.rows(2.into()), NodeRows::Absent));
+        let answer = test_streams::output(&mut work, 0).unwrap_err();
+        assert_eq!(test_probes::bad_regex(answer), "[");
     }
 }

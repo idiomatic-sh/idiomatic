@@ -1,15 +1,16 @@
 //! Relation descriptions and promises.
-
-use crate::catalog::collections::relations::interface::RelationsItem as _;
+use super::interface::DescriptionServicePort;
+use super::types::{ColumnDescription, DescriptionPoint};
 use crate::catalog::types::{
-    Class, Column, Folder, OptionalCapability, Provenance, Relation, RelationNotes, RelationPromise,
+    CatalogField, Class, Column, Folder, OptionalCapability, Provenance, Relation, RelationNotes,
+    RelationPromise,
 };
-use crate::description::interface::Description;
+use crate::cells::interface::RelationsItem as _;
+use crate::description::types::HostRelationName;
 use crate::terms::types::{Vocabulary, WordBlock};
-
-/// Describes the catalog's provenance and language obligations.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct DescriptionService;
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use instrumentation::{Instruments, PointName};
+use ryo_table::table::types::ColumnName;
 
 /// Resolve the declared optional or baseline language capability.
 macro_rules! promise {
@@ -35,40 +36,50 @@ macro_rules! provenance {
 /// Implement metadata lookups for every declared relation.
 macro_rules! description {
     ($( $group:ident { $( $item:ident $module:ident $row:ident $column:ident $capability:ident ; )* } )*) => {
-        impl Description for DescriptionService {
-            #[inline]
-            fn class_of(&self, relation: Relation) -> Class {
-                match relation { $($(Relation::$item => crate::$module::$item::CLASS,)*)* }
-            }
-            fn needs_notes(&self, relation: Relation) -> RelationNotes {
-                let needs_notes = false $($(|| (matches!(crate::$module::$item::NOTES, RelationNotes::Needed)
-                    && matches!(relation, Relation::$item)))*)*;
-                if needs_notes { RelationNotes::Needed } else { RelationNotes::Unneeded }
-            }
-            fn folder_of(&self, relation: Relation) -> Folder {
-                match relation { $($(Relation::$item => Folder::from(stringify!($module)),)*)* }
-            }
-            fn promise_of(&self, relation: Relation) -> RelationPromise {
-                match relation { $($(Relation::$item => promise!($capability $item),)*)* }
-            }
-            fn provenance_of(&self, relation: Relation) -> Provenance {
-                match relation { $($(Relation::$item => provenance!($group),)*)* }
-            }
-            fn vocabulary_of(&self, column: Column) -> Vocabulary {
-                match column {
-                    Column::Defines(crate::defines::DefinesColumn::Kind) => Vocabulary::Closed(WordBlock::Declaration),
-                    Column::Parameter(crate::parameter::ParameterColumn::Kind) => Vocabulary::Closed(WordBlock::Parameter),
-                    Column::Entry(crate::entry::EntryColumn::Kind) | Column::SequenceElement(crate::sequence_element::SequenceElementColumn::Kind) => Vocabulary::Closed(WordBlock::Value),
-                    Column::Mapping(crate::mapping::MappingColumn::Kind) => Vocabulary::Closed(WordBlock::Mapping),
-                    Column::PackageDependency(crate::package_dependency::PackageDependencyColumn::Kind) => Vocabulary::Closed(WordBlock::Dependency),
-                    Column::PackageDependency(crate::package_dependency::PackageDependencyColumn::Origin) => Vocabulary::Closed(WordBlock::Origin),
-                    _ => Vocabulary::Open,
+        #[inline]
+        fn class_of(&self, relation: Relation) -> Class {
+            match relation { $($(Relation::$item => crate::catalog::schema::$item::CLASS,)*)* }
+        }
+        fn needs_notes(&self, relation: Relation) -> RelationNotes {
+            let needs_notes = false $($(|| (matches!(crate::catalog::schema::$item::NOTES, RelationNotes::Needed)
+                && matches!(relation, Relation::$item)))*)*;
+            if needs_notes { RelationNotes::Needed } else { RelationNotes::Unneeded }
+        }
+        fn folder_of(&self, relation: Relation) -> Folder {
+            match relation { $($(Relation::$item => Folder::from(stringify!($module)),)*)* }
+        }
+        fn promise_of(&self, relation: Relation) -> RelationPromise {
+            match relation { $($(Relation::$item => promise!($capability $item),)*)* }
+        }
+        fn provenance_of(&self, relation: Relation) -> Provenance {
+            match relation { $($(Relation::$item => provenance!($group),)*)* }
+        }
+        fn vocabulary_of(&self, column: Column) -> Vocabulary {
+            match column {
+                Column::Defines(crate::catalog::schema::DefinesColumn::Kind) => {
+                    Vocabulary::Closed(WordBlock::Declaration)
                 }
+                Column::Parameter(crate::catalog::schema::ParameterColumn::Kind) => {
+                    Vocabulary::Closed(WordBlock::Parameter)
+                }
+                Column::Entry(crate::catalog::schema::EntryColumn::Kind)
+                | Column::SequenceElement(crate::catalog::schema::SequenceElementColumn::Kind) => {
+                    Vocabulary::Closed(WordBlock::Value)
+                }
+                Column::Mapping(crate::catalog::schema::MappingColumn::Kind) => {
+                    Vocabulary::Closed(WordBlock::Mapping)
+                }
+                Column::PackageDependency(crate::catalog::schema::PackageDependencyColumn::Kind) => {
+                    Vocabulary::Closed(WordBlock::Dependency)
+                }
+                Column::PackageDependency(crate::catalog::schema::PackageDependencyColumn::Origin) => {
+                    Vocabulary::Closed(WordBlock::Origin)
+                }
+                $($(Column::$item(_) => Vocabulary::Open,)*)*
             }
         }
     };
 }
-each_relation!(@declared description);
 
 /// Reverse lookup of an admitted optional capability.
 #[cfg(test)]
@@ -122,8 +133,48 @@ pub(super) const fn capability_relation(capability: OptionalCapability) -> Relat
     }
 }
 
-impl core::fmt::Display for crate::description::types::HostRelationName {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        core::fmt::Display::fmt(self.as_ref(), f)
+impl Display for HostRelationName {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Display::fmt(self.as_ref(), f)
+    }
+}
+
+impl From<DescriptionPoint> for PointName {
+    fn from(point: DescriptionPoint) -> Self {
+        Self::from(<&'static str>::from(point))
+    }
+}
+
+/// Resolve a complete column schema on the query worker.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct DescriptionService<I> {
+    /// Worker instrumentation selected at composition.
+    instruments: I,
+}
+
+impl<I: Instruments> DescriptionService<I> {
+    /// Bind the selected worker recorder.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> DescriptionServicePort for DescriptionService<I> {
+    each_relation!(@declared description);
+
+    fn describe(
+        &self,
+        fields: impl ExactSizeIterator<Item = CatalogField>,
+    ) -> Vec<ColumnDescription> {
+        self.instruments
+            .measure(DescriptionPoint::Columns.into(), || {
+                fields
+                    .map(|field| ColumnDescription {
+                        name: ColumnName::from(<&str>::from(field.name).to_owned()),
+                        kind: field.kind,
+                        words: self.vocabulary_of(field.column),
+                    })
+                    .collect()
+            })
     }
 }

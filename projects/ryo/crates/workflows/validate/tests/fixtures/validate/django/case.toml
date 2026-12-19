@@ -6,12 +6,33 @@ engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 image = "vec"
 image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d"
 source = "django/db/models/query.py"
-workload = "Validate django corpus rules through ValidateUseCase, CheckPort, and JudgePort."
+workload = "Validate django corpus rules through ValidateUseCase, CheckOutboundPort, and JudgeOutboundPort."
+
+[components]
+"validate.check" = "src/outbound/check/adapters/ryoql/adapter.rs"
+"validate.judge" = "src/outbound/judge/adapters/plan/adapter.rs"
+"validate.declarations" = "src/domain/validation_languages/service.rs"
+"validate.single" = "src/inbound/use_cases/validate/use_case.rs"
+"validate.judge.plan" = "src/outbound/judge/adapters/plan/adapter.rs"
+"validate.check.ryoql" = "src/outbound/check/adapters/ryoql/adapter.rs"
+
+[batch_clocks]
+"validate.check" = "validate.check.ryoql"
+"validate.judge" = "validate.judge.plan"
 
 [operations]
+"validate.declarations" = 1
+"validate.single" = 1
+"validate.judge.plan" = 1
+"validate.check.ryoql" = 1
 "validate.validate" = 2
 "validate.check" = 2
 "validate.judge" = 2
+
+[[files]]
+path = "declarations.expected"
+roles = ["expected"]
+sha256 = "7234ee79d04a73b79133974a3e6b7ba6a06a0e8caf8fce4bc68a0be7d342894a"
 
 [[files]]
 path = "controls/E902.ryoql"
@@ -21,7 +42,7 @@ sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "1ba72f8206d71408bfbee36fad82056ae6b623b1927c686ec774b2e4fd5d240e"
+sha256 = "7cfc15a1a1bafc58026ec45df25fac79cd49b2250fc9f38cfae07ade5554062f"
 
 [[files]]
 path = "fragments.list"
@@ -138,3 +159,67 @@ operation = "validate.validate"
 point = "validate.validate.summary"
 calls = 2
 counts = {}
+
+[[points]]
+operation = "validate.check.ryoql"
+point = "validate.check.ryoql"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "validate.check"
+point = "validate.check.ryoql"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.validate"
+point = "validate.check.ryoql"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.judge.plan"
+point = "validate.judge.plan"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "validate.judge"
+point = "validate.judge.plan"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.validate"
+point = "validate.judge.plan"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.single"
+point = "validate.validate"
+calls = 1
+counts = {}
+outcomes = { valid = 1 }
+
+[[points]]
+operation = "validate.validate"
+point = "validate.declarations"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.declarations"
+point = "validate.declarations"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"validate.declarations" = ["declaration-order-and-types"]
+"validate.single" = ["validate-verdicts"]
+"validate.validate" = ["validate-verdicts"]
+"validate.check" = ["check-summary-and-locate"]
+"validate.judge" = ["judge-steps-and-headings"]
+"validate.check.ryoql" = ["check-summary-and-locate"]
+"validate.judge.plan" = ["judge-steps-and-headings"]

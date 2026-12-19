@@ -1,11 +1,27 @@
 //! Contract for inspecting a walked JSON file's syntax tree, source text, and decoded strings.
-
-use super::types::{DecodedString, Decodings, ElementText, JsonSyntax};
+use super::types::{DecodedString, Decodings, ElementText, JsonFile, JsonScratch, JsonSyntax};
 use crate::domain::syntax::types::Kind;
-use ryo_language::{ByteSpan, Dictionary, NodeId, Offset, Position, Symbol};
+use ryo_language::ByteSpan;
+use ryo_language::Dictionary;
+use ryo_language::FileColumns;
+use ryo_language::Instruments;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::connection::types::WalkRequest;
 
 /// Operations over a walked JSON file view.
-pub(crate) trait FileView {
+pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
+    /// Instrumentation selected when constructing this view.
+    type Instruments: Instruments;
+
+    /// Borrows the worker and its scratch for one file.
+    type Reader<'worker, 'f>: FileViewReadServicePort<'f, Self::Instruments>
+        + From<(&'worker Self, &'f mut JsonScratch)>
+    where
+        Self: 'worker;
+
     /// The kind of the element `at`.
     fn kind(&self, syntax: &JsonSyntax<'_>, at: Position) -> Kind;
 
@@ -41,4 +57,10 @@ pub(crate) trait FileView {
         end: Offset,
         text: DecodedString<'_>,
     );
+}
+
+/// Opens one file with the worker and reusable buffers bound at construction.
+pub(crate) trait FileViewReadServicePort<'f, I: Instruments> {
+    /// Bind the completed syntax tree to the file's reusable side tables.
+    fn open(self, table: &'f FileColumns, request: &WalkRequest<'f>) -> JsonFile<'f>;
 }

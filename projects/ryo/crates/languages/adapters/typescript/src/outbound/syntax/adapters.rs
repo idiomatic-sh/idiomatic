@@ -1,3 +1,3 @@
 //! The syntax port's implementations, one module each.
 
-pub(super) mod oxc_parser;
+pub(crate) mod oxc_parser;

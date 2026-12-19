@@ -1,7 +1,6 @@
 //! The types of the `shapes` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
 use crate::domain::grammar::types::Index;
-
 /// Whether a node of the library speaks for itself, or the list it is in has already found its node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Silence {

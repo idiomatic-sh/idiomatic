@@ -1,52 +1,51 @@
-//! Crate-level smoke tests for `ryo_json::linked`, `ryo_json::register`, `JsonPoint`, and
+//! Crate-level smoke tests for `ryo_json::factory::new`, `JsonPoint`, and
 //! fixture/contract wiring.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::relations::collections::relations::{
-    comment::item::CommentItem, entry::item::EntryItem, fixtures::contract::check as check_item,
-    mapping::item::MappingItem, sequence_element::item::SequenceElementItem,
-    source_location::item::SourceLocationItem, string_literal::item::StringLiteralItem,
-    syntax_error::item::SyntaxErrorItem,
-};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::relations::collections::relations::fixtures::contract;
 use crate::fixtures::contract::{OracleRows, QuietKit, Shape};
 use crate::fixtures::contracts::project;
-use crate::fixtures::reading::reading;
-use crate::{JsonPoint, linked, register};
-use ryo_language::project::interface::ProjectUseCase as _;
-use ryo_language::walk::interface::WalkUseCase;
+use crate::fixtures::reading as fixtures_reading;
+use crate::types::JsonPoint;
+use ryo_language::PointName;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::token_words::interface::TokenWordsServicePort;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
+use ryo_language::project::types::TextRoles;
+use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
 use ryo_language::{
-    FactAnswer, FixedNamesError, Instruments, LanguageBuild, LanguageName, LanguageRegistration,
-    NumberedWalk, PointName, ProjectEngine,
+    Comment, Entry, Mapping, SequenceElement, SourceLocation, StringLiteral, SyntaxError,
 };
-
-/// Test registrar verifying that `register` passes concrete walk and project implementations.
-struct CaptureRegistrar;
-
-impl LanguageRegistration for CaptureRegistrar {
-    type Registered = LanguageName;
-
-    fn register<W, I, P>(
-        &mut self,
-        name: LanguageName,
-        _build: LanguageBuild,
-        _walk: NumberedWalk<W, I>,
-        _project: P,
-    ) -> Self::Registered
-    where
-        W: WalkUseCase,
-        I: Instruments,
-        P: ProjectEngine + 'static,
-    {
-        name
+/// A typed alternate registrar that retains the caller's storage and token policy.
+struct CaptureRegistrar<T, S> {
+    /// File storage.
+    trees: T,
+    /// Policy for token spellings.
+    tokens: S,
+}
+impl<
+    T: FileTrees,
+    S: TokenWordsServicePort<Table: Send + Sync + 'static> + Clone + Send + Sync + 'static,
+> RegistrarServicePort for CaptureRegistrar<T, S>
+{
+    type Trees = T;
+    fn trees(&self) -> &T {
+        &self.trees
+    }
+    type Table = S;
+    fn symbol_table(&self) -> S {
+        self.tokens.clone()
     }
 }
 
 /// Scenarios exercising the crate's public boundary and test fixtures.
 #[derive(Clone, Copy)]
 enum Scenario {
-    /// Links the language via `linked(QuietKit)` and confirms its fixed vocabulary succeeds.
+    /// Links the language via `linked()` and confirms its fixed vocabulary succeeds.
     Linked,
-    /// Registers the concrete walk and project via `register(QuietKit, &mut registrar)`.
+    /// Registers the concrete walk and project with the selected dictionary factory.
     Registered,
     /// Maps every `JsonPoint` variant into its exact `PointName`.
     Points,
@@ -86,22 +85,14 @@ const CASES: &[Case<Scenario, &'static str, FixedNamesError>] = &[
 fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
     match scenario {
         Scenario::Linked => {
-            let connection = linked(QuietKit)?;
-            Ok(if connection.name().as_ref() == "json" {
+            let connection = crate::fixtures::contracts::linked()?;
+            Ok(if connection.as_ref().identity.name.as_ref() == "json" {
                 "json"
             } else {
                 "other"
             })
         }
-        Scenario::Registered => {
-            let mut registrar = CaptureRegistrar;
-            let name = register(QuietKit, &mut registrar)?;
-            Ok(if name.as_ref() == "json" {
-                "json"
-            } else {
-                "other"
-            })
-        }
+        Scenario::Registered => registered(),
         Scenario::Points => {
             let exact = <&str>::from(PointName::from(JsonPoint::WalkSyntax)) == "json.walk.syntax"
                 && <&str>::from(PointName::from(JsonPoint::WalkFinished)) == "json.walk.finished";
@@ -112,17 +103,17 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
             })
         }
         Scenario::Fixtures => {
-            check_item::<CommentItem>();
-            check_item::<EntryItem>();
-            check_item::<MappingItem>();
-            check_item::<SequenceElementItem>();
-            check_item::<SourceLocationItem>();
-            check_item::<StringLiteralItem>();
-            check_item::<SyntaxErrorItem>();
-            assert!(
-                matches!(reading::<EntryItem>("{\"a\": 1}"), FactAnswer::Answered(_)),
-                "reading helper must answer EntryItem"
-            );
+            contract::check::<Comment>(&fixtures_reading::reading::<Comment>("// a\n{}"));
+            contract::check::<Entry>(&fixtures_reading::reading::<Entry>(r#"{"key":1}"#));
+            contract::check::<Mapping>(&fixtures_reading::reading::<Mapping>("{}"));
+            contract::check::<SequenceElement>(&fixtures_reading::reading::<SequenceElement>(
+                "[0]",
+            ));
+            contract::check::<SourceLocation>(&fixtures_reading::reading::<SourceLocation>("{}"));
+            contract::check::<StringLiteral>(&fixtures_reading::reading::<StringLiteral>(
+                r#""text""#,
+            ));
+            contract::check::<SyntaxError>(&fixtures_reading::reading::<SyntaxError>("["));
             assert!(
                 project().manifests().is_empty(),
                 "JSON project contract must declare no manifests"
@@ -163,5 +154,58 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
+
+/// Register through a typed custom policy.
+fn registered() -> Result<&'static str, FixedNamesError> {
+    let registrar = CaptureRegistrar {
+        tokens: ryo_language::author::concepts::token_words::factory::new(
+            wiring::table(QuietKit),
+            QuietKit,
+        ),
+        trees: ryo_provider_fixtures::trees(QuietKit),
+    };
+    let dependencies = || ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(QuietKit),
+        context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+    };
+    let dictionaries = ryo_provider_fixtures::dictionaries(QuietKit);
+    let words = dictionaries.clone();
+    let lookup = FileTrees::lookup(&registrar.trees).clone();
+    let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
+        TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: ryo_provider_fixtures::cells(observer),
+            source: wiring::source(observer),
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer,
+                words.clone(),
+                ryo_provider_fixtures::cells(observer),
+            ),
+            relations: ryo_language::author::concepts::decoded::factory::new(observer),
+        }
+    });
+    let name = crate::factory::new(
+        selected,
+        dictionaries,
+        ryo_provider_fixtures::cells(QuietKit),
+        ryo_provider_fixtures::catalog(QuietKit),
+        ryo_provider_fixtures::description(QuietKit),
+        &registrar,
+    )?;
+    Ok(if name.as_ref().identity.name.as_ref() == "json" {
+        "json"
+    } else {
+        "other"
+    })
+}
+
+#[cfg(test)]
+#[path = "../tests/support/provider/factory.rs"]
+pub(crate) mod wiring;
+
+#[cfg(test)]
+#[path = "../tests/support/provider/fixtures.rs"]
+pub(crate) mod observe;

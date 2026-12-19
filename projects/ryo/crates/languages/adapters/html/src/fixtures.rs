@@ -1,5 +1,7 @@
 //! What the language's conformance is held to besides the files of its fixtures: how each kind of its trees is shown and the typed rows
 //! each fixture must give. The language has no project manifests, so it gives no manifest rows.
+use self::contract::{Expected, Fixtures, Shape, Unfilled};
+use crate::outbound::syntax::fixtures::library;
 
 pub(crate) mod contract;
 pub(crate) mod contracts;
@@ -8,9 +10,6 @@ pub(crate) mod kinds;
 pub(crate) mod reading;
 #[cfg(not(bless))]
 mod relations;
-
-use self::contract::{Expected, Fixtures, Shape, Unfilled};
-use crate::outbound::syntax::fixtures::library;
 
 /// The fixtures of the language.
 #[must_use = "returns the full HTML fixture suite for crate tests"]
@@ -25,13 +24,13 @@ pub(crate) fn expected() -> Fixtures {
 
 /// The rows each relation read from trees is held to.
 #[cfg(not(bless))]
-fn stated_relations() -> Vec<Expected> {
+pub(crate) fn stated_relations() -> Vec<Expected> {
     relations::expected()
 }
 
 /// The rows each relation read from trees is held to: none while they are written (`--bless`).
 #[cfg(bless)]
-fn stated_relations() -> Vec<Expected> {
+pub(crate) fn stated_relations() -> Vec<Expected> {
     Vec::new()
 }
 

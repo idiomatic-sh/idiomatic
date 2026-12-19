@@ -1,17 +1,23 @@
 //! The `function` relation: one row for each function declaration of a file.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::Function;
 
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
 
-/// `function`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct Function;
+impl RelationDeclaration for Declaration {
+    type Item = Function;
+}
 
 /// The declaration of `function`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! function {
+    (@marker) => {
+        /// `function`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Function;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -47,5 +53,3 @@ macro_rules! function {
         }
     };
 }
-
-function!(row_types);

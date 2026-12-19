@@ -1,0 +1,205 @@
+description = "The SDK composition root selects adapter factories and binds the application and workflow to an entry handle."
+why = "Only build selects production implementations. Compose accepts typed parts so a test can supply another workflow. Connections are opened outside composition."
+content = '''
+//! Composition root for `{{ resource }} {{ part }}`.
+{% if scaffold | default(false) %}
+use {{ resource }}::inbound::use_cases::{{ part }}::interface::{{ part | pascal }}UseCase;
+use super::entry::{{ part | pascal }}Entry;
+{% if present["connections"] | default(false) %}
+use super::connections::{{ resource | pascal }}{{ part | pascal }}Connections;
+{% endif %}
+pub(crate) struct {{ resource | pascal }}{{ part | pascal }}Parts<U: {{ part | pascal }}UseCase> {
+    pub(crate) workflow: U,
+}
+
+pub(crate) fn compose<U: {{ part | pascal }}UseCase>(
+    parts: {{ resource | pascal }}{{ part | pascal }}Parts<U>,
+) -> {{ part | pascal }}Entry<U> {
+    {{ part | pascal }}Entry::new(parts.workflow)
+}
+
+pub(crate) fn build<I: instrumentation::Instruments>(
+    {% if present["connections"] | default(false) %}connections: {{ resource | pascal }}{{ part | pascal }}Connections,
+    {% endif %}kit: I,
+) -> {{ part | pascal }}Entry<impl {{ part | pascal }}UseCase> {
+    // Select the actual adapter factories for this workflow here.
+    let source = {{ resource }}::outbound::{{ part }}_source::factory::memory(
+        {% if present["connections"] | default(false) %}connections,
+        {% endif %}kit.clone(),
+    );
+    let publisher = {{ resource }}::outbound::{{ part }}_publish::factory::memory(kit.clone());
+    let operation = {{ resource }}::application::{{ part }}::service::{{ part | pascal }}Service::new(source, kit);
+    let workflow = {{ resource }}::inbound::use_cases::{{ part }}::use_case::{{ part | pascal }}UseCaseImpl::new(operation, publisher);
+    compose({{ resource | pascal }}{{ part | pascal }}Parts { workflow })
+}
+{% else %}
+{% if present["connections"] | default(false) -%}
+//! The wiring of `{{ resource }} {{ part }}`: the edge takes the clients its connections opened and the parts its
+//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
+//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
+//! implements a port.
+
+use super::connections::{{ resource | pascal }}{{ part | pascal }}Connections;
+
+/// The dependencies the caller supplies.
+pub(crate) struct {{ resource | pascal }}{{ part | pascal }}Parts;
+
+/// Wires the service from the clients and the supplied dependencies; it only constructs.
+pub(crate) fn compose(connections: {{ resource | pascal }}{{ part | pascal }}Connections, parts: {{ resource | pascal }}{{ part | pascal }}Parts) {
+    let {{ resource | pascal }}{{ part | pascal }}Connections = connections;
+    let {{ resource | pascal }}{{ part | pascal }}Parts = parts;
+}
+{%- else -%}
+//! The wiring of `{{ resource }} {{ part }}`: the edge takes the parts its caller supplies, chooses each
+//! implementation, and builds the service it calls. It only constructs: the verb opens no client, so it
+//! has no connections. Nothing here implements a port.
+
+/// The dependencies the caller supplies.
+pub(crate) struct {{ resource | pascal }}{{ part | pascal }}Parts;
+
+/// Wires the service from the supplied dependencies; it only constructs.
+pub(crate) fn compose(parts: {{ resource | pascal }}{{ part | pascal }}Parts) {
+    let {{ resource | pascal }}{{ part | pascal }}Parts = parts;
+}
+{%- endif %}
+{% endif %}
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource, captured from the path of the edge's part; the directory's own name where the part has no resource." }
+part = { type = "identifier", from = "directory-name", description = "The edge's directory name: the command or the function." }
+
+[[scenarios]]
+id = 'example-command'
+scenario = 'The rendered template passes for a command.'
+given.file = 'src/commands/greeting/show/composition.rs'
+given.params = { resource = 'greeting', part = 'show' }
+given.files.'src/commands/greeting/show/composition.rs' = '''
+//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
+//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
+//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
+//! implements a port.
+
+use super::connections::GreetingShowConnections;
+
+/// The dependencies the caller supplies.
+pub(crate) struct GreetingShowParts;
+
+/// Wires the service from the clients and the supplied dependencies; it only constructs.
+pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) {
+    let GreetingShowConnections = connections;
+    let GreetingShowParts = parts;
+}
+'''
+
+[[scenarios]]
+id = 'example-entry'
+scenario = 'The rendered template passes for an entry.'
+given.file = 'src/entries/greeting/show/composition.rs'
+given.params = { resource = 'greeting', part = 'show' }
+given.files.'src/entries/greeting/show/composition.rs' = '''
+//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
+//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
+//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
+//! implements a port.
+
+use super::connections::GreetingShowConnections;
+
+/// The dependencies the caller supplies.
+pub(crate) struct GreetingShowParts;
+
+/// Wires the service from the clients and the supplied dependencies; it only constructs.
+pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) {
+    let GreetingShowConnections = connections;
+    let GreetingShowParts = parts;
+}
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template, such as the parts the wiring takes and the service it builds.'
+given.file = 'src/commands/greeting/show/composition.rs'
+given.params = { resource = 'greeting', part = 'show' }
+given.files.'src/commands/greeting/show/composition.rs' = '''
+//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
+//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
+//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
+//! implements a port.
+
+use super::connections::GreetingShowConnections;
+
+/// The dependencies the caller supplies.
+pub(crate) struct GreetingShowParts<Storage> {
+    pub storage: Storage,
+}
+
+/// Wires the service from the clients and the supplied dependencies; it only constructs.
+
+use demo_greeting::greeting::use_cases::Greeting;
+
+/// The service `greeting show` calls, composed from the clients and the parts its caller supplies.
+pub(crate) fn compose<Storage>(connections: GreetingShowConnections, parts: GreetingShowParts<Storage>) -> Greeting<Storage> {
+    Greeting::new(connections, parts.storage)
+}
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+given.file = 'src/commands/greeting/show/composition.rs'
+given.params = { resource = 'greeting', part = 'show' }
+then.findings = [
+  { rule = 'composition#count', path = 'tastemaker.toml' },
+]
+
+[[scenarios]]
+id = 'no-compose'
+scenario = 'The composition has no compose function.'
+given.file = 'src/commands/greeting/show/composition.rs'
+given.params = { resource = 'greeting', part = 'show' }
+given.files.'src/commands/greeting/show/composition.rs' = '''
+//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
+//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
+//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
+//! implements a port.
+
+use super::connections::GreetingShowConnections;
+
+/// The dependencies the caller supplies.
+pub(crate) struct GreetingShowParts;
+
+/// Wires the service from the clients and the supplied dependencies; it only constructs.
+pub fn wire(connections: GreetingShowConnections, parts: GreetingShowParts) {
+    let GreetingShowConnections = connections;
+    let GreetingShowParts = parts;
+}
+'''
+then.findings = [
+  { rule = 'composition#template', path = 'src/commands/greeting/show/composition.rs' },
+]
+
+[[scenarios]]
+id = 'private-compose'
+scenario = 'The compose function is private.'
+given.file = 'src/commands/greeting/show/composition.rs'
+given.params = { resource = 'greeting', part = 'show' }
+given.files.'src/commands/greeting/show/composition.rs' = '''
+//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
+//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
+//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
+//! implements a port.
+
+use super::connections::GreetingShowConnections;
+
+/// The dependencies the caller supplies.
+pub(crate) struct GreetingShowParts;
+
+/// Wires the service from the clients and the supplied dependencies; it only constructs.
+fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) {
+    let GreetingShowConnections = connections;
+    let GreetingShowParts = parts;
+}
+'''
+then.findings = [
+  { rule = 'composition#template', path = 'src/commands/greeting/show/composition.rs' },
+]

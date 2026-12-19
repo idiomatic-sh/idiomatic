@@ -1,8 +1,8 @@
 //! Verify the manifest's provenance and read its digest-pinned artifacts.
 use super::schemas;
 use crate::artifacts::{
-    Artifacts, Calls, CaptureManifestDigest, PointCounts, RecordedName, RecordedOperation,
-    RecordedPoint, VerifiedArtifactBytes,
+    Artifacts, Calls, CaptureManifestDigest, ExpectedOutputs, PointCounts, RecordedName,
+    RecordedOperation, RecordedPoint, VerifiedArtifactBytes,
 };
 use crate::error::{ReplayError, ReplayProblem};
 use sha2::{Digest as _, Sha256};
@@ -92,7 +92,47 @@ pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {
     if input_files.is_empty() || !answers {
         return Err(fail(&ReplayProblem::MissingRoles));
     }
+    let mut components = BTreeMap::new();
+    for (operation, source) in manifest.components {
+        if !source.starts_with("src")
+            || source
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_)))
+            || manifest
+                .operations
+                .get(&operation)
+                .is_none_or(|&calls| calls == 0)
+        {
+            return Err(fail(&format!(
+                "invalid component {operation} at {}",
+                source.display()
+            )));
+        }
+        let owner = parent
+            .ancestors()
+            .find(|dir| dir.join("Cargo.toml").is_file())
+            .ok_or_else(|| fail(&"component capture has no owning crate"))?;
+        let file = owner
+            .join(&source)
+            .canonicalize()
+            .map_err(|error| fail(&error))?;
+        let _previous = components.insert(RecordedOperation(operation), file);
+    }
+    let entry_clocks = decode_clocks(manifest.entry_clocks, &manifest.points, &components)
+        .map_err(|error| fail(&error))?;
+    let expected_outputs = decode_outputs(manifest.expected_outputs, &manifest.operations)
+        .map_err(|error| fail(&error))?;
     Ok(Artifacts {
+        expected_outputs,
+        batch_clocks: decode_batches(
+            &manifest.batch_clocks,
+            &manifest.operations,
+            &manifest.points,
+            &components,
+        )
+        .map_err(|error| fail(&error))?,
+        components,
+        entry_clocks,
         files,
         inputs: input_files,
         digest: CaptureManifestDigest(digest),
@@ -103,6 +143,60 @@ pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {
             .map(|(operation, count)| (RecordedOperation(operation), Calls(count)))
             .collect(),
     })
+}
+
+/// A batch must have exactly one point, once for each operation.
+fn decode_batches(
+    declarations: &BTreeMap<String, String>,
+    operations: &BTreeMap<String, u64>,
+    points: &[schemas::Expectation],
+    components: &BTreeMap<RecordedOperation, std::path::PathBuf>,
+) -> Result<BTreeMap<RecordedOperation, RecordedName>, ReplayError> {
+    let mut result = BTreeMap::new();
+    for (operation, name) in declarations {
+        let count = operations.get(operation).copied().unwrap_or_default();
+        let mut declared = points.iter().filter(|point| point.operation == *operation);
+        if count < 2
+            || !components.contains_key(operation.as_str())
+            || !declared
+                .next()
+                .is_some_and(|point| point.point == *name && point.calls == count)
+            || declared.next().is_some()
+        {
+            return Err(ReplayError::new(format!(
+                "batch clock {name} requires exactly one matching production point with {count} calls for {operation}"
+            )));
+        }
+        let _previous = result.insert(
+            RecordedOperation(operation.clone()),
+            RecordedName(name.clone().into()),
+        );
+    }
+    Ok(result)
+}
+
+/// Resolve each opted-in clock against this capture's component and point inventories.
+fn decode_clocks(
+    declarations: BTreeMap<String, String>,
+    points: &[schemas::Expectation],
+    components: &BTreeMap<RecordedOperation, std::path::PathBuf>,
+) -> Result<BTreeMap<RecordedOperation, RecordedName>, ReplayError> {
+    let mut entry_clocks = BTreeMap::new();
+    for (operation, name) in declarations {
+        let declared = points
+            .iter()
+            .filter(|point| point.operation == operation && point.point == name);
+        if !components.contains_key(operation.as_str())
+            || !declared.map(|point| point.calls).eq([1])
+        {
+            return Err(ReplayError::new(format!(
+                "entry clock {name} requires a registered component and a single captured call for {operation}"
+            )));
+        }
+        let _previous =
+            entry_clocks.insert(RecordedOperation(operation), RecordedName(name.into()));
+    }
+    Ok(entry_clocks)
 }
 
 /// Decode the caller's named counts or the two fields in historical Ryo captures.
@@ -148,4 +242,35 @@ pub(crate) fn index_input(
         rows_in: span.rows_in.into(),
         rows_out: span.rows_out.into(),
     })
+}
+
+/// Bind each captured operation to its complete set of named output checks.
+fn decode_outputs(
+    declarations: BTreeMap<String, Vec<String>>,
+    operations: &BTreeMap<String, u64>,
+) -> Result<BTreeMap<RecordedOperation, ExpectedOutputs>, ReplayError> {
+    if !declarations.keys().eq(operations.keys()) {
+        return Err(ReplayError::new(
+            "expected_outputs must cover exactly the declared operations",
+        ));
+    }
+    declarations
+        .into_iter()
+        .map(|(operation, names)| {
+            let mut outputs = std::collections::BTreeSet::new();
+            if names.is_empty()
+                || names.into_iter().any(|name| {
+                    name.is_empty()
+                        || name.trim() != name
+                        || name.chars().any(char::is_control)
+                        || !outputs.insert(name)
+                })
+            {
+                return Err(ReplayError::new(format!(
+                    "invalid or duplicate expected outputs for {operation}"
+                )));
+            }
+            Ok((RecordedOperation(operation), ExpectedOutputs(outputs)))
+        })
+        .collect()
 }

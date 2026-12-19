@@ -1,42 +1,53 @@
-//! Unit tests for `NoFactSource` implementing `FactAccess`.
+//! Unit tests for `RefusingFile` implementing `FactAccess`.
+use super::interface::FactAccessServicePort;
 
-use super::interface::FactAccess as _;
-use super::types::NoFactSource;
 use crate::scan::service_test::fake_store::Store;
-use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, FactAnswer, FieldRequest, FilePath, FileProject,
-    FillCompleteness, LanguageNaming, NamedRequest, NoteRequest, ObservedEntries,
-    ObservedEntryState, ProjectSearchScope, SourcePath, Symbols, SyntaxCompleteness, WalkRequest,
+use instrumentation::Off;
+use ryo_language::AbsenceCause;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::SyntaxCompleteness;
+use ryo_language::connection::concepts::facts::interface::{
+    CatalogFillServicePort, FileFactsServicePort, NamedFillServicePort,
 };
-use ryo_operators::{Demand, RenderContext, RenderOutcome, RenderRequest};
-use ryo_relations::{FileId, Relation};
-use ryo_symbols::FrozenDictionary;
-use ryo_symbols::intern::service::layer;
-use ryo_table::{Position, Shape, Tables};
-use ryo_tree::FileTree;
-use std::path::Path;
-
-struct NoProject {
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for NoProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Missing
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
-}
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FileCompleteness;
+use ryo_language::connection::types::FileRows;
+use ryo_language::connection::types::FillCompleteness;
+use ryo_language::connection::types::NamedRequest;
+use ryo_operators::operator_catalog::errors::RenderContext;
+use ryo_operators::prepare::types::Demand;
+use ryo_operators::render_rows::types::RenderOutcome;
+use ryo_operators::render_rows::types::RenderRequest;
+use ryo_relations::catalog::types::Relation;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::Position;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_read::types::FileColumns;
+use ryo_tree::trees::interface::TreesServicePort;
 
 #[test]
-fn no_fact_source_returns_complete_refused_and_not_applicable_defaults() {
-    let mut source = NoFactSource;
+fn absent_file_can_only_be_expressed_as_none() {
+    fn option_size<A>(_: &A) -> usize
+    where
+        A: FactAccessServicePort,
+    {
+        size_of::<Option<A::Empty<'_>>>()
+    }
+    let size = option_size(&super::factory::new(Off));
+    assert_eq!(size, 0_usize);
+}
+
+/// Check both plain and instrumented providers against the no-language contract.
+fn check_file<F>(source: &mut F)
+where
+    F: FileFactsServicePort,
+{
     let comp = source.completeness();
     assert_eq!(comp.syntax, SyntaxCompleteness::Complete);
     assert_eq!(comp.lexical, SyntaxCompleteness::Complete);
@@ -44,45 +55,30 @@ fn no_fact_source_returns_complete_refused_and_not_applicable_defaults() {
 
     let mut store: Store = Store::default();
     let frozen = FrozenDictionary::default();
-    let mut dict = layer(&frozen);
+    let mut dict = ryo_symbols::factory::new(
+        Off,
+        ryo_symbols::lookup::factory::new(Off, ryo_symbols::history::factory::new(Off)),
+    )
+    .layer(&frozen);
     let prepared = Tables::prepare(&mut store, &Shape::from(Vec::new()));
     let mut filler = Tables::write_filled(&mut store, &prepared);
-    let ans = source.fill(
+    let ans = F::Fill::from((&mut *source, &mut filler)).fill(
         Relation::SyntaxTree,
         &Demand::Exists,
         &mut dict,
-        &mut filler,
     );
     assert_eq!(ans, FactAnswer::Refused(AbsenceCause::NoSuchConstruct));
 
-    let tree = FileTree::default();
-    let mut symbols = Symbols::default();
-    let project = NoProject {
-        scope: ProjectSearchScope::default(),
-    };
-    let mut fillers = [filler];
-    let named = source.named(
-        NamedRequest {
-            tree: &tree,
-            relations: &[],
-            request: WalkRequest {
-                path: SourcePath::from("a.src"),
-                file: FileId::from(1_u32),
-                source: ByteSlice::from(&b""[..]),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
-                fields: FieldRequest::Unwanted,
-            },
-            project: &project,
-            words: &mut dict,
-            symbols: &mut symbols,
-        },
-        &mut fillers,
-    );
+    let tree = TreesServicePort::empty(&crate::scan::service_test::fake_store::trees(Off));
+    let mut fillers = [&mut filler];
+    let named = F::Named::from((&mut *source, &mut fillers[..])).named(NamedRequest {
+        relations: &[],
+        words: &mut dict,
+    });
     assert_eq!(named.len(), 0_usize);
 
     let mut notes = Bytes::default();
-    source.notes(&tree, ByteSlice::from(&b""[..]), &mut notes);
+    source.notes(tree.as_ref(), ByteSlice::from(&b""[..]), &mut notes);
     assert_eq!(Vec::<u8>::from(notes), Vec::<u8>::new());
 
     let context = RenderContext::from(String::new());
@@ -96,4 +92,70 @@ fn no_fact_source_returns_complete_refused_and_not_applicable_defaults() {
         )
         .expect("render ok");
     assert!(matches!(rendered, RenderOutcome::NotApplicable));
+}
+
+#[test]
+fn bound_facts_preserves_provider_refusal() {
+    check(&super::factory::new(Off));
+}
+fn check<A>(worker: &A)
+where
+    A: FactAccessServicePort,
+{
+    let mut source = RefusingFile;
+    let mut bound = A::File::from((worker, &mut source));
+    check_file(&mut bound);
+}
+
+/// A claimed file that has no facts of the requested kind.
+pub(crate) struct RefusingFile;
+pub(crate) struct TestDestination;
+impl<T> From<(&mut RefusingFile, T)> for TestDestination {
+    fn from(_: (&mut RefusingFile, T)) -> Self {
+        Self
+    }
+}
+impl CatalogFillServicePort for TestDestination {
+    fn fill(self, _relation: Relation, _demand: &Demand, _words: &mut Dictionary) -> FactAnswer {
+        FactAnswer::Refused(AbsenceCause::NoSuchConstruct)
+    }
+}
+
+impl NamedFillServicePort for TestDestination {
+    fn named(self, _request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+        Vec::new()
+    }
+}
+
+impl FileFactsServicePort for RefusingFile {
+    type Fill<'a, T>
+        = TestDestination
+    where
+        Self: 'a,
+        T: TableFill + 'a;
+    type Named<'a, 'b, T>
+        = TestDestination
+    where
+        Self: 'a,
+        'b: 'a,
+        T: TableFill + 'b;
+    fn completeness(&self) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        }
+    }
+
+    fn fills_are_complete(&self) -> FillCompleteness {
+        FillCompleteness::Complete
+    }
+    fn notes(&mut self, _tree: &FileColumns, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
+
+    fn render(
+        &mut self,
+        _request: RenderRequest<'_>,
+        _words: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError> {
+        Ok(RenderOutcome::NotApplicable)
+    }
 }

@@ -1,15 +1,45 @@
 //! The `links` service's cases: where a specifier leads as TypeScript's resolution finds it, its file before its endings, its endings
 //! before its `index`, an alias of `paths` before `baseUrl`, and a package of the repository or outside it is no file and no doubt.
-
-use super::interface::Links as _;
-use super::service::LinksService;
+use super::interface::LinksServicePort;
 use super::types::ImportOutcome;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::fact_notes::types::Specifier;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::fact_notes::types::{Note, Specifier};
+use crate::domain::packages::interface::PackageLocationsServicePort;
 use crate::domain::packages::types::{
-    AliasPattern, Declared, ManifestPath, Package, PackageSet, PathAlias, RepositoryPath,
+    AliasPattern, Containment, Declared, Directory, ManifestPath, Package, PackageSet, PathAlias,
+    RepositoryPath,
 };
-use ryo_language::{FileId, FilePath};
+use crate::domain::specifiers::interface::SpecifiersServicePort;
+use crate::domain::specifiers::types::{Candidate, FilePlace};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::FileId;
+use ryo_language::author::types::FilePath;
+
+/// A virtual manifest moves relative imports into the shared library.
+struct LibraryRoot;
+impl PackageLocationsServicePort for LibraryRoot {
+    fn directory<'a>(&self, _path: RepositoryPath<'a>) -> Directory<'a> {
+        Directory("lib")
+    }
+    fn within(&self, _directory: Directory<'_>, _path: RepositoryPath<'_>) -> Containment {
+        Containment::Inside
+    }
+}
+
+/// Resolve an otherwise missing virtual module and number its source independently.
+struct VirtualModule;
+impl SpecifiersServicePort for VirtualModule {
+    fn file_id(&self, _: FilePlace) -> FileId {
+        FileId::from(41_u32)
+    }
+    fn normalized(&self, _: Directory<'_>, path: RepositoryPath<'_>) -> Option<Candidate> {
+        (path.0 == "./virtual").then(|| Candidate("virtual-entry".into()))
+    }
+    fn probed(&self, _: &[FilePath], path: RepositoryPath<'_>) -> Option<FileId> {
+        (path.0 == "virtual-entry").then(|| FileId::from(42_u32))
+    }
+}
 
 /// The files of the repository the cases import in, in the order of their paths.
 const FILES: &[&str] = &[
@@ -66,6 +96,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(ExpectedOutcome::File(7)),
     },
     Case {
+        name: CaseName("base_url_resolves_without_any_paths_aliases"),
+        word: Word::Succeeds,
+        input: || ("plain/read.ts", "lib/b"),
+        expect: Expect::Value(ExpectedOutcome::File(1)),
+    },
+    Case {
+        name: CaseName("unrelated_paths_do_not_leak_into_a_base_only_configuration"),
+        word: Word::Succeeds,
+        input: || ("plain/read.ts", "@lib/c"),
+        expect: Expect::Value(ExpectedOutcome::Outside),
+    },
+    Case {
         name: CaseName("an_alias_of_an_extended_configuration_holds"),
         word: Word::Succeeds,
         input: || ("src/b.ts", "@lib/c"),
@@ -120,6 +162,13 @@ fn packages() -> PackageSet {
     PackageSet {
         entries: vec![
             Package {
+                manifest: ManifestPath("plain/tsconfig.json".into()),
+                declared: Declared {
+                    base_url: Some(ManifestPath("".into())),
+                    ..Declared::default()
+                },
+            },
+            Package {
                 manifest: ManifestPath("base/tsconfig.json".into()),
                 declared: Declared {
                     base_url: Some(ManifestPath("".into())),
@@ -142,12 +191,12 @@ fn packages() -> PackageSet {
     }
 }
 
-fn subject((path, specifier): Input) -> Value {
+fn subject(resolver: &impl LinksServicePort, (path, specifier): Input) -> Value {
     let files: Vec<FilePath> = FILES
         .iter()
         .map(|each| FilePath::from((*each).to_owned()))
         .collect();
-    match LinksService.outcome(
+    match resolver.outcome(
         &files,
         &packages(),
         RepositoryPath(path),
@@ -163,5 +212,73 @@ fn subject((path, specifier): Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let resolver = super::factory::new(
+        QuietKit,
+        crate::domain::specifiers::factory::new(QuietKit),
+        crate::fixtures::contracts::packages(),
+    );
+    check(&resolver);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&resolver, input)));
+
+    let relocated = super::factory::new(
+        QuietKit,
+        crate::domain::specifiers::factory::new(QuietKit),
+        LibraryRoot,
+    );
+    assert_eq!(
+        relocated.outcome(
+            &[FilePath::from("lib/b.ts".to_owned())],
+            &PackageSet::default(),
+            RepositoryPath("src/a.ts"),
+            &Specifier("./b".into()),
+        ),
+        ImportOutcome::File(FileId::from(0_u32))
+    );
+
+    // Only the file with a decoded note counts as analyzed, even when it has no imports.
+    let files = [
+        FilePath::from("missing.ts".to_owned()),
+        FilePath::from("empty.ts".to_owned()),
+    ];
+    let selected = super::factory::new(
+        QuietKit,
+        crate::domain::specifiers::factory::new(QuietKit),
+        crate::fixtures::contracts::packages(),
+    );
+    let found = selected.linked(
+        &files,
+        &[None, Some(Note::default())],
+        PackageSet::default(),
+    );
+    assert_eq!(found.analyzed, [FileId::from(1_u32)]);
+    assert_eq!(found.dependencies, []);
+    assert_eq!(found.unresolved, []);
+
+    let custom = super::factory::new(
+        QuietKit,
+        VirtualModule,
+        crate::fixtures::contracts::packages(),
+    );
+    assert_eq!(
+        custom.outcome(
+            &files,
+            &PackageSet::default(),
+            RepositoryPath("empty.ts"),
+            &Specifier("./virtual".into())
+        ),
+        ImportOutcome::File(FileId::from(42_u32))
+    );
+    let alternate = custom.linked(
+        &files,
+        &[None, Some(Note::default())],
+        PackageSet::default(),
+    );
+    assert_eq!(alternate.analyzed, [FileId::from(41_u32)]);
+}
+
+fn check(resolver: &impl LinksServicePort) {
+    assert_eq!(
+        subject(resolver, ("src/a.ts", "missing_external_module")),
+        ExpectedOutcome::Outside
+    );
 }

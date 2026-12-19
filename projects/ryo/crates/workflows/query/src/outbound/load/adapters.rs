@@ -1,3 +1,3 @@
 //! Implementations of the `load` port.
 
-pub(super) mod programs;
+pub(crate) mod programs;

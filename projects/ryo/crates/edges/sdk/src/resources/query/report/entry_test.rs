@@ -1,14 +1,88 @@
 //! Unit tests for `query report` selectors, `RoundCountSchema` production filtering, and
-//! `CheckSessionLineReport` formatting.
-
-use super::entry::{
-    check_session_line, check_session_line_with, node_counters_event, node_counters_event_with, off,
-};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+//! session history formatting.
+use super::types::{ReportAdapter, RoundTally, SessionReportBytes};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use ryo_query::{RoundTally, SessionReportPort as _};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
+use std::io::{Result as IoResult, Write};
 use std::sync::{Arc, Mutex, PoisonError};
+use tracing_subscriber::fmt::MakeWriter;
+
+/// In-memory `MakeWriter` capturing formatted tracing events for assertions.
+#[derive(Clone, Default)]
+struct CapturedTracingLines(Arc<Mutex<Vec<u8>>>);
+
+impl Write for CapturedTracingLines {
+    fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> IoResult<()> {
+        Ok(())
+    }
+}
+
+impl<'a> MakeWriter<'a> for CapturedTracingLines {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// Runs `op` under a thread-local tracing subscriber and returns the captured UTF-8 log lines.
+fn capture_tracing_lines(op: impl FnOnce()) -> Result<String, &'static str> {
+    let captured = CapturedTracingLines::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(captured.clone())
+        .with_ansi(false)
+        .without_time()
+        .finish();
+    tracing::subscriber::with_default(subscriber, op);
+    let bytes = captured
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    String::from_utf8(bytes).map_err(|_err| "non-utf8 tracing output")
+}
+
+/// Evaluates `ReportAdapter::node_counters_event_with`, verifying both tracing payload and kit outcome.
+fn eval_node_counters_event_with() -> Result<ReportOutcome, &'static str> {
+    let tally = RoundTally {
+        calls: Count::from(1_usize),
+        step_runs: Count::from(7_usize),
+        nodes_made: Count::from(19_usize),
+        ..RoundTally::default()
+    };
+    let kit = ReportKit::default();
+    let text = capture_tracing_lines(|| {
+        ReportAdapter::node_counters_event_with(kit.clone()).round(&tally);
+    })?;
+    if !(text.contains("ryo::node_counters")
+        && text.contains("runs=7")
+        && text.contains("nodes=19"))
+    {
+        return Err("missing ryo::node_counters tracing event payload for instrumented sink");
+    }
+    let outcomes = kit
+        .outcomes
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let recorded = match outcomes.as_slice() {
+        [(pt, out)] if pt == "session_report.round" && out == "emitted" => {
+            Some(("session_report.round", "emitted"))
+        }
+        _ => None,
+    };
+    Ok(ReportOutcome::NodeEvent { recorded })
+}
 
 /// Local recording kit verifying session report points and outcomes.
 #[derive(Clone, Default)]
@@ -40,17 +114,17 @@ impl Instruments for ReportKit {
 /// Report selector scenario exercised by one `CASES` row.
 #[derive(Clone, Copy, Debug)]
 enum ReportChoice {
-    /// Selects `report::off()`.
+    /// Selects `ReportAdapter::off()`.
     Off,
-    /// Selects `report::check_session_line()` with a 1-call round tally.
+    /// Selects `ReportAdapter::check_session_line()` with a 1-call round tally.
     CheckSessionLine,
-    /// Selects `report::check_session_line()` with a 0-call tally (ignored by `RoundCountSchema`).
+    /// Selects `ReportAdapter::check_session_line()` with a 0-call tally (ignored by `RoundCountSchema`).
     CheckSessionLineSkipsEmptyRound,
-    /// Selects `report::check_session_line_with(kit)`.
+    /// Selects `ReportAdapter::check_session_line_with(kit)`.
     CheckSessionLineWith,
-    /// Selects `report::node_counters_event()`.
+    /// Selects `ReportAdapter::node_counters_event()`.
     NodeCountersEvent,
-    /// Selects `report::node_counters_event_with(kit)` verifying the `"emitted"` outcome.
+    /// Selects `ReportAdapter::node_counters_event_with(kit)` verifying the `"emitted"` outcome.
     NodeCountersEventWith,
 }
 
@@ -145,16 +219,16 @@ fn subject(choice: ReportChoice) -> Result<ReportOutcome, &'static str> {
     };
     match choice {
         ReportChoice::Off => {
-            off().round(&one_call);
+            ReportAdapter::off().round(&one_call);
             Ok(ReportOutcome::Accepted)
         }
         ReportChoice::CheckSessionLine => {
-            let report = check_session_line();
+            let report = ReportAdapter::check_session_line();
             let sink = report.clone();
             sink.round(&one_call);
-            let mut out = Vec::new();
+            let mut out = SessionReportBytes::default();
             report.write(&mut out).map_err(|_err| "write failed")?;
-            let rendered = String::from_utf8(out).map_err(|_err| "utf8 failed")?;
+            let rendered = String::from_utf8(out.0).map_err(|_err| "utf8 failed")?;
             Ok(ReportOutcome::SessionLine {
                 has_live_header: rendered.contains("CHECK_SESSION live"),
                 has_expected_calls: rendered.contains("calls=1"),
@@ -162,11 +236,11 @@ fn subject(choice: ReportChoice) -> Result<ReportOutcome, &'static str> {
             })
         }
         ReportChoice::CheckSessionLineSkipsEmptyRound => {
-            let report = check_session_line();
+            let report = ReportAdapter::check_session_line();
             report.round(&RoundTally::default());
-            let mut out = Vec::new();
+            let mut out = SessionReportBytes::default();
             report.write(&mut out).map_err(|_err| "write failed")?;
-            let rendered = String::from_utf8(out).map_err(|_err| "utf8 failed")?;
+            let rendered = String::from_utf8(out.0).map_err(|_err| "utf8 failed")?;
             Ok(ReportOutcome::SessionLine {
                 has_live_header: rendered.contains("CHECK_SESSION live"),
                 has_expected_calls: rendered.contains("calls=1"),
@@ -175,11 +249,14 @@ fn subject(choice: ReportChoice) -> Result<ReportOutcome, &'static str> {
         }
         ReportChoice::CheckSessionLineWith => {
             let kit = ReportKit::default();
-            let report = check_session_line_with(kit.clone());
+            let report = ReportAdapter::check_session_line_with(kit.clone());
             report.round(&one_call);
-            let mut out = Vec::new();
-            report.write(&mut out).map_err(|_err| "write failed")?;
-            let rendered = String::from_utf8(out).map_err(|_err| "utf8 failed")?;
+            let mut out = SessionReportBytes::default();
+            report
+                .into_writer()
+                .write(&mut out)
+                .map_err(|_err| "write failed")?;
+            let rendered = String::from_utf8(out.0).map_err(|_err| "utf8 failed")?;
             let outcome = match kit
                 .outcomes
                 .lock()
@@ -198,29 +275,29 @@ fn subject(choice: ReportChoice) -> Result<ReportOutcome, &'static str> {
             })
         }
         ReportChoice::NodeCountersEvent => {
-            node_counters_event().round(&one_call);
+            let tally = RoundTally {
+                calls: Count::from(1_usize),
+                step_runs: Count::from(10_usize),
+                nodes_made: Count::from(25_usize),
+                ..RoundTally::default()
+            };
+            let text = capture_tracing_lines(|| {
+                ReportAdapter::node_counters_event().round(&tally);
+            })?;
+            if !(text.contains("ryo::node_counters")
+                && text.contains("runs=10")
+                && text.contains("nodes=25")
+                && text.contains("run"))
+            {
+                return Err("missing ryo::node_counters tracing event payload");
+            }
             Ok(ReportOutcome::Accepted)
         }
-        ReportChoice::NodeCountersEventWith => {
-            let kit = ReportKit::default();
-            node_counters_event_with(kit.clone()).round(&one_call);
-            let outcomes = kit
-                .outcomes
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone();
-            let recorded = match outcomes.as_slice() {
-                [(pt, out)] if pt == "session_report.round" && out == "emitted" => {
-                    Some(("session_report.round", "emitted"))
-                }
-                _ => None,
-            };
-            Ok(ReportOutcome::NodeEvent { recorded })
-        }
+        ReportChoice::NodeCountersEventWith => eval_node_counters_event_with(),
     }
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

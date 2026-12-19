@@ -3,27 +3,73 @@
 //! - verifies coverage of every catalog relation (`Answers` / `Absent` / `Elsewhere`),
 //! - verifies manifest project fixtures (`packages`, `patched`, `invalid-manifest`),
 //! - walks every pinned `.rs` file in `tests/fixtures/suite/` and `tests/fixtures/corpus/`.
-
-use super::contract::{
-    Cell, EmptyProject, Point, QuietKit, all_columns, decode_columns, decoded_collected_with_bytes,
-    load_unreachable_kinds, offset_to_point, record_spelled_kinds, verify_spelled_kind_coverage,
-};
-use super::relations::{catalog_fixtures, mention_expected};
-use super::tables_fake::{Collect, ColumnSink};
-use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Catalog as _, CatalogService, CellKind, Coverage, FieldRequest,
-    FileId, FilePath, FileTree, GivenProjectInventory, Integer, LanguageConnection, LanguageNaming,
-    ManifestFile, ManifestText, NO_SYMBOL, NameText, NamedRequest, NoteRequest, ObservedEntries,
-    Position, ProjectRequest, ProjectSearchScope, Relation, RelationNeeds, Repository, RootPath,
-    SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _,
-    VisitRequest, WalkRequest,
-};
+use super::contract::Reading;
+use super::contract::{Cell, Point, QuietKit, offset_to_point};
+use super::observe::Observe as _;
+use super::tables_fake::CheckFile;
+use super::tables_fake::ColumnSink;
+use super::{contract, relations};
+use ryo_language::AbsenceCause;
+use ryo_language::CatalogServicePort as _;
+use ryo_language::CellKind;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Integer;
+use ryo_language::NameText;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::Symbol;
+use ryo_language::UnknownName;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
+use ryo_language::connection::concepts::manifest::types::PerFileSupport;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::concepts::project_rows::types::Delivery;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::concepts::walk_engine::interface::NumberedReaderServicePort as NumberedReader;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::FileRelation;
+use ryo_language::connection::types::FileRows;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NamedRequest;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::RenderSupport;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::walk::concepts::parse_memory::interface::ParseMemoryServicePort as _;
+use ryo_language::walk::concepts::parse_memory::types::BrokenManifestProbe;
+use ryo_language::walk::concepts::parse_memory::types::HeapBytes;
+use ryo_replay::Capture;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// Maps every `FileTree` position to its DFS pre-order index (matching `expected.rs` node numbering).
-fn dfs_order_map(tree: &FileTree) -> Vec<u32> {
-    let total = usize::from(tree.element_count());
+/// Maps every `FileColumns` position to its DFS pre-order index (matching `expected.rs` node numbering).
+fn dfs_order_map(tree: &FileColumns) -> Vec<u32> {
+    let total = usize::from(FileSummary::from(tree).elements);
     let mut map = vec![0_u32; total];
     let mut next = 0_u32;
     let mut visited = vec![false; total];
@@ -43,7 +89,7 @@ fn dfs_order_map(tree: &FileTree) -> Vec<u32> {
             *slot = next;
         }
         next = next.saturating_add(1);
-        for &child in tree.children_of(pos).iter().rev() {
+        for &child in Element::from((tree, pos)).children.iter().rev() {
             stack.push(child);
         }
     }
@@ -52,7 +98,7 @@ fn dfs_order_map(tree: &FileTree) -> Vec<u32> {
             continue;
         }
         let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-        let parent = tree.parent_of(pos);
+        let parent = Element::from((tree, pos)).parent;
         let parent_idx = usize::try_from(u32::from(parent)).unwrap_or(usize::MAX);
         if parent == pos || visited.get(parent_idx).copied().unwrap_or(false) {
             stack.push(pos);
@@ -68,7 +114,7 @@ fn dfs_order_map(tree: &FileTree) -> Vec<u32> {
                     *slot = next;
                 }
                 next = next.saturating_add(1);
-                for &child in tree.children_of(cur).iter().rev() {
+                for &child in Element::from((tree, cur)).children.iter().rev() {
                     stack.push(child);
                 }
             }
@@ -116,10 +162,10 @@ fn remap_nodes(rows: Vec<Vec<Cell>>, dfs_map: &[u32]) -> Vec<Vec<Cell>> {
 }
 
 /// Borrowed context for projecting tree relations (`SyntaxTree`, `SyntaxChild`, `SemanticSyntax`,
-/// `SemanticChild`) from a `FileTree`.
+/// `SemanticChild`) from a `FileColumns`.
 struct TreeView<'a> {
     /// Finished file tree.
-    tree: &'a FileTree,
+    tree: &'a FileColumns,
     /// Numbered token words slice.
     words: &'a [Symbol],
     /// Symbol arena holding numbered token spellings.
@@ -136,7 +182,7 @@ struct TreeView<'a> {
     dfs_map: &'a [u32],
 }
 
-/// Native tree relation kind for direct projection from `FileTree`.
+/// Native tree relation kind for direct projection from `FileColumns`.
 #[derive(Clone, Copy)]
 enum TreeRelation {
     /// Own syntax tree nodes/tokens.
@@ -151,8 +197,8 @@ enum TreeRelation {
 
 /// Projects one of the four native tree relations into sorted `Cell` rows.
 fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec<Cell>> {
-    let total = usize::from(view.tree.element_count());
-    let own = usize::try_from(u32::from(view.tree.own_end()))
+    let total = usize::from(FileSummary::from(view.tree).elements);
+    let own = usize::try_from(u32::from(FileSummary::from(view.tree).own_end))
         .unwrap_or(total)
         .min(total);
     let (limit, is_tree) = match relation {
@@ -165,22 +211,26 @@ fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec
     if is_tree {
         for raw in 0..limit {
             let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-            let kind_idx = usize::from(u16::from(view.tree.kind_of(pos)));
+            let kind_idx = usize::from(u16::from(Element::from((view.tree, pos)).kind));
             let kind_text = view
                 .kinds
                 .get(kind_idx)
                 .map_or("", |name| <&str>::from(*name))
                 .to_owned();
-            let sym = view.words.get(raw).copied().unwrap_or(NO_SYMBOL);
-            let word_text = if sym == NO_SYMBOL {
+            let sym = view.words.get(raw).copied().unwrap_or(Symbol::NO_SYMBOL);
+            let word_text = if sym == Symbol::NO_SYMBOL {
                 String::new()
             } else {
-                match SymbolTableService.text_of(view.symbols, ByteSlice::from(view.source), sym) {
+                match super::wiring::table(QuietKit).text_of(
+                    view.symbols,
+                    ByteSlice::from(view.source),
+                    sym,
+                ) {
                     SymbolText::Text(text) => <&str>::from(text).to_owned(),
                     SymbolText::NoBytes | SymbolText::NotUtf8 => String::new(),
                 }
             };
-            let span = view.tree.span_of(pos);
+            let span = Element::from((view.tree, pos)).span;
             let id = view.dfs_map.get(raw).copied().unwrap_or_default();
             rows.push(vec![
                 Cell::Node(id),
@@ -196,7 +246,7 @@ fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec
     } else {
         for raw in 0..limit {
             let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-            let parent = view.tree.parent_of(pos);
+            let parent = Element::from((view.tree, pos)).parent;
             if parent == pos {
                 continue;
             }
@@ -206,8 +256,10 @@ fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec
             }
             let parent_id = view.dfs_map.get(parent_raw).copied().unwrap_or_default();
             let child_id = view.dfs_map.get(raw).copied().unwrap_or_default();
-            let ordinal = Integer::from(i64::from(u32::from(view.tree.ordinal_of(pos))));
-            let field_idx = usize::from(u16::from(view.tree.field_of(pos)));
+            let ordinal = Integer::from(i64::from(u32::from(
+                Element::from((view.tree, pos)).ordinal,
+            )));
+            let field_idx = usize::from(u16::from(Element::from((view.tree, pos)).field));
             let field_text = view
                 .fields
                 .get(field_idx)
@@ -226,91 +278,74 @@ fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec
     rows
 }
 
+/// Verifies the requested outcome and rectangular columnar answer before decoding any cell.
+pub(crate) fn validate_fill(
+    relation: Relation,
+    answer: &FactAnswer,
+    sink: &ColumnSink,
+    width: usize,
+) -> Result<(), String> {
+    ryo_replay::rows::validate_fill(
+        relation,
+        answer,
+        &FactAnswer::Answered(FillExtent::Asked),
+        &sink.columns,
+        width,
+    )
+    .map_err(|err| err.to_string())
+}
+
 /// Walks one fixture file and returns its decoded rows for `relation` using DFS pre-order node ids,
 /// recording every spelled token kind seen into `seen_spelled`.
-fn read_catalog_fixture(
-    linked: &LanguageConnection,
+pub(super) fn read_catalog_fixture(
+    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
     relation: Relation,
     shown: &str,
     source: &[u8],
     seen_spelled: &mut BTreeSet<String>,
-) -> Result<Vec<Vec<Cell>>, String> {
-    let walk = linked.walk();
+) -> Result<Reading, String> {
+    let walk = linked.as_ref().walk.as_ref();
     let vocabulary = walk.vocabulary();
     let unknowns = walk.unknown_reasons();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
-    let needs = [relation, Relation::SyntaxTree];
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from(shown),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        words: WordRequest::Wanted,
     };
-    let mut out = Vec::new();
-    reader
-        .visit(visit, &mut tree, &mut symbols, &mut |file, syms| {
-            record_spelled_kinds(file.tree, file.words, &vocabulary.kinds.0, seen_spelled);
-            let dfs_map = dfs_order_map(file.tree);
-            let tree_rel = if relation == Relation::SyntaxTree {
-                Some(TreeRelation::SyntaxTree)
-            } else if relation == Relation::SyntaxChild {
-                Some(TreeRelation::SyntaxChild)
-            } else if relation == Relation::SemanticSyntax {
-                Some(TreeRelation::SemanticSyntax)
-            } else if relation == Relation::SemanticChild {
-                Some(TreeRelation::SemanticChild)
-            } else {
-                None
-            };
-            if let Some(native) = tree_rel {
-                let view = TreeView {
-                    tree: file.tree,
-                    words: file.words,
-                    symbols: syms,
-                    kinds: &vocabulary.kinds.0,
-                    fields: &file.fields.0,
-                    source,
-                    shown,
-                    dfs_map: &dfs_map,
-                };
-                out = project_tree_relation(native, &view);
-                return;
-            }
-            let kinds = CatalogService.kinds(relation);
-            let demand = all_columns(kinds.len());
-            let mut sink = ColumnSink::default();
-            let answer = file
-                .facts
-                .fill(relation, &demand, file.fact_words, &mut sink);
-            assert!(
-                !matches!(answer, ryo_language::FactAnswer::Refused(_)),
-                "relation {relation:?} unexpectedly refused: {answer:?}"
-            );
-            let lookup = ryo_language::share(file.fact_words);
-            let decoded = decode_columns(&sink, kinds, &lookup, source, shown, unknowns);
-            out = remap_nodes(decoded, &dfs_map);
-        })
-        .map_err(|err| format!("walk of {shown} for {relation:?} failed: {err:?}"))?;
-    Ok(out)
+    let mut out = None;
+    super::tables_fake::check_file(
+        &mut reader,
+        visit,
+        &mut symbols,
+        Decode {
+            seen_spelled,
+            shown,
+            source,
+            relation,
+            vocabulary: &vocabulary,
+            unknowns,
+            out: &mut out,
+        },
+    )
+    .map_err(|err| format!("walk of {shown} for {relation:?} failed: {err:?}"))?;
+    out.ok_or_else(|| format!("{shown}: no visit for {relation:?}"))
 }
 
 /// Walks `relations/mention/input.rs` and decodes Rust's named `mention` relation rows.
-fn read_mention_fixture(
-    linked: &LanguageConnection,
+pub(super) fn read_mention_fixture(
+    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
     shown: &str,
     source: &[u8],
 ) -> Result<Vec<Vec<Cell>>, String> {
-    let walk = linked.walk();
+    let walk = linked.as_ref().walk.as_ref();
     let unknowns = walk.unknown_reasons();
     let decls = walk.named_declarations();
     assert_eq!(decls.len(), 1, "rust declares exactly one named relation");
@@ -324,44 +359,35 @@ fn read_mention_fixture(
     );
     let col_kinds: Vec<CellKind> = mention_decl.columns.iter().map(|col| col.kind).collect();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
     let named = [mention_decl];
     let walk_req = WalkRequest {
         path: SourcePath::from(shown),
         file: FileId::from(0_u32),
         source: ByteSlice::from(source),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
     let visit = VisitRequest {
         request: walk_req,
-        needs: RelationNeeds(&[]),
-        named: &named,
-        project: &project,
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        words: WordRequest::Wanted,
     };
     let mut out = Vec::new();
-    reader
-        .visit(visit, &mut tree, &mut symbols, &mut |file, syms| {
-            let dfs_map = dfs_order_map(file.tree);
-            let mut sink = ColumnSink::default();
-            let req = NamedRequest {
-                tree: file.tree,
-                relations: &named,
-                request: walk_req,
-                project: &project,
-                words: file.named_words,
-                symbols: syms,
-            };
-            let answers = file.facts.named(req, &mut [&mut sink]);
-            assert_eq!(answers.len(), 1, "expected one named answer for mention");
-            let lookup = ryo_language::share(file.named_words);
-            let decoded = decode_columns(&sink, &col_kinds, &lookup, source, shown, unknowns);
-            out = remap_nodes(decoded, &dfs_map);
-        })
-        .map_err(|err| format!("walk of {shown} for mention failed: {err:?}"))?;
+    super::tables_fake::check_file(
+        &mut reader,
+        visit,
+        &mut symbols,
+        Mention {
+            out: &mut out,
+            named,
+            col_kinds,
+            unknowns,
+            source,
+            shown,
+        },
+    )
+    .map_err(|err| format!("walk of {shown} for mention failed: {err:?}"))?;
     Ok(out)
 }
 
@@ -477,11 +503,14 @@ const fn expected_coverage(relation: Relation) -> (Coverage, Coverage) {
 }
 
 /// Checks exact `(walk, project)` coverage verdicts across the entire catalog for Rust.
-fn check_catalog_coverage(linked: &LanguageConnection, covered: &[Relation]) {
-    let walk = linked.walk();
-    let project = linked.project();
+fn check_catalog_coverage(
+    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
+    covered: &[Relation],
+) {
+    let walk = linked.as_ref().walk.as_ref();
+    let project = linked.as_ref().project.as_ref();
     let mut answered = 0_usize;
-    for &relation in CatalogService.all() {
+    for &relation in ryo_provider_fixtures::catalog(QuietKit).all() {
         let got = (walk.coverage(relation), project.coverage(relation));
         let want = expected_coverage(relation);
         assert_eq!(
@@ -814,7 +843,7 @@ fn manifest_expectations() -> Vec<ManifestCaseExpectation> {
 }
 
 /// Files, manifests, raw bytes, and `.rs` notes collected for one manifest fixture.
-struct LoadedManifestCase {
+pub(super) struct LoadedManifestCase {
     /// Relative paths for every file in the fixture.
     files: Vec<FilePath>,
     /// Raw file bytes aligned with `files`.
@@ -829,15 +858,15 @@ struct LoadedManifestCase {
 /// manifest fixture case.
 fn load_manifest_case<R>(
     reader: &mut R,
-    tree: &mut FileTree,
+
     walk_symbols: &mut Symbols,
     case_name: &str,
     root: &Path,
+    replay: Option<(&Capture, &str)>,
 ) -> Result<LoadedManifestCase, String>
 where
-    R: ryo_language::NumberedReader + ?Sized,
+    R: NumberedReader,
 {
-    let empty_project = EmptyProject::default();
     let mut rels = Vec::new();
     collect_files(root, root, &mut rels)?;
     rels.sort();
@@ -845,10 +874,12 @@ where
     let mut file_bytes = Vec::new();
     let mut manifests = Vec::new();
     let mut notes = Vec::new();
-    for (idx, rel) in rels.iter().enumerate() {
-        let rel_str = rel.to_string_lossy().replace('\\', "/");
-        let raw_bytes = std::fs::read(root.join(rel))
+    for (idx, stored) in rels.iter().enumerate() {
+        let rel_str = stored.to_string_lossy().replace('\\', "/");
+        let raw_bytes = std::fs::read(root.join(stored))
             .map_err(|err| format!("read fixture file {rel_str}: {err}"))?;
+        let rel_str = ryo_replay::rows::manifest_input(replay, rel_str, &raw_bytes)?;
+        let rel = Path::new(&rel_str);
         if rel.file_name().and_then(|name| name.to_str()) == Some("Cargo.toml") {
             let text = String::from_utf8(raw_bytes.clone())
                 .map_err(|err| format!("utf8 manifest {rel_str}: {err}"))?;
@@ -864,16 +895,14 @@ where
                     path: SourcePath::from(rel_str.as_str()),
                     file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
                     source: ByteSlice::from(raw_bytes.as_slice()),
-                    naming: LanguageNaming::Detected,
-                    notes: NoteRequest::Wanted,
                     fields: FieldRequest::Unwanted,
                 },
-                needs: RelationNeeds(&[Relation::SyntaxTree]),
-                named: &[],
-                project: &empty_project,
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Wanted,
+                words: WordRequest::Wanted,
             };
             reader
-                .visit(visit, tree, walk_symbols, &mut |file, _syms| {
+                .visit(visit, walk_symbols, &mut |file, _syms| {
                     note = file.notes.clone();
                 })
                 .map_err(|err| format!("walk note for {case_name}/{rel_str}: {err:?}"))?;
@@ -891,47 +920,62 @@ where
 }
 
 /// Runs manifest project fixtures (`packages`, `patched`, `invalid-manifest`) through
-/// `linked.project()`, verifying exact decoded rows for all 6 manifest relations.
+/// `linked.as_ref().project.as_ref()`, verifying exact decoded rows for all 6 manifest relations.
 fn check_manifest_fixtures(
-    linked: &LanguageConnection,
+    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
     fixtures_root: &Path,
 ) -> Result<(), String> {
     let manifests_root = fixtures_root.join("manifests");
-    let mut reader = linked.walk().open();
-    let mut tree = FileTree::default();
+    let mut reader = linked.as_ref().walk.as_ref().open();
     let mut walk_symbols = Symbols::default();
     for expected in manifest_expectations() {
         let case_name = expected.name;
         let root = manifests_root.join(case_name);
-        let loaded =
-            load_manifest_case(&mut *reader, &mut tree, &mut walk_symbols, case_name, &root)?;
+        let loaded = load_manifest_case(&mut reader, &mut walk_symbols, case_name, &root, None)?;
+        let root_path = RootPath::from(root.to_string_lossy().into_owned());
+        let search_scope = ProjectSearchScope::default();
+        let given_inventory = GivenProjectInventory::default();
+        let observed_entries = ObservedEntries::default();
+        let note_slices: Vec<ByteSlice<'_>> = loaded.notes.iter().map(ByteSlice::from).collect();
+        let wanted = [
+            Relation::PackageDependency,
+            Relation::WorkspaceMember,
+            Relation::FilePackage,
+            Relation::SourceDependency,
+            Relation::AnalyzedSource,
+            Relation::ManifestDiagnostic,
+        ];
         let req = ProjectRequest {
-            root: RootPath::from(root.to_string_lossy().into_owned()),
+            root: &root_path,
             repository: Repository::Disk,
-            search_scope: ProjectSearchScope::default(),
-            given_inventory: GivenProjectInventory::default(),
-            observed_entries: ObservedEntries::default(),
-            manifests: loaded.manifests,
-            files: loaded.files.clone(),
-            notes: loaded.notes,
-            wanted: vec![
-                Relation::PackageDependency,
-                Relation::WorkspaceMember,
-                Relation::FilePackage,
-                Relation::SourceDependency,
-                Relation::AnalyzedSource,
-                Relation::ManifestDiagnostic,
-            ],
+            search_scope: &search_scope,
+            given_inventory: &given_inventory,
+            observed_entries: &observed_entries,
+            manifests: &loaded.manifests,
+            files: &loaded.files,
+            notes: &note_slices,
+            wanted: &wanted,
         };
         let mut symbols = Symbols::default();
-        let mut out = Collect::default();
+        let mut rows = ProjectFileRows::default();
+        let mut out = ryo_provider_fixtures::collect(QuietKit);
         let resolved = linked
-            .project()
-            .project(&req, &mut symbols, &mut out)
+            .as_ref()
+            .project
+            .as_ref()
+            .project(&req, &mut symbols, &mut rows)
             .map_err(|err| format!("manifest fixture {case_name} failed: {err}"))?;
+        let Delivery = Delivery::from((&mut rows, &mut out));
         let file_strs: Vec<&str> = loaded.files.iter().map(AsRef::<str>::as_ref).collect();
         let decode = |rel| {
-            decoded_collected_with_bytes(&out, &symbols, &file_strs, &loaded.file_bytes, "", rel)
+            contract::decoded_collected_with_bytes(
+                &out,
+                &symbols,
+                &file_strs,
+                &loaded.file_bytes,
+                "",
+                rel,
+            )
         };
         assert_eq!(
             !resolved.refused.is_empty(),
@@ -976,15 +1020,13 @@ fn check_manifest_fixtures(
 /// Walks every `.rs` file in `spelled/`, `suite/`, and `corpus/` to verify zero panics, valid
 /// trees, and spelled-kind coverage.
 fn check_suite_and_corpus(
-    linked: &LanguageConnection,
+    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
     fixtures_root: &Path,
     seen_spelled: &mut BTreeSet<String>,
 ) -> Result<(), String> {
-    let vocabulary = linked.walk().vocabulary();
-    let mut reader = linked.walk().open();
-    let mut tree = FileTree::default();
+    let vocabulary = linked.as_ref().walk.as_ref().vocabulary();
+    let mut reader = linked.as_ref().walk.as_ref().open();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
     let mut walked_count = 0_usize;
     for dir_name in ["allocation", "spelled", "suite", "corpus"] {
         let dir = fixtures_root.join(dir_name);
@@ -1004,22 +1046,20 @@ fn check_suite_and_corpus(
                     path: SourcePath::from(shown.as_str()),
                     file: FileId::from(0_u32),
                     source: ByteSlice::from(bytes.as_slice()),
-                    naming: LanguageNaming::Detected,
-                    notes: NoteRequest::Unwanted,
                     fields: FieldRequest::Unwanted,
                 },
-                needs: RelationNeeds(&[Relation::SyntaxTree]),
-                named: &[],
-                project: &project,
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Unwanted,
+                words: WordRequest::Wanted,
             };
             reader
-                .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+                .visit(visit, &mut symbols, &mut |file, _syms| {
                     assert!(
-                        usize::from(file.tree.element_count()) > 0,
-                        "{shown} produced an empty FileTree"
+                        usize::from(FileSummary::from(file.tree).elements) > 0,
+                        "{shown} produced an empty FileColumns"
                     );
                     if record_for_routes_coverage {
-                        record_spelled_kinds(
+                        contract::record_spelled_kinds(
                             file.tree,
                             file.words,
                             &vocabulary.kinds.0,
@@ -1040,15 +1080,15 @@ fn check_suite_and_corpus(
 
 /// Runs the full Rust conformance suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
-    let linked =
-        ryo_rust::linked(QuietKit).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
+    let linked = contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
     assert_eq!(
-        linked.name().as_ref(),
+        linked.as_ref().identity.name.as_ref(),
         "rust",
         "linked language must be rust"
     );
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");
-    let fixtures = catalog_fixtures();
+    let fixtures = relations::catalog_fixtures();
     assert_eq!(
         fixtures.len(),
         25,
@@ -1069,24 +1109,206 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
         let actual =
             read_catalog_fixture(&linked, fixture.relation, &shown, &bytes, &mut seen_spelled)?;
         assert_eq!(
-            actual, fixture.expected.rows,
+            actual, fixture.expected.reading,
             "conformance mismatch for catalog relation {:?} ({shown})",
             fixture.relation
         );
     }
-    let mention_exp = mention_expected();
+    let mention_exp = relations::mention_expected();
     let mention_input = fixtures_root.join("relations/mention/input.rs");
     let mention_bytes = std::fs::read(&mention_input)
         .map_err(|err| format!("read {}: {err}", mention_input.display()))?;
     let mention_actual = read_mention_fixture(&linked, "mention/input.rs", &mention_bytes)?;
     assert_eq!(
-        mention_actual, mention_exp.rows,
+        mention_actual, mention_exp.reading.rows,
         "conformance mismatch for named relation `mention`"
     );
     check_catalog_coverage(&linked, &covered);
     check_manifest_fixtures(&linked, &fixtures_root)?;
     check_suite_and_corpus(&linked, &fixtures_root, &mut seen_spelled)?;
-    let unreachable = load_unreachable_kinds(&fixtures_root)?;
-    verify_spelled_kind_coverage(&linked, &seen_spelled, &unreachable)?;
+    let unreachable = contract::load_unreachable_kinds(&fixtures_root)?;
+    contract::verify_spelled_kind_coverage(&linked, &seen_spelled, &unreachable)?;
+    let mut heap_reads = 0_usize;
+    let result =
+        ryo_language::walk::concepts::parse_memory::factory::new(QuietKit, &linked, |_| {
+            heap_reads += 1;
+            HeapBytes::from(0_usize)
+        })
+        .check_project_wanted_gate(
+            BrokenManifestProbe::Broken {
+                path: SourcePath::from("Cargo.toml"),
+                text: ByteSlice::from(b"[package\nbroken".as_slice()),
+            },
+            PerFileSupport::Unsupported,
+        );
+    assert_eq!(heap_reads, 0, "this routing check must not sample the heap");
+    result.map_err(|err| format!("rust project wanted-gate contract failed: {err}"))?;
+    let mut render_reads = 0_usize;
+    let render =
+        ryo_language::walk::concepts::parse_memory::factory::new(QuietKit, &linked, |_| {
+            render_reads += 1;
+            HeapBytes::from(0_usize)
+        })
+        .check_render_capability(
+            SourcePath::from("probe.rs"),
+            ByteSlice::from(b"fn main() {}\n".as_slice()),
+            RenderSupport::Unsupported,
+        );
+    assert_eq!(
+        render_reads, 0,
+        "this routing check must not sample the heap"
+    );
+    render.map_err(|err| format!("rust render capability contract failed: {err}"))?;
     Ok(())
+}
+
+/// Prepare the same input inventory and walk notes used by the project's conformance cases.
+pub(super) fn load_replay_manifest(
+    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
+    capture: &Capture,
+    folder: &str,
+) -> Result<LoadedManifestCase, String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/manifests")
+        .join(folder);
+    load_manifest_case(
+        &mut linked.as_ref().walk.as_ref().open(),
+        &mut Symbols::default(),
+        folder,
+        &root,
+        Some((capture, folder)),
+    )
+}
+
+ryo_replay::decoded_manifest_rows!(
+    LoadedManifestCase,
+    contract::decoded_collected_with_bytes,
+    ryo_provider_fixtures::collect
+);
+
+/// Inspect this request before its tree and symbols are released.
+struct Mention<'a> {
+    /// Decoded rows observed during the visit.
+    out: &'a mut Vec<Vec<Cell>>,
+    /// Caller-selected named relations.
+    named: [&'a FileRelation; 1],
+    /// Storage kinds to use when decoding columns.
+    col_kinds: Vec<CellKind>,
+    /// Unresolved names preserved by this fixture.
+    unknowns: &'a [UnknownName],
+    /// Raw file bytes used for decoding.
+    source: &'a [u8],
+    /// File name in expected output.
+    shown: &'a str,
+}
+impl CheckFile for Mention<'_> {
+    fn inspect(
+        self,
+        file: NumberedFile<'_>,
+        _symbols: &mut Symbols,
+        facts: &mut impl FileFactsServicePort,
+    ) {
+        let Self {
+            out,
+            named,
+            col_kinds,
+            unknowns,
+            source,
+            shown,
+        } = self;
+
+        let dfs_map = dfs_order_map(file.tree);
+        let mut sink = ColumnSink::default();
+        let req = NamedRequest {
+            relations: &named,
+            words: file.named_words,
+        };
+        let answers = super::tables_fake::named(facts, req, &mut [&mut sink]);
+        assert!(
+            matches!(answers.as_slice(), [Ok(FileRows::Complete)]),
+            "expected a complete mention fill, got {answers:?}"
+        );
+        let lookup = &*file.named_words;
+        let decoded = contract::decode_columns(&sink, &col_kinds, lookup, source, shown, unknowns);
+        *out = remap_nodes(decoded, &dfs_map);
+    }
+}
+
+/// Inspect one file with the selected worker's bound facts.
+struct Decode<'a> {
+    /// Kinds seen with at least one nonempty spelling.
+    seen_spelled: &'a mut BTreeSet<String>,
+    /// File path displayed in decoded rows.
+    shown: &'a str,
+    /// Source text supplied to the parser.
+    source: &'a [u8],
+    /// Relation under test.
+    relation: Relation,
+    /// Names of the worker’s kinds and fields.
+    vocabulary: &'a WalkVocabulary,
+    /// Declared reasons for unresolved names.
+    unknowns: &'a [UnknownName],
+    /// Decoded rows and recorded fill answer.
+    out: &'a mut Option<Reading>,
+}
+impl CheckFile for Decode<'_> {
+    fn inspect(
+        self,
+        file: NumberedFile<'_>,
+        symbols: &mut Symbols,
+        facts: &mut impl FileFactsServicePort,
+    ) {
+        let Self {
+            seen_spelled,
+            shown,
+            source,
+            relation,
+            vocabulary,
+            unknowns,
+            out,
+        } = self;
+
+        contract::record_spelled_kinds(file.tree, file.words, &vocabulary.kinds.0, seen_spelled);
+        let dfs_map = dfs_order_map(file.tree);
+        let tree_rel = if relation == Relation::SyntaxTree {
+            Some(TreeRelation::SyntaxTree)
+        } else if relation == Relation::SyntaxChild {
+            Some(TreeRelation::SyntaxChild)
+        } else if relation == Relation::SemanticSyntax {
+            Some(TreeRelation::SemanticSyntax)
+        } else if relation == Relation::SemanticChild {
+            Some(TreeRelation::SemanticChild)
+        } else {
+            None
+        };
+        if let Some(native) = tree_rel {
+            let view = TreeView {
+                tree: file.tree,
+                words: file.words,
+                symbols,
+                kinds: &vocabulary.kinds.0,
+                fields: &file.fields.0,
+                source,
+                shown,
+                dfs_map: &dfs_map,
+            };
+            *out = Some(Reading {
+                rows: project_tree_relation(native, &view),
+                answer: None,
+            });
+            return;
+        }
+        let kinds = ryo_provider_fixtures::catalog(QuietKit).kinds(relation);
+        let demand = contract::all_columns(kinds.len());
+        let mut sink = ColumnSink::default();
+        let answer = super::tables_fake::fill(facts, relation, &demand, file.fact_words, &mut sink);
+        let shape = validate_fill(relation, &answer, &sink, kinds.len());
+        assert!(shape.is_ok(), "{shown}: {shape:?}");
+        let lookup = &*file.fact_words;
+        let decoded = contract::decode_columns(&sink, kinds, lookup, source, shown, unknowns);
+        *out = Some(Reading {
+            rows: remap_nodes(decoded, &dfs_map),
+            answer: Some(answer),
+        });
+    }
 }

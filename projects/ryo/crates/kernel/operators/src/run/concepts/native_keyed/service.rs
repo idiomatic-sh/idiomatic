@@ -1,18 +1,41 @@
 //! Resolve native tree join keys against the driver's borrowed columns, then project matching tree rows in element order.
-use crate::compare::types::Comparator;
-use crate::compare::types::Scalar;
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
+use super::interface::{NativeKeyedServicePort, NativePartnerProbeServicePort};
+use super::schema::{BucketedReader, BucketedScan, NativePartner, ResolvedTreeSource, TreeSource};
+use crate::compare::types::{Comparator, Scalar};
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::types::FrameLoan;
+use crate::kernels::types::BoundCondition;
+use crate::kernels::types::Evaluation;
+use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
+use crate::operator_catalog::concepts::select_execution::schema::Conjuncts;
+use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prepare::types::Producer;
-use crate::prepare::types::{BoundSource, TreeForm};
-use crate::run::concepts::resources::interface::Resources;
-use crate::run::interface::PlanInputs;
-use crate::run::types::{NativeExtent, RunPhase};
-
-use ryo_table::{
-    CellWord, ColumnNumber, ColumnRead as _, Position, StoredRead as _, TableColumns, Tables,
+use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::prepare::types::{
+    BoundNode, BoundSource, PreparedProgram, Producer, StepScope, TreeForm,
 };
-use ryo_tree::TreeRead as _;
+use crate::run::concepts::input_store::interface::InputStoreServicePort as _;
+use crate::run::concepts::inputs::schema::InputCount;
+use crate::run::concepts::native_probe::interface::NativeProbeServicePort;
+use crate::run::concepts::native_rows::interface::NativeRowsServicePort as _;
+use crate::run::concepts::native_tables::interface::{NativeReadPolicy, NativeTablesServicePort};
+use crate::run::concepts::native_tables::schema::{BucketBudget, NativeProjection, NativeWidth};
+use crate::run::concepts::native_tables::schema::{BucketMaterialize, BucketScan, BucketedTable};
+use crate::run::types::FrameSlot;
+use crate::run::types::{NativeExtent, NodeTable, RunPhase, WorkerStorage, WriterSlot};
+use crate::steps::schema::NodeAddress;
+use crate::steps::types::SourceOrdinal;
+use instrumentation::Instruments;
+use rustc_hash::FxHashSet;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, CellWord, Count, Position};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
+use ryo_tree::tree_read::types::{Element, FileSummary};
+use std::cell::OnceCell;
 
 /// An equality between one driver column and a projected native column.
 #[derive(Clone, Copy)]
@@ -22,7 +45,7 @@ struct JoinedColumn {
     /// Ordinal in the original native relation.
     native: ColumnNumber,
     /// Shared cell kind of both columns.
-    kind: ryo_table::CellKind,
+    kind: CellKind,
 }
 
 /// Resolve one equality between the two sources, including projected native column order.
@@ -79,401 +102,550 @@ pub(crate) enum Probe {
 }
 
 /// Choose the highest-selectivity native probe across ALL top-level `Scalar::And` conjuncts.
-pub(crate) fn lookup(
-    form: TreeForm,
-    condition: &Scalar,
-    partner: SourceOrdinal,
-    projection: &[ColumnNumber],
-) -> Option<Probe> {
-    use crate::operator_catalog::concepts::select_execution::service::{
-        Fallibility, flatten_conjuncts, has_fallible,
-    };
-    use ryo_table::CellKind;
-    if has_fallible(condition) == Fallibility::Fallible {
-        return None;
-    }
-    let mut conjuncts = Vec::new();
-    flatten_conjuncts(condition, &mut conjuncts);
-    let mut element = None;
-    let mut parent = None;
-    let mut span = None;
-    let mut file = None;
-    for conjunct in conjuncts {
-        let Some(key) = column(conjunct, partner, projection) else {
-            continue;
-        };
-        match (form, u32::from(key.native), key.kind) {
-            (TreeForm::Elements, 0, CellKind::Node) | (TreeForm::Edges, 1, CellKind::Node)
-                if element.is_none() =>
-            {
-                element = Some(key.driver);
-            }
-            (TreeForm::Edges, 0, CellKind::Node) if parent.is_none() => {
-                parent = Some(key.driver);
-            }
-            (TreeForm::Elements, 4, CellKind::Span) if span.is_none() => {
-                span = Some(key.driver);
-            }
-            (TreeForm::Elements, 3, CellKind::File) if file.is_none() => {
-                file = Some(key.driver);
-            }
-            _ => {}
+pub(super) struct ProbeQuery<'a>(
+    pub TreeForm,
+    pub &'a Scalar,
+    pub SourceOrdinal,
+    pub &'a [ColumnNumber],
+);
+impl From<ProbeQuery<'_>> for Option<Probe> {
+    fn from(ProbeQuery(form, condition, partner, projection): ProbeQuery<'_>) -> Self {
+        if Fallibility::from(condition) == Fallibility::Fallible {
+            return None;
         }
-    }
-    if let Some(driver) = element {
-        return Some(Probe::Element(driver));
-    }
-    if let Some(span_driver) = span {
-        return Some(Probe::Span {
-            span: span_driver,
-            file,
-        });
-    }
-    parent.map(Probe::Parent)
-}
-
-/// Produce the union of matching right rows once. The standard select still consumes each left
-/// occurrence, applies its predicate and projects in its normal order.
-fn positions<S>(
-    probe: &Probe,
-    driver: &impl TableColumns,
-    inputs: &impl PlanInputs<S>,
-    file: CellWord,
-    limit: ryo_table::Count,
-) -> Result<Vec<Position>, OperatorFault>
-where
-    S: Tables,
-{
-    let tree = inputs.tree();
-    let mut matched = rustc_hash::FxHashSet::default();
-    let mut visited = rustc_hash::FxHashSet::default();
-    let visible = |position: Position| {
-        usize::try_from(u32::from(position))
-            .is_ok_and(|ordinal| ordinal < usize::from(limit))
-            .then_some(position)
-    };
-    let (key, file_column) = match *probe {
-        Probe::Parent(column) | Probe::Element(column) => (column, None),
-        Probe::Span {
-            span,
-            file: required,
-        } => (span, required),
-    };
-    let keys = driver.column(key);
-    let files = file_column.map(|column| driver.column(column));
-    for row in crate::operator_catalog::concepts::columns::service::row_numbers(driver.rows())? {
-        match *probe {
-            Probe::Element(_) | Probe::Parent(_) => {
-                let Ok(id) = u32::try_from(u64::from(keys.at(row))) else {
-                    continue;
-                };
-                let Some(ordinal) = visible(id.into()) else {
-                    continue;
-                };
-                if matches!(probe, Probe::Element(_)) {
-                    let _inserted = matched.insert(ordinal);
-                    continue;
+        let Conjuncts(conjuncts) = Conjuncts::from(condition);
+        let mut element = None;
+        let mut parent = None;
+        let mut span = None;
+        let mut file = None;
+        for conjunct in conjuncts {
+            let Some(key) = column(conjunct, partner, projection) else {
+                continue;
+            };
+            match (form, u32::from(key.native), key.kind) {
+                (TreeForm::Elements, 0, CellKind::Node) | (TreeForm::Edges, 1, CellKind::Node)
+                    if element.is_none() =>
+                {
+                    element = Some(key.driver);
                 }
-                if visited.insert(u64::from(id)) {
-                    matched.extend(tree.child_rows(id.into()).filter_map(visible));
+                (TreeForm::Edges, 0, CellKind::Node) if parent.is_none() => {
+                    parent = Some(key.driver);
                 }
-            }
-            Probe::Span { .. } => {
-                if files.as_ref().is_some_and(|cursor| cursor.at(row) != file) {
-                    continue;
+                (TreeForm::Elements, 4, CellKind::Span) if span.is_none() => {
+                    span = Some(key.driver);
                 }
-                let encoded = u64::from(keys.at(row));
-                if !visited.insert(encoded) {
-                    continue;
+                (TreeForm::Elements, 3, CellKind::File) if file.is_none() => {
+                    file = Some(key.driver);
                 }
-                let start = u32::try_from(encoded >> 32_u32)
-                    .map_err(|_overflow| OperatorFault::InvalidSpan)?;
-                let end = u32::try_from(encoded & u64::from(u32::MAX))
-                    .map_err(|_overflow| OperatorFault::InvalidSpan)?;
-                matched.extend(tree.starting_at(start.into()).filter_map(|pos| {
-                    visible(pos).filter(|_| u32::from(tree.span_of(pos).end) == end)
-                }));
+                _ => {}
             }
         }
+        if let Some(driver) = element {
+            return Some(Probe::Element(driver));
+        }
+        if let Some(span_driver) = span {
+            return Some(Probe::Span {
+                span: span_driver,
+                file,
+            });
+        }
+        parent.map(Probe::Parent)
     }
-    let mut ordered = matched.into_iter().collect::<Vec<_>>();
-    ordered.sort_unstable();
-    Ok(ordered)
 }
-
-/// Resolved native tree source backing either a direct `Tree` input or a single-hop `Base(Tree)`.
-#[derive(Clone, Copy)]
-pub(crate) struct ResolvedTreeSource<'p> {
-    /// Underlying relation identifier for `native_extent`.
-    pub relation: crate::prepare::types::RelationInput,
-    /// Native tree traversal form.
-    pub form: TreeForm,
-    /// Physical column ordinals in projection order (empty means implicit leading columns).
-    pub columns: &'p [ColumnNumber],
-}
-
-/// Internal tree resolution paired with the upstream `Base` node's materialized row count, if any.
-#[derive(Clone, Copy)]
-struct ResolvedWithBudget<'p> {
-    /// Underlying tree projection metadata.
-    source: ResolvedTreeSource<'p>,
-    /// Row count of an upstream `Base` node when it is already materialized in the per-file frame.
-    materialized_rows: Option<ryo_table::Count>,
-}
-
-/// Bucket-scanned reader paired with the logical column already filtered by the tree bucket index.
-pub(crate) struct BucketedReader<'t, S: Tables + 't> {
-    /// Opened reader over the bucket-filtered temporary table.
-    pub reader: S::Reader<'t>,
-    /// Logical column whose positive literal constraints are already satisfied by every row.
-    pub column: ColumnNumber,
-}
-
-/// Resolve either a direct `(BoundSource::Tree, Producer::Relation)` input or a single-hop
-/// `OperatorCall::Base` node wrapping a per-file `Tree` input, including materialized row count.
-fn resolve_tree_with_budget<'p, S>(
-    program: &'p crate::prepare::types::PreparedProgram,
-    buffers: &crate::run::types::FileBuffers<S>,
-    node: &'p crate::prepare::types::BoundNode,
-    ordinal: SourceOrdinal,
-) -> Option<ResolvedWithBudget<'p>>
-where
-    S: Tables,
+impl<'p, 'b, T, P>
+    From<(
+        &'p PreparedProgram,
+        &'b WorkerStorage<T, P>,
+        &'p BoundNode,
+        SourceOrdinal,
+    )> for TreeSource<'p, 'b, T>
 {
-    let idx = usize::from(ordinal);
-    match (node.sources.get(idx), node.producers.get(idx)) {
-        (Some(BoundSource::Tree { form, columns, .. }), Some(Producer::Relation(relation))) => {
-            Some(ResolvedWithBudget {
-                source: ResolvedTreeSource {
+    fn from(
+        (program, scratch, node, ordinal): (
+            &'p PreparedProgram,
+            &'b WorkerStorage<T, P>,
+            &'p BoundNode,
+            SourceOrdinal,
+        ),
+    ) -> Self {
+        let idx = usize::from(ordinal);
+        match (node.sources.get(idx), node.producers.get(idx)) {
+            (Some(BoundSource::Tree { form, columns, .. }), Some(Producer::Relation(relation))) => {
+                Self::Resolved(ResolvedTreeSource {
                     relation: *relation,
                     form: *form,
                     columns,
-                },
-                materialized_rows: None,
-            })
-        }
-        (Some(BoundSource::Node(base_id)), Some(Producer::Node(prod_id))) if base_id == prod_id => {
-            let base_idx = crate::prepare::concepts::demands::service::plan_index(*base_id).0;
-            if matches!(
-                buffers.as_ref().constants.get(base_idx),
-                Some(
-                    crate::run::types::NodeTable::Materialized(_)
-                        | crate::run::types::NodeTable::Empty
+                    cached: None,
+                })
+            }
+            (Some(BoundSource::Node(base_id)), Some(Producer::Node(prod_id)))
+                if base_id == prod_id =>
+            {
+                let base_idx = NodeAddress::from(*base_id).0;
+                if matches!(
+                    scratch.constants.get(base_id),
+                    Some(NodeTable::Materialized(_) | NodeTable::Empty)
+                ) {
+                    return Self::Deferred;
+                }
+                let slot_idx = usize::try_from(
+                    FrameSlot::from((&scratch.coloring, &scratch.protected, *base_id)).0,
                 )
-            ) {
-                return None;
-            }
-            let materialized_rows = match buffers.as_ref().frame.get(base_idx) {
-                None | Some(crate::run::types::NodeTable::Absent) => None,
-                Some(crate::run::types::NodeTable::Empty) => return None,
-                Some(crate::run::types::NodeTable::Materialized(handle)) => {
-                    Some(ryo_table::Count::from(usize::from(
-                        buffers.as_ref().store.read(handle.as_ref()).rows(),
-                    )))
+                .unwrap_or(usize::MAX);
+                let cached = match scratch.frame.get(slot_idx) {
+                    Some(entry) if entry.owner == *base_id => match &entry.value {
+                        NodeTable::Absent => None,
+                        NodeTable::Empty => return Self::Deferred,
+                        NodeTable::Materialized(handle) => Some(handle.as_ref()),
+                    },
+                    _ => None,
+                };
+                let Some(base_node) = program.as_ref().nodes.get(base_idx) else {
+                    return Self::Deferred;
+                };
+                if !matches!(
+                    base_node.call,
+                    crate::operator_catalog::types::OperatorCall::Base(_)
+                ) || base_node.fault.is_some()
+                    || base_node.lifetime != StepScope::PerFile
+                {
+                    return Self::Deferred;
                 }
-            };
-            let base_node = program.as_ref().nodes.get(base_idx)?;
-            if !matches!(
-                base_node.call,
-                crate::operator_catalog::types::OperatorCall::Base(_)
-            ) || base_node.fault.is_some()
-                || base_node.lifetime != crate::prepare::types::StepScope::PerFile
-            {
-                return None;
-            }
-            let ([BoundSource::Tree { form, columns, .. }], [Producer::Relation(relation)]) =
-                (base_node.sources.as_slice(), base_node.producers.as_slice())
-            else {
-                return None;
-            };
-            Some(ResolvedWithBudget {
-                source: ResolvedTreeSource {
+                let ([BoundSource::Tree { form, columns, .. }], [Producer::Relation(relation)]) =
+                    (base_node.sources.as_slice(), base_node.producers.as_slice())
+                else {
+                    return Self::Deferred;
+                };
+                Self::Resolved(ResolvedTreeSource {
                     relation: *relation,
                     form: *form,
                     columns,
-                },
-                materialized_rows,
-            })
+                    cached,
+                })
+            }
+            _ => Self::Deferred,
         }
-        _ => None,
     }
 }
 
-/// Resolve either a direct `(BoundSource::Tree, Producer::Relation)` input or a single-hop
-/// `OperatorCall::Base` node wrapping a per-file `Tree` input.
-/// Never bypasses a seeded cross-file constant or an already-empty `Base` node.
-pub(crate) fn resolve_tree_source<'p, S>(
-    program: &'p crate::prepare::types::PreparedProgram,
-    buffers: &crate::run::types::FileBuffers<S>,
-    node: &'p crate::prepare::types::BoundNode,
-    ordinal: SourceOrdinal,
-) -> Option<ResolvedTreeSource<'p>>
+/// Retain the selected file projection service and worker recorder.
+#[derive(Clone)]
+pub(super) struct NativeKeyedService<Policy, Run = ()> {
+    /// Borrow the observer and materializer as one configured unit.
+    policy: Policy,
+    /// Exclusive evaluation loan, present only during a read.
+    run: Run,
+}
+impl<I: Instruments, T: NativeTablesServicePort> NativeKeyedService<NativeReadPolicy<I, T>> {
+    /// Preserve caller selection across probes.
+    pub(super) const fn new(instruments: I, tables: T) -> Self {
+        Self {
+            policy: NativeReadPolicy {
+                instruments,
+                tables,
+            },
+            run: (),
+        }
+    }
+}
+impl<I, T: NativeTablesServicePort> AsRef<T> for NativeKeyedService<NativeReadPolicy<I, T>> {
+    fn as_ref(&self) -> &T {
+        &self.policy.tables
+    }
+}
+impl<I: Instruments, T: NativeTablesServicePort> NativeKeyedServicePort
+    for NativeKeyedService<NativeReadPolicy<I, T>>
+{
+    type Kit = I;
+    fn observer(&self) -> &I {
+        &self.policy.instruments
+    }
+    type Probe<'a, 'p, D, S, P, R>
+        = NativeKeyedService<NativeReadPolicy<&'a I, &'a T>, &'a mut Evaluation<'p, D, S, P, R>>
+    where
+        Self: 'a,
+        'p: 'a,
+        D: 'p,
+        S: Tables + 'p,
+        P: PlanInputsServicePort<S> + 'p,
+        R: FileResourcesServicePort + 'p;
+    type PartnerProbe<'a, 'p, 'd, D, S, P, R>
+        = NativeKeyedService<
+        NativeReadPolicy<&'a I, &'a T>,
+        (&'a mut Evaluation<'p, D, S, P, R>, &'a S::Reader<'d>),
+    >
+    where
+        Self: 'a,
+        'p: 'a,
+        'd: 'a,
+        D: 'p,
+        S: Tables + 'p + 'd,
+        P: PlanInputsServicePort<S> + 'p,
+        R: FileResourcesServicePort + 'p;
+}
+impl<
+    'a,
+    'p,
+    I: Instruments,
+    W: NativeKeyedServicePort<Kit = I> + AsRef<T>,
+    T: NativeTablesServicePort,
+    D,
+    S: Tables,
+    P,
+    R,
+> From<(&'a W, &'a mut Evaluation<'p, D, S, P, R>)>
+    for NativeKeyedService<NativeReadPolicy<&'a I, &'a T>, &'a mut Evaluation<'p, D, S, P, R>>
+{
+    fn from((owner, run): (&'a W, &'a mut Evaluation<'p, D, S, P, R>)) -> Self {
+        Self {
+            policy: NativeReadPolicy {
+                instruments: owner.observer(),
+                tables: owner.as_ref(),
+            },
+            run,
+        }
+    }
+}
+impl<
+    'a,
+    'p,
+    'd,
+    I: Instruments,
+    W: NativeKeyedServicePort<Kit = I> + AsRef<T>,
+    T: NativeTablesServicePort,
+    D,
+    S: Tables + 'd,
+    P,
+    R,
+> From<(&'a W, &'a mut Evaluation<'p, D, S, P, R>, &'a S::Reader<'d>)>
+    for NativeKeyedService<
+        NativeReadPolicy<&'a I, &'a T>,
+        (&'a mut Evaluation<'p, D, S, P, R>, &'a S::Reader<'d>),
+    >
+{
+    fn from(
+        (owner, run, driving): (&'a W, &'a mut Evaluation<'p, D, S, P, R>, &'a S::Reader<'d>),
+    ) -> Self {
+        Self {
+            policy: NativeReadPolicy {
+                instruments: owner.observer(),
+                tables: owner.as_ref(),
+            },
+            run: (run, driving),
+        }
+    }
+}
+impl<I: Instruments, T, D, S, P, R>
+    NativeKeyedService<NativeReadPolicy<&I, &T>, (&mut Evaluation<'_, D, S, P, R>, &S::Reader<'_>)>
 where
     S: Tables,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+    T: NativeTablesServicePort,
 {
-    resolve_tree_with_budget(program, buffers, node, ordinal).map(|found| found.source)
+    /// Collect each matching native row once, preserving projection order.
+    fn positions(
+        &self,
+        probe: &Probe,
+        file: CellWord,
+        limit: Count,
+    ) -> Result<Vec<Position>, OperatorFault> {
+        let (run, driver) = &self.run;
+        let inputs = &*run.inputs;
+        let tree = inputs.tree();
+        let mut matched = FxHashSet::default();
+        let mut visited = FxHashSet::default();
+        let visible = |position: Position| {
+            usize::try_from(u32::from(position))
+                .is_ok_and(|ordinal| ordinal < usize::from(limit))
+                .then_some(position)
+        };
+        let (key, file_column) = match *probe {
+            Probe::Parent(column) | Probe::Element(column) => (column, None),
+            Probe::Span {
+                span,
+                file: required,
+            } => (span, required),
+        };
+        let keys = driver.column(key);
+        let files = file_column.map(|column| driver.column(column));
+        for row in RowNumbers::try_from(driver.rows())? {
+            match *probe {
+                Probe::Element(_) | Probe::Parent(_) => {
+                    let Ok(id) = u32::try_from(u64::from(keys.at(row))) else {
+                        continue;
+                    };
+                    let Some(ordinal) = visible(id.into()) else {
+                        continue;
+                    };
+                    if matches!(probe, Probe::Element(_)) {
+                        let _inserted = matched.insert(ordinal);
+                        continue;
+                    }
+                    if visited.insert(u64::from(id)) {
+                        matched.extend(
+                            inputs
+                                .tree_reader()
+                                .child_rows(tree, id.into())
+                                .filter_map(visible),
+                        );
+                    }
+                }
+                Probe::Span { .. } => {
+                    if files.as_ref().is_some_and(|cursor| cursor.at(row) != file) {
+                        continue;
+                    }
+                    let encoded = u64::from(keys.at(row));
+                    if !visited.insert(encoded) {
+                        continue;
+                    }
+                    let start = u32::try_from(encoded >> 32_u32)
+                        .map_err(|_overflow| OperatorFault::InvalidSpan)?;
+                    let end = u32::try_from(encoded & u64::from(u32::MAX))
+                        .map_err(|_overflow| OperatorFault::InvalidSpan)?;
+                    matched.extend(
+                        inputs
+                            .tree_reader()
+                            .starting_at(tree, start.into())
+                            .filter_map(|pos| {
+                                visible(pos).filter(|_| {
+                                    u32::from(Element::from((tree, pos)).span.end) == end
+                                })
+                            }),
+                    );
+                }
+            }
+        }
+        let mut ordered = matched.into_iter().collect::<Vec<_>>();
+        ordered.sort_unstable();
+        Ok(ordered)
+    }
 }
 
-/// Decline any source, phase or key shape without a matching native query; the caller reads its usual table.
-pub(crate) fn partner<'t, D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    condition: &Scalar,
-    partner: SourceOrdinal,
-    driving: &impl TableColumns,
-    slot: &'t std::cell::OnceCell<S::Table>,
-) -> Result<Option<S::Reader<'t>>, OperatorFault>
+impl<I, T, D, S, P, R> NativeKeyedService<NativeReadPolicy<&I, &T>, &mut Evaluation<'_, D, S, P, R>>
 where
-    S: Tables + 't,
-    P: PlanInputs<S>,
-    R: Resources,
+    I: Instruments,
+    S: Tables,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+    T: NativeTablesServicePort,
 {
-    let node = run
-        .program
-        .as_ref()
-        .nodes
-        .get(usize::try_from(u32::from(run.node)).map_err(|_overflow| OperatorFault::NotRun)?)
-        .ok_or(OperatorFault::NotRun)?;
-    let RunPhase::File(file) = run.inputs.phase() else {
-        return Ok(None);
-    };
-    let Some(resolved) = resolve_tree_with_budget(run.program, run.buffers, node, partner) else {
-        return Ok(None);
-    };
-    if resolved
-        .materialized_rows
-        .is_some_and(|rows| usize::from(driving.rows()).saturating_mul(4) >= usize::from(rows))
+    /// Read a literal index and hold its table for the lifetime of the caller's slot.
+    fn read_bucket<'t>(
+        self,
+        ordinal: SourceOrdinal,
+        condition: &Scalar,
+        slot: &'t OnceCell<S::Table>,
+    ) -> Result<BucketedScan<S::Reader<'t>>, OperatorFault>
+    where
+        S: 't,
     {
-        return Ok(None);
-    }
-    let ResolvedTreeSource {
-        relation,
-        form,
-        columns,
-    } = resolved.source;
-    let Some(key) = lookup(form, condition, partner, columns) else {
-        return Ok(None);
-    };
-    let shape = node
-        .source_shapes
-        .get(usize::from(partner))
-        .ok_or(OperatorFault::ShapeMismatch)?;
-    // Text projection can intern new spellings in file order; decline keyed reads for `text`.
-    // Kind and field words belong to fixed grammar vocabularies, so keyed projection is safe
-    // once all present grammar kind codes are validated in-bounds.
-    let width = ryo_table::table::service::columns(shape).len();
-    let projects = |physical: ColumnNumber| {
-        if columns.is_empty() {
-            usize::try_from(u32::from(physical)).is_ok_and(|index| index < width)
-        } else {
-            columns.contains(&physical)
+        let run = self.run;
+        let Some(node) = run
+            .program
+            .as_ref()
+            .nodes
+            .get(NodeAddress::from(run.node).0)
+        else {
+            return Err(OperatorFault::NotRun);
+        };
+        let RunPhase::File(file) = run.inputs.phase() else {
+            return Ok(BucketedScan::Declined);
+        };
+        let TreeSource::Resolved(resolved) =
+            TreeSource::from((run.program, &run.buffers.scratch, node, ordinal))
+        else {
+            return Ok(BucketedScan::Declined);
+        };
+        let extent = run.inputs.native_extent(resolved.relation);
+        if !matches!(extent, NativeExtent::Own | NativeExtent::Whole) {
+            return Ok(BucketedScan::Declined);
         }
-    };
-    if form == TreeForm::Elements && projects(2.into()) {
-        return Ok(None);
+        let Some(shape) = node.source_shapes.get(usize::from(ordinal)) else {
+            return Err(OperatorFault::ShapeMismatch);
+        };
+        let max_bucket_rows = resolved.cached.map_or(BucketBudget::Unbounded, |table| {
+            BucketBudget::Below(Count::from(
+                usize::from(run.buffers.store.read(table).rows()) / 4,
+            ))
+        });
+        let projection = NativeProjection {
+            writer: WriterSlot::Source,
+            shape,
+            form: resolved.form,
+            columns: resolved.columns,
+        };
+        let BucketedTable { table, column } = match T::Rows::from((
+            self.policy.tables,
+            FrameLoan(&mut *run.buffers),
+            &*run.inputs,
+            &mut *run.resources,
+        ))
+        .materialize_bucket(BucketScan {
+            projection,
+            extent,
+            file,
+            source_ordinal: ordinal,
+            condition,
+            max_bucket_rows,
+        })? {
+            BucketMaterialize::Matched(bucketed) => bucketed,
+            BucketMaterialize::Empty => {
+                return Ok(BucketedScan::Empty);
+            }
+            BucketMaterialize::Declined => {
+                return Ok(BucketedScan::Declined);
+            }
+        };
+        let reader = run.buffers.store.read_held(slot, table)?;
+        run.rows_in = InputCount::from((run.rows_in, reader.rows())).0;
+        Ok(BucketedScan::Matched(BucketedReader { reader, column }))
     }
-    let tree = run.inputs.tree();
-    if form == TreeForm::Elements
-        && projects(1.into())
-        && ryo_tree::tree_read::service::kinds(tree.kinds_present())
-            .any(|code| usize::from(u16::from(code)) >= run.inputs.kind_words().len())
+}
+
+impl<I, T, D, S, P, R> NativeProbeServicePort<S>
+    for NativeKeyedService<NativeReadPolicy<&I, &T>, &mut Evaluation<'_, D, S, P, R>>
+where
+    I: Instruments,
+    S: Tables,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+    T: NativeTablesServicePort,
+{
+    fn select_bucket<'t>(
+        self,
+        ordinal: SourceOrdinal,
+        condition: BoundCondition<'_>,
+        slot: &'t OnceCell<S::Table>,
+    ) -> Result<BucketedScan<S::Reader<'t>>, OperatorFault>
+    where
+        S: 't,
     {
-        return Err(OperatorFault::Unbound);
+        let kit = self.policy.instruments;
+        let point = concat!(module_path!(), stringify!(::select_bucket)).into();
+        let start = kit.enter(point);
+        let answer = self.read_bucket(ordinal, condition.0, slot);
+        let outcome = match &answer {
+            Ok(BucketedScan::Matched(_)) => stringify!(Matched),
+            Ok(BucketedScan::Empty) => stringify!(Empty),
+            Ok(BucketedScan::Declined) => stringify!(Declined),
+            Err(_fault) => stringify!(Failed),
+        };
+        kit.outcome(point, outcome.into());
+        kit.leave(start, &[]);
+        answer
     }
-    let limit = match run.inputs.native_extent(relation) {
-        NativeExtent::Own => usize::try_from(u32::from(tree.own_end()))
-            .map(ryo_table::Count::from)
-            .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
-        NativeExtent::Whole => tree.element_count(),
-        NativeExtent::Filled => return Ok(None),
-    };
-    let matched = positions(&key, driving, run.inputs, file, limit)?;
-    let result = crate::run::concepts::native_tables::service::project(
-        run.buffers,
-        run.inputs,
-        run.resources,
-        crate::run::concepts::native_tables::service::Projection {
-            writer: crate::run::types::WriterSlot::Source(crate::run::types::SourceSlot {
-                node: run.node,
-                input: partner,
-            }),
+}
+
+impl<I, T, D, S, P, R> NativePartnerProbeServicePort<S>
+    for NativeKeyedService<
+        NativeReadPolicy<&I, &T>,
+        (&mut Evaluation<'_, D, S, P, R>, &S::Reader<'_>),
+    >
+where
+    I: Instruments,
+    T: NativeTablesServicePort,
+    S: Tables,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+{
+    fn partner<'t>(
+        self,
+        condition: BoundCondition<'_>,
+        partner: SourceOrdinal,
+        slot: &'t OnceCell<S::Table>,
+    ) -> Result<NativePartner<S::Reader<'t>>, OperatorFault>
+    where
+        S: 't,
+    {
+        let frame = &*self.run.0;
+        let driving = self.run.1;
+        let Some(node) = frame.program.as_ref().nodes.get(
+            usize::try_from(u32::from(frame.node)).map_err(|_overflow| OperatorFault::NotRun)?,
+        ) else {
+            return Err(OperatorFault::NotRun);
+        };
+        let RunPhase::File(file) = frame.inputs.phase() else {
+            return Ok(NativePartner::Declined);
+        };
+        let TreeSource::Resolved(resolved) =
+            TreeSource::from((frame.program, &frame.buffers.scratch, node, partner))
+        else {
+            return Ok(NativePartner::Declined);
+        };
+        if resolved.cached.is_some_and(|table| {
+            usize::from(driving.rows()).saturating_mul(4)
+                >= usize::from(frame.buffers.store.read(table).rows())
+        }) {
+            return Ok(NativePartner::Declined);
+        }
+        let ResolvedTreeSource {
+            relation,
+            form,
+            columns,
+            ..
+        } = resolved;
+        let Some(key) = Option::<Probe>::from(ProbeQuery(form, condition.0, partner, columns))
+        else {
+            return Ok(NativePartner::Declined);
+        };
+        let Some(shape) = node.source_shapes.get(usize::from(partner)) else {
+            return Err(OperatorFault::ShapeMismatch);
+        };
+        // Text projection can intern new spellings in file order; decline keyed reads for `text`.
+        // Kind and field words belong to fixed grammar vocabularies, so keyed projection is safe
+        // once all present grammar kind codes are validated in-bounds.
+        let width = shape.as_ref().len();
+        let projects = |physical: ColumnNumber| {
+            if columns.is_empty() {
+                usize::try_from(u32::from(physical)).is_ok_and(|index| index < width)
+            } else {
+                columns.contains(&physical)
+            }
+        };
+        if form == TreeForm::Elements && projects(2.into()) {
+            return Ok(NativePartner::Declined);
+        }
+        let tree = frame.inputs.tree();
+        if form == TreeForm::Elements
+            && projects(1.into())
+            && frame
+                .inputs
+                .tree_reader()
+                .kinds(tree)
+                .any(|code| usize::from(u16::from(code)) >= frame.inputs.kind_words().len())
+        {
+            return Err(OperatorFault::Unbound);
+        }
+        let extent = frame.inputs.native_extent(relation);
+        let limit = match extent {
+            NativeExtent::Own => usize::try_from(u32::from(FileSummary::from(tree).own_end))
+                .map(Count::from)
+                .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+            NativeExtent::Whole => FileSummary::from(tree).elements,
+            NativeExtent::Filled => return Ok(NativePartner::Declined),
+        };
+        let matched = self.positions(&key, file, limit)?;
+        let run = self.run.0;
+        let projection = NativeProjection {
+            writer: WriterSlot::Source,
             shape,
             form,
             columns,
-        },
-        file,
-        matched.into_iter().map(Ok),
-    )?;
-    let reader = crate::run::concepts::inputs::service::read_held(
-        &run.buffers.as_ref().store,
-        slot,
-        result,
-    )?;
-    crate::run::concepts::inputs::service::count_input(&mut run.rows_in, reader.rows());
-    Ok(Some(reader))
-}
-
-/// Read a single select source directly via native `ids_of_kind`/`ids_of_field` buckets when eligible.
-pub(crate) fn select_bucket<'t, D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    ordinal: SourceOrdinal,
-    condition: &Scalar,
-    slot: &'t std::cell::OnceCell<S::Table>,
-) -> Result<Option<BucketedReader<'t, S>>, OperatorFault>
-where
-    S: Tables + 't,
-    P: PlanInputs<S>,
-    R: Resources,
-{
-    let node = run
-        .program
-        .as_ref()
-        .nodes
-        .get(crate::prepare::concepts::demands::service::plan_index(run.node).0)
-        .ok_or(OperatorFault::NotRun)?;
-    let RunPhase::File(file) = run.inputs.phase() else {
-        return Ok(None);
-    };
-    let Some(resolved) = resolve_tree_with_budget(run.program, run.buffers, node, ordinal) else {
-        return Ok(None);
-    };
-    let extent = run.inputs.native_extent(resolved.source.relation);
-    if !matches!(extent, NativeExtent::Own | NativeExtent::Whole) {
-        return Ok(None);
+        };
+        if matched.is_empty() {
+            let _width = NativeWidth::try_from(projection)?;
+            return Ok(NativePartner::Empty);
+        }
+        let result = T::Rows::from((
+            self.policy.tables,
+            FrameLoan(&mut *run.buffers),
+            &*run.inputs,
+            &mut *run.resources,
+        ))
+        .project(projection, extent, file, &matched)?;
+        let reader = run.buffers.store.read_held(slot, result)?;
+        run.rows_in = InputCount::from((run.rows_in, reader.rows())).0;
+        Ok(NativePartner::Matched(reader))
     }
-    let shape = node
-        .source_shapes
-        .get(usize::from(ordinal))
-        .ok_or(OperatorFault::ShapeMismatch)?;
-    let max_bucket_rows = resolved
-        .materialized_rows
-        .map(|rows| ryo_table::Count::from(usize::from(rows) / 4));
-    let Some(crate::run::concepts::native_tables::service::BucketedTable { table, column }) =
-        crate::run::concepts::native_tables::service::materialize_bucket(
-            run.buffers,
-            run.inputs,
-            run.resources,
-            crate::run::concepts::native_tables::service::BucketScan {
-                projection: crate::run::concepts::native_tables::service::Projection {
-                    writer: crate::run::types::WriterSlot::Source(crate::run::types::SourceSlot {
-                        node: run.node,
-                        input: ordinal,
-                    }),
-                    shape,
-                    form: resolved.source.form,
-                    columns: resolved.source.columns,
-                },
-                extent,
-                file,
-                source_ordinal: ordinal,
-                condition,
-                max_bucket_rows,
-            },
-        )?
-    else {
-        return Ok(None);
-    };
-    let reader =
-        crate::run::concepts::inputs::service::read_held(&run.buffers.as_ref().store, slot, table)?;
-    crate::run::concepts::inputs::service::count_input(&mut run.rows_in, reader.rows());
-    Ok(Some(BucketedReader { reader, column }))
 }

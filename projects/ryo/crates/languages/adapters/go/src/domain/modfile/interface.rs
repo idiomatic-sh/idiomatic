@@ -1,10 +1,36 @@
-//! Contract for the `modfile` domain concept.
+//! Bind a module parser to the tree being written.
 
-use crate::domain::syntax::interface::Output;
-use ryo_language::ByteSlice;
+use crate::domain::syntax::types::Kind;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
+/// Where a file's syntax is written as its elements come. What writes a tree writes it once, through this.
+pub(crate) trait TreeOutputServicePort {
+    /// Opens a node of `kind` at `start`.
+    fn enter(&mut self, kind: Kind, start: Offset);
+    /// Writes a token of `kind` from `start` to `end`, with the text its library decoded from it when it has one.
+    fn emit_token(&mut self, kind: Kind, start: Offset, end: Offset, decoded: Option<NameText<'_>>);
+    /// Closes the innermost node at `end`.
+    fn leave(&mut self, end: Offset);
+    /// Records what is said of the file at a place.
+    fn report(&mut self, message: NameText<'_>, start: Offset, end: Offset);
+}
 
-/// Operations for reading a `go.mod` file into a Go syntax tree `Output`.
-pub(crate) trait Modfile {
-    /// Reads `text` as a `go.mod` file and emits its `ModFile`/`ModLine`/`ModLineBlock` tree into `out`.
-    fn read(&self, text: ByteSlice<'_>, out: &mut impl Output);
+/// Bind each concrete syntax destination before reading the file.
+pub(crate) trait ModfileServicePort {
+    /// Measurement policy for the entire bound read.
+    type Recorder: Instruments;
+    /// Measurement policy of the selected module reader.
+    fn instruments(&self) -> &Self::Recorder;
+    /// Stream the module directly into the selected tree.
+    type Reader<'a, Out: TreeOutputServicePort + 'a>: From<(&'a Self, &'a mut Out)>
+        + ModuleReadServicePort
+    where
+        Self: 'a;
+}
+/// A module parser bound to its current destination.
+pub(crate) trait ModuleReadServicePort {
+    /// Tokenize module lines and record unclosed blocks.
+    fn read(&mut self, text: ByteSlice<'_>);
 }

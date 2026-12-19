@@ -1,5 +1,9 @@
 //! Operator failures and the exact diagnostics carried back to their caller.
-use crate::operator_catalog::concepts::tokens::types::RegexReason;
+use crate::compare::types::{LiteralText, RegexReason};
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::ColumnName;
 
 /// One portable semantic fault vocabulary for every borrowed operator call.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -24,21 +28,11 @@ pub enum OperatorFault {
     #[error("interrupted")]
     Interrupted,
     /// The named column is missing from the input schema.
-    #[error(fmt = no_column_named)]
-    NoColumnNamed {
-        /// Requested column name.
-        name: ryo_table::ColumnName,
-        /// Schema searched for that name.
-        shape: ryo_table::Shape,
-    },
+    #[error("{0}")]
+    NoColumnNamed(Box<NoColumnNamedFault>),
     /// A regular expression could not be compiled.
-    #[error("regex {}: {}", .pattern.as_ref(), .reason.as_ref())]
-    InvalidPattern {
-        /// Original expression supplied by the query.
-        pattern: crate::compare::types::LiteralText,
-        /// Diagnostic returned by the failed operation.
-        reason: RegexReason,
-    },
+    #[error("regex {}: {}", .0.pattern.as_ref(), .0.reason.as_ref())]
+    InvalidPattern(Box<InvalidPatternFault>),
     /// An occurrence cannot be represented inside the validated physical source.
     #[error("invalid source-match span")]
     InvalidSourceMatchSpan,
@@ -49,11 +43,8 @@ pub enum OperatorFault {
     #[error("invalid span bounds")]
     InvalidSpanBounds,
     /// A required named regular-expression capture is absent.
-    #[error("missing capture {}", .capture.as_ref())]
-    MissingCapture {
-        /// Requested named capture.
-        capture: crate::compare::types::LiteralText,
-    },
+    #[error("missing capture {}", AsRef::<str>::as_ref(.0.as_ref()))]
+    MissingCapture(Box<LiteralText>),
     /// A required producer or input is unavailable.
     #[error("missing input")]
     MissingInput,
@@ -61,7 +52,7 @@ pub enum OperatorFault {
     #[error("no column {}", u32::from(*.index))]
     NoSuchColumn {
         /// Column ordinal that could not be read.
-        index: ryo_table::ColumnNumber,
+        index: ColumnNumber,
     },
     /// The lattice rows of a dataflow make no lattice: their order has a cycle, no least state, or two
     /// states with no one least upper bound; or a root or edge names a state they do not hold.
@@ -96,13 +87,8 @@ pub enum OperatorFault {
     #[error("unbound key")]
     UnboundKey,
     /// A language provider cannot render the requested syntax.
-    #[error("unresolved render in {}: {}", .context.as_ref(), u8::from(*.reason))]
-    UnsupportedRender {
-        /// Syntax rendering context.
-        context: RenderContext,
-        /// Diagnostic returned by the failed operation.
-        reason: RenderReason,
-    },
+    #[error("unresolved render in {}: {}", .0.context.as_ref(), u8::from(.0.reason))]
+    UnsupportedRender(Box<UnsupportedRenderFault>),
     /// An input the engine withheld: it answers the fault with its own reason, found by the token.
     #[error("withheld input {}", u32::from(*.0))]
     Withheld(WithheldInput),
@@ -117,58 +103,90 @@ pub enum OperatorFault {
     WrongTest,
 }
 
-/// Preserve the table owner's ordered column list and diagnostic formatting.
-fn no_column_named(
-    name: &ryo_table::ColumnName,
-    shape: &ryo_table::Shape,
-    output: &mut core::fmt::Formatter<'_>,
-) -> core::fmt::Result {
-    core::fmt::Display::fmt(
-        &ryo_table::TableError::NoSuchColumn {
-            name: name.clone(),
-            shape: shape.clone(),
-        },
-        output,
-    )
+/// Diagnostic payload when a requested column is absent from an input schema.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoColumnNamedFault {
+    /// Requested column name.
+    pub name: ColumnName,
+    /// Schema searched for that name.
+    pub shape: Shape,
 }
+
+impl Display for NoColumnNamedFault {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Display::fmt(
+            &TableError::NoSuchColumn {
+                name: self.name.clone(),
+                shape: self.shape.clone(),
+            },
+            f,
+        )
+    }
+}
+
+/// Diagnostic payload when a regular expression fails to compile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvalidPatternFault {
+    /// Original expression supplied by the query.
+    pub pattern: LiteralText,
+    /// Diagnostic returned by the failed operation.
+    pub reason: RegexReason,
+}
+
+/// Diagnostic payload when a language provider cannot render the requested syntax.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnsupportedRenderFault {
+    /// Syntax rendering context.
+    pub context: RenderContext,
+    /// Diagnostic returned by the failed operation.
+    pub reason: RenderReason,
+}
+
+/// Heap-boxed string backing [`RenderRefusal`] so [`OperatorFault`] stays <= 16 bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct RenderRefusalText(String);
 
 /// A refused batch of renderings as the engine recorded it, by its place among the open file's
 /// refusals: carried by the fault of the node that rendered and of every node that reads it, so each
 /// reader answers the refusal of the node it reads.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct RenderRefusal(String);
+pub struct RenderRefusal(Box<RenderRefusalText>);
 impl From<String> for RenderRefusal {
     fn from(value: String) -> Self {
-        Self(value)
+        Self(Box::new(RenderRefusalText(value)))
     }
 }
 impl From<RenderRefusal> for String {
     fn from(value: RenderRefusal) -> Self {
-        value.0
+        value.0.0
     }
 }
 impl AsRef<str> for RenderRefusal {
     fn as_ref(&self) -> &str {
-        &self.0
+        self.0.0.as_str()
     }
 }
 
+/// Heap-boxed string backing [`FillMessage`] so [`OperatorFault`] stays <= 16 bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct FillMessageText(String);
+
 /// Diagnostic provided when a relation fill fails.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct FillMessage(String);
+pub struct FillMessage(Box<FillMessageText>);
 impl From<String> for FillMessage {
     fn from(value: String) -> Self {
-        Self(value)
+        Self(Box::new(FillMessageText(value)))
     }
 }
 impl From<FillMessage> for String {
     fn from(value: FillMessage) -> Self {
-        value.0
+        value.0.0
     }
 }
 impl AsRef<str> for FillMessage {
     fn as_ref(&self) -> &str {
-        &self.0
+        self.0.0.as_str()
     }
 }
 

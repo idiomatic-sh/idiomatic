@@ -1,0 +1,99 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.rs"
+roles = ["input"]
+sha256 = "2b9bfe029028407c30d4d623f163154482792add8a2bb85a99377a08feedb67f"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "afac0f6a4442a89c1483d95b1661026f65da13dd6cfe73614f2e8956797d5c51"
+
+[components]
+"rows.comment" = "src/domain/syntax_rows/service.rs"
+"walk.comment" = "src/inbound/use_cases/walk/readers/fills/service.rs"
+"syntax.read" = "src/outbound/syntax/adapters/ra_ap_syntax/adapter.rs"
+"walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
+"file_view.fill_relation" = "src/domain/file_view/service.rs"
+"fill.comment" = "src/domain/relations/collections/relations/comment/item.rs"
+
+[operations]
+"rows.comment" = 1
+"walk.comment" = 1
+"syntax.read" = 1
+"walk.syntax" = 1
+"file_view.fill_relation" = 1
+"fill.comment" = 1
+
+[[points]]
+operation = "fill.comment"
+point = "ryo_rust::domain::relations::collections::relations::comment::item::CommentItem.fill"
+calls = 1
+counts = {}
+
+[entry_clocks]
+"rows.comment" = "ryo_rust::domain::syntax_rows::service::SyntaxRowsService.comment_rows"
+"walk.comment" = "ryo_rust::inbound::use_cases::walk::readers::fills::service::comment"
+"syntax.read" = "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::adapter::SyntaxRaApSyntaxAdapter.read"
+"walk.syntax" = "rust.walk.syntax"
+"file_view.fill_relation" = "ryo_rust::domain::file_view::service::FileViewService.fill_relation"
+
+[[points]]
+operation = "walk.syntax"
+point = "rust.walk.syntax"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "syntax.read"
+point = "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::adapter::SyntaxRaApSyntaxAdapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "walk.comment"
+point = "ryo_rust::inbound::use_cases::walk::readers::fills::service::comment"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "file_view.fill_relation"
+point = "ryo_rust::domain::file_view::service::FileViewService.fill_relation"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"rows.comment" = ["decoded-rows"]
+"walk.comment" = ["decoded-rows"]
+"syntax.read" = ["decoded-rows"]
+"walk.syntax" = ["decoded-rows"]
+"file_view.fill_relation" = ["decoded-rows"]
+"fill.comment" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.comment"
+point = "symbols.intern"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "rows.comment"
+point = "ryo_rust::domain::syntax_rows::service::SyntaxRowsService.comment_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.comment"
+point = "ryo_rust::domain::syntax_rows::service::SyntaxRowsService.comment_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.comment"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
+calls = 7
+counts = {}

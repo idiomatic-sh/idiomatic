@@ -92,7 +92,9 @@ let unit2 = select id from test-attributes where glob_any(file, "{src/*/*_test.r
 let unit3 = select id from test-attributes where glob_any(file, "{src/*/*/*_test.rs,**/src/*/*/*_test.rs}") and glob_any(arguments, "{?../../../tests/support/*.rs?,?../../../tests/support/*/*.rs?}") and not glob_any(arguments, "?../../../tests/support/*..*");
 let bindings-1 = union(left=unit1, right=unit2);
 let bindings = union(left=bindings-1, right=unit3);
-let approved = union(left=self-ids, right=bindings);
+let port-observers = select id from path-decl-valued where matches(file, "(?:^|/)src/outbound/[a-zA-Z0-9_]+/fixtures[.]rs$") and matches(value, "^[.][.]/[.][.]/[.][.]/tests/support/[a-zA-Z0-9_]+/[a-zA-Z0-9_]+[.]rs$");
+let test-bindings = union(left=bindings, right=port-observers);
+let approved = union(left=self-ids, right=test-bindings);
 let other-paths = antijoin(left=path-decl-all, right=approved, left-on=["id"], right-on=["id"]);
 let other-path-rows = project(from=other-paths, columns=["file", "span", "name"]);
 let other-path-findings = extend(from=other-path-rows, values={"problem": "carries a `#[path]` attribute that does not name this file's own test: only `<file>_test.rs` beside `<file>.rs`, declared as `mod tests;`, is declared by `#[path]`"});
@@ -1652,4 +1654,26 @@ then.findings = [
   { path = "src/worker_test.rs", line = 3 },
   { path = "src/worker_test.rs", line = 5 },
   { path = "src/worker.rs", line = 1 },
+]
+
+[[scenarios]]
+id = 'port-fixture-shared-observer'
+scenario = 'A test-gated outbound port can reuse a same-crate observer while checking its other module declarations.'
+given.files.'src/lib.rs' = 'pub mod outbound;'
+given.files.'src/outbound.rs' = 'pub mod report;'
+given.files.'src/outbound/report.rs' = '''
+#[cfg(test)]
+mod fixtures;
+'''
+given.files.'src/outbound/report/fixtures.rs' = '''
+#[path = "../../../tests/support/report/events.rs"]
+pub(crate) mod events;
+#[path = "../../../tests/support/report/nested/events.rs"]
+mod nested;
+#[path = "../../../../tests/support/report/events.rs"]
+mod escape;
+'''
+then.findings = [
+  { path = 'src/outbound/report/fixtures.rs', line = 3 },
+  { path = 'src/outbound/report/fixtures.rs', line = 5 },
 ]

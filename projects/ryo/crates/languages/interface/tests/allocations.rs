@@ -1,75 +1,67 @@
-//! Run each DHAT observation in a fresh process with a single libtest worker.
+//! Run each DHAT observation in a dedicated process. Even a single libtest
+//! worker can race with allocations in the controller thread.
 // Required so `clippy.toml`'s `allow-*-in-tests` rules apply to this integration test crate root.
 #![cfg(test)]
-
+use dhat::{Alloc, HeapStats};
 use ryo_language as subject;
+use std::io::Result as IoResult;
 
 #[path = "support/tables/fake.rs"]
 mod store_table;
 #[path = "suites/allocations.rs"]
 mod suites;
 
-/// Builds a `Shape` matching every declared column of catalog `relation`.
-pub(crate) fn catalog_shape(relation: subject::Relation) -> ryo_table::Shape {
-    use subject::Catalog as _;
-    let cols: Vec<ryo_table::ShapeColumn> = subject::CatalogService
-        .columns(relation)
-        .iter()
-        .map(|&column| ryo_table::ShapeColumn {
-            name: <&str>::from(subject::CatalogService.column_name(column))
-                .to_owned()
-                .into(),
-            kind: subject::CatalogService.kind(column),
-        })
-        .collect();
-    ryo_table::Shape::from(cols)
-}
+#[path = "support/catalog/factory.rs"]
+mod catalog;
 
 /// Counts every heap allocation inside this isolated allocation test process.
 #[global_allocator]
-static ALLOC: dhat::Alloc = dhat::Alloc;
+static ALLOC: Alloc = Alloc;
 
 /// Returns total heap blocks allocated since profiler startup.
 fn blocks() -> u64 {
-    dhat::HeapStats::get().total_blocks
+    HeapStats::get().total_blocks
 }
 
 /// Returns currently retained heap bytes.
 fn live_bytes() -> usize {
-    dhat::HeapStats::get().curr_bytes
+    HeapStats::get().curr_bytes
 }
 
-/// Spawns an isolated single-threaded subprocess for one allocation test, or runs inline when already isolated.
-fn isolated(qualified: &str) -> bool {
-    let (_, name) = qualified.split_once("::").expect("libtest module name");
-    let args: Vec<String> = std::env::args().skip(1_usize).collect();
-    let exact_flag = args.iter().any(|arg| arg == "--exact");
-    let single_thread = args.iter().any(|arg| arg == "--test-threads=1")
-        || args
-            .windows(2_usize)
-            .any(|pair| matches!(pair, [flag, value] if flag == "--test-threads" && value == "1"));
-    let targets_self = args.iter().any(|arg| arg == name);
-    if exact_flag && single_thread && targets_self {
-        return true;
-    }
-    let exact = ["--exact", name, "--test-threads=1", "--nocapture"];
-    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
-        .args(exact)
-        .output()
-        .expect("run isolated allocation test");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success()
-            && stdout
-                .lines()
-                .any(|line| line.starts_with("test result: ok. 1 passed;")),
-        "{}\n{}",
-        stdout,
-        String::from_utf8_lossy(&output.stderr),
-    );
-    if std::env::args().any(|arg| arg == "--nocapture") {
-        std::io::Write::write_all(&mut std::io::stdout().lock(), &output.stdout)
-            .expect("report isolated observation");
-    }
-    false
+fn main() -> IoResult<()> {
+    ryo_replay::run_allocations(&[
+        suites::author::allocations::ALLOCATION_CASES,
+        suites::connection::allocations::ALLOCATION_CASES,
+        suites::rows::allocations::ALLOCATION_CASES,
+        suites::frozen::allocations::ALLOCATION_CASES,
+        suites::project::allocations::ALLOCATION_CASES,
+        suites::walk::allocations::ALLOCATION_CASES,
+    ])
 }
+
+#[path = "support/trees/factory.rs"]
+mod fixture_trees;
+
+#[path = "support/terms/factory.rs"]
+mod fixture_terms;
+
+#[path = "support/spellings/factory.rs"]
+mod author_fixture;
+
+#[path = "support/symbols/factory.rs"]
+mod fixture_symbols;
+
+#[path = "support/batch/factory.rs"]
+mod sample_rows;
+
+#[path = "support/visit/factory.rs"]
+mod visit_fixture;
+
+#[path = "support/fill/fake.rs"]
+mod fill_fixture;
+
+#[path = "support/language/fake.rs"]
+mod language_fixture;
+
+#[path = "support/numbering/factory.rs"]
+mod numbering;

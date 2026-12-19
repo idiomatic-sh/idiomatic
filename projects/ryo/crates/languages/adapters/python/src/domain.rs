@@ -2,6 +2,8 @@
 
 pub(crate) mod annotation_evaluation;
 pub(crate) mod binding_facts;
+pub(crate) mod brace_grammar;
+pub(crate) mod buffers;
 pub(crate) mod constant_numbers;
 pub(crate) mod dependencies;
 pub(crate) mod expression_fields;
@@ -37,11 +39,13 @@ pub(crate) mod model_view;
 pub(crate) mod module_context;
 pub(crate) mod name_facts;
 pub(crate) mod node;
+pub(crate) mod node_categories;
 pub(crate) mod node_fields;
 pub(crate) mod nodes;
 pub(crate) mod numeric_literals;
 pub(crate) mod packages;
 pub(crate) mod patterns;
+pub(crate) mod percent_grammar;
 pub(crate) mod project_namespace;
 pub(crate) mod qualification;
 pub(crate) mod raw_format;

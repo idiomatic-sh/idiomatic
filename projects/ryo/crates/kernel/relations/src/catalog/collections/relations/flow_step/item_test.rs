@@ -1,10 +1,10 @@
 //! Typed item contract for `flow-step`.
-use super::super::interface::RelationsItem as _;
-use super::item::{FlowStep, FlowStepRow};
+use super::item::Declaration;
+use crate::catalog::schema::FlowStepRow;
 
-use crate::Symbol;
-use crate::{FileId, Integer, NodeId};
-use ryo_table::CellWord;
+use crate::cells::types::{FileId, Integer, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::table::types::CellWord;
 
 #[test]
 fn flow_step_preserves_typed_columns() {
@@ -15,7 +15,7 @@ fn flow_step_preserves_typed_columns() {
         CellWord::from(4_u64),
         CellWord::from(5_u64),
     ];
-    let actual = FlowStep::words(FlowStepRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(FlowStepRow {
         block: Integer::from(1_i64),
         ordinal: Integer::from(2_i64),
         step_kind: Symbol::from(3_u32),

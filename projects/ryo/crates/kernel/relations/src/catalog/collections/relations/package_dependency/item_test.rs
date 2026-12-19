@@ -1,12 +1,15 @@
 //! The `package_dependency` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{PackageDependency, PackageDependencyRow};
-use crate::DependencyKind;
-use crate::DependencyOrigin;
-use crate::Symbol;
-use crate::{FileId, Flag, Optionality};
-use ryo_table::CellWord;
+use super::item::Declaration;
+use crate::catalog::schema::PackageDependencyRow;
+use crate::terms::types::DependencyKind;
+use crate::terms::types::DependencyOrigin;
+use crate::terms::types::Symbol;
+use crate::{
+    cells::types::{FileId, Flag},
+    terms::types::Optionality,
+};
+use ryo_table::table::types::CellWord;
 
 fn row() -> PackageDependencyRow {
     PackageDependencyRow {
@@ -49,6 +52,21 @@ fn a_row_is_16_numbers_in_column_order() {
         CellWord::from(41_u64),
         CellWord::from(43_u64),
     ];
-    let actual = PackageDependency::words(row());
+    let actual = crate::cells::service_test::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
+}
+
+#[test]
+fn required_dependency_changes_only_the_optional_flag() {
+    let mut expected = crate::cells::service_test::encode::<Declaration>(row());
+    assert_eq!(expected[6], CellWord::from(1_u64));
+    expected[6] = CellWord::from(0_u64);
+    let required = PackageDependencyRow {
+        optional: Optionality::Required,
+        ..row()
+    };
+    crate::cases::words(
+        &crate::cells::service_test::encode::<Declaration>(required),
+        &expected,
+    );
 }

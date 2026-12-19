@@ -1,0 +1,2 @@
+[File("pyproject.toml"), Span(ByteSpan { start: Offset(8), end: Offset(8) }), Name("span"), Name("parse"), Name("python-project-metadata"), Name("invalid-toml"), Name("unclosed table, expected `]`")]
+partials []

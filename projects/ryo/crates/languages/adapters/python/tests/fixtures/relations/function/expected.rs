@@ -1,6 +1,6 @@
 // The rows `relations/function/input.py` must give.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, FunctionExpectedRow, expected_rows, file, name, node, span,
 };
 

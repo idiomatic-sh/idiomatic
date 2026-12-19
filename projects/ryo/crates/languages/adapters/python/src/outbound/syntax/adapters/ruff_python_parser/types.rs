@@ -1,6 +1,26 @@
 //! The types of the `ruff_python_parser` adapter: plain data, public fields and derives, with no constructor and no inherent impl.
+use crate::domain::language::types::PythonSourceKind;
+use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
+use crate::domain::model_lexical::types::EmbeddedSite;
+use crate::domain::node::types::{ChildField, StringSite, WalkBuffers, Wholeness};
+
 use ruff_python_ast::token::{Token as RuffToken, Tokens};
-use ryo_language::{DiagnosticCode, DiagnosticPhase, Offset, TreeImpact};
+use ruff_python_ast::{AnyNodeRef, ModExpression};
+use ruff_python_parser::Parsed;
+use ruff_text_size::TextRange;
+use ryo_language::Count;
+use ryo_language::DiagnosticCode;
+use ryo_language::DiagnosticMetadata;
+use ryo_language::DiagnosticPhase;
+use ryo_language::EmbeddedMapping;
+use ryo_language::Flag;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreeImpact;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::types::FieldRequest;
+use std::borrow::{Borrow, Cow};
 
 /// How many nodes are open: zero outside the root.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,7 +36,7 @@ pub(super) struct TokenIndex(pub usize);
 
 /// The text the library reads for a file: the file's own bytes when they are UTF-8, or a copy with each byte that is not replaced.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Readable<'a>(pub std::borrow::Cow<'a, str>);
+pub(super) struct Readable<'a>(pub Cow<'a, str>);
 
 /// Which kind of string an interpolation is in, the innermost one open: what the standard names it by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,11 +55,11 @@ pub(crate) struct Said(pub String);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ParserRefusal {
     /// Where.
-    pub at: ruff_text_size::TextRange,
+    pub at: TextRange,
     /// What.
     pub said: Said,
     /// Diagnostic stage and tree impact.
-    pub metadata: ryo_language::DiagnosticMetadata,
+    pub metadata: DiagnosticMetadata,
 }
 
 /// The text of one parser diagnostic.
@@ -63,7 +83,7 @@ pub(super) struct SemanticSyntaxDiagnostic {
     /// The diagnostic text emitted by the parser.
     pub message: DiagnosticMessage,
     /// The parser-native source range.
-    pub range: ruff_text_size::TextRange,
+    pub range: TextRange,
     /// Stable provider-owned classification code.
     pub code: DiagnosticCode,
     /// The parser or validation phase that owns this diagnostic.
@@ -104,7 +124,7 @@ pub(super) struct UnclosedDelimiter(pub bool);
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub(super) struct BoundName(pub String);
 
-impl std::borrow::Borrow<str> for BoundName {
+impl Borrow<str> for BoundName {
     fn borrow(&self) -> &str {
         &self.0
     }
@@ -118,20 +138,18 @@ pub(super) struct FieldSlotIndex(pub usize);
 #[derive(Clone, Copy, Debug)]
 pub(super) struct OpenWalked<'t> {
     /// The node.
-    pub node: ruff_python_ast::AnyNodeRef<'t>,
+    pub node: AnyNodeRef<'t>,
     /// The id the walk gave it.
-    pub at: ryo_language::Position,
+    pub at: Position,
     /// Where the fields of its children start among the walk's fields.
     pub from: FieldSlotIndex,
     /// The field of its next child, when its children open in the order the fields were read.
     pub next: FieldSlotIndex,
 }
 
-/// The walker of the node table: it walks the library's tree in the order of the file, writes each node with the field it fills
-/// and the tokens between the nodes, and keeps the typed node of each id.
-pub(super) struct Walker<'b, 'w, 't> {
-    /// The table's builder.
-    pub builder: &'b mut ryo_language::FileTreeWriter<'w>,
+/// Per-walk source-order traversal state carried by `SyntaxRuffPythonParserReader` while writing
+/// a module or embedded expression into the engine's node table.
+pub(super) struct WalkState<'t> {
     /// The library's tokens, in the order of the file.
     pub tokens: &'t [RuffToken],
     /// The first token not written yet.
@@ -151,72 +169,119 @@ pub(super) struct Walker<'b, 'w, 't> {
     /// Whether the module postpones its annotations: the property the walk records on the module node.
     pub future_annotations: FutureAnnotations,
     /// Whether the module's annotations are postponed (the future import, or a stub): the timing property of the module node.
-    pub annotations_deferred: ryo_language::Flag,
+    pub annotations_deferred: Flag,
     /// Whether declarations without values bind names in this source.
-    pub declarations: crate::domain::model::types::AnnotatedDeclarations,
-    /// The typed node of each id written so far.
-    pub nodes: Vec<ruff_python_ast::AnyNodeRef<'t>>,
+    pub declarations: AnnotatedDeclarations,
     /// The parent of each id written so far; the root is its own.
-    pub parents: Vec<ryo_language::Position>,
+    pub parents: Vec<Position>,
     /// Where the subtree of each id written so far ends; a node still open ends after itself.
-    pub subtree_ends: Vec<ryo_language::Position>,
+    pub subtree_ends: Vec<Position>,
     /// The open nodes, the innermost last.
     pub open: Vec<OpenWalked<'t>>,
     /// Where the text being walked starts among the offsets the library gives: zero for a file, the start of the expression
     /// for a string read in place.
     pub origin: Offset,
     /// The node that holds the expression being walked, for the expression of a string; none for a file.
-    pub host: Option<ryo_language::Position>,
+    pub host: Option<Position>,
     /// How many annotations are open: a string literal under one stands where the language writes a type.
     pub annotating: Depth,
     /// The string literals met.
-    pub literals: Vec<crate::domain::node::types::StringSite>,
+    pub literals: Vec<StringSite>,
     /// The imported names met: the places of the aliases.
-    pub imports: Vec<ryo_language::Position>,
+    pub imports: Vec<Position>,
     /// The fields the open nodes hand their children, one run for each open node.
-    pub fields: Vec<crate::domain::node::types::ChildField<'t>>,
-    /// The names interned so far: of each node, and of each name token of the file's own tree.
-    pub names: crate::domain::model_lexical::types::WalkNames,
-    /// The file's text, when its bytes are text and this is the file's own tree: a name token's code is of its text here.
-    /// Empty for an embedded segment and for a file that is no text: their name tokens get no code.
-    pub text: ryo_language::NameText<'t>,
+    pub fields: Vec<ChildField<'t>>,
+    /// Whether the caller requested grammar field codes on emitted tree elements.
+    pub emit_fields: FieldRequest,
 }
 
 /// Decoded UTF-8 source text carried across syntax walking.
 #[derive(Clone, Debug)]
-pub(crate) struct DecodedSource<'a>(pub std::borrow::Cow<'a, str>);
+pub(crate) struct DecodedSource<'a>(pub Cow<'a, str>);
 
 /// A string the language reads as a type expression, parsed: the library's parse of it, the text its offsets are of, and where
 /// its expression is in that text.
 pub(super) struct ParsedString<'p> {
     /// The place of the string literal.
-    pub host: ryo_language::Position,
-    /// The parse.
-    pub parsed: StringParse,
+    pub host: Position,
+    /// The parse (owned so its token stream can be dropped immediately after writing the segment).
+    pub parsed: Parsed<ModExpression>,
     /// The text the parse's offsets are of: the text of the string's own tree when it is read in place, its decoded value
     /// otherwise.
-    pub text: ryo_language::NameText<'p>,
+    pub text: NameText<'p>,
     /// Where the expression starts in that text.
     pub start: Offset,
     /// Where it ends.
     pub end: Offset,
     /// How the segment's bytes map to the file's.
-    pub mapping: ryo_language::EmbeddedMapping,
+    pub mapping: EmbeddedMapping,
 }
 
-/// The library's parse of a string as a type expression.
-pub(super) enum StringParse {
-    /// Read in place: the offsets are the string's own.
-    InPlace(ruff_python_parser::typing::ParsedAnnotation),
-    /// Read from the decoded value: the string has escapes or is written in parts.
-    Decoded(ruff_python_parser::Parsed<ruff_python_ast::ModExpression>),
+/// Completed multi-round embedded walk result returned after temporary walk buffers and token
+/// streams of embedded expressions have been dropped.
+pub(super) struct EmbeddedDone {
+    /// Embedded expressions collected per round in reverse order (innermost round first).
+    pub embedded_rounds: Vec<Vec<ModExpression>>,
+    /// Total syntax nodes written across the module and all embedded segments.
+    pub node_count: Count,
+    /// Parent position of each syntax node, by node id.
+    pub parents: Vec<Position>,
+    /// Subtree end position of each syntax node, by node id.
+    pub ends: Vec<Position>,
+    /// Embedded segment descriptors in write order.
+    pub segments: Vec<EmbeddedSite>,
+    /// Whether the module postpones the evaluation of its annotations.
+    pub annotations: BindingAnnotationTiming,
+    /// What a declaration without a value does to its name.
+    pub declarations: AnnotatedDeclarations,
+    /// Syntax and lexical completeness of the walked file.
+    pub completeness: Wholeness,
+    /// Bounded reusable buffers to return to the caller after the visit.
+    pub buffers: WalkBuffers,
 }
 
 /// The text the offsets of a string's nodes are of, and how its bytes map to the file's.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct TextAround<'p> {
     /// The text.
-    pub text: ryo_language::NameText<'p>,
+    pub text: NameText<'p>,
     /// How its bytes map to the file's.
-    pub mapping: ryo_language::EmbeddedMapping,
+    pub mapping: EmbeddedMapping,
+}
+
+/// Module-prefix directives and diagnostics, checked before visiting declarations.
+pub(super) struct FutureDirectives {
+    /// Valid postponed annotation mode for this module.
+    pub(super) annotations: FutureAnnotations,
+    /// Invalid imports, appended after other semantic diagnostics.
+    pub(super) errors: Vec<SemanticSyntaxDiagnostic>,
+}
+/// Immutable per-file inputs passed into `visit_parsed`.
+pub(super) struct WalkInput<'a> {
+    /// Raw source bytes.
+    pub(super) text: ByteSlice<'a>,
+    /// Python vs stub source kind.
+    pub(super) source_kind: PythonSourceKind,
+    /// Whether the caller requested grammar field codes on emitted tree elements.
+    pub(super) emit_fields: FieldRequest,
+}
+
+/// Plain walk outputs and carried scratch buffers returned from `write_module`.
+pub(super) struct ModuleWalkOutput {
+    /// Open node end offsets carried through from `WalkBuffers`.
+    pub(super) open_ends: Vec<Offset>,
+    /// Parent position per module syntax node.
+    pub(super) parents: Vec<Position>,
+    /// Subtree end position per module syntax node.
+    pub(super) subtree_ends: Vec<Position>,
+    /// Parser refusals collected during the walk.
+    pub(super) refused: Vec<ParserRefusal>,
+    /// String literal sites discovered in the module.
+    pub(super) literals: Vec<StringSite>,
+    /// Imported alias positions discovered in the module.
+    pub(super) imports: Vec<Position>,
+    /// Reusable embedded-site scratch buffer.
+    pub(super) segments: Vec<EmbeddedSite>,
+    /// Reusable host-position scratch buffer.
+    pub(super) hosts: Vec<Position>,
 }

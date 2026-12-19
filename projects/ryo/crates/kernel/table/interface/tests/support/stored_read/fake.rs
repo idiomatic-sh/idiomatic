@@ -1,9 +1,12 @@
 //! Sendable blocks and located answer rows for the local table fixture.
 
-use crate::subject::table::service as table;
-use crate::subject::{
-    AnswerLocation, CellKind, CellWord, ColumnIndex, ColumnNumber, Count, FileRenumbering,
-    PackedColumn, RowCount, RowNumber, Shape, StoredRead, TableError, WordRenumbering,
+use crate::subject::row_lookup::types::ColumnIndex;
+use crate::subject::stored_read::interface::StoredReadServicePort;
+use crate::subject::table::errors::TableError;
+use crate::subject::table::schema::{ColumnNumber, Shape};
+use crate::subject::table::types::{
+    AnswerLocation, CellKind, CellWord, Count, FileRenumbering, Half, PackedColumn, RowCount,
+    RowNumber, WordRenumbering,
 };
 use std::sync::{Arc, OnceLock};
 
@@ -123,7 +126,7 @@ impl CountingPacked {
         columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
     ) -> Result<Self, TableError> {
         let mut columns = columns.into_iter();
-        let width = table::columns(shape).len();
+        let width = shape.as_ref().len();
         let mut payload = Vec::with_capacity(width);
         for column in 0..width {
             let descriptor = columns.next().ok_or_else(|| TableError::WrongColumnCount {
@@ -158,21 +161,18 @@ impl CountingPacked {
             home: if rows == 0 { 0.into() } else { origin },
             rows,
             payload,
-            indexes: table::columns(shape)
-                .iter()
-                .map(|_| OnceLock::new())
-                .collect(),
+            indexes: shape.as_ref().iter().map(|_| OnceLock::new()).collect(),
         })))
     }
     /// Change transfer ids into the receiving worker's ids.
     pub(crate) fn remap(self, files: FileRenumbering<'_>, words: WordRenumbering<'_>) -> Self {
-        let get = |map: &[crate::subject::Half], index: u64| {
+        let get = |map: &[Half], index: u64| {
             u64::from(u32::from(
                 map[usize::try_from(index).expect("fixture index")],
             ))
         };
         let mut block = Arc::try_unwrap(self.0).expect("exclusive packed block on receipt");
-        for (col, data) in table::columns(&block.shape).iter().zip(&mut block.payload) {
+        for (col, data) in block.shape.as_ref().iter().zip(&mut block.payload) {
             if block.rows == 0
                 || !matches!(col.kind, CellKind::File | CellKind::Node | CellKind::Symbol)
             {
@@ -211,12 +211,12 @@ impl CountingPacked {
         Self(Arc::new(block))
     }
 }
-impl StoredRead for CountingPacked {
+impl StoredReadServicePort for CountingPacked {
     fn width(&self) -> Count {
-        table::columns(&self.0.shape).len().into()
+        self.0.shape.as_ref().len().into()
     }
     fn kind(&self, column: ColumnNumber) -> CellKind {
-        table::columns(&self.0.shape)[slot(u32::from(column))].kind
+        self.0.shape.as_ref()[slot(u32::from(column))].kind
     }
     fn rows(&self) -> RowCount {
         self.0.rows.into()
@@ -232,12 +232,13 @@ pub(crate) struct CountingAnswers {
     /// The writer's boxes in admission order.
     pub data: Vec<(Box<[CellWord]>, AnswerLocation)>,
 }
-impl StoredRead for CountingAnswers {
+impl StoredReadServicePort for CountingAnswers {
     fn width(&self) -> Count {
-        (table::columns(&self.shape).len() + 2).into()
+        (self.shape.as_ref().len() + 2).into()
     }
     fn kind(&self, column: ColumnNumber) -> CellKind {
-        table::columns(&self.shape)
+        self.shape
+            .as_ref()
             .get(slot(u32::from(column)))
             .map_or(CellKind::Number, |left_value| left_value.kind)
     }

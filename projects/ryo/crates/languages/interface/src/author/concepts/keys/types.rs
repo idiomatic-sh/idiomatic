@@ -1,9 +1,18 @@
 //! Data types for retained structural key interning and expression-shape words.
 
 use rustc_hash::FxHashMap;
-use ryo_relations::Symbol;
-use ryo_table::Position;
-use ryo_tree::{FieldCode, KindBits, PropertyId};
+use ryo_relations::terms::types::Symbol;
+use ryo_table::table::types::Position;
+use ryo_tree::tree_read::types::{FieldCode, KindBits, PropertyId};
+
+/// Result of attempting to intern a complete structural key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InternedKey {
+    /// First position with the same complete word sequence.
+    Representative(Position),
+    /// Storage failed and no classes from this file may be published.
+    Refused,
+}
 
 /// Outcome of pushing one word into a `RetainedKeyIndex`'s scratch key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -63,19 +72,6 @@ pub struct RetainedKeyIndex<Class, Word> {
     pub(crate) state: KeyState,
 }
 
-impl<Class, Word> Default for RetainedKeyIndex<Class, Word> {
-    fn default() -> Self {
-        Self {
-            classes: Vec::new(),
-            words: Vec::new(),
-            records: Vec::new(),
-            buckets: FxHashMap::default(),
-            scratch: Vec::new(),
-            state: KeyState::default(),
-        }
-    }
-}
-
 /// Index into `RetainedKeyIndex::records`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct KeyRecordIndex(pub usize);
@@ -123,10 +119,41 @@ pub(crate) enum KeyState {
     /// Freshly cleared; keys have not been built for this file yet.
     #[default]
     Fresh,
+    /// A pass has started and has not yet committed every classification.
+    Building,
     /// Complete index covering every eligible occurrence.
     Complete,
     /// Syntax diagnostics prevented building shape classes.
     IncompleteSyntax,
     /// Some key could not be built or storage could not grow.
     Partial,
+}
+
+/// How to classify the key a provider just described.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyStep {
+    /// Intern the accumulated words.
+    Built,
+    /// Leave this position without a class.
+    Skipped,
+    /// The provider could not produce a complete key.
+    Refused,
+}
+
+/// Whether the caller can publish the complete set of classes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyBatch {
+    /// Each requested position was either assigned or explicitly skipped.
+    Complete,
+    /// No classes may be published from this pass.
+    Partial,
+}
+
+/// Position-indexed result of a complete reverse pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StructuralKeySlot {
+    /// The provider explicitly skipped this position.
+    Skipped,
+    /// Representative of an interned key.
+    Class(Position),
 }

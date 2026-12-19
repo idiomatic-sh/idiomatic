@@ -1,13 +1,23 @@
 //! A source file's language-defined importable module path, established by project context.
-use crate::cells::types::FileId;
-use crate::terms::types::Symbol;
-/// Optional project-produced module identity.
-#[derive(Clone, Copy, Debug)]
-pub struct ModuleIdentity;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::ModuleIdentity;
+
+/// The member whose columns this entry names and whose rows it encodes.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = ModuleIdentity;
+}
+
 /// Declare the module identity row and its real source-file key.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! module_identity {
+    (@marker) => {
+        /// Optional project-produced module identity.
+        #[derive(Clone, Copy, Debug)]
+        pub struct ModuleIdentity;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -39,4 +49,3 @@ macro_rules! module_identity {
         }
     };
 }
-module_identity!(row_types);

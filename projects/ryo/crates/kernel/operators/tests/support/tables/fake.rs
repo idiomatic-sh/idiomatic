@@ -1,11 +1,22 @@
 //! Column-backed tables for exercising the real operator kernels at their port.
-mod builder;
-use ryo_table::table::service::columns;
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead, Count, RowCount, RowNumber, Shape, StoredRead,
-    TableColumns, TableFill, TableWrite,
+use ryo_table::answer_write::interface::AnswerWriteServicePort as AnswerWrite;
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::pack_tables::interface::PackTablesServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    AnswerLocation, CellKind, CellWord, Count, DirectSlice, MatchedRows, RowCount, RowNumber,
 };
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use ryo_table::table_write::interface::TableWriteServicePort as TableWrite;
+use ryo_table::tables::interface::TablesServicePort;
+use ryo_table::tables::types::WorkerShare;
+use std::collections::HashMap;
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, OnceLock};
+mod factory;
 
 /// Fail the fixture immediately when an infallible table-port operation asks for
 /// a nonexistent row, column, identity or an exclusively retained allocation.
@@ -43,10 +54,10 @@ fn coordinate(value: usize) -> u32 {
 }
 
 /// Original row positions indexed by exact cell word.
-type Postings = std::collections::HashMap<CellWord, Vec<RowNumber>>;
+type Postings = HashMap<CellWord, Vec<RowNumber>>;
 
 /// Immutable column data whose clones preserve the original cells.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct TestTable(Arc<Contents>);
 /// Immutable columns and per-column lazy indexes shared by readers.
 #[derive(Debug)]
@@ -61,6 +72,38 @@ pub(crate) struct Contents {
     indices: OnceLock<Vec<OnceLock<Postings>>>,
     /// Distinct keys cached in ascending word order by column.
     keys: OnceLock<Vec<OnceLock<Arc<[CellWord]>>>>,
+}
+// Compare the visible table, including column names and zero-width row counts.
+// Warming an index does not alter the answer.
+impl PartialEq for Contents {
+    fn eq(&self, other: &Self) -> bool {
+        self.shape == other.shape && self.rows == other.rows && self.columns == other.columns
+    }
+}
+// Row-major literals describe numeric columns named by their zero-based position.
+impl<const HEIGHT: usize, const WIDTH: usize> PartialEq<[[u64; WIDTH]; HEIGHT]> for TestTable {
+    fn eq(&self, other: &[[u64; WIDTH]; HEIGHT]) -> bool {
+        self.0.rows == HEIGHT
+            && self.0.shape.as_ref().len() == WIDTH
+            && self
+                .0
+                .shape
+                .as_ref()
+                .iter()
+                .enumerate()
+                .all(|(index, field)| {
+                    let name = index.to_string();
+                    field.kind == CellKind::Number && field.name.as_ref() == name.as_str()
+                })
+            && self.0.columns.len() == WIDTH
+            && self.0.columns.iter().enumerate().all(|(index, column)| {
+                column.len() == HEIGHT
+                    && column
+                        .iter()
+                        .zip(other)
+                        .all(|(&cell, row)| row.get(index).copied() == Some(u64::from(cell)))
+            })
+    }
 }
 impl AsRef<Arc<Contents>> for TestTable {
     fn as_ref(&self) -> &Arc<Contents> {
@@ -94,10 +137,17 @@ fn observe<const COUNTED: bool>(call: PortCall) {
         });
     }
 }
+/// Move column buffers out of an unshared fixture without copying cell words.
+impl TryFrom<TestTable> for Vec<Vec<CellWord>> {
+    type Error = TestTable;
+    fn try_from(table: TestTable) -> Result<Self, Self::Error> {
+        Ok(Arc::try_unwrap(table.0).map_err(TestTable)?.columns)
+    }
+}
 impl TestTable {
     /// Store the file's grammar vocabulary as one physical symbol column.
     pub(crate) fn vocabulary(words: impl IntoIterator<Item = CellWord>) -> Self {
-        let shape = vec![ryo_table::ShapeColumn {
+        let shape = vec![ryo_table::table::types::ShapeColumn {
             name: String::from("word").into(),
             kind: CellKind::Symbol,
         }]
@@ -110,9 +160,13 @@ impl TestTable {
     pub(crate) fn vocabulary_words(&self) -> &[CellWord] {
         self.0.columns.first().map_or(&[], Vec::as_slice)
     }
+    /// The schema supplied when constructing this table.
+    pub(crate) fn shape(&self) -> &Shape {
+        &self.0.shape
+    }
     /// Column names in their original physical order.
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
-        columns(&self.0.shape).iter().map(|col| col.name.as_ref())
+        self.shape().as_ref().iter().map(|col| col.name.as_ref())
     }
     /// Build a fixture from complete rows, retaining the zero-width row count.
     pub(crate) fn from_rows(shape: &Shape, rows: &[&[u64]]) -> Self {
@@ -148,16 +202,30 @@ impl TestTable {
 }
 /// An independently borrowable column cursor.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct TestCursor<'a>(&'a [CellWord]);
-impl ColumnRead for TestCursor<'_> {
+pub(crate) struct TestCursor<'a, const DIRECT: bool = false>(&'a [CellWord]);
+impl<const DIRECT: bool> AsRef<[CellWord]> for TestCursor<'_, DIRECT> {
+    fn as_ref(&self) -> &[CellWord] {
+        self.0
+    }
+}
+impl<const DIRECT: bool> ColumnRead for TestCursor<'_, DIRECT> {
     fn at(&self, row: RowNumber) -> CellWord {
         *required(self.0.get(address(u32::from(row))), "requested fixture row")
     }
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        if DIRECT {
+            DirectSlice::Contiguous(self.0)
+        } else {
+            DirectSlice::Translated
+        }
+    }
 }
 /// Reader passed straight to real operators.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct TestReader<'a, const COUNTED: bool = false>(&'a Contents);
-impl<'a, const COUNTED: bool> TestReader<'a, COUNTED> {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TestReader<'a, const COUNTED: bool = false, const DIRECT: bool = false>(
+    &'a Contents,
+);
+impl<'a, const COUNTED: bool, const DIRECT: bool> TestReader<'a, COUNTED, DIRECT> {
     /// Each column has one lazy slot shared by all readers of this immutable table.
     pub(crate) fn postings(self) -> &'a [OnceLock<Postings>] {
         self.0.indices.get_or_init(|| {
@@ -167,7 +235,7 @@ impl<'a, const COUNTED: bool> TestReader<'a, COUNTED> {
         })
     }
 }
-impl<const COUNTED: bool> StoredRead for TestReader<'_, COUNTED> {
+impl<const COUNTED: bool, const DIRECT: bool> StoredRead for TestReader<'_, COUNTED, DIRECT> {
     fn width(&self) -> Count {
         self.0.columns.len().into()
     }
@@ -176,7 +244,7 @@ impl<const COUNTED: bool> StoredRead for TestReader<'_, COUNTED> {
     }
     fn kind(&self, column: ColumnNumber) -> CellKind {
         required(
-            columns(&self.0.shape).get(address(u32::from(column))),
+            self.0.shape.as_ref().get(address(u32::from(column))),
             "requested fixture column",
         )
         .kind
@@ -186,9 +254,9 @@ impl<const COUNTED: bool> StoredRead for TestReader<'_, COUNTED> {
         self.column(column).at(row)
     }
 }
-impl<const COUNTED: bool> TableColumns for TestReader<'_, COUNTED> {
+impl<const COUNTED: bool, const DIRECT: bool> TableColumns for TestReader<'_, COUNTED, DIRECT> {
     type Cursor<'c>
-        = TestCursor<'c>
+        = TestCursor<'c, DIRECT>
     where
         Self: 'c;
     fn column(&self, column: ColumnNumber) -> Self::Cursor<'_> {
@@ -223,7 +291,7 @@ impl TestWriter {
             recycled: None,
             shape: shape.clone(),
             columns: std::iter::repeat_with(Vec::new)
-                .take(columns(shape).len())
+                .take(shape.as_ref().len())
                 .collect(),
             rows: 0,
             next: 0,
@@ -246,23 +314,23 @@ impl TableWrite for TestWriter {
     fn column(&mut self, cells: Vec<CellWord>) {
         TableFill::column(self, cells);
     }
-    fn gather(&mut self, from: &impl TableColumns, rows: &[RowNumber], columns: &[ColumnNumber]) {
-        for (slot, at) in self.columns.iter_mut().zip(columns) {
-            let source = from.column(*at);
-            slot.extend(rows.iter().map(|row| source.at(*row)));
-        }
-        self.rows += rows.len();
-        self.next = columns.len();
+    fn gather(
+        &mut self,
+        columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        rows: RowCount,
+    ) {
+        self.append(columns, rows);
     }
-    fn append(&mut self, from: &impl TableColumns) {
-        let width = usize::from(from.width());
-        let rows = usize::from(from.rows());
-        for (index, slot) in self.columns.iter_mut().take(width).enumerate() {
-            let source = from.column(coordinate(index).into());
-            slot.extend((0..rows).map(|row| source.at(coordinate(row).into())));
+    fn append(
+        &mut self,
+        columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        rows: RowCount,
+    ) {
+        self.next = columns.len();
+        for (slot, values) in self.columns.iter_mut().zip(columns) {
+            slot.extend(values);
         }
-        self.rows += rows;
-        self.next = width;
+        self.rows += usize::from(rows);
     }
     fn finish(self) -> Self::Table {
         assert!(
@@ -304,8 +372,7 @@ impl TableFill for TestWriter {
     }
 }
 
-use ryo_table::{AnswerLocation, AnswerWrite, MatchedRows, RowHit, TableRead};
-impl<const COUNTED: bool> TableRead for TestReader<'_, COUNTED> {
+impl<const COUNTED: bool, const DIRECT: bool> TableRead for TestReader<'_, COUNTED, DIRECT> {
     fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
         into.clear();
         into.extend_from_slice(self.rows_of(column, key).0);
@@ -321,22 +388,8 @@ impl<const COUNTED: bool> TableRead for TestReader<'_, COUNTED> {
         });
         MatchedRows(index.get(&key).map_or(&[], Vec::as_slice))
     }
-    fn find(
-        &self,
-        column: ColumnNumber,
-        key: CellWord,
-        mut hit: impl FnMut(RowNumber) -> RowHit,
-    ) -> RowHit {
-        if self
-            .rows_of(column, key)
-            .0
-            .iter()
-            .any(|row| hit(*row) == RowHit::Hit)
-        {
-            RowHit::Hit
-        } else {
-            RowHit::Miss
-        }
+    fn find(&self, column: ColumnNumber, key: CellWord) -> impl Iterator<Item = RowNumber> + '_ {
+        self.rows_of(column, key).0.iter().copied()
     }
 }
 impl StoredRead for TestTable {
@@ -367,11 +420,11 @@ impl AnswerWrite for TestWriter {
 }
 /// Column-backed store for actual operator timing, allocation and semantic checks.
 #[derive(Default)]
-pub(crate) struct Store<const COUNTED: bool = false> {
+pub(crate) struct Store<const COUNTED: bool = false, const DIRECT: bool = false> {
     /// Uniquely owned table buffers available for the next writer.
     free: Vec<Arc<Contents>>,
     /// Number of requests for the distinct key list.
-    key_reads: std::sync::atomic::AtomicUsize,
+    key_reads: AtomicUsize,
 }
 /// Build one column's equality postings in encounter order.
 fn index(column: &[CellWord]) -> Postings {
@@ -392,9 +445,16 @@ pub(crate) struct DistinctKeys {
     /// Next value yielded to the caller.
     offset: usize,
 }
-impl<const COUNTED: bool> ryo_table::StoreFactory for Store<COUNTED> {
+impl<const COUNTED: bool, const DIRECT: bool> TablesServicePort for Store<COUNTED, DIRECT> {
     type Store = Self;
-    fn worker(&self, _: ryo_table::WorkerShare) -> Self {
+    fn packed<'a>(&self, packed: &'a TestTable) -> impl StoredRead + 'a + use<'a, COUNTED, DIRECT>
+    where
+        Self: 'a,
+    {
+        PackTablesServicePort::packed(self, packed)
+    }
+
+    fn worker(&self, _: WorkerShare) -> Self {
         Self::default()
     }
 }
