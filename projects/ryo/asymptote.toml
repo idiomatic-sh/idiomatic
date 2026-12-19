@@ -294,8 +294,8 @@ timeout-seconds = 7200
 id = "memory-allocation"
 groups = ["memory", "pr", "pr-test"]
 # Deterministic DHAT heap allocation counters (`total-blocks` and `max-bytes`, zero wall-clock timing noise)
-# across all eight isolated `idiomatic-sh-ryo-engine` allocation suites, emitted as Asymptote BMF JSON.
-run = ["bash", "-c", "set -o pipefail; cargo test --locked --package idiomatic-sh-ryo-engine --all-features --test allocations -- --test-threads=1 --nocapture | python3 ../../ci/scripts/checks/dhat_bmf.py --marker RYO_DHAT_BMF --count 8"]
+# across all fifteen isolated `idiomatic-sh-ryo-engine` allocation suites, emitted as Asymptote BMF JSON.
+run = ["bash", "-c", "set -o pipefail; cargo test --locked --package idiomatic-sh-ryo-engine --all-features --test allocations -- --test-threads=1 --nocapture | python3 ../../ci/scripts/checks/dhat_bmf.py --marker RYO_DHAT_BMF --count 15"]
 output = "bmf"
 tolerance-percent = { total-blocks = 5, max-bytes = 5 }
 timeout-seconds = 3600

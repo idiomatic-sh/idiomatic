@@ -14,6 +14,7 @@ use super::types::{
 use crate::answers::types::{AbsentWord, AnswerWordsIndex};
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::scan::concepts::catalog_snapshot::interface::CatalogSnapshotServicePort as Catalog;
+use crate::scan::concepts::catalog_snapshot::types::CapturedShape;
 use crate::scan::concepts::crossing_origins::interface::CrossingOriginsServicePort;
 use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
@@ -1214,6 +1215,19 @@ fn finish_shared_scan<P>(
     accum: PreparedTargetAccumulator<P>,
     ungrouped_refusals: BTreeMap<HostSource, FileRefusal>,
 ) -> SharedScan<'_, P> {
+    for group in accum.groups.values() {
+        for &rel in &group.upfront_index.relations {
+            let _warmed = CapturedShape::from((&snapshot, rel));
+        }
+        let plan = BoundPlanView::from(&group.bound).0;
+        let node_count = usize::from(PreparedOverview::from(plan).node_count);
+        for idx in 0_usize..node_count {
+            let node_id = PlanNodeId::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            for direct in RelationInputs::from((plan, node_id)) {
+                let _warmed = CapturedShape::from((&snapshot, direct.relation));
+            }
+        }
+    }
     let vocabularies = inputs
         .languages
         .iter()
@@ -1486,7 +1500,7 @@ where
             let _old = self.core.groups.insert(
                 key,
                 GroupWorkerState {
-                    buffers,
+                    buffers: Box::new(buffers),
                     dictionary,
                     fact_cache: FileFactCache::from(opener.rel_count),
                     file_word_cache: WordTranslationCache::default(),

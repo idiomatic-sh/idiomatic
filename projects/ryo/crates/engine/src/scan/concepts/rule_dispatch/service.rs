@@ -1056,7 +1056,7 @@ where
         let mut locate = |span| (this.locate)(span, this.loop_ctx.source_bytes);
         let res = <<Owner::Eval as RuleEvalServicePort<S, Owner::Kit>>::Publisher as AnswersServicePort>::Locations::from((
             this.owner.eval().publisher(),
-            &mut wg.buffers,
+            &mut *wg.buffers,
             &mut locate,
         ))
         .publish_locations(&mut wg.answer_words, &ctx);

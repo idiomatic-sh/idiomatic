@@ -4,7 +4,7 @@ use super::super::types::{
     CatalogFillRequest, FactCacheLog, FillTiming, LazyFillState, RefusalSlot, RelationCoverage,
     RelationSlot, WordSlice,
 };
-use crate::scan::concepts::catalog_snapshot::types::{CapturedName, CatalogView};
+use crate::scan::concepts::catalog_snapshot::types::{CapturedName, CapturedShape, CatalogView};
 use crate::scan::concepts::file_relations::types::{
     CatalogFillMeta, CatalogSnapshot, ExtentBounds,
 };
@@ -29,8 +29,8 @@ pub(super) fn relation_shape<'a>(
     relation: Relation,
     fallback: &'a Shape,
 ) -> &'a Shape {
-    CatalogView::from((catalog, relation))
-        .shape
+    CapturedShape::from((catalog, relation))
+        .0
         .unwrap_or(fallback)
 }
 

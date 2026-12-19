@@ -9,7 +9,7 @@ use super::types::{
 };
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
-use crate::scan::concepts::catalog_snapshot::types::CatalogView;
+use crate::scan::concepts::catalog_snapshot::types::CapturedShape;
 use crate::scan::constants::{
     SOFT_CAP_BASE_WORD_CACHE, SOFT_CAP_OWN_WORD_CACHE, WRONG_NAMED_TABLE_COUNT,
 };
@@ -536,8 +536,8 @@ impl<
         run_words: &mut Dictionary,
     ) -> EngineFillResult<S::Table> {
         let empty_shape = Shape::from(Vec::new());
-        let shape = CatalogView::from((catalog, req.relation))
-            .shape
+        let shape = CapturedShape::from((catalog, req.relation))
+            .0
             .unwrap_or(&empty_shape);
         let prepared = self.buffers.prepare(shape);
         let file_word = CellWord::from(u64::from(u32::from(req.file_id)));

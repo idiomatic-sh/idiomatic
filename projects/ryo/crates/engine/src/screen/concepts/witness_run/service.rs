@@ -38,8 +38,8 @@ use crate::screen::concepts::word_patterns::types::{
 };
 use crate::screen::interface::ScreenFileServicePort;
 use crate::screen::types::{
-    DomainDemand, NodeSet, PositionWords, ProjectionCoverage, ScreenCount, ScreenOutcome,
-    ScreenPoint, ScreenScratch, Screens, Verdict,
+    DomainDemand, ExactMaskRange, NodeSet, PositionWords, ProjectionCoverage, ScreenCount,
+    ScreenOutcome, ScreenPoint, ScreenScratch, Screens, Verdict,
 };
 use DomainMemoAnswer as Ans;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
@@ -1648,7 +1648,8 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
     ) -> Presence {
         let program = &screens.program;
         let prog_state = program;
-        let mut masks = Vec::with_capacity(plan.roots.len());
+        let start = usize::from(self.buffers.exact_masks_len);
+        let mut cursor = start;
         for root_idx in &plan.roots {
             let Ok(cert_pos) = prog_state
                 .exact
@@ -1685,7 +1686,14 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
                 Some(DomainMemoAnswer::Nodes {
                     mask,
                     precision: DomainPrecision::Exact,
-                }) => masks.push(mask.clone()),
+                }) => {
+                    if let Some(slot) = self.buffers.exact_masks.get_mut(cursor) {
+                        slot.clone_from(mask);
+                    } else {
+                        self.buffers.exact_masks.push(mask.clone());
+                    }
+                    cursor = cursor.saturating_add(1_usize);
+                }
                 Some(
                     DomainMemoAnswer::Nodes {
                         precision: DomainPrecision::Approximate,
@@ -1699,7 +1707,14 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
                 }
             }
         }
-        let _old = self.buffers.exact.insert(binding, masks);
+        self.buffers.exact_masks_len = Count::from(cursor);
+        let _old = self.buffers.exact.insert(
+            binding,
+            ExactMaskRange {
+                start: Count::from(start),
+                end: Count::from(cursor),
+            },
+        );
         Presence::Present
     }
     fn evaluate_uncut_roots(
@@ -1837,6 +1852,7 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
         let prog_state = &screens.program;
         self.buffers.absent.clear();
         self.buffers.exact.clear();
+        self.buffers.exact_masks_len = Count::from(0_usize);
         self.buffers.eval.reset_file(
             Count::from(prog_state.needs.len()),
             Count::from(prog_state.domains.len()),

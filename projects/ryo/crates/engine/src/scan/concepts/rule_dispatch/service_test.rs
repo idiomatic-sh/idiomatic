@@ -45,7 +45,9 @@ use crate::screen::interface::{
     ScreenCleanupServicePort, ScreenFileServicePort, ScreenPreparationServicePort,
     ScreenServicePort as Screen, ScreenSessionServicePort,
 };
-use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
+use crate::screen::types::{
+    ExactMaskRange, ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict,
+};
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::author::types::{RootPath, SourcePath};
@@ -905,9 +907,14 @@ fn dispatch_turns(
         .get_mut(&key)
         .expect("opened group")
         .screen_scratch;
+    scratch.exact_masks.push(WitnessBitMask::default());
+    scratch.exact_masks_len = Count::from(1_usize);
     let _previous_mask = scratch.exact.insert(
         BindingNumber(Count::from(0_usize)),
-        vec![WitnessBitMask::default()],
+        ExactMaskRange {
+            start: Count::from(0_usize),
+            end: Count::from(1_usize),
+        },
     );
     let _previous_absence = scratch
         .absent

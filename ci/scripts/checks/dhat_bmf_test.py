@@ -42,25 +42,25 @@ def test_configured_allocation_filter_checks_every_row_before_emitting_bmf():
         return subprocess.run(
             filter_command,
             cwd=root,
-            input=f"running 8 tests\n{output}test result: ok\n",
+            input=f"running 15 tests\n{output}test result: ok\n",
             capture_output=True,
             text=True,
             check=False,
         )
 
     records = "".join(
-        f"RYO_DHAT_BMF\tscan/{i}\tmax-bytes=91\ttotal-blocks={i}\n" for i in range(8)
+        f"RYO_DHAT_BMF\tscan/{i}\tmax-bytes=91\ttotal-blocks={i}\n" for i in range(15)
     )
     valid = parse(records)
     assert valid.returncode == 0, valid.stderr
     assert json.loads(valid.stdout) == {
         f"scan/{i}": {"total-blocks": {"value": i}, "max-bytes": {"value": 91}}
-        for i in range(8)
+        for i in range(15)
     }
     incomplete = parse(records.rsplit("RYO_DHAT_BMF", 1)[0])
     assert incomplete.returncode != 0
     assert not incomplete.stdout
-    assert "expected 8 DHAT benchmarks, got 7" in incomplete.stderr
+    assert "expected 15 DHAT benchmarks, got 14" in incomplete.stderr
     invalid = parse(records.replace("max-bytes=91\t", "", 1))
     assert invalid.returncode != 0
     assert not invalid.stdout

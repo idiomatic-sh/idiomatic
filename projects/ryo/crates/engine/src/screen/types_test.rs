@@ -4,7 +4,7 @@ use super::concepts::exact::types::{LocationColumn, Proof};
 use super::concepts::witness_run::types::TaggedSlot;
 use super::interface::ScreenCleanupServicePort as _;
 use super::types::{
-    Availability, LocatedNodesIter, NodeSet, Numbering, Occupancy, RootColumnsIter,
+    Availability, ExactMaskRange, LocatedNodesIter, NodeSet, Numbering, Occupancy, RootColumnsIter,
     ScreenRequirements, ScreenResults, ScreenScratch, Screens, Verdict,
 };
 use crate::screen::concepts::compile::constants::{DOMAIN_EMPTY, NEED_EMPTY};
@@ -119,9 +119,15 @@ fn worker_cleanup_forgets_file_results_and_only_invalidates_ephemeral_words() {
     ];
     assert_eq!(&scratch[binding], &[Presence::Present]);
     let capacity = scratch.eval.tag_cache.slots.capacity();
-    let _old_masks = scratch
-        .exact
-        .insert(binding, vec![WitnessBitMask::default()]);
+    scratch.exact_masks.push(WitnessBitMask::default());
+    scratch.exact_masks_len = Count::from(1_usize);
+    let _old_masks = scratch.exact.insert(
+        binding,
+        ExactMaskRange {
+            start: Count::from(0_usize),
+            end: Count::from(1_usize),
+        },
+    );
     scratch.eval.literal_positions.scanned_delta = Count::from(3_usize);
     scratch.eval.distinct_pairs = Count::from(4_usize);
     screening::cleanup(&screening::new_screen_service(), &mut scratch).end_file_and_shrink();
@@ -193,7 +199,15 @@ fn uncertified_root_keeps_the_next_certificates_mask_aligned() {
         mask.extend([Position::from(position)]);
         mask
     });
-    let _prior_masks = scratch.exact.insert(binding, Vec::from(masks));
+    scratch.exact_masks.extend(masks);
+    scratch.exact_masks_len = Count::from(scratch.exact_masks.len());
+    let _prior_masks = scratch.exact.insert(
+        binding,
+        ExactMaskRange {
+            start: Count::from(0_usize),
+            end: scratch.exact_masks_len,
+        },
+    );
     let mut results = LocatedNodesIter::from((&scratch, &screens, binding));
     let certified = results.next().expect("second root has a certificate");
     assert_eq!(certified.columns, &[LocationColumn::Node]);

@@ -368,6 +368,7 @@ impl<I: Instruments, F: ScreenFileServicePort> ClauseEvaluationServicePort
         }
         self.buffers.absent.clear();
         self.buffers.exact.clear();
+        self.buffers.exact_masks_len = Count::from(0_usize);
     }
 
     /// Applies the contents exclusion decision for one binding and returns whether it survives.

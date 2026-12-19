@@ -355,7 +355,9 @@ fn make_lazy_check_group_and_worker(
         requirement_programs: Count::from(0_usize),
     };
     let worker_group = GroupWorkerState::<Store, _> {
-        buffers: service_test::worker(factory.worker(WorkerShare(Count::from(1_usize)))),
+        buffers: Box::new(service_test::worker(
+            factory.worker(WorkerShare(Count::from(1_usize))),
+        )),
         dictionary: service_test::dictionaries(Off).layer(&FrozenDictionary::default()),
         fact_cache: FileFactCache::from(Count::from(service_test::catalog(Off).all().len())),
         file_word_cache: WordTranslationCache::default(),

@@ -8,7 +8,9 @@ use crate::answers::types::{AbsentWord, AnswerPlace};
 use crate::file_visit::types::{FileDemand, FrozenScan, GroupKey, ReleaseTurn, ScanScratch};
 use crate::project_tables::interface::{FileTablesServicePort as _, ProjectTablesServicePort};
 use crate::project_tables::types::FileTablesRequest;
-use crate::scan::concepts::catalog_snapshot::types::{CapturedExtent, CapturedName, CatalogView};
+use crate::scan::concepts::catalog_snapshot::types::{
+    CapturedExtent, CapturedName, CapturedShape, CatalogView,
+};
 use crate::scan::concepts::crossing_origins::interface::{
     CrossingOriginsServicePort, CrossingTablesServicePort as _,
 };
@@ -1869,7 +1871,7 @@ where
             .collect();
         let mut fillers = Vec::with_capacity(wanted.len());
         for &rel in &wanted {
-            let Some(shape) = CatalogView::from((catalog, rel)).shape else {
+            let Some(shape) = CapturedShape::from((catalog, rel)).0 else {
                 continue;
             };
             let prepared = worker_group.buffers.writes().prepare(shape);
@@ -1899,7 +1901,7 @@ where
                 .unwrap_or_else(|| RelationName::from(String::new()));
             match filler.filled() {
                 Ok(validated) => {
-                    let table = worker_group.buffers.as_ref().bound(&validated);
+                    let table = (*worker_group.buffers).as_ref().bound(&validated);
                     tables_list.push(NamedEntry {
                         relation: rel_name,
                         value: table,

@@ -1,6 +1,6 @@
 //! Freeze catalog shape and syntax metadata once for sharing across all workers.
 use super::interface::CatalogSnapshotServicePort;
-use super::types::{CapturedExtent, CapturedName, CatalogView};
+use super::types::{CapturedExtent, CapturedName, CapturedShape, CatalogView};
 use crate::scan::concepts::file_relations::types::{
     CatalogRelationInfo, CatalogSnapshot, EngineRelationKind,
 };
@@ -19,6 +19,7 @@ use ryo_relations::cells::interface::RelationsItem as _;
 use ryo_relations::description::types::RelationName;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
+use std::sync::OnceLock;
 /// Classifies an engine filesystem relation from its typed catalog item and column kinds
 /// without naming `Relation::*` variants or reaching for concrete `DescriptionService`.
 fn classify_engine_relation(relation: Relation, kinds: &[CellKind]) -> Option<EngineRelationKind> {
@@ -90,15 +91,6 @@ impl<Cat: Catalog, I: Instruments> CatalogSnapshotServicePort for CatalogSnapsho
                     let tree_reading = catalog.tree_reading(rel);
                     let column_names: Box<[NameRef<'static>]> =
                         cols.iter().map(|&col| catalog.column_name(col)).collect();
-                    let shape_cols: Vec<ShapeColumn> = cols
-                        .iter()
-                        .map(|&col| ShapeColumn {
-                            name: ColumnName::from(
-                                <&str>::from(catalog.column_name(col)).to_owned(),
-                            ),
-                            kind: catalog.kind(col),
-                        })
-                        .collect();
                     let (extent_included, extent_excluded) = match fact_form {
                         FactForm::NodeTable(extent) => (
                             Some(catalog.effective_extent(extent, Expansions::Included)),
@@ -120,7 +112,7 @@ impl<Cat: Catalog, I: Instruments> CatalogSnapshotServicePort for CatalogSnapsho
                             extent_included,
                             extent_excluded,
                             engine_kind,
-                            shape: Shape::from(shape_cols),
+                            shape: OnceLock::new(),
                         },
                     );
                 }
@@ -134,8 +126,8 @@ impl<Cat: Catalog, I: Instruments> CatalogSnapshotServicePort for CatalogSnapsho
     }
 }
 
-impl<'a> From<(&'a CatalogSnapshot, Relation)> for CatalogView<'a> {
-    fn from((catalog, relation): (&'a CatalogSnapshot, Relation)) -> Self {
+impl From<(&CatalogSnapshot, Relation)> for CatalogView {
+    fn from((catalog, relation): (&CatalogSnapshot, Relation)) -> Self {
         let entry = catalog.by_relation.get(&relation);
         Self {
             number: entry.map_or(Count::from(usize::MAX), |relation_info| {
@@ -147,9 +139,27 @@ impl<'a> From<(&'a CatalogSnapshot, Relation)> for CatalogView<'a> {
                 relation_info.tree_reading
             }),
             engine_kind: entry.and_then(|relation_info| relation_info.engine_kind),
-            shape: entry.map(|relation_info| &relation_info.shape),
             fact_form: entry.map(|relation_info| relation_info.fact_form),
         }
+    }
+}
+
+impl<'a> From<(&'a CatalogSnapshot, Relation)> for CapturedShape<'a> {
+    fn from((catalog, relation): (&'a CatalogSnapshot, Relation)) -> Self {
+        Self(catalog.by_relation.get(&relation).map(|relation_info| {
+            relation_info.shape.get_or_init(|| {
+                let cols: Vec<ShapeColumn> = relation_info
+                    .column_names
+                    .iter()
+                    .zip(relation_info.kinds.iter().copied())
+                    .map(|(&name, kind)| ShapeColumn {
+                        name: ColumnName::from(<&str>::from(name).to_owned()),
+                        kind,
+                    })
+                    .collect();
+                Shape::from(cols)
+            })
+        }))
     }
 }
 

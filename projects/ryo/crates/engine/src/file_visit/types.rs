@@ -239,8 +239,9 @@ pub struct GroupWorkerState<S, Exec: RunServicePort<S>>
 where
     S: Tables,
 {
-    /// Worker evaluator buffers bound to this group's merged `PreparedProgram`.
-    pub(crate) buffers: Exec,
+    /// Worker evaluator buffers bound to this group's merged `PreparedProgram` (boxed to keep
+    /// `BTreeMap<GroupKey, GroupWorkerState>` leaf nodes small).
+    pub(crate) buffers: Box<Exec>,
     /// Mutable run dictionary seeded from `PreparedGroup::dictionary`.
     pub(crate) dictionary: Dictionary,
     /// Reusable per-file fact cache sized to catalog length.

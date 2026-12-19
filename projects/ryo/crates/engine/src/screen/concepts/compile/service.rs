@@ -91,6 +91,9 @@ const INLINE_CONSUMED_TESTS: usize = 16_usize;
 /// Stack capacity for inline asked-first relations in `collect_asked_first`.
 const INLINE_ASKED_RELATIONS: usize = 8_usize;
 
+/// Initial slot reservation for compiled witness domains, needs, edges, and syntax-only flags.
+const INITIAL_WITNESS_CAPACITY: usize = 16_usize;
+
 impl WitnessProgram {
     /// Constructs an empty witness program containing only canonical `Any` and `Empty` slots.
     #[must_use = "Use the empty WitnessProgram when no rules are admitted."]
@@ -234,8 +237,30 @@ impl CompileState {
     /// Initializes fresh per-compilation state seeded with `scope_tag`.
     #[must_use = "Pass CompileState into CompileService methods to build a WitnessProgram."]
     pub(crate) fn with_scope(scope_tag: ScopeTag) -> Self {
-        let mut program = WitnessProgram::empty();
-        program.scope_tag = scope_tag;
+        let mut domains = Vec::with_capacity(INITIAL_WITNESS_CAPACITY);
+        domains.push(ScreenDomain::Any);
+        domains.push(ScreenDomain::Empty);
+        let mut needs = Vec::with_capacity(INITIAL_WITNESS_CAPACITY);
+        needs.push(ScreenNeed::Any);
+        needs.push(ScreenNeed::Empty);
+        let mut edges = Vec::with_capacity(INITIAL_WITNESS_CAPACITY);
+        edges.push(None);
+        edges.push(None);
+        let mut syntax_only = Vec::with_capacity(INITIAL_WITNESS_CAPACITY);
+        syntax_only.push(SyntaxOnlyFlag::SyntaxOnly);
+        syntax_only.push(SyntaxOnlyFlag::SyntaxOnly);
+        let program = WitnessProgram {
+            domains,
+            needs,
+            facts: Vec::new(),
+            patterns: Vec::new(),
+            roots: Vec::new(),
+            exact: Vec::new(),
+            edges,
+            syntax_only,
+            by_binding: FxHashMap::default(),
+            scope_tag,
+        };
         Self {
             program,
             fact_by_relation: FxHashMap::default(),

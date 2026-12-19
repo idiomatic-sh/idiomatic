@@ -17,6 +17,7 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
 use ryo_table::table::types::{CellKind, Count, Half, ReservedWords};
+use std::sync::OnceLock;
 
 /// Classification of the five built-in engine filesystem relations without naming enum variants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -56,8 +57,8 @@ pub struct CatalogRelationInfo {
     pub(crate) extent_excluded: Option<NodeExtent>,
     /// Built-in engine filesystem relation classification, if any.
     pub(crate) engine_kind: Option<EngineRelationKind>,
-    /// Pre-built table [`Shape`] matching `columns`.
-    pub(crate) shape: Shape,
+    /// Pre-built table [`Shape`] matching `columns`, initialized lazily on first access.
+    pub(crate) shape: OnceLock<Shape>,
 }
 
 /// Snapshot of static catalog metadata captured once during `share` from the injected `Catalog`.

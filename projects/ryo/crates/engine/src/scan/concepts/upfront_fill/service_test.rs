@@ -298,17 +298,7 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
     );
     let group = make_group(bound, LanguageWalkSnapshot::default());
     let stores = Store::default();
-    let mut worker_group = GroupWorkerState {
-        buffers: service_test::worker(stores.worker(WorkerShare(Count::from(1_usize)))),
-        dictionary: service_test::dictionaries(Off).layer(&FrozenDictionary::default()),
-        fact_cache: FileFactCache::from(Count::from(service_test::catalog(Off).all().len())),
-        file_word_cache: WordTranslationCache::default(),
-        named_word_cache: WordTranslationCache::default(),
-        reserved: fake_store::table(Off).reserved_words(CellWord::from(0_u64)),
-        answer_words: AnswerWordsIndex::default(),
-        screen_scratch: ScreenScratch::default(),
-        lines_interned: Presence::Absent,
-    };
+    let mut worker_group = make_worker_group(&stores);
     let entries = [GroupRuleEntry {
         rule_index: Count::from(0_usize),
         binding: binding_num,
@@ -365,7 +355,9 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
 
 fn make_worker_group(stores: &Store) -> GroupWorkerState<Store, impl RunServicePort<Store>> {
     GroupWorkerState {
-        buffers: service_test::worker(stores.worker(WorkerShare(Count::from(1_usize)))),
+        buffers: Box::new(service_test::worker(
+            stores.worker(WorkerShare(Count::from(1_usize))),
+        )),
         dictionary: service_test::dictionaries(Off).layer(&FrozenDictionary::default()),
         fact_cache: FileFactCache::from(Count::from(service_test::catalog(Off).all().len())),
         file_word_cache: WordTranslationCache::default(),

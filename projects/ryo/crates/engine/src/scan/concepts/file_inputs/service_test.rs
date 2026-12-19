@@ -9,7 +9,7 @@ use super::types::{
     CatalogFillRequest, FileFactCache, FileInputs, FileResources, FillTiming, LazyFillState,
     LentProvider, ProviderLoan, RefusalSlot, RelationCoverage, RunWordsView,
 };
-use crate::scan::concepts::catalog_snapshot::types::CatalogView;
+use crate::scan::concepts::catalog_snapshot::types::CapturedShape;
 use crate::scan::concepts::fact_access::service_test::RefusingFile;
 use crate::scan::concepts::file_inputs::types::FailedRelations;
 use crate::scan::concepts::file_relations::types::{
@@ -695,8 +695,8 @@ fn prepare_supply_tree_plan(
     snapshot: &CatalogSnapshot,
     dict: &mut Dictionary,
 ) -> (BoundPrograms, PlanNodeId) {
-    let st_shape = CatalogView::from((snapshot, Relation::SyntaxTree))
-        .shape
+    let st_shape = CapturedShape::from((snapshot, Relation::SyntaxTree))
+        .0
         .expect("syntax-tree shape")
         .clone();
     let col_ordinals: Vec<ColumnNumber> = (0_usize..Shape::as_ref(&st_shape).len())
@@ -842,8 +842,8 @@ fn build_embedded_expansion_tree_and_bound(
         sink.leave_node(3_u32.into());
         let _finished = sink.finished();
     }
-    let sem_shape = CatalogView::from((snapshot, Relation::SemanticSyntax))
-        .shape
+    let sem_shape = CapturedShape::from((snapshot, Relation::SemanticSyntax))
+        .0
         .expect("semantic-syntax shape")
         .clone();
     let col_ordinals: Vec<ColumnNumber> = (0_usize..Shape::as_ref(&sem_shape).len())
@@ -1211,8 +1211,8 @@ fn build_two_rule_column_bound(
     cols_rule_a: &[ColumnNumber],
     cols_rule_b: &[ColumnNumber],
 ) -> BoundPrograms {
-    let fn_shape = CatalogView::from((snapshot, rel))
-        .shape
+    let fn_shape = CapturedShape::from((snapshot, rel))
+        .0
         .expect("Function shape")
         .clone();
     let calls = [

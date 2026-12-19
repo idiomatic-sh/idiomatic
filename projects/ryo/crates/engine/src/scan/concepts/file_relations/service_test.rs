@@ -10,7 +10,7 @@ use super::types::{
 };
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
-use crate::scan::concepts::catalog_snapshot::types::CatalogView;
+use crate::scan::concepts::catalog_snapshot::types::{CapturedShape, CatalogView};
 use crate::scan::errors::{FileRefusal, ProviderFault};
 use crate::scan::service_test;
 use crate::scan::service_test::fake_store::Store;
@@ -168,8 +168,8 @@ fn catalog_snapshot_discovers_all_five_engine_relations_and_shapes() {
     let mut kinds = Vec::new();
     for &rel in service_test::catalog(Off).all() {
         if let Some(kind) = CatalogView::from((&snapshot, rel)).engine_kind {
-            let shape = CatalogView::from((&snapshot, rel))
-                .shape
+            let shape = CapturedShape::from((&snapshot, rel))
+                .0
                 .expect("captured shape");
             assert_ne!(Shape::as_ref(shape), []);
             kinds.push(kind);

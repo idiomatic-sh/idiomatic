@@ -575,6 +575,10 @@ impl<P, D, C, W, Compiler, Certificates, I> ScreenCleanupServicePort
         clear_cap!(eval.active_bindings, SOFT_CAP_ACTIVE_BINDINGS);
         clear_cap!(buffers.absent, SOFT_CAP_VERDICT_MAPS);
         clear_cap!(buffers.exact, SOFT_CAP_VERDICT_MAPS);
+        buffers.exact_masks_len = Count::from(0_usize);
+        if buffers.exact_masks.capacity() > SOFT_CAP_VERDICT_MAPS {
+            clear_cap!(buffers.exact_masks, SOFT_CAP_VERDICT_MAPS);
+        }
         clear_cap!(buffers.symbol_word_cache, SOFT_CAP_LITERAL_PREVIOUS);
         buffers.non_ascii_bare_word = NonAsciiBareWord::Absent;
     }
@@ -682,7 +686,15 @@ impl Index<BindingNumber> for ScreenScratch {
 
 impl<'a> From<(&'a ScreenScratch, &'a Screens, BindingNumber)> for LocatedNodesIter<'a> {
     fn from((state, screens, binding): (&'a ScreenScratch, &'a Screens, BindingNumber)) -> Self {
-        let masks = state.exact.get(&binding).map_or(&[][..], Vec::as_slice);
+        let masks = state
+            .exact
+            .get(&binding)
+            .and_then(|range| {
+                state
+                    .exact_masks
+                    .get(usize::from(range.start)..usize::from(range.end))
+            })
+            .unwrap_or(&[][..]);
         let roots = screens
             .program
             .by_binding

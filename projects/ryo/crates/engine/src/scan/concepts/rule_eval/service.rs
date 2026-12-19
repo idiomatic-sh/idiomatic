@@ -524,7 +524,7 @@ where
             match self.worker_group.buffers.table(node) {
                 NodeTable::Empty => return Ok(CutStep::Empty),
                 NodeTable::Materialized(table) => {
-                    let rows = self.worker_group.buffers.as_ref().read(&table).rows();
+                    let rows = (*self.worker_group.buffers).as_ref().read(&table).rows();
                     return Ok(CutStep::Materialized(MaterializedCut { table, rows }));
                 }
                 NodeTable::Absent => {}
@@ -540,7 +540,7 @@ where
         eval_node_frame!(
             owner,
             ctx,
-            &mut worker_group.buffers,
+            &mut *worker_group.buffers,
             &mut worker_group.fact_cache,
             &mut worker_group.dictionary,
             &worker_group.reserved,
@@ -573,7 +573,7 @@ where
             lent,
             locate,
         } = self;
-        let buffers = &mut worker_group.buffers;
+        let buffers = &mut *worker_group.buffers;
         let fact_cache = &mut worker_group.fact_cache;
         let dictionary = &mut worker_group.dictionary;
         let reserved = &worker_group.reserved;

@@ -12,7 +12,7 @@ use crate::completeness::types::IncompleteScope;
 use crate::file_visit::types::{
     GroupWorkerState, PreparedGroup, ReleaseSchedule, UpfrontRelationIndex,
 };
-use crate::scan::concepts::catalog_snapshot::types::CatalogView;
+use crate::scan::concepts::catalog_snapshot::types::CapturedShape;
 use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::fact_access::service_test::RefusingFile;
 use crate::scan::concepts::file_inputs::interface::FileInputsServicePort;
@@ -256,7 +256,7 @@ fn locate_answer_rows_resolves_span_and_node_columns() {
     let walk = LanguageWalkSnapshot::default();
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut worker_group = GroupWorkerState {
-        buffers,
+        buffers: Box::new(buffers),
         dictionary: service_test::dictionaries(Off).layer(&FrozenDictionary::default()),
         fact_cache: FileFactCache::from(Count::from(service_test::catalog(Off).all().len())),
         file_word_cache: WordTranslationCache::default(),
@@ -425,11 +425,11 @@ fn prepare_antijoin_plan(right_input: PlanInput<'_>) -> (PreparedProgram, PlanNo
         shape.clone(),
     );
     let right_shape = if let PlanInput::Catalog { relation, .. } = right_input {
-        CatalogView::from((
+        CapturedShape::from((
             &crate::scan::concepts::catalog_snapshot::service_test::snapshot(),
             relation,
         ))
-        .shape
+        .0
         .expect("catalog source shape")
         .clone()
     } else {
@@ -528,7 +528,9 @@ fn with_antijoin<Exec>(
     let factory = Store::default();
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut worker_group = GroupWorkerState {
-        buffers: make_worker(factory.worker(WorkerShare(Count::from(1_usize)))),
+        buffers: Box::new(make_worker(
+            factory.worker(WorkerShare(Count::from(1_usize))),
+        )),
         dictionary: service_test::dictionaries(Off).layer(&FrozenDictionary::default()),
         fact_cache: FileFactCache::from(Count::from(service_test::catalog(Off).all().len())),
         file_word_cache: WordTranslationCache::default(),
@@ -812,7 +814,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
                 panic!("complete antijoin table lost when leaving the restricted frame");
             };
             assert_eq!(
-                worker_group.buffers.as_ref().read(&original).rows(),
+                (*worker_group.buffers).as_ref().read(&original).rows(),
                 RowCount::from(1_usize)
             );
 

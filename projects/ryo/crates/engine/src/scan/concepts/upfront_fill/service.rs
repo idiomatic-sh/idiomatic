@@ -2,8 +2,7 @@
 use super::interface::{GroupFillServicePort, GroupSyncServicePort};
 use super::types::{FillStage, UpfrontFillContext};
 use crate::project_tables::interface::WitnessServicePort;
-use crate::scan::concepts::catalog_snapshot::types::CapturedName;
-use crate::scan::concepts::catalog_snapshot::types::CatalogView;
+use crate::scan::concepts::catalog_snapshot::types::{CapturedName, CapturedShape, CatalogView};
 use crate::scan::concepts::file_inputs::interface::{
     CatalogFillServicePort as _, FileCacheServicePort as _, FileInputsServicePort,
 };
@@ -478,8 +477,8 @@ impl<W: FileInputsServicePort, I: Instruments, S: Tables, R: RunServicePort<S>> 
                 {
                     continue;
                 }
-                let shape = CatalogView::from((catalog, rel))
-                    .shape
+                let shape = CapturedShape::from((catalog, rel))
+                    .0
                     .unwrap_or(&empty_shape);
                 let src_absent = absent_word(prepared_groups, peer_key);
                 if RelationCoverage::from((&peer.fact_cache, rel)) == RelationCoverage::Partial {
@@ -571,8 +570,8 @@ impl<
             return self;
         };
         let empty_shape = Shape::from(Vec::new());
-        let shape = CatalogView::from((catalog, rel))
-            .shape
+        let shape = CapturedShape::from((catalog, rel))
+            .0
             .unwrap_or(&empty_shape);
         let prepared = worker_group.buffers.writes().prepare(shape);
         let mut filler = worker_group.buffers.writes().write_filled(&prepared);

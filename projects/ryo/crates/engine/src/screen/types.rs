@@ -357,6 +357,15 @@ pub enum NonAsciiBareWord {
     Present,
 }
 
+/// Half-open index range into [`ScreenScratch::exact_masks`] for one certified binding.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExactMaskRange {
+    /// Inclusive start slot in [`ScreenScratch::exact_masks`].
+    pub start: Count,
+    /// Exclusive end slot in [`ScreenScratch::exact_masks`].
+    pub end: Count,
+}
+
 /// One worker's mutable state for screening files: shared between `contents` and `checks`.
 #[derive(Debug, Default)]
 pub struct ScreenScratch {
@@ -366,8 +375,13 @@ pub struct ScreenScratch {
     pub(crate) eval: WitnessEvalState,
     /// Per-binding carried-input absence masks for `Verdict::Absent`.
     pub(crate) absent: FxHashMap<BindingNumber, Vec<Presence>>,
-    /// Per-binding certified exact node sets for `Verdict::ExactCandidate`.
-    pub(crate) exact: FxHashMap<BindingNumber, Vec<WitnessBitMask>>,
+    /// Flat reusable pool of certified exact masks retained across files so warm files avoid
+    /// per-rule heap allocations (`exact_masks_len` tracks active entries for the current file).
+    pub(crate) exact_masks: Vec<WitnessBitMask>,
+    /// Active prefix length of [`Self::exact_masks`] for the current file.
+    pub(crate) exact_masks_len: Count,
+    /// Per-binding slice ranges into [`Self::exact_masks`] for `Verdict::ExactCandidate`.
+    pub(crate) exact: FxHashMap<BindingNumber, ExactMaskRange>,
     /// Reusable per-file `Symbol -> TextId` cache for `project_position_words` (`TextId(u32::MAX)` = unmapped).
     pub(crate) symbol_word_cache: Vec<TextId>,
     /// Whether this file contains a bare non-ASCII identifier-like token.
