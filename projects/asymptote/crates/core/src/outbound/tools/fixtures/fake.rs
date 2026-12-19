@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use crate::outbound::tools::interface::ToolsPort;
 use crate::outbound::tools::types::{
-    Batch, Captured, Completion, Ending, ExitCode, Invocation, StartProblem,
+    Batch, Captured, Completion, Completions, Ending, ExitCode, Invocation, StartProblem,
 };
 use asymptote_values::domain::manifest::types::{Argument, Argv};
 
@@ -63,12 +63,14 @@ impl ToolsPort for ToolsFake {
             })
     }
 
-    fn run_batch(&self, batch: &Batch) -> Vec<Completion> {
-        batch
-            .invocations
-            .iter()
-            .map(|scheduled| self.run(&scheduled.invocation))
-            .collect()
+    fn run_batch(&self, batch: &Batch) -> Completions {
+        Completions(
+            batch
+                .invocations
+                .iter()
+                .map(|scheduled| self.run(&scheduled.invocation))
+                .collect(),
+        )
     }
 }
 

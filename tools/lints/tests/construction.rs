@@ -765,3 +765,133 @@ fn edge_operation_builds_only_forward_to_the_adjacent_factory() {
         }
     }
 }
+
+#[test]
+fn missing_or_aliased_factory_cannot_opt_out_of_strict_resource_enforcement() {
+    let consumer = NativeConsumer::new("resource-no-opt-out");
+    write(consumer.root.path(), "foreign/src/lib.rs", SERVICES);
+    for (name, sibling, body) in [
+        (
+            "missing factory module still fails closed",
+            "",
+            "pub fn build() -> impl foreign::ServiceInterface { foreign::factory::selected() }",
+        ),
+        (
+            "cfg(test) factory module cannot opt out non-test builds",
+            "#[cfg(test)] pub mod factory { pub fn new(_: u8) {} }",
+            "pub fn build(_: u8) -> impl foreign::ServiceInterface { foreign::factory::selected() }",
+        ),
+        (
+            "re-exported module alias cannot opt out",
+            "pub use crate::external_factory as factory;",
+            "pub fn build(x: u8) { super::factory::new(x) }",
+        ),
+    ] {
+        let source = format!(
+            "#![allow(dead_code, unused_imports)]\n\
+             pub mod external_factory {{ pub fn new(_: u8) {{}} }}\n\
+             mod resources {{ pub mod query {{ pub mod run {{\n\
+                 pub mod command {{}}\n\
+                 {sibling}\n\
+                 pub mod composition {{ {body} }}\n\
+             }} }} }}"
+        );
+        let output = consumer.check(&source);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            !output.status.success(),
+            "{name} unexpectedly passed: {stderr}\n{stdout}"
+        );
+        assert!(
+            stderr.contains("composition_construction")
+                || stdout.contains("composition_construction"),
+            "{name}: {stderr}\n{stdout}"
+        );
+    }
+}
+
+#[test]
+fn legacy_cli_resource_operations_allow_build_and_keep_strict_compose_checks() {
+    let consumer = NativeConsumer::new("resource-legacy-composition");
+    write(
+        consumer.root.path(),
+        "foreign/src/lib.rs",
+        &format!(
+            "{SERVICES}\n{}",
+            r#"
+pub trait QueryServicePort {}
+impl QueryServicePort for adapters::Native {}
+pub struct Shared(pub adapters::Native);
+impl Shared {
+    pub fn read(&self) -> adapters::Native { adapters::Native }
+}
+pub trait RunUseCase {}
+pub struct SqliteRun;
+impl RunUseCase for SqliteRun {}
+impl SqliteRun { pub fn open() -> Self { Self } }
+"#
+        ),
+    );
+    write(
+        consumer.root.path(),
+        "consumer/Cargo.toml",
+        "[package]\nname='idiomatic-sh-asymptote'\nversion='0.1.0'\nedition='2024'\n\
+         [lib]\nname='asymptote_cli'\n\
+         [dependencies]\nforeign={path='../foreign'}\n",
+    );
+    assert_success(
+        cargo(consumer.root.path())
+            .args(["generate-lockfile", "--offline"])
+            .output()
+            .unwrap(),
+    );
+    for (name, role, body, pass) in [
+        (
+            "build and build_* select production adapters and call compose",
+            "command",
+            "pub struct Parts<S> { pub service: S }\n\
+             pub fn compose<S>(parts: Parts<S>) -> S { parts.service }\n\
+             pub fn build() -> impl foreign::ServiceInterface { compose(Parts { service: build_service() }) }\n\
+             fn build_service() -> impl foreign::ServiceInterface { foreign::factory::selected() }",
+            true,
+        ),
+        (
+            "compose still rejects direct factory selection",
+            "command",
+            "pub fn compose() -> impl foreign::ServiceInterface { foreign::factory::selected() }",
+            false,
+        ),
+        (
+            "compose still rejects method returning fresh adapter",
+            "command",
+            "pub fn compose(c: foreign::Shared) { let _ = c.read(); }",
+            false,
+        ),
+        (
+            "compose still rejects opaque use case construction under entry sibling",
+            "entry",
+            "pub fn compose(_: impl foreign::RunUseCase) -> impl foreign::RunUseCase { foreign::SqliteRun::open() }",
+            false,
+        ),
+    ] {
+        let source = format!(
+            "#![allow(dead_code)]\n\
+             mod resources {{ pub mod ratchet {{ pub mod check {{\n\
+                 pub mod {role} {{}}\n\
+                 pub mod composition {{ {body} }}\n\
+             }} }} }}"
+        );
+        let output = consumer.check(&source);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.success(), pass, "{name}: {stderr}\n{stdout}");
+        if !pass {
+            assert!(
+                stderr.contains("composition_construction")
+                    || stdout.contains("composition_construction"),
+                "{name}: {stderr}\n{stdout}"
+            );
+        }
+    }
+}

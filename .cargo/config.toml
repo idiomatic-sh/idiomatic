@@ -46,6 +46,12 @@ performance-all = ["performance", "--workspace"]
 # muzzy decay disabled, 128 KiB oversize-arena threshold so medium-to-large per-file buffers
 # (`FileTree`, AST arenas, table columns) bypass normal arenas without slab fragmentation, and
 # 4 KiB per-thread tcache ceiling (`lg_tcache_max:12`) to cap idle multi-worker RSS.
+# macOS jemalloc does not support `background_thread` and prints
+# `<jemalloc>: option background_thread currently supports pthread only` to stderr on every startup.
+# `tikv-jemalloc-sys` resolves `<TARGET>_JEMALLOC_SYS_WITH_MALLOC_CONF` before the global variable,
+# so override both Apple targets without `background_thread:true` while preserving Linux defaults.
 # Django: see /workspaces/ryo-poc-evidence/next/mem3/result.json.
 [env]
 JEMALLOC_SYS_WITH_MALLOC_CONF = "narenas:4,dirty_decay_ms:50,muzzy_decay_ms:0,background_thread:true,oversize_threshold:131072,lg_tcache_max:12"
+AARCH64_APPLE_DARWIN_JEMALLOC_SYS_WITH_MALLOC_CONF = "narenas:4,dirty_decay_ms:50,muzzy_decay_ms:0,oversize_threshold:131072,lg_tcache_max:12"
+X86_64_APPLE_DARWIN_JEMALLOC_SYS_WITH_MALLOC_CONF = "narenas:4,dirty_decay_ms:50,muzzy_decay_ms:0,oversize_threshold:131072,lg_tcache_max:12"

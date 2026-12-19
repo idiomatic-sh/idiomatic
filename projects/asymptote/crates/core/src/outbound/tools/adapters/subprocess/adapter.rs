@@ -24,8 +24,8 @@ use super::constants::{
 use super::constants::{EXTENSIONS, PATH};
 use crate::outbound::tools::interface::ToolsPort;
 use crate::outbound::tools::types::{
-    ActiveRuns, Batch, BatchSchedule, Captured, Completion, Ending, ExclusiveRun, ExitCode,
-    GroupId, Invocation, ScheduledInvocation, SlotAvailability, SlotIndex, SlotOutcome,
+    ActiveRuns, Batch, BatchSchedule, Captured, Completion, Completions, Ending, ExclusiveRun,
+    ExitCode, GroupId, Invocation, ScheduledInvocation, SlotAvailability, SlotIndex, SlotOutcome,
     StartProblem,
 };
 use asymptote_values::domain::manifest::types::{Argument, Isolation};
@@ -154,7 +154,7 @@ impl ToolsPort for ToolsSubprocessAdapter {
         }
     }
 
-    fn run_batch(&self, batch: &Batch) -> Vec<Completion> {
+    fn run_batch(&self, batch: &Batch) -> Completions {
         execute_batch(batch, |invocation| self.run(invocation))
     }
 }
@@ -239,7 +239,7 @@ where
 
 /// Executes `batch` honoring `batch.jobs`, `lock`, and `exclusive`, returning completions in exact
 /// `batch.invocations` order.
-pub(super) fn execute_batch<F>(batch: &Batch, run_one: F) -> Vec<Completion>
+pub(super) fn execute_batch<F>(batch: &Batch, run_one: F) -> Completions
 where
     F: Fn(&Invocation) -> Completion + Sync,
 {
@@ -247,11 +247,13 @@ where
         .unwrap_or(usize::MAX)
         .max(1_usize);
     if max_jobs <= 1_usize || batch.invocations.len() <= 1_usize {
-        return batch
-            .invocations
-            .iter()
-            .map(|item| run_observed(item, &run_one))
-            .collect();
+        return Completions(
+            batch
+                .invocations
+                .iter()
+                .map(|item| run_observed(item, &run_one))
+                .collect(),
+        );
     }
     let state = Mutex::new(BatchSchedule {
         pending: (0_usize..batch.invocations.len()).map(SlotIndex).collect(),
@@ -269,16 +271,18 @@ where
             }));
         }
     });
-    state
-        .into_inner()
-        .unwrap_or_else(PoisonError::into_inner)
-        .results
-        .into_iter()
-        .filter_map(|outcome| match outcome {
-            SlotOutcome::Completed(completion) => Some(completion),
-            SlotOutcome::Pending => None,
-        })
-        .collect()
+    Completions(
+        state
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner)
+            .results
+            .into_iter()
+            .map(|outcome| match outcome {
+                SlotOutcome::Completed(completion) => completion,
+                SlotOutcome::Pending => unstartable("batch slot did not complete"),
+            })
+            .collect(),
+    )
 }
 
 /// Worker loop that claims compatible invocations from `state` until all work finishes.

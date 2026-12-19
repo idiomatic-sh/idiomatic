@@ -123,6 +123,7 @@ jobs:
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: matrix.group != 'release-dylint'
         with:
           cache-bin: false
           cache-workspace-crates: true
@@ -142,6 +143,29 @@ jobs:
         run: uv run --script tools/install.py --profile full --no-build
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Restore dylint driver and lint library cache
+        if: matrix.group == 'release-dylint'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.dylint_drivers
+            ~/.cargo/git/db
+            ~/.cargo/git/checkouts
+            target/dylint/libraries
+          key: dylint-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-${{ hashFiles('tools/lints/Cargo.lock', 'tools/lints/Cargo.toml', 'tools/lints/src/**', 'tools/lints/.cargo/config.toml', '.cargo/config.toml') }}
+          restore-keys: |
+            dylint-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-
+      - name: Restore dylint target cache
+        if: matrix.group == 'release-dylint'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target/dylint/target
+          key: dylint-target-${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-${{ hashFiles(format('projects/{0}/Cargo.lock', inputs.product), 'tools/lints/Cargo.lock', 'tools/lints/Cargo.toml', 'tools/lints/src/**', '.cargo/config.toml') }}
+          restore-keys: |
+            dylint-target-${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-
       - run: asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}
         env:
           ROOT: ${{ matrix.root || format('projects/{0}', inputs.product) }}

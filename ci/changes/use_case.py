@@ -64,7 +64,7 @@ ROOT_ONLY_DIRS = (".agents",)
 # General `tools/` paths (`tools/install.py`, `tools/lints/`, `tools/perf/instrumentation/`, `tools/perf/runners/`) remain `SHARED`.
 PRODUCT_SCOPED_PREFIXES = (("tools/perf/e2e-gate/", "ryo"),)
 # Every job in check.yml decided by the changed products and crates.
-DECIDED = ("check-lint", "check-clippy", "crate", "check-perf")
+DECIDED = ("check-lint", "check-clippy", "check-dylint", "crate", "check-perf")
 # Products whose clippy stays at project level due to workspace SARIF ratchet locks (`ryo` runs `<crate>/clippy` per crate).
 CLIPPY_PRODUCTS = ("tastemaker", "asymptote")
 # Products that declare a dedicated project-level `pr-perf` / `pr-perf-main` suite for `check-perf`.
@@ -203,6 +203,7 @@ class UseCase:
         empty = {
             "check-lint": not products,
             "check-clippy": not clippy_products,
+            "check-dylint": not products,
             "crate": not crates,
             "check-perf": not perf_products,
         }

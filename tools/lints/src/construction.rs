@@ -2,7 +2,7 @@
 
 use clippy_utils::{diagnostics::span_lint, get_parent_expr, is_in_test};
 use rustc_hir::def::{CtorKind, DefKind, Res};
-use rustc_hir::def_id::{DefId, LocalDefId};
+use rustc_hir::def_id::{DefId, LOCAL_CRATE, LocalDefId};
 use rustc_hir::intravisit::FnKind;
 use rustc_hir::{Body, Expr, ExprKind, FnDecl, PatKind};
 use rustc_lint::{LateContext, LateLintPass};
@@ -155,9 +155,20 @@ impl Construction {
         }
     }
 
+    /// Legacy CLI crates (`cli` 0.13.0) whose `resources/<resource>/<op>/composition.rs`
+    /// still use the `build`/`build_*`/`compose` pattern pending migration to adjacent
+    /// `factory::new` modules. Every other crate fails closed and requires `factory::new`
+    /// forwarding regardless of whether a `factory` module is present.
+    fn legacy_build_compose_crate(tcx: TyCtxt<'_>) -> bool {
+        matches!(
+            tcx.crate_name(LOCAL_CRATE).as_str(),
+            "asymptote_cli" | "tastemaker_cli"
+        )
+    }
+
     /// Identify an edge operation by its sibling command or entry module. A
     /// domain crate can own an unrelated resources tree at the same depth.
-    fn resource_root(tcx: TyCtxt<'_>, role: DefId) -> bool {
+    fn resource_operation(tcx: TyCtxt<'_>, role: DefId) -> bool {
         let Some(operation) = tcx.opt_parent(role) else {
             return false;
         };
@@ -184,6 +195,26 @@ impl Construction {
                 })
     }
 
+    /// Strict factory-backed edge operations: every resource operation outside the
+    /// explicitly listed legacy `cli` 0.13.0 crates fails closed and requires
+    /// `composition::build` to forward directly to `super::factory::new`.
+    fn resource_root(tcx: TyCtxt<'_>, role: DefId) -> bool {
+        Self::resource_operation(tcx, role) && !Self::legacy_build_compose_crate(tcx)
+    }
+
+    fn resource_operation_owner(tcx: TyCtxt<'_>, mut owner: DefId) -> Option<DefId> {
+        while let Some(parent) = tcx.opt_parent(owner) {
+            if tcx.def_kind(parent) == DefKind::Mod
+                && tcx.item_name(parent).as_str() == "composition"
+                && Self::resource_operation(tcx, parent)
+            {
+                return Some(parent);
+            }
+            owner = parent;
+        }
+        None
+    }
+
     fn resource_owner(tcx: TyCtxt<'_>, mut owner: DefId) -> Option<DefId> {
         while let Some(parent) = tcx.opt_parent(owner) {
             if tcx.def_kind(parent) == DefKind::Mod
@@ -198,7 +229,7 @@ impl Construction {
     }
 
     fn root(tcx: TyCtxt<'_>, composition: DefId) -> bool {
-        if Self::resource_root(tcx, composition)
+        if Self::resource_operation(tcx, composition)
             || tcx
                 .crate_types()
                 .contains(&rustc_session::config::CrateType::ProcMacro)
@@ -514,7 +545,7 @@ impl<'tcx> LateLintPass<'tcx> for Construction {
         {
             return;
         }
-        let resource = Self::resource_owner(cx.tcx, owner).is_some();
+        let resource = Self::resource_operation_owner(cx.tcx, owner).is_some();
         if resource && cx.tcx.sess.opts.test && is_in_test(cx.tcx, expr.hir_id) {
             return;
         }

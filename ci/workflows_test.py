@@ -393,6 +393,8 @@ def gate_problems(workflow: dict) -> list[str]:
         found.append("check-lint must run each changed product")
     if jobs.get("check-clippy", {}).get("strategy", {}).get("matrix") != {"product": CLIPPY_PRODUCTS_MATRIX}:
         found.append("check-clippy must run each changed workspace-clippy product")
+    if jobs.get("check-dylint", {}).get("strategy", {}).get("matrix") != {"product": PRODUCTS_MATRIX}:
+        found.append("check-dylint must run each changed product")
     if jobs.get("crate", {}).get("strategy", {}).get("matrix") != {"include": CRATES_MATRIX}:
         found.append("crate must fan out over each affected crate")
     if jobs.get("check-perf", {}).get("strategy", {}).get("matrix") != {"product": PERF_PRODUCTS_MATRIX}:
@@ -412,7 +414,7 @@ def test_check_yml_is_a_parallel_product_scoped_gate() -> None:
     workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
     assert gate_problems(workflow) == []
     jobs = workflow["jobs"]
-    assert list(jobs) == ["changes", "pull-request", "root", "check-lint", "check-clippy", "crate", "check-perf", "gate"]
+    assert list(jobs) == ["changes", "pull-request", "root", "check-lint", "check-clippy", "check-dylint", "crate", "check-perf", "gate"]
     # changes runs directly on runner python3 without setup-python or setup-uv overhead.
     changes_uses = [step.get("uses", "") for step in jobs["changes"]["steps"]]
     assert not any(u.startswith(("actions/setup-python@", "astral-sh/setup-uv@")) for u in changes_uses)
@@ -436,6 +438,22 @@ def test_check_yml_is_a_parallel_product_scoped_gate() -> None:
         {
             "env": {"PRODUCT": "${{ matrix.product }}"},
             "run": 'asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups lint',
+        }
+    ]
+    # check-dylint runs cached custom tools/lints per touched product: mold + pr-dylint, NO Node/Go/rust-cache.
+    dylint_steps = jobs["check-dylint"]["steps"]
+    dylint_uses = [step.get("uses", "") for step in dylint_steps]
+    assert any(u.startswith("rui314/setup-mold@") for u in dylint_uses)
+    assert not any(
+        u.startswith(("actions/setup-node@", "actions/setup-go@", "Swatinem/rust-cache@"))
+        for u in dylint_uses
+    )
+    dylint_install = next(step for step in dylint_steps if step.get("run") == "uv run --script tools/install.py --profile pr-dylint --no-build")
+    assert "PRODUCT" not in dylint_install.get("env", {})
+    assert [step for step in dylint_steps if "asymptote check" in step.get("run", "")] == [
+        {
+            "env": {"PRODUCT": "${{ matrix.product }}"},
+            "run": 'asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups release-dylint',
         }
     ]
     # changes, pull-request, root, check-clippy, crate, and check-perf fetch full history so origin/${{ github.base_ref }}
@@ -791,6 +809,105 @@ def test_release_checks_restore_the_main_and_nightly_rust_cache_without_tag_uplo
         assert settings["save-if"] == "${{ github.ref == 'refs/heads/main' }}"
 
 
+def test_dylint_caches_are_shared_across_check_nightly_and_release_without_tag_uploads() -> None:
+    def dylint_caches(name: str, job: str) -> list[dict]:
+        steps = yaml.safe_load(read(DIRECTORY / name))["jobs"][job]["steps"]
+        return [
+            step
+            for step in steps
+            if step.get("uses", "").startswith(("actions/cache@", "actions/cache/restore@", "actions/cache/save@"))
+            and str(step.get("with", {}).get("key", "")).startswith(("dylint-lib-", "dylint-target-"))
+        ]
+
+    check_steps = dylint_caches("check.yml", "check-dylint")
+    nightly_steps = dylint_caches("nightly.yml", "check")
+    release_steps = dylint_caches("release.yml", "check")
+    assert len(check_steps) == 4
+    assert len(nightly_steps) == 4
+    assert len(release_steps) == 2
+    # check.yml: writes strictly on main (asymptote sole writer for dylint-lib), PRs restore-only.
+    assert [step["uses"].split("@", 1)[0] for step in check_steps] == [
+        "actions/cache",
+        "actions/cache/restore",
+        "actions/cache",
+        "actions/cache/restore",
+    ]
+    assert [step["if"] for step in check_steps] == [
+        "github.ref == 'refs/heads/main' && matrix.product == 'asymptote'",
+        "github.ref != 'refs/heads/main' || matrix.product != 'asymptote'",
+        "github.ref == 'refs/heads/main'",
+        "github.ref != 'refs/heads/main'",
+    ]
+    check_bin_saves = [
+        step
+        for step in yaml.safe_load(read(DIRECTORY / "check.yml"))["jobs"]["check-dylint"]["steps"]
+        if step.get("uses", "").startswith("actions/cache/save@")
+    ]
+    assert len(check_bin_saves) == 1
+    assert check_bin_saves[0]["if"] == "github.ref == 'refs/heads/main' && matrix.product == 'asymptote' && steps.cargo_bin_cache.outputs.cache-hit != 'true'"
+    # nightly.yml: writes strictly on main with single writer coordination for dylint-lib.
+    assert [step["uses"].split("@", 1)[0] for step in nightly_steps] == [
+        "actions/cache",
+        "actions/cache/restore",
+        "actions/cache",
+        "actions/cache/restore",
+    ]
+    assert [step["if"] for step in nightly_steps] == [
+        "matrix.group == 'release-dylint' && github.ref == 'refs/heads/main' && (matrix.product == 'asymptote' || (inputs.product != '' && inputs.product != 'all'))",
+        "matrix.group == 'release-dylint' && (github.ref != 'refs/heads/main' || (matrix.product != 'asymptote' && (inputs.product == '' || inputs.product == 'all')))",
+        "matrix.group == 'release-dylint' && github.ref == 'refs/heads/main'",
+        "matrix.group == 'release-dylint' && github.ref != 'refs/heads/main'",
+    ]
+    # Release workflow restores dylint caches read-only (never saves on tag).
+    assert all(step["uses"].startswith("actions/cache/restore@") for step in release_steps)
+    assert all(step["if"] == "matrix.group == 'release-dylint'" for step in release_steps)
+    # Nightly and release skip unused Swatinem/rust-cache when running release-dylint.
+    for wf in ("nightly.yml", "release.yml"):
+        steps = yaml.safe_load(read(DIRECTORY / wf))["jobs"]["check"]["steps"]
+        rust_cache = next(step for step in steps if step.get("uses", "").startswith("Swatinem/rust-cache@"))
+        assert "matrix.group != 'release-dylint'" in str(rust_cache.get("if", "")), wf
+    # Exact key, path, and restore-keys parity across check.yml, nightly.yml, and release.yml.
+    expected_lib = {
+        "path": "~/.dylint_drivers\n~/.cargo/git/db\n~/.cargo/git/checkouts\ntarget/dylint/libraries\n",
+        "key": "dylint-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-${{ hashFiles('tools/lints/Cargo.lock', 'tools/lints/Cargo.toml', 'tools/lints/src/**', 'tools/lints/.cargo/config.toml', '.cargo/config.toml') }}",
+        "restore-keys": "dylint-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-\n",
+    }
+    expected_target_matrix = {
+        "path": "~/.cargo/registry/index\n~/.cargo/registry/cache\ntarget/dylint/target\n",
+        "key": "dylint-target-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-${{ hashFiles(format('projects/{0}/Cargo.lock', matrix.product), 'tools/lints/Cargo.lock', 'tools/lints/Cargo.toml', 'tools/lints/src/**', '.cargo/config.toml') }}",
+        "restore-keys": "dylint-target-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-\n",
+    }
+    expected_target_inputs = {
+        key: value.replace("matrix.product", "inputs.product")
+        for key, value in expected_target_matrix.items()
+    }
+    assert [step["with"] for step in check_steps] == [
+        expected_lib,
+        expected_lib,
+        expected_target_matrix,
+        expected_target_matrix,
+    ]
+    assert [step["with"] for step in nightly_steps] == [
+        expected_lib,
+        expected_lib,
+        expected_target_matrix,
+        expected_target_matrix,
+    ]
+    assert [step["with"] for step in release_steps] == [expected_lib, expected_target_inputs]
+
+
+def test_cargo_config_omits_jemalloc_background_thread_on_macos_targets() -> None:
+    env = tomllib.loads(read(ROOT / ".cargo/config.toml"))["env"]
+    assert "background_thread:true" in env["JEMALLOC_SYS_WITH_MALLOC_CONF"]
+    for key in (
+        "AARCH64_APPLE_DARWIN_JEMALLOC_SYS_WITH_MALLOC_CONF",
+        "X86_64_APPLE_DARWIN_JEMALLOC_SYS_WITH_MALLOC_CONF",
+    ):
+        assert key in env
+        assert "background_thread" not in env[key]
+        assert "narenas:4" in env[key]
+
+
 def test_the_release_builds_every_target_in_one_matrix_whose_rows_run_the_same_steps() -> None:
     workflow = yaml.safe_load(read(DIRECTORY / "release.yml"))
     build = workflow["jobs"]["build"]
@@ -1116,7 +1233,7 @@ def test_no_tool_a_pull_request_runs_holds_a_time() -> None:
 
 
 MOLD = "rui314/setup-mold@"
-BUILDS_RUST = re.compile(r"(^|\s)(rustup toolchain install|cargo |uv run --script tools/install\.py --profile (pr-rust|full)\b)")
+BUILDS_RUST = re.compile(r"(^|\s)(rustup toolchain install|cargo |uv run --script tools/install\.py --profile (pr-rust|pr-dylint|full)\b)")
 LINT_ONLY_CHECK = re.compile(r"\basymptote check\b.*\s--groups lint(\s|$)")
 
 
@@ -1242,6 +1359,10 @@ def test_parallel_ci_jobs_partition_pr_and_main_tools_without_drops_or_duplicate
         if product == "ryo":
             expected_main |= {"check-e2e-gate", "component-timings"}
         assert main_union == expected_main, (product, main_union)
+        # Every product also declares release-dylint, run by check-dylint in check.yml and disjoint from pr/main buckets.
+        dylint = members("release-dylint")
+        assert dylint == {"cargo-dylint"}, (product, dylint)
+        assert dylint.isdisjoint(pr_union) and dylint.isdisjoint(main_union), product
     assert tuple(declaring_perf) == PERF_PRODUCTS
 
 

@@ -60,6 +60,10 @@ pub struct Completion {
     pub stderr: Captured,
 }
 
+/// Completed runs returned by a [`Batch`], in exact `batch.invocations` order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Completions(pub Vec<Completion>);
+
 /// The process group a running tool leads: its leader's process id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct GroupId(pub u32);

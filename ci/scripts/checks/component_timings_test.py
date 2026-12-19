@@ -1089,3 +1089,136 @@ def test_added_answer_must_not_alias_another_fixture(extended_capture):
     sibling.mkdir()
     (sibling / "answer.txt").hardlink_to(head.parent / "width.txt")
     assert not answer_pairs(extended_capture)
+
+
+def _git(repo, *args):
+    import subprocess
+
+    return subprocess.run(
+        ["git", *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _init_timing_repo(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "config", "user.name", "Test")
+    (repo / "README.md").write_text("base\n")
+    (repo / "projects/ryo/crates/engine/src").mkdir(parents=True)
+    (repo / "projects/ryo/crates/engine/src/lib.rs").write_text("pub fn a() {}\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "base")
+    return repo
+
+
+def test_timing_inputs_covers_every_ryo_workspace_member_and_path_dependency():
+    repo = timings.REPO_ROOT
+    ryo_root = repo / "projects/ryo"
+    manifest = tomllib.loads((ryo_root / "Cargo.toml").read_text(encoding="utf-8"))
+    members = [
+        (ryo_root / member).resolve().relative_to(repo).as_posix()
+        for member in manifest["workspace"]["members"]
+    ]
+    path_deps = []
+    for member in members:
+        pkg = tomllib.loads((repo / member / "Cargo.toml").read_text(encoding="utf-8"))
+        for table in ("dependencies", "dev-dependencies", "build-dependencies"):
+            for spec in pkg.get(table, {}).values():
+                if isinstance(spec, dict) and "path" in spec:
+                    dep = (repo / member / spec["path"]).resolve().relative_to(repo).as_posix()
+                    path_deps.append(dep)
+    covered = timings.TIMING_INPUTS
+    for target in sorted(set(members + path_deps)):
+        assert any(
+            target == prefix or target.startswith(f"{prefix}/") for prefix in covered
+        ), f"TIMING_INPUTS misses ryo workspace member or path dependency: {target}"
+
+
+def test_has_timing_input_changes_in_real_git_repo(tmp_path):
+    repo = _init_timing_repo(tmp_path)
+    base = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    assert not timings.has_timing_input_changes(repo, base)
+
+    # Unrelated commit still skips.
+    (repo / "README.md").write_text("updated\n")
+    _git(repo, "commit", "-qam", "docs")
+    assert not timings.has_timing_input_changes(repo, base)
+
+    # Unstaged edit to a ryo input triggers.
+    lib = repo / "projects/ryo/crates/engine/src/lib.rs"
+    lib.write_text("pub fn b() {}\n")
+    assert timings.has_timing_input_changes(repo, base)
+
+    # Staged edit triggers.
+    _git(repo, "add", "projects/ryo/crates/engine/src/lib.rs")
+    assert timings.has_timing_input_changes(repo, base)
+
+    # Committed edit triggers.
+    _git(repo, "commit", "-qm", "ryo edit")
+    assert timings.has_timing_input_changes(repo, base)
+    after_edit = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    assert not timings.has_timing_input_changes(repo, after_edit)
+
+    # Untracked ancestor Cargo config triggers.
+    (repo / "projects/.cargo").mkdir(parents=True)
+    cfg = repo / "projects/.cargo/config.toml"
+    cfg.write_text("[build]\n")
+    assert timings.has_timing_input_changes(repo, after_edit)
+    cfg.unlink()
+    assert not timings.has_timing_input_changes(repo, after_edit)
+
+    # Deletion of a tracked timing input triggers.
+    lib.unlink()
+    assert timings.has_timing_input_changes(repo, after_edit)
+    _git(repo, "checkout", "--", "projects/ryo/crates/engine/src/lib.rs")
+
+    # Rename out of ryo inputs triggers.
+    _git(repo, "mv", "projects/ryo/crates/engine/src/lib.rs", "moved.rs")
+    assert timings.has_timing_input_changes(repo, after_edit)
+
+    # Invalid revision fails closed (raises CalledProcessError).
+    import subprocess
+
+    with pytest.raises(subprocess.CalledProcessError):
+        timings.has_timing_input_changes(repo, "nonexistent-revision-xyz")
+
+
+def test_main_skips_only_unfiltered_invocations_when_no_timing_inputs_changed(
+    monkeypatch, capsys
+):
+    monkeypatch.setattr(sys, "argv", ["component_timings.py", "--base", "abc123"])
+    monkeypatch.setattr(timings, "has_timing_input_changes", lambda root, rev: False)
+
+    def fail_checkout(*args, **kwargs):
+        raise AssertionError("checkout must not run when no timing inputs changed")
+
+    monkeypatch.setattr(timings, "checkout", fail_checkout)
+    assert timings.main() == 0
+    assert "SKIP: no ryo component timing inputs changed since abc123." in capsys.readouterr().out
+
+    # Explicit --package must NOT fast-skip (preserves selection validation & manual runs).
+    called: list[str] = []
+
+    class FakeCheckout:
+        def __init__(self, root, rev):
+            called.append(rev)
+
+        def __enter__(self):
+            return timings.REPO_ROOT
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(
+        sys, "argv", ["component_timings.py", "--base", "abc123", "--package", "missing"]
+    )
+    monkeypatch.setattr(timings, "checkout", FakeCheckout)
+    monkeypatch.setattr(timings, "run", lambda *args: 42)
+    assert timings.main() == 42
+    assert called == ["abc123"]
