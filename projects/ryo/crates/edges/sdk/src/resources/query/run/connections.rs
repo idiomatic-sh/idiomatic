@@ -6,7 +6,10 @@ use core::num::NonZeroUsize;
 use ryo_engine::missing::interface::MissingServicePort;
 use ryo_language::author::types::{FilePath, RootPath, ToolMessage};
 use ryo_table::table::types::Count;
+use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::fs::File;
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 /// Queries the host's available logical parallelism, defaulting to `1` if unavailable.
@@ -136,88 +139,119 @@ fn check_contained_relative(relative: &Path) -> PathContainment {
 /// Maximum symlink hops followed while verifying path containment.
 const MAX_SYMLINK_HOPS: usize = 40_usize;
 
-/// Lexically normalizes `.` and `..` components on an absolute path without consulting disk.
-fn normalize_lexical(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
+/// One owned path step processed by the POSIX symlink-resolving containment walker.
+enum QueueStep {
+    /// `.` current directory step.
+    CurDir,
+    /// `..` parent directory step.
+    ParentDir,
+    /// Normal path segment.
+    Normal(OsString),
+}
+
+/// Whether the component walker has crossed into a non-existent suffix beneath `canonical_root`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExistenceState {
+    /// All resolved components so far exist on disk.
+    Existing,
+    /// A missing component was reached; remaining steps are checked strictly against `canonical_root`.
+    Missing,
+}
+
+/// Prepends all relative components of `path` onto the front of `queue` in forward traversal order.
+fn prepend_relative_steps(queue: &mut VecDeque<QueueStep>, path: &Path) -> PathContainment {
+    let mut steps = Vec::new();
     for component in path.components() {
         match component {
-            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
-            Component::RootDir => normalized.push(component.as_os_str()),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                let _popped = normalized.pop();
-            }
-            Component::Normal(part) => normalized.push(part),
+            Component::CurDir => steps.push(QueueStep::CurDir),
+            Component::ParentDir => steps.push(QueueStep::ParentDir),
+            Component::Normal(segment) => steps.push(QueueStep::Normal(segment.to_os_string())),
+            Component::RootDir | Component::Prefix(_) => return PathContainment::Escapes,
         }
     }
-    normalized
+    for step in steps.into_iter().rev() {
+        queue.push_front(step);
+    }
+    PathContainment::Contained
 }
 
-/// Verifies that `path` lexically stays inside `canonical_root` and that its deepest existing
-/// ancestor also canonicalizes strictly beneath `canonical_root`.
-fn ancestor_stays_contained(canonical_root: &Path, path: &Path) -> PathContainment {
-    let normalized = normalize_lexical(path);
-    if !normalized.starts_with(canonical_root) {
-        return PathContainment::Escapes;
+/// Resolves a symlink target relative to `current` (already popped to the symlink's parent) and
+/// pushes its remaining steps onto `queue`, failing closed if an absolute target leaves `canonical_root`.
+fn expand_symlink_target(
+    canonical_root: &Path,
+    current: &mut PathBuf,
+    queue: &mut VecDeque<QueueStep>,
+    target: &Path,
+) -> PathContainment {
+    if !target.is_absolute() {
+        return prepend_relative_steps(queue, target);
     }
-    let mut ancestor = Some(normalized.as_path());
-    while let Some(current) = ancestor {
-        if let Ok(canon) = std::fs::canonicalize(current) {
-            return if canon.starts_with(canonical_root) {
-                PathContainment::Contained
-            } else {
-                PathContainment::Escapes
-            };
-        }
-        ancestor = current.parent();
+    if let Ok(rest) = target.strip_prefix(canonical_root) {
+        *current = canonical_root.to_path_buf();
+        return prepend_relative_steps(queue, rest);
+    }
+    if let Ok(canon_target) = std::fs::canonicalize(target)
+        && canon_target.starts_with(canonical_root)
+    {
+        *current = canon_target;
+        return PathContainment::Contained;
     }
     PathContainment::Escapes
 }
 
-/// Follows any symlinks on `current` (up to [`MAX_SYMLINK_HOPS`]), normalizing relative `..`
-/// targets and verifying both lexical containment and deepest existing ancestor containment.
-fn resolve_symlinks_contained(canonical_root: &Path, current: &mut PathBuf) -> PathContainment {
-    for _ in 0_usize..MAX_SYMLINK_HOPS {
-        let Ok(target) = std::fs::read_link(current.as_path()) else {
-            return ancestor_stays_contained(canonical_root, current);
-        };
-        let joined = if target.is_absolute() {
-            target
-        } else {
-            current
-                .parent()
-                .map_or_else(|| target.clone(), |parent| parent.join(&target))
-        };
-        let normalized = normalize_lexical(&joined);
-        if ancestor_stays_contained(canonical_root, &normalized) == PathContainment::Escapes {
-            return PathContainment::Escapes;
-        }
-        *current = normalized;
+/// Resolves `rel_path` beneath `canonical_root` using a POSIX component-queue walker that expands
+/// every symlink before evaluating subsequent `..` segments, returning `None` if any step escapes
+/// `canonical_root`, exceeds [`MAX_SYMLINK_HOPS`], or encounters a non-`NotFound` metadata error.
+fn resolve_contained_path(canonical_root: &Path, rel_path: &Path) -> Option<PathBuf> {
+    let mut queue = VecDeque::new();
+    if prepend_relative_steps(&mut queue, rel_path) == PathContainment::Escapes {
+        return None;
     }
-    PathContainment::Escapes
-}
-
-/// Checks whether every component and symlink along `rel_path` beneath `canonical_root` remains
-/// strictly inside `canonical_root`, including dangling relative symlinks.
-fn check_symlink_containment(canonical_root: &Path, rel_path: &Path) -> PathContainment {
     let mut current = canonical_root.to_path_buf();
-    for component in rel_path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::Normal(segment) => {
-                current.push(segment);
-                if resolve_symlinks_contained(canonical_root, &mut current)
-                    == PathContainment::Escapes
-                {
-                    return PathContainment::Escapes;
+    let mut existence = ExistenceState::Existing;
+    let mut hops = 0_usize;
+    while let Some(step) = queue.pop_front() {
+        match step {
+            QueueStep::CurDir => {}
+            QueueStep::ParentDir => {
+                if !current.pop() || !current.starts_with(canonical_root) {
+                    return None;
                 }
             }
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return PathContainment::Escapes;
+            QueueStep::Normal(segment) => {
+                current.push(&segment);
+                if existence == ExistenceState::Existing {
+                    match std::fs::symlink_metadata(&current) {
+                        Ok(meta) if meta.file_type().is_symlink() => {
+                            hops = hops.saturating_add(1_usize);
+                            if hops > MAX_SYMLINK_HOPS {
+                                return None;
+                            }
+                            let Ok(target) = std::fs::read_link(&current) else {
+                                return None;
+                            };
+                            let _popped = current.pop();
+                            if expand_symlink_target(
+                                canonical_root,
+                                &mut current,
+                                &mut queue,
+                                &target,
+                            ) == PathContainment::Escapes
+                            {
+                                return None;
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(err) if err.kind() == ErrorKind::NotFound => {
+                            existence = ExistenceState::Missing;
+                        }
+                        Err(_) => return None,
+                    }
+                }
             }
         }
     }
-    ancestor_stays_contained(canonical_root, &current)
+    current.starts_with(canonical_root).then_some(current)
 }
 
 impl MissingServicePort for MissingContributionService {
@@ -233,11 +267,10 @@ impl MissingServicePort for MissingContributionService {
         let Ok(canonical_root) = std::fs::canonicalize(root_str) else {
             return ToolMessage::from(PATH_ESCAPES_ROOT_MESSAGE.to_owned());
         };
-        if check_symlink_containment(&canonical_root, rel_path) == PathContainment::Escapes {
+        let Some(resolved) = resolve_contained_path(&canonical_root, rel_path) else {
             return ToolMessage::from(PATH_ESCAPES_ROOT_MESSAGE.to_owned());
-        }
-        let full = canonical_root.join(rel_path);
-        match File::open(&full) {
+        };
+        match File::open(&resolved) {
             Ok(_) => ToolMessage::from(CANNOT_READ_FILE_MESSAGE.to_owned()),
             Err(error) => ToolMessage::from(error.to_string()),
         }

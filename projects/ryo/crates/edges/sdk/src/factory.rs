@@ -2144,19 +2144,14 @@ where
         }
     }
 
-    /// Returns the lazily initialized workflow without holding the lock across execution.
+    /// Returns the lazily initialized workflow (serialized strictly once under concurrency, with
+    /// the mutex guard released immediately before workflow execution).
     fn get(&self) -> Arc<U> {
-        {
-            let guard = self.cell.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(existing) = guard.as_ref() {
-                return Arc::clone(existing);
-            }
-        }
-        let created = Arc::new((self.build)());
         let mut guard = self.cell.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(existing) = guard.as_ref() {
             return Arc::clone(existing);
         }
+        let created = Arc::new((self.build)());
         *guard = Some(Arc::clone(&created));
         created
     }

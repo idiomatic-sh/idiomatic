@@ -245,32 +245,20 @@ where
         }
     }
 
-    /// Lazily probes `self.cache.check_build_identity()` once on the first disk batch, returning
-    /// the refusal diagnostic when the store's build identity is unavailable.
+    /// Lazily probes `self.cache.check_build_identity()` strictly once on the first disk batch
+    /// (serialized under the mutex, releasing the lock before returning), returning the refusal
+    /// diagnostic when the store's build identity is unavailable.
     fn disk_build_identity_failure(&self) -> Option<QueryDiagnostic> {
-        {
-            let guard = self
-                .build_identity
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if let Some(state) = guard.as_ref() {
-                return match state {
-                    BuildIdentityState::Verified => None,
-                    BuildIdentityState::Unidentified(reason) => Some(reason.clone()),
-                };
-            }
-        }
-        let resolved = match self.cache.check_build_identity() {
-            Ok(()) => BuildIdentityState::Verified,
-            Err(CacheError::Unidentified { reason } | CacheError::Io { reason }) => {
-                BuildIdentityState::Unidentified(reason)
-            }
-        };
         let mut guard = self
             .build_identity
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let state = guard.get_or_insert(resolved);
+        let state = guard.get_or_insert_with(|| match self.cache.check_build_identity() {
+            Ok(()) => BuildIdentityState::Verified,
+            Err(CacheError::Unidentified { reason } | CacheError::Io { reason }) => {
+                BuildIdentityState::Unidentified(reason)
+            }
+        });
         match state {
             BuildIdentityState::Verified => None,
             BuildIdentityState::Unidentified(reason) => Some(reason.clone()),
