@@ -35,3 +35,19 @@ def test_a_product_targeting_a_repo_tool_outside_projects_names_no_other_product
     manifest.parent.mkdir(parents=True)
     manifest.write_text('[[tools]]\nid = "check-e2e-gate"\ngroups = ["pr", "pr-test"]\ntarget = "../../tools/perf/e2e-gate/**"\n')
     assert FileManifest(tmp_path).named("ryo") == frozenset()
+
+
+def test_crates_and_lock_crates_are_read_from_asymptote_manifest(tmp_path) -> None:
+    manifest = tmp_path / "projects" / "ryo" / "asymptote.toml"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(
+        '[[tools]]\nid = "table/test"\ngroups = ["crate/table", "crate-test", "pr"]\n'
+        'run = ["cargo", "nextest", "run", "--locked", "-p", "idiomatic-sh-ryo-table"]\n\n'
+        '[[tools]]\nid = "engine/test"\ngroups = ["crate/engine", "crate-test", "pr"]\n'
+        'run = ["cargo", "nextest", "run", "--locked", "-p", "idiomatic-sh-ryo-engine"]\n\n'
+        '[[tools]]\nid = "memory-allocation"\ngroups = ["crate/engine", "memory", "pr"]\noutput = "bmf"\n'
+        'run = ["bash", "-c", "true"]\n'
+    )
+    adapter = FileManifest(tmp_path)
+    assert adapter.crates("ryo") == (("table", "idiomatic-sh-ryo-table"), ("engine", "idiomatic-sh-ryo-engine"))
+    assert adapter.lock_crates("ryo") == frozenset({"engine"})

@@ -1,0 +1,6 @@
+version = 1
+parents = ["5661c6bc4d28775167a53def3a050cc3e6fafa5a2e1fa22da545de28653c7b86", "d29a579da2f772c296c682eeb7e2fdef23ca96f9bfeb596c6551db184ad5b5f8"]
+
+removed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/asymptote-config#outdated", path = "tastemaker.toml", level = "error", fingerprint = "b38a6c348fd3539f" },
+]

@@ -858,6 +858,16 @@ pub fn run_audit(ryo_root: &Path, selection: &Selection) -> Result<(), ReplayErr
     Ok(())
 }
 
+/// Run both component/workflow replay verification (`check`) and wrong-answer auditing (`audit`).
+///
+/// # Errors
+///
+/// Returns [`ReplayError`] if any replay verification or wrong-answer control fails.
+pub fn run_verify(ryo_root: &Path, selection: &Selection) -> Result<(), ReplayError> {
+    run_check(ryo_root, selection)?;
+    run_audit(ryo_root, selection)
+}
+
 /// Verify that no established standalone operator capture disappeared relative to `base`.
 ///
 /// # Errors
@@ -1078,7 +1088,7 @@ pub fn run_cli(args: impl IntoIterator<Item = OsString>) -> Result<(), ReplayErr
     let mut iter = args.into_iter().skip(1);
     let Some(subcommand) = iter.next().and_then(|val| val.into_string().ok()) else {
         return Err(ReplayError::new(
-            "usage: ryo-replay <check|audit|baseline|tool-deps|verify-report|inventory> [options]",
+            "usage: ryo-replay <check|audit|verify|baseline|tool-deps|verify-report|inventory> [options]",
         ));
     };
     let cwd = env::current_dir()
@@ -1087,7 +1097,7 @@ pub fn run_cli(args: impl IntoIterator<Item = OsString>) -> Result<(), ReplayErr
     let ryo_root = repo_root.join("projects/ryo");
 
     match subcommand.as_str() {
-        "check" | "audit" => {
+        "check" | "audit" | "verify" => {
             let mut selection = Selection::default();
             while let Some(arg) = iter.next() {
                 let flag = arg
@@ -1114,10 +1124,10 @@ pub fn run_cli(args: impl IntoIterator<Item = OsString>) -> Result<(), ReplayErr
             if selection.case.is_some() && selection.package.is_none() {
                 return Err(ReplayError::new("--case requires --package"));
             }
-            if subcommand == "check" {
-                run_check(&ryo_root, &selection)
-            } else {
-                run_audit(&ryo_root, &selection)
+            match subcommand.as_str() {
+                "check" => run_check(&ryo_root, &selection),
+                "audit" => run_audit(&ryo_root, &selection),
+                _ => run_verify(&ryo_root, &selection),
             }
         }
         "baseline" => {
@@ -1160,7 +1170,7 @@ pub fn run_cli(args: impl IntoIterator<Item = OsString>) -> Result<(), ReplayErr
         "verify-report" => run_verify_report_cli(iter),
         "inventory" => run_inventory_cli(iter),
         other => Err(ReplayError::new(format!(
-            "unknown subcommand '{other}'; expected check, audit, baseline, tool-deps, verify-report, or inventory"
+            "unknown subcommand '{other}'; expected check, audit, verify, baseline, tool-deps, verify-report, or inventory"
         ))),
     }
 }

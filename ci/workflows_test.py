@@ -15,7 +15,8 @@ import yaml
 from ci.changes import composition as changes_composition
 from ci.changes.builds.adapters.file.adapter import FileBuilds
 from ci.changes.manifest.adapters.file.adapter import FileManifest
-from ci.changes.use_case import DECIDED, PERF_PRODUCTS, ROOT_ONLY, SHARED
+from ci.changes.use_case import CLIPPY_PRODUCTS, DECIDED, PERF_PRODUCTS, ROOT_ONLY, SHARED
+from ci.changes.use_case import CrateTarget as ChangesCrateTarget
 from ci.changes.use_case import Plan as ChangesPlan
 from ci.changes.use_case import Request as ChangesRequest
 from ci.groups import composition as groups_composition
@@ -28,9 +29,9 @@ WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
 RELEASE_CHECK = 'asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}'
 
-# The one command a job's checks are, with optional format, timings, root, groups, and --diff <rev>.
+# The one command a job's checks are, with optional format, timings, root, groups (plain or quoted), and --diff <rev>.
 CHECK = re.compile(
-    r'asymptote check( --format github)?( --timings=(?:tree|chrome|off))?( --root (?:[\w./-]+|"[\w./$-]+"))?( --groups [a-z][a-z-]*(,[a-z][a-z-]*)*(value)?)?( --diff [\w./-]+)?'
+    r'asymptote check( --format github)?( --timings=(?:tree|chrome|off))?( --root (?:[\w./-]+|"[\w./$-]+"))?( --groups (?:[a-z][a-z-]*(?:,[a-z][a-z-]*)*(?:value)?|"[\w./$-]+"))?( --diff [\w./-]+)?'
 )
 # A job that does not check runs one hexagonal job command (`ci/<job>/command.py`) with plain arguments (or only actions).
 COMMAND = re.compile(r'(?:uv run|python3) ci/[a-z_]+/command\.py( (?:\'?[\w./=-]+\'?|--[a-z-]+="\$[A-Z_]+"))*')
@@ -55,8 +56,10 @@ SETUP = re.compile(r"^(rustup toolchain install|uv run --script tools/install\.p
 CHANGES = "changes"
 CHANGES_RUN = 'python3 ci/changes/command.py --event=${{ github.event_name }} --product="$INPUT_PRODUCT" --base="$BASE_REF"'
 CHANGES_ENV = {"INPUT_PRODUCT": "${{ inputs.product }}", "BASE_REF": "${{ github.base_ref }}"}
-CHANGES_OUTPUTS = {name: "${{ steps.changes.outputs." + name + " }}" for name in ("products", "perf_products", "skips")}
+CHANGES_OUTPUTS = {name: "${{ steps.changes.outputs." + name + " }}" for name in ("products", "clippy_products", "crates", "perf_products", "skips")}
 PRODUCTS_MATRIX = "${{ fromJSON(needs.changes.outputs.products) }}"
+CLIPPY_PRODUCTS_MATRIX = "${{ fromJSON(needs.changes.outputs.clippy_products) }}"
+CRATES_MATRIX = "${{ fromJSON(needs.changes.outputs.crates) }}"
 PERF_PRODUCTS_MATRIX = "${{ fromJSON(needs.changes.outputs.perf_products) }}"
 GATED = [CHANGES, "pull-request", "root", *DECIDED]
 
@@ -386,9 +389,12 @@ def gate_problems(workflow: dict) -> list[str]:
         f"{name} waits for {needs(each)}" for name, each in jobs.items() if name != VERDICT and needs(each) != ([CHANGES] if name in DECIDED else [])
     ]
     found += [f"{name} is skipped when {each.get('if')}" for name, each in jobs.items() if name != VERDICT and each.get("if") != CONDITIONS.get(name)]
-    for product_job in ("check-lint", "check-clippy", "check-test"):
-        if jobs.get(product_job, {}).get("strategy", {}).get("matrix") != {"product": PRODUCTS_MATRIX}:
-            found.append(f"{product_job} must run each changed product")
+    if jobs.get("check-lint", {}).get("strategy", {}).get("matrix") != {"product": PRODUCTS_MATRIX}:
+        found.append("check-lint must run each changed product")
+    if jobs.get("check-clippy", {}).get("strategy", {}).get("matrix") != {"product": CLIPPY_PRODUCTS_MATRIX}:
+        found.append("check-clippy must run each changed workspace-clippy product")
+    if jobs.get("crate", {}).get("strategy", {}).get("matrix") != {"include": CRATES_MATRIX}:
+        found.append("crate must fan out over each affected crate")
     if jobs.get("check-perf", {}).get("strategy", {}).get("matrix") != {"product": PERF_PRODUCTS_MATRIX}:
         found.append("check-perf must run each changed perf product")
     if workflow.get("concurrency", {}).get("cancel-in-progress") != "${{ github.event_name != 'push' }}":
@@ -406,7 +412,7 @@ def test_check_yml_is_a_parallel_product_scoped_gate() -> None:
     workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
     assert gate_problems(workflow) == []
     jobs = workflow["jobs"]
-    assert list(jobs) == ["changes", "pull-request", "root", "check-lint", "check-clippy", "check-test", "check-perf", "gate"]
+    assert list(jobs) == ["changes", "pull-request", "root", "check-lint", "check-clippy", "crate", "check-perf", "gate"]
     # changes runs directly on runner python3 without setup-python or setup-uv overhead.
     changes_uses = [step.get("uses", "") for step in jobs["changes"]["steps"]]
     assert not any(u.startswith(("actions/setup-python@", "astral-sh/setup-uv@")) for u in changes_uses)
@@ -432,12 +438,12 @@ def test_check_yml_is_a_parallel_product_scoped_gate() -> None:
             "run": 'asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups lint',
         }
     ]
-    # changes, pull-request, root, check-clippy, check-test, and check-perf fetch full history so origin/${{ github.base_ref }}
+    # changes, pull-request, root, check-clippy, crate, and check-perf fetch full history so origin/${{ github.base_ref }}
     # and push before..after ranges exist.
-    for diffing in ("changes", "pull-request", "root", "check-clippy", "check-test", "check-perf"):
+    for diffing in ("changes", "pull-request", "root", "check-clippy", "crate", "check-perf"):
         checkout = next(step for step in jobs[diffing]["steps"] if step.get("uses", "").startswith("actions/checkout@"))
         assert checkout.get("with", {}).get("fetch-depth") == 0, diffing
-    # No raw `${{ github.base_ref }}`, `${{ inputs.product }}`, or `${{ matrix.product }}` interpolation inside any `run:` step of check.yml.
+    # No raw `${{ github.base_ref }}`, `${{ inputs.product }}`, `${{ matrix.product }}`, or `${{ matrix.crate }}` interpolation inside any `run:` step of check.yml.
     for job_name, defined in jobs.items():
         for step in defined.get("steps", []):
             cmd = str(step.get("run", ""))
@@ -445,6 +451,7 @@ def test_check_yml_is_a_parallel_product_scoped_gate() -> None:
                 assert "github.base_ref" not in expr, f"check.yml:{job_name} interpolates github.base_ref directly in run:"
                 assert "inputs.product" not in expr, f"check.yml:{job_name} interpolates inputs.product directly in run:"
                 assert "matrix.product" not in expr, f"check.yml:{job_name} interpolates matrix.product directly in run:"
+                assert "matrix.crate" not in expr, f"check.yml:{job_name} interpolates matrix.crate directly in run:"
     # check-clippy and check-perf install NO Node, Go, or nightly toolchain (no PRODUCT env passed to tools/install.py).
     for rust_job in ("check-clippy", "check-perf"):
         steps = jobs[rust_job]["steps"]
@@ -452,23 +459,25 @@ def test_check_yml_is_a_parallel_product_scoped_gate() -> None:
         assert not any(u.startswith(("actions/setup-node@", "actions/setup-go@")) for u in uses), rust_job
         install_step = next(step for step in steps if step.get("run") == "uv run --script tools/install.py --profile pr-rust --no-build")
         assert "PRODUCT" not in install_step.get("env", {}), rust_job
-    # check-test installs Node and Go strictly for tastemaker (sample builds in test-cli), leaving ryo and asymptote Node/Go-free,
-    # and passes PRODUCT to --profile pr-rust --no-build so only ryo installs the pinned nightly for test-doc.
-    test_steps = jobs["check-test"]["steps"]
-    node_steps = [step for step in test_steps if step.get("uses", "").startswith("actions/setup-node@")]
-    go_steps = [step for step in test_steps if step.get("uses", "").startswith("actions/setup-go@")]
-    assert len(node_steps) == 1 and node_steps[0].get("if") == "matrix.product == 'tastemaker'"
-    assert len(go_steps) == 1 and go_steps[0].get("if") == "matrix.product == 'tastemaker'"
-    test_install = next(step for step in test_steps if step.get("run") == "uv run --script tools/install.py --profile pr-rust --no-build")
-    assert test_install["env"]["PRODUCT"] == "${{ matrix.product }}"
+    # crate installs Node and Go strictly for tastemaker/cli (sample builds), leaving all other crates Node/Go-free,
+    # and passes PRODUCT to --profile pr-rust --no-build so only ryo crates install the pinned nightly for `<crate>/doc`.
+    crate_steps = jobs["crate"]["steps"]
+    node_steps = [step for step in crate_steps if step.get("uses", "").startswith("actions/setup-node@")]
+    go_steps = [step for step in crate_steps if step.get("uses", "").startswith("actions/setup-go@")]
+    assert len(node_steps) == 1 and node_steps[0].get("if") == "matrix.product == 'tastemaker' && matrix.crate == 'cli'"
+    assert len(go_steps) == 1 and go_steps[0].get("if") == "matrix.product == 'tastemaker' && matrix.crate == 'cli'"
+    crate_install = next(step for step in crate_steps if step.get("run") == "uv run --script tools/install.py --profile pr-rust --no-build")
+    assert crate_install["env"]["PRODUCT"] == "${{ matrix.product }}"
+    assert [step for step in crate_steps if "asymptote check" in step.get("run", "")] == [
+        {
+            "env": {"PRODUCT": "${{ matrix.product }}", "CRATE": "${{ matrix.crate }}"},
+            "run": 'asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "crate/$CRATE"',
+        }
+    ]
     expected_runs = {
         "check-clippy": (
             'asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups '
             "${{ github.event_name == 'pull_request' && 'pr-clippy --diff \"origin/${BASE_REF:-main}\"' || 'clippy' }}"
-        ),
-        "check-test": (
-            'asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups '
-            "${{ github.event_name == 'pull_request' && 'pr-test --diff \"origin/${BASE_REF:-main}\"' || 'pr-main' }}"
         ),
         "check-perf": (
             'asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups '
@@ -539,31 +548,100 @@ def changed(*paths: str, event: str = "pull_request", product: str = "") -> Chan
 
 
 def test_product_scoped_pr_selection() -> None:
-    # Ryo-only PR runs ONLY ryo (including Ryo-owned E2E gate tooling under tools/perf/e2e-gate/).
-    ryo_plan = changed("projects/ryo/crates/edges/cli/src/main.rs", "projects/ryo/README.md")
-    assert ryo_plan == ChangesPlan(products=("ryo",), perf_products=("ryo",), skips=())
-    assert changed("tools/perf/e2e-gate/e2e-gate.py") == ChangesPlan(products=("ryo",), perf_products=("ryo",), skips=())
-    assert changed("tools/perf/e2e-gate/runner/src/main.rs") == ChangesPlan(products=("ryo",), perf_products=("ryo",), skips=())
-    # README-only or skill-only PR runs ZERO products and skips every decided job.
-    assert changed("README.md", "LICENSE") == ChangesPlan(products=(), perf_products=(), skips=DECIDED)
-    assert changed(".agents/skills/asymptote/SKILL.md") == ChangesPlan(products=(), perf_products=(), skips=DECIDED)
-    # Asymptote-only PR runs ONLY asymptote and skips check-perf.
-    assert changed("projects/asymptote/cli/src/main.rs") == ChangesPlan(products=("asymptote",), perf_products=(), skips=("check-perf",))
-    # Tastemaker-only PR runs ONLY tastemaker and skips check-perf.
-    assert changed("projects/tastemaker/cli/src/main.rs") == ChangesPlan(products=("tastemaker",), perf_products=(), skips=("check-perf",))
-    # Shared paths (including general tools/ and shared perf tooling) fan out to all products.
-    assert changed(".github/workflows/check.yml") == ChangesPlan(products=PRODUCTS, perf_products=PERF_PRODUCTS, skips=())
-    assert changed("asymptote.toml") == ChangesPlan(products=PRODUCTS, perf_products=PERF_PRODUCTS, skips=())
-    assert changed("tools/install.py") == ChangesPlan(products=PRODUCTS, perf_products=PERF_PRODUCTS, skips=())
-    assert changed("tools/lints/src/lib.rs") == ChangesPlan(products=PRODUCTS, perf_products=PERF_PRODUCTS, skips=())
-    assert changed("tools/perf/instrumentation/interface/src/lib.rs") == ChangesPlan(products=PRODUCTS, perf_products=PERF_PRODUCTS, skips=())
-    assert changed("tools/perf/runners/replay/src/lib.rs") == ChangesPlan(products=PRODUCTS, perf_products=PERF_PRODUCTS, skips=())
-    # Push to main runs all products; workflow_dispatch runs its one product.
-    assert changed(event="push") == ChangesPlan(products=PRODUCTS, perf_products=PERF_PRODUCTS, skips=())
-    assert changed(event="workflow_dispatch", product="asymptote") == ChangesPlan(
-        products=("asymptote",), perf_products=(), skips=("check-perf",)
+    manifest = FileManifest(ROOT)
+    all_ryo = tuple(ChangesCrateTarget("ryo", short) for short, _ in manifest.crates("ryo"))
+    all_tm = tuple(ChangesCrateTarget("tastemaker", short) for short, _ in manifest.crates("tastemaker"))
+    all_asy = tuple(ChangesCrateTarget("asymptote", short) for short, _ in manifest.crates("asymptote"))
+    assert len(all_ryo) == 28
+    assert [c.crate for c in all_tm] == ["values", "core", "cli"]
+    assert [c.crate for c in all_asy] == ["values", "core", "cli"]
+    # Ryo CLI-only PR runs ONLY ryo and ONLY the cli crate (zero other crates!); CHANGELOG.md is non-code.
+    ryo_cli = changed("projects/ryo/crates/edges/cli/src/main.rs", "projects/ryo/CHANGELOG.md")
+    assert ryo_cli == ChangesPlan(
+        products=("ryo",),
+        clippy_products=(),
+        crates=(ChangesCrateTarget("ryo", "cli"),),
+        perf_products=("ryo",),
+        skips=("check-clippy",),
     )
-    assert changed(event="workflow_dispatch", product="ryo") == ChangesPlan(products=("ryo",), perf_products=("ryo",), skips=())
+    # Product README edits fail closed so executable README tests (`tests/readme.rs`, `schemas_test.rs`) always run.
+    assert changed("projects/ryo/README.md").crates == all_ryo
+    assert changed("projects/asymptote/README.md").crates == all_asy
+    # Ryo engine PR closes over engine -> query -> sdk -> cli.
+    ryo_engine = changed("projects/ryo/crates/engine/src/lib.rs")
+    assert [c.crate for c in ryo_engine.crates] == ["engine", "query", "sdk", "cli"]
+    # Ryo CSS PR closes over css -> cli (2 crates, not 28!).
+    ryo_css = changed("projects/ryo/crates/languages/adapters/css/src/lib.rs")
+    assert [c.crate for c in ryo_css.crates] == ["cli", "css"]
+    # E2E-gate-only PR runs ONLY ryo lint + check-perf (skips crate and check-clippy).
+    assert changed("tools/perf/e2e-gate/e2e-gate.py") == ChangesPlan(
+        products=("ryo",), clippy_products=(), crates=(), perf_products=("ryo",), skips=("check-clippy", "crate")
+    )
+    assert changed("tools/perf/e2e-gate/runner/src/main.rs") == ChangesPlan(
+        products=("ryo",), clippy_products=(), crates=(), perf_products=("ryo",), skips=("check-clippy", "crate")
+    )
+    # README-only or skill-only PR runs ZERO products and skips every decided job.
+    assert changed("README.md", "LICENSE") == ChangesPlan(
+        products=(), clippy_products=(), crates=(), perf_products=(), skips=DECIDED
+    )
+    assert changed(".agents/skills/asymptote/SKILL.md") == ChangesPlan(
+        products=(), clippy_products=(), crates=(), perf_products=(), skips=DECIDED
+    )
+    # Asymptote CLI-only PR runs ONLY asymptote/cli and skips check-perf.
+    assert changed("projects/asymptote/cli/src/main.rs") == ChangesPlan(
+        products=("asymptote",),
+        clippy_products=("asymptote",),
+        crates=(ChangesCrateTarget("asymptote", "cli"),),
+        perf_products=(),
+        skips=("check-perf",),
+    )
+    # Tastemaker CLI-only PR runs ONLY tastemaker/cli and skips check-perf.
+    assert changed("projects/tastemaker/cli/src/main.rs") == ChangesPlan(
+        products=("tastemaker",),
+        clippy_products=("tastemaker",),
+        crates=(ChangesCrateTarget("tastemaker", "cli"),),
+        perf_products=(),
+        skips=("check-perf",),
+    )
+    # Shared paths fan out to all products and all crates.
+    all_crates = (*all_ryo, *all_tm, *all_asy)
+    for shared_path in (
+        ".github/workflows/check.yml",
+        "asymptote.toml",
+        "tools/install.py",
+        "tools/lints/src/lib.rs",
+        "tools/perf/instrumentation/interface/src/lib.rs",
+        "tools/perf/runners/replay/src/lib.rs",
+    ):
+        assert changed(shared_path) == ChangesPlan(
+            products=PRODUCTS,
+            clippy_products=CLIPPY_PRODUCTS,
+            crates=all_crates,
+            perf_products=PERF_PRODUCTS,
+            skips=(),
+        )
+    # Push to main runs all products and all crates; workflow_dispatch runs its one product and all its crates.
+    assert changed(event="push") == ChangesPlan(
+        products=PRODUCTS,
+        clippy_products=CLIPPY_PRODUCTS,
+        crates=all_crates,
+        perf_products=PERF_PRODUCTS,
+        skips=(),
+    )
+    assert changed(event="workflow_dispatch", product="asymptote") == ChangesPlan(
+        products=("asymptote",),
+        clippy_products=("asymptote",),
+        crates=all_asy,
+        perf_products=(),
+        skips=("check-perf",),
+    )
+    assert changed(event="workflow_dispatch", product="ryo") == ChangesPlan(
+        products=("ryo",),
+        clippy_products=(),
+        crates=all_ryo,
+        perf_products=("ryo",),
+        skips=("check-clippy",),
+    )
 
 
 def test_every_top_level_path_is_shared_or_the_root_s_alone() -> None:
@@ -665,7 +743,7 @@ def test_release_checks_restore_the_main_and_nightly_rust_cache_without_tag_uplo
         return next(step["with"] for step in steps if step.get("uses", "").startswith("Swatinem/rust-cache@"))
 
     release = cache("release.yml", "check")
-    main = cache("check.yml", "check-test")
+    main = cache("check.yml", "crate")
     clippy = cache("check.yml", "check-clippy")
     perf = cache("check.yml", "check-perf")
     nightly = cache("nightly.yml", "check")
@@ -687,6 +765,8 @@ def test_release_checks_restore_the_main_and_nightly_rust_cache_without_tag_uplo
     for settings in (main, clippy, perf):
         assert settings["cache-bin"] is False
         assert settings["cache-workspace-crates"] is True
+    assert main["save-if"] == "${{ github.ref == 'refs/heads/main' && matrix.crate == 'cli' }}"
+    for settings in (clippy, perf):
         assert settings["save-if"] == "${{ github.ref == 'refs/heads/main' }}"
 
 
@@ -760,19 +840,15 @@ def test_release_plz_releases_every_published_crate_of_the_product(product: str)
 
 
 def test_ryo_ownership_contracts_and_bench_tool() -> None:
-    tools = tomllib.loads(read(ROOT / "projects/ryo/asymptote.toml"))["tools"]
+    ryo_root = ROOT / "projects/ryo"
+    ryo_manifest = tomllib.loads(read(ryo_root / "Cargo.toml"))
+    pinned_nightly = ryo_manifest["workspace"]["metadata"]["api"]["nightly"]
+    tools = tomllib.loads(read(ryo_root / "asymptote.toml"))["tools"]
     by_id = {tool["id"]: tool for tool in tools}
     assert by_id["test-benches"]["run"] == ["cargo", "test", "--workspace", "--locked", "--benches"]
     assert "check" in by_id["test-benches"]["groups"]
     assert "check" in by_id["test-operators-doc"]["groups"]
     assert "set -euo pipefail" in " ".join(by_id["test-operators-doc"]["run"])
-    filtered = set(re.findall(r"package\(=([\w-]+)\)", " ".join(by_id["test-core"]["run"])))
-    packages = {
-        tomllib.loads(read(manifest))["package"]["name"]
-        for manifest in sorted((ROOT / "projects/ryo/crates").glob("**/Cargo.toml"))
-        if "languages/adapters/" not in manifest.as_posix() and not manifest.as_posix().endswith("edges/cli/Cargo.toml")
-    }
-    assert sorted(packages - filtered) == []
     check_32bit = by_id["check-32bit"]
     assert check_32bit["groups"] == ["nightly-32bit"]
     check_32bit_cmd = " ".join(check_32bit["run"])
@@ -781,7 +857,7 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     checked_32bit_packages = set(re.findall(r"(?:^|\s)-p\s+([\w-]+)", check_32bit_cmd))
     kernel_packages = {
         tomllib.loads(read(manifest))["package"]["name"]
-        for manifest in sorted((ROOT / "projects/ryo/crates/kernel").glob("**/Cargo.toml"))
+        for manifest in sorted((ryo_root / "crates/kernel").glob("**/Cargo.toml"))
     }
     assert checked_32bit_packages == kernel_packages
     assert by_id["bench"]["run"] == ["python3", "../../tools/perf/e2e-gate/e2e-gate.py", "--full"]
@@ -789,30 +865,98 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     assert by_id["check-e2e-gate"]["run"] == [
         "bash",
         "-c",
-        "set -euo pipefail; python3 -B -c 'import pathlib; compile(pathlib.Path(\"../../tools/perf/e2e-gate/e2e-gate.py\").read_text(encoding=\"utf-8\"), \"e2e-gate.py\", \"exec\")'; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo test --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir \"${CARGO_TARGET_DIR:-../../target}\"",
+        "set -euo pipefail; python3 -B -c 'import pathlib; compile(pathlib.Path(\"../../tools/perf/e2e-gate/e2e-gate.py\").read_text(encoding=\"utf-8\"), \"e2e-gate.py\", \"exec\")'; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo test --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir \"${CARGO_TARGET_DIR:-../../target}\"",
     ]
     assert "target" not in by_id["check-e2e-gate"]
-    assert {"pr", "pr-test", "pr-main", "check"} <= set(by_id["check-e2e-gate"]["groups"])
-    # All 9 language adapters remain in `check` for nightly/release runs, while PR `pr-test` runs the single
-    # cargo-metadata reverse-dependency runner `test-affected` across all three products (no overlapping manual test-* lists).
-    lang_dirs = sorted(p.name for p in (ROOT / "projects/ryo/crates/languages/adapters").iterdir() if p.is_dir())
-    for lang in lang_dirs:
-        tool = by_id[f"test-language/{lang}"]
-        assert tool["target"] == f"crates/languages/adapters/{lang}/**"
-        assert tool["groups"] == ["check"]
-    for retired in ("test-manifest", "test-kernel", "test-language-interface", "test-engine", "test-workflows", "test-sdk"):
+    assert {"pr", "pr-perf", "pr-perf-main", "check"} <= set(by_id["check-e2e-gate"]["groups"])
+    # Every single one of the 28 workspace members in projects/ryo/Cargo.toml gets pure-Rust colocated per-crate tools
+    # (`<crate>/clippy`, `<crate>/test`, `<crate>/doc`), and all 25 `crates/*` packages also get `<crate>/replay`.
+    # Zero bucketing (`test-core`, `test-cli`, `test-language/*`) and zero Python wrappers (`test-main`, `test-affected`).
+    retired_buckets = (
+        "test-core",
+        "test-cli",
+        "test-main",
+        "test-affected",
+        "test-manifest",
+        "test-kernel",
+        "test-language-interface",
+        "test-engine",
+        "test-workflows",
+        "test-sdk",
+        "component-replays",
+        "replay-audit",
+        "cargo-clippy-pr",
+        "clippy-benches",
+        "test-doc",
+    )
+    for retired in retired_buckets:
         assert retired not in by_id, retired
-    # Every product wires `test-affected` as its single nextest runner in `pr-test`, a uniform full-workspace
-    # `test-main` in `pr-main`, and `pr-clippy` for PR clippy (skipping heavy benches on products that have them).
-    expected_main_run = [
-        "python3",
-        "../../ci/scripts/checks/junit_run.py",
-        "nextest",
-        "--workspace",
+    assert not any(tid.startswith("test-language/") for tid in by_id)
+
+    ws_members = {}
+    for rel in ryo_manifest["workspace"]["members"]:
+        member_dir = (ryo_root / rel).resolve()
+        pkg_name = tomllib.loads(read(member_dir / "Cargo.toml"))["package"]["name"]
+        ws_members[pkg_name] = (rel, member_dir.is_relative_to((ryo_root / "crates").resolve()))
+
+    declared_ryo_crates = FileManifest(ROOT).crates("ryo")
+    assert len(declared_ryo_crates) == len(ws_members) == 28
+    assert {pkg for _, pkg in declared_ryo_crates} == set(ws_members)
+    replay_count = 0
+    for short, pkg in declared_ryo_crates:
+        rel, is_product_crate = ws_members[pkg]
+        expected_target = f"{rel}/**"
+        clippy_tool = by_id[f"{short}/clippy"]
+        assert clippy_tool["run"] == ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", pkg]
+        assert clippy_tool["target"] == expected_target
+        assert {f"crate/{short}", "crate-clippy", "pr", "pr-clippy"} <= set(clippy_tool["groups"])
+        test_tool = by_id[f"{short}/test"]
+        assert test_tool["run"] == ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", pkg]
+        assert test_tool["target"] == expected_target
+        assert {f"crate/{short}", "crate-test", "check", "pr", "pr-test"} <= set(test_tool["groups"])
+        doc_tool = by_id[f"{short}/doc"]
+        assert doc_tool["run"] == ["cargo", f"+{pinned_nightly}", "test", "--locked", "--all-features", "--doc", "-p", pkg]
+        assert doc_tool["target"] == expected_target
+        assert {f"crate/{short}", "crate-doc", "check", "pr", "pr-test"} <= set(doc_tool["groups"])
+        if is_product_crate:
+            replay_count += 1
+            replay_tool = by_id[f"{short}/replay"]
+            assert replay_tool["run"] == [
+                "cargo",
+                "run",
+                "--locked",
+                "-p",
+                "idiomatic-sh-ryo-replay",
+                "--bin",
+                "ryo-replay",
+                "--",
+                "verify",
+                "--package",
+                pkg,
+            ]
+            assert replay_tool["target"] == expected_target
+            assert {f"crate/{short}", "crate-replay", "check", "pr"} <= set(replay_tool["groups"])
+        else:
+            assert f"{short}/replay" not in by_id
+    assert replay_count == 25
+
+    # Operator baseline lives in `crate/operators`; engine DHAT keeps its lockfile id `memory-allocation` in `crate/engine`.
+    assert by_id["operator-baseline"]["run"] == [
+        "cargo",
+        "run",
         "--locked",
-        "--all-features",
-        "--no-tests=fail",
+        "-p",
+        "idiomatic-sh-ryo-replay",
+        "--bin",
+        "ryo-replay",
+        "--",
+        "baseline",
     ]
+    assert {"crate/operators", "check", "pr"} <= set(by_id["operator-baseline"]["groups"])
+    assert {"crate/engine", "memory", "pr"} <= set(by_id["memory-allocation"]["groups"])
+    assert {"pr-perf-main", "bench"} <= set(by_id["component-timings"]["groups"])
+    assert by_id["component-timings"]["run"] == ["python3", "../../ci/scripts/checks/component_timings.py"]
+
     expected_default_run = [
         "cargo",
         "nextest",
@@ -829,78 +973,54 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         "boundary-signatures",
         "boundary-signatures-all-features",
     }
-    native_replay_commands = {
-        "operator-baseline": ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "baseline"],
-        "component-replays": ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "check"],
-        "replay-audit": ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "audit"],
-    }
     for product in PRODUCTS:
         product_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / f"projects/{product}/asymptote.toml"))["tools"]}
         assert "cargo-machete" not in product_tools, product
         assert retired_side_checks.isdisjoint(product_tools), product
-        pr_main_tools = [tid for tid, t in product_tools.items() if "pr-main" in t["groups"]]
-        pr_perf_tools = [tid for tid, t in product_tools.items() if "pr-perf" in t["groups"]]
-        pr_perf_main_tools = [tid for tid, t in product_tools.items() if "pr-perf-main" in t["groups"]]
-        expected_main_tools = ["test-main"]
-        expected_perf_tools: list[str] = []
-        expected_perf_main_tools: list[str] = []
-        if product == "ryo":
-            expected_main_tools.append("check-e2e-gate")
-            for tool_id, command in native_replay_commands.items():
-                tool = product_tools[tool_id]
-                assert {"pr", "pr-perf", "pr-perf-main", "check"} <= set(tool["groups"])
-                assert "pr-test" not in tool["groups"] and "pr-main" not in tool["groups"]
-                assert "target" not in tool
-                assert tool["run"] == command
-                expected_perf_tools.append(tool_id)
-                expected_perf_main_tools.append(tool_id)
-            timings_tool = product_tools["component-timings"]
-            assert {"pr-perf-main", "bench"} <= set(timings_tool["groups"])
-            assert "pr" not in timings_tool["groups"] and "pr-main" not in timings_tool["groups"]
-            assert "target" not in timings_tool
-            assert timings_tool["run"] == ["python3", "../../ci/scripts/checks/component_timings.py"]
-            expected_perf_main_tools.append("component-timings")
-            expected_perf_tools.append("memory-allocation")
-        assert pr_main_tools == expected_main_tools, (product, pr_main_tools)
-        assert pr_perf_tools == expected_perf_tools, (product, pr_perf_tools)
-        assert pr_perf_main_tools == expected_perf_main_tools, (product, pr_perf_main_tools)
-        assert product_tools["test-main"]["run"] == expected_main_run, product
-        assert product_tools["test-main"]["output"] == "junit", product
-        assert "target" not in product_tools["test-main"], product
-        affected_tool = product_tools["test-affected"]
-        assert affected_tool["run"] == ["python3", "../../ci/scripts/checks/affected_nextest.py", "--junit"], product
-        assert affected_tool["output"] == "junit", product
-        assert {"pr", "pr-test"} <= set(affected_tool["groups"]), product
-        assert "target" not in affected_tool, product
+        assert "test-core" not in product_tools and "test-cli" not in product_tools, product
+        assert "test-main" not in product_tools and "test-affected" not in product_tools, product
         assert product_tools["test-default"]["run"] == expected_default_run, product
-        pr_test_nextest = [
-            tid for tid, t in product_tools.items() if "pr-test" in t["groups"] and ("nextest" in " ".join(t["run"]) or tid == "test-affected")
-        ]
-        assert pr_test_nextest == ["test-affected"], (product, pr_test_nextest)
-        pr_clippy_tools = [t for t in product_tools.values() if "pr-clippy" in t["groups"]]
-        assert len(pr_clippy_tools) == 1, product
         assert [tid for tid, t in product_tools.items() if "clippy" in t["groups"]] == ["cargo-clippy"], product
         for tid, tool in product_tools.items():
-            in_pr_subgroups = bool(set(tool["groups"]) & {"lint", "pr-clippy", "pr-test", "pr-perf"})
+            crate_groups = [g for g in tool["groups"] if g.startswith("crate/")]
+            assert len(crate_groups) <= 1, (product, tid, crate_groups)
+            in_pr_subgroups = bool(set(tool["groups"]) & {"lint", "pr-clippy", "pr-perf"}) or bool(crate_groups)
             assert ("pr" in tool["groups"]) == in_pr_subgroups, (product, tid)
-            if "lint" in tool["groups"] or "pr-clippy" in tool["groups"]:
+            if "lint" in tool["groups"]:
                 assert "target" not in tool, (product, tid)
-        if product in ("ryo", "tastemaker"):
-            assert "--benches" not in " ".join(pr_clippy_tools[0]["run"]), product
-            assert "--lib --bins --tests --examples" in " ".join(pr_clippy_tools[0]["run"]), product
-            benches_clippy = product_tools["clippy-benches"]
-            assert {"pr", "pr-test"} <= set(benches_clippy["groups"]), product
-            assert "--benches" in " ".join(benches_clippy["run"]), product
     for small in ("tastemaker", "asymptote"):
-        small_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / f"projects/{small}/asymptote.toml"))["tools"]}
-        assert small_tools["test-core"]["groups"] == ["check"], small
-        assert small_tools["test-cli"]["groups"] == ["check"], small
+        small_root = ROOT / f"projects/{small}"
+        small_meta = json.loads(
+            subprocess.run(
+                ["cargo", "metadata", "--no-deps", "--locked", "--format-version", "1"],
+                cwd=small_root,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+        )
+        testable_pkgs = {
+            pkg["name"]
+            for pkg in small_meta["packages"]
+            if any(t.get("test") and "bench" not in t.get("kind", []) for t in pkg.get("targets", []))
+        }
+        declared_small = FileManifest(ROOT).crates(small)
+        assert {pkg for _, pkg in declared_small} == testable_pkgs, (small, declared_small, testable_pkgs)
+        small_tools = {t["id"]: t for t in tomllib.loads(read(small_root / "asymptote.toml"))["tools"]}
+        for short, pkg in declared_small:
+            tool = small_tools[f"{short}/test"]
+            assert tool["run"] == ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", pkg]
+            assert {f"crate/{short}", "crate-test", "check", "pr", "pr-test"} <= set(tool["groups"])
+    tm_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / "projects/tastemaker/asymptote.toml"))["tools"]}
+    assert {"pr", "pr-clippy"} <= set(tm_tools["clippy-benches"]["groups"])
+    assert "--benches" in " ".join(tm_tools["clippy-benches"]["run"])
+    asy_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / "projects/asymptote/asymptote.toml"))["tools"]}
+    assert {"crate/core", "memory", "pr", "pr-test"} <= set(asy_tools["memory-allocation"]["groups"])
 
 
-@pytest.mark.parametrize("product", ["ryo", "tastemaker"])
-def test_pr_bench_clippy_selects_every_tracked_benchmark(product: str) -> None:
-    """Check both benchmark layouts with the same Git pathspec semantics as Asymptote."""
-    root = ROOT / "projects" / product
+def test_pr_bench_clippy_selects_every_tracked_benchmark() -> None:
+    """Check benchmark target selection for tastemaker with the same Git pathspec semantics as Asymptote."""
+    root = ROOT / "projects/tastemaker"
     tools = tomllib.loads(read(root / "asymptote.toml"))["tools"]
     target = next(tool["target"] for tool in tools if tool["id"] == "clippy-benches")
 
@@ -909,11 +1029,8 @@ def test_pr_bench_clippy_selects_every_tracked_benchmark(product: str) -> None:
         return set(subprocess.run(command, cwd=root, check=True, capture_output=True, text=True).stdout.splitlines())
 
     benches = tracked("**/benches/**")
-    benchmarks = tracked("**/benchmarks/**")
-    assert benches, product
-    if product == "ryo":
-        assert benchmarks, product
-    assert tracked(target) == benches | benchmarks
+    assert benches
+    assert tracked(target) == benches
 
 
 def test_every_asymptote_target_glob_is_valid_git_pathspec_matching_tracked_files() -> None:
@@ -1044,7 +1161,8 @@ def test_ryo_no_compile_group_covers_lint_and_keeps_the_pr_gate_intact() -> None
         return {tool["id"] for tool in tools if set(groups).intersection(tool["groups"])}
 
     fast = members("no-compile")
-    later = members("pr-clippy", "pr-test", "pr-perf")
+    crate_groups = {group for tool in tools for group in tool["groups"] if group.startswith("crate/")}
+    later = members("pr-perf", *crate_groups)
     assert fast == {"cargo-fmt", "tastemaker", "cargo-deny"}
     assert fast == members("lint")
     assert fast.isdisjoint(later)
@@ -1052,17 +1170,23 @@ def test_ryo_no_compile_group_covers_lint_and_keeps_the_pr_gate_intact() -> None
 
 
 def test_parallel_ci_jobs_partition_pr_and_main_tools_without_drops_or_duplicates() -> None:
-    """Mathematical union invariant: across check-lint, check-clippy, check-test, and check-perf,
+    """Mathematical union invariant: across check-lint, check-clippy, per-crate `crate`, and check-perf,
     every product executes the exact disjoint partition of its PR and main tool sets."""
     declaring_perf = []
+    manifest = FileManifest(ROOT)
     for product in PRODUCTS:
         tools = tomllib.loads(read(ROOT / f"projects/{product}/asymptote.toml"))["tools"]
 
         def members(group: str, tools: list[dict] = tools) -> set[str]:
             return {tool["id"] for tool in tools if group in tool["groups"]}
 
-        pr_buckets = [members("lint"), members("pr-clippy"), members("pr-test")]
-        main_buckets = [members("lint"), members("clippy"), members("pr-main")]
+        crate_buckets = [members(f"crate/{short}") for short, _ in manifest.crates(product)]
+        assert crate_buckets, product
+        pr_buckets = [members("lint"), *crate_buckets]
+        main_buckets = [members("lint"), *crate_buckets]
+        if product in CLIPPY_PRODUCTS:
+            pr_buckets.append(members("pr-clippy"))
+            main_buckets.append(members("clippy"))
         perf_pr = members("pr-perf")
         perf_main = members("pr-perf-main")
         assert bool(perf_pr) == bool(perf_main), product
@@ -1082,8 +1206,60 @@ def test_parallel_ci_jobs_partition_pr_and_main_tools_without_drops_or_duplicate
         assert pr_union == {tool["id"] for tool in tools if "pr" in tool["groups"]}, product
         # Exact union parity on push to main / workflow_dispatch.
         main_union = set().union(*main_buckets)
-        expected_main = {"cargo-fmt", "tastemaker", "cargo-deny", "cargo-clippy", "test-main"}
+        expected_main = members("lint") | set().union(*crate_buckets)
+        if product in CLIPPY_PRODUCTS:
+            expected_main |= members("clippy")
         if product == "ryo":
-            expected_main |= {"check-e2e-gate", "operator-baseline", "component-replays", "replay-audit", "component-timings"}
+            expected_main |= {"check-e2e-gate", "component-timings"}
         assert main_union == expected_main, (product, main_union)
     assert tuple(declaring_perf) == PERF_PRODUCTS
+
+
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_file_builds_crate_graph_matches_cargo_metadata(product: str) -> None:
+    """Pure-Python `FileBuilds.crate_graph` must match `cargo metadata` reverse-dependency edges identically."""
+    ws_root = ROOT / "projects" / product
+    meta = json.loads(
+        subprocess.run(
+            ["cargo", "metadata", "--locked", "--all-features", "--format-version", "1"],
+            cwd=ws_root,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    )
+    member_ids = set(meta["workspace_members"])
+    id_to_name = {pkg["id"]: pkg["name"] for pkg in meta["packages"] if pkg["id"] in member_ids}
+    local_ids = {pkg["id"] for pkg in meta["packages"] if pkg["id"] in member_ids or pkg.get("source") is None}
+    adj: dict[str, set[str]] = {pid: set() for pid in local_ids}
+    for node in meta["resolve"]["nodes"]:
+        pid = node["id"]
+        if pid not in local_ids:
+            continue
+        for dep in node.get("dependencies", []):
+            if dep in local_ids:
+                adj[dep].add(pid)
+    expected: dict[str, set[str]] = {name: set() for name in id_to_name.values()}
+    for mid, mname in id_to_name.items():
+        seen = {mid}
+        stack = [mid]
+        while stack:
+            cur = stack.pop()
+            for nxt in adj.get(cur, ()):
+                if nxt not in seen:
+                    seen.add(nxt)
+                    stack.append(nxt)
+                    if nxt in id_to_name:
+                        expected[mname].add(id_to_name[nxt])
+    graph = FileBuilds(ROOT).crate_graph(product)
+    assert set(graph.members) == set(id_to_name.values())
+    for name in id_to_name.values():
+        seen = {name}
+        stack = [name]
+        while stack:
+            cur = stack.pop()
+            for nxt in graph.rdeps.get(cur, ()):
+                if nxt not in seen:
+                    seen.add(nxt)
+                    stack.append(nxt)
+        assert seen - {name} == expected[name], (product, name)

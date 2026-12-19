@@ -35,36 +35,41 @@ groups = ["api"]
 run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
 timeout-seconds = 3600
 
+# --- values (crates/values) ---
+
 [[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. Full-suite `check` runs core and CLI; `pr-main` runs the full
-# workspace via `test-main`, and PR runs use `test-affected` on the exact affected closure.
-# The BDD runners and the doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-asymptote-core) | package(=idiomatic-sh-asymptote-values)"]
+id = "values/test"
+groups = ["crate/values", "crate-test", "check", "pr", "pr-test"]
+target = "crates/values/**"
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-asymptote-values"]
+timeout-seconds = 3600
+
+# --- core (crates/core) ---
+
+[[tools]]
+id = "core/test"
+groups = ["crate/core", "crate-test", "check", "pr", "pr-test"]
+target = "crates/core/**"
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-asymptote-core"]
 timeout-seconds = 3600
 
 [[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-asymptote)"]
+id = "memory-allocation"
+groups = ["crate/core", "memory", "pr", "pr-test"]
+# Deterministic DHAT heap allocation counters (`total-blocks` and `max-bytes`, zero wall-clock timing noise)
+# across all four isolated `idiomatic-sh-asymptote-core` allocation workloads, emitted as Asymptote BMF JSON.
+run = ["bash", "-c", "set -o pipefail; cargo test --locked --package idiomatic-sh-asymptote-core --all-features --test allocations -- --test-threads=1 --nocapture | python3 -c 'import json, sys; expected = {\"bmf_parse_and_judge\", \"junit_xml_parse\", \"lock_fold_and_reconcile\", \"sarif_parse_and_judge\"}; measures = {\"max-bytes\", \"total-blocks\"}; doc = {}; [(doc.setdefault(parts[1], {}).update({k: {\"value\": int(v)}}) if k not in doc.get(parts[1], {}) else (_ for _ in ()).throw(AssertionError(f\"duplicate metric {parts[1]}/{k}\"))) for line in sys.stdin if line.startswith(\"ASYMPTOTE_DHAT_BMF\\t\") for parts in [line.strip().split(\"\\t\")] for item in parts[2:] for k, v in [item.split(\"=\", 1)]]; assert set(doc) in (expected,) and all(set(m) in (measures,) for m in doc.values()), f\"unexpected dhat benchmarks: {sorted(doc)}\"; print(json.dumps(doc, indent=2, sort_keys=True))'"]
+output = "bmf"
+tolerance-percent = { max-bytes = 5, total-blocks = 5 }
 timeout-seconds = 3600
 
-[[tools]]
-id = "test-main"
-groups = ["pr-main"]
-# Full workspace test suite on push to main and manual workflow_dispatch runs.
-run = ["python3", "../../ci/scripts/checks/junit_run.py", "nextest", "--workspace", "--locked", "--all-features", "--no-tests=fail"]
-output = "junit"
-timeout-seconds = 3600
+# --- cli (cli) ---
 
 [[tools]]
-id = "test-affected"
-groups = ["pr", "pr-test"]
-# Exact cargo-metadata reverse-dependency closure of changed files, invoking `cargo nextest run` once.
-run = ["python3", "../../ci/scripts/checks/affected_nextest.py", "--junit"]
-output = "junit"
+id = "cli/test"
+groups = ["crate/cli", "crate-test", "check", "pr", "pr-test"]
+target = "cli/**"
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-asymptote"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -145,16 +150,6 @@ groups = ["release-resolution"]
 # fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
 run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
-
-[[tools]]
-id = "memory-allocation"
-groups = ["memory", "pr", "pr-test"]
-# Deterministic DHAT heap allocation counters (`total-blocks` and `max-bytes`, zero wall-clock timing noise)
-# across all four isolated `idiomatic-sh-asymptote-core` allocation workloads, emitted as Asymptote BMF JSON.
-run = ["bash", "-c", "set -o pipefail; cargo test --locked --package idiomatic-sh-asymptote-core --all-features --test allocations -- --test-threads=1 --nocapture | python3 -c 'import json, sys; expected = {\"bmf_parse_and_judge\", \"junit_xml_parse\", \"lock_fold_and_reconcile\", \"sarif_parse_and_judge\"}; measures = {\"max-bytes\", \"total-blocks\"}; doc = {}; [(doc.setdefault(parts[1], {}).update({k: {\"value\": int(v)}}) if k not in doc.get(parts[1], {}) else (_ for _ in ()).throw(AssertionError(f\"duplicate metric {parts[1]}/{k}\"))) for line in sys.stdin if line.startswith(\"ASYMPTOTE_DHAT_BMF\\t\") for parts in [line.strip().split(\"\\t\")] for item in parts[2:] for k, v in [item.split(\"=\", 1)]]; assert set(doc) in (expected,) and all(set(m) in (measures,) for m in doc.values()), f\"unexpected dhat benchmarks: {sorted(doc)}\"; print(json.dumps(doc, indent=2, sort_keys=True))'"]
-output = "bmf"
-tolerance-percent = { max-bytes = 5, total-blocks = 5 }
-timeout-seconds = 3600
 
 [[tools]]
 id = "build"

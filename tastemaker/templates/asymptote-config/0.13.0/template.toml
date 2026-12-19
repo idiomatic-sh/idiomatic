@@ -1,5 +1,6 @@
 description = "A product's asymptote configuration: the tools whose findings its lock ratchets, each in the group it runs with. The clippy tools cap denied lints to warnings and forward only the denied codes, so the lock judges the denied set."
 why = "Names the tools asymptote runs for the product, each in one group (lint, check, clippy, api, or one of the release groups): the git hook runs the lint group, which compiles nothing; `asymptote check --groups lint,check,clippy,api` is the landing gate and CI; only the release workflow runs the release groups, one job each, and perf runs when asked; so a check that is not here runs nowhere, and no tool's findings can grow unseen."
+params = { cli = { type = "string", description = "The command line crate directory relative to the product root (e.g. `cli` or `crates/edges/cli`)." } }
 content = '''
 [[tools]]
 id = "cargo-fmt"
@@ -38,35 +39,10 @@ run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
 timeout-seconds = 3600
 
 [[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
 id = "test-bdd"
 groups = ["check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -88,7 +64,7 @@ timeout-seconds = 3600
 id = "test-default"
 groups = ["release-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
+# doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
 timeout-seconds = 3600
 
@@ -116,7 +92,7 @@ timeout-seconds = 3600
 id = "cargo-msrv"
 groups = ["release-msrv"]
 # The declared `rust-version` checks the whole workspace: cargo-msrv reads it from the command line crate, the one every product has.
-run = ["cargo", "msrv", "verify", "--path", "cli", "--output-format", "minimal", "--", "cargo", "check", "--workspace", "--all-targets", "--all-features", "--locked"]
+run = ["cargo", "msrv", "verify", "--path", "{{ cli }}", "--output-format", "minimal", "--", "cargo", "check", "--workspace", "--all-targets", "--all-features", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -137,6 +113,7 @@ timeout-seconds = 7200
 '''
 
 [given]
+params = { cli = "cli" }
 file = 'asymptote.toml'
 
 [[scenarios]]
@@ -180,35 +157,10 @@ run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
 timeout-seconds = 3600
 
 [[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
 id = "test-bdd"
 groups = ["check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -230,7 +182,7 @@ timeout-seconds = 3600
 id = "test-default"
 groups = ["release-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
+# doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
 timeout-seconds = 3600
 
@@ -277,149 +229,6 @@ run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --forma
 timeout-seconds = 7200
 
 '''
-
-[[scenarios]]
-id = 'unrelated-deviation-of-test-doc'
-scenario = 'A product whose test-doc runs something the template does not write, beside the variants the template admits (the logs test-bdd keeps, the tastemaker input of test-doc, the diagnostics clippy retains), is a finding.'
-given.files.'asymptote.toml' = '''
-[[tools]]
-id = "cargo-fmt"
-groups = ["lint"]
-run = ["cargo", "fmt", "--all", "--", "--check"]
-fix = ["cargo", "fmt", "--all"]
-timeout-seconds = 300
-
-[[tools]]
-id = "tastemaker"
-groups = ["lint"]
-run = ["tm", "check", "--format", "sarif"]
-output = "sarif"
-timeout-seconds = 1800
-
-[[tools]]
-id = "cargo-deny"
-groups = ["lint"]
-run = ["cargo-deny", "check", "bans", "licenses", "sources"]
-timeout-seconds = 1800
-
-[[tools]]
-id = "cargo-clippy"
-groups = ["clippy"]
-# Every clippy and compiler warning is a SARIF result the lock ratchets (clippy-sarif,
-# pinned in Cargo.toml); a compile error or a denied lint fails the run, never clean.
-run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets --all-features --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
-output = "sarif"
-timeout-seconds = 3600
-
-[[tools]]
-id = "sdk-api"
-groups = ["api"]
-# The SDK's public API under [workspace.metadata.api]: what it leaks, what it records and what it breaks; a product that names none passes.
-run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-bdd"
-groups = ["check"]
-# The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --all-features --doc"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "cargo-doc"
-groups = ["check"]
-# The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
-run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "cargo-clippy-default"
-groups = ["release-clippy"]
-# The same, with the default features: code a feature turns off is compiled and linted as a user builds it.
-run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
-output = "sarif"
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-default"
-groups = ["release-tests"]
-# Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "cargo-hack"
-groups = ["release-hack"]
-# Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "cargo-dylint"
-groups = ["release-dylint"]
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo dylint --path ../../tools/lints -- --all-targets --all-features --locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "coverage"
-groups = ["release-coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "cargo-msrv"
-groups = ["release-msrv"]
-# The declared `rust-version` checks the whole workspace: cargo-msrv reads it from the command line crate, the one every product has.
-run = ["cargo", "msrv", "verify", "--path", "cli", "--output-format", "minimal", "--", "cargo", "check", "--workspace", "--all-targets", "--all-features", "--locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "smoke"
-groups = ["release-tests"]
-# The crates.io package (the command line crate's `smoke` test) and, where `distribution/` holds them, the npm and PyPI
-# packages (the distribution crate's `npm` and `pypi` tests): each built, installed in a scratch directory and run.
-run = ["bash", "-c", "set -e; cargo test --locked --workspace --test smoke; if [ -f distribution/Cargo.toml ]; then cargo test --locked --manifest-path distribution/Cargo.toml --test npm --test pypi; fi"]
-timeout-seconds = 7200
-[[tools]]
-id = "fresh-resolution"
-groups = ["release-resolution"]
-# Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
-# fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
-timeout-seconds = 7200
-
-'''
-then.findings = [
-  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
-]
-
 
 [[scenarios]]
 id = 'extra-content'
@@ -462,35 +271,10 @@ run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
 timeout-seconds = 3600
 
 [[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
 id = "test-bdd"
 groups = ["check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -512,7 +296,7 @@ timeout-seconds = 3600
 id = "test-default"
 groups = ["release-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
+# doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
 timeout-seconds = 3600
 
@@ -601,35 +385,10 @@ run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
 timeout-seconds = 3600
 
 [[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
 id = "test-bdd"
 groups = ["check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -651,7 +410,7 @@ timeout-seconds = 3600
 id = "test-default"
 groups = ["release-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
+# doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
 timeout-seconds = 3600
 
@@ -745,35 +504,10 @@ run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
 timeout-seconds = 3600
 
 [[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
 id = "test-bdd"
 groups = ["check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -795,7 +529,7 @@ timeout-seconds = 3600
 id = "test-default"
 groups = ["release-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
+# doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
 timeout-seconds = 3600
 
@@ -884,35 +618,10 @@ run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
 timeout-seconds = 3600
 
 [[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
 id = "test-bdd"
 groups = ["check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -934,7 +643,7 @@ timeout-seconds = 3600
 id = "test-default"
 groups = ["release-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
+# doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
 timeout-seconds = 3600
 
@@ -1021,35 +730,10 @@ run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
 timeout-seconds = 3600
 
 [[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
 id = "test-bdd"
 groups = ["check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1071,7 +755,7 @@ timeout-seconds = 3600
 id = "test-default"
 groups = ["release-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
+# doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
 timeout-seconds = 3600
 
@@ -1158,35 +842,10 @@ output = "sarif"
 timeout-seconds = 3600
 
 [[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
 id = "test-bdd"
 groups = ["check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1208,7 +867,7 @@ timeout-seconds = 3600
 id = "test-default"
 groups = ["release-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
+# doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
 timeout-seconds = 3600
 
@@ -1260,273 +919,6 @@ then.findings = [
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
-  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
-]
-
-[[scenarios]]
-id = 'no-test-core'
-scenario = 'Asymptote does not run test-core.'
-given.files.'asymptote.toml' = '''
-[[tools]]
-id = "cargo-fmt"
-groups = ["lint"]
-run = ["cargo", "fmt", "--all", "--", "--check"]
-fix = ["cargo", "fmt", "--all"]
-timeout-seconds = 300
-
-[[tools]]
-id = "tastemaker"
-groups = ["lint"]
-run = ["tm", "check", "--format", "sarif"]
-output = "sarif"
-timeout-seconds = 1800
-
-[[tools]]
-id = "cargo-deny"
-groups = ["lint"]
-run = ["cargo-deny", "check", "bans", "licenses", "sources"]
-timeout-seconds = 1800
-
-[[tools]]
-id = "cargo-clippy"
-groups = ["clippy"]
-# Every clippy and compiler warning is a SARIF result the lock ratchets (clippy-sarif,
-# pinned in Cargo.toml); a compile error or a denied lint fails the run, never clean.
-run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets --all-features --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
-output = "sarif"
-timeout-seconds = 3600
-
-[[tools]]
-id = "sdk-api"
-groups = ["api"]
-# The SDK's public API under [workspace.metadata.api]: what it leaks, what it records and what it breaks; a product that names none passes.
-run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-bdd"
-groups = ["check"]
-# The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "cargo-doc"
-groups = ["check"]
-# The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
-run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "cargo-clippy-default"
-groups = ["release-clippy"]
-# The same, with the default features: code a feature turns off is compiled and linted as a user builds it.
-run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
-output = "sarif"
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-default"
-groups = ["release-tests"]
-# Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "cargo-hack"
-groups = ["release-hack"]
-# Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "cargo-dylint"
-groups = ["release-dylint"]
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo dylint --path ../../tools/lints -- --all-targets --all-features --locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "coverage"
-groups = ["release-coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "cargo-msrv"
-groups = ["release-msrv"]
-# The declared `rust-version` checks the whole workspace: cargo-msrv reads it from the command line crate, the one every product has.
-run = ["cargo", "msrv", "verify", "--path", "cli", "--output-format", "minimal", "--", "cargo", "check", "--workspace", "--all-targets", "--all-features", "--locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "smoke"
-groups = ["release-tests"]
-# The crates.io package (the command line crate's `smoke` test) and, where `distribution/` holds them, the npm and PyPI
-# packages (the distribution crate's `npm` and `pypi` tests): each built, installed in a scratch directory and run.
-run = ["bash", "-c", "set -e; cargo test --locked --workspace --test smoke; if [ -f distribution/Cargo.toml ]; then cargo test --locked --manifest-path distribution/Cargo.toml --test npm --test pypi; fi"]
-timeout-seconds = 7200
-[[tools]]
-id = "fresh-resolution"
-groups = ["release-resolution"]
-# Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
-# fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
-timeout-seconds = 7200
-
-'''
-then.findings = [
-  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
-]
-
-[[scenarios]]
-id = 'no-test-cli'
-scenario = 'Asymptote does not run test-cli.'
-given.files.'asymptote.toml' = '''
-[[tools]]
-id = "cargo-fmt"
-groups = ["lint"]
-run = ["cargo", "fmt", "--all", "--", "--check"]
-fix = ["cargo", "fmt", "--all"]
-timeout-seconds = 300
-
-[[tools]]
-id = "tastemaker"
-groups = ["lint"]
-run = ["tm", "check", "--format", "sarif"]
-output = "sarif"
-timeout-seconds = 1800
-
-[[tools]]
-id = "cargo-deny"
-groups = ["lint"]
-run = ["cargo-deny", "check", "bans", "licenses", "sources"]
-timeout-seconds = 1800
-
-[[tools]]
-id = "cargo-clippy"
-groups = ["clippy"]
-# Every clippy and compiler warning is a SARIF result the lock ratchets (clippy-sarif,
-# pinned in Cargo.toml); a compile error or a denied lint fails the run, never clean.
-run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets --all-features --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
-output = "sarif"
-timeout-seconds = 3600
-
-[[tools]]
-id = "sdk-api"
-groups = ["api"]
-# The SDK's public API under [workspace.metadata.api]: what it leaks, what it records and what it breaks; a product that names none passes.
-run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-bdd"
-groups = ["check"]
-# The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "cargo-doc"
-groups = ["check"]
-# The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
-run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "cargo-clippy-default"
-groups = ["release-clippy"]
-# The same, with the default features: code a feature turns off is compiled and linted as a user builds it.
-run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
-output = "sarif"
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-default"
-groups = ["release-tests"]
-# Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "cargo-hack"
-groups = ["release-hack"]
-# Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "cargo-dylint"
-groups = ["release-dylint"]
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo dylint --path ../../tools/lints -- --all-targets --all-features --locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "coverage"
-groups = ["release-coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "cargo-msrv"
-groups = ["release-msrv"]
-# The declared `rust-version` checks the whole workspace: cargo-msrv reads it from the command line crate, the one every product has.
-run = ["cargo", "msrv", "verify", "--path", "cli", "--output-format", "minimal", "--", "cargo", "check", "--workspace", "--all-targets", "--all-features", "--locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "smoke"
-groups = ["release-tests"]
-# The crates.io package (the command line crate's `smoke` test) and, where `distribution/` holds them, the npm and PyPI
-# packages (the distribution crate's `npm` and `pypi` tests): each built, installed in a scratch directory and run.
-run = ["bash", "-c", "set -e; cargo test --locked --workspace --test smoke; if [ -f distribution/Cargo.toml ]; then cargo test --locked --manifest-path distribution/Cargo.toml --test npm --test pypi; fi"]
-timeout-seconds = 7200
-[[tools]]
-id = "fresh-resolution"
-groups = ["release-resolution"]
-# Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
-# fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
-timeout-seconds = 7200
-
-'''
-then.findings = [
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
 ]
 
@@ -1571,31 +963,6 @@ run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
 timeout-seconds = 3600
 
 [[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
-timeout-seconds = 3600
-
-[[tools]]
 id = "cargo-doc"
 groups = ["check"]
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
@@ -1614,142 +981,7 @@ timeout-seconds = 3600
 id = "test-default"
 groups = ["release-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "cargo-hack"
-groups = ["release-hack"]
-# Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
-run = ["cargo", "hack", "check", "--workspace", "--each-feature", "--locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "cargo-dylint"
-groups = ["release-dylint"]
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo dylint --path ../../tools/lints -- --all-targets --all-features --locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "coverage"
-groups = ["release-coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
-run = ["cargo", "llvm-cov", "--workspace", "--all-features", "--locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "cargo-msrv"
-groups = ["release-msrv"]
-# The declared `rust-version` checks the whole workspace: cargo-msrv reads it from the command line crate, the one every product has.
-run = ["cargo", "msrv", "verify", "--path", "cli", "--output-format", "minimal", "--", "cargo", "check", "--workspace", "--all-targets", "--all-features", "--locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "smoke"
-groups = ["release-tests"]
-# The crates.io package (the command line crate's `smoke` test) and, where `distribution/` holds them, the npm and PyPI
-# packages (the distribution crate's `npm` and `pypi` tests): each built, installed in a scratch directory and run.
-run = ["bash", "-c", "set -e; cargo test --locked --workspace --test smoke; if [ -f distribution/Cargo.toml ]; then cargo test --locked --manifest-path distribution/Cargo.toml --test npm --test pypi; fi"]
-timeout-seconds = 7200
-[[tools]]
-id = "fresh-resolution"
-groups = ["release-resolution"]
-# Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
-# fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
-timeout-seconds = 7200
-
-'''
-then.findings = [
-  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
-  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
-]
-
-[[scenarios]]
-id = 'no-test-doc'
-scenario = 'Asymptote does not run test-doc.'
-given.files.'asymptote.toml' = '''
-[[tools]]
-id = "cargo-fmt"
-groups = ["lint"]
-run = ["cargo", "fmt", "--all", "--", "--check"]
-fix = ["cargo", "fmt", "--all"]
-timeout-seconds = 300
-
-[[tools]]
-id = "tastemaker"
-groups = ["lint"]
-run = ["tm", "check", "--format", "sarif"]
-output = "sarif"
-timeout-seconds = 1800
-
-[[tools]]
-id = "cargo-deny"
-groups = ["lint"]
-run = ["cargo-deny", "check", "bans", "licenses", "sources"]
-timeout-seconds = 1800
-
-[[tools]]
-id = "cargo-clippy"
-groups = ["clippy"]
-# Every clippy and compiler warning is a SARIF result the lock ratchets (clippy-sarif,
-# pinned in Cargo.toml); a compile error or a denied lint fails the run, never clean.
-run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets --all-features --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
-output = "sarif"
-timeout-seconds = 3600
-
-[[tools]]
-id = "sdk-api"
-groups = ["api"]
-# The SDK's public API under [workspace.metadata.api]: what it leaks, what it records and what it breaks; a product that names none passes.
-run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-bdd"
-groups = ["check"]
-# The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
-run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "cargo-doc"
-groups = ["check"]
-# The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
-run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "cargo-clippy-default"
-groups = ["release-clippy"]
-# The same, with the default features: code a feature turns off is compiled and linted as a user builds it.
-run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
-output = "sarif"
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-default"
-groups = ["release-tests"]
-# Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
+# doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
 timeout-seconds = 3600
 
@@ -1842,35 +1074,10 @@ run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
 timeout-seconds = 3600
 
 [[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
 id = "test-bdd"
 groups = ["check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -1885,7 +1092,7 @@ timeout-seconds = 3600
 id = "test-default"
 groups = ["release-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
+# doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
 timeout-seconds = 3600
 
@@ -1980,35 +1187,10 @@ run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
 timeout-seconds = 3600
 
 [[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
 id = "test-bdd"
 groups = ["check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -2022,7 +1204,7 @@ timeout-seconds = 3600
 id = "test-default"
 groups = ["release-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
+# doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
 timeout-seconds = 3600
 
@@ -2116,35 +1298,10 @@ run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
 timeout-seconds = 3600
 
 [[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
 id = "test-bdd"
 groups = ["check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -2207,6 +1364,8 @@ timeout-seconds = 7200
 '''
 then.findings = [
   { rule = 'asymptote-config#template', path = 'asymptote.toml' },
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
+  { rule = 'asymptote-config#template', path = 'asymptote.toml' },
 ]
 
 [[scenarios]]
@@ -2250,35 +1409,10 @@ run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
 timeout-seconds = 3600
 
 [[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
 id = "test-bdd"
 groups = ["check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -2300,7 +1434,7 @@ timeout-seconds = 3600
 id = "test-default"
 groups = ["release-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
+# doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
 timeout-seconds = 3600
 
@@ -2389,35 +1523,10 @@ run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
 timeout-seconds = 3600
 
 [[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
 id = "test-bdd"
 groups = ["check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -2439,7 +1548,7 @@ timeout-seconds = 3600
 id = "test-default"
 groups = ["release-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
+# doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
 timeout-seconds = 3600
 
@@ -2527,35 +1636,10 @@ run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
 timeout-seconds = 3600
 
 [[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
 id = "test-bdd"
 groups = ["check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -2577,7 +1661,7 @@ timeout-seconds = 3600
 id = "test-default"
 groups = ["release-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
+# doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
 timeout-seconds = 3600
 
@@ -2665,35 +1749,10 @@ run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
 timeout-seconds = 3600
 
 [[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
 id = "test-bdd"
 groups = ["check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -2715,7 +1774,7 @@ timeout-seconds = 3600
 id = "test-default"
 groups = ["release-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
+# doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
 timeout-seconds = 3600
 
@@ -2814,35 +1873,10 @@ run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
 timeout-seconds = 3600
 
 [[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
 id = "test-bdd"
 groups = ["check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -2864,7 +1898,7 @@ timeout-seconds = 3600
 id = "test-default"
 groups = ["release-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
+# doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
 timeout-seconds = 3600
 
@@ -2957,35 +1991,10 @@ run = ["uv", "run", "../../ci/scripts/checks/sdk_api.py"]
 timeout-seconds = 3600
 
 [[tools]]
-id = "test-core"
-groups = ["check"]
-# The core crates' tests, every feature on. A product names its core packages after `-E`, as
-# `"-E", "package(=<package>)"`, so its run is kept while the core crates did not move; the BDD runners and the
-# doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-cli"
-groups = ["check"]
-# The command line's tests: it links every crate of the product, so the product is its input. A product names the
-# command line's package after `-E`, as `"-E", "package(=<package>)"`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features"]
-timeout-seconds = 3600
-
-[[tools]]
 id = "test-bdd"
 groups = ["check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-doc"
-groups = ["check"]
-# On the nightly `[workspace.metadata.api] nightly` of Cargo.toml pins: only a nightly rustdoc checks the error code of a
-# `compile_fail,E0…` doctest, and on stable such a doctest passes for any error, so a renamed field or a wrong code proves nothing.
-run = ["bash", "-c", "set -e; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); cargo \"+$nightly\" test --workspace --locked --all-features --doc"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -3007,7 +2016,7 @@ timeout-seconds = 3600
 id = "test-default"
 groups = ["release-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
+# doctests, which it cannot list, run in `test-bdd` and per-crate doc tools.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
 timeout-seconds = 3600
 

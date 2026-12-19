@@ -1,3 +1,7 @@
+## 0.3.56
+
+Bump `rust-product` to `0.2.3` (`asymptote-config@0.13.0`) for per-crate test and doctest tools.
+
 ## 0.3.55
 
 - Bump `idiomatic-rust` to `0.3.20` (`no-operation-dependency-params@0.1.9` consuming wiring builder methods in `src/factory.rs`).

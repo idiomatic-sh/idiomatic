@@ -871,6 +871,17 @@ fn cli_and_inventory_validate_arguments_and_discover_component_manifests() {
     ]));
     assert_err(run_cli([
         OsString::from("ryo-replay"),
+        OsString::from("verify"),
+        OsString::from("--case"),
+        OsString::from("probe"),
+    ]));
+    assert_err(run_cli([
+        OsString::from("ryo-replay"),
+        OsString::from("verify"),
+        OsString::from("--bogus"),
+    ]));
+    assert_err(run_cli([
+        OsString::from("ryo-replay"),
         OsString::from("tool-deps"),
         OsString::from("--bogus"),
     ]));

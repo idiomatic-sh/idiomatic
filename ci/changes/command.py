@@ -9,9 +9,10 @@ It runs the same on a laptop and in CI: `uv run ci/changes/command.py --help`.
     uv run ci/changes/command.py --event=pull_request --product= --base=main
     uv run ci/changes/command.py --event=workflow_dispatch --product=tastemaker
 
-It prints, one per line as `<name>=<JSON>`, what the run checks: `products`, the changed products check.yml's lint/clippy/test
-jobs run; `perf_products`, the changed products check.yml's perf job runs; and `skips`, the decided jobs left with nothing to run,
-which their own conditions skip and the gate lets skip. On GitHub Actions it writes the same lines as the step's outputs.
+It prints, one per line as `<name>=<JSON>`, what the run checks: `products` for `check-lint`, `clippy_products` for
+`check-clippy`, `crates` (ordered `{"product", "crate"}` pairs) for the per-crate `crate` fan-out, `perf_products` for
+project-level `check-perf`, and `skips`, the decided jobs left with nothing to run. On GitHub Actions it writes the same
+lines as the step's outputs.
 """
 
 from __future__ import annotations
@@ -53,10 +54,14 @@ def run(argv: list[str], job: UseCase) -> int:
     except Refused as refused:
         print(f"changes: {refused}", file=sys.stderr)
         return 2
-    lines = "".join(
-        f"{name}={json.dumps(list(value), separators=(',', ':'))}\n"
-        for name, value in (("products", plan.products), ("perf_products", plan.perf_products), ("skips", plan.skips))
+    entries = (
+        ("products", list(plan.products)),
+        ("clippy_products", list(plan.clippy_products)),
+        ("crates", [{"product": item.product, "crate": item.crate} for item in plan.crates]),
+        ("perf_products", list(plan.perf_products)),
+        ("skips", list(plan.skips)),
     )
+    lines = "".join(f"{name}={json.dumps(value, separators=(',', ':'))}\n" for name, value in entries)
     print(lines, end="")
     # GitHub Actions reads a step's outputs from the file it names in GITHUB_OUTPUT.
     output = os.environ.get("GITHUB_OUTPUT")

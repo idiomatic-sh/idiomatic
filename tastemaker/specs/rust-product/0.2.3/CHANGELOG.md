@@ -1,3 +1,7 @@
+## 0.2.3
+
+Bump `asymptote-config` to `0.13.0` for per-crate test and doctest tools.
+
 ## 0.2.2
 
 Require the pull request doctest group in the shared Asymptote template.

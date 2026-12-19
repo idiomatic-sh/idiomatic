@@ -1,9 +1,12 @@
-# Fast, product-scoped, parallel PR gate on GitHub Actions (thin edge over the pinned Asymptote CLI).
-# `ci/changes/command.py` selects ONLY the products touched by a PR (plus `SHARED` fan-out) and fans each changed product out
-# across four parallel jobs: `check-lint` (`lint`, no Rust build/mold/Node/Go), `check-clippy` (`pr-clippy` on PR / `clippy` on
-# main), `check-test` (`pr-test` on PR / `pr-main` on main, with Node/Go strictly for tastemaker), and `check-perf` (`pr-perf` on
-# PR / `pr-perf-main` on main for products declaring perf/replay/memory suites such as `ryo`). Slow, cross-OS, coverage, full
-# bench, and release checks run in `nightly.yml` and `release.yml`. `gate` is the single required verdict (failing drafts).
+# Fast, crate-scoped, parallel PR gate on GitHub Actions (thin edge over the pinned Asymptote CLI).
+# `ci/changes/command.py` selects ONLY the products and crates touched by a PR (closing over Cargo's workspace reverse-dependency
+# graph plus `SHARED` fan-out). Job granularity is at the crate unless obligated to run at the project level:
+# - `check-lint` (`lint`: workspace `cargo-fmt`, cross-crate `tastemaker`, workspace `cargo-deny`; no Rust build/mold/Node/Go)
+# - `check-clippy` (`pr-clippy`/`clippy` for products holding workspace SARIF clippy locks: `tastemaker`, `asymptote`)
+# - `crate` (one runner per affected crate running `--groups "crate/$CRATE"`, colocating `<crate>/clippy`, `<crate>/test`,
+#   `<crate>/doc`, `<crate>/replay`, `operator-baseline`, and `memory-allocation` on one warm target dir per crate)
+# - `check-perf` (project-level `check-e2e-gate` on PR and `check-e2e-gate` + `component-timings` on main for `ryo`).
+# Slow, cross-OS, coverage, full bench, and release checks run in `nightly.yml` and `release.yml`. `gate` is the single required verdict.
 name: check
 on:
   pull_request:
@@ -30,6 +33,8 @@ jobs:
     runs-on: ubuntu-26.04
     outputs:
       products: ${{ steps.changes.outputs.products }}
+      clippy_products: ${{ steps.changes.outputs.clippy_products }}
+      crates: ${{ steps.changes.outputs.crates }}
       perf_products: ${{ steps.changes.outputs.perf_products }}
       skips: ${{ steps.changes.outputs.skips }}
     steps:
@@ -147,7 +152,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        product: ${{ fromJSON(needs.changes.outputs.products) }}
+        product: ${{ fromJSON(needs.changes.outputs.clippy_products) }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -194,14 +199,14 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           PRODUCT: ${{ matrix.product }}
         run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups ${{ github.event_name == 'pull_request' && 'pr-clippy --diff "origin/${BASE_REF:-main}"' || 'clippy' }}
-  check-test:
-    name: check-test (${{ matrix.product }})
+  crate:
+    name: crate (${{ matrix.product }}/${{ matrix.crate }})
     needs: changes
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-test')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'crate')
     strategy:
       fail-fast: false
       matrix:
-        product: ${{ fromJSON(needs.changes.outputs.products) }}
+        include: ${{ fromJSON(needs.changes.outputs.crates) }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -210,11 +215,11 @@ jobs:
           persist-credentials: false
       - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        if: matrix.product == 'tastemaker'
+        if: matrix.product == 'tastemaker' && matrix.crate == 'cli'
         with:
           node-version: "24.22.2"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        if: matrix.product == 'tastemaker'
+        if: matrix.product == 'tastemaker' && matrix.crate == 'cli'
         with:
           go-version: "1.26.5"
           cache: false
@@ -231,7 +236,7 @@ jobs:
           cache-workspace-crates: true
           shared-key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}
           add-job-id-key: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.crate == 'cli' }}
           cache-on-failure: true
           workspaces: projects/${{ matrix.product }} -> ../../target
       - id: cargo_bin_cache
@@ -246,7 +251,7 @@ jobs:
         env:
           PRODUCT: ${{ matrix.product }}
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: github.ref == 'refs/heads/main' && matrix.crate == 'cli' && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -255,9 +260,9 @@ jobs:
             ~/.cargo/.crates2.json
           key: cargo-bin-pr-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - env:
-          BASE_REF: ${{ github.base_ref }}
           PRODUCT: ${{ matrix.product }}
-        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups ${{ github.event_name == 'pull_request' && 'pr-test --diff "origin/${BASE_REF:-main}"' || 'pr-main' }}
+          CRATE: ${{ matrix.crate }}
+        run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "crate/$CRATE"
   check-perf:
     name: check-perf (${{ matrix.product }})
     needs: changes
@@ -313,7 +318,7 @@ jobs:
           PRODUCT: ${{ matrix.product }}
         run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups ${{ github.event_name == 'pull_request' && 'pr-perf --diff "origin/${BASE_REF:-main}"' || 'pr-perf-main' }}
   gate:
-    needs: [changes, pull-request, root, check-lint, check-clippy, check-test, check-perf]
+    needs: [changes, pull-request, root, check-lint, check-clippy, crate, check-perf]
     if: always()
     runs-on: ubuntu-26.04
     steps:
