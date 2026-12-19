@@ -4,10 +4,11 @@ use super::schema::WholeColumns;
 use crate::kernels::concepts::columns::schema::{
     BoundCursors, INLINE_COLUMNS, OpenedColumn, OpenedColumns,
 };
+use crate::kernels::concepts::flat_eval::schema::{INLINE_TABLE_CURSORS, TableCursors};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellKind, CellWord, RowNumber};
+use ryo_table::table::types::{CellKind, CellWord, Count, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 
 /// Open and reuse cursors on the reader chosen for the current operation.
@@ -25,6 +26,8 @@ pub(crate) trait ColumnAccessServicePort: TableColumns + Sized {
     fn cursors(&self, ordinals: &[ColumnNumber]) -> Vec<Self::Cursor<'_>>;
     /// Bind every declared position once in caller order, deduplicating repeated column ordinals.
     fn bind_columns(&self, columns: &[ColumnNumber]) -> BoundCursors<Self::Cursor<'_>>;
+    /// Open every physical column cursor into stack-inline storage when narrow.
+    fn table_cursors(&self) -> Result<TableCursors<Self::Cursor<'_>>, OperatorFault>;
     /// Open the complete row in its original column order.
     fn all_columns(
         &self,
@@ -103,6 +106,30 @@ impl<T: TableColumns> ColumnAccessServicePort for T {
             slots,
             width: columns.len().into(),
         }
+    }
+    fn table_cursors(&self) -> Result<TableCursors<Self::Cursor<'_>>, OperatorFault> {
+        let width = usize::from(self.width());
+        if width == 0_usize {
+            return Ok(TableCursors::Empty);
+        }
+        let _last =
+            u32::try_from(width - 1_usize).map_err(|_overflow| OperatorFault::ShapeMismatch)?;
+        if width <= INLINE_TABLE_CURSORS {
+            let first = self.column(ColumnNumber::from(0_u32));
+            let mut slots = [first; INLINE_TABLE_CURSORS];
+            for (idx, slot) in slots.iter_mut().enumerate().take(width).skip(1_usize) {
+                *slot = self.column(ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)));
+            }
+            return Ok(TableCursors::Inline {
+                slots,
+                len: Count::from(width),
+            });
+        }
+        let wide = (0..=u32::MAX)
+            .take(width)
+            .map(|ordinal| self.column(ordinal.into()))
+            .collect::<Vec<<T as TableColumns>::Cursor<'_>>>();
+        Ok(TableCursors::Wide(wide))
     }
     fn all_columns(
         &self,

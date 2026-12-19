@@ -9,7 +9,6 @@ use crate::tables::concepts::packed_population::interface::PackedPopulationServi
 use crate::tables::concepts::packed_population::types::Population;
 use crate::tables::concepts::worker_column::interface::WorkerColumnServicePort;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort;
-use crate::tables::constants::MAX_SPARE_COLUMN_CAP;
 use crate::tables::types::StorePoint;
 use instrumentation::Instruments;
 use ryo_table::column_pool::interface::ColumnPoolServicePort;
@@ -52,6 +51,7 @@ where
         columns: L,
         population: A,
     ) -> Self {
+        let max_fill_spare_cap = rooms.budgets().fill_spare_cap;
         Self {
             context: Rc::new(TableContext {
                 pool,
@@ -59,6 +59,7 @@ where
                 indexes,
                 columns,
                 population,
+                max_fill_spare_cap,
             }),
             instruments,
         }
@@ -93,9 +94,9 @@ where
     }
 
     /// Returns released fill columns through this worker's bounded `ColumnPoolServicePort`, dropping
-    /// zero-capacity and giant outlier columns (`capacity > MAX_SPARE_COLUMN_CAP`) directly.
+    /// zero-capacity and giant outlier columns (`capacity > max_fill_spare_cap`) directly.
     fn return_fill_columns(&self, columns: Vec<Vec<CellWord>>) {
-        if let Some(reusable) = filter_fill_columns(columns) {
+        if let Some(reusable) = filter_fill_columns(columns, self.context.max_fill_spare_cap) {
             self.context.pool.give(reusable);
         }
     }
@@ -169,11 +170,12 @@ where
     }
 }
 
-/// Drops zero-capacity and giant outlier columns (`capacity > MAX_SPARE_COLUMN_CAP`) before returning to the pool.
-fn filter_fill_columns(mut columns: Vec<Vec<CellWord>>) -> Option<PoolColumns> {
+/// Drops zero-capacity and giant outlier columns (`capacity > max_cap`) before returning to the pool.
+fn filter_fill_columns(mut columns: Vec<Vec<CellWord>>, max_cap: Count) -> Option<PoolColumns> {
+    let ceiling = usize::from(max_cap);
     columns.retain(|column| {
         let cap = column.capacity();
-        cap > 0 && cap <= MAX_SPARE_COLUMN_CAP
+        cap > 0 && cap <= ceiling
     });
     if columns.is_empty() {
         None
@@ -297,9 +299,10 @@ where
                     if let Ok(mut filled) = Rc::try_unwrap(filled_rc) {
                         context.indexes.recycle(&mut filled.indexes);
                         context.columns.release_cache(&filled.cache);
-                        if let Some(reusable) =
-                            filter_fill_columns(core::mem::take(&mut filled.columns))
-                        {
+                        if let Some(reusable) = filter_fill_columns(
+                            core::mem::take(&mut filled.columns),
+                            context.max_fill_spare_cap,
+                        ) {
                             context.pool.give(reusable);
                         }
                     }

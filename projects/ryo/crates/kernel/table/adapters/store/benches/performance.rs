@@ -345,9 +345,10 @@ fn check_components(
     probes: &[CellWord],
     expected: &TablesExpected,
 ) -> Result<(), ReplayError> {
-    let rooms = Rc::new(worker_room::factory::new(Off));
+    let rooms = Rc::new(worker_room::factory::new(WorkerShare(Count::from(1)), Off));
     let indexes = Rc::new(kept_indexes::factory::new(
         ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+        WorkerShare(Count::from(1)),
         Off,
     ));
     let population = packed_population::factory::new(Rc::clone(&rooms), Rc::clone(&indexes), Off);

@@ -2,8 +2,8 @@
 use super::super::types::{
     BandAttempt, BandInputs, BandKey, BandOutput, DriverFilter, DriverMatch, DriverRunState,
     DriverStep, EquijoinKeys, EquijoinPlan, LocalEntry, LocalHashIndex, MatchedPair,
-    MatchedSemiPair, OutputOrder, PartnerChoiceInput, PartnerProbe, PartnerStep, PreparedSides,
-    ProbeStop, RowBitmap, RowPresence, ScanPartnerState, ScanStep, TableProbeMode,
+    MatchedSemiPair, OutputOrder, PartnerChoiceInput, PartnerPreds, PartnerProbe, PartnerStep,
+    PreparedSides, ProbeStop, RowBitmap, RowPresence, ScanPartnerState, ScanStep, TableProbeMode,
 };
 use super::SMALL_FILTER_SCAN_LIMIT;
 use super::predicates;
@@ -11,7 +11,7 @@ use crate::compare::schema::ScalarCell;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::band::schema::{BandSide, SplitPair};
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
-use crate::kernels::concepts::flat_eval::schema::FlatVerdict;
+use crate::kernels::concepts::flat_eval::schema::{FlatChecks, FlatVerdict};
 use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
 use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::select_execution::schema::PairDirection;
@@ -173,7 +173,7 @@ where
             .map_or_else(|| usize::from(driver.rows()), Vec::len);
         let non_file_pairs = predicates::non_file_equalities(&split.cross);
         let driver_checks = if driver_prefiltered.is_some() {
-            Vec::new()
+            FlatChecks::default()
         } else {
             self.read.compiler.compile_checks(&driver_preds)
         };
@@ -189,7 +189,7 @@ where
                 partner_side,
                 driving_col,
                 partner_col,
-                partner_preds: &partner_preds,
+                partner_preds: PartnerPreds::Dynamic(&partner_preds),
                 partner_prefiltered,
                 driver_est: Count::from(driver_est),
                 non_file_pairs: &non_file_pairs,
@@ -668,7 +668,7 @@ where
         }
     }
     /// Drive the chosen `EquijoinPlan` and restore `(lhs, rhs)` encounter order when reversed.
-    fn execute_equijoin_plan(self) -> Result<(), OperatorFault> {
+    pub(super) fn execute_equijoin_plan(self) -> Result<(), OperatorFault> {
         if matches!(self.read.1.probe, PartnerProbe::ScanPartner { .. }) {
             return self.execute_scan_partner();
         }

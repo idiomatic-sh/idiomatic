@@ -516,7 +516,12 @@ impl<
             AccessPath::Scan => Candidates::All,
             AccessPath::Probe => candidates,
         };
-        let plan = Arc::new(SelectPlan::from((&condition, values.as_slice())));
+        let plan = Arc::new(SelectPlan::from((
+            &condition,
+            values.as_slice(),
+            &candidates,
+            multiplicity,
+        )));
         Selection {
             admission,
             candidates,

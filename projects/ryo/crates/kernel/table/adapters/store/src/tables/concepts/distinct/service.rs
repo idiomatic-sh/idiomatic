@@ -18,9 +18,6 @@ use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, CellWord, Count, RowCount, RowNumber};
 use std::rc::Rc;
 
-/// Upper capacity bound for retained distinct scratch buffers before releasing oversized allocations.
-const MAX_DISTINCT_SCRATCH_CAP: usize = 65_536;
-
 impl DistinctKeys {
     /// Creates a `DistinctKeys` cursor positioned at the beginning of `storage`.
     #[must_use = "discarding the key iterator drops the computed keys"]
@@ -127,16 +124,17 @@ where
         } else {
             Some(self.build_distinct_output(shape, width, &kept, view))
         };
+        let max_cap = usize::from(self.context.rooms().budgets().distinct_scratch_cap);
         let mut scratch = self.context.rooms().borrow_distinct();
-        if kept.capacity() <= MAX_DISTINCT_SCRATCH_CAP {
+        if kept.capacity() <= max_cap {
             let mut returned = kept;
             returned.clear();
             scratch.kept = returned;
         }
-        if scratch.order.capacity() > MAX_DISTINCT_SCRATCH_CAP {
+        if scratch.order.capacity() > max_cap {
             scratch.order = Vec::new();
         }
-        if scratch.seen.capacity() > MAX_DISTINCT_SCRATCH_CAP {
+        if scratch.seen.capacity() > max_cap {
             scratch.seen = FxHashSet::default();
         }
         output
@@ -245,10 +243,14 @@ where
         buf.sort_unstable();
         buf.dedup();
         let len = Count::from(buf.len());
+        let rooms = self.context.rooms();
+        let budgets = rooms.budgets();
         DistinctKeys::from_storage(DistinctKeysStorage::Shared(Rc::new(SharedKeyVec {
             words: buf,
             len,
-            scratch: self.context.rooms().share_key_scratch(),
+            scratch: rooms.share_key_scratch(),
+            max_vectors: budgets.key_scratch,
+            max_capacity: budgets.key_scratch_cap,
         })))
     }
 }

@@ -1,19 +1,19 @@
 //! Predicate classification and projection for two-source scans.
 use super::super::types::{
-    BandPlacement, BandSlot, BestCandidate, CandidateKind, CandidateScore, CrossEquality,
-    DomainTier, EquijoinKeys, IndexedCandidate, KeyMatchKind, ProbedAccess,
+    BandPlacement, BandSlot, BestCandidate, EquijoinKeys, IndexedCandidate, KeyMatchKind,
+    ProbedAccess,
 };
 use crate::compare::collections::functions::interface::FunctionKind;
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::band::schema::{
     BandBound, BandDomain, BandEq, BandShape, BandSide, PairPhase, SplitPair,
 };
-use crate::operator_catalog::collections::operators::select::types::Candidates;
-use crate::operator_catalog::concepts::select_execution::schema::{
-    ColumnPredicate, Conjuncts, ScoredCandidate, SourcePredicate,
+use crate::operator_catalog::collections::operators::select::types::{
+    CachedCandidate, Candidates, CrossEqualityKey, Fallibility,
 };
 use crate::operator_catalog::concepts::select_execution::schema::{
-    ColumnWordsMatch, Fallibility, SourceMask,
+    CandidateKind, CandidateScore, ColumnPredicate, ColumnWordsMatch, Conjuncts, DomainTier,
+    ScoredCandidate, SourceMask, SourcePredicate,
 };
 use crate::steps::types::SourceOrdinal;
 use ryo_table::table::schema::ColumnNumber;
@@ -346,19 +346,38 @@ pub(super) fn strip_bucketed<'b, 'a>(
     )
 }
 
+/// Pick the active cached single-source candidate after excluding `bucket_col`.
+pub(super) fn select_cached_candidate<'a>(
+    primary: Option<&'a CachedCandidate>,
+    alt: Option<&'a CachedCandidate>,
+    bucket_col: Option<ColumnNumber>,
+) -> Option<&'a CachedCandidate> {
+    if let Some(cand) = primary
+        && Some(cand.column) != bucket_col
+    {
+        return Some(cand);
+    }
+    if let Some(cand) = alt
+        && Some(cand.column) != bucket_col
+    {
+        return Some(cand);
+    }
+    None
+}
+
 /// Extract a direct same-kind column equality `(0, left) = (1, right)` from one cross conjunct.
-pub(super) fn cross_equality(conjunct: &Scalar) -> Option<CrossEquality> {
+pub(super) fn cross_equality(conjunct: &Scalar) -> Option<CrossEqualityKey> {
     let Scalar::Compare(Comparator::Equal, lhs, rhs) = conjunct else {
         return None;
     };
     for (first, second) in [(lhs.as_ref(), rhs.as_ref()), (rhs.as_ref(), lhs.as_ref())] {
         if let (Scalar::Column(lsrc, left, left_kind), Scalar::Column(rsrc, right, right_kind)) =
             (first, second)
-            && usize::from(*lsrc) == 0
-            && usize::from(*rsrc) == 1
+            && usize::from(*lsrc) == 0_usize
+            && usize::from(*rsrc) == 1_usize
             && left_kind == right_kind
         {
-            return Some(CrossEquality {
+            return Some(CrossEqualityKey {
                 left: *left,
                 right: *right,
                 kind: *left_kind,
@@ -369,14 +388,14 @@ pub(super) fn cross_equality(conjunct: &Scalar) -> Option<CrossEquality> {
 }
 
 /// Collect distinct non-`File` cross-source equality column pairs from `cross`.
-pub(super) fn non_file_equalities(cross: &[&Scalar]) -> Vec<CrossEquality> {
+pub(super) fn non_file_equalities(cross: &[&Scalar]) -> Vec<CrossEqualityKey> {
     let mut pairs = Vec::new();
     for &conj in cross {
         if let Some(eq) = cross_equality(conj)
             && eq.kind != CellKind::File
             && !pairs
                 .iter()
-                .any(|prior: &CrossEquality| prior.left == eq.left && prior.right == eq.right)
+                .any(|prior: &CrossEqualityKey| prior.left == eq.left && prior.right == eq.right)
         {
             pairs.push(eq);
         }

@@ -611,7 +611,12 @@ fn restore_step(
                 OptionalAdmission::Absent => None,
                 OptionalAdmission::Fault(fault) => Some(fault),
             };
-            let plan = Arc::new(SelectPlan::from((&condition, values.as_slice())));
+            let plan = Arc::new(SelectPlan::from((
+                &condition,
+                values.as_slice(),
+                &candidates,
+                multiplicity,
+            )));
             BoundOperation::Select(Selection {
                 admission,
                 candidates,

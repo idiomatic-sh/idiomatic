@@ -969,9 +969,10 @@ impl<E> ScalarMatchServicePort for AcceptPredicates<E> {
     }
 }
 impl<E: ScalarEvaluationServicePort> ScalarEvaluationServicePort for AcceptPredicates<E> {
-    fn row_evaluator<'a, C>(&'a mut self) -> impl RowConstructorServicePort<'a, C>
+    fn row_evaluator<'a, C, T>(&'a mut self) -> impl RowConstructorServicePort<'a, C, T>
     where
         C: ColumnReadServicePort + 'a,
+        T: AsRef<[C]> + 'a,
     {
         move |columns, answers| {
             let mut evaluate = self.0.row_evaluator()(columns, answers);

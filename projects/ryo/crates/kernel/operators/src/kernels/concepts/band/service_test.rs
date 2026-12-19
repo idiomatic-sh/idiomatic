@@ -39,6 +39,7 @@ use ryo_table::table::types::{
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
 use std::cell::Cell;
+use std::sync::Arc;
 
 fn dispatch<'scan, B, P>(binding: &'scan B, paths: P) -> B::Pair<'scan, P>
 where
@@ -585,14 +586,15 @@ fn run_no_rows_of_join(
             Scalar::Column(0.into(), 1.into(), CellKind::Number),
             Scalar::Column(1.into(), 1.into(), CellKind::Number),
         ],
-        plan: std::sync::Arc::default(),
+        plan: Arc::default(),
     };
-    let columns = vec![
-        vec![lhs.column(0.into()), lhs.column(1.into())],
-        vec![rhs.column(0.into()), rhs.column(1.into())],
+    let columns = [
+        [lhs.column(0.into()), lhs.column(1.into())],
+        [rhs.column(0.into()), rhs.column(1.into())],
     ];
+    let col_slices = [columns[0].as_slice(), columns[1].as_slice()];
     let ctx = PairContext {
-        columns: &columns,
+        columns: &col_slices,
         bucketed: [None, None],
         phase: PairPhase::CrossFile,
         reaches,
@@ -605,7 +607,7 @@ fn run_no_rows_of_join(
     assert_eq!(
         open_pair(
             &kernels,
-            &flat_tests::open_compiler(&flat, &columns),
+            &flat_tests::open_compiler(&flat, &col_slices),
             &[lhs, rhs],
             ctx,
             eval,
@@ -732,7 +734,8 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
     let readers = [table.reader(), table.reader()];
     let columns = readers
         .each_ref()
-        .map(|reader| vec![reader.column(0.into())]);
+        .map(|reader| [reader.column(0.into())]);
+    let col_slices = [columns[0].as_slice(), columns[1].as_slice()];
     let run = |count, condition| {
         let select = Selection {
             admission: None,
@@ -740,10 +743,10 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
             multiplicity: Multiplicity::All,
             condition,
             values: Vec::new(),
-            plan: std::sync::Arc::default(),
+            plan: Arc::default(),
         };
         let ctx = PairContext {
-            columns: &columns,
+            columns: &col_slices,
             bucketed: [None, None],
             phase: PairPhase::CrossFile,
             reaches: [KeyReach::EveryPiece; 2],
@@ -751,7 +754,7 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
         let pair = &readers.each_ref()[..count];
         open_pair(
             &kernels,
-            &flat_tests::open_compiler(&flat, &columns),
+            &flat_tests::open_compiler(&flat, &col_slices),
             pair,
             ctx,
             |term, _| {
@@ -797,7 +800,7 @@ fn check_retry(worker: &mut impl BandServicePort) {
         multiplicity: Multiplicity::All,
         condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
         values: Vec::new(),
-        plan: std::sync::Arc::default(),
+        plan: Arc::default(),
     };
     assert_eq!(
         worker.run_pair(BandRequest {
@@ -826,9 +829,10 @@ fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced
     let readers = [left.reader(), right.reader()];
     let columns = readers
         .each_ref()
-        .map(|reader| vec![reader.column(0.into())]);
+        .map(|reader| [reader.column(0.into())]);
+    let col_slices = [columns[0].as_slice(), columns[1].as_slice()];
     let ctx = PairContext {
-        columns: &columns,
+        columns: &col_slices,
         bucketed: [None, None],
         phase: PairPhase::CrossFile,
         reaches: [KeyReach::EveryPiece; 2],
@@ -836,7 +840,7 @@ fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced
     let mut evaluated = 0_usize;
     let mut observed = Vec::new();
     {
-        let compiler = flat_tests::open_compiler(&flat, &columns);
+        let compiler = flat_tests::open_compiler(&flat, &col_slices);
         let mut worker = open_pair(
             &kernels,
             &compiler,
@@ -895,9 +899,10 @@ fn factory_retries_the_failed_row_before_advancing() {
     let readers = [left.reader(), right.reader()];
     let columns = readers
         .each_ref()
-        .map(|reader| vec![reader.column(0.into())]);
+        .map(|reader| [reader.column(0.into())]);
+    let col_slices = [columns[0].as_slice(), columns[1].as_slice()];
     let ctx = PairContext {
-        columns: &columns,
+        columns: &col_slices,
         bucketed: [None, None],
         phase: PairPhase::CrossFile,
         reaches: [KeyReach::EveryPiece; 2],
@@ -909,7 +914,7 @@ fn factory_retries_the_failed_row_before_advancing() {
             &crate::kernels::concepts::band_paths::factory::new(Off),
             &readers.each_ref(),
             ctx,
-            &flat_tests::open_compiler(&flat, ctx.columns),
+            &flat_tests::open_compiler(&flat, &col_slices),
             |_, _| Ok(ScalarCell(CellKind::Flag, 1_u64.into())),
             |pair, _| {
                 observed.push(pair.map(u32::from));

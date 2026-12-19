@@ -1,7 +1,7 @@
 //! Choose the partner lookup strategy and prepare its index.
 use super::super::types::{
-    BandAttempt, BandInputs, BandOutput, BitmapWord, BucketSkew, ChosenPartner, CrossEquality,
-    KeyMatchKind, LocalEntry, OrientedKeyColumns, PartnerChoiceInput, PartnerProbe, RowBitmap,
+    BandAttempt, BandInputs, BandOutput, BitmapWord, BucketSkew, ChosenPartner, KeyMatchKind,
+    LocalEntry, OrientedKeyColumns, PartnerChoiceInput, PartnerPreds, PartnerProbe, RowBitmap,
     TableProbeMode,
 };
 use super::predicates;
@@ -9,7 +9,10 @@ use crate::compare::schema::ScalarCell;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::band::schema::{BandSide, PairPhase};
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
-use crate::kernels::concepts::flat_eval::schema::FlatCheck;
+use crate::kernels::concepts::flat_eval::schema::{
+    CompiledChecksRequest, FlatChecks, SkipColumn, SkipPredicate,
+};
+use crate::operator_catalog::collections::operators::select::types::CrossEqualityKey;
 use crate::operator_catalog::concepts::select_execution::schema::PairDirection;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -41,7 +44,7 @@ fn build_row_bitmap(total_rows: Count, rows: &[RowNumber]) -> RowBitmap {
 }
 /// Resolve a slice of column cursors for `side` from `columns`.
 fn side_cursors<'a, C>(
-    columns: &'a [Vec<C>],
+    columns: &'a [&'a [C]],
     side: BandSide,
     cols: &[ColumnNumber],
 ) -> Option<Vec<&'a C>> {
@@ -57,7 +60,7 @@ fn side_cursors<'a, C>(
 }
 
 /// Build column pairs in `(driver, partner)` orientation from `non_file_pairs`.
-fn oriented_pairs(direction: PairDirection, pairs: &[CrossEquality]) -> OrientedKeyColumns {
+fn oriented_pairs(direction: PairDirection, pairs: &[CrossEqualityKey]) -> OrientedKeyColumns {
     let (driver, partner) = pairs
         .iter()
         .map(|eq| match direction {
@@ -150,6 +153,47 @@ where
         .then_some(*partner_key)
     }
 
+    /// Compile or bind partner single-source predicates into stack-inline `FlatChecks`.
+    fn compile_partner_checks<'a>(
+        &self,
+        preds: PartnerPreds<'a, '_>,
+    ) -> FlatChecks<'a, S::Cursor<'cols>>
+    where
+        'read: 'a,
+    {
+        match preds {
+            PartnerPreds::Dynamic(slice) => self.read.compiler.compile_checks(slice),
+            PartnerPreds::Compiled {
+                specs,
+                bucket,
+                root,
+                ..
+            } => self.read.compiler.bind_checks(CompiledChecksRequest::Tagged {
+                specs,
+                skip_bucket: SkipColumn::from(bucket),
+                skip_pred: SkipPredicate::None,
+                root,
+            }),
+        }
+    }
+
+    /// Collect filtered partner rows according to either dynamic or precompiled partner predicates.
+    fn collect_partner_rows(
+        self,
+        side: BandSide,
+        preds: PartnerPreds<'_, '_>,
+    ) -> Result<Vec<RowNumber>, OperatorFault> {
+        match preds {
+            PartnerPreds::Dynamic(slice) => self.collect_filtered_rows(side, slice),
+            PartnerPreds::Compiled {
+                specs,
+                bucket,
+                candidate,
+                root,
+            } => self.collect_filtered_rows_compiled(side, specs, bucket, candidate, root),
+        }
+    }
+
     /// Build a `PartnerProbe::ScanPartner` choice when an asymmetric cross-file `EveryPiece` join
     /// should index the smaller driver side and stream-scan `partner` sequentially instead of building
     /// a whole-table `ColumnIndex` on `partner`.
@@ -158,7 +202,7 @@ where
         input: &PartnerChoiceInput<'a, '_>,
         effective_partner_len: Count,
         filtered: Option<Vec<RowNumber>>,
-        checks: Vec<FlatCheck<'a, S::Cursor<'cols>>>,
+        checks: FlatChecks<'a, S::Cursor<'cols>>,
     ) -> Option<ChosenPartner<'a, S::Cursor<'cols>>>
     where
         'scan: 'a,
@@ -222,7 +266,7 @@ where
                     partner_len: partner_rows,
                     filtered: Some(p_rows),
                 },
-                checks: Vec::new(),
+                checks: FlatChecks::default(),
                 key_match: KeyMatchKind::ExactSingle,
             };
         }
@@ -253,14 +297,17 @@ where
                         driver_cols: d_cols,
                         index,
                     },
-                    checks: Vec::new(),
+                    checks: FlatChecks::default(),
                     key_match,
                 };
             }
         }
-        if let Some(scan) =
-            self.maybe_scan_partner(input, Count::from(p_len), Some(p_rows.clone()), Vec::new())
-        {
+        if let Some(scan) = self.maybe_scan_partner(
+            input,
+            Count::from(p_len),
+            Some(p_rows.clone()),
+            FlatChecks::default(),
+        ) {
             return scan;
         }
         let bitmap = build_row_bitmap(Count::from(partner_total), &p_rows);
@@ -270,7 +317,7 @@ where
                 bitmap: Some(bitmap),
                 mode: table_probe_mode(input.partner_reach),
             },
-            checks: Vec::new(),
+            checks: FlatChecks::default(),
             key_match: KeyMatchKind::ExactSingle,
         }
     }
@@ -315,7 +362,7 @@ where
                     partner_len: partner_rows,
                     filtered: None,
                 },
-                checks: self.read.compiler.compile_checks(input.partner_preds),
+                checks: self.compile_partner_checks(input.partner_preds),
                 key_match: KeyMatchKind::ExactSingle,
             }));
         }
@@ -323,7 +370,7 @@ where
             &input,
             Count::from(partner_total),
             None,
-            self.read.compiler.compile_checks(input.partner_preds),
+            self.compile_partner_checks(input.partner_preds),
         ) {
             return Ok(Some(scan));
         }
@@ -345,7 +392,7 @@ where
             && usize::from(input.driver_est).saturating_mul(4) >= partner_total
         {
             let p_rows = BandAttempt::from((self.read, &mut *self.write))
-                .collect_filtered_rows(input.partner_side, input.partner_preds)?;
+                .collect_partner_rows(input.partner_side, input.partner_preds)?;
             if p_rows.is_empty() {
                 return Ok(None);
             }
@@ -363,7 +410,7 @@ where
                         driver_cols: d_cols,
                         index,
                     },
-                    checks: Vec::new(),
+                    checks: FlatChecks::default(),
                     key_match: KeyMatchKind::HashedComposite,
                 }));
             }
@@ -374,7 +421,7 @@ where
                 bitmap: None,
                 mode: table_probe_mode(input.partner_reach),
             },
-            checks: self.read.compiler.compile_checks(input.partner_preds),
+            checks: self.compile_partner_checks(input.partner_preds),
             key_match: KeyMatchKind::ExactSingle,
         }))
     }

@@ -1,8 +1,8 @@
 //! Operations on worker room state and `PieceBlock` postings via `WorkerRoomService`.
 use super::interface::WorkerRoomServicePort;
 use super::types::{
-    BoundEdge, DistinctScratch, EmptyPackEntry, PieceBlock, PiecePostingBounds, Posting, RoomId,
-    RoomStamp,
+    BoundEdge, DistinctScratch, EmptyPackEntry, PieceBlock, PiecePostingBounds, Posting,
+    RoomBudgets, RoomId, RoomStamp,
 };
 use crate::tables::concepts::packed_table::types::{
     HomeFile, PackedId, PackedTable, SchemaHash, SchemaInterner,
@@ -10,12 +10,17 @@ use crate::tables::concepts::packed_table::types::{
 use crate::tables::concepts::packed_words::types::{
     OriginId, PackedCell, SequenceNumber, StoredWords, Words, WordsId,
 };
-use crate::tables::constants::NULL_WORD;
+use crate::tables::constants::{
+    MAX_DISTINCT_SCRATCH_CAP, MAX_KEY_SCRATCH, MAX_KEY_SCRATCH_CAP, MAX_SPARE_COLUMN_CAP,
+    MIN_DISTINCT_SCRATCH_CAP, MIN_KEY_SCRATCH, MIN_KEY_SCRATCH_CAP, MIN_SPARE_COLUMN_CAP,
+    NULL_WORD,
+};
 use crate::tables::types::{StoreCount, StorePoint};
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellWord, Count, MatchedRows, RowCount, RowNumber};
+use ryo_table::tables::types::WorkerShare;
 use std::cell::{Cell, OnceCell, RefCell, RefMut};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -36,6 +41,8 @@ where
 {
     /// Unique 128-bit identity for this worker room.
     room_id: RoomId,
+    /// Active worker concurrency share scaling retained scratch caps.
+    share: WorkerShare,
     /// Monotonic sequence counter minting stable packed, table, and population IDs within this room.
     next_id: Cell<SequenceNumber>,
     /// Weak cache of live `PieceBlock` instances keyed by stable `PackedId` so released populations
@@ -57,9 +64,10 @@ where
     I: Instruments,
 {
     /// Retain this worker's configured inputs.
-    pub(super) fn new(instruments: I) -> Self {
+    pub(super) fn new(share: WorkerShare, instruments: I) -> Self {
         Self {
             room_id: RoomId::default(),
+            share,
             next_id: Cell::new(SequenceNumber::default()),
             piece_blocks: RefCell::new(FxHashMap::default()),
             empty_packs: RefCell::new(FxHashMap::default()),
@@ -68,6 +76,11 @@ where
             key_scratch: Rc::new(RefCell::new(Vec::new())),
             instruments,
         }
+    }
+
+    /// Active worker concurrency count clamped to at least one.
+    fn workers(&self) -> Count {
+        Count::from(usize::from(self.share.0).max(1_usize))
     }
     /// Build the postings for this piece only when the first lookup needs them.
     fn get_or_init_posting<'a>(
@@ -215,6 +228,19 @@ where
         let mut vector = self.key_scratch.borrow_mut().pop().unwrap_or_default();
         vector.clear();
         vector
+    }
+
+    /// Share-scaled retention ceilings for scratch buffers and returned fill columns.
+    fn budgets(&self) -> RoomBudgets {
+        let workers = usize::from(self.workers());
+        RoomBudgets {
+            key_scratch: Count::from((MAX_KEY_SCRATCH / workers).max(MIN_KEY_SCRATCH)),
+            key_scratch_cap: Count::from((MAX_KEY_SCRATCH_CAP / workers).max(MIN_KEY_SCRATCH_CAP)),
+            distinct_scratch_cap: Count::from(
+                (MAX_DISTINCT_SCRATCH_CAP / workers).max(MIN_DISTINCT_SCRATCH_CAP),
+            ),
+            fill_spare_cap: Count::from((MAX_SPARE_COLUMN_CAP / workers).max(MIN_SPARE_COLUMN_CAP)),
+        }
     }
     /// Enters a store instrumentation point on this worker's measuring adapter.
     #[inline]

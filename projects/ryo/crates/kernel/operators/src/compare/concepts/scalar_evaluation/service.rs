@@ -37,6 +37,7 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, CellWord, RowNumber};
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::marker::PhantomData;
 use std::num::NonZeroU32;
 
 /// Retain owned policy choices between scans and borrow each for the active evaluator.
@@ -125,14 +126,15 @@ impl<
     W: ScalarWordsServicePort,
 > ScalarEvaluationServicePort for ScalarEvaluationService<&I, &F, &B, &mut W>
 {
-    fn row_evaluator<'a, C>(&'a mut self) -> impl RowConstructorServicePort<'a, C>
+    fn row_evaluator<'a, C, T>(&'a mut self) -> impl RowConstructorServicePort<'a, C, T>
     where
         C: ColumnRead + 'a,
+        T: AsRef<[C]> + 'a,
     {
         let kit = self.kit;
         let items = self.items;
         let binder = self.binder;
-        move |columns: &'a [Vec<C>], answers: &'a mut AnswerBank| {
+        move |columns: &'a [T], answers: &'a mut AnswerBank| {
             let mut scan = kit.measure_leaf(
                 concat!(module_path!(), stringify!(::), stringify!(row_evaluator)).into(),
                 || ScalarEvaluationService {
@@ -143,6 +145,7 @@ impl<
                         scan: self,
                         columns,
                         answers,
+                        cursor: PhantomData::<fn() -> C>,
                     },
                 },
             );
@@ -602,7 +605,9 @@ impl<
     }
 }
 
-impl<I, F, B, S, C: ColumnRead> ScalarEvaluationService<I, F, B, RowScan<'_, S, C>> {
+impl<I, F, B, S, C: ColumnRead, T: AsRef<[C]>>
+    ScalarEvaluationService<I, F, B, RowScan<'_, S, C, T>>
+{
     /// Resolve the selected source and column before reading the supplied position.
     fn column(
         &self,
@@ -612,16 +617,9 @@ impl<I, F, B, S, C: ColumnRead> ScalarEvaluationService<I, F, B, RowScan<'_, S, 
         rows: &[RowNumber],
     ) -> Result<ScalarCell, OperatorFault> {
         let table = usize::from(source);
-        let index =
-            usize::try_from(u32::from(col)).map_err(|_overflow| OperatorFault::MissingInput)?;
-        let cursor = self
-            .state
-            .columns
-            .get(table)
-            .and_then(|source_columns| source_columns.get(index))
-            .ok_or(OperatorFault::MissingInput)?;
-        let row = *rows.get(table).ok_or(OperatorFault::MissingInput)?;
-        Ok(ScalarCell(kind, cursor.at(row)))
+        let index = usize::try_from(u32::from(col)).map_err(|_ovf| OperatorFault::MissingInput)?;
+        let cursor = self.state.columns.get(table).and_then(|cols| cols.as_ref().get(index)).ok_or(OperatorFault::MissingInput)?;
+        Ok(ScalarCell(kind, cursor.at(*rows.get(table).ok_or(OperatorFault::MissingInput)?)))
     }
 }
 
@@ -631,7 +629,8 @@ impl<
     B: ExpressionBindingServicePort,
     S: ScalarValuesServicePort + ScalarDispatchServicePort,
     C: ColumnRead,
-> RowEvaluationServicePort for ScalarEvaluationService<I, F, &B, RowScan<'_, S, C>>
+    T: AsRef<[C]>,
+> RowEvaluationServicePort for ScalarEvaluationService<I, F, &B, RowScan<'_, S, C, T>>
 {
     /// Evaluate one bound expression, preserving left-to-right short circuiting.
     fn evaluate_row(

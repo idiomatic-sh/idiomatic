@@ -1,8 +1,8 @@
 //! Plan candidate access and recognize closure-seeded selections.
 use super::interface::SelectExecutionServicePort;
 use super::schema::{
-    ColumnPredicate, ColumnWordsMatch, Conjuncts, Fallibility, KeyPriority, ProjectionKey,
-    ScoredCandidate, SeedJoin, SeedProjection, SourceMask, SourcePredicate,
+    ColumnPredicate, ColumnWordsMatch, Conjuncts, KeyPriority, ProjectionKey, ScoredCandidate,
+    SeedJoin, SeedProjection, SourceMask, SourcePredicate,
 };
 use crate::compare::schema::WorkerFork;
 use crate::compare::types::BuiltScalar;
@@ -12,15 +12,23 @@ use crate::compare::types::{
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{
-    BucketConstraint, Candidates, CrossEqualityKey, ProjectedColumn, SelectPlan, Selection,
-    SourceBucketHint,
+    Candidates, Fallibility, Multiplicity, ProjectedColumn, SelectPlan, Selection,
 };
+#[cfg(test)]
+use crate::operator_catalog::collections::operators::select::types::{
+    SingleCheckList, SourceBucketHint,
+};
+#[cfg(test)]
 use crate::run::types::ColumnMask;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, Count};
+#[cfg(test)]
+use ryo_tree::tree_read::types::Presence;
 use std::sync::Arc;
+
+mod plan;
 
 /// The two sides of one equality against the closure.
 struct SeedEquality {
@@ -627,123 +635,16 @@ impl From<ColumnPredicate<'_>> for Option<Vec<LiteralWord>> {
     }
 }
 
-/// Record every referenced column of source 0 and source 1 into `used`.
-fn mark_used_columns(term: &Scalar, used: &mut [ColumnMask; 2]) {
-    match term {
-        Scalar::Column(source, col, _) => {
-            if let Some(mask) = used.get_mut(usize::from(*source)) {
-                let idx = u32::from(*col);
-                if idx < u64::BITS {
-                    mask.0 |= 1_u64 << idx;
-                } else {
-                    mask.0 = u64::MAX;
-                }
-            }
-        }
-        Scalar::Value(..) => {}
-        Scalar::Compare(_, left, right) | Scalar::And(left, right) | Scalar::Or(left, right) => {
-            mark_used_columns(left, used);
-            mark_used_columns(right, used);
-        }
-        Scalar::Not(inner) | Scalar::MemberSet(inner, ..) | Scalar::Test(_, inner, _) => {
-            mark_used_columns(inner, used);
-        }
-        Scalar::Member(subject, items, _) => {
-            mark_used_columns(subject, used);
-            for item in items {
-                mark_used_columns(item, used);
-            }
-        }
-        Scalar::RejectedPattern(_, _, args) | Scalar::Call(_, args) => {
-            for arg in args {
-                mark_used_columns(arg, used);
-            }
-        }
-    }
-}
-
-impl From<(&Scalar, &[Scalar])> for SelectPlan {
-    fn from((condition, values): (&Scalar, &[Scalar])) -> Self {
-        let fallibility = Fallibility::from(condition);
-        let mut used_columns = [ColumnMask::EMPTY; 2];
-        mark_used_columns(condition, &mut used_columns);
-        for expr in values {
-            mark_used_columns(expr, &mut used_columns);
-        }
-        let Conjuncts(conjuncts) = Conjuncts::from(condition);
-        let mut source_bucket_hints = [SourceBucketHint::Absent; 2];
-        let mut cross_equalities = Vec::new();
-        let mut seen_cols: Vec<(SourceOrdinal, ColumnNumber)> = Vec::new();
-        for conjunct in &conjuncts {
-            for (idx, hint) in source_bucket_hints.iter_mut().enumerate() {
-                if *hint == SourceBucketHint::Absent
-                    && Option::<ScoredCandidate>::from(SourcePredicate(conjunct, idx.into()))
-                        .is_some()
-                {
-                    *hint = SourceBucketHint::Present;
-                }
-            }
-            if let Scalar::Compare(Comparator::Equal, left, right) = *conjunct {
-                match (left.as_ref(), right.as_ref()) {
-                    (Scalar::Column(ls, lc, lk), Scalar::Column(rs, rc, rk)) if lk == rk => {
-                        if usize::from(*ls) == 0 && usize::from(*rs) == 1 {
-                            cross_equalities.push(CrossEqualityKey {
-                                left: *lc,
-                                right: *rc,
-                                kind: *lk,
-                            });
-                        } else if usize::from(*ls) == 1 && usize::from(*rs) == 0 {
-                            cross_equalities.push(CrossEqualityKey {
-                                left: *rc,
-                                right: *lc,
-                                kind: *lk,
-                            });
-                        } else {
-                            // Self-join or source ordinal > 1.
-                        }
-                    }
-                    (Scalar::Column(src, col, _), Scalar::Value(..))
-                    | (Scalar::Value(..), Scalar::Column(src, col, _)) => {
-                        let key = (*src, *col);
-                        if !seen_cols.contains(&key) {
-                            seen_cols.push(key);
-                        }
-                    }
-                    _ => {}
-                }
-            } else if let Scalar::Member(subject, _, Membership::Inside)
-            | Scalar::MemberSet(subject, _, _, Membership::Inside) = *conjunct
-                && let Scalar::Column(src, col, _) = subject.as_ref()
-            {
-                let key = (*src, *col);
-                if !seen_cols.contains(&key) {
-                    seen_cols.push(key);
-                }
-            } else {
-                // Other conjuncts do not introduce positive literal constraints.
-            }
-        }
-        let mut bucket_constraints = Vec::new();
-        if fallibility != Fallibility::Fallible {
-            for (source, column) in seen_cols {
-                if let Some(words) =
-                    Option::<Vec<LiteralWord>>::from(ColumnPredicate(condition, source, column))
-                {
-                    bucket_constraints.push(BucketConstraint {
-                        source,
-                        column,
-                        words: words.into_boxed_slice(),
-                    });
-                }
-            }
-        }
-        Self {
-            fallibility,
-            used_columns,
-            bucket_constraints: bucket_constraints.into_boxed_slice(),
-            cross_equalities: cross_equalities.into_boxed_slice(),
-            source_bucket_hints,
-        }
+impl From<(&Scalar, &[Scalar], &Candidates, Multiplicity)> for SelectPlan {
+    fn from(
+        (condition, values, candidates, multiplicity): (
+            &Scalar,
+            &[Scalar],
+            &Candidates,
+            Multiplicity,
+        ),
+    ) -> Self {
+        plan::compile_select_plan(condition, values, candidates, multiplicity)
     }
 }
 
@@ -752,10 +653,15 @@ impl Default for SelectPlan {
     fn default() -> Self {
         Self {
             fallibility: Fallibility::Pure,
+            has_band_ineq: Presence::Present,
             used_columns: [ColumnMask::ALL; 2],
             bucket_constraints: Box::new([]),
             cross_equalities: Box::new([]),
             source_bucket_hints: [SourceBucketHint::Absent; 2],
+            proj_specs: None,
+            dedup_cols: None,
+            single_checks: SingleCheckList::Unavailable,
+            pair: None,
         }
     }
 }

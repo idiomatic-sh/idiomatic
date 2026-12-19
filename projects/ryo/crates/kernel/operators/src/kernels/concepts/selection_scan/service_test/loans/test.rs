@@ -11,7 +11,8 @@ use crate::kernels::concepts::flat_eval::interface::{
     FlatCompilerServicePort, FlatEvalServicePort, FlatRowsConstructorServicePort,
 };
 use crate::kernels::concepts::flat_eval::schema::{
-    FlatCheck, FlatProj, FlatVerdict, ScanFilter, SelectScanPlan,
+    CompiledChecksRequest, FlatCheck, FlatChecks, FlatProj, FlatProjs, FlatVerdict,
+    ProjectionSource, ScanFilter, SelectScanPlan,
 };
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::observation::interface::ObservationServicePort;
@@ -185,17 +186,23 @@ impl<B: FlatEvalServicePort> FlatEvalServicePort for TracePolicy<B> {
         Self: 'a;
 }
 impl<'a, C, T: FlatCompilerServicePort<'a, C>> FlatCompilerServicePort<'a, C> for Opened<T> {
-    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> Vec<FlatCheck<'expr, C>>
+    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> FlatChecks<'expr, C>
     where
         'a: 'expr,
     {
         self.0.compile_checks(preds)
     }
-    fn compile_projections<'expr>(&self, values: &'expr [Scalar]) -> Vec<FlatProj<'expr, C>>
+    fn bind_checks<'expr>(&self, request: CompiledChecksRequest<'_, 'expr>) -> FlatChecks<'expr, C>
     where
         'a: 'expr,
     {
-        self.0.compile_projections(values)
+        self.0.bind_checks(request)
+    }
+    fn compile_projections<'expr>(&self, source: ProjectionSource<'expr>) -> FlatProjs<'expr, C>
+    where
+        'a: 'expr,
+    {
+        self.0.compile_projections(source)
     }
     fn plan_select_scan<'expr>(&self, filter: ScanFilter<'expr>) -> SelectScanPlan<'expr, C>
     where

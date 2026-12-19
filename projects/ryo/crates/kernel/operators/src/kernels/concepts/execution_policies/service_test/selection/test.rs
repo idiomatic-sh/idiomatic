@@ -40,7 +40,10 @@ use crate::test_tables::{TestTable, TestWriter};
 use crate::{run_factory, test_dispatch, test_operations};
 use candidate_cursor::{interface::CandidateRowsServicePort, schema::CandidateStep};
 use flat_eval::interface::{FlatCompilerServicePort, FlatRowsConstructorServicePort};
-use flat_eval::schema::{FlatCheck, FlatProj, FlatVerdict, ScanFilter, SelectScanPlan};
+use crate::kernels::concepts::flat_eval::schema::{
+    CompiledChecksRequest, FlatCheck, FlatChecks, FlatProj, FlatProjs, FlatVerdict,
+    ProjectionSource, ScanFilter, SelectScanPlan,
+};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::{CellKind, KeyReach};
@@ -51,6 +54,7 @@ use ryo_table::{
     table_read::interface::TableReadServicePort,
 };
 use std::cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 #[derive(Clone)]
@@ -311,7 +315,7 @@ fn scan_rows(
         values: (0..selected_readers.len())
             .map(|source| Scalar::Column(source.into(), 0.into(), CellKind::Number))
             .collect(),
-        plan: std::sync::Arc::default(),
+        plan: Arc::default(),
     };
     let spec = SelectSpec {
         select: &select,
@@ -398,24 +402,35 @@ impl<W: FlatEvalServicePort> FlatEvalServicePort for Reversed<W> {
 }
 
 impl<'a, W: FlatEvalServicePort, C: ColumnReadServicePort + 'a>
-    From<(&'a Reversed<W>, &'a [Vec<C>])> for Reversed<W::Compiler<'a, C>>
+    From<(&'a Reversed<W>, &'a [&'a [C]])> for Reversed<W::Compiler<'a, C>>
 {
-    fn from((worker, columns): (&'a Reversed<W>, &'a [Vec<C>])) -> Self {
+    fn from((worker, columns): (&'a Reversed<W>, &'a [&'a [C]])) -> Self {
         Self(W::Compiler::from((&worker.0, columns)))
     }
 }
 
 impl<'a, C, T: FlatCompilerServicePort<'a, C>> FlatCompilerServicePort<'a, C> for Reversed<T> {
-    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> Vec<FlatCheck<'expr, C>>
+    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> FlatChecks<'expr, C>
     where
         'a: 'expr,
     {
         self.0.compile_checks(preds)
     }
-    fn compile_projections<'expr>(&self, values: &'expr [Scalar]) -> Vec<FlatProj<'expr, C>>
+    fn bind_checks<'expr>(&self, request: CompiledChecksRequest<'_, 'expr>) -> FlatChecks<'expr, C>
     where
         'a: 'expr,
     {
+        self.0.bind_checks(request)
+    }
+    fn compile_projections<'expr>(&self, source: ProjectionSource<'expr>) -> FlatProjs<'expr, C>
+    where
+        'a: 'expr,
+    {
+        let values = match source {
+            ProjectionSource::Dynamic(values) | ProjectionSource::Precompiled { values, .. } => {
+                values
+            }
+        };
         values.iter().rev().map(FlatProj::from).collect()
     }
     fn plan_select_scan<'expr>(&self, filter: ScanFilter<'expr>) -> SelectScanPlan<'expr, C>

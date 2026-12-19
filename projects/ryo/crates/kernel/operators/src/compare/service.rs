@@ -12,7 +12,7 @@ use crate::compare::schema::WorkerFork;
 use crate::compare::types::{
     BuiltScalar, Comparator, FoldChain, Membership, MembershipList, PredicateChain,
 };
-use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
+use crate::operator_catalog::collections::operators::select::types::Fallibility;
 use crate::steps::types::SourceOrdinal;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, Count};

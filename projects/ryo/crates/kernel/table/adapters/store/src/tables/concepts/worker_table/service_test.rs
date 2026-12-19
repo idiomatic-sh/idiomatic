@@ -16,6 +16,7 @@ use ryo_table::column_pool::types::PoolColumns;
 use ryo_table::row_lookup::types::IndexKey;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, Count, MatchedRows, RowCount, RowNumber};
+use ryo_table::tables::types::WorkerShare;
 use std::cell::OnceCell;
 use std::fmt::Debug;
 use std::rc::Rc;
@@ -37,7 +38,10 @@ fn table_rows_and_shape_report_owned_metadata() {
 #[test]
 fn worker_owns_each_backing_and_recycles_fill_buffers() {
     let probe = SpanProbe::default();
-    let rooms = Rc::new(concepts::worker_room::factory::new(probe.clone()));
+    let rooms = Rc::new(concepts::worker_room::factory::new(
+        WorkerShare(Count::from(1)),
+        probe.clone(),
+    ));
     let indexes = Rc::new(types_test::indexes());
     let population = concepts::packed_population::factory::new(
         Rc::clone(&rooms),

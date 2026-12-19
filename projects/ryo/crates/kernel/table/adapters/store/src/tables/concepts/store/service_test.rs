@@ -338,7 +338,10 @@ fn worker_publishes_and_receives_the_same_ordered_rows() {
     let probe = SpanProbe::default();
     let pool = types_test::pool::new(probe.clone());
     let share = pool.share(WorkerShare(1.into()));
-    let rooms = Rc::new(concepts::worker_room::factory::new(probe.clone()));
+    let rooms = Rc::new(concepts::worker_room::factory::new(
+        WorkerShare(Count::from(1)),
+        probe.clone(),
+    ));
     let context = types_test::context_with_instruments(
         pool.for_share(&share),
         Rc::clone(&rooms),

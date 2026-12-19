@@ -35,22 +35,21 @@ pub(crate) struct SharedKeyVec {
     pub(crate) len: Count,
     /// Owning worker room's key scratch pool receiving the buffer on drop.
     pub(crate) scratch: Rc<RefCell<Vec<Vec<CellWord>>>>,
+    /// Share-scaled maximum number of cached scratch vectors retained in `scratch`.
+    pub(crate) max_vectors: Count,
+    /// Share-scaled maximum capacity of a single returned scratch vector.
+    pub(crate) max_capacity: Count,
 }
-
-/// Maximum number of sorted key scratch vectors kept per worker room.
-const MAX_KEY_SCRATCH: usize = 16;
-/// Maximum retained capacity of a single recycled key scratch vector (64K cells = 512 KiB).
-const MAX_KEY_SCRATCH_CAP: usize = 65_536;
 
 impl Drop for SharedKeyVec {
     fn drop(&mut self) {
         let mut vector = core::mem::take(&mut self.words);
-        if vector.capacity() == 0 || vector.capacity() > MAX_KEY_SCRATCH_CAP {
+        if vector.capacity() == 0 || vector.capacity() > usize::from(self.max_capacity) {
             return;
         }
         vector.clear();
         let mut cache = self.scratch.borrow_mut();
-        if cache.len() < MAX_KEY_SCRATCH {
+        if cache.len() < usize::from(self.max_vectors) {
             cache.push(vector);
         }
     }

@@ -1,5 +1,8 @@
 //! Compile predicate and projection expressions against already-open columns.
-use super::schema::{FlatCheck, FlatProj, FlatVerdict, ScanFilter, SelectScanPlan};
+use super::schema::{
+    CompiledChecksRequest, FlatCheck, FlatChecks, FlatProj, FlatProjs, FlatVerdict,
+    ProjectionSource, ScanFilter, SelectScanPlan,
+};
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort;
@@ -16,7 +19,7 @@ pub trait FlatEvalServicePort {
     fn observer(&self) -> &Self::Kit;
     /// Compile against one set of columns without copying its readers.
     type Compiler<'a, C: ColumnRead + 'a>: FlatCompilerServicePort<'a, C>
-        + From<(&'a Self, &'a [Vec<C>])>
+        + From<(&'a Self, &'a [&'a [C]])>
         + 'a
     where
         Self: 'a;
@@ -25,11 +28,15 @@ pub trait FlatEvalServicePort {
 /// Compiled operations borrow the same column readers through the scan.
 pub trait FlatCompilerServicePort<'a, C> {
     /// Compile the checks that remain after candidate selection.
-    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> Vec<FlatCheck<'expr, C>>
+    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> FlatChecks<'expr, C>
     where
         'a: 'expr;
-    /// Preserve fallback expressions when the cursor cannot be resolved.
-    fn compile_projections<'expr>(&self, values: &'expr [Scalar]) -> Vec<FlatProj<'expr, C>>
+    /// Bind precompiled check specs against opened column slices with zero AST parsing.
+    fn bind_checks<'expr>(&self, request: CompiledChecksRequest<'_, 'expr>) -> FlatChecks<'expr, C>
+    where
+        'a: 'expr;
+    /// Preserve fallback expressions when the cursor cannot be resolved, using precompiled specs when supplied.
+    fn compile_projections<'expr>(&self, source: ProjectionSource<'expr>) -> FlatProjs<'expr, C>
     where
         'a: 'expr;
     /// Skip constraints already enforced by a bucket or a candidate index.

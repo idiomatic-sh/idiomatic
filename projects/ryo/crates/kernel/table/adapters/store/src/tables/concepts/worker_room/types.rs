@@ -70,6 +70,19 @@ pub struct PieceBlock {
     pub(crate) identity_rows: OnceCell<Box<[RowNumber]>>,
 }
 
+/// Share-scaled retention ceilings for worker-local scratch buffers and returned fill columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoomBudgets {
+    /// Maximum number of recycled key scratch vectors retained in this room.
+    pub(crate) key_scratch: Count,
+    /// Maximum retained capacity of one recycled key scratch vector.
+    pub(crate) key_scratch_cap: Count,
+    /// Maximum retained capacity for `DistinctScratch` buffers.
+    pub(crate) distinct_scratch_cap: Count,
+    /// Maximum capacity retained when returning fill columns to the pool.
+    pub(crate) fill_spare_cap: Count,
+}
+
 /// Reusable scratch buffers for `WorkerTablesServicePort::distinct`.
 #[derive(Debug, Default)]
 pub struct DistinctScratch {

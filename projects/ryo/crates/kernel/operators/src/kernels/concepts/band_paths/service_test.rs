@@ -25,6 +25,7 @@ use ryo_table::table::types::CellKind;
 use ryo_table::table::types::{KeyReach, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use std::cell::Cell;
+use std::sync::Arc;
 
 #[test]
 fn classify_band_extracts_equality_keys_and_inequality_bounds() {
@@ -61,7 +62,7 @@ fn check_paths(paths: &mut impl BandPathsServicePort) {
         multiplicity: Multiplicity::All,
         condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
         values: Vec::new(),
-        plan: std::sync::Arc::default(),
+        plan: Arc::default(),
     };
     let request = BandRequest {
         select: &select,
@@ -108,9 +109,10 @@ fn check(policy: &impl BandPathBindingServicePort<Kit = Recorder>) {
     let readers = [left.reader(), right.reader()];
     let columns = readers
         .each_ref()
-        .map(|reader| vec![reader.column(0.into())]);
+        .map(|reader| [reader.column(0.into())]);
+    let col_slices = [columns[0].as_slice(), columns[1].as_slice()];
     let ctx = PairContext {
-        columns: &columns,
+        columns: &col_slices,
         bucketed: [None, None],
         phase: PairPhase::CrossFile,
         reaches: [KeyReach::EveryPiece; 2],
@@ -120,7 +122,7 @@ fn check(policy: &impl BandPathBindingServicePort<Kit = Recorder>) {
         policy,
         &readers.each_ref(),
         ctx,
-        &flat_tests::open_compiler(&flat, &columns),
+        &flat_tests::open_compiler(&flat, &col_slices),
         |expr, rows| {
             if let Scalar::Value(CellKind::Flag, word) = expr {
                 return Ok(ScalarCell(CellKind::Flag, *word));
@@ -165,14 +167,15 @@ fn a_false_constant_stops_both_paths_before_the_next_operand_or_publication() {
     .into();
     let table = TestTable::from_rows(&shape, &[&[1]]);
     let reader = table.reader();
-    let columns = [vec![reader.column(0.into())], vec![reader.column(0.into())]];
+    let columns = [[reader.column(0.into())], [reader.column(0.into())]];
+    let col_slices = [columns[0].as_slice(), columns[1].as_slice()];
     let ctx = PairContext {
-        columns: &columns,
+        columns: &col_slices,
         bucketed: [None, None],
         phase: PairPhase::CrossFile,
         reaches: [KeyReach::EveryPiece; 2],
     };
-    let compiler = flat_tests::open_compiler(&flat, &columns);
+    let compiler = flat_tests::open_compiler(&flat, &col_slices);
     let mut seen = Vec::new();
     {
         let policy = super::factory::new(Off);
@@ -213,7 +216,7 @@ fn a_false_constant_stops_both_paths_before_the_next_operand_or_publication() {
                     )),
                 ),
                 values: Vec::new(),
-                plan: std::sync::Arc::default(),
+                plan: Arc::default(),
             };
             let request = BandRequest {
                 select: &select,
@@ -241,14 +244,15 @@ fn reversed_equijoin_retries_after_second_publication_without_resetting_evaluati
     let readers = [left.reader(), right.reader()];
     let columns = readers
         .each_ref()
-        .map(|reader| vec![reader.column(0.into())]);
+        .map(|reader| [reader.column(0.into())]);
+    let col_slices = [columns[0].as_slice(), columns[1].as_slice()];
     let ctx = PairContext {
-        columns: &columns,
+        columns: &col_slices,
         bucketed: [None, None],
         phase: PairPhase::CrossFile,
         reaches: [KeyReach::EveryPiece; 2],
     };
-    let compiler = flat_tests::open_compiler(&flat, &columns);
+    let compiler = flat_tests::open_compiler(&flat, &col_slices);
     let select = Selection {
         admission: None,
         candidates: Candidates::Pair {
@@ -265,7 +269,7 @@ fn reversed_equijoin_retries_after_second_publication_without_resetting_evaluati
             )),
         ),
         values: Vec::new(),
-        plan: std::sync::Arc::default(),
+        plan: Arc::default(),
     };
     let request = BandRequest {
         select: &select,

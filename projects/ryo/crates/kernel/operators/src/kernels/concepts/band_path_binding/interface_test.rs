@@ -18,6 +18,7 @@ use instrumentation::Off;
 use ryo_table::table::types::{CellKind, KeyReach, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use std::sync::Arc;
 
 pub(crate) fn open<'scan, 'read, 'cols, I, S, E, F, P>(
     binding: &'scan I,
@@ -48,7 +49,12 @@ fn unsupported_arities_decline_both_attempts_without_evaluation_or_publication()
     let right = TestTable::from_rows(&shape, &[&[2]]);
     let readers = [left.reader(), right.reader(), right.reader()];
     let inputs = readers.each_ref();
-    let columns = inputs.map(|reader| vec![reader.column(0.into())]);
+    let columns = inputs.map(|reader| [reader.column(0.into())]);
+    let all_slices = [
+        columns[0].as_slice(),
+        columns[1].as_slice(),
+        columns[2].as_slice(),
+    ];
     let select = Selection {
         admission: None,
         candidates: Candidates::All,
@@ -59,20 +65,21 @@ fn unsupported_arities_decline_both_attempts_without_evaluation_or_publication()
             Box::new(Scalar::Column(1.into(), 0.into(), CellKind::Number)),
         ),
         values: Vec::new(),
-        plan: std::sync::Arc::default(),
+        plan: Arc::default(),
     };
     let request = BandRequest {
         select: &select,
         probe: &ProbeMark::Probed(1.into()),
     };
     for arity in [0, 1, 3] {
+        let col_slices = &all_slices[..arity];
         let ctx = PairContext {
-            columns: &columns[..arity],
+            columns: col_slices,
             bucketed: [None, None],
             phase: PairPhase::CrossFile,
             reaches: [KeyReach::EveryPiece; 2],
         };
-        let compiler = flat_tests::open_compiler(&flat, ctx.columns);
+        let compiler = flat_tests::open_compiler(&flat, col_slices);
         let mut paths = open(
             &policy,
             &inputs[..arity],

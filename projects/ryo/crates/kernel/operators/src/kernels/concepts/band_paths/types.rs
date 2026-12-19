@@ -4,10 +4,12 @@ use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::band::schema::{
     BandBound, BandDomain, BandShape, BandSide, PairPhase,
 };
-use crate::kernels::concepts::flat_eval::schema::FlatCheck;
+use crate::kernels::concepts::flat_eval::schema::FlatChecks;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
-use crate::operator_catalog::collections::operators::select::types::Candidates;
-use crate::operator_catalog::concepts::select_execution::schema::{KeyPriority, PairDirection};
+use crate::operator_catalog::collections::operators::select::types::{
+    CachedCandidate, Candidates, CrossEqualityKey, TaggedCheckSpec,
+};
+use crate::operator_catalog::concepts::select_execution::schema::{CandidateScore, PairDirection};
 use rustc_hash::FxHashMap;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, Count, KeyReach, RowCount, RowNumber};
@@ -150,37 +152,6 @@ pub(super) struct IndexedCandidate {
     pub(super) candidate: Candidates,
 }
 
-/// Whether a candidate column has higher selectivity than `CellKind::File`.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum DomainTier {
-    /// `CellKind::File` domain (lowest selectivity in single-file plans).
-    File,
-    /// Any non-`File` domain (`Node`, `Span`, `Symbol`, `Number`, `Flag`).
-    NonFile,
-}
-
-/// Whether a candidate scan probes one literal word or a multi-key set.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum CandidateKind {
-    /// Multi-key `Candidates::Member`.
-    Member,
-    /// Single-key `Candidates::Literal`.
-    Literal,
-}
-
-/// Ordering score comparing candidate single-source index scans.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct CandidateScore {
-    /// Prefer non-`File` domains first.
-    pub(super) tier: DomainTier,
-    /// Prefer single-key `Literal` over multi-key `Member`.
-    pub(super) kind: CandidateKind,
-    /// Cell-domain priority from `key_priority`.
-    pub(super) priority: KeyPriority,
-    /// Inverse key count so smaller member sets rank higher.
-    pub(super) inv_len: Count,
-}
-
 /// Scored single-source candidate retained while scanning predicates.
 pub(super) struct BestCandidate {
     /// Comparison score.
@@ -207,17 +178,6 @@ pub(super) struct SearchBounds {
     pub(super) hi: BandOrder,
     /// Whether any bound had a mismatched cell kind and must be checked per candidate.
     pub(super) kind_match: BoundKindMatch,
-}
-
-/// One typed equality join pair extracted from `split.cross`.
-#[derive(Clone, Copy)]
-pub(super) struct CrossEquality {
-    /// Column in left source (`0`).
-    pub(super) left: ColumnNumber,
-    /// Column in right source (`1`).
-    pub(super) right: ColumnNumber,
-    /// Shared cell domain of both columns.
-    pub(super) kind: CellKind,
 }
 
 /// Packed 64-bit occupancy word inside a `RowBitmap`.
@@ -341,11 +301,11 @@ pub(super) struct EquijoinPlan<'a, C> {
     /// Single-column driving key cursor (used for `PartnerProbe::TableIndex`).
     pub(super) driving_col: ColumnNumber,
     /// Compiled single-source checks on `driver` (empty when already prefiltered).
-    pub(super) driver_checks: Vec<FlatCheck<'a, C>>,
+    pub(super) driver_checks: FlatChecks<'a, C>,
     /// Compiled single-source checks on `partner` (empty when satisfied by bitmap or local index).
-    pub(super) partner_checks: Vec<FlatCheck<'a, C>>,
+    pub(super) partner_checks: FlatChecks<'a, C>,
     /// Compiled residual cross-source checks after stripping exact matched join equalities.
-    pub(super) cross_checks: Vec<FlatCheck<'a, C>>,
+    pub(super) cross_checks: FlatChecks<'a, C>,
     /// Pre-filtered driver rows when an indexable single-source predicate was available.
     pub(super) driver_prefiltered: Option<Vec<RowNumber>>,
     /// Chosen partner lookup strategy.
@@ -370,9 +330,27 @@ pub(super) struct ChosenPartner<'a, C> {
     /// Selected partner probe strategy.
     pub(super) probe: PartnerProbe<'a, C>,
     /// Compiled partner checks not yet enforced by `probe`.
-    pub(super) checks: Vec<FlatCheck<'a, C>>,
+    pub(super) checks: FlatChecks<'a, C>,
     /// Whether the primary join equality can be stripped from `cross`.
     pub(super) key_match: KeyMatchKind,
+}
+
+/// Partner single-source predicates supplied in either dynamic AST or precompiled spec form.
+#[derive(Clone, Copy)]
+pub(super) enum PartnerPreds<'a, 'b> {
+    /// Dynamic AST conjunct slice (fallback when `SelectPlan::pair` is unavailable).
+    Dynamic(&'b [&'a Scalar]),
+    /// Precompiled tagged single-source checks and cached candidate.
+    Compiled {
+        /// Precompiled single-source checks for the partner side.
+        specs: &'b [TaggedCheckSpec],
+        /// Optional bucket-filtered column on the partner side.
+        bucket: Option<ColumnNumber>,
+        /// Preselected indexable candidate after accounting for `bucket`.
+        candidate: Option<&'b CachedCandidate>,
+        /// Root `select.condition` for `MemberSet` and fallback path resolution.
+        root: &'a Scalar,
+    },
 }
 
 /// Inputs to `BandAttempt::choose_partner_probe` describing the oriented driver/partner sides.
@@ -388,13 +366,13 @@ pub(super) struct PartnerChoiceInput<'a, 'b> {
     /// Primary partner join column.
     pub(super) partner_col: ColumnNumber,
     /// Partner single-source predicates after stripping bucketed columns.
-    pub(super) partner_preds: &'b [&'a Scalar],
+    pub(super) partner_preds: PartnerPreds<'a, 'b>,
     /// Pre-filtered partner rows if an indexed single-source predicate was available.
     pub(super) partner_prefiltered: Option<Vec<RowNumber>>,
     /// Estimated surviving driver row count.
     pub(super) driver_est: Count,
     /// Distinct non-`File` cross equalities available for composite local indexing.
-    pub(super) non_file_pairs: &'b [CrossEquality],
+    pub(super) non_file_pairs: &'b [CrossEqualityKey],
     /// Single-file vs cross-file execution phase.
     pub(super) phase: PairPhase,
     /// Piece-routing reach for `partner` on `partner_col`.
@@ -516,11 +494,55 @@ impl<R, W> From<(R, W)> for BandAttempt<R, W> {
     }
 }
 
+/// Pre-filtered compiled side estimates and chosen direction for zero-alloc equijoin.
+pub(super) struct CompiledPreparedSides<'b> {
+    /// Selected left candidate after accounting for `bucketed[0]`.
+    pub(super) left_candidate: Option<&'b CachedCandidate>,
+    /// Selected right candidate after accounting for `bucketed[1]`.
+    pub(super) right_candidate: Option<&'b CachedCandidate>,
+    /// Pre-filtered left rows when an indexed single-source predicate existed.
+    pub(super) left_indexed: Option<Vec<RowNumber>>,
+    /// Pre-filtered right rows when an indexed single-source predicate existed.
+    pub(super) right_indexed: Option<Vec<RowNumber>>,
+    /// Chosen driving direction.
+    pub(super) direction: PairDirection,
+    /// Semi-join stop policy.
+    pub(super) stop: ProbeStop,
+}
+
+/// Execute-time orientation of a compiled equijoin's driver and partner sides.
+pub(super) struct OrientedCompiled<'a> {
+    /// Driving side.
+    pub(super) driver_side: BandSide,
+    /// Partner side.
+    pub(super) partner_side: BandSide,
+    /// Primary driving join column.
+    pub(super) driving_col: ColumnNumber,
+    /// Primary partner join column.
+    pub(super) partner_col: ColumnNumber,
+    /// Driver single-source check specs.
+    pub(super) driver_specs: &'a [TaggedCheckSpec],
+    /// Partner single-source check specs.
+    pub(super) partner_specs: &'a [TaggedCheckSpec],
+    /// Driver bucketed column.
+    pub(super) driver_bucket: Option<ColumnNumber>,
+    /// Partner bucketed column.
+    pub(super) partner_bucket: Option<ColumnNumber>,
+    /// Partner preselected indexable candidate.
+    pub(super) partner_candidate: Option<&'a CachedCandidate>,
+    /// Pre-filtered driver rows.
+    pub(super) driver_prefiltered: Option<Vec<RowNumber>>,
+    /// Pre-filtered partner rows.
+    pub(super) partner_prefiltered: Option<Vec<RowNumber>>,
+    /// Output ordering policy.
+    pub(super) order: OutputOrder,
+}
+
 /// Execution context passed into two-source band and pushdown join executors.
 #[derive(Clone, Copy, Debug)]
 pub struct PairContext<'a, C> {
     /// Pre-opened column cursors for both input sources (`columns[0]`, `columns[1]`).
-    pub(crate) columns: &'a [Vec<C>],
+    pub(crate) columns: &'a [&'a [C]],
     /// Logical column already bucket-filtered by `select_bucket` for each source, if any.
     pub(crate) bucketed: [Option<ColumnNumber>; 2],
     /// Single-file vs cross-file execution phase.
@@ -529,8 +551,8 @@ pub struct PairContext<'a, C> {
     pub(crate) reaches: [KeyReach; 2],
 }
 
-impl<'a, C> From<(&'a [Vec<C>], SelectSpec<'_>)> for PairContext<'a, C> {
-    fn from(parts: (&'a [Vec<C>], SelectSpec<'_>)) -> Self {
+impl<'a, C> From<(&'a [&'a [C]], SelectSpec<'_>)> for PairContext<'a, C> {
+    fn from(parts: (&'a [&'a [C]], SelectSpec<'_>)) -> Self {
         Self {
             columns: parts.0,
             bucketed: parts.1.bucketed,

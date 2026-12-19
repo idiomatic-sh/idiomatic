@@ -9,7 +9,7 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::OpenFileBytes;
 use crate::frame_owner::types::FrameLoan;
 use crate::operator_catalog::concepts::select_execution::schema::ColumnPredicate;
-use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
+use crate::operator_catalog::collections::operators::select::types::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::TreeForm;

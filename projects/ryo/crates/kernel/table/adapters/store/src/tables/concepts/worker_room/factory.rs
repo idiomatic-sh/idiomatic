@@ -2,11 +2,12 @@
 use super::interface::WorkerRoomServicePort;
 use super::service::WorkerRoomService;
 use instrumentation::Instruments;
+use ryo_table::tables::types::WorkerShare;
 
 /// Bind dependencies to own the worker’s interned shapes, caches and scratch buffers.
-pub fn new<I>(instruments: I) -> impl WorkerRoomServicePort<Start = I::Start>
+pub fn new<I>(share: WorkerShare, instruments: I) -> impl WorkerRoomServicePort<Start = I::Start>
 where
     I: Instruments,
 {
-    WorkerRoomService::new(instruments)
+    WorkerRoomService::new(share, instruments)
 }

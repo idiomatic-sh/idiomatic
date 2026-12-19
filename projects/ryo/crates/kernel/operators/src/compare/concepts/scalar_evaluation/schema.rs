@@ -6,6 +6,7 @@ use crate::compare::types::{AnswerBank, Comparator, DynamicPatternKey, Scalar};
 use crate::operands::types::FileDomain;
 use ryo_table::table::types::CellKind;
 use std::cmp::Ordering;
+use std::marker::PhantomData;
 
 /// The narrowest input that supplies every column referenced by an expression.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,11 +80,13 @@ impl From<OrderedComparison> for OrderedScalar {
 }
 
 /// Retain the open readers and cache for all expressions on a scan.
-pub(super) struct RowScan<'a, S, C> {
+pub(super) struct RowScan<'a, S, C, T> {
     /// Worker holding the file dictionary and scalar choices.
     pub(super) scan: &'a mut S,
     /// Source cursors in plan order.
-    pub(super) columns: &'a [Vec<C>],
+    pub(super) columns: &'a [T],
     /// Shared predicate results for this worker.
     pub(super) answers: &'a mut AnswerBank,
+    /// Element cursor type borrowed through `T: AsRef<[C]>`.
+    pub(super) cursor: PhantomData<fn() -> C>,
 }

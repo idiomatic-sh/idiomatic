@@ -28,7 +28,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[test]
 fn assemble_routes_local_file_pieces_and_compares_equality() {
     let service = super::factory::new(
-        Rc::new(crate::tables::concepts::worker_room::factory::new(Off)),
+        Rc::new(crate::tables::concepts::worker_room::factory::new(
+            WorkerShare(Count::from(1)),
+            Off,
+        )),
         Rc::new(types_test::indexes()),
         Off,
     );

@@ -1,5 +1,5 @@
 //! Operations for worker room.
-use super::types::{DistinctScratch, PieceBlock, RoomStamp};
+use super::types::{DistinctScratch, PieceBlock, RoomBudgets, RoomStamp};
 use crate::tables::concepts::packed_table::types::{PackedId, PackedTable};
 use crate::tables::concepts::packed_words::types::WordsId;
 use crate::tables::types::StorePoint;
@@ -35,6 +35,8 @@ pub trait WorkerRoomServicePort {
     fn empty_packed(&self, shape: &Shape) -> PackedTable;
     /// Acquire a temporary buffer for sorting and deduplicating keys.
     fn take_key_scratch(&self) -> Vec<CellWord>;
+    /// Share-scaled retention ceilings for scratch buffers and returned fill columns.
+    fn budgets(&self) -> RoomBudgets;
     /// Start measuring the selected worker operation.
     fn enter(&self, point: StorePoint) -> Self::Start;
     /// Close a lookup span with its result count.

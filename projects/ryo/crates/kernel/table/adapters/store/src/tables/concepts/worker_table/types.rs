@@ -76,6 +76,8 @@ pub(crate) struct TableContext<P, R, X, L, A> {
     pub(crate) columns: L,
     /// Worker population service for piece routing and materialization.
     pub(crate) population: A,
+    /// Share-scaled maximum capacity retained when returning fill columns to the pool.
+    pub(crate) max_fill_spare_cap: Count,
 }
 
 /// Shared inner handle behind `WorkerTable`.

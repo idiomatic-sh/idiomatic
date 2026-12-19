@@ -17,6 +17,7 @@ use instrumentation::Off;
 use ryo_table::table::types::{CellKind, KeyReach, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use std::cell::{Cell, RefCell};
+use std::sync::Arc;
 
 #[test]
 fn both_paths_restart_after_a_partial_write_and_accept_a_new_predicate() {
@@ -31,7 +32,7 @@ fn selection(condition: Scalar) -> Selection {
         multiplicity: Multiplicity::All,
         condition,
         values: Vec::new(),
-        plan: std::sync::Arc::default(),
+        plan: Arc::default(),
     }
 }
 
@@ -53,14 +54,15 @@ where
     let [left, right] = sources.map(|rows| TestTable::from_rows(&shape, rows));
     let readers = [left.reader(), right.reader()];
     let inputs = readers.each_ref();
-    let columns = inputs.map(|reader| vec![reader.column(0.into())]);
+    let columns = inputs.map(|reader| [reader.column(0.into())]);
+    let col_slices = [columns[0].as_slice(), columns[1].as_slice()];
     let ctx = PairContext {
-        columns: &columns,
+        columns: &col_slices,
         bucketed: [None, None],
         phase: PairPhase::CrossFile,
         reaches: [KeyReach::EveryPiece; 2],
     };
-    let compiler = flat_tests::open_compiler(&flat, &columns);
+    let compiler = flat_tests::open_compiler(&flat, &col_slices);
     let attempts = RefCell::new(Vec::new());
     let reject_second = Cell::new(false);
     let eval = |term: &Scalar, rows: &[RowNumber]| {

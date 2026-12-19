@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 #[test]
 fn empty_packed_and_piece_block_share_canonical_allocations() {
-    let rooms = crate::tables::concepts::worker_room::factory::new(Off);
+    let rooms = crate::tables::concepts::worker_room::factory::new(WorkerShare(Count::from(1)), Off);
     let decl = types_test::test_shape(&[("v", CellKind::Number)]);
     let e1 = rooms.empty_packed(&decl);
     let e2 = rooms.empty_packed(&decl);
@@ -47,10 +47,13 @@ fn empty_packed_and_piece_block_share_canonical_allocations() {
     let mut scratch = Vec::with_capacity(8);
     scratch.push(CellWord::from(1_u64));
     let ptr = scratch.as_ptr();
+    let budgets = rooms.budgets();
     drop(SharedKeyVec {
         scratch: rooms.share_key_scratch(),
         len: Count::from(scratch.len()),
         words: scratch,
+        max_vectors: budgets.key_scratch,
+        max_capacity: budgets.key_scratch_cap,
     });
     let reused = rooms.take_key_scratch();
     assert_eq!(reused.as_ptr(), ptr);
@@ -212,7 +215,7 @@ fn piece_rows_of_matches_every_encoding() {
         &[RowNumber::from(0), RowNumber::from(3)]
     );
 
-    let rooms = crate::tables::concepts::worker_room::factory::new(Off);
+    let rooms = crate::tables::concepts::worker_room::factory::new(WorkerShare(Count::from(1)), Off);
     let block = rooms.piece_block(&packed);
     assert_eq!(
         rooms
@@ -225,7 +228,44 @@ fn piece_rows_of_matches_every_encoding() {
 #[test]
 fn room_scopes_stamps_and_per_piece_offsets() {
     let probe = SpanProbe::default();
-    check(&super::factory::new(Clone::clone(&probe)), &probe);
+    check(
+        &super::factory::new(WorkerShare(Count::from(1)), Clone::clone(&probe)),
+        &probe,
+    );
+}
+
+#[test]
+fn worker_room_share_scales_retained_caps_and_drops_oversized_key_scratch() {
+    let single = super::factory::new(WorkerShare(Count::from(1)), Off).budgets();
+    let ten_room = super::factory::new(WorkerShare(Count::from(10)), Off);
+    let ten = ten_room.budgets();
+    let huge = super::factory::new(WorkerShare(Count::from(10_000)), Off).budgets();
+    let zero = super::factory::new(WorkerShare(Count::from(0)), Off).budgets();
+
+    assert_eq!(zero.key_scratch, single.key_scratch);
+    assert!(ten.key_scratch < single.key_scratch);
+    assert!(ten.key_scratch_cap < single.key_scratch_cap);
+    assert!(ten.distinct_scratch_cap < single.distinct_scratch_cap);
+    assert!(ten.fill_spare_cap < single.fill_spare_cap);
+
+    assert!(usize::from(huge.key_scratch) >= 2_usize);
+    assert!(usize::from(huge.key_scratch_cap) >= 4_096_usize);
+    assert!(usize::from(huge.distinct_scratch_cap) >= 4_096_usize);
+    assert!(usize::from(huge.fill_spare_cap) >= 4_096_usize);
+
+    // Oversized key_scratch returned to a 10-worker room is dropped rather than hoarded.
+    let oversized = Vec::with_capacity(usize::from(ten.key_scratch_cap) + 64_usize);
+    let ptr = oversized.as_ptr();
+    drop(SharedKeyVec {
+        scratch: ten_room.share_key_scratch(),
+        len: Count::from(0),
+        words: oversized,
+        max_vectors: ten.key_scratch,
+        max_capacity: ten.key_scratch_cap,
+    });
+    let fresh = ten_room.take_key_scratch();
+    assert_ne!(fresh.as_ptr(), ptr);
+    assert_eq!(fresh.capacity(), 0_usize);
 }
 fn check(service: &impl WorkerRoomServicePort<Start = PointName>, probe: &SpanProbe) {
     assert_eq!(

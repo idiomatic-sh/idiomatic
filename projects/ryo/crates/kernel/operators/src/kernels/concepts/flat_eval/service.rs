@@ -3,35 +3,25 @@ use super::interface::{
     FlatCompilerServicePort, FlatEvalServicePort, FlatRowsConstructorServicePort,
 };
 use super::schema::{
-    Check, FlatCheck, FlatCol, FlatProj, FlatProjection, FlatVerdict, ScanExtent, ScanFilter,
-    SelectScanPlan,
+    Check, CompiledChecksRequest, FlatBinder, FlatCheck, FlatChecks, FlatCol, FlatProj,
+    FlatProjection, FlatProjs, FlatVerdict, ProjectionSource, ScanCompilation, ScanExtent,
+    ScanFilter, ScanPurity, SelectScanPlan, SkipColumn, SkipPredicate,
 };
 use crate::compare::schema::MembershipHit;
 use crate::compare::schema::ScalarCell;
-use crate::compare::types::{Comparator, Membership, PredicateOutcome, Scalar, WholeNumber};
-use crate::operator_catalog::collections::operators::select::types::Candidates;
+use crate::compare::types::{Comparator, Membership, PredicateOutcome, Scalar};
+use crate::operator_catalog::collections::operators::select::types::{Candidates, Fallibility};
 use crate::operator_catalog::concepts::select_execution::schema::{
-    ColumnPredicate, ColumnWordsMatch, Conjuncts, Fallibility,
+    ColumnPredicate, ColumnWordsMatch, Conjuncts,
 };
 use crate::operator_catalog::errors::OperatorFault;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
-use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellKind, CellWord, DirectSlice, RowNumber};
+use ryo_table::table::types::{CellWord, RowNumber};
 use std::cmp::Ordering;
 
-/// Reverse an ordering comparator when swapping its operands.
-const fn flip_op(op: Comparator) -> Comparator {
-    match op {
-        Comparator::Less => Comparator::Greater,
-        Comparator::LessOrEqual => Comparator::GreaterOrEqual,
-        Comparator::Greater => Comparator::Less,
-        Comparator::GreaterOrEqual => Comparator::LessOrEqual,
-        Comparator::Equal => Comparator::Equal,
-        Comparator::NotEqual => Comparator::NotEqual,
-    }
-}
+mod bind;
 
 /// Apply an ordering comparator to a `std::cmp::Ordering`.
 #[inline]
@@ -85,187 +75,23 @@ impl<I: Instruments> FlatEvalServicePort for FlatEvalService<I> {
         &self.kit
     }
     type Compiler<'a, C: ColumnRead + 'a>
-        = FlatEvalService<&'a I, &'a [Vec<C>]>
+        = FlatEvalService<&'a I, &'a [&'a [C]]>
     where
         Self: 'a;
 }
-impl<'a, I: Instruments, C: ColumnRead> From<(&'a FlatEvalService<I, ()>, &'a [Vec<C>])>
-    for FlatEvalService<&'a I, &'a [Vec<C>]>
+impl<'a, I: Instruments, B: FlatEvalServicePort<Kit = I>, C> From<(&'a B, &'a [&'a [C]])>
+    for FlatEvalService<&'a I, &'a [&'a [C]]>
 {
-    fn from((worker, columns): (&'a FlatEvalService<I, ()>, &'a [Vec<C>])) -> Self {
+    fn from((worker, columns): (&'a B, &'a [&'a [C]])) -> Self {
         Self {
-            kit: &worker.kit,
+            kit: worker.observer(),
             columns,
         }
     }
 }
 
-impl<'a, I: Instruments, C: ColumnRead> FlatEvalService<&'a I, &'a [Vec<C>]> {
-    /// Resolve a pre-bound column accessor from `columns[source][col]`, hoisting contiguous slices.
-    fn cursor(&self, source: SourceOrdinal, col: ColumnNumber) -> Option<FlatCol<'a, C>> {
-        let Ok(col_idx) = usize::try_from(u32::from(col)) else {
-            return None;
-        };
-        let bound = self.columns.get(usize::from(source))?.get(col_idx)?;
-        Some(match bound.direct_slice() {
-            DirectSlice::Contiguous(slice) => FlatCol::Slice(slice),
-            DirectSlice::Translated => FlatCol::Cursor(bound),
-        })
-    }
-
-    /// Compile a same-kind column-to-column comparison into a `FlatCheck`, if eligible.
-    fn compile_col_col<'expr>(
-        &self,
-        op: Comparator,
-        left: &'expr Scalar,
-        right: &'expr Scalar,
-    ) -> Option<Check<'expr, C>>
-    where
-        'a: 'expr,
-    {
-        let (Scalar::Column(ls, lc, lk), Scalar::Column(rs, rc, rk)) = (left, right) else {
-            return None;
-        };
-        if lk != rk {
-            return None;
-        }
-        let (left_col, right_col) = (self.cursor(*ls, *lc)?, self.cursor(*rs, *rc)?);
-        match op {
-            Comparator::Equal => Some(Check::EqCC {
-                left_src: *ls,
-                left_col,
-                right_src: *rs,
-                right_col,
-            }),
-            Comparator::NotEqual => Some(Check::NeCC {
-                left_src: *ls,
-                left_col,
-                right_src: *rs,
-                right_col,
-            }),
-            Comparator::Less
-            | Comparator::LessOrEqual
-            | Comparator::Greater
-            | Comparator::GreaterOrEqual => match lk {
-                CellKind::Number => Some(Check::SignedCC {
-                    op,
-                    left_src: *ls,
-                    left_col,
-                    right_src: *rs,
-                    right_col,
-                }),
-                CellKind::Node | CellKind::Span => Some(Check::UnsignedCC {
-                    op,
-                    left_src: *ls,
-                    left_col,
-                    right_src: *rs,
-                    right_col,
-                }),
-                CellKind::Symbol | CellKind::File | CellKind::Flag => None,
-            },
-        }
-    }
-
-    /// Compile a same-kind column-to-constant comparison into a `FlatCheck`, if eligible.
-    fn compile_col_val<'expr>(
-        &self,
-        op: Comparator,
-        left: &'expr Scalar,
-        right: &'expr Scalar,
-    ) -> Option<Check<'expr, C>>
-    where
-        'a: 'expr,
-    {
-        for (col_side, val_side, norm_op) in [(left, right, op), (right, left, flip_op(op))] {
-            let (Scalar::Column(src, col, ck), Scalar::Value(vk, val)) = (col_side, val_side)
-            else {
-                continue;
-            };
-            if ck != vk || u64::from(*val) == u64::MAX {
-                continue;
-            }
-            let Some(bound_col) = self.cursor(*src, *col) else {
-                continue;
-            };
-            match norm_op {
-                Comparator::Equal
-                    if matches!(
-                        ck,
-                        CellKind::Symbol
-                            | CellKind::Number
-                            | CellKind::Node
-                            | CellKind::Span
-                            | CellKind::Flag
-                    ) =>
-                {
-                    return Some(Check::EqCK {
-                        src: *src,
-                        col: bound_col,
-                        val: *val,
-                    });
-                }
-                Comparator::NotEqual
-                    if matches!(
-                        ck,
-                        CellKind::Symbol
-                            | CellKind::Number
-                            | CellKind::Node
-                            | CellKind::Span
-                            | CellKind::Flag
-                    ) =>
-                {
-                    return Some(Check::NeCK {
-                        src: *src,
-                        col: bound_col,
-                        val: *val,
-                    });
-                }
-                Comparator::Less
-                | Comparator::LessOrEqual
-                | Comparator::Greater
-                | Comparator::GreaterOrEqual => match ck {
-                    CellKind::Number => {
-                        return Some(Check::SignedCK {
-                            op: norm_op,
-                            src: *src,
-                            col: bound_col,
-                            val: WholeNumber::from(u64::from(*val).cast_signed()),
-                        });
-                    }
-                    CellKind::Node | CellKind::Span => {
-                        return Some(Check::UnsignedCK {
-                            op: norm_op,
-                            src: *src,
-                            col: bound_col,
-                            val: *val,
-                        });
-                    }
-                    CellKind::Symbol | CellKind::File | CellKind::Flag => {}
-                },
-                Comparator::Equal | Comparator::NotEqual => {}
-            }
-        }
-        None
-    }
-
-    /// Compile one comparison `Scalar::Compare(op, left, right)` into a `FlatCheck`.
-    fn compile_compare<'expr>(
-        &self,
-        op: Comparator,
-        left: &'expr Scalar,
-        right: &'expr Scalar,
-        original: &'expr Scalar,
-    ) -> Check<'expr, C>
-    where
-        'a: 'expr,
-    {
-        self.compile_col_col(op, left, right)
-            .or_else(|| self.compile_col_val(op, left, right))
-            .unwrap_or(Check::Fallback(original))
-    }
-}
 impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
-    for FlatEvalService<&'a I, &'a [Vec<C>]>
+    for FlatEvalService<&'a I, &'a [&'a [C]]>
 {
     /// Select a conjunction loan over the compiled readers and the active evaluator.
     fn predicate<'row, E>(
@@ -371,6 +197,7 @@ impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
             }
         }
     }
+
     /// Select a single output expression under the same scalar policy.
     fn projection<'row, E>(
         &self,
@@ -387,6 +214,7 @@ impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
             }
         }
     }
+
     /// Choose effective candidates and compile residual checks, stripping constraints already
     /// guaranteed by `select_bucket` or `open_candidates`.
     fn plan_select_scan<'expr>(&self, filter: ScanFilter<'expr>) -> SelectScanPlan<'expr, C>
@@ -398,10 +226,15 @@ impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
             condition,
             input_count,
             extent,
+            compiled,
         } = filter;
-        let is_single = usize::from(input_count) == 1;
+        let is_single = usize::from(input_count) == 1_usize;
+        let bucket_col = match extent {
+            ScanExtent::Full => None,
+            ScanExtent::Bucket(col) => Some(col),
+        };
         let skip_bucket_index = is_single
-            && matches!(extent, ScanExtent::Bucket(b_col) if match authored {
+            && bucket_col.is_some_and(|b_col| match authored {
                 Candidates::Literal { column, .. } | Candidates::Member { column, .. } => {
                     *column == b_col
                 }
@@ -412,17 +245,33 @@ impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
         } else {
             authored
         };
+        if is_single && let ScanCompilation::Precompiled { purity, checks } = compiled {
+            let skip_bucket = if purity == ScanPurity::Pure {
+                SkipColumn::from(bucket_col)
+            } else {
+                SkipColumn::None
+            };
+            return SelectScanPlan {
+                candidates,
+                checks: self.bind_checks(CompiledChecksRequest::Tagged {
+                    specs: checks,
+                    skip_bucket,
+                    skip_pred: SkipPredicate::None,
+                    root: condition,
+                }),
+            };
+        }
         let pure = Fallibility::from(condition) == Fallibility::Pure;
         if !matches!(condition, Scalar::And(..)) {
             if pure
                 && is_single
-                && let ScanExtent::Bucket(b_col) = extent
+                && let Some(b_col) = bucket_col
                 && ColumnWordsMatch::from(ColumnPredicate(condition, 0.into(), b_col))
                     == ColumnWordsMatch::Matched
             {
                 return SelectScanPlan {
                     candidates,
-                    checks: Vec::new(),
+                    checks: FlatChecks::default(),
                 };
             }
             return SelectScanPlan {
@@ -433,7 +282,7 @@ impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
         let Conjuncts(mut conjuncts) = Conjuncts::from(condition);
         if pure
             && is_single
-            && let ScanExtent::Bucket(b_col) = extent
+            && let Some(b_col) = bucket_col
         {
             conjuncts.retain(|conj| {
                 ColumnWordsMatch::from(ColumnPredicate(conj, 0.into(), b_col))
@@ -446,46 +295,66 @@ impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
         }
     }
 
-    /// Compile a slice of flattened `Scalar` conjuncts into a `Vec<FlatCheck>`, eliding constant true terms.
-    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> Vec<FlatCheck<'expr, C>>
+    /// Bind precompiled check specs against `self.columns` with zero AST parsing.
+    fn bind_checks<'expr>(&self, request: CompiledChecksRequest<'_, 'expr>) -> FlatChecks<'expr, C>
     where
         'a: 'expr,
     {
-        let mut out = Vec::with_capacity(preds.len());
+        FlatBinder {
+            columns: self.columns,
+        }
+        .bind_compiled_checks(request)
+    }
+
+    /// Compile a slice of flattened `Scalar` conjuncts into a stack-inline `FlatChecks`, eliding constant true terms.
+    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> FlatChecks<'expr, C>
+    where
+        'a: 'expr,
+    {
+        let binder = FlatBinder {
+            columns: self.columns,
+        };
+        let mut out = FlatChecks::default();
         for &pred in preds {
             match pred {
                 Scalar::Value(kind, word) => {
                     if PredicateOutcome::from(ScalarCell(*kind, *word)) != PredicateOutcome::Holds {
-                        out.push(FlatCheck(Check::AlwaysFails));
+                        bind::push_check(&mut out, FlatCheck(Check::AlwaysFails));
                     }
                 }
                 Scalar::Compare(op, left, right) => {
-                    out.push(FlatCheck(self.compile_compare(*op, left, right, pred)));
+                    bind::push_check(
+                        &mut out,
+                        FlatCheck(binder.compile_compare(*op, left, right, pred)),
+                    );
                 }
                 Scalar::MemberSet(left, vk, set, membership) => {
                     if let Scalar::Column(src, col, ck) = left.as_ref()
                         && ck == vk
-                        && let Some(bound_col) = self.cursor(*src, *col)
+                        && let Some(bound_col) = binder.cursor(*src, *col)
                     {
-                        out.push(FlatCheck(match membership {
-                            Membership::Inside => Check::InSet {
-                                src: *src,
-                                col: bound_col,
-                                set,
-                            },
-                            Membership::Outside => Check::NotInSet {
-                                src: *src,
-                                col: bound_col,
-                                set,
-                            },
-                            Membership::OutsidePresent => Check::NotEqSet {
-                                src: *src,
-                                col: bound_col,
-                                set,
-                            },
-                        }));
+                        bind::push_check(
+                            &mut out,
+                            FlatCheck(match membership {
+                                Membership::Inside => Check::InSet {
+                                    src: *src,
+                                    col: bound_col,
+                                    set,
+                                },
+                                Membership::Outside => Check::NotInSet {
+                                    src: *src,
+                                    col: bound_col,
+                                    set,
+                                },
+                                Membership::OutsidePresent => Check::NotEqSet {
+                                    src: *src,
+                                    col: bound_col,
+                                    set,
+                                },
+                            }),
+                        );
                     } else {
-                        out.push(FlatCheck::from(pred));
+                        bind::push_check(&mut out, FlatCheck::from(pred));
                     }
                 }
                 Scalar::Column(..)
@@ -495,43 +364,60 @@ impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
                 | Scalar::Member(..)
                 | Scalar::Test(..)
                 | Scalar::RejectedPattern(..)
-                | Scalar::Call(..) => out.push(FlatCheck::from(pred)),
+                | Scalar::Call(..) => bind::push_check(&mut out, FlatCheck::from(pred)),
             }
         }
         out
     }
-    fn compile_projections<'expr>(&self, values: &'expr [Scalar]) -> Vec<FlatProj<'expr, C>>
+
+    fn compile_projections<'expr>(&self, source: ProjectionSource<'expr>) -> FlatProjs<'expr, C>
     where
         'a: 'expr,
     {
         let kit = self.kit;
         let point = concat!(module_path!(), stringify!(::compile_projections)).into();
         let start = kit.enter(point);
-        let mut out = Vec::with_capacity(values.len());
-        for expr in values {
-            match expr {
-                Scalar::Column(src, col, _) => {
-                    if let Some(bound_col) = self.cursor(*src, *col) {
-                        out.push(FlatProj(FlatProjection::Column {
-                            src: *src,
-                            col: bound_col,
-                        }));
-                    } else {
-                        out.push(FlatProj::from(expr));
+        let binder = FlatBinder {
+            columns: self.columns,
+        };
+        let out = match source {
+            ProjectionSource::Precompiled { values, specs } => {
+                binder.bind_compiled_projections(values, specs)
+            }
+            ProjectionSource::Dynamic(values) => {
+                let mut out = FlatProjs::default();
+                for expr in values {
+                    match expr {
+                        Scalar::Column(src, col, _) => {
+                            if let Some(bound_col) = binder.cursor(*src, *col) {
+                                bind::push_proj(
+                                    &mut out,
+                                    FlatProj(FlatProjection::Column {
+                                        src: *src,
+                                        col: bound_col,
+                                    }),
+                                );
+                            } else {
+                                bind::push_proj(&mut out, FlatProj::from(expr));
+                            }
+                        }
+                        Scalar::Value(_, word) => {
+                            bind::push_proj(&mut out, FlatProj(FlatProjection::Value(*word)));
+                        }
+                        Scalar::Compare(..)
+                        | Scalar::And(..)
+                        | Scalar::Or(..)
+                        | Scalar::Not(_)
+                        | Scalar::Member(..)
+                        | Scalar::MemberSet(..)
+                        | Scalar::Test(..)
+                        | Scalar::RejectedPattern(..)
+                        | Scalar::Call(..) => bind::push_proj(&mut out, FlatProj::from(expr)),
                     }
                 }
-                Scalar::Value(_, word) => out.push(FlatProj(FlatProjection::Value(*word))),
-                Scalar::Compare(..)
-                | Scalar::And(..)
-                | Scalar::Or(..)
-                | Scalar::Not(_)
-                | Scalar::Member(..)
-                | Scalar::MemberSet(..)
-                | Scalar::Test(..)
-                | Scalar::RejectedPattern(..)
-                | Scalar::Call(..) => out.push(FlatProj::from(expr)),
+                out
             }
-        }
+        };
         kit.leave(
             start,
             &[MeasurementCount {

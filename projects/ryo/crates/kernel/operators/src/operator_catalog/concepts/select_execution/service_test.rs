@@ -4,7 +4,7 @@ use super::schema::{
     ColumnPredicate, Conjuncts, ProjectionKey, ScoredCandidate, SeedJoin, SeedProjection,
     SourcePredicate,
 };
-use super::schema::{ColumnWordsMatch, Fallibility, SourceMask};
+use super::schema::{ColumnWordsMatch, SourceMask};
 use crate::compare::schema::WorkerFork;
 use crate::compare::types::BoundComparison;
 use crate::compare::types::{
@@ -16,8 +16,9 @@ use crate::kernel_prepare::types::{BuiltStep, PreparedStep};
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
-use crate::operator_catalog::collections::operators::select::types::Candidates;
-use crate::operator_catalog::collections::operators::select::types::{ProjectedColumn, Selection};
+use crate::operator_catalog::collections::operators::select::types::{
+    Candidates, Fallibility, ProjectedColumn, Selection,
+};
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateRowsServicePort;
 use crate::operator_catalog::concepts::candidate_cursor::schema::{CandidatePlan, CandidateStep};
 use crate::operator_catalog::concepts::candidate_cursor::service_test as cursor_tests;

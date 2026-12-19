@@ -7,11 +7,10 @@ use crate::frame_owner::types::FrameLoan;
 use crate::kernels::types::BoundCondition;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::collections::operators::select::types::{
-    CrossEqualityKey, SelectPlan,
+    CrossEqualityKey, Fallibility, SelectPlan,
 };
 use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::select_execution::schema::Conjuncts;
-use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{
@@ -728,8 +727,7 @@ where
             };
             found
         } else {
-            let Some(found) =
-                Option::<Probe>::from(ProbeQuery(form, condition.scalar, partner, columns))
+            let Some(found) = Option::<Probe>::from(ProbeQuery(form, condition.scalar, partner, columns))
             else {
                 return Ok(NativePartner::Declined);
             };

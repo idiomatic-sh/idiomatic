@@ -1,9 +1,10 @@
 //! A declined pair leaves the same writer and projection state ready for a general scan.
 use super::interface::SelectionPathsServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
-use crate::compare::types::Scalar;
+use crate::compare::types::{Comparator, Scalar};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::band::schema::{BandHandled, PairPhase};
+use crate::kernels::concepts::flat_eval::schema::INLINE_TABLE_CURSORS;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
@@ -12,7 +13,7 @@ use crate::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec}
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort as _;
 use crate::kernels::types::SelectScratch;
 use crate::operator_catalog::collections::operators::select::types::{
-    Candidates, Multiplicity, Selection,
+    Candidates, Multiplicity, SelectPlan, Selection,
 };
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, OperatorName, SelectArguments};
@@ -24,6 +25,7 @@ use ryo_table::table::types::{CellKind, KeyReach};
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use std::ops::Index;
+use std::sync::Arc;
 
 fn request<'a>(select: &'a Selection, args: &'a SelectArguments) -> SelectSpec<'a> {
     SelectSpec {
@@ -46,7 +48,7 @@ fn check_single(
         multiplicity: Multiplicity::All,
         condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
         values: vec![Scalar::Column(0.into(), 0.into(), CellKind::Number)],
-        plan: std::sync::Arc::default(),
+        plan: Arc::default(),
     };
     let spec = request(&recipe, args);
     assert_eq!(paths.empty_input(), ScanReadiness::Ready);
@@ -120,7 +122,7 @@ fn check(paths: &mut impl SelectionPathsServicePort, args: &SelectArguments) {
             Scalar::Column(0.into(), 0.into(), CellKind::Number),
             Scalar::Column(1.into(), 0.into(), CellKind::Number),
         ],
-        plan: std::sync::Arc::default(),
+        plan: Arc::default(),
     };
     let invalid = request(&recipe, args);
     assert_eq!(paths.empty_input(), ScanReadiness::Ready);
@@ -195,7 +197,7 @@ fn distinct_pairs_keep_the_first_projected_row_even_with_no_output_columns() {
             values: std::iter::repeat_with(|| Scalar::Column(0.into(), 0.into(), CellKind::Number))
                 .take(width)
                 .collect(),
-            plan: std::sync::Arc::default(),
+            plan: Arc::default(),
         };
         let spec = request(&recipe, args);
         let mut writer = TestWriter::new(&test_dispatch::numeric_shape(width));
@@ -238,7 +240,7 @@ fn missing_second_projection_discards_the_partial_pair_in_both_modes() {
                 Scalar::Column(0.into(), 0.into(), CellKind::Number),
                 Scalar::Column(2.into(), 0.into(), CellKind::Number),
             ],
-            plan: std::sync::Arc::default(),
+            plan: Arc::default(),
         };
         let mut writer = TestWriter::new(&test_dispatch::numeric_shape(2));
         let state = &mut work.worker.frame_mut().scratch;
@@ -257,6 +259,150 @@ fn missing_second_projection_discards_the_partial_pair_in_both_modes() {
         );
         assert_eq!(writer.finish().rows_as_words(), Vec::<Vec<u64>>::new());
     }
+}
+
+#[test]
+fn compiled_select_executes_wide_arity_pair_plan() {
+    let mut work = test_operations::workload(OperatorName::Select, 4, Off).unwrap();
+    let bound = Index::index(work.plan.as_ref(), work.node);
+    let OperatorCall::Select(args) = &bound.call else {
+        panic!("expected a select")
+    };
+    let worker = test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
+    let paths_policy = crate::kernels::concepts::selection_paths::factory::new(Off);
+
+    let wide_width = INLINE_TABLE_CURSORS + 2_usize;
+    let wide_shape = test_dispatch::numeric_shape(wide_width);
+    let left_rows: Vec<Vec<u64>> = vec![
+        vec![1, 10, 2, 3, 4, 5, 6, 7, 8, 101],
+        vec![2, 20, 2, 3, 4, 5, 6, 7, 8, 202],
+        vec![3, 10, 2, 3, 4, 5, 6, 7, 8, 303],
+    ];
+    let right_rows: Vec<Vec<u64>> = vec![
+        vec![1, 90, 2, 3, 4, 5, 6, 7, 8, 901],
+        vec![3, 90, 2, 3, 4, 5, 6, 7, 8, 903],
+    ];
+    let left_slices: Vec<&[u64]> = left_rows.iter().map(Vec::as_slice).collect();
+    let right_slices: Vec<&[u64]> = right_rows.iter().map(Vec::as_slice).collect();
+    let left = TestTable::from_rows(&wide_shape, &left_slices);
+    let right = TestTable::from_rows(&wide_shape, &right_slices);
+
+    let condition = Scalar::And(
+        Box::new(Scalar::Compare(
+            Comparator::Equal,
+            Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Number)),
+            Box::new(Scalar::Column(1.into(), 0.into(), CellKind::Number)),
+        )),
+        Box::new(Scalar::Compare(
+            Comparator::Equal,
+            Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Number)),
+            Box::new(Scalar::Value(CellKind::Number, 10_u64.into())),
+        )),
+    );
+    let values = vec![
+        Scalar::Column(0.into(), 9.into(), CellKind::Number),
+        Scalar::Column(1.into(), 9.into(), CellKind::Number),
+    ];
+    let candidates = Candidates::Pair {
+        left: 0.into(),
+        right: 0.into(),
+    };
+    let plan = Arc::new(SelectPlan::from((
+        &condition,
+        values.as_slice(),
+        &candidates,
+        Multiplicity::Distinct,
+    )));
+    assert!(plan.pair.is_some());
+    let recipe = Selection {
+        admission: None,
+        candidates,
+        multiplicity: Multiplicity::Distinct,
+        condition,
+        values,
+        plan,
+    };
+    let out_shape = test_dispatch::numeric_shape(2);
+    let mut writer = TestWriter::new(&out_shape);
+    let readers = [left.reader(), right.reader()];
+    let state = &mut work.worker.frame_mut().scratch;
+    assert_eq!(
+        open(
+            &paths_policy,
+            &worker,
+            worker.selection(),
+            &readers,
+            &mut work.context,
+            &mut writer,
+            SelectScratch::from(&mut *state),
+        )
+        .run_select_pair(request(&recipe, args)),
+        Ok(BandHandled::Handled)
+    );
+    assert_eq!(writer.finish().rows_as_words(), [[101, 901], [303, 903]]);
+}
+
+#[test]
+fn compiled_select_executes_three_source_general_fallback() {
+    let mut work = test_operations::workload(OperatorName::Select, 4, Off).unwrap();
+    let bound = Index::index(work.plan.as_ref(), work.node);
+    let OperatorCall::Select(args) = &bound.call else {
+        panic!("expected a select")
+    };
+    let worker = test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
+    let paths_policy = crate::kernels::concepts::selection_paths::factory::new(Off);
+    let narrow_shape = test_dispatch::numeric_shape(1);
+    let out_shape = test_dispatch::numeric_shape(2);
+    let table_a = TestTable::from_rows(&narrow_shape, &[&[5], &[6]]);
+    let table_b = TestTable::from_rows(&narrow_shape, &[&[5]]);
+    let table_c = TestTable::from_rows(&narrow_shape, &[&[5]]);
+    let tri_cond = Scalar::And(
+        Box::new(Scalar::Compare(
+            Comparator::Equal,
+            Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Number)),
+            Box::new(Scalar::Column(1.into(), 0.into(), CellKind::Number)),
+        )),
+        Box::new(Scalar::Compare(
+            Comparator::Equal,
+            Box::new(Scalar::Column(1.into(), 0.into(), CellKind::Number)),
+            Box::new(Scalar::Column(2.into(), 0.into(), CellKind::Number)),
+        )),
+    );
+    let tri_vals = vec![
+        Scalar::Column(0.into(), 0.into(), CellKind::Number),
+        Scalar::Column(2.into(), 0.into(), CellKind::Number),
+    ];
+    let tri_plan = Arc::new(SelectPlan::from((
+        &tri_cond,
+        tri_vals.as_slice(),
+        &Candidates::All,
+        Multiplicity::All,
+    )));
+    let tri_recipe = Selection {
+        admission: None,
+        candidates: Candidates::All,
+        multiplicity: Multiplicity::All,
+        condition: tri_cond,
+        values: tri_vals,
+        plan: tri_plan,
+    };
+    let mut tri_writer = TestWriter::new(&out_shape);
+    let tri_readers = [table_a.reader(), table_b.reader(), table_c.reader()];
+    let state = &mut work.worker.frame_mut().scratch;
+    assert_eq!(
+        open(
+            &paths_policy,
+            &worker,
+            worker.selection(),
+            &tri_readers,
+            &mut work.context,
+            &mut tri_writer,
+            SelectScratch::from(&mut *state),
+        )
+        .run_select_general(request(&tri_recipe, args)),
+        Ok(())
+    );
+    assert_eq!(tri_writer.finish().rows_as_words(), [[5, 5]]);
 }
 
 /// Exercise the same selected session constructor as the kernel worker.

@@ -165,7 +165,68 @@ fn an_index_is_built_once_per_column_and_kept() {
 #[test]
 fn cached_postings_are_released_for_reuse() {
     let lookup = types_test::table().row_lookup();
-    check(&super::factory::new(lookup, Off));
+    check(&super::factory::new(
+        lookup,
+        WorkerShare(Count::from(1)),
+        Off,
+    ));
+}
+
+#[test]
+fn share_scaled_kept_indexes_bypass_spare_for_outliers_and_bound_retained_cells() {
+    let services = types_test::table();
+    let builds = Arc::new(Mutex::new(0_usize));
+    let returns = Arc::new(Mutex::new(Vec::new()));
+    let lookup = ObservedLookup {
+        lookup: services.row_lookup(),
+        builds: Arc::clone(&builds),
+        returns: Arc::clone(&returns),
+    };
+    // 64 workers -> max_spare_rows = 4_096, max_retained_cells = 16_384.
+    let indexes = super::factory::new(lookup, WorkerShare(Count::from(64)), Off);
+
+    // Outlier table (4_200 > 4_096) builds transiently (not through persistent lookup.build)
+    // and is dropped directly on recycle (not returned via give_back).
+    let mut outlier = indexes.new_kept(Count::from(1));
+    let built = indexes
+        .get_or_build(
+            &outlier,
+            ColumnNumber::from(0),
+            (0_u32..4_200).map(|val| IndexKey::from(u64::from(val))),
+        )
+        .expect("outlier index built");
+    assert_eq!(
+        indexes.rows_for(built, CellWord::from(123_u64)).0,
+        &[RowNumber::from(123)]
+    );
+    assert_eq!(*builds.lock().expect("builds"), 0);
+    indexes.recycle(&mut outlier);
+    assert!(returns.lock().expect("returns").is_empty());
+
+    // Cumulative retention cap: building 6 simultaneous 3_000-row tables (each <= 4_096 rows,
+    // ~6_000 cells each when dense) and dropping them all must stop calling give_back once
+    // retained cells reach the 64-worker ceiling (16_384).
+    let mut batch: Vec<KeptIndexes> = Vec::new();
+    for _ in 0_usize..6_usize {
+        let kept = indexes.new_kept(Count::from(1));
+        let _idx = indexes
+            .get_or_build(
+                &kept,
+                ColumnNumber::from(0),
+                (0_u32..3_000).map(|val| IndexKey::from(u64::from(val))),
+            )
+            .expect("small index built");
+        batch.push(kept);
+    }
+    assert_eq!(*builds.lock().expect("builds"), 6);
+    for mut kept in batch {
+        indexes.recycle(&mut kept);
+    }
+    let history = returns.lock().expect("returns").clone();
+    assert!(
+        !history.is_empty() && history.len() < 6,
+        "expected share-scaled retention ceiling to accept early returns and drop excess, got {history:?}"
+    );
 }
 
 fn check(service: &impl KeptIndexesServicePort) {

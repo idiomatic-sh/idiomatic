@@ -76,12 +76,12 @@ pub(crate) fn table() -> impl TableServicePort {
     )
 }
 pub(crate) fn indexes() -> impl KeptIndexesServicePort {
-    kept_indexes::factory::new(table().row_lookup(), Off)
+    kept_indexes::factory::new(table().row_lookup(), WorkerShare(1.into()), Off)
 }
 pub(crate) fn context(
     pool: impl ColumnPoolServicePort,
 ) -> Rc<impl WorkerTableServicePort<Kit = Off>> {
-    let rooms = Rc::new(worker_room::factory::new(Off));
+    let rooms = Rc::new(worker_room::factory::new(WorkerShare(1.into()), Off));
     context_with_instruments(pool, rooms, Off)
 }
 /// Supply the same recording kit to the worker and its row lifecycle observer.

@@ -1252,7 +1252,7 @@ where
     ryo_store::factory::new(
         move |share: WorkerShare| {
             let guard = pool.share(share);
-            let rooms = Rc::new(worker_room::factory::new(kit.clone()));
+            let rooms = Rc::new(worker_room::factory::new(share, kit.clone()));
             let storage = ColumnStorage {
                 encoder: packed_words::factory::new(kit.clone()),
                 receiver: packed_table::factory::new(
@@ -1264,7 +1264,7 @@ where
                 share: guard,
             };
             let worker_pool = pool.for_share(&storage.share);
-            let indexes = Rc::new(kept_indexes::factory::new(lookup.clone(), kit.clone()));
+            let indexes = Rc::new(kept_indexes::factory::new(lookup.clone(), share, kit.clone()));
             let columns = worker_column::factory::new(kit.clone());
             let populations = packed_population::factory::new(
                 Rc::clone(&rooms),

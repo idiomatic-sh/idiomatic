@@ -12,9 +12,11 @@ use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
 use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
 use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
 use crate::operands::types::ProbeMark;
-use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
+use crate::operator_catalog::collections::operators::select::types::{
+    Candidates, Selection,
+};
 use crate::operator_catalog::concepts::select_execution::schema::Conjuncts;
-use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
+use crate::operator_catalog::collections::operators::select::types::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
 use rustc_hash::{FxHashMap, FxHasher};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -174,9 +176,17 @@ where
         args_probe: &ProbeMark,
         phase: PairPhase,
     ) -> Option<BandPlan<'a>> {
-        if predicates::has_band_inequality(&select.condition) == Presence::Absent
-            || Fallibility::from(&select.condition) == Fallibility::Fallible
-        {
+        let has_ineq = if select.plan.proj_specs.is_some() {
+            select.plan.has_band_ineq
+        } else {
+            predicates::has_band_inequality(&select.condition)
+        };
+        let fallibility = if select.plan.proj_specs.is_some() {
+            select.plan.fallibility
+        } else {
+            Fallibility::from(&select.condition)
+        };
+        if has_ineq == Presence::Absent || fallibility == Fallibility::Fallible {
             return None;
         }
         match args_probe {

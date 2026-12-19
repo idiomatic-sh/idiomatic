@@ -14,20 +14,27 @@ use crate::kernels::concepts::band::schema::{
 };
 use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServicePort;
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
-use crate::kernels::concepts::flat_eval::schema::FlatVerdict;
+use crate::kernels::concepts::flat_eval::schema::{
+    CompiledChecksRequest, FlatVerdict, SkipColumn, SkipPredicate,
+};
 use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
 use crate::operands::types::ProbeMark;
-use crate::operator_catalog::collections::operators::select::types::Candidates;
+use crate::operator_catalog::collections::operators::select::types::{
+    CachedCandidate, Candidates, CompiledPairPlan, FileOnlyCross, Selection, TaggedCheckSpec,
+};
 use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::select_execution::schema::PairDirection;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHasher};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, CellWord, Count, DirectSlice, RowNumber};
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use ryo_tree::tree_read::types::Presence;
 use std::hash::Hasher as _;
 
+mod compiled_equijoin;
 mod equijoin;
 mod partner;
 mod predicates;
@@ -310,6 +317,221 @@ where
         }
         Ok(kept)
     }
+    /// Collect rows of `source` satisfying precompiled tagged checks, using `candidate` when selective.
+    fn collect_filtered_rows_compiled(
+        self,
+        side: BandSide,
+        specs: &[TaggedCheckSpec],
+        bucket: Option<ColumnNumber>,
+        candidate: Option<&CachedCandidate>,
+        root: &Scalar,
+    ) -> Result<Vec<RowNumber>, OperatorFault> {
+        let source = self.source(side)?;
+        let columns = self.read.ctx.columns;
+        let phase = self.read.ctx.phase;
+        let mut cur = [RowNumber::from(0); 2];
+        if specs.is_empty() {
+            return Ok(RowNumbers::try_from(source.rows())?.collect());
+        }
+        if let Some(cached) = candidate {
+            let skip_index = usize::from(source.rows()) <= SMALL_FILTER_SCAN_LIMIT
+                && (phase == PairPhase::CrossFile
+                    || columns
+                        .get(usize::from(predicates::side_ordinal(side)))
+                        .and_then(|cols| {
+                            cols.get(usize::try_from(u32::from(cached.column)).unwrap_or(usize::MAX))
+                        })
+                        .is_some_and(|cursor| {
+                            matches!(cursor.direct_slice(), DirectSlice::Contiguous(_))
+                        }));
+            if !skip_index {
+                let mut initial = Vec::new();
+                match &cached.candidate {
+                    Candidates::Literal { column, key } => {
+                        TableRead::matching(source, *column, *key, &mut initial);
+                    }
+                    Candidates::Member { column, keys } => {
+                        for &key in keys.as_ref() {
+                            initial.extend(source.find(*column, key.0.into()));
+                        }
+                        initial.sort_unstable();
+                        initial.dedup();
+                    }
+                    Candidates::All | Candidates::Pair { .. } => {}
+                }
+                let checks = self.read.compiler.bind_checks(CompiledChecksRequest::Tagged {
+                    specs,
+                    skip_bucket: SkipColumn::from(bucket),
+                    skip_pred: SkipPredicate::Index(cached.pred_index),
+                    root,
+                });
+                if checks.is_empty() {
+                    return Ok(initial);
+                }
+                let mut kept = Vec::with_capacity(initial.len());
+                let mut predicate = self.read.compiler.predicate()(&checks, &mut self.write.eval);
+                for row in initial {
+                    set_side(&mut cur, side, row);
+                    if predicate.evaluate(&cur)? == FlatVerdict::Holds {
+                        kept.push(row);
+                    }
+                }
+                return Ok(kept);
+            }
+        }
+        let checks = self.read.compiler.bind_checks(CompiledChecksRequest::Tagged {
+            specs,
+            skip_bucket: SkipColumn::from(bucket),
+            skip_pred: SkipPredicate::None,
+            root,
+        });
+        if checks.is_empty() {
+            return Ok(RowNumbers::try_from(source.rows())?.collect());
+        }
+        let mut kept = Vec::new();
+        let mut predicate = self.read.compiler.predicate()(&checks, &mut self.write.eval);
+        for row in RowNumbers::try_from(source.rows())? {
+            set_side(&mut cur, side, row);
+            if predicate.evaluate(&cur)? == FlatVerdict::Holds {
+                kept.push(row);
+            }
+        }
+        Ok(kept)
+    }
+    /// Execute a pushed two-source selection using its precompiled `CompiledPairPlan`.
+    fn run_pushed_compiled(
+        self,
+        compiled: &CompiledPairPlan,
+        select: &Selection,
+        stop_on_first: Option<PairDirection>,
+    ) -> Result<BandHandled, OperatorFault> {
+        if !compiled.constants.is_empty() {
+            let const_checks = self.read.compiler.bind_checks(CompiledChecksRequest::Entries {
+                entries: &compiled.constants,
+                root: &select.condition,
+            });
+            if !const_checks.is_empty()
+                && self
+                    .read
+                    .compiler
+                    .predicate()(&const_checks, &mut self.write.eval)
+                    .evaluate(&[RowNumber::from(0); 2])?
+                    != FlatVerdict::Holds
+            {
+                return Ok(BandHandled::Handled);
+            }
+        }
+        match &select.candidates {
+            Candidates::Pair { left, right } => {
+                let file_only_in_single_file = matches!(
+                    self.read.ctx.phase,
+                    PairPhase::SingleFile | PairPhase::SingleFileClean
+                ) && compiled.file_only_cross == FileOnlyCross::OnlyFile;
+                if file_only_in_single_file {
+                    self.run_cartesian_pushed_compiled(compiled, &select.condition, stop_on_first)
+                } else {
+                    self.run_equijoin_pushed_compiled(
+                        compiled,
+                        &select.condition,
+                        EquijoinKeys {
+                            left: *left,
+                            right: *right,
+                        },
+                        stop_on_first,
+                    )
+                }
+            }
+            Candidates::All | Candidates::Literal { .. } | Candidates::Member { .. } => {
+                self.run_cartesian_pushed_compiled(compiled, &select.condition, stop_on_first)
+            }
+        }?;
+        Ok(BandHandled::Handled)
+    }
+    /// Run a two-source Cartesian select from `CompiledPairPlan` with zero AST/Vec planning allocs.
+    fn run_cartesian_pushed_compiled(
+        self,
+        compiled: &CompiledPairPlan,
+        root: &Scalar,
+        stop_on_first: Option<PairDirection>,
+    ) -> Result<(), OperatorFault> {
+        let left_bucket = self.read.ctx.bucketed[0];
+        let left_cand = predicates::select_cached_candidate(
+            compiled.left_candidate.as_ref(),
+            compiled.left_alt_candidate.as_ref(),
+            left_bucket,
+        );
+        let left_rows = BandAttempt::from((self.read, &mut *self.write))
+            .collect_filtered_rows_compiled(
+                BandSide::Left,
+                &compiled.left_checks,
+                left_bucket,
+                left_cand,
+                root,
+            )?;
+        if left_rows.is_empty() {
+            return Ok(());
+        }
+        let right_bucket = self.read.ctx.bucketed[1];
+        let right_cand = predicates::select_cached_candidate(
+            compiled.right_candidate.as_ref(),
+            compiled.right_alt_candidate.as_ref(),
+            right_bucket,
+        );
+        let right_rows = BandAttempt::from((self.read, &mut *self.write))
+            .collect_filtered_rows_compiled(
+                BandSide::Right,
+                &compiled.right_checks,
+                right_bucket,
+                right_cand,
+                root,
+            )?;
+        if right_rows.is_empty() {
+            return Ok(());
+        }
+        let elide_file = if self.read.ctx.phase == PairPhase::SingleFileClean {
+            Presence::Present
+        } else {
+            Presence::Absent
+        };
+        let cross_checks = self.read.compiler.bind_checks(CompiledChecksRequest::Cross {
+            specs: &compiled.cross_checks,
+            elide_primary: Presence::Absent,
+            elide_file,
+            root,
+        });
+        if stop_on_first == Some(PairDirection::Reversed) {
+            for &r_row in &right_rows {
+                for &l_row in &left_rows {
+                    let pair = [l_row, r_row];
+                    if cross_checks.is_empty()
+                        || self.read.compiler.predicate()(&cross_checks, &mut self.write.eval)
+                            .evaluate(&pair)?
+                            == FlatVerdict::Holds
+                    {
+                        (self.write.emit)(pair, &mut self.write.eval)?;
+                        break;
+                    }
+                }
+            }
+        } else {
+            for &l_row in &left_rows {
+                for &r_row in &right_rows {
+                    let pair = [l_row, r_row];
+                    if cross_checks.is_empty()
+                        || self.read.compiler.predicate()(&cross_checks, &mut self.write.eval)
+                            .evaluate(&pair)?
+                            == FlatVerdict::Holds
+                    {
+                        (self.write.emit)(pair, &mut self.write.eval)?;
+                        if stop_on_first.is_some() {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
     /// Emit buffered pairs restored into `(lhs, rhs)` encounter order.
     fn emit_reordered_pairs(
         self,
@@ -408,6 +630,11 @@ where
                     select,
                     probe: args_probe,
                 } = request;
+                if select.plan.proj_specs.is_some()
+                    && select.plan.has_band_ineq == Presence::Absent
+                {
+                    return Ok(BandHandled::Fallback);
+                }
                 let Some([lhs, rhs]) = self.read.inputs else {
                     return Ok(BandHandled::Fallback);
                 };
@@ -484,6 +711,24 @@ where
                     select,
                     probe: args_probe,
                 } = request;
+                let stop_on_first = match args_probe {
+                    ProbeMark::Probed(index) if usize::from(*index) == 0_usize => {
+                        Some(PairDirection::Reversed)
+                    }
+                    ProbeMark::Probed(index) if usize::from(*index) == 1_usize => {
+                        Some(PairDirection::Forward)
+                    }
+                    ProbeMark::Unmarked | ProbeMark::Filtered(_) | ProbeMark::Probed(_) => None,
+                };
+                if select.plan.proj_specs.is_some()
+                    && let Some(compiled) = select.plan.pair.as_deref()
+                {
+                    return BandAttempt::from((&self.read, &mut self.write)).run_pushed_compiled(
+                        compiled,
+                        select,
+                        stop_on_first,
+                    );
+                }
                 let Some(split) = predicates::split_pair(&select.condition) else {
                     return Err(OperatorFault::ShapeMismatch);
                 };
@@ -496,15 +741,6 @@ where
                 {
                     return Ok(BandHandled::Handled);
                 }
-                let stop_on_first = match args_probe {
-                    ProbeMark::Probed(index) if usize::from(*index) == 0 => {
-                        Some(PairDirection::Reversed)
-                    }
-                    ProbeMark::Probed(index) if usize::from(*index) == 1 => {
-                        Some(PairDirection::Forward)
-                    }
-                    ProbeMark::Unmarked | ProbeMark::Filtered(_) | ProbeMark::Probed(_) => None,
-                };
                 match &select.candidates {
                     Candidates::Pair { left, right } => {
                         let file_only_in_single_file = matches!(

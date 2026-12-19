@@ -23,7 +23,10 @@ fn checks_the_source_and_encoded_column_against_the_same_fixture() {
     let probe = SpanProbe::default();
     let pool = types_test::pool::new(probe.clone());
     let share = pool.share(WorkerShare(1.into()));
-    let rooms = Rc::new(worker_room::factory::new(probe.clone()));
+    let rooms = Rc::new(worker_room::factory::new(
+        WorkerShare(Count::from(1)),
+        probe.clone(),
+    ));
     let context = types_test::context_with_instruments(
         pool.for_share(&share),
         Rc::clone(&rooms),
