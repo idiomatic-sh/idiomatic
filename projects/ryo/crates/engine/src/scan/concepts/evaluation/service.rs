@@ -394,9 +394,7 @@ fn activate_group_prefix_roots<S, Sel>(
         };
         match cut {
             RuleCut::FileLocal => {
-                if verdict == Verdict::ExactCandidate
-                    && spec.layout == BindingLayout::NoneNeeded
-                {
+                if verdict == Verdict::ExactCandidate && spec.layout == BindingLayout::NoneNeeded {
                     continue;
                 }
                 if let Ok(emit) = BoundEmitView::from((&group.bound, binding_num)).0 {
@@ -1255,14 +1253,7 @@ where
                     rel,
                 )
             });
-            activate_group_prefix_roots(
-                *key,
-                group,
-                frozen,
-                &loop_ctx,
-                plan,
-                &mut selection,
-            );
+            activate_group_prefix_roots(*key, group, frozen, &loop_ctx, plan, &mut selection);
             selection.execute_active_pass(
                 plan,
                 &PrefixPassInput {

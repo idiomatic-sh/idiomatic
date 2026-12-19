@@ -223,8 +223,8 @@ where
                 shape: &crate::test_dispatch::numeric_shape(columns.len()),
                 form: TreeForm::Places,
                 columns: &columns,
-        used_columns: ColumnMask::ALL,
-    },
+                used_columns: ColumnMask::ALL,
+            },
             extent,
             0.into(),
         )
@@ -260,18 +260,16 @@ where
         columns: &[1.into(), 0.into()],
         used_columns: ColumnMask::ALL,
     };
-    let rows = T::Rows::from((
-        tables,
-        work.worker.frame_owner().lend(),
-        &work.input,
-        &mut work.context,
-    ))
-    .project(
-        projection,
-        NativeExtent::Whole,
-        0.into(),
-        &[1.into(), 0.into(), 1.into()],
-    );
+    let mut run_project = |positions: &[_]| {
+        T::Rows::from((
+            tables,
+            work.worker.frame_owner().lend(),
+            &work.input,
+            &mut work.context,
+        ))
+        .project(projection, NativeExtent::Whole, 0.into(), positions)
+    };
+    let rows = run_project(&[1.into(), 0.into(), 1.into()]);
     assert_eq!(
         rows,
         Ok(TestTable::from_rows(
@@ -279,14 +277,11 @@ where
             &[&[17, 1], &[17, 0], &[17, 1]]
         ))
     );
-    let invalid = T::Rows::from((
-        tables,
-        work.worker.frame_owner().lend(),
-        &work.input,
-        &mut work.context,
-    ))
-    .project(projection, NativeExtent::Whole, 0.into(), &[0.into(), 2.into()]);
-    assert_eq!(invalid, Err(OperatorFault::ShapeMismatch));
+    assert_eq!(
+        run_project(&[0.into(), 2.into()]),
+        Err(OperatorFault::ShapeMismatch)
+    );
+    drop(run_project);
     assert_eq!(work.worker.frame().scratch.temporaries.len(), 1);
     let condition = Scalar::Compare(
         Comparator::Equal,

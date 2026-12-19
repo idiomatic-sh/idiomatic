@@ -55,7 +55,6 @@ use ryo_operators::operands::types::SelectedColumns;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::OperatorName;
-use ryo_operators::prepare::types::{BoundSource, SelectCall};
 use ryo_operators::prepare::types::ColumnOrigin;
 use ryo_operators::prepare::types::Gate;
 use ryo_operators::prepare::types::InputNumber;
@@ -65,6 +64,7 @@ use ryo_operators::prepare::types::RowFailure;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::prepare::types::StepTest;
 use ryo_operators::prepare::types::TreeForm;
+use ryo_operators::prepare::types::{BoundSource, SelectCall};
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_plan::partition::types::{Cut, RuleCut};
@@ -713,9 +713,7 @@ where
                         {
                             return ColumnProvenance::SyntaxKind;
                         }
-                        Some(phys)
-                            if own_tree && phys == ColumnNumber::from(TREE_TEXT_COLUMN) =>
-                        {
+                        Some(phys) if own_tree && phys == ColumnNumber::from(TREE_TEXT_COLUMN) => {
                             return ColumnProvenance::SourceText;
                         }
                         Some(_) | None => {}
@@ -1421,9 +1419,9 @@ impl<P, W: SourceWordsServicePort> ExactRequirementsReader<'_, P, W> {
             let Ok(cross_node) = BoundNodeView::from((bound, binding, crossing.step)).0 else {
                 return Box::new([]);
             };
-            let collected = self
-                .owner
-                .collect_rule_clauses(ctx, cross_node, &mut memo, &mut active);
+            let collected =
+                self.owner
+                    .collect_rule_clauses(ctx, cross_node, &mut memo, &mut active);
             if collected.shape.items.is_empty() && collected.words.items.is_empty() {
                 return Box::new([]);
             }

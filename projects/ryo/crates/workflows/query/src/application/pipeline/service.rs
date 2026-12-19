@@ -19,8 +19,7 @@ use super::types::{
     AdmittedSlot, BatchCounters, CachedAdmission, CachedCatalogDigest, CachedProgramGroup,
     CaseSource, CheckedBatchResult, CompiledSlotGlobs, Corpus, CorpusQueryRequest, DigestRecording,
     DiskAccess, ExecutedSlotReport, ExtractedInventory, FileScanNeed, GiantGateState, HeldBytes,
-    HeldFile,
-    HeldReadFailure, HeldSource, ListedSlot, LoadedGroupState, MaxConcurrentGiantFiles,
+    HeldFile, HeldReadFailure, HeldSource, ListedSlot, LoadedGroupState, MaxConcurrentGiantFiles,
     MaxScanShards, ObservationCompleteness, PendingAdmission, PipelineDomain, PipelineParts,
     PipelineReport, Port, PublishEligibility, QueryCount, QueryOutcome, QueryPoint,
     ReadFailureKind, RuleGlobs, ScanShardOutputs, SelectedCache, SelectedCorpus, SelectedRefusal,
@@ -1087,11 +1086,10 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E,
             .get(file_idx)
             .copied()
             .unwrap_or(FileLanguage::Unclaimed);
-        if self.service.project_notes_for_file(
-            file_lang,
-            &held.path,
-            inputs.closed_project_needs,
-        ) == ProjectNotes::Unwanted
+        if self
+            .service
+            .project_notes_for_file(file_lang, &held.path, inputs.closed_project_needs)
+            == ProjectNotes::Unwanted
         {
             FileScanNeed::Skip
         } else {
@@ -1107,9 +1105,9 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E,
     ) {
         let mut shards = std::mem::take(&mut routed.shards);
         for shard in &mut shards {
-            shard
-                .files
-                .retain(|&file_index| self.file_scan_need(inputs, routed, file_index) == FileScanNeed::Scan);
+            shard.files.retain(|&file_index| {
+                self.file_scan_need(inputs, routed, file_index) == FileScanNeed::Scan
+            });
         }
         shards.retain(|shard| !shard.files.is_empty());
         routed.shards = shards;

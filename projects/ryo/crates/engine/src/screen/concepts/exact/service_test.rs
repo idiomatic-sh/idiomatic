@@ -24,7 +24,6 @@ use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::connection::concepts::vocabulary::types::SegmentSeparator;
 use ryo_language::connection::concepts::vocabulary::types::Spelling;
-use ryo_tree::tree_read::types::Presence;
 use ryo_operators::compare::types::ExpressionColumn;
 use ryo_operators::compare::types::ExpressionPair;
 use ryo_operators::compare::types::Function;
@@ -63,6 +62,7 @@ use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 use ryo_tree::tree_read::types::KindBits;
+use ryo_tree::tree_read::types::Presence;
 
 /// Bind the test catalogs for exact-analysis cases.
 fn exact_service() -> impl ExactServicePort + ColumnMappingServicePort + RuleClausesServicePort {

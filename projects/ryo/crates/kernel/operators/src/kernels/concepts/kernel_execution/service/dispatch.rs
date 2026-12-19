@@ -59,7 +59,7 @@ use crate::operator_catalog::concepts::select_execution::schema::SeedJoin;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{AntijoinArguments, SelectArguments};
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::prepare::types::{BoundNode, Producer};
+use crate::prepare::types::{BoundNode, FaultRisk, Producer};
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
@@ -191,13 +191,47 @@ where
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault> {
         let owner = self.0.run.node;
-        let partner = self.0.order.choose_pair_partner(
+        if self.0.run.primary_reader.is_none()
+            && node.profile.subgraph_may_fault == FaultRisk::Clean
+            && node.producers.iter().any(|producer| {
+                matches!(
+                    producer,
+                    Producer::Node(id)
+                        if matches!(NodeRows::from((&*self.0.run.buffers, *id)), NodeRows::Empty)
+                )
+            })
+        {
+            self.0.run.output = NodeTable::Empty;
+            return Ok(KernelProgress::Done);
+        }
+        let mut partner = self.0.order.choose_pair_partner(
             self.0.run.program,
             node,
             &self.0.run.buffers.scratch.fills,
             select.into(),
             &args.probe,
         );
+        if self.0.run.primary_reader.is_none()
+            && node.profile.subgraph_may_fault == FaultRisk::Clean
+        {
+            let kept_cand = self.0.order.kept_ordinal(partner);
+            let kept_absent = matches!(
+                node.producers.get(usize::from(kept_cand)),
+                Some(Producer::Node(id))
+                    if matches!(NodeRows::from((&*self.0.run.buffers, *id)), NodeRows::Absent)
+            );
+            let partner_tiny_ready = matches!(
+                node.producers.get(usize::from(partner)),
+                Some(Producer::Node(id))
+                    if matches!(
+                        NodeRows::from((&*self.0.run.buffers, *id)),
+                        NodeRows::Materialized(reader) if usize::from(reader.rows()) <= 32
+                    )
+            );
+            if kept_absent && partner_tiny_ready {
+                partner = kept_cand;
+            }
+        }
         let kept_ord = self.0.order.kept_ordinal(partner);
         if self.0.run.primary_reader.is_none() {
             let primary_slot = &self.0.run.frame_slots[0];

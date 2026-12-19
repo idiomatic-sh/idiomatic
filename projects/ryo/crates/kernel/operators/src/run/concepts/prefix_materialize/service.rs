@@ -41,14 +41,32 @@ use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellWord, Position, RowCount};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset, Position, RowCount};
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
-use ryo_tree::tree_read::types::{Element, FileSummary, KindBits, Presence, TokenText};
+use ryo_tree::tree_read::types::{
+    Element, ElementSlices, FieldCode, FileSummary, KindBits, Presence, TokenText,
+};
 use std::borrow::Cow;
 use std::ops::Index;
+
+/// Encode a byte span into its packed 64-bit table cell representation.
+#[inline]
+fn pack_span(span: ByteSpan) -> CellWord {
+    ((u64::from(u32::from(span.start)) << u32::BITS) | u64::from(u32::from(span.end))).into()
+}
+
+/// Read the byte span of `at` from contiguous tree span slices.
+#[inline]
+fn slice_span(spans: &[ByteSpan], at: Position) -> ByteSpan {
+    let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+    spans.get(idx).copied().unwrap_or(ByteSpan {
+        start: Offset::from(0),
+        end: Offset::from(0),
+    })
+}
 
 /// Derive the tuple layout and validation policy for a direct projection.
 fn direct_write_spec<'a>(
@@ -338,16 +356,27 @@ impl<
                         .take(spec.output.len())
                         .collect();
                 let written = (|| -> Result<(), OperatorFault> {
-                    for tuple in positions.chunks_exact(stride) {
-                        self.validate_hit(spec, tuple, inputs)?;
-                        if fields.is_empty() {
+                    if spec.validate_base_text == Presence::Present {
+                        for tuple in positions.chunks_exact(stride) {
+                            self.validate_hit(spec, tuple, inputs)?;
+                        }
+                    }
+                    if fields.is_empty() {
+                        for _ in 0..row_count {
                             out.row(&[]);
-                            continue;
                         }
-                        for (field, &col) in fields.iter_mut().zip(spec.output) {
-                            let word = self.project_hit(spec, col, tuple, inputs)?;
-                            field.push(word);
-                        }
+                        return Ok(());
+                    }
+                    let mut cached_empty = self.frame.0.scratch.empty_word;
+                    for (field, &col) in fields.iter_mut().zip(spec.output) {
+                        self.fill_hit_column(
+                            spec,
+                            col,
+                            positions,
+                            inputs,
+                            &mut cached_empty,
+                            field,
+                        )?;
                     }
                     Ok(())
                 })();
@@ -471,6 +500,225 @@ impl<
         }
     }
 }
+impl<
+    I: Instruments,
+    M: PrefixMatchServicePort,
+    P: PrefixPatternEvalServicePort,
+    G: RowGroupsServicePort + ProjectionBinding,
+    S: Tables,
+    R: FileResourcesServicePort,
+    Y: WritersServicePort,
+> PrefixWriterService<'_, I, PrefixMaterializeService<I, M, P, G, Y>, S, R>
+{
+    /// Return or intern the empty-string dictionary word once per active file.
+    fn cached_empty_word(&mut self, cached_empty: &mut Option<CellWord>) -> CellWord {
+        if let Some(word) = *cached_empty {
+            return word;
+        }
+        let word = CellWord::from(u64::from(u32::from(
+            self.resources.intern_word([].as_slice().into()),
+        )));
+        *cached_empty = Some(word);
+        self.frame.0.scratch.empty_word = Some(word);
+        word
+    }
+
+    /// Fill one `PrefixPhysicalCol::Text` output column over packed hit tuples.
+    fn fill_hit_text_column(
+        &mut self,
+        reg_idx: usize,
+        positions: &[Position],
+        stride: usize,
+        inputs: &HitColumns<'_>,
+        cached_empty: &mut Option<CellWord>,
+        field: &mut Vec<CellWord>,
+    ) -> Result<(), OperatorFault> {
+        let slices = ElementSlices::from(inputs.tree);
+        let reader = self.owner.pass.reader();
+        for tuple in positions.chunks_exact(stride) {
+            let at = *tuple.get(reg_idx).ok_or(OperatorFault::ShapeMismatch)?;
+            let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+            let kind = usize::from(u16::from(
+                slices.kinds.get(idx).copied().unwrap_or_default(),
+            ));
+            if inputs.text_kinds.get(kind) != Some(&TextCarriage::Carries) {
+                field.push(self.cached_empty_word(cached_empty));
+                continue;
+            }
+            let word = match reader.decoded_of(inputs.tree, at) {
+                TokenText::Decoded(text) => {
+                    let bytes = <&str>::from(text).as_bytes();
+                    if bytes.is_empty() {
+                        self.cached_empty_word(cached_empty)
+                    } else {
+                        u64::from(u32::from(self.resources.intern_word(bytes.into()))).into()
+                    }
+                }
+                TokenText::AsWritten => {
+                    let span = slice_span(slices.spans, at);
+                    let start = usize::try_from(u32::from(span.start))
+                        .map_err(|_ovf| OperatorFault::InvalidSpan)?;
+                    let end = usize::try_from(u32::from(span.end))
+                        .map_err(|_ovf| OperatorFault::InvalidSpan)?;
+                    let raw = <&[u8]>::from(self.resources.source())
+                        .get(start..end)
+                        .ok_or(OperatorFault::InvalidSpan)?;
+                    if raw.is_empty() {
+                        self.cached_empty_word(cached_empty)
+                    } else {
+                        let spelling = &mut self.frame.0.scratch.spelling.0;
+                        spelling.clear();
+                        spelling.extend_from_slice(raw);
+                        u64::from(u32::from(
+                            self.resources.intern_word(spelling.as_slice().into()),
+                        ))
+                        .into()
+                    }
+                }
+            };
+            field.push(word);
+        }
+        Ok(())
+    }
+
+    /// Fill one `PrefixOutCol::Tree` column over packed hit tuples using `ElementSlices`.
+    fn fill_hit_tree_column(
+        &mut self,
+        tree_col: (usize, PrefixPhysicalCol),
+        spec: &WriteSpec<'_>,
+        positions: &[Position],
+        inputs: &HitColumns<'_>,
+        cached_empty: &mut Option<CellWord>,
+        field: &mut Vec<CellWord>,
+    ) -> Result<(), OperatorFault> {
+        let (reg_idx, phys) = tree_col;
+        let stride = usize::from(spec.stride);
+        let row_count = positions.len() / stride;
+        let slices = ElementSlices::from(inputs.tree);
+        field.reserve(row_count);
+        match phys {
+            PrefixPhysicalCol::File => field.resize(row_count, spec.file),
+            PrefixPhysicalCol::Id => {
+                for tuple in positions.chunks_exact(stride) {
+                    let at = *tuple.get(reg_idx).ok_or(OperatorFault::ShapeMismatch)?;
+                    field.push(u64::from(u32::from(at)).into());
+                }
+            }
+            PrefixPhysicalCol::Kind => {
+                for tuple in positions.chunks_exact(stride) {
+                    let at = *tuple.get(reg_idx).ok_or(OperatorFault::ShapeMismatch)?;
+                    let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+                    let kind = usize::from(u16::from(
+                        slices.kinds.get(idx).copied().unwrap_or_default(),
+                    ));
+                    let &word = inputs.kind_words.get(kind).ok_or(OperatorFault::Unbound)?;
+                    field.push(word);
+                }
+            }
+            PrefixPhysicalCol::Span => {
+                for tuple in positions.chunks_exact(stride) {
+                    let at = *tuple.get(reg_idx).ok_or(OperatorFault::ShapeMismatch)?;
+                    field.push(pack_span(slice_span(slices.spans, at)));
+                }
+            }
+            PrefixPhysicalCol::Ordinal => {
+                for tuple in positions.chunks_exact(stride) {
+                    let at = *tuple.get(reg_idx).ok_or(OperatorFault::ShapeMismatch)?;
+                    let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+                    let ord = slices
+                        .ordinals
+                        .get(idx)
+                        .map_or(0_u32, |&ordinal| u32::from(ordinal));
+                    field.push(u64::from(ord).into());
+                }
+            }
+            PrefixPhysicalCol::Field => {
+                for tuple in positions.chunks_exact(stride) {
+                    let at = *tuple.get(reg_idx).ok_or(OperatorFault::ShapeMismatch)?;
+                    let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+                    let code = slices
+                        .fields
+                        .get(idx)
+                        .copied()
+                        .unwrap_or(FieldCode::NO_FIELD);
+                    let word = match inputs.field_words.get(usize::from(u16::from(code))) {
+                        Some(&word) => word,
+                        None => self.cached_empty_word(cached_empty),
+                    };
+                    field.push(word);
+                }
+            }
+            PrefixPhysicalCol::Text => {
+                self.fill_hit_text_column(reg_idx, positions, stride, inputs, cached_empty, field)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Fill one projected output column in column-major order from `ElementSlices`.
+    fn fill_hit_column(
+        &mut self,
+        spec: &WriteSpec<'_>,
+        col: PrefixOutCol,
+        positions: &[Position],
+        inputs: &HitColumns<'_>,
+        cached_empty: &mut Option<CellWord>,
+        field: &mut Vec<CellWord>,
+    ) -> Result<(), OperatorFault> {
+        let stride = usize::from(spec.stride);
+        let row_count = positions.len() / stride;
+        match col {
+            PrefixOutCol::Const(_, word) => field.resize(row_count, word),
+            PrefixOutCol::ConstText(text_id) => {
+                let bytes = spec
+                    .program
+                    .texts
+                    .get(usize::try_from(text_id.0).unwrap_or(usize::MAX))
+                    .ok_or(OperatorFault::ShapeMismatch)?;
+                let word = if bytes.0.is_empty() {
+                    self.cached_empty_word(cached_empty)
+                } else {
+                    u64::from(u32::from(
+                        self.resources.intern_word(bytes.0.as_ref().into()),
+                    ))
+                    .into()
+                };
+                field.resize(row_count, word);
+            }
+            PrefixOutCol::ChildCount(reg, spec_idx) => {
+                let reg_idx = usize::from(reg.0);
+                let count = spec
+                    .child_counts
+                    .get(usize::from(spec_idx.0))
+                    .ok_or(OperatorFault::ShapeMismatch)?;
+                let input = PrefixPassInput {
+                    tree: inputs.tree,
+                    source: self.resources.source(),
+                    kind_words: inputs.kind_words,
+                    field_words: inputs.field_words,
+                    text_kinds: inputs.text_kinds,
+                };
+                field.reserve(row_count);
+                for tuple in positions.chunks_exact(stride) {
+                    let at = *tuple.get(reg_idx).ok_or(OperatorFault::ShapeMismatch)?;
+                    field.push(self.owner.child_count_word(spec, at, count, &input)?);
+                }
+            }
+            PrefixOutCol::Tree(reg, phys) => {
+                self.fill_hit_tree_column(
+                    (usize::from(reg.0), phys),
+                    spec,
+                    positions,
+                    inputs,
+                    cached_empty,
+                    field,
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl<I, M: PrefixMatchServicePort, P, G, Y: WritersServicePort>
     PrefixMaterializeService<I, M, P, G, Y>
 {

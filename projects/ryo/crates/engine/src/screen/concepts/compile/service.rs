@@ -4037,9 +4037,10 @@ fn merge_fact_slots(left: &[FactSlot], right: &[FactSlot]) -> Box<[FactSlot]> {
 fn is_guard_eligible_left(row: &ExactRowState) -> Presence {
     let eligible = row.nodes != DOMAIN_ANY
         && row.derivation == RowDerivation::Pure
-        && row.columns.iter().all(|col| {
-            col.depth == TreeDepth(0_u8) && !matches!(col.field, ExactField::Other)
-        })
+        && row
+            .columns
+            .iter()
+            .all(|col| col.depth == TreeDepth(0_u8) && !matches!(col.field, ExactField::Other))
         && row
             .columns
             .iter()

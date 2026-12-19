@@ -38,10 +38,10 @@ use crate::screen::concepts::exact::types::{
 use crate::screen::concepts::witness_run::interface::WitnessRunSessionServicePort as _;
 use crate::screen::concepts::word_patterns::types::PatternText;
 use crate::screen::interface::ScreenSessionServicePort as _;
-use crate::screen::types::{CertifiedNodesIter, LocatedNodesIter};
 use crate::screen::types::ScreenPlan;
 use crate::screen::types::ScreenResults;
 use crate::screen::types::ScreenText;
+use crate::screen::types::{CertifiedNodesIter, LocatedNodesIter};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::author::types::ByteSlice;

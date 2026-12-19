@@ -4,9 +4,7 @@
 use super::interface::{RuleDispatchServicePort, RuleTurnServicePort};
 use super::types::{GroupLayoutKey, RuleDispatchState, RuleLoopContext};
 use crate::answers::interface::{AnswersServicePort, LocationsServicePort as _};
-use crate::answers::types::{
-    AnswerPlace, AnswerWords, CertifiedOutputContext, CertifiedPublish,
-};
+use crate::answers::types::{AnswerPlace, AnswerWords, CertifiedOutputContext, CertifiedPublish};
 use crate::completeness::interface::CompletenessServicePort as _;
 use crate::completeness::types::NamedPartial;
 use crate::file_visit::types::{FrozenScan, GroupKey, PreparedGroup};

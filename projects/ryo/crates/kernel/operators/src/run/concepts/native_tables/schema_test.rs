@@ -1,8 +1,8 @@
 //! Check implicit and explicit physical ordinals before reading any tree element.
 use super::schema::{NativeProjection, NativeWidth};
-use crate::run::types::ColumnMask;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::TreeForm;
+use crate::run::types::ColumnMask;
 use crate::run::types::WriterSlot;
 use crate::test_dispatch;
 

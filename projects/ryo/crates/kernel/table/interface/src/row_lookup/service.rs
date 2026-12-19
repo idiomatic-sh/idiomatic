@@ -330,21 +330,24 @@ fn dense(keys: &[IndexKey], layout: DenseLayout, spare: &mut IndexSpare) -> Colu
     let mut rows = take_fitting_buffer(spare, Count::from(keys.len()));
     let mut offsets = take_fitting_buffer(spare, layout.slots);
     offsets.resize(slot_count, RowNumber::from(0));
-    // The layout checks the full non-null span before either buffer is borrowed.
-    // Unlike the original keys, these deltas fit a posting ordinal.
-    let bucket = |key: IndexKey| {
-        let raw = u64::from(key);
-        if layout.null_bucket == NullBucket::Present && raw == u64::MAX {
-            return null_slot;
+    if layout.null_bucket == NullBucket::Absent {
+        for &key in keys {
+            let idx = usize::try_from(u64::from(key).wrapping_sub(base)).unwrap_or(usize::MAX);
+            if let Some(count) = offsets.get_mut(idx.saturating_add(1)) {
+                *count = RowNumber::from(u32::from(*count) + 1);
+            }
         }
-        let [first, second, third, fourth, ..] = (raw - base).to_le_bytes();
-        usize::from(Half::from(u32::from_le_bytes([
-            first, second, third, fourth,
-        ])))
-    };
-    for &key in keys {
-        if let Some(count) = offsets.get_mut(bucket(key) + 1) {
-            *count = RowNumber::from(u32::from(*count) + 1);
+    } else {
+        for &key in keys {
+            let raw = u64::from(key);
+            let idx = if raw == u64::MAX {
+                null_slot
+            } else {
+                usize::try_from(raw.wrapping_sub(base)).unwrap_or(usize::MAX)
+            };
+            if let Some(count) = offsets.get_mut(idx.saturating_add(1)) {
+                *count = RowNumber::from(u32::from(*count) + 1);
+            }
         }
     }
     let mut total = 0_u32;
@@ -355,12 +358,32 @@ fn dense(keys: &[IndexKey], layout: DenseLayout, spare: &mut IndexSpare) -> Colu
     rows.resize(keys.len(), RowNumber::from(0));
     let cursors = take_cursors(spare);
     cursors.extend(offsets.iter().take(slot_count - 1).copied());
-    for (&key, ordinal) in numbered_rows(keys.iter()) {
-        if let Some(cursor) = cursors.get_mut(bucket(key)) {
-            if let Some(row) = rows.get_mut(usize::from(Half::from(u32::from(*cursor)))) {
-                *row = ordinal;
+    if layout.null_bucket == NullBucket::Absent {
+        for (&key, ordinal) in numbered_rows(keys.iter()) {
+            let idx = usize::try_from(u64::from(key).wrapping_sub(base)).unwrap_or(usize::MAX);
+            if let Some(cursor) = cursors.get_mut(idx) {
+                let dst = usize::try_from(u32::from(*cursor)).unwrap_or(usize::MAX);
+                if let Some(row) = rows.get_mut(dst) {
+                    *row = ordinal;
+                }
+                *cursor = RowNumber::from(u32::from(*cursor) + 1);
             }
-            *cursor = RowNumber::from(u32::from(*cursor) + 1);
+        }
+    } else {
+        for (&key, ordinal) in numbered_rows(keys.iter()) {
+            let raw = u64::from(key);
+            let idx = if raw == u64::MAX {
+                null_slot
+            } else {
+                usize::try_from(raw.wrapping_sub(base)).unwrap_or(usize::MAX)
+            };
+            if let Some(cursor) = cursors.get_mut(idx) {
+                let dst = usize::try_from(u32::from(*cursor)).unwrap_or(usize::MAX);
+                if let Some(row) = rows.get_mut(dst) {
+                    *row = ordinal;
+                }
+                *cursor = RowNumber::from(u32::from(*cursor) + 1);
+            }
         }
     }
     let present_buckets = Count::from(slot_count.saturating_sub(

@@ -253,10 +253,14 @@ impl<I: Instruments> SelectOrderServicePort for SelectOrderService<I> {
                     && bucket_for(default_partner) == BucketFilter::Present));
         let first_much_heavier = p_first.probe_reachable == ProbeReachability::HeavyPartition
             && p_first.subgraph_weight.0 >= p_second.subgraph_weight.0.saturating_mul(3).max(48);
+        let first_complex_vs_light_selective = p_first.subgraph_weight.0 >= 6
+            && p_second.subgraph_weight.0 <= 2
+            && p_first.subgraph_weight.0 >= p_second.subgraph_weight.0.saturating_mul(3);
         if (p_first.heavy_traversal == TraversalCost::Heavy
             || first_raw_tree
             || first_unfilled_rel
-            || first_much_heavier)
+            || first_much_heavier
+            || first_complex_vs_light_selective)
             && second_is_selective
         {
             default_first

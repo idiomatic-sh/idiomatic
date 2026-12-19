@@ -286,10 +286,9 @@ fn scan_rows(
     };
     let right = TestTable::from_rows(&shape, &[&[9], &[3]]);
     let readers = [left.reader(), right.reader()];
-    let selected_readers = if matches!(case, SelectionCase::DistinctSingle) {
-        &readers[..1]
-    } else {
-        readers.as_slice()
+    let selected_readers = match case {
+        SelectionCase::DistinctSingle => &readers[..1],
+        SelectionCase::Product | SelectionCase::DistinctPair => readers.as_slice(),
     };
     let mut writer = TestWriter::new(&test_dispatch::numeric_shape(selected_readers.len()));
     let args = SelectArguments {
@@ -314,7 +313,13 @@ fn scan_rows(
             .collect(),
         plan: std::sync::Arc::default(),
     };
-    let spec = SelectSpec { select: &select, args: &args, bucketed: [None, None], phase: PairPhase::CrossFile, reaches: [KeyReach::EveryPiece; 2] };
+    let spec = SelectSpec {
+        select: &select,
+        args: &args,
+        bucketed: [None, None],
+        phase: PairPhase::CrossFile,
+        reaches: [KeyReach::EveryPiece; 2],
+    };
     let state = &mut work.worker.frame_mut().scratch;
     let scratch = SelectScratch {
         seen: &mut state.projected,

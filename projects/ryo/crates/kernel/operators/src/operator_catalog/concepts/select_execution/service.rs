@@ -641,15 +641,11 @@ fn mark_used_columns(term: &Scalar, used: &mut [ColumnMask; 2]) {
             }
         }
         Scalar::Value(..) => {}
-        Scalar::Compare(_, left, right)
-        | Scalar::And(left, right)
-        | Scalar::Or(left, right) => {
+        Scalar::Compare(_, left, right) | Scalar::And(left, right) | Scalar::Or(left, right) => {
             mark_used_columns(left, used);
             mark_used_columns(right, used);
         }
-        Scalar::Not(inner)
-        | Scalar::MemberSet(inner, ..)
-        | Scalar::Test(_, inner, _) => {
+        Scalar::Not(inner) | Scalar::MemberSet(inner, ..) | Scalar::Test(_, inner, _) => {
             mark_used_columns(inner, used);
         }
         Scalar::Member(subject, items, _) => {

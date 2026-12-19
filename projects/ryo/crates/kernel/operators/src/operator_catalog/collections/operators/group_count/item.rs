@@ -90,39 +90,42 @@ where
                     ),
                 };
                 let mut groups = Groups::<usize>::default();
-                let mut distinct_rows = Groups::<()>::default();
-                let mut distinct_keys = hash_keys.clone();
-                if let Some(value) = distinct {
-                    distinct_keys.push(value);
-                }
-                let mut distinct_count = 0;
                 let projected = <<Session::Worker as GroupWorkerServicePort>::Groups as RowGroupsServicePort>::Keys::from((grouping, &hash_keys));
-                let unique = <<Session::Worker as GroupWorkerServicePort>::Groups as RowGroupsServicePort>::Keys::from((grouping, &distinct_keys));
-                for index in RowNumbers::try_from(source.rows())? {
-                    if distinct.is_some() {
-                        let group = unique.position(&mut distinct_rows, index);
-                        if group.0 < distinct_count {
+                if let Some(value) = distinct {
+                    let mut distinct_rows = Groups::<()>::default();
+                    let mut distinct_keys = hash_keys.clone();
+                    distinct_keys.push(value);
+                    let mut distinct_count = 0;
+                    let unique = <<Session::Worker as GroupWorkerServicePort>::Groups as RowGroupsServicePort>::Keys::from((grouping, &distinct_keys));
+                    for index in RowNumbers::try_from(source.rows())? {
+                        let distinct_group = unique.position(&mut distinct_rows, index);
+                        if distinct_group.0 < distinct_count {
                             continue;
                         }
                         distinct_count += 1;
+                        let group = projected.position(&mut groups, index);
+                        *grouping.data(&mut groups, group)? += 1;
                     }
-                    let group = projected.position(&mut groups, index);
-                    *grouping.data(&mut groups, group)? += 1;
+                } else {
+                    for index in RowNumbers::try_from(source.rows())? {
+                        let group = projected.position(&mut groups, index);
+                        *grouping.data(&mut groups, group)? += 1;
+                    }
                 }
+                let mut output_kinds = Vec::with_capacity(columns.len() + 1);
+                for &column in &columns {
+                    output_kinds.push(source.kind(column));
+                }
+                output_kinds.push(CellKind::Number);
                 for Group {
                     first,
                     value: count,
                 } in groups
                 {
                     let count_word = CellWord::from(AggregateCount(count.into()));
-                    let kind_count = columns.len() + 1;
                     let key_count = keys.len() + 1;
                     writer.project_row(ProjectedRow {
-                        kinds: (0..kind_count).map(|index| {
-                            columns
-                                .get(index)
-                                .map_or(CellKind::Number, |&column| source.kind(column))
-                        }),
+                        kinds: output_kinds.iter().copied(),
                         values: (0..key_count).map(|index| {
                             keys.get(index)
                                 .map_or(count_word, |cursor| cursor.at(first))

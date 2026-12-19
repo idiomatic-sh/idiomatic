@@ -215,10 +215,28 @@ where
 }
 impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for RowGroupsService<&I, &[C]> {
     /// Hash each column exactly once, then compare collisions against the original first rows.
+    /// Single-column keys use bijective 64-bit mixing so equal hashes guarantee equal keys.
     fn position<T>(&self, groups: &mut Groups<T>, row: RowNumber) -> GroupIndex
     where
         T: Default,
     {
+        if let [c0] = self.binding {
+            let hash = mix_word(c0.at(row));
+            let entries = &mut groups.entries;
+            return groups
+                .buckets
+                .entry(hash.0, |bucket| bucket.hash == hash, |bucket| bucket.hash.0)
+                .or_insert_with(|| {
+                    let ordinal = GroupIndex(entries.len());
+                    entries.push(Group {
+                        first: row,
+                        value: T::default(),
+                    });
+                    Bucket { hash, ordinal }
+                })
+                .get()
+                .ordinal;
+        }
         self.position_hashed(groups, row, self.row_hash(row))
     }
 
@@ -234,18 +252,46 @@ impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for RowGroupsService<&I
     {
         let columns = self.binding;
         let entries = &mut groups.entries;
-        let entry = groups.buckets.entry(
-            hash.0,
-            |bucket| {
-                bucket.hash == hash
-                    && entries.get(bucket.ordinal.0).is_some_and(|record| {
-                        columns
-                            .iter()
-                            .all(|cursor| cursor.at(record.first) == cursor.at(row))
-                    })
-            },
-            |bucket| bucket.hash.0,
-        );
+        let entry = match columns {
+            [c0] => {
+                let w0 = c0.at(row);
+                groups.buckets.entry(
+                    hash.0,
+                    |bucket| {
+                        bucket.hash == hash
+                            && entries
+                                .get(bucket.ordinal.0)
+                                .is_some_and(|record| c0.at(record.first) == w0)
+                    },
+                    |bucket| bucket.hash.0,
+                )
+            }
+            [c0, c1] => {
+                let (w0, w1) = (c0.at(row), c1.at(row));
+                groups.buckets.entry(
+                    hash.0,
+                    |bucket| {
+                        bucket.hash == hash
+                            && entries.get(bucket.ordinal.0).is_some_and(|record| {
+                                c0.at(record.first) == w0 && c1.at(record.first) == w1
+                            })
+                    },
+                    |bucket| bucket.hash.0,
+                )
+            }
+            _ => groups.buckets.entry(
+                hash.0,
+                |bucket| {
+                    bucket.hash == hash
+                        && entries.get(bucket.ordinal.0).is_some_and(|record| {
+                            columns
+                                .iter()
+                                .all(|cursor| cursor.at(record.first) == cursor.at(row))
+                        })
+                },
+                |bucket| bucket.hash.0,
+            ),
+        };
         entry
             .or_insert_with(|| {
                 let ordinal = GroupIndex(entries.len());
@@ -260,8 +306,14 @@ impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for RowGroupsService<&I
     }
 
     /// Hash the selected source columns in projection order.
+    #[inline]
     fn row_hash(&self, row: RowNumber) -> GroupHash {
-        hash_cells(self.binding.iter().map(|column| column.at(row)))
+        match self.binding {
+            [c0] => mix_word(c0.at(row)),
+            [c0, c1] => hash_pair(c0.at(row), c1.at(row)),
+            [c0, c1, c2] => hash_triple(c0.at(row), c1.at(row), c2.at(row)),
+            columns => hash_cells(columns.iter().map(|column| column.at(row))),
+        }
     }
 
     /// Test a projected key from another table against the original retained row for each hash.

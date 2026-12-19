@@ -43,10 +43,9 @@ use super::interface::{
 };
 use super::types::{
     Availability, CertifiedNodes, CertifiedNodesIter, DeferredExclusion, LocatedNodes,
-    LocatedNodesIter, NodeSet,
-    NodeSetIter, NonAsciiBareWord, Occupancy, RootColumnsIter, ScreenCount, ScreenDemand,
-    ScreenOutcome, ScreenPlan, ScreenPoint, ScreenRequirements, ScreenScratch, ScreenTarget,
-    ScreenText, Screens, Verdict,
+    LocatedNodesIter, NodeSet, NodeSetIter, NonAsciiBareWord, Occupancy, RootColumnsIter,
+    ScreenCount, ScreenDemand, ScreenOutcome, ScreenPlan, ScreenPoint, ScreenRequirements,
+    ScreenScratch, ScreenTarget, ScreenText, Screens, Verdict,
 };
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::marker::PhantomData;
@@ -65,8 +64,8 @@ use ryo_programs::load::types::Programs;
 use ryo_symbols::{intern::types::Dictionary, lookup::types::TextCount};
 use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_read::types::{FieldCode, KindBits, Presence};
-use std::collections::BTreeMap;
 use std::array;
+use std::collections::BTreeMap;
 use std::collections::{BTreeSet, hash_map::RandomState};
 use std::hash::BuildHasher as _;
 use std::sync::{
@@ -657,13 +656,17 @@ impl<'a> From<&'a Screens> for ScreenPlan<'a> {
 
 impl<'a> From<(&'a Screens, BindingNumber)> for ScreenDemand<'a> {
     fn from((screens, binding): (&'a Screens, BindingNumber)) -> Self {
-        let has_word_clauses = if screens.clauses.by_binding.get(&binding).is_some_and(|plan| {
-            !plan.word_clauses.is_empty()
-                || plan
-                    .crossings
-                    .iter()
-                    .any(|crossing| !crossing.word_clauses.is_empty())
-        }) {
+        let has_word_clauses = if screens
+            .clauses
+            .by_binding
+            .get(&binding)
+            .is_some_and(|plan| {
+                !plan.word_clauses.is_empty()
+                    || plan
+                        .crossings
+                        .iter()
+                        .any(|crossing| !crossing.word_clauses.is_empty())
+            }) {
             Presence::Present
         } else {
             Presence::Absent
