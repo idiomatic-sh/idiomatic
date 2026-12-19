@@ -181,6 +181,21 @@ pub struct BindEntry {
 #[derive(Debug)]
 pub struct BoundPrograms(BoundState);
 
+/// Wrap a constructed [`BoundState`] inside [`BoundPrograms`] while keeping the field private.
+pub(super) const fn bound_programs(state: BoundState) -> BoundPrograms {
+    BoundPrograms(state)
+}
+
+/// Crate-internal borrowed view of [`BoundPrograms`]'s private state.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BoundStateRef<'a>(pub(crate) &'a BoundState);
+
+impl<'a> From<&'a BoundPrograms> for BoundStateRef<'a> {
+    fn from(programs: &'a BoundPrograms) -> Self {
+        Self(&programs.0)
+    }
+}
+
 /// Deterministic 128-bit content fingerprint identifying one `Programs` load and its compact
 /// catalog for safe, pointer-free reuse of its shared `FileSlice` prepared graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -232,18 +247,6 @@ pub(crate) struct BoundState {
     pub bound_index: BTreeMap<BindingNumber, Count>,
     /// Load ordinal to successful binding numbers in attempt order.
     pub by_rule: BTreeMap<RuleOrdinal, Box<[BindingNumber]>>,
-}
-
-impl From<BoundState> for BoundPrograms {
-    fn from(value: BoundState) -> Self {
-        Self(value)
-    }
-}
-
-impl AsRef<BoundState> for BoundPrograms {
-    fn as_ref(&self) -> &BoundState {
-        &self.0
-    }
 }
 
 /// Owns the merged graph, binding step map, input classifications, and ordered binding outcomes.

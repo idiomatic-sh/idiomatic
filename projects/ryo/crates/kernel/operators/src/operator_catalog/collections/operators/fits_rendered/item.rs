@@ -11,7 +11,7 @@ use crate::operator_catalog::concepts::paired_columns::schema::{
 };
 use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
-use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
+use crate::operator_catalog::concepts::row_write::schema::InternalRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::FitsRenderedArguments;
 use instrumentation::Instruments as _;
@@ -119,7 +119,7 @@ where
                         tab: LineWidth(tab),
                     })? == LineFit::Within
                     {
-                        writer.project_row(ProjectedRow::from((&output_columns, at)));
+                        writer.project_row(InternalRow::from((&output_columns, at)).0);
                     }
                 }
                 Ok(())

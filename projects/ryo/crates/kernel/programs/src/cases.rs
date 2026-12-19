@@ -1,5 +1,5 @@
 //! Shared unit-test helpers and local collaborator doubles for `ryo_programs`.
-use crate::bind::types::BoundPrograms;
+use crate::bind::types::{BoundPrograms, BoundStateRef};
 use crate::load::errors::RuleRefusal;
 use crate::load::interface::LoadServicePort;
 use crate::load::types::LinkedLanguage;
@@ -395,7 +395,7 @@ pub(crate) enum ExpectedLoad {
 
 impl PartialEq<ExpectedLoad> for LoadedRules {
     fn eq(&self, other: &ExpectedLoad) -> bool {
-        let state = self.programs.as_ref();
+        let state = self.programs.0.0.as_ref();
         if !state.admitted.is_empty() || !state.admitted_index.is_empty() {
             return false;
         }
@@ -420,7 +420,7 @@ pub(crate) struct MissingBinding(pub BindingNumber);
 
 impl PartialEq<MissingBinding> for BoundPrograms {
     fn eq(&self, other: &MissingBinding) -> bool {
-        let state = self.as_ref();
+        let state = BoundStateRef::from(self).0;
         state.refusals.len() == 1
             && matches!(
                 state.refusals.get(&other.0),

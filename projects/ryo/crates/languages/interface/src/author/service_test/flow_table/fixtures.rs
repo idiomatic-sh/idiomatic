@@ -7,9 +7,9 @@ use crate::author::concepts::flow::types::{
 
 /// Executes `keep` against the table's `FlowGraph` unless `builder` discards writes.
 fn kept_flow(builder: &mut TableBuilder<'_>, keep: impl FnOnce(&mut FlowGraph)) {
-    let engine = builder.as_mut();
+    let engine = &mut builder.0;
     if engine.writing == TableWriting::Writes {
-        keep(&mut engine.elements.as_mut().engine.flow);
+        keep(&mut engine.elements.0.engine.flow);
     }
 }
 
@@ -41,5 +41,5 @@ pub(super) fn add_flow_member(builder: &mut TableBuilder<'_>, member: FlowMember
 /// Borrows the control-flow graph recorded on `elements`.
 #[must_use = "discarding the flow graph drops the borrowed control-flow view"]
 pub(super) fn flow_of(elements: &Elements) -> &FlowGraph {
-    &elements.as_ref().engine.flow
+    &elements.0.engine.flow
 }

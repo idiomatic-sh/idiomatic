@@ -689,7 +689,7 @@ where
             })
     }
 }
-/// Builds the answer schema for a certified [`LocatedNodes`] emit.
+/// Builds the answer schema for a certified `LocatedNodes` emit.
 fn location_shape(columns: &[LocationColumn]) -> Shape {
     let shape_cols: Vec<ShapeColumn> = columns
         .iter()

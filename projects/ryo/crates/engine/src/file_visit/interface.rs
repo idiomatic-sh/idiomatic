@@ -35,7 +35,7 @@ pub trait FileVisitServicePort<St: StoreFactory>: Send + Sync {
         Self::Locate: 'a,
         Self::Worker: 'a;
 
-    /// Opens a worker's [`ScanScratchCore`] lazily: defers per-language [`GroupWorkerState`]
+    /// Opens a worker's [`ScanScratchCore`] lazily: defers per-language `GroupWorkerState`
     /// allocation and zero-copy shared host-table attachment until the first file of each language
     /// that this worker actually visits.
     #[must_use = "Store the opened ScanScratchCore inside ScanScratch."]

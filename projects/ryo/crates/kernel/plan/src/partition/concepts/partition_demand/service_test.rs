@@ -190,8 +190,8 @@ fn axis_from_equal_to_source_is_refused() {
     });
     // Synthesize a cross-file Axis step where `from == relation == step 0`.
     let base_step = StepNumber::from(0_usize);
-    let axis_step = StepNumber::from(expanded.steps.as_ref().calls.len());
-    let inner = expanded.steps.as_mut();
+    let axis_step = StepNumber::from(expanded.steps.0.calls.len());
+    let inner = &mut expanded.steps.0;
     inner.calls.push(OperatorCall::Axis(AxisArguments {
         from: base_step,
         relation: base_step,

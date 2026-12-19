@@ -17,7 +17,7 @@ use crate::operator_catalog::concepts::paired_columns::schema::{
     BorrowedIndex, DeclaredFieldIndex,
 };
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
+use crate::operator_catalog::concepts::row_write::schema::InternalRow;
 use crate::operator_catalog::constants::{AXIS_CHILD, AXIS_ID};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{AxisArguments, OperatorCall as Call};
@@ -366,7 +366,7 @@ impl<S: Tables, P: PlanInputsServicePort<S>, I, R, W> AxisPlanServicePort<S>
         let Some(step) = dom_node.binding.as_deref() else {
             return TreeDomainCoverage::Filtered;
         };
-        let BoundOperation::Select(selection) = &step.as_ref().data else {
+        let BoundOperation::Select(selection) = &step.0.data else {
             return TreeDomainCoverage::Filtered;
         };
         let Ok(id_pos) = DeclaredFieldIndex::try_from(BorrowedIndex(&dom_node.shape, AXIS_ID))
@@ -643,7 +643,7 @@ where
             let start = NodeId::from(u64::from(src.at(row_number)));
             let mut emit = |candidate: NodeId| {
                 let node = CellWord::from(u64::from(candidate));
-                let row = ProjectedRow::from((&output_columns, row_number, CellKind::Node, node));
+                let row = InternalRow::from((&output_columns, row_number, CellKind::Node, node)).0;
                 RowWriteServicePort::project_row(self.writer, row);
             };
             visited_clear(&mut seen);

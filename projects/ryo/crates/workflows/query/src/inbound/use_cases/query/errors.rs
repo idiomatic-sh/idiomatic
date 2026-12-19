@@ -1,7 +1,7 @@
 //! Failures returned by [`super::interface::QueryUseCase`].
 
 use super::constants::MISSING_PARAMETER_MESSAGE;
-use super::types::{FailedPort, RuleIdList};
+use super::types::{Boundary, FailedPort, RuleIdList};
 use crate::application::pipeline::errors::PipelineError;
 use crate::domain::decode::types::QueryPlurality;
 use crate::outbound::memory::errors::MemoryError;
@@ -134,32 +134,32 @@ pub enum QueryError {
     },
 }
 
-impl From<(PipelineError, QueryPlurality)> for QueryError {
+impl From<(PipelineError, QueryPlurality)> for Boundary<QueryError> {
     fn from((error, plurality): (PipelineError, QueryPlurality)) -> Self {
-        match error {
+        Self(match error {
             PipelineError::Rule { id, error: refused } => {
                 let reason = match plurality {
                     QueryPlurality::One => String::from(refused.message),
                     QueryPlurality::Several => format!("rule `{id}`: {}", refused.message),
                 };
-                Self::Query { reason }
+                QueryError::Query { reason }
             }
             PipelineError::MissingParameter { id } => {
                 let reason = match plurality {
                     QueryPlurality::One => MISSING_PARAMETER_MESSAGE.to_owned(),
                     QueryPlurality::Several => format!("rule `{id}`: missing parameter"),
                 };
-                Self::Query { reason }
+                QueryError::Query { reason }
             }
-            PipelineError::Execution { reason } => Self::Execution {
+            PipelineError::Execution { reason } => QueryError::Execution {
                 reason: reason.as_ref().to_owned(),
             },
-            PipelineError::Io { what, reason } => Self::Io {
-                what: FailedPort::from(what),
+            PipelineError::Io { what, reason } => QueryError::Io {
+                what: Boundary::from(what).0,
                 reason: String::from(reason),
             },
-            PipelineError::PathNotText { path } => Self::PathNotText { path },
-            PipelineError::Unrunnable { id, reason } => Self::Unrunnable {
+            PipelineError::PathNotText { path } => QueryError::PathNotText { path },
+            PipelineError::Unrunnable { id, reason } => QueryError::Unrunnable {
                 id,
                 reason: reason.as_ref().to_owned(),
             },
@@ -167,18 +167,20 @@ impl From<(PipelineError, QueryPlurality)> for QueryError {
             | PipelineError::HostCellKind { .. }
             | PipelineError::HostRowWidth { .. }
             | PipelineError::ObservationBindings { .. }
-            | PipelineError::SourceLanguage { .. }) => Self::Language {
+            | PipelineError::SourceLanguage { .. }) => QueryError::Language {
                 reason: other.to_string(),
             },
-        }
+        })
     }
 }
 
-impl From<PipelineError> for QueryError {
+impl From<PipelineError> for Boundary<QueryError> {
     fn from(error: PipelineError) -> Self {
-        match error {
-            PipelineError::DuplicateHostRelation { name } => Self::DuplicateHostRelation { name },
-            PipelineError::Execution { reason } => Self::Execution {
+        Self(match error {
+            PipelineError::DuplicateHostRelation { name } => {
+                QueryError::DuplicateHostRelation { name }
+            }
+            PipelineError::Execution { reason } => QueryError::Execution {
                 reason: reason.as_ref().to_owned(),
             },
             PipelineError::HostCellKind {
@@ -186,7 +188,7 @@ impl From<PipelineError> for QueryError {
                 row,
                 column,
                 expected,
-            } => Self::HostCellKind {
+            } => QueryError::HostCellKind {
                 relation,
                 row: usize::from(row),
                 column,
@@ -197,36 +199,36 @@ impl From<PipelineError> for QueryError {
                 row,
                 expected,
                 given,
-            } => Self::HostRowWidth {
+            } => QueryError::HostRowWidth {
                 relation,
                 row: usize::from(row),
                 expected,
                 given,
             },
-            PipelineError::Io { what, reason } => Self::Io {
-                what: FailedPort::from(what),
+            PipelineError::Io { what, reason } => QueryError::Io {
+                what: Boundary::from(what).0,
                 reason: String::from(reason),
             },
-            PipelineError::MissingParameter { id } => Self::MissingParameter { id },
-            PipelineError::ObservationBindings { reason } => Self::ObservationBindings {
+            PipelineError::MissingParameter { id } => QueryError::MissingParameter { id },
+            PipelineError::ObservationBindings { reason } => QueryError::ObservationBindings {
                 reason: reason.as_ref().to_owned(),
             },
-            PipelineError::PathNotText { path } => Self::PathNotText { path },
-            PipelineError::Rule { id, error } => Self::Rule { id, error },
-            PipelineError::SourceLanguage { name } => Self::SourceLanguage { name },
-            PipelineError::Unrunnable { id, reason } => Self::Unrunnable {
+            PipelineError::PathNotText { path } => QueryError::PathNotText { path },
+            PipelineError::Rule { id, error } => QueryError::Rule { id, error },
+            PipelineError::SourceLanguage { name } => QueryError::SourceLanguage { name },
+            PipelineError::Unrunnable { id, reason } => QueryError::Unrunnable {
                 id,
                 reason: reason.as_ref().to_owned(),
             },
-        }
+        })
     }
 }
 
-impl From<MemoryError> for QueryError {
+impl From<MemoryError> for Boundary<QueryError> {
     fn from(error: MemoryError) -> Self {
-        Self::Io {
+        Self(QueryError::Io {
             what: FailedPort::Memory,
             reason: error.to_string(),
-        }
+        })
     }
 }

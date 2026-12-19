@@ -15,7 +15,7 @@ use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsS
 use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndices;
 use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
+use crate::operator_catalog::concepts::row_write::schema::InternalRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use hashbrown::HashTable;
@@ -325,7 +325,7 @@ where
                     for number in RowNumbers::try_from(left.rows())? {
                         RowWriteServicePort::project_row(
                             writer,
-                            ProjectedRow::from((&output_columns, number)),
+                            InternalRow::from((&output_columns, number)).0,
                         );
                     }
                     return Ok(());
@@ -408,7 +408,7 @@ where
                             {
                                 RowWriteServicePort::project_row(
                                     writer,
-                                    ProjectedRow::from((&output_columns, number)),
+                                    InternalRow::from((&output_columns, number)).0,
                                 );
                             }
                         }
@@ -425,7 +425,7 @@ where
                 for number in RowNumbers::try_from(left.rows())? {
                     let key = left_col.at(number);
                     if probes.word_match(key, key) == RowHit::Miss || !slice.contains(&key) {
-                        writer.project_row(ProjectedRow::from((&output_columns, number)));
+                        writer.project_row(InternalRow::from((&output_columns, number)).0);
                     }
                 }
                 return Ok(());
@@ -459,7 +459,7 @@ where
                 .take(pending)
                 .filter(|&number| keys.get(&left_col.at(number)) == Some(&KeyMatch::Unmatched))
             {
-                writer.project_row(ProjectedRow::from((&output_columns, number)));
+                writer.project_row(InternalRow::from((&output_columns, number)).0);
             }
             return Ok(());
         }
@@ -468,7 +468,7 @@ where
             if probes.word_match(key, key) == RowHit::Miss
                 || right.find(right_ord, key).next().is_none()
             {
-                writer.project_row(ProjectedRow::from((&output_columns, number)));
+                writer.project_row(InternalRow::from((&output_columns, number)).0);
             }
         }
         Ok(())
@@ -501,7 +501,7 @@ where
                 let matched = RowNumbers::try_from(right.rows())?
                     .any(|row| probe.key_match(number, row) == RowHit::Hit);
                 if !matched {
-                    writer.project_row(ProjectedRow::from((&output_columns, number)));
+                    writer.project_row(InternalRow::from((&output_columns, number)).0);
                 }
             }
             return Ok(());
@@ -554,7 +554,7 @@ where
                     break;
                 }
                 if !hit {
-                    writer.project_row(ProjectedRow::from((&output_columns, number)));
+                    writer.project_row(InternalRow::from((&output_columns, number)).0);
                 }
                 checked += 1;
                 extra_probes = extra_probes.saturating_add(bucket_visits.saturating_sub(1));
@@ -574,11 +574,11 @@ where
         let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(left_len);
         if right_len <= left_len.saturating_sub(start_idx) {
             for number in probe.unmatched_against_right(left.rows(), right.rows(), start_row)? {
-                writer.project_row(ProjectedRow::from((&output_columns, number)));
+                writer.project_row(InternalRow::from((&output_columns, number)).0);
             }
         } else {
             for number in probe.unmatched_left_groups(left.rows(), right.rows(), start_row)? {
-                writer.project_row(ProjectedRow::from((&output_columns, number)));
+                writer.project_row(InternalRow::from((&output_columns, number)).0);
             }
         }
         Ok(())

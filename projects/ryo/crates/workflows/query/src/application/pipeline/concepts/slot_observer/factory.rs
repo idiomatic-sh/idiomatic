@@ -1,4 +1,4 @@
-//! Composition constructor for [`SlotObserverHostServicePort`].
+//! Composition constructor for [`SlotObserverServicePort`].
 
 use super::interface::SlotObserverServicePort;
 use super::service::SlotObserverService;

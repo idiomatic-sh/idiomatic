@@ -3,8 +3,9 @@ use super::types::{NodeTable, TableHandle};
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
-use crate::prepare::types::BoundNode;
+use crate::run::concepts::inputs::schema::StorageTable;
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
+use crate::run::schema::ProgramNode;
 use crate::run::service_test as worker_tests;
 use crate::run::types::Publication;
 use crate::steps::schema::NodeAddress;
@@ -27,7 +28,7 @@ fn file_empty_shadows_a_nonempty_constant_until_ended() {
     let node = 4.into();
     let constant = TestTable::from_rows(&test_dispatch::numeric_shape(1), &[&[7]]);
     assert!(matches!(
-        <&NodeTable<_>>::from((&worker.view().0.scratch, node)),
+        StorageTable::from((&worker.view().0.scratch, node)).0,
         NodeTable::Absent
     ));
     worker_tests::publisher(&driver, worker.lend().0).install(
@@ -41,7 +42,7 @@ fn file_empty_shadows_a_nonempty_constant_until_ended() {
         StepScope::PerFile,
     );
     assert!(matches!(
-        <&NodeTable<_>>::from((&worker.view().0.scratch, node)),
+        StorageTable::from((&worker.view().0.scratch, node)).0,
         NodeTable::Empty
     ));
     worker_tests::publisher(&driver, worker.lend().0).install(
@@ -56,14 +57,14 @@ fn file_empty_shadows_a_nonempty_constant_until_ended() {
     assert_eq!(measured.outcomes["FirstWrite"], 2);
     assert_eq!(measured.outcomes["Overwritten"], 1);
     worker.ended();
-    let NodeTable::Materialized(restored) = <&NodeTable<_>>::from((&worker.view().0.scratch, node))
+    let NodeTable::Materialized(restored) = StorageTable::from((&worker.view().0.scratch, node)).0
     else {
         panic!("missing constant")
     };
     assert_eq!(restored.as_ref().rows_as_words(), [[7]]);
     worker.request_ended();
     assert!(matches!(
-        <&NodeTable<_>>::from((&worker.view().0.scratch, node)),
+        StorageTable::from((&worker.view().0.scratch, node)).0,
         NodeTable::Absent
     ));
 }
@@ -73,10 +74,12 @@ fn checked_node_access_borrows_the_plan_and_rejects_unknown_addresses() {
     let work = test_operations::workload(OperatorName::Project, 3, Off).unwrap();
     let address = NodeAddress::from(work.node);
     let expected = &work.plan.as_ref().nodes[address.0];
-    let bound = <&BoundNode>::try_from((&work.plan, address)).unwrap();
+    let bound = ProgramNode::try_from((&work.plan, address))
+        .map(|node| node.0)
+        .unwrap();
     assert!(std::ptr::eq(bound, expected));
     assert!(matches!(
-        <&BoundNode>::try_from((&work.plan, NodeAddress(usize::MAX))),
+        ProgramNode::try_from((&work.plan, NodeAddress(usize::MAX))).map(|node| node.0),
         Err(OperatorFault::MissingInput)
     ));
 }

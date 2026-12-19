@@ -124,7 +124,7 @@ fn an_embedded_source_is_found_in_logarithmic_comparisons() {
     let rows = 1024_u32;
     let spans = 1024_u32;
     let mut elements = Elements::default();
-    elements.as_mut().engine.embedded = (0_u32..spans)
+    elements.0.engine.embedded = (0_u32..spans)
         .map(|index| EmbeddedSource {
             host: Position::from(index),
             root: Position::from(NATIVE + 4_u32 * index),
@@ -141,7 +141,7 @@ fn an_embedded_source_is_found_in_logarithmic_comparisons() {
             .checked_sub(NATIVE)
             .filter(|offset| offset % 4_u32 < 3_u32)
             .map(|offset| Position::from(offset / 4_u32));
-        let counted = holding(&elements.as_ref().engine.embedded, at, |source| {
+        let counted = holding(&elements.0.engine.embedded, at, |source| {
             comparisons += 1_u64;
             source.root..source.end
         });
@@ -173,28 +173,28 @@ pub(crate) fn child_of_kind(elements: &Elements, of: Position, kind: KindBits) -
 #[cfg(test)]
 #[must_use = "discarding the verdict drops the parser syntax acceptance state"]
 pub(crate) fn syntax_acceptance(elements: &Elements) -> SyntaxAcceptance {
-    elements.as_ref().engine.syntax_acceptance
+    elements.0.engine.syntax_acceptance
 }
 
 /// Whether native preorder preserved non-decreasing source start offsets.
 #[cfg(test)]
 #[must_use = "discarding source order drops the monotonicity state"]
 pub(crate) fn source_order(elements: &Elements) -> SourceOrder {
-    elements.as_ref().engine.source_order
+    elements.0.engine.source_order
 }
 
 /// Kind vocabulary names indexed by kind code.
 #[cfg(test)]
 #[must_use = "discarding the kind names drops the borrowed vocabulary slice"]
 pub(crate) fn kind_names(elements: &Elements) -> &[Symbol] {
-    &elements.as_ref().engine.names
+    &elements.0.engine.names
 }
 
 /// Positions of elements adopted after the file's own tree.
 #[cfg(test)]
 pub(crate) fn expanded_positions(elements: &Elements) -> impl Iterator<Item = Position> + use<> {
     let end = super::factory::new(Off).end_of(elements);
-    let from = elements.as_ref().engine.expanded_from.unwrap_or(end);
+    let from = elements.0.engine.expanded_from.unwrap_or(end);
     (u32::from(from)..u32::from(end)).map(Position::from)
 }
 
@@ -212,7 +212,7 @@ pub(crate) fn origin_at(elements: &Elements, at: Position) -> ElementOrigin {
             host: embedded.host,
         };
     }
-    let expanded = &elements.as_ref().engine.expanded;
+    let expanded = &elements.0.engine.expanded;
     match expanded.binary_search_by(|each| each.element.cmp(&at)) {
         Ok(found) => expanded.get(found),
         Err(_insertion) => None,
@@ -227,7 +227,7 @@ pub(crate) fn origin_at(elements: &Elements, at: Position) -> ElementOrigin {
 #[cfg(test)]
 #[must_use = "discarding the embedded carrier drops the host span lookup"]
 pub(crate) fn embedded_source_at(elements: &Elements, at: Position) -> Option<EmbeddedSource> {
-    let embedded = &elements.as_ref().engine.embedded;
+    let embedded = &elements.0.engine.embedded;
     if embedded.first().is_none_or(|first| at < first.root) {
         return None;
     }

@@ -1,6 +1,7 @@
 //! A join can share a relation only when the two identified sources agree.
 use super::schema::{MergedRel, RelationPair, SwappedOperands};
 use crate::compare::types::Comparator;
+use crate::prepare::concepts::prefix_patterns::schema::SwappedComparator;
 use crate::steps::types::RelationInput;
 
 #[test]
@@ -28,7 +29,7 @@ fn swapping_operands_reverses_order_and_preserves_equality() {
         (Comparator::Equal, Comparator::Equal),
         (Comparator::NotEqual, Comparator::NotEqual),
     ] {
-        assert_eq!(Comparator::from(SwappedOperands(left)), right);
-        assert_eq!(Comparator::from(SwappedOperands(right)), left);
+        assert_eq!(SwappedComparator::from(SwappedOperands(left)).0, right);
+        assert_eq!(SwappedComparator::from(SwappedOperands(right)).0, left);
     }
 }

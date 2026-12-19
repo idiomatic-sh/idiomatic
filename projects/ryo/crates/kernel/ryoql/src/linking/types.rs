@@ -30,6 +30,9 @@ pub(crate) struct ImportSource<'a> {
     /// Import declaration identifying the target.
     pub import: &'a ImportDeclaration,
 }
+/// Crate-internal wrapper for a located [`LinkingError`] built from [`LinkRefusal`].
+pub(crate) struct LinkFailure(pub(crate) LinkingError);
+
 /// The source location and cause of a refusal.
 pub(crate) struct LinkRefusal<'a, T> {
     /// Document containing the refusal.

@@ -1,8 +1,6 @@
 //! Behavior proofs for [`BoundPrograms`] value conversions and projections.
-use super::types::BoundPlan;
-use super::types::BoundPrograms;
-use super::types::BoundState;
-use super::types::InputSource;
+use super::types;
+use super::types::{BoundPlan, BoundState, BoundStateRef, InputSource};
 use ryo_operators::prepare::types::PreparedProgram;
 use ryo_plan::lower::types::StepNodes;
 use std::collections::BTreeMap;
@@ -20,6 +18,9 @@ fn bound_programs_from_and_as_ref_preserve_state() {
         bound_index: BTreeMap::new(),
         by_rule: BTreeMap::new(),
     };
-    let bound = BoundPrograms::from(state);
-    assert_eq!(bound.as_ref().inputs, vec![InputSource::Absent]);
+    let bound = types::bound_programs(state);
+    assert_eq!(
+        BoundStateRef::from(&bound).0.inputs,
+        vec![InputSource::Absent]
+    );
 }

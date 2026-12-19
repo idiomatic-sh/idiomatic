@@ -146,7 +146,7 @@ macro_rules! item {
             > {
                 ($bind)(self.0, inputs).map(|data| {
                     crate::operator_catalog::concepts::operator_bindings::types::SelectedRecipe::Ready(
-                        (self.name(), data).into(),
+                        crate::kernel_prepare::types::BuiltStep::from((self.name(), data)).0,
                     )
                 })
             }

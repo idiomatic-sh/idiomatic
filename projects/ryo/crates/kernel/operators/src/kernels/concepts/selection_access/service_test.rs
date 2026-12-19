@@ -106,7 +106,7 @@ fn single_source_projection_skips_distinct_when_retaining_elements_id() {
     let multiplicity_of = |id: u32| {
         let bound = Index::index(work.plan.as_ref(), id.into());
         let step = bound.binding.as_ref().expect("bound select");
-        let BoundOperation::Select(sel) = &step.as_ref().as_ref().data else {
+        let BoundOperation::Select(sel) = &step.as_ref().0.data else {
             panic!("expected select binding");
         };
         sel.multiplicity

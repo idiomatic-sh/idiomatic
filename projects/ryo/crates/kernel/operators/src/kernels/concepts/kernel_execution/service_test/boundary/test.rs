@@ -51,7 +51,7 @@ where
     let entry = partition(owner, node, nodes);
     let args = entry.entry_args;
     let step = node.binding.as_deref().unwrap();
-    let BoundOperation::Select(select) = &step.as_ref().data else {
+    let BoundOperation::Select(select) = &step.0.data else {
         panic!("expected a bound select")
     };
     let readers = [frame.buffers.store.read(source)];

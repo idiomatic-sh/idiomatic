@@ -147,7 +147,7 @@ fn check<'scope, 'r>(
     let OperatorCall::Select(args) = &node.call else {
         panic!("expected select")
     };
-    let BoundOperation::Select(select) = &step.as_ref().data else {
+    let BoundOperation::Select(select) = &step.0.data else {
         panic!("expected a bound select")
     };
     let owner = frame.node;
@@ -223,7 +223,7 @@ fn restricted_join<'scope, 'r>(
     let OperatorCall::Select(args) = &node.call else {
         panic!("expected select")
     };
-    let BoundOperation::Select(select) = &step.as_ref().data else {
+    let BoundOperation::Select(select) = &step.0.data else {
         panic!("expected a bound select")
     };
     let owner = frame.node;
@@ -308,7 +308,7 @@ fn resume<'scope, 'r>(
     let OperatorCall::Select(args) = &node.call else {
         panic!("expected select")
     };
-    let BoundOperation::Select(select) = &step.as_ref().data else {
+    let BoundOperation::Select(select) = &step.0.data else {
         panic!("expected a bound select")
     };
     let owner = frame.node;

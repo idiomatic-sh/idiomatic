@@ -68,7 +68,7 @@ impl<Owner: ObservationServicePort> FunctionsItem for NaturalLessItem<Owner> {
         self.0.operation_observer().measure(
             concat!(module_path!(), stringify!(::), stringify!(bind)).into(),
             || {
-                Ok(FunctionResult::Bound(BoundComparison::from(
+                Ok(FunctionResult::Bound(BoundComparison(
                     BoundPredicate::Natural(
                         String::from_utf8_lossy(right.into()).into_owned().into(),
                     ),

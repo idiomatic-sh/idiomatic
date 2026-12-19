@@ -5,11 +5,11 @@ use super::constants::EMPTY_PIPELINE_RESULT_MESSAGE;
 use super::errors::QueryError;
 use super::interface::QueryUseCase;
 use super::types::{
-    BatchQueryRequest, FailedPort, MaxRows, PlannedRowsRequest, QueryBatchReport,
-    QueryBuildIdentity, QueryBuildTag, QueryCacheKeepOutcome, QueryCachePersistence,
-    QueryCacheSnapshot, QueryDiagnostic, QueryKeptScope, QueryNumber, QueryReport, QueryRoundTally,
-    QuerySessionLine, QueryTableRow, QueryUseCaseOutcome, QueryUseCasePoint, RowsCount, RunReport,
-    RunRequest, SelectedHeadings, SessionReportOutput, UnreadFile,
+    BatchQueryRequest, Boundary, FailedPort, MaxRows, PlannedRowsRequest, QueryBatchReport,
+    QueryBuildIdentity, QueryBuildTag, QueryCacheKeepOutcome, QueryCacheSnapshot, QueryDiagnostic,
+    QueryKeptScope, QueryNumber, QueryReport, QueryRoundTally, QuerySessionLine,
+    QueryUseCaseOutcome, QueryUseCasePoint, RowsCount, RunReport, RunRequest, SelectedHeadings,
+    SessionReportOutput,
 };
 use crate::application::budget::interface::{BudgetScopeServicePort as _, BudgetServicePort};
 use crate::application::budget::types::{BudgetCapturePolicy, BudgetGateFailure, BudgetGateMode};
@@ -207,11 +207,11 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
         );
         let mut rows = Vec::with_capacity(projected.rows.len());
         for row in projected.rows {
-            rows.push(QueryTableRow::from(row));
+            rows.push(Boundary::from(row).0);
         }
         let mut unread = Vec::with_capacity(report.unread.len());
         for item in report.unread {
-            unread.push(UnreadFile::from(item));
+            unread.push(Boundary::from(item).0);
         }
         let finished = RunReport {
             columns: projected.columns,
@@ -275,7 +275,7 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
         let gate = self.budget.publish_gate(gate_mode);
         let checked = <E::Pipeline as PipelineServicePort>::Checked::from((&self.pipeline, gate))
             .execute_checked(vec![planned.query_request]);
-        let round_tally = QueryRoundTally::from(checked.round_tally);
+        let round_tally = Boundary::from(checked.round_tally).0;
         let mut answers = checked.results;
         let Some(first) = answers.pop() else {
             return Err(QueryError::Execution {
@@ -284,7 +284,7 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
         };
         let report = match first {
             Ok(report) => report,
-            Err(err) => return Err(QueryError::from((err, plurality))),
+            Err(err) => return Err(Boundary::from((err, plurality)).0),
         };
         if let Err(failure) = checked.publish_gate {
             return Err(match failure {
@@ -338,7 +338,7 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
                 })
             }
         };
-        let mut round_tally = QueryRoundTally::from(checked.round_tally);
+        let mut round_tally = Boundary::from(checked.round_tally).0;
         let mut mapped = Vec::with_capacity(checked.results.len());
         let mut gate_rejected = 0_usize;
         for result in checked.results {
@@ -348,12 +348,12 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
                         gate_rejected = gate_rejected.saturating_add(1_usize);
                         Err(err.clone())
                     } else {
-                        let mut public_report = QueryReport::from(report);
+                        let mut public_report = Boundary::from(report).0;
                         public_report.round_tally = round_tally.clone();
                         Ok(public_report)
                     }
                 }
-                Err(err) => Err(QueryError::from(err)),
+                Err(err) => Err(Boundary::from(err).0),
             };
             mapped.push(entry);
         }
@@ -496,7 +496,7 @@ impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
     }
 
     fn check_budget(&self) -> Result<BudgetCheck, QueryError> {
-        self.budget.budget().map_err(QueryError::from)
+        self.budget.budget().map_err(|err| Boundary::from(err).0)
     }
 
     fn session_report(&self) -> SessionReportOutput {
@@ -507,12 +507,12 @@ impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
     }
 
     fn cache_read(&self) -> Result<QueryCacheSnapshot, QueryError> {
-        let persistence = QueryCachePersistence::from(self.pipeline.cache_persistence());
+        let persistence = Boundary::from(self.pipeline.cache_persistence()).0;
         match self.pipeline.cache_read() {
             Ok(kept) => {
                 let mut scopes = Vec::with_capacity(kept.scopes.len());
                 for entry in kept.scopes {
-                    scopes.push(QueryKeptScope::from(entry));
+                    scopes.push(Boundary::from(entry).0);
                 }
                 Ok(QueryCacheSnapshot {
                     scopes,
@@ -555,6 +555,8 @@ impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
     }
 
     fn verify_scheduler(&self) -> Result<(), QueryError> {
-        self.pipeline.verify_scheduler().map_err(QueryError::from)
+        self.pipeline
+            .verify_scheduler()
+            .map_err(|err| Boundary::from(err).0)
     }
 }

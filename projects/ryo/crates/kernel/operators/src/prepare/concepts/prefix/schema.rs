@@ -7,7 +7,7 @@ use super::types::{
     AxisPatternDir, BytePredicate, CheckPolarity, ChildCountSpec, ExistentialCheck, FieldCondition,
     Lowering, NodeCheck, PatternGuard, PrefixAtom, PrefixCondition, PrefixDedup, PrefixMatcher,
     PrefixMatcherId, PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPatternBytes,
-    PrefixPredicateId, PrefixReg, PrefixTextId, TreePattern, UnionBranch,
+    PrefixPredicateId, PrefixReg, PrefixTextId, SyntaxPrefixProgram, TreePattern, UnionBranch,
 };
 use crate::compare::types::LiteralWord;
 use crate::compare::types::Scalar;
@@ -532,6 +532,9 @@ impl<'a> TryFrom<&'a ChainState> for SingleNode<'a> {
     }
 }
 
+/// Crate-internal wrapper for a restored [`SyntaxPrefixProgram`].
+pub(crate) struct RestoredSyntaxPrefix(pub(crate) SyntaxPrefixProgram);
+
 /// Validated snapshot payload before rebuilding derived indexes and the fingerprint.
 pub(crate) struct RestoredPrefix<'a> {
     /// Nodes from the restored program graph.
@@ -561,7 +564,9 @@ pub(crate) struct TextBucketSink<'a> {
 /// Promote all right-hand-side (`Axis` / `Antijoin` / `Probed`) text-validation buckets to upstream
 /// so a subsequent filter cannot short-circuit to `Empty` before validating a non-empty RHS pull.
 pub(crate) struct FilterInput<'a>(pub &'a ChainState);
-impl From<FilterInput<'_>> for ChainState {
+/// Crate-internal wrapper for a promoted [`ChainState`] built from [`FilterInput`].
+pub(crate) struct FilterChainState(pub(crate) ChainState);
+impl From<FilterInput<'_>> for FilterChainState {
     fn from(FilterInput(source): FilterInput<'_>) -> Self {
         let mut chain = source.clone();
         if !chain.rhs_text_kinds.is_empty() {
@@ -576,7 +581,7 @@ impl From<FilterInput<'_>> for ChainState {
             chain.upstream_all_spans = Presence::Present;
             chain.rhs_all_spans = Presence::Absent;
         }
-        chain
+        Self(chain)
     }
 }
 /// Collect all upstream text-reading kind, field, and full-span validation requirements from `chain`.

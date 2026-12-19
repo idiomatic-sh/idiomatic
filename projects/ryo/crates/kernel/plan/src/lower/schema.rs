@@ -15,10 +15,14 @@ pub(super) enum BuiltinRule {
     Query,
 }
 
-impl From<BuiltinRule> for RuleId {
+/// Crate-internal wrapper for a synthetic [`RuleId`].
+#[derive(Debug)]
+pub(super) struct BuiltinRuleId(pub(super) RuleId);
+
+impl From<BuiltinRule> for BuiltinRuleId {
     fn from(rule: BuiltinRule) -> Self {
         match rule {
-            BuiltinRule::Query => Self(SYNTHETIC_QUERY.to_owned()),
+            BuiltinRule::Query => Self(RuleId(SYNTHETIC_QUERY.to_owned())),
         }
     }
 }

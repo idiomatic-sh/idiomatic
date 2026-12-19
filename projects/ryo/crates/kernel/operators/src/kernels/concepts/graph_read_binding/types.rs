@@ -32,13 +32,7 @@ pub struct GraphRequest<'a> {
 
 /// Ordered partition cursors. The default implementation keeps short keys inline.
 #[derive(Debug)]
-pub struct GraphKeys<C>(pub(super) BoundCursors<C>);
-
-impl<C> From<BoundCursors<C>> for GraphKeys<C> {
-    fn from(keys: BoundCursors<C>) -> Self {
-        Self(keys)
-    }
-}
+pub struct GraphKeys<C>(pub(crate) BoundCursors<C>);
 
 /// Opened cursors borrowing the table independently of any reusable buffers.
 #[derive(Debug)]

@@ -1,8 +1,9 @@
 //! Typed `RowWriter` collector staging emitted rows and partials, digest types, and collection
 //! request descriptors.
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
-use crate::cross_file::types::CollectedPopulation;
-use crate::cross_file::types::{ProjectInputs, RequestFile};
+use crate::cross_file::types::{
+    ClosedPopulations, CollectedPopulation, ProjectInputs, RequestFile,
+};
 use crate::scan::errors::PartialCause;
 use ryo_language::author::types::ObservedEntries;
 use ryo_language::connection::concepts::language_port::types::FileNote;
@@ -169,4 +170,9 @@ pub(crate) struct ObservedBatch(pub(crate) ObservedEntries);
 /// A read-only cache hit. A mutable lookup additionally promotes the hit to the newest slot.
 pub(super) struct CacheEntry<'a, K: Send + Sync + 'static>(
     pub(super) Option<&'a Arc<CollectedPopulation<K>>>,
+);
+
+/// Mutable view for retaining collected populations with LRU eviction.
+pub(super) struct RetainedPopulation<'a, K: Send + Sync + 'static>(
+    pub(super) &'a mut ClosedPopulations<K>,
 );

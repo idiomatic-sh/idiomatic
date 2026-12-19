@@ -18,6 +18,7 @@ use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::interface::RunServicePort as _;
 use crate::run::schema::NodePhase;
+use crate::run::schema::PhaseScope;
 use crate::run::service_test::ScanRecorder;
 use crate::run::service_test::{Calls, Recording};
 use crate::run::types::{FileBuffers, KnownStop, NativeExtent, Publication, StopEpoch};
@@ -52,14 +53,15 @@ fn evaluates_demanded_node_and_records_step_counts() {
         test_operations::workload(OperatorName::Project, 3, Off).expect("project workload");
     let bound = Index::index(work.plan.as_ref(), work.node);
     assert_eq!(
-        StepScope::from(NodePhase(bound, &RunPhase::File(0.into()))),
+        PhaseScope::from(NodePhase(bound, &RunPhase::File(0.into()))).0,
         bound.lifetime
     );
     assert_eq!(
-        StepScope::from(NodePhase(
+        PhaseScope::from(NodePhase(
             bound,
             &RunPhase::AfterLastFile(crate::run::types::AdmittedSubjects(&[]))
-        )),
+        ))
+        .0,
         StepScope::CrossFile
     );
     work.worker.file()(&mut work.input, &mut work.context)

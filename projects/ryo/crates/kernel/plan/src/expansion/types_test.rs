@@ -22,7 +22,7 @@ use std::collections::HashMap;
 
 /// Construct an empty [`Steps`] container for unit tests.
 fn empty_steps() -> Steps {
-    Steps::from(StepsInner {
+    Steps(StepsInner {
         calls: Vec::new(),
         readers: Vec::new(),
         inputs: Vec::new(),
@@ -48,7 +48,7 @@ fn steps_round_trips_inner_and_exposes_fallbacks() {
     });
 
     {
-        let inner = steps.as_mut();
+        let inner = &mut steps.0;
         inner.calls.push(base_zero);
         inner.calls.push(base_one);
         inner.calls.push(union);
@@ -105,7 +105,7 @@ fn steps_round_trips_inner_and_exposes_fallbacks() {
         right: StepNumber::from(0_usize),
         extra: Vec::new(),
     });
-    steps.extend([StepReplacement {
+    steps.0.extend([StepReplacement {
         step: StepNumber::from(2_usize),
         call: rewritten,
         inputs: StepInputs(vec![StepNumber::from(0_usize), StepNumber::from(0_usize)]),
@@ -227,7 +227,7 @@ fn erased_remap_strips_step_identity_only_for_comparison() {
 #[test]
 #[should_panic(expected = "cannot replace missing step")]
 fn rewrite_rejects_missing_step() {
-    empty_steps().extend([StepReplacement {
+    empty_steps().0.extend([StepReplacement {
         step: StepNumber::from(0_usize),
         call: OperatorCall::Base(RelationInput::from(0_u32)),
         inputs: StepInputs(Vec::new()),

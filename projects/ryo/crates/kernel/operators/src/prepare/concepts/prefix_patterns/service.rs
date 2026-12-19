@@ -1,6 +1,8 @@
 //! Core multi-hop tree-pattern state construction, conjunct lowering, and connectivity helpers.
 use super::interface::PrefixPatternsServicePort;
-use super::schema::{ChainInput, ResolvedInputChain, SwappedOperands};
+use super::schema::{
+    ChainInput, DedupedChain, ResolvedInputChain, SwappedComparator, SwappedOperands,
+};
 use super::schema::{Conjunct, PatternSelection};
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
@@ -8,6 +10,7 @@ use crate::operator_catalog::concepts::select_execution::schema::Conjuncts;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::prefix::schema::Chains;
 use crate::prepare::concepts::prefix::schema::FieldBinding;
+use crate::prepare::concepts::prefix::schema::FilterChainState;
 use crate::prepare::concepts::prefix::schema::FilterInput;
 use crate::prepare::concepts::prefix::schema::PrefixColumnProjection;
 use crate::prepare::concepts::prefix::schema::SingleNode;
@@ -33,15 +36,15 @@ use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
 
 /// Flip a comparison operator when its operands are swapped (`a < b` <-> `b > a`).
-impl From<SwappedOperands> for Comparator {
+impl From<SwappedOperands> for SwappedComparator {
     fn from(SwappedOperands(op): SwappedOperands) -> Self {
-        match op {
+        Self(match op {
             Comparator::Less => Comparator::Greater,
             Comparator::LessOrEqual => Comparator::GreaterOrEqual,
             Comparator::Greater => Comparator::Less,
             Comparator::GreaterOrEqual => Comparator::LessOrEqual,
             other @ (Comparator::Equal | Comparator::NotEqual) => other,
-        }
+        })
     }
 }
 
@@ -180,7 +183,7 @@ fn apply_structural_compare(
         };
         chain.guards.push(PatternGuard::OrdinalLit(
             reg,
-            Comparator::from(SwappedOperands(op)),
+            SwappedComparator::from(SwappedOperands(op)).0,
             PatternChildOrdinal(lit),
         ));
         return Some(());
@@ -193,7 +196,7 @@ fn apply_structural_compare(
             (
                 reg,
                 idx,
-                Comparator::from(SwappedOperands(op)),
+                SwappedComparator::from(SwappedOperands(op)).0,
                 u64::from(*word),
             )
         }
@@ -432,7 +435,7 @@ impl<
                 .iter()
                 .any(|conjunct| !matches!(conjunct, Scalar::Value(..)));
             let mut next = if has_filter {
-                ChainState::from(FilterInput(prev))
+                FilterChainState::from(FilterInput(prev)).0
             } else {
                 prev.clone()
             };
@@ -461,7 +464,7 @@ impl<
             let output_cols =
                 project_values(&selection.values, PrefixColMap::Single(&prev.output_cols))?;
             next.output_cols = output_cols.into_boxed_slice();
-            Some(ChainState::from((next, selection.multiplicity, prev.dedup)))
+            Some(DedupedChain::from((next, selection.multiplicity, prev.dedup)).0)
         })();
         result.map_or(Lowering::Declined, Lowering::Compiled)
     }
@@ -490,7 +493,7 @@ impl<
     }
 }
 /// Set `chain.dedup` and fold unprojected leaf registers into `Exists` checks when `Distinct`.
-impl From<(ChainState, Multiplicity, PrefixDedup)> for ChainState {
+impl From<(ChainState, Multiplicity, PrefixDedup)> for DedupedChain {
     fn from(
         (mut chain, multiplicity, prev_dedup): (ChainState, Multiplicity, PrefixDedup),
     ) -> Self {
@@ -500,7 +503,7 @@ impl From<(ChainState, Multiplicity, PrefixDedup)> for ChainState {
         } else {
             PrefixDedup::None
         };
-        chain
+        Self(chain)
     }
 }
 

@@ -112,9 +112,9 @@ fn check(service: &impl KernelsServicePort<Store>) {
             &mut work.context.dictionary,
         )
         .expect("bound projection");
-    assert_eq!(step.as_ref().name, OperatorName::Project);
-    assert_eq!(step.as_ref().scope, RecipeScope::Graph);
-    let BoundOperation::Columns(columns) = &step.as_ref().data else {
+    assert_eq!(step.0.name, OperatorName::Project);
+    assert_eq!(step.0.scope, RecipeScope::Graph);
+    let BoundOperation::Columns(columns) = &step.0.data else {
         panic!("projection needs source ordinals")
     };
     assert_eq!(

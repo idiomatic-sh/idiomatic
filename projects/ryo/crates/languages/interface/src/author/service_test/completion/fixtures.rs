@@ -51,10 +51,10 @@ fn intern_decoded_from(
     source: ByteSlice<'_>,
     from: Count,
 ) {
-    let count = elements.as_ref().engine.decoded.len();
+    let count = elements.0.engine.decoded.len();
     let token_bit = u16::from(Flags::TOKEN);
     for at in usize::from(from)..count {
-        let Some(decoded) = elements.as_ref().engine.decoded.get(at).copied() else {
+        let Some(decoded) = elements.0.engine.decoded.get(at).copied() else {
             break;
         };
         if u16::from(decoded.property) != 0_u16
@@ -65,13 +65,7 @@ fn intern_decoded_from(
         }
         let start = usize::try_from(u32::from(decoded.from)).unwrap_or(usize::MAX);
         let end = usize::try_from(u32::from(decoded.to)).unwrap_or(usize::MAX);
-        let Some(bytes) = elements
-            .as_ref()
-            .engine
-            .decoded_text
-            .as_ref()
-            .get(start..end)
-        else {
+        let Some(bytes) = elements.0.engine.decoded_text.0.get(start..end) else {
             continue;
         };
         let Ok(value) = std::str::from_utf8(bytes) else {
@@ -80,7 +74,7 @@ fn intern_decoded_from(
         let interned =
             author_fixture::table().intern_derived(symbols, source, NameText::from(value));
         if let Some(slot) = elements
-            .as_mut()
+            .0
             .text
             .values
             .get_mut(usize::try_from(u32::from(decoded.element)).unwrap_or(usize::MAX))
@@ -100,9 +94,8 @@ pub(super) fn name_kind(
     let engine = completion.engine_mut();
     let symbol =
         author_fixture::table().vocabulary_symbol(engine.symbols, engine.source, kind, name);
-    let named =
-        symbol_table::hash_of_symbol(engine.symbols.as_ref(), symbol).map_or(0_u64, u64::from);
-    let table = &mut engine.elements.as_mut().engine;
+    let named = symbol_table::hash_of_symbol(&engine.symbols.0, symbol).map_or(0_u64, u64::from);
+    let table = &mut engine.elements.0.engine;
     if table.names.len() <= at {
         table
             .names
@@ -128,7 +121,7 @@ pub(super) fn name_field(
     let at = usize::from(u16::from(field));
     let engine = completion.engine_mut();
     let symbol = author_fixture::table().intern_derived(engine.symbols, engine.source, name);
-    let table = &mut engine.elements.as_mut().engine;
+    let table = &mut engine.elements.0.engine;
     if table.field_names.len() <= at {
         table
             .field_names

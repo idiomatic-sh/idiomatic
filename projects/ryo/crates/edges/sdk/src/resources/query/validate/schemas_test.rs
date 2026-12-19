@@ -1,4 +1,5 @@
 //! Schema tests for `query validate`.
+use super::super::types::CheckedValidateRequest;
 use super::super::types::{QueryTextSchema, ValidateRequest};
 use super::{ValidateRequestSchema, ValidateRequestSchemaError};
 use crate::cases;
@@ -30,7 +31,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Converts one validation request through the schema.
 fn subject(request: ValidateRequest) -> Result<bool, ValidateRequestSchemaError> {
-    let checked = ValidateRequest::try_from(ValidateRequestSchema { request })?;
+    let checked = CheckedValidateRequest::try_from(ValidateRequestSchema { request })?.0;
     Ok(!checked.hosted.is_empty() || checked.observations.is_empty())
 }
 

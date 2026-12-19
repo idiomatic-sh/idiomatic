@@ -293,7 +293,7 @@ impl<I: Instruments> PlanExpressionsServicePort for PlanExpressionsService<I> {
     fn step_inputs(&self, steps: &Steps, step: StepNumber) -> StepInputs {
         StepInputs(
             steps
-                .as_ref()
+                .0
                 .inputs
                 .get(usize::from(step))
                 .cloned()
@@ -480,7 +480,7 @@ impl<I: Instruments> PlanExpressionsServicePort for PlanExpressionsService<I> {
                     }
                     let call = OperatorCall::Select(next);
                     let next_inputs = self.step_inputs(steps, patch.step);
-                    steps.extend([StepReplacement {
+                    steps.0.extend([StepReplacement {
                         step: patch.step,
                         call,
                         inputs: next_inputs,

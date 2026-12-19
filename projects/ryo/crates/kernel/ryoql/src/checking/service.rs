@@ -8,7 +8,7 @@ use crate::checking::types::{ImportGraph, ImportIndexes};
 use crate::linking::errors::LinkFault;
 use crate::linking::errors::LinkingError;
 use crate::linking::types::ImportTarget;
-use crate::linking::types::LinkRefusal;
+use crate::linking::types::{LinkFailure, LinkRefusal};
 use crate::operation_shapes::constants as operation_shapes_constants;
 use crate::program::types::FragmentProgram;
 use crate::program::types::ImportDeclaration;
@@ -73,15 +73,18 @@ impl<I: Instruments> CheckingService<I> {
             }
             if !resolved.is_empty() {
                 // A graph entry without a declaring fragment has no trustworthy source or span.
-                checks.refused = Some(LinkingError::from(LinkRefusal {
-                    source_id: &bundle.root.id,
-                    span: QuerySpan {
-                        start: 0_usize.into(),
-                        end: 0_usize.into(),
-                    },
-                    trace: &[],
-                    message: LinkFault::ExtraResolution,
-                }));
+                checks.refused = Some(
+                    LinkFailure::from(LinkRefusal {
+                        source_id: &bundle.root.id,
+                        span: QuerySpan {
+                            start: 0_usize.into(),
+                            end: 0_usize.into(),
+                        },
+                        trace: &[],
+                        message: LinkFault::ExtraResolution,
+                    })
+                    .0,
+                );
                 return checks;
             }
             for (id, aliases) in &checks.imports {
@@ -162,33 +165,36 @@ fn imports_for(
     let mut targets = targets.into_iter();
     for import in imports {
         let Some(target) = targets.next().filter(|target| target.span == import.span) else {
-            return Err(LinkingError::from(LinkRefusal {
+            return Err(LinkFailure::from(LinkRefusal {
                 source_id: source,
                 span: import.span,
                 trace: &[],
                 message: LinkFault::MissingResolution,
-            }));
+            })
+            .0);
         };
         if indexed
             .0
             .insert(ImportAlias(import.alias.as_ref().into()), target)
             .is_some()
         {
-            return Err(LinkingError::from(LinkRefusal {
+            return Err(LinkFailure::from(LinkRefusal {
                 source_id: source,
                 span: import.span,
                 trace: &[],
                 message: LinkFault::DuplicateImportAlias,
-            }));
+            })
+            .0);
         }
     }
     if let Some(extra) = targets.next() {
-        return Err(LinkingError::from(LinkRefusal {
+        return Err(LinkFailure::from(LinkRefusal {
             source_id: source,
             span: extra.span,
             trace: &[],
             message: LinkFault::ExtraResolution,
-        }));
+        })
+        .0);
     }
     Ok(indexed)
 }
@@ -198,7 +204,7 @@ fn validate_step_names(source: &QuerySourceId, steps: &[LetStep]) -> Result<(), 
     let mut names = BTreeSet::new();
     for step in steps {
         if !names.insert(step.name.0.as_ref()) {
-            return Err(LinkingError::from(LinkRefusal {
+            return Err(LinkFailure::from(LinkRefusal {
                 source_id: source,
                 span: step.span,
                 trace: &[],
@@ -206,7 +212,8 @@ fn validate_step_names(source: &QuerySourceId, steps: &[LetStep]) -> Result<(), 
                     "step `{}` is declared more than once in this source",
                     step.name.0
                 ),
-            }));
+            })
+            .0);
         }
     }
     Ok(())
@@ -220,7 +227,7 @@ fn validate_fragment_signature(
     let mut names = BTreeSet::new();
     for input in &fragment.inputs {
         if !names.insert(input.name.as_ref()) {
-            return Err(LinkingError::from(LinkRefusal {
+            return Err(LinkFailure::from(LinkRefusal {
                 source_id: source,
                 span: input.span,
                 trace: &[],
@@ -228,13 +235,14 @@ fn validate_fragment_signature(
                     "fragment input `{}` is declared more than once",
                     input.name.as_ref()
                 ),
-            }));
+            })
+            .0);
         }
         validate_relation_signature(source, &input.relation)?;
     }
     for parameter in &fragment.parameters {
         if !names.insert(parameter.parameter.as_ref()) {
-            return Err(LinkingError::from(LinkRefusal {
+            return Err(LinkFailure::from(LinkRefusal {
                 source_id: source,
                 span: parameter.span,
                 trace: &[],
@@ -242,11 +250,12 @@ fn validate_fragment_signature(
                     "fragment parameter `{}` is declared more than once",
                     parameter.parameter.as_ref()
                 ),
-            }));
+            })
+            .0);
         }
         if operation_shapes_constants::fragment_scalar_kind_named(parameter.kind.as_ref()).is_none()
         {
-            return Err(LinkingError::from(LinkRefusal {
+            return Err(LinkFailure::from(LinkRefusal {
                 source_id: source,
                 span: parameter.span,
                 trace: &[],
@@ -254,7 +263,8 @@ fn validate_fragment_signature(
                     "unsupported fragment parameter type `{}`",
                     parameter.kind.as_ref()
                 ),
-            }));
+            })
+            .0);
         }
     }
     validate_relation_signature(source, &fragment.output)
@@ -268,15 +278,16 @@ fn validate_relation_signature(
     let mut names = BTreeSet::new();
     for column in &signature.columns {
         if operation_shapes_constants::relation_cell_kind_named(column.kind.as_ref()).is_none() {
-            return Err(LinkingError::from(LinkRefusal {
+            return Err(LinkFailure::from(LinkRefusal {
                 source_id: source,
                 span: column.span,
                 trace: &[],
                 message: format!("unknown relation cell type `{}`", column.kind.as_ref()),
-            }));
+            })
+            .0);
         }
         if !names.insert(column.name.as_ref()) {
-            return Err(LinkingError::from(LinkRefusal {
+            return Err(LinkFailure::from(LinkRefusal {
                 source_id: source,
                 span: column.span,
                 trace: &[],
@@ -284,7 +295,8 @@ fn validate_relation_signature(
                     "relation column `{}` is declared more than once",
                     column.name.as_ref()
                 ),
-            }));
+            })
+            .0);
         }
     }
     Ok(())
@@ -299,7 +311,7 @@ fn validate_import_targets(
         for import in aliases.0.values() {
             let target = import.target.clone()?;
             if !bundle.modules.index.modules.contains_key(&target) {
-                return Err(LinkingError::from(LinkRefusal {
+                return Err(LinkFailure::from(LinkRefusal {
                     source_id: source,
                     span: import.span,
                     trace: &[QueryTraceSite {
@@ -311,7 +323,8 @@ fn validate_import_targets(
                         "query module `{}` was not supplied in the bundle",
                         target.as_ref()
                     ),
-                }));
+                })
+                .0);
             }
         }
     }
@@ -340,12 +353,13 @@ fn visit(
         if colors.contains(&target) {
             let mut trace = path.clone();
             trace.push(edge);
-            return Err(LinkingError::from(LinkRefusal {
+            return Err(LinkFailure::from(LinkRefusal {
                 source_id: source,
                 span: import.span,
                 trace: &trace,
                 message: format!("query module import cycle reaches `{}`", target.as_ref()),
-            }));
+            })
+            .0);
         }
         path.push(edge);
         visit(&target, imports, colors, path)?;
@@ -372,12 +386,13 @@ fn reject_root_cycles(
             span: import.span,
         };
         if colors.contains(&target) {
-            return Err(LinkingError::from(LinkRefusal {
+            return Err(LinkFailure::from(LinkRefusal {
                 source_id: root,
                 span: import.span,
                 trace: &[edge],
                 message: format!("query module import cycle reaches `{}`", target.as_ref()),
-            }));
+            })
+            .0);
         }
         path.push(edge);
         visit(&target, fragments, &mut colors, &mut path)?;

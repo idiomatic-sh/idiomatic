@@ -10,7 +10,8 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorName};
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::PreparedNode;
-use crate::prepare::types::{BoundNode, PreparedProgram};
+use crate::prepare::types::PreparedProgram;
+use crate::run::schema::ProgramNode;
 use crate::run::types::FileBuffers;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
@@ -145,7 +146,8 @@ impl<
         self.routes.kit.measure_result(
             concat!(module_path!(), stringify!(::prepare_for_run)).into(),
             || {
-                let bound = <&BoundNode>::try_from((program, NodeAddress::from(node)))
+                let bound = ProgramNode::try_from((program, NodeAddress::from(node)))
+                    .map(|bound| bound.0)
                     .map_err(|_missing| OperatorFault::NotRun)?;
                 if OperatorName::from(&bound.call) == self.routes.name {
                     self.routes
@@ -230,7 +232,7 @@ where
                 primary_reader,
                 run,
             } = self.frame;
-            let result = if step.as_ref().name == routes.name {
+            let result = if step.0.name == routes.name {
                 X::Active::from((
                     &routes.replacement,
                     driver,

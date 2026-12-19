@@ -227,7 +227,7 @@ impl<I: Instruments, N: SelectNormalizationServicePort> StepInternServicePort
             });
             local_to_global.push(global);
         }
-        for call in &mut expanded.steps.as_mut().calls {
+        for call in &mut expanded.steps.0.calls {
             if let OperatorCall::Base(input) = call {
                 let idx = usize::try_from(u32::from(*input)).unwrap_or(usize::MAX);
                 if let Some(&mapped) = local_to_global.get(idx) {

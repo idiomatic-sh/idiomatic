@@ -7,6 +7,7 @@ use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsS
 use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::row_write::schema::InternalRow;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::concepts::worklist_columns::interface::WorklistColumnsServicePort;
 use crate::operator_catalog::concepts::worklist_columns::interface::WorklistColumnsSessionServicePort;
@@ -349,7 +350,7 @@ where
                                     values: [origin, from, to, rank.at(edge), active, reached_word]
                                         .into_iter(),
                                 };
-                                output.project_row(ProjectedRow::from((prefix, transition)));
+                                output.project_row(InternalRow::from((prefix, transition)).0);
                             }
                         }
                     }

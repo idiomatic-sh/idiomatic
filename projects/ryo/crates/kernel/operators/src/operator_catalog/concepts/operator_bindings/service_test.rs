@@ -47,7 +47,7 @@ impl From<&SelectedRecipe> for Projection {
         let SelectedRecipe::Ready(step) = recipe else {
             panic!("a prepared projection is required")
         };
-        let BoundOperation::Columns(fields) = &step.as_ref().data else {
+        let BoundOperation::Columns(fields) = &step.0.data else {
             panic!("a projection must retain its column order")
         };
         Self(fields.iter().copied().map(u32::from).collect())

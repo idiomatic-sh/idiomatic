@@ -12,7 +12,7 @@ use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsS
 use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
-use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
+use crate::operator_catalog::concepts::row_write::schema::InternalRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderedDfsArguments;
 use hashbrown::HashTable;
@@ -356,7 +356,7 @@ where
                             edge: edge.at(current),
                             sequence: CellWord::from(sequence),
                         };
-                        out.project_row(ProjectedRow::from((&visit, kinds.as_slice())));
+                        out.project_row(InternalRow::from((&visit, kinds.as_slice())).0);
                         sequence += 1;
                         if walk.visited.insert(next) {
                             walk.stack.push(neighbors(next));

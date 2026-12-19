@@ -28,6 +28,7 @@ use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort 
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::output_binding::interface::BaseOutput;
+use crate::run::concepts::inputs::schema::StorageTable;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run_driver::interface::RunDriverServicePort;
 
@@ -262,7 +263,7 @@ where
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault> {
         let owner = self.0.run.node;
-        let BoundOperation::Select(select) = &step.as_ref().data else {
+        let BoundOperation::Select(select) = &step.0.data else {
             return Err(OperatorFault::Unbound);
         };
         let candidate = SeedCandidate(self.0.run.program, node, SeedJoin(step, args));
@@ -620,7 +621,7 @@ where
         for ord in 0..count {
             if let Some(Producer::Node(id)) = node.producers.get(ord)
                 && matches!(
-                    <&NodeTable<_>>::from((&self.0.run.buffers.scratch, *id)),
+                    StorageTable::from((&self.0.run.buffers.scratch, *id)).0,
                     NodeTable::Empty
                 )
             {

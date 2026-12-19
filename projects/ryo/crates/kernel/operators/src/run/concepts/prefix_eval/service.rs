@@ -14,6 +14,7 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::run::concepts::prefix_epoch::interface::PrefixEpochServicePort as _;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
+use crate::run::concepts::prefix_match::types::ConditionOutcome;
 use crate::run::concepts::prefix_match::types::EvalOutcome;
 use crate::run::concepts::prefix_match::types::{ConditionInput, SpanBytes};
 use crate::run::concepts::prefix_pattern_eval::interface::{
@@ -636,13 +637,15 @@ impl<
                     state.status = MatcherEvalStatus::Fallback;
                     continue;
                 }
-                match EvalOutcome::from(ConditionInput {
+                match ConditionOutcome::from(ConditionInput {
                     cond: condition,
                     predicates: &kind.program.predicates,
                     kind_word: kind.kind_word,
                     text: &text,
                     span,
-                }) {
+                })
+                .0
+                {
                     EvalOutcome::Fallback => state.status = MatcherEvalStatus::Fallback,
                     EvalOutcome::Match => {
                         multi_hits.push(PrefixHit {
@@ -710,21 +713,21 @@ impl<
                 return;
             }
             let span = kind_span(kind, pos);
-            match EvalOutcome::from(ConditionInput {
+            match ConditionOutcome::from(ConditionInput {
                 cond: condition,
                 predicates: &kind.program.predicates,
                 kind_word: kind.kind_word,
                 text: &text,
                 span,
             }) {
-                EvalOutcome::Fallback => {
+                ConditionOutcome(EvalOutcome::Fallback) => {
                     if direct_hits {
                         hit_positions.truncate(hit_start);
                     }
                     state.status = MatcherEvalStatus::Fallback;
                     return;
                 }
-                EvalOutcome::Match => {
+                ConditionOutcome(EvalOutcome::Match) => {
                     if direct_hits {
                         hit_positions.push(pos);
                     } else {
@@ -735,7 +738,7 @@ impl<
                         state.status = mark_multi_staged(state.status);
                     }
                 }
-                EvalOutcome::NoMatch => {}
+                ConditionOutcome(EvalOutcome::NoMatch) => {}
             }
         }
         if direct_hits && hit_positions.len() > hit_start {

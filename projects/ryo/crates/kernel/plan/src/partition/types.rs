@@ -120,19 +120,7 @@ impl AsRef<[u8]> for KeyStorage {
 
 /// A crossing key's bytes; programs interns them once at load.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct KeyBytes(KeyStorage);
-
-impl From<KeyStorage> for KeyBytes {
-    fn from(value: KeyStorage) -> Self {
-        Self(value)
-    }
-}
-
-impl AsRef<KeyStorage> for KeyBytes {
-    fn as_ref(&self) -> &KeyStorage {
-        &self.0
-    }
-}
+pub struct KeyBytes(pub(crate) KeyStorage);
 
 /// Whether a rule's held relations can be read as each file's own rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -190,22 +178,10 @@ pub(crate) struct PartitionedRuleData {
 
 /// One rule's cut, slice, and ordinary per-step scopes.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PartitionedRule(PartitionedRuleData);
-
-impl From<PartitionedRuleData> for PartitionedRule {
-    fn from(value: PartitionedRuleData) -> Self {
-        Self(value)
-    }
-}
+pub struct PartitionedRule(pub(crate) PartitionedRuleData);
 
 impl From<PartitionedRule> for PartitionedRuleData {
     fn from(value: PartitionedRule) -> Self {
         value.0
-    }
-}
-
-impl AsRef<PartitionedRuleData> for PartitionedRule {
-    fn as_ref(&self) -> &PartitionedRuleData {
-        &self.0
     }
 }

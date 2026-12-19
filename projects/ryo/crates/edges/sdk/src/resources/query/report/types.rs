@@ -136,7 +136,7 @@ impl From<&QueryRoundTally> for RoundTally {
     }
 }
 
-/// Whether completed round tallies should be forwarded to [`ReportEntryServicePort::report`].
+/// Whether completed round tallies should be forwarded to `ReportEntryServicePort::report`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TallyDelivery {
     /// Workflow handles or discards reporting directly; skip SDK tally forwarding.

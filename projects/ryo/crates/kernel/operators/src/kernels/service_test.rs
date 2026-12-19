@@ -253,7 +253,7 @@ impl<'a, K, D, P, R>
 }
 impl ActiveKernelSessionServicePort<'_, Store> for ProjectOutcome {
     fn kernel(self, step: &PreparedStep) -> KernelOutcome<TestTable> {
-        assert_eq!(step.as_ref().name, OperatorName::Project);
+        assert_eq!(step.0.name, OperatorName::Project);
         match self {
             Self::Refuse => OperatorFault::WrongBinding.into(),
             Self::RefuseAfterWriting | Self::RefuseAfterBorrowing => {
@@ -882,10 +882,7 @@ fn the_selected_binder_controls_preparation_before_a_recipe_is_cached() {
     let normal = bind(&graph, selected, &mut words.seeded(&seed)).unwrap();
     let ordinary = Index::index(normal.as_ref(), node);
     assert_eq!(
-        ordinary
-            .binding
-            .as_ref()
-            .map(|step| step.as_ref().as_ref().name),
+        ordinary.binding.as_ref().map(|step| step.as_ref().0.name),
         Some(OperatorName::Select)
     );
     // A failed binding remains latent until this source actually contributes rows.

@@ -28,7 +28,7 @@ use std::collections::HashMap;
 fn rollback(expander: &mut PackExpander<'_>, mark: &RollbackMark) {
     let step_limit = mark.step_count.0;
     let relation_limit = mark.relation_count.0;
-    let inner = expander.steps.as_mut();
+    let inner = &mut expander.steps.0;
     inner.calls.truncate(step_limit);
     inner.shapes.truncate(step_limit);
     inner.emitted.truncate(step_limit);
@@ -80,7 +80,7 @@ impl<I: Instruments, S: StateServicePort> PackServicePort for PackService<I, S> 
         file_inventory: RelationLookup,
     ) -> PackExpander<'a> {
         PackExpander {
-            steps: Steps::from(StepsInner {
+            steps: Steps(StepsInner {
                 calls: Vec::new(),
                 readers: Vec::new(),
                 inputs: Vec::new(),
@@ -114,7 +114,7 @@ impl<I: Instruments, S: StateServicePort> PackServicePort for PackService<I, S> 
     ) -> Result<ExpandedRule, ExpandedUnplanned> {
         match lowered {
             Ok(emit) => {
-                let inner = expander.steps.as_mut();
+                let inner = &mut expander.steps.0;
                 if rule.role == RuleRole::Emits
                     && let RuleEmit::Written(written) = &emit
                     && let Some(slot) = inner.emitted.get_mut(usize::from(written.step))
@@ -182,7 +182,7 @@ impl<I: Instruments, S: StateServicePort> PackServicePort for PackService<I, S> 
                 .scopes
                 .lookup_step(scope, emit_name)
                 .map_err(ExpandedFailure::Lowering)?;
-            let inner = expander.steps.as_ref();
+            let inner = &expander.steps.0;
             let emit_shape = inner
                 .shapes
                 .get(usize::from(emit_step))

@@ -44,39 +44,11 @@ pub enum FirstToken {
 
 /// Columnar preorder element table for one file, cleared and reused across files.
 #[derive(Debug, Default)]
-pub struct Elements(ElementsInner);
-
-impl AsRef<ElementsInner> for Elements {
-    #[inline]
-    fn as_ref(&self) -> &ElementsInner {
-        &self.0
-    }
-}
-
-impl AsMut<ElementsInner> for Elements {
-    #[inline]
-    fn as_mut(&mut self) -> &mut ElementsInner {
-        &mut self.0
-    }
-}
+pub struct Elements(pub(crate) ElementsInner);
 
 /// Write-only handle through which a syntax walk populates one file's `Elements` and `Symbols`.
 #[derive(Debug)]
-pub struct TableBuilder<'a>(BuilderEngine<'a>);
-
-impl<'a> From<BuilderEngine<'a>> for TableBuilder<'a> {
-    #[inline]
-    fn from(engine: BuilderEngine<'a>) -> Self {
-        Self(engine)
-    }
-}
-
-impl<'a> AsMut<BuilderEngine<'a>> for TableBuilder<'a> {
-    #[inline]
-    fn as_mut(&mut self) -> &mut BuilderEngine<'a> {
-        &mut self.0
-    }
-}
+pub struct TableBuilder<'a>(pub(crate) BuilderEngine<'a>);
 
 /// Read-only view of one file's element table paired with its source bytes and file identifier.
 #[derive(Clone, Copy, Debug)]

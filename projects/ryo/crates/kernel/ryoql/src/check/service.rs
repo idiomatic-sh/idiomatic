@@ -21,8 +21,8 @@ use crate::kind_conditions::interface::KindConditionsServicePort;
 use crate::linking::errors::{LinkFault, LinkingError};
 use crate::linking::interface::LinkingServicePort;
 use crate::linking::types::ImportTarget;
-use crate::linking::types::LinkRefusal;
 use crate::linking::types::LinkedCall;
+use crate::linking::types::{LinkFailure, LinkRefusal};
 use crate::observation_inputs::errors::ObservationInputsError;
 use crate::observation_inputs::interface::ObservationInputsServicePort;
 use crate::operation_shapes::constants as operation_shapes;
@@ -341,12 +341,13 @@ impl<
         let target = import.target.as_ref().map_err(Clone::clone)?;
         let linked = self.linking.link_call(source, import, span, parents)?;
         if linked.target != *target {
-            return Err(LinkingError::from(LinkRefusal {
+            return Err(LinkFailure::from(LinkRefusal {
                 source_id: source,
                 span,
                 trace: parents,
                 message: LinkFault::ChangedTarget,
-            }));
+            })
+            .0);
         }
         Ok(linked)
     }
@@ -453,12 +454,13 @@ impl<
             trace,
         } = *invocation;
         let fragment = state.fragments.get(source).ok_or_else(|| {
-            LinkingError::from(LinkRefusal {
+            LinkFailure::from(LinkRefusal {
                 source_id: source,
                 span: call.span,
                 trace,
                 message: format!("query module `{}` was not parsed", source.as_ref()),
             })
+            .0
         })?;
         let bound = self.binding.bind_arguments(
             state.root_parameters,

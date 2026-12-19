@@ -74,7 +74,7 @@ where
         end: Offset,
         decoded: NameText<'_>,
     ) {
-        let engine = builder.as_mut();
+        let engine = &mut builder.0;
         if engine.writing != TableWriting::Writes {
             return;
         }
@@ -83,7 +83,7 @@ where
         if engine.keep_decoded != DecodedRetention::Keep {
             return;
         }
-        let table = &mut engine.elements.as_mut().engine;
+        let table = &mut engine.elements.0.engine;
         let bytes = table.decoded_text.as_mut();
         let from = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         bytes.extend_from_slice(<&str>::from(decoded).as_bytes());
@@ -117,7 +117,7 @@ where
     }
 
     fn enter_node(&self, builder: &mut TableBuilder<'_>, kind: KindBits, start: Offset) {
-        let engine = builder.as_mut();
+        let engine = &mut builder.0;
         if engine.writing != TableWriting::Writes {
             return;
         }
@@ -129,26 +129,26 @@ where
             start,
             Symbol::NO_SYMBOL,
         );
-        engine.elements.as_mut().engine.open.push(OpenElement {
+        engine.elements.0.engine.open.push(OpenElement {
             position,
             next: ChildOrdinal::from(0_u32),
         });
     }
 
     fn leave_node(&self, builder: &mut TableBuilder<'_>, end: Offset) {
-        let engine = builder.as_mut();
+        let engine = &mut builder.0;
         if engine.writing != TableWriting::Writes {
             return;
         }
         let elements = &mut *engine.elements;
-        if let Some(open) = elements.as_mut().engine.open.pop() {
+        if let Some(open) = elements.0.engine.open.pop() {
             let current_end = u32::from(next_position(elements));
             let open_pos = u32::from(open.position);
             let below = Extent::from(current_end.saturating_sub(open_pos).saturating_sub(1_u32));
-            set_number(&mut elements.as_mut().size, open.position, below);
+            set_number(&mut elements.0.size, open.position, below);
             let flags = u16::from(self.reads.flags_at(elements, open.position));
             if flags & u16::from(Flags::IMPLIED) == 0_u16 {
-                set_number(&mut elements.as_mut().end, open.position, end);
+                set_number(&mut elements.0.end, open.position, end);
             }
         }
     }
@@ -173,11 +173,11 @@ where
         property: PropertyId,
         value: Arguments<'_>,
     ) -> FmtResult {
-        let engine = builder.as_mut();
+        let engine = &mut builder.0;
         if engine.writing != TableWriting::Writes {
             return Ok(());
         }
-        let table = &mut engine.elements.as_mut().engine;
+        let table = &mut engine.elements.0.engine;
         let Some(open) = table.open.last() else {
             return Ok(());
         };
@@ -230,7 +230,7 @@ where
                 clear_elements(elements);
                 self.table.clear_symbols(symbols);
                 let expected = <&[u8]>::from(source).len() / 2_usize;
-                let inner = elements.as_mut();
+                let inner = &mut elements.0;
                 inner.start.values.reserve(expected);
                 inner.end.values.reserve(expected);
                 inner.size.values.reserve(expected);
@@ -239,7 +239,7 @@ where
                 inner.kind.values.reserve(expected);
                 inner.flags.values.reserve(expected);
                 inner.text.values.reserve(expected);
-                TableBuilder::from(BuilderEngine {
+                TableBuilder(BuilderEngine {
                     keep_decoded: DecodedRetention::Keep,
                     elements,
                     symbols,
@@ -252,7 +252,7 @@ where
     }
 
     fn token(&self, builder: &mut TableBuilder<'_>, kind: KindBits, start: Offset, end: Offset) {
-        let engine = builder.as_mut();
+        let engine = &mut builder.0;
         if engine.writing != TableWriting::Writes {
             return;
         }
@@ -263,7 +263,7 @@ where
 
 /// Computes parent and sibling ordinal for the next element to be appended.
 fn place(elements: &mut Elements) -> ElementPlacement {
-    match elements.as_mut().engine.open.last_mut() {
+    match elements.0.engine.open.last_mut() {
         Some(top) => {
             let ordinal = top.next;
             top.next = ChildOrdinal::from(u32::from(ordinal).saturating_add(1_u32));
@@ -281,7 +281,7 @@ fn place(elements: &mut Elements) -> ElementPlacement {
 
 /// Storage assigns row positions. Opening and closing a subtree use the same physical extent.
 fn next_position(elements: &Elements) -> Position {
-    Position::from(u32::try_from(elements.as_ref().kind.values.len()).unwrap_or(u32::MAX))
+    Position::from(u32::try_from(elements.0.kind.values.len()).unwrap_or(u32::MAX))
 }
 
 /// Append all columns together and return the actual row index.
@@ -295,7 +295,7 @@ fn push(
 ) -> Position {
     let position = next_position(elements);
     let placement = place(elements);
-    let inner = elements.as_mut();
+    let inner = &mut elements.0;
     inner.kind.values.push(kind);
     inner.flags.values.push(flags);
     if inner.engine.expanded_from.is_none()
@@ -346,12 +346,12 @@ fn append_diagnostic(
     start: Offset,
     end: Offset,
 ) {
-    let engine = builder.as_mut();
+    let engine = &mut builder.0;
     if engine.writing != TableWriting::Writes {
         return;
     }
     record(
-        &mut engine.elements.as_mut().engine.diagnostics,
+        &mut engine.elements.0.engine.diagnostics,
         metadata,
         message,
         start,
@@ -362,7 +362,7 @@ fn append_diagnostic(
 /// Opens a grammar-implied node without claiming source bytes (`ryo_table::table::types::ByteSpan::NO_SPAN`).
 #[cfg(test)]
 pub(crate) fn enter_implied_node(builder: &mut TableBuilder<'_>, kind: KindBits) {
-    let engine = builder.as_mut();
+    let engine = &mut builder.0;
     if engine.writing != TableWriting::Writes {
         return;
     }
@@ -374,7 +374,7 @@ pub(crate) fn enter_implied_node(builder: &mut TableBuilder<'_>, kind: KindBits)
         ByteSpan::NO_SPAN.end,
         Symbol::NO_SYMBOL,
     );
-    engine.elements.as_mut().engine.open.push(OpenElement {
+    engine.elements.0.engine.open.push(OpenElement {
         position,
         next: ChildOrdinal::from(0_u32),
     });
@@ -425,7 +425,7 @@ fn clear_elements(elements: &mut Elements) {
     let retain_sparse = Count::from(RETAIN_SPARSE);
     let trigger_bytes = Count::from(TRIGGER_BYTES);
     let retain_bytes = Count::from(RETAIN_BYTES);
-    let inner = elements.as_mut();
+    let inner = &mut elements.0;
     #[cfg(test)]
     {
         clear_and_shrink_vec(&mut inner.engine.names, trigger_sparse, retain_sparse);

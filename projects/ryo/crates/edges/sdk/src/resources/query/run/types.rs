@@ -42,7 +42,7 @@ impl From<WorkerCount> for u32 {
     }
 }
 
-/// Converts a host parallelism [`Count`] into a positive [`WorkerCount`].
+/// Converts a host parallelism `Count` into a positive [`WorkerCount`].
 pub(crate) fn host_worker_count() -> WorkerCount {
     let raw = usize::from(connections::host_parallelism());
     WorkerCount::from(u32::try_from(raw).unwrap_or(u32::MAX).max(1_u32))
@@ -491,3 +491,7 @@ impl From<RunPoint> for PointName {
         }
     }
 }
+
+/// Validated `Runner::run` request carrying at least one query.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CheckedRunRequest(pub(super) RunRequest);

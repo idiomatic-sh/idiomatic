@@ -4,6 +4,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::PrefixSuspendDepth;
 use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
 use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
+use crate::run::concepts::inputs::schema::StorageTable;
 use crate::run::types::RunPhase;
 use crate::run::types::{FileBuffers, NodeRows, TableHandle, WorkerStorage};
 use crate::steps::schema::NodeAddress;
@@ -79,8 +80,11 @@ pub(crate) enum SlotReplacement {
     Overwritten,
 }
 
+/// Crate-internal wrapper for a checked [`BoundNode`] borrow resolved from [`NodeAddress`].
+pub(crate) struct ProgramNode<'a>(pub(crate) &'a BoundNode);
+
 /// A checked lookup keeps the plan borrow and never panics on an untrusted ordinal.
-impl<'a> TryFrom<(&'a PreparedProgram, NodeAddress)> for &'a BoundNode {
+impl<'a> TryFrom<(&'a PreparedProgram, NodeAddress)> for ProgramNode<'a> {
     type Error = OperatorFault;
 
     fn try_from(
@@ -90,6 +94,7 @@ impl<'a> TryFrom<(&'a PreparedProgram, NodeAddress)> for &'a BoundNode {
             .as_ref()
             .nodes
             .get(address.0)
+            .map(Self)
             .ok_or(OperatorFault::MissingInput)
     }
 }
@@ -97,18 +102,21 @@ impl<'a> TryFrom<(&'a PreparedProgram, NodeAddress)> for &'a BoundNode {
 /// A step keeps its declared scope until execution reaches the cross-file phase.
 pub(crate) struct NodePhase<'a>(pub(crate) &'a BoundNode, pub(crate) &'a RunPhase<'a>);
 
-impl From<NodePhase<'_>> for StepScope {
+/// Crate-internal wrapper for a [`StepScope`] resolved from [`NodePhase`].
+pub(crate) struct PhaseScope(pub(crate) StepScope);
+
+impl From<NodePhase<'_>> for PhaseScope {
     fn from(NodePhase(node, phase): NodePhase<'_>) -> Self {
-        match phase {
+        Self(match phase {
             RunPhase::File(_) => node.lifetime,
-            RunPhase::AfterLastFile(_) => Self::CrossFile,
-        }
+            RunPhase::AfterLastFile(_) => StepScope::CrossFile,
+        })
     }
 }
 
 impl<'a, S: Tables> From<(&'a FileBuffers<S>, PlanNodeId)> for NodeRows<S::Reader<'a>> {
     fn from((frame, node): (&'a FileBuffers<S>, PlanNodeId)) -> Self {
-        match <&NodeTable<_>>::from((&frame.scratch, node)) {
+        match StorageTable::from((&frame.scratch, node)).0 {
             NodeTable::Absent => Self::Absent,
             NodeTable::Empty => Self::Empty,
             NodeTable::Materialized(value) => Self::Materialized(frame.store.read(value.as_ref())),
@@ -118,7 +126,7 @@ impl<'a, S: Tables> From<(&'a FileBuffers<S>, PlanNodeId)> for NodeRows<S::Reade
 
 impl<S: Tables> From<(&FileBuffers<S>, PlanNodeId)> for NodeTable<S::Table> {
     fn from((frame, node): (&FileBuffers<S>, PlanNodeId)) -> Self {
-        match <&NodeTable<_>>::from((&frame.scratch, node)) {
+        match StorageTable::from((&frame.scratch, node)).0 {
             NodeTable::Absent => Self::Absent,
             NodeTable::Empty => Self::Empty,
             NodeTable::Materialized(value) => Self::Materialized(value.as_ref().clone()),

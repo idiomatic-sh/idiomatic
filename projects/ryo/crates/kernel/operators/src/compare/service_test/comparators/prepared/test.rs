@@ -83,7 +83,7 @@ fn replacement_owns_the_compiled_pattern_before_workers_start() {
         .binding
         .as_ref()
         .expect("owner bound before the first worker");
-    let BoundOperation::Pattern(Ok(pattern)) = &bound.as_ref().as_ref().data else {
+    let BoundOperation::Pattern(Ok(pattern)) = &bound.as_ref().0.data else {
         panic!("expected replacement pattern")
     };
     assert!(pattern.is_match("αα".as_bytes()));

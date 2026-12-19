@@ -10,7 +10,6 @@ pub(crate) trait QueryHeadingsOutboundPort: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns [`QueryHeadingsError::BlankQuery`] when the query is blank or [`QueryHeadingsError::Refused`]
-    /// when validation refuses the query.
+    /// Returns [`QueryHeadingsError::BlankQuery`] when the query is blank.
     fn headings(&self, query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError>;
 }

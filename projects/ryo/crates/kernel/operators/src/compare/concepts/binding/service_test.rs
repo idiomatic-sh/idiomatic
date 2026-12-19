@@ -15,6 +15,7 @@ use crate::compare::concepts::scalar_evaluation::service_test::CellWorker;
 use crate::compare::concepts::scalar_literals::interface::ScalarLiteralsServicePort as _;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort as _;
 use crate::compare::schema::ScalarCell;
+use crate::compare::types::BuiltScalar;
 use crate::compare::types::{AnswerScope, BoundComparison, BoundPredicate, PlanNumber};
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, Membership,
@@ -435,7 +436,7 @@ impl<C: ScalarDispatchServicePort + GlobCompilerServicePort, Words: InternServic
                 .glob_compiler()
                 .compile_globs(patterns.iter().map(|pattern| GlobText(pattern.as_ref())));
             Ok(Scalar::Test(
-                BoundComparison::from(BoundPredicate::Globs(program)),
+                BoundComparison(BoundPredicate::Globs(program)),
                 Box::new(self.bind_pure(left, shapes, aliases.clone(), symbols, admission)?),
                 AnswerScope::Shared,
             ))
@@ -590,7 +591,7 @@ impl<C: ScalarDispatchServicePort + GlobCompilerServicePort, Words: InternServic
                         admission,
                     )?);
                 }
-                Scalar::from(MembershipList {
+                BuiltScalar::from(MembershipList {
                     subject: left,
                     items: bound_items,
                     membership: if matches!(expr, PlanExpression::NotIn(_)) {
@@ -599,6 +600,7 @@ impl<C: ScalarDispatchServicePort + GlobCompilerServicePort, Words: InternServic
                         Membership::Inside
                     },
                 })
+                .0
             }
             PlanExpression::Call(expression) => {
                 return self.bind_pure_call(expression, shapes, &aliases, symbols, admission);

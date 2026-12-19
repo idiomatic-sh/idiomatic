@@ -13,6 +13,7 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundSource, Producer, TreeForm};
 use crate::run::concepts::input_reader::interface::InputReaderServicePort;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
+use crate::run::concepts::inputs::schema::StorageTable;
 use crate::run::concepts::native_rows::interface::NativeRowsServicePort as _;
 use crate::run::concepts::native_tables::interface::{NativeReadPolicy, NativeTablesServicePort};
 use crate::run::concepts::native_tables::schema::NativeProjection;
@@ -233,7 +234,7 @@ impl<
                 "reading PlanNodeId({producer:?}) after static release in same file"
             );
         }
-        let result = match <&NodeTable<_>>::from((&run.buffers.scratch, producer)) {
+        let result = match StorageTable::from((&run.buffers.scratch, producer)).0 {
             NodeTable::Materialized(value) => value.as_ref().clone(),
             NodeTable::Absent => return Err(OperatorFault::NotRun),
             NodeTable::Empty => {

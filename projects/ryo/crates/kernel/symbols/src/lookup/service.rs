@@ -320,11 +320,9 @@ impl From<&SlotBounds> for BoundaryCount {
 }
 
 /// Count the visible prefix and all slots in the newly published segment.
-impl From<&SymbolSlots> for VisibleSlots {
-    fn from(slots: &SymbolSlots) -> Self {
-        let length = BoundaryCount::from(&slots.boundaries).0.saturating_sub(1);
-        Self(u64::from(u32::from(slots.first)) + u64::try_from(length).unwrap_or(u64::MAX))
-    }
+fn visible_slots(slots: &SymbolSlots) -> VisibleSlots {
+    let length = BoundaryCount::from(&slots.boundaries).0.saturating_sub(1);
+    VisibleSlots(u64::from(u32::from(slots.first)) + u64::try_from(length).unwrap_or(u64::MAX))
 }
 
 impl<I: Instruments, H: HistoryServicePort> LookupServicePort for LookupService<I, H> {
@@ -388,7 +386,7 @@ impl From<DictionaryView<'_>> for TextCount {
         }
         match view.prefix.0.as_ref() {
             SymbolSnapshot::Empty => TextCount::from(0),
-            SymbolSnapshot::Packed(slots) => TextCount::from(VisibleSlots::from(slots.as_ref()).0),
+            SymbolSnapshot::Packed(slots) => TextCount::from(visible_slots(slots.as_ref()).0),
             SymbolSnapshot::Persistent { count, .. } | SymbolSnapshot::Paired { count, .. } => {
                 *count
             }

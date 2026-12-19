@@ -11,7 +11,8 @@ use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServi
 use crate::kernels::concepts::band_paths::types::PairContext;
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort as _;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
-use crate::kernels::concepts::flat_eval::schema::{FlatVerdict, ScanFilter};
+use crate::kernels::concepts::flat_eval::schema::FlatVerdict;
+use crate::kernels::concepts::flat_eval::schema::SelectionFilter;
 use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
@@ -427,7 +428,7 @@ where
         let (mut empty_emit, mut last_hit) = (EmptyEmit::NoneYet, RowHit::Miss);
         let policies = self.policies;
         let compiler = Compiler::<B, _>::from((policies.flat(), columns.as_slice()));
-        let filter = ScanFilter::from((select, inputs.len().into(), spec.bucketed[0]));
+        let filter = SelectionFilter::from((select, inputs.len().into(), spec.bucketed[0])).0;
         let plan = compiler.plan_select_scan(filter);
         let request = CandidatePlan {
             candidates: plan.candidates,

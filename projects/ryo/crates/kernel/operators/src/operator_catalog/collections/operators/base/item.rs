@@ -2,6 +2,7 @@
 use super::super::interface::OperatorsItem;
 use super::types::BaseWriter;
 use crate::frame_owner::types::FrameLoan;
+use crate::kernel_prepare::types::BuiltStep;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
@@ -46,7 +47,7 @@ impl OperatorsItem for BaseItem<'_> {
             return Err(OperatorFault::ShapeMismatch);
         }
         Ok(SelectedRecipe::Ready(
-            (self.name(), BoundOperation::Read).into(),
+            BuiltStep::from((self.name(), BoundOperation::Read)).0,
         ))
     }
 }

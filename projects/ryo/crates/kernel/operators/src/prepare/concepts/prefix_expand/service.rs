@@ -6,6 +6,7 @@ use crate::operands::types::{CountedRows, OptionalColumn};
 use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::types::{ExtendArguments, OperatorCall};
 use crate::prepare::concepts::prefix::schema::BuiltPattern;
+use crate::prepare::concepts::prefix::schema::FilterChainState;
 use crate::prepare::concepts::prefix::schema::FilterInput;
 use crate::prepare::concepts::prefix::schema::SingleNode;
 use crate::prepare::concepts::prefix::schema::{
@@ -172,7 +173,7 @@ fn compile_group_count(prev: &ChainState, bound: &BoundNode) -> Option<ChainStat
     let parent_state = prev.regs.get(usize::from(parent_reg.0))?.clone();
     let child_state = prev.regs.get(usize::from(child_reg.0))?;
     let child_check = Option::<NodeCheck>::from(child_state)?;
-    let upstream = ChainState::from(FilterInput(prev));
+    let upstream = FilterChainState::from(FilterInput(prev)).0;
     let mut upstream_text_kinds = upstream.upstream_text_kinds;
     let upstream_text_fields = upstream.upstream_text_fields;
     let mut upstream_all_spans = upstream.upstream_all_spans;
@@ -301,7 +302,7 @@ impl<
             return None;
         }
         let step = bound.binding.as_ref()?;
-        let BoundOperation::Pattern(Ok(regex)) = &step.as_ref().as_ref().data else {
+        let BoundOperation::Pattern(Ok(regex)) = &step.as_ref().0.data else {
             return None;
         };
         let source_shape = bound.source_shapes.first()?;
@@ -333,7 +334,7 @@ impl<
             };
         }
         let pred_id = Option::from(self.predicates.intern_span_regex(compiler, regex))?;
-        let mut next = ChainState::from(FilterInput(prev));
+        let mut next = FilterChainState::from(FilterInput(prev)).0;
         let reg = next.regs.get_mut(usize::from(span_reg.0))?;
         reg.expr = reg.expr.clone() & CompiledExpr::Atom(PrefixAtom::SpanRegex(pred_id));
         next.mode = PrefixMaterializeMode::Fallback;
@@ -603,7 +604,7 @@ impl<
                     .map(|chain| StepResult::Single(Box::new(chain))),
                 OperatorCall::Project(_) => {
                     let BoundOperation::Columns(col_ordinals) =
-                        &bound.binding.as_ref()?.as_ref().as_ref().data
+                        &bound.binding.as_ref()?.as_ref().0.data
                     else {
                         return None;
                     };

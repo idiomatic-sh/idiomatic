@@ -53,7 +53,7 @@ fn check(service: &impl ClassifyServicePort) {
         ),
         [Locality::Local; 2]
     );
-    let BaseUse::Catalog { scope, .. } = &mut expanded.steps.as_mut().bases[0][0] else {
+    let BaseUse::Catalog { scope, .. } = &mut expanded.steps.0.bases[0][0] else {
         panic!("expected native base")
     };
     *scope = RowScope::Project;

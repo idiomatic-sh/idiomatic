@@ -197,7 +197,7 @@ fn is_file_hosted(steps: &Steps, step: StepNumber) -> HostedFileColumns {
 
 /// Report whether every base in `steps` is project-held, hosted, or `filesystem.file`.
 fn all_bases_scope_only(steps: &Steps) -> ScopeOnly {
-    let file_inventory = steps.as_ref().file_inventory;
+    let file_inventory = steps.0.file_inventory;
     let mut saw_base = Presence::Absent;
     for place in 0..steps[..].len() {
         for base in &steps[BaseUses(StepNumber::from(place))] {

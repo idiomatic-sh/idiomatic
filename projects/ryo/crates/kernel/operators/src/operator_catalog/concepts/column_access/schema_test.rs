@@ -1,7 +1,7 @@
 //! Verify the complete projection before a destination can truncate its iterators.
 use super::interface::ColumnAccessServicePort as _;
 use super::schema::WholeColumns;
-use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
+use crate::operator_catalog::concepts::row_write::schema::InternalRow;
 use crate::test_tables::TestTable;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::schema::Shape;
@@ -24,7 +24,7 @@ fn projection_preserves_each_field_kind_and_exact_width() {
     let columns = reader.all_columns().unwrap();
     let original = columns.as_ref().as_ptr();
     {
-        let row = ProjectedRow::from((&columns, 0.into()));
+        let row = InternalRow::from((&columns, 0.into())).0;
         assert_eq!(columns.as_ref().len(), 2);
         assert_eq!(
             row.kinds.collect::<Vec<_>>(),
@@ -60,10 +60,10 @@ fn check(
     kind: CellKind,
     expected: u64,
 ) {
-    let row = ProjectedRow::from((columns, 0.into()));
+    let row = InternalRow::from((columns, 0.into())).0;
     assert_eq!(row.kinds.collect::<Vec<_>>(), [kind]);
     assert_eq!(row.values.map(u64::from).collect::<Vec<_>>(), [expected]);
-    let extended = ProjectedRow::from((columns, 0.into(), CellKind::Flag, 1.into()));
+    let extended = InternalRow::from((columns, 0.into(), CellKind::Flag, 1.into())).0;
     assert_eq!(extended.kinds.collect::<Vec<_>>(), [kind, CellKind::Flag]);
     assert_eq!(
         extended.values.map(u64::from).collect::<Vec<_>>(),

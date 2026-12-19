@@ -14,7 +14,7 @@ fn single_source_has_no_seed_projection() {
         panic!("expected select")
     };
     let step = bound.binding.as_ref().expect("bound selection");
-    let BoundOperation::Select(_) = &step.as_ref().as_ref().data else {
+    let BoundOperation::Select(_) = &step.as_ref().0.data else {
         panic!("expected selection")
     };
     assert!(

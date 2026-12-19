@@ -205,7 +205,7 @@ fn check(service: &impl OriginServicePort) {
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     });
-    let steps = Steps::from(StepsInner {
+    let steps = Steps(StepsInner {
         calls: vec![cyclic_select],
         readers: vec![vec![StepNumber::from(0_usize)]],
         inputs: vec![vec![StepNumber::from(0_usize), StepNumber::from(0_usize)]],

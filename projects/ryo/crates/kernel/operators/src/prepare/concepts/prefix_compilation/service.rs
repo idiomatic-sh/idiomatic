@@ -91,7 +91,7 @@ fn compile_union(
         return None;
     }
     let step = bound.binding.as_ref()?;
-    let BoundOperation::Columns(column_mappings) = &step.as_ref().as_ref().data else {
+    let BoundOperation::Columns(column_mappings) = &step.as_ref().0.data else {
         return None;
     };
     let out_cols = bound.shape.as_ref();
@@ -297,8 +297,7 @@ impl<
         match &bound.call {
             OperatorCall::Base(_) if clean => compile_base_step(bound).map(single_step),
             OperatorCall::Select(args) if args.count == CountMark::Unmarked => {
-                let BoundOperation::Select(selection) =
-                    &bound.binding.as_ref()?.as_ref().as_ref().data
+                let BoundOperation::Select(selection) = &bound.binding.as_ref()?.as_ref().0.data
                 else {
                     return None;
                 };

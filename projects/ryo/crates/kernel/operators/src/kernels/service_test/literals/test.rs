@@ -33,7 +33,7 @@ struct LiteralIds(Vec<Vec<u32>>);
 
 impl From<PreparedStep> for LiteralIds {
     fn from(step: PreparedStep) -> Self {
-        assert_eq!(step.as_ref().name, OperatorName::Rows);
+        assert_eq!(step.0.name, OperatorName::Rows);
         let BoundOperation::Rows(rows) = step.0.data else {
             panic!("literal rows require a dictionary binding")
         };

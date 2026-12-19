@@ -231,6 +231,8 @@ pub struct BareWord<'i>(pub &'i str);
 
 /// Half-open source interval from a successful grammar production.
 pub(crate) struct SourceExtent(pub(crate) Range<usize>);
+/// Crate-internal wrapper for a [`QuerySpan`] converted from [`SourceExtent`].
+pub(crate) struct ParsedSpan(pub(crate) QuerySpan);
 
 /// A word of the grammar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

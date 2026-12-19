@@ -13,11 +13,15 @@ use crate::compare::schema::WorkerFork;
 use crate::compare::schema::{GlobPatternList, PatternBytes, PatternCache};
 use crate::compare::types::{BoundComparison, BoundPredicate, Function, LiteralText, Scalar};
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
-use crate::kernel_prepare::types::{BinderId, CompileScopeId, PreparedStep, ScopeSequence};
+use crate::kernel_prepare::types::{
+    BinderId, BuiltStep, CompileScopeId, PreparedStep, ScopeSequence,
+};
 use crate::kernels::concepts::recipe::interface::RecipeServicePort;
 use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepRecipe};
 use crate::kernels::concepts::select_uniqueness::{
-    interface::SelectUniquenessServicePort, schema::BoundProjectionFacts, types::RowDelivery,
+    interface::SelectUniquenessServicePort,
+    schema::{BoundProjection, BoundProjectionFacts},
+    types::RowDelivery,
 };
 use crate::kernels::concepts::selection_access::{
     interface::SelectionAccessServicePort,
@@ -72,12 +76,12 @@ fn all_selected_columns(shapes: &[&Shape]) -> Result<Vec<Scalar>, OperatorFault>
     Ok(fields)
 }
 
-/// Package a bound operation into a `PreparedStep` with graph or worker scope.
-impl From<(OperatorName, BoundOperation)> for PreparedStep {
+/// Package a bound operation into a `BuiltStep` with graph or worker scope.
+impl From<(OperatorName, BoundOperation)> for BuiltStep {
     fn from((name, data): (OperatorName, BoundOperation)) -> Self {
         let worker_scoped = matches!(&data, BoundOperation::Pattern(Ok(_)))
             || matches!(&data, BoundOperation::Select(sel) if Option::<&BoundComparison>::from(sel).is_some());
-        Self(StepRecipe {
+        Self(PreparedStep(StepRecipe {
             name,
             scope: if worker_scoped {
                 RecipeScope::Worker
@@ -85,7 +89,7 @@ impl From<(OperatorName, BoundOperation)> for PreparedStep {
                 RecipeScope::Graph
             },
             data,
-        })
+        }))
     }
 }
 
@@ -100,8 +104,8 @@ fn fork_worker_binding(
     let existing = bound
         .binding
         .as_ref()
-        .filter(|step| step.as_ref().as_ref().scope == RecipeScope::Worker)
-        .map(|step| &step.as_ref().as_ref().data);
+        .filter(|step| step.as_ref().0.scope == RecipeScope::Worker)
+        .map(|step| &step.as_ref().0.data);
     Ok(match existing {
         Some(BoundOperation::Select(selection)) => {
             Some(BoundOperation::Select(WorkerFork(selection).into()))
@@ -227,12 +231,12 @@ impl<C, I, Binder, Select, Uniqueness, Ops>
                 entry
                     .clone()
                     .map(BoundPredicate::Regex)
-                    .map(BoundComparison::from)
+                    .map(BoundComparison)
             }),
             Function::GlobAny => cache
                 .single_globs
                 .get(bytes)
-                .map(|globs| Ok(BoundComparison::from(BoundPredicate::Globs(globs.clone())))),
+                .map(|globs| Ok(BoundComparison(BoundPredicate::Globs(globs.clone())))),
             Function::Camel
             | Function::Concat
             | Function::EndsWith
@@ -271,7 +275,7 @@ impl<C, I, Binder, Select, Uniqueness, Ops>
         match function {
             Function::Matches => {
                 let stored = match compiled {
-                    Ok(bound) => match bound.as_ref() {
+                    Ok(bound) => match &bound.0 {
                         BoundPredicate::Regex(re) => Some(Ok(re.clone())),
                         BoundPredicate::Prefix(_)
                         | BoundPredicate::Suffix(_)
@@ -289,7 +293,7 @@ impl<C, I, Binder, Select, Uniqueness, Ops>
             }
             Function::GlobAny => {
                 if let Ok(bound) = compiled
-                    && let BoundPredicate::Globs(globs) = bound.as_ref()
+                    && let BoundPredicate::Globs(globs) = &bound.0
                 {
                     let _prior = cache
                         .single_globs
@@ -328,7 +332,7 @@ impl<C, I, Binder, Select, Uniqueness, Ops>
             .cache
             .multi_globs
             .get(patterns)
-            .map(|globs| BoundComparison::from(BoundPredicate::Globs(globs.clone())))
+            .map(|globs| BoundComparison(BoundPredicate::Globs(globs.clone())))
     }
 
     /// Store a compiled multi-pattern glob set inside the per-prepare cache.
@@ -342,7 +346,7 @@ impl<C, I, Binder, Select, Uniqueness, Ops>
             return;
         };
         if let Ok(bound) = compiled
-            && let BoundPredicate::Globs(globs) = bound.as_ref()
+            && let BoundPredicate::Globs(globs) = &bound.0
         {
             let mut guard = self
                 .compile_caches
@@ -434,10 +438,7 @@ where
                     );
                 }
 
-                Ok(PreparedStep::from((
-                    OperatorName::Rows,
-                    BoundOperation::Rows(rows.into()),
-                )))
+                Ok(BuiltStep::from((OperatorName::Rows, BoundOperation::Rows(rows.into()))).0)
             }
         }
     }
@@ -497,7 +498,10 @@ impl<
             condition: &condition,
             values: &values,
         };
-        let multiplicity = match self.uniqueness.select_multiplicity(projection.into()) {
+        let multiplicity = match self
+            .uniqueness
+            .select_multiplicity(BoundProjection::from(projection).0)
+        {
             RowDelivery::All => Multiplicity::All,
             RowDelivery::Distinct => Multiplicity::Distinct,
         };
@@ -664,12 +668,12 @@ where
                 self.bind_select(program, node, scope, arguments, inputs, symbols)
             } else {
                 let step = self.bind_item(operation, inputs, symbols)?;
-                if step.as_ref().name != name {
+                if step.0.name != name {
                     return Err(OperatorFault::WrongBinding);
                 }
                 return Ok(step);
             };
-            Ok(PreparedStep::from((name, data?)))
+            Ok(BuiltStep::from((name, data?)).0)
         };
         if matches!(operation, Call::Select(_)) {
             // Track the vocabulary available for kind predicates at selection binding.
@@ -711,6 +715,6 @@ impl<S: Tables> Debug for KernelRun<'_, S> {
 
 impl From<&PreparedStep> for OperatorName {
     fn from(step: &PreparedStep) -> Self {
-        step.as_ref().name
+        step.0.name
     }
 }

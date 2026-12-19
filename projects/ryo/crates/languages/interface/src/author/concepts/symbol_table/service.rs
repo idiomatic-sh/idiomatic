@@ -82,7 +82,7 @@ impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTable
             .into(),
             || {
                 let start_index = usize::from(start);
-                let engine = symbols.as_mut();
+                let engine = &mut symbols.0;
                 if start_index < usize::from(engine.committed) {
                     return Symbol::NO_SYMBOL;
                 }
@@ -119,7 +119,7 @@ impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTable
         let retain_syms = Count::from(RETAIN_SYMBOLS);
         let trigger_sparse = Count::from(TRIGGER_SPARSE_SYMBOLS);
         let retain_sparse = Count::from(RETAIN_SPARSE_SYMBOLS);
-        let engine = symbols.as_mut();
+        let engine = &mut symbols.0;
         engine.committed = Count::from(0_usize);
         clear_and_shrink_vec(&mut engine.start, trigger_syms, retain_syms);
         clear_and_shrink_vec(&mut engine.end, trigger_syms, retain_syms);
@@ -154,7 +154,7 @@ impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTable
                 stringify!(SymbolTableService.intern_derived)
             )
             .into(),
-            || derive(symbols.as_mut(), source, text),
+            || derive(&mut symbols.0, source, text),
         )
     }
 
@@ -163,7 +163,7 @@ impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTable
         let cross = u32::from(PlaceNumber::CROSS_PLACE);
         if number & cross != 0_u32 {
             let at = usize::try_from(number & !cross).unwrap_or(usize::MAX);
-            let engine = across.as_ref();
+            let engine = &across.0;
             if engine.storage.get(at) != Some(&SymbolStorage::Derived) {
                 return PlaceLookup::NoCrossFilePlace;
             }
@@ -193,7 +193,7 @@ impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTable
             SymbolMeaning::Word(text) => return SymbolText::Text(text),
             SymbolMeaning::Unassigned | SymbolMeaning::Unknown(_) => return SymbolText::NoBytes,
             SymbolMeaning::Name => {
-                let Some(bytes) = bytes_of(symbols.as_ref(), source, symbol) else {
+                let Some(bytes) = bytes_of(&symbols.0, source, symbol) else {
                     return SymbolText::NoBytes;
                 };
                 bytes
@@ -216,7 +216,7 @@ impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTable
         number: KindBits,
         text: NameText<'_>,
     ) -> Symbol {
-        let engine = symbols.as_mut();
+        let engine = &mut symbols.0;
         let at = usize::from(u16::from(number));
         if let Some(known) = engine
             .vocabulary
@@ -279,7 +279,7 @@ pub(crate) fn hash_of_symbol(engine: &SymbolsEngine, symbol: Symbol) -> Option<T
 #[cfg(test)]
 #[must_use = "discarding the name drops the cross-file symbol reference"]
 pub(super) fn name_made_across(symbols: &Symbols, symbol: Symbol) -> Option<Name> {
-    let engine = symbols.as_ref();
+    let engine = &symbols.0;
     let Ok(at) = usize::try_from(u32::from(symbol)) else {
         return None;
     };
@@ -361,7 +361,7 @@ fn intern(symbols: &mut Symbols, source: ByteSlice<'_>, start: Offset, end: Offs
     let text = ByteSlice::from(bytes);
     let hash = hash_of(text);
     find_or_add_hashed(
-        symbols.as_mut(),
+        &mut symbols.0,
         source,
         text,
         hash,
@@ -401,7 +401,7 @@ pub(crate) fn name_of(
     arena: &mut Bytes,
     places: &mut Vec<NamePlace>,
 ) -> Option<Name> {
-    let engine = symbols.as_ref();
+    let engine = &symbols.0;
     let bytes = bytes_of(engine, source, symbol)?;
     let hash = hash_of_symbol(engine, symbol)?;
     let Ok(number) = u32::try_from(places.len()) else {

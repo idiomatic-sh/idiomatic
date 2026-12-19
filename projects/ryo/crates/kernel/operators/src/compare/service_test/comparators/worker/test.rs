@@ -160,7 +160,7 @@ pub(in super::super) fn measured(
     let bound = worker.worker.frame().scratch.steps[0]
         .as_ref()
         .expect("retained step");
-    let BoundOperation::Select(selection) = &bound.as_ref().as_ref().data else {
+    let BoundOperation::Select(selection) = &bound.as_ref().0.data else {
         panic!("expected select")
     };
     let predicate = if let Scalar::Not(inner) = &selection.condition {
@@ -257,7 +257,7 @@ fn retains_base_dictionary_verdicts_across_files_and_truncates_file_local_ids() 
     work.worker.ended();
     // File-local pages are cleared at `ended()`, while base pages remain populated.
     let step = work.worker.frame().scratch.steps[0].as_ref().unwrap();
-    let BoundOperation::Select(select) = &step.as_ref().as_ref().data else {
+    let BoundOperation::Select(select) = &step.as_ref().0.data else {
         panic!("expected select")
     };
     let Scalar::Test(_, _, AnswerScope::Worker(slot)) = &select.condition else {
@@ -333,7 +333,7 @@ fn worker_fork_preserves_the_glob_but_leaves_its_answer_slot_with_the_source() {
     assert_eq!(kept(&mut work).len(), 3);
     let scratch = &work.worker.frame().scratch;
     let step = scratch.steps[0].as_ref().unwrap();
-    let BoundOperation::Select(source) = &step.as_ref().as_ref().data else {
+    let BoundOperation::Select(source) = &step.as_ref().0.data else {
         panic!("expected a bound select")
     };
     let fork = Selection::from(WorkerFork(source));
@@ -355,7 +355,7 @@ fn answer_pages_store_compact_2bit_verdicts_without_copying_spellings() {
     let mut work = worker(&["frog", "frog", "toad"], "*o*");
     let _rows = kept(&mut work);
     let step = work.worker.frame().scratch.steps[0].as_ref().unwrap();
-    let BoundOperation::Select(select) = &step.as_ref().as_ref().data else {
+    let BoundOperation::Select(select) = &step.as_ref().0.data else {
         panic!("expected an actual select")
     };
     let Scalar::Test(_, _, AnswerScope::Worker(slot)) = select.condition else {

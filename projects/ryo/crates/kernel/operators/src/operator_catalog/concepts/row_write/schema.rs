@@ -28,8 +28,11 @@ impl<A: ExactSizeIterator, B: ExactSizeIterator<Item = A::Item>> ExactSizeIterat
 {
 }
 
+/// Crate-internal wrapper keeping private iterator `From` impls off public [`ProjectedRow`].
+pub(crate) struct InternalRow<K, V>(pub(crate) ProjectedRow<K, V>);
+
 impl<K, V, S, T> From<(ProjectedRow<K, V>, ProjectedRow<S, T>)>
-    for ProjectedRow<JoinedFields<K, S>, JoinedFields<V, T>>
+    for InternalRow<JoinedFields<K, S>, JoinedFields<V, T>>
 where
     K: ExactSizeIterator<Item = CellKind>,
     S: ExactSizeIterator<Item = CellKind>,
@@ -51,9 +54,9 @@ where
             prefix.kinds.len().checked_add(suffix.kinds.len()).is_some(),
             "projected width must fit in usize"
         );
-        Self {
+        Self(ProjectedRow {
             kinds: JoinedFields(prefix.kinds.chain(suffix.kinds)),
             values: JoinedFields(prefix.values.chain(suffix.values)),
-        }
+        })
     }
 }

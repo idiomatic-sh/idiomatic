@@ -74,7 +74,7 @@ where
     pub(super) partial_presence: PartialPresence,
 }
 
-/// Parameters passed to [`super::service::EvaluateService::publish_emit_answer`] for locating,
+/// Parameters passed to `EvaluateService::publish_emit_answer` for locating,
 /// memoizing, and publishing one rule's emit table.
 #[derive(Debug)]
 pub struct PublishRequest<'a, S>

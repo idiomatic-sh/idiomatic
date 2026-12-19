@@ -30,28 +30,25 @@ impl<I: Instruments> LogicalProgramService<I> {
 
 impl<I: Instruments> LogicalProgramServicePort for LogicalProgramService<I> {
     fn reserve_logical(&self, program: &mut LogicalProgram<'_>, capacity: LogicalCapacity) {
-        let inner = program.as_mut();
+        let inner = &mut program.0;
         inner.sources.reserve_exact(usize::from(capacity.sources));
         inner.nodes.reserve_exact(usize::from(capacity.nodes));
         inner.subjects.reserve_exact(usize::from(capacity.nodes));
         inner.emits.reserve_exact(usize::from(capacity.emits));
     }
     fn input<'p>(&self, program: &mut LogicalProgram<'p>, source: PlanInput<'p>, shape: Shape) {
-        program
-            .as_mut()
-            .sources
-            .push(DeclaredInput { source, shape });
+        program.0.sources.push(DeclaredInput { source, shape });
     }
     fn node<'p>(&self, program: &mut LogicalProgram<'p>, node: LogicalNode<'p>) -> PlanNodeId {
-        let ordinal = program.as_ref().nodes.len();
+        let ordinal = program.0.nodes.len();
         let id = PlanNodeId::from(u32::try_from(ordinal).unwrap_or(u32::MAX));
         assert_eq!(
             NodeAddress::from(id).0,
             ordinal,
             "operator plan node ordinal exceeds u32"
         );
-        program.as_mut().nodes.push(node);
-        program.as_mut().subjects.push(SubjectScope::AllRows);
+        program.0.nodes.push(node);
+        program.0.subjects.push(SubjectScope::AllRows);
         id
     }
     fn emit(
@@ -61,19 +58,16 @@ impl<I: Instruments> LogicalProgramServicePort for LogicalProgramService<I> {
         node: PlanNodeId,
         column: ColumnNumber,
     ) {
-        program
-            .as_mut()
-            .emits
-            .push(RuleOutput { rule, node, column });
+        program.0.emits.push(RuleOutput { rule, node, column });
     }
     fn subject(&self, program: &mut LogicalProgram<'_>, node: PlanNodeId, scope: SubjectScope) {
-        *IndexMut::index_mut(&mut program.as_mut().subjects, NodeAddress::from(node).0) = scope;
+        *IndexMut::index_mut(&mut program.0.subjects, NodeAddress::from(node).0) = scope;
     }
     fn capture_logical(&self, program: &LogicalProgram<'_>) -> OwnedLogicalProgram {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::capture_logical)).into(),
             || {
-                let inner = program.as_ref();
+                let inner = &program.0;
                 let mut calls = Vec::with_capacity(inner.nodes.len());
                 let mut node_inputs = Vec::with_capacity(inner.nodes.len());
                 let mut scopes = Vec::with_capacity(inner.nodes.len());

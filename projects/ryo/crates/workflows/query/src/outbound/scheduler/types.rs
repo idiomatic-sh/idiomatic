@@ -103,7 +103,7 @@ impl Display for JobNumber {
     }
 }
 
-/// Ordered results returned by [`super::interface::SchedulerOutboundPort::spread`].
+/// Ordered results returned by [`super::interface::SchedulerOutboundPort`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Spread<T> {
     /// One answer per submitted job, in deterministic job-index order.

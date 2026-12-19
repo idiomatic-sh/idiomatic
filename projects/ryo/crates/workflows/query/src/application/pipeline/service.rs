@@ -1447,7 +1447,7 @@ impl<E: PipelineEnv, O: SlotObserverSessionServicePort> SlotProjectReader<'_, E,
         }
     }
 
-    /// Runs the parallel worker shard and giant-file drain loops over a prepared [`SharedScan`].
+    /// Runs the parallel worker shard and giant-file drain loops over a prepared `SharedScan`.
     fn dispatch_scan_workers<'p>(
         &self,
         inputs: &ScanShardContext<'_, <E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
@@ -4216,7 +4216,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         })
     }
 
-    /// Maps a load-time [`ryo_programs::RefusedRule`] to its [`PipelineError`].
+    /// Maps a load-time [`RefusedRule`] to its [`PipelineError`].
     fn map_rule_refusal(
         &self,
         slot: &AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>,

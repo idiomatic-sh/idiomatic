@@ -1407,12 +1407,16 @@ impl From<RowsCount> for CountName {
 // Boundary conversions between inbound DTOs and internal layer types
 // ---------------------------------------------------------------------------
 
-impl From<Port> for FailedPort {
+/// Crate-internal projection wrapper keeping internal `From` impls off public boundary types.
+#[derive(Debug)]
+pub(super) struct Boundary<T>(pub(super) T);
+
+impl From<Port> for Boundary<FailedPort> {
     fn from(value: Port) -> Self {
-        match value {
-            Port::Corpus => Self::Corpus,
-            Port::Memory => Self::Memory,
-        }
+        Self(match value {
+            Port::Corpus => FailedPort::Corpus,
+            Port::Memory => FailedPort::Memory,
+        })
     }
 }
 
@@ -1422,7 +1426,7 @@ impl From<Count> for QueryNumber {
     }
 }
 
-impl From<RoundTally> for QueryRoundTally {
+impl From<RoundTally> for Boundary<QueryRoundTally> {
     fn from(tally: RoundTally) -> Self {
         let mut reasons = BTreeMap::new();
         for (reason, count) in tally.reasons {
@@ -1432,7 +1436,7 @@ impl From<RoundTally> for QueryRoundTally {
             );
         }
         let failed = QueryNumber::from(tally.refused);
-        Self {
+        Self(QueryRoundTally {
             calls: QueryNumber::from(tally.calls),
             requests: QueryNumber::from(tally.requests),
             failed_calls: failed,
@@ -1459,25 +1463,25 @@ impl From<RoundTally> for QueryRoundTally {
             step_runs: QueryNumber::from(tally.step_runs),
             nodes_made: QueryNumber::from(tally.nodes_made),
             reasons,
-        }
+        })
     }
 }
 
-impl From<CachePersistence> for QueryCachePersistence {
+impl From<CachePersistence> for Boundary<QueryCachePersistence> {
     fn from(value: CachePersistence) -> Self {
-        match value {
-            CachePersistence::Active => Self::Active,
-            CachePersistence::Discard => Self::Discard,
-        }
+        Self(match value {
+            CachePersistence::Active => QueryCachePersistence::Active,
+            CachePersistence::Discard => QueryCachePersistence::Discard,
+        })
     }
 }
 
-impl From<KeptEntry> for QueryKeptScope {
+impl From<KeptEntry> for Boundary<QueryKeptScope> {
     fn from(value: KeptEntry) -> Self {
-        Self {
+        Self(QueryKeptScope {
             key: QueryScopeKey(value.key.into()),
             payload: Bytes::from(value.scope.whole.as_ref().to_vec()),
-        }
+        })
     }
 }
 
@@ -1518,104 +1522,115 @@ impl From<QueryFlag> for FlagState {
     }
 }
 
-impl From<FlagState> for QueryFlag {
+impl From<FlagState> for Boundary<QueryFlag> {
     fn from(value: FlagState) -> Self {
-        match value {
-            FlagState::Raised => Self::Raised,
-            FlagState::Lowered => Self::Lowered,
-        }
+        Self(match value {
+            FlagState::Raised => QueryFlag::Raised,
+            FlagState::Lowered => QueryFlag::Lowered,
+        })
     }
 }
 
-impl From<NodeFile> for QueryNodeFile {
+impl From<NodeFile> for Boundary<QueryNodeFile> {
     fn from(value: NodeFile) -> Self {
-        match value {
-            NodeFile::Known(path) => Self::Known(path),
-            NodeFile::Unknown => Self::Unknown,
-        }
+        Self(match value {
+            NodeFile::Known(path) => QueryNodeFile::Known(path),
+            NodeFile::Unknown => QueryNodeFile::Unknown,
+        })
     }
 }
 
-impl From<CellNode> for QueryNode {
+impl From<CellNode> for Boundary<QueryNode> {
     fn from(value: CellNode) -> Self {
-        Self {
+        Self(QueryNode {
             id: value.id,
-            file: QueryNodeFile::from(value.file),
-        }
+            file: Boundary::from(value.file).0,
+        })
     }
 }
 
-impl From<DecodedCell> for QueryCell {
+impl From<DecodedCell> for Boundary<QueryCell> {
     fn from(value: DecodedCell) -> Self {
-        match value {
-            DecodedCell::File(path) => Self::File(path),
-            DecodedCell::Node(node) => Self::Node(QueryNode::from(node)),
-            DecodedCell::Span(span) => Self::Span(span),
-            DecodedCell::Symbol(sym) => Self::Symbol(QueryValueText(sym.0.into_string())),
-            DecodedCell::Number(num) => Self::Number(QueryNumber(i64::from(num))),
-            DecodedCell::Flag(flag) => Self::Flag(QueryFlag::from(flag)),
-        }
+        Self(match value {
+            DecodedCell::File(path) => QueryCell::File(path),
+            DecodedCell::Node(node) => QueryCell::Node(Boundary::from(node).0),
+            DecodedCell::Span(span) => QueryCell::Span(span),
+            DecodedCell::Symbol(sym) => QueryCell::Symbol(QueryValueText(sym.0.into_string())),
+            DecodedCell::Number(num) => QueryCell::Number(QueryNumber(i64::from(num))),
+            DecodedCell::Flag(flag) => QueryCell::Flag(Boundary::from(flag).0),
+        })
     }
 }
 
-impl From<Slot> for QuerySlot {
+impl From<Slot> for Boundary<QuerySlot> {
     fn from(value: Slot) -> Self {
-        match value {
-            Slot::Value(cell) => Self::Value(QueryCell::from(cell)),
-            Slot::Nothing => Self::Nothing,
-        }
+        Self(match value {
+            Slot::Value(cell) => QuerySlot::Value(Boundary::from(cell).0),
+            Slot::Nothing => QuerySlot::Nothing,
+        })
     }
 }
 
-impl From<EmittedColumn> for QueryColumn {
+impl From<EmittedColumn> for Boundary<QueryColumn> {
     fn from(value: EmittedColumn) -> Self {
-        Self {
+        Self(QueryColumn {
             name: value.name,
-            value: QuerySlot::from(value.value),
-        }
+            value: Boundary::from(value.value).0,
+        })
     }
 }
 
-impl From<EmittedRow> for QueryRow {
+impl From<EmittedRow> for Boundary<QueryRow> {
     fn from(value: EmittedRow) -> Self {
-        Self {
+        Self(QueryRow {
             rule_id: value.rule,
-            subject: QuerySlot::from(value.subject),
-            dedup_key: value.key.0.into_iter().map(QuerySlot::from).collect(),
+            subject: Boundary::from(value.subject).0,
+            dedup_key: value
+                .key
+                .0
+                .into_iter()
+                .map(|slot| Boundary::from(slot).0)
+                .collect(),
             location: value.place,
-            values: value.columns.into_iter().map(QueryColumn::from).collect(),
-        }
+            values: value
+                .columns
+                .into_iter()
+                .map(|col| Boundary::from(col).0)
+                .collect(),
+        })
     }
 }
 
-impl From<SkipReason> for QuerySkipReason {
+impl From<SkipReason> for Boundary<QuerySkipReason> {
     fn from(value: SkipReason) -> Self {
-        match value {
-            SkipReason::SyntaxError => Self::SyntaxError,
-            SkipReason::UnclaimedLanguage => Self::UnclaimedLanguage,
-            SkipReason::ExcludedByGlob => Self::ExcludedByGlob,
-            SkipReason::Other(detail) => Self::Other(QueryDiagnostic(detail.as_ref().to_owned())),
-        }
+        Self(match value {
+            SkipReason::SyntaxError => QuerySkipReason::SyntaxError,
+            SkipReason::UnclaimedLanguage => QuerySkipReason::UnclaimedLanguage,
+            SkipReason::ExcludedByGlob => QuerySkipReason::ExcludedByGlob,
+            SkipReason::Other(detail) => {
+                QuerySkipReason::Other(QueryDiagnostic(detail.as_ref().to_owned()))
+            }
+        })
     }
 }
 
-impl From<Skipped> for QuerySkipped {
+impl From<Skipped> for Boundary<QuerySkipped> {
     fn from(value: Skipped) -> Self {
-        Self {
+        Self(QuerySkipped {
             rule_id: value.rule,
             file: value.path,
-            cause: QuerySkipReason::from(value.reason),
-        }
+            cause: Boundary::from(value.reason).0,
+        })
     }
 }
 
-impl From<Unknown> for QueryUnknown {
+impl From<Unknown> for Boundary<QueryUnknown> {
     fn from(value: Unknown) -> Self {
-        Self {
+        Self(QueryUnknown {
             rule_id: value.rule,
             file: value.path,
             detail: QueryDiagnostic(value.explanation.as_ref().to_owned()),
-        }
+        })
     }
 }
 
@@ -1625,11 +1640,15 @@ impl From<MaxRows> for RowLimit {
     }
 }
 
-impl From<TabularRow> for QueryTableRow {
+impl From<TabularRow> for Boundary<QueryTableRow> {
     fn from(value: TabularRow) -> Self {
-        Self {
-            cells: value.cells.into_iter().map(QuerySlot::from).collect(),
-        }
+        Self(QueryTableRow {
+            cells: value
+                .cells
+                .into_iter()
+                .map(|slot| Boundary::from(slot).0)
+                .collect(),
+        })
     }
 }
 
@@ -1654,12 +1673,12 @@ impl From<MemoryFile> for CorpusFile {
     }
 }
 
-impl From<Unread> for UnreadFile {
+impl From<Unread> for Boundary<UnreadFile> {
     fn from(value: Unread) -> Self {
-        Self {
+        Self(UnreadFile {
             path: value.path,
             reason: QueryDiagnostic(String::from(value.reason)),
-        }
+        })
     }
 }
 
@@ -1894,25 +1913,34 @@ impl From<BatchQueryRequest> for CorpusQueryRequest {
     }
 }
 
-impl From<PipelineReport> for QueryReport {
+impl From<PipelineReport> for Boundary<QueryReport> {
     fn from(value: PipelineReport) -> Self {
-        Self {
-            rows: value.decoded.rows.into_iter().map(QueryRow::from).collect(),
-            unread: value.unread.into_iter().map(UnreadFile::from).collect(),
+        Self(QueryReport {
+            rows: value
+                .decoded
+                .rows
+                .into_iter()
+                .map(|row| Boundary::from(row).0)
+                .collect(),
+            unread: value
+                .unread
+                .into_iter()
+                .map(|item| Boundary::from(item).0)
+                .collect(),
             unknowns: value
                 .decoded
                 .unknowns
                 .into_iter()
-                .map(QueryUnknown::from)
+                .map(|item| Boundary::from(item).0)
                 .collect(),
             skipped: value
                 .decoded
                 .skipped
                 .into_iter()
-                .map(QuerySkipped::from)
+                .map(|item| Boundary::from(item).0)
                 .collect(),
             round_tally: QueryRoundTally::default(),
-        }
+        })
     }
 }
 

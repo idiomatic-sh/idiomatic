@@ -37,7 +37,7 @@ impl<Owner: ObservationServicePort> FunctionsItem for NumericGreaterOrEqualItem<
         self.0.operation_observer().measure(
             concat!(module_path!(), stringify!(::), stringify!(bind)).into(),
             || {
-                Ok(FunctionResult::Bound(BoundComparison::from(
+                Ok(FunctionResult::Bound(BoundComparison(
                     BoundPredicate::Numeric(BoundNumeric::from(right)),
                 )))
             },

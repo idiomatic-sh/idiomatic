@@ -293,7 +293,7 @@ pub struct LoadEntry {
 /// }
 /// ```
 #[derive(Clone, Debug)]
-pub struct Programs(SharedPrograms);
+pub struct Programs(pub(crate) SharedPrograms);
 
 /// Private shared handle backing [`Programs`].
 #[derive(Clone, Debug)]
@@ -396,18 +396,6 @@ pub(crate) struct PlanLocation {
     pub catalog: Count,
     /// Index into that catalog's `rules`.
     pub planned: Count,
-}
-
-impl From<SharedPrograms> for Programs {
-    fn from(value: SharedPrograms) -> Self {
-        Self(value)
-    }
-}
-
-impl AsRef<ProgramsState> for Programs {
-    fn as_ref(&self) -> &ProgramsState {
-        &self.0.0
-    }
 }
 
 /// The crate's measuring points.

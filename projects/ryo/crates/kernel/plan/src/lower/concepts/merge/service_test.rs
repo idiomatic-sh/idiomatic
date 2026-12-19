@@ -116,14 +116,14 @@ fn check(service: &impl MergeServicePort) {
         indices: HashMap::from([(rule.ordinal, Count::from(0_usize))]),
         unplanned: Vec::new(),
     };
-    let authored = expanded.steps.as_ref().calls.clone();
+    let authored = expanded.steps.0.calls.clone();
     let mut shared = SharedPlanData::default();
     let keys = MergeKeys(vec![Some(ryo_table::table::types::NameText::from("id"))]);
     assert_eq!(
         service.normalize_pack(&mut expanded.steps, &plan, &mut shared),
         keys
     );
-    let OperatorCall::Select(select) = &expanded.steps.as_ref().calls[1] else {
+    let OperatorCall::Select(select) = &expanded.steps.0.calls[1] else {
         panic!("expected normalized scan")
     };
     assert_eq!(

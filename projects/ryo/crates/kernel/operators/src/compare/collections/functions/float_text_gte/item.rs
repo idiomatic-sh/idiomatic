@@ -27,7 +27,7 @@ impl<Owner: ObservationServicePort> FunctionsItem for FloatTextGreaterOrEqualIte
         self.0.operation_observer().measure(
             concat!(module_path!(), stringify!(::), stringify!(bind)).into(),
             || {
-                Ok(FunctionResult::Bound(BoundComparison::from(
+                Ok(FunctionResult::Bound(BoundComparison(
                     BoundPredicate::Finite(BoundFinite::from(right)),
                 )))
             },

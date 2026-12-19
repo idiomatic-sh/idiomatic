@@ -12,8 +12,8 @@ use crate::query_tokens::types::BareWord;
 use crate::query_tokens::types::GrammarFault;
 use crate::query_tokens::types::WrittenLiteral;
 use crate::query_tokens::types::{
-    Attribution, Keyword, ObservationName, SourceExtent, StepIdentified, StepName, StepSpelling,
-    TypeName, WrittenName, WrittenParameter,
+    Attribution, Keyword, ObservationName, ParsedSpan, SourceExtent, StepIdentified, StepName,
+    StepSpelling, TypeName, WrittenName, WrittenParameter,
 };
 use crate::ryo_ql_syntax::constants as ryo_ql_syntax_constants;
 use instrumentation::Instruments;
@@ -131,7 +131,7 @@ impl<
         Ok(FragmentInput {
             name: WrittenName(Box::from(name.0)),
             relation,
-            span: SourceExtent(span).into(),
+            span: ParsedSpan::from(SourceExtent(span)).0,
         })
     }
     /// `output relation<id: node, file: file, span: span>;`.
@@ -146,7 +146,7 @@ impl<
         .with_span()
         .map(|(signature, span)| FragmentLine::Output {
             signature,
-            span: SourceExtent(span).into(),
+            span: ParsedSpan::from(SourceExtent(span)).0,
         })
         .parse_next(input)
     }
@@ -173,7 +173,7 @@ impl<
                     .map(|((name, kind), span)| SignatureColumn {
                         name: ColumnName::from(name.0.to_owned()),
                         kind: TypeName(Box::from(kind.0)),
-                        span: SourceExtent(span).into(),
+                        span: ParsedSpan::from(SourceExtent(span)).0,
                     }),
                 (multispace0, ',', multispace0),
             ),
@@ -183,7 +183,7 @@ impl<
         .parse_next(input)?;
         Ok(RelationSignature {
             columns,
-            span: SourceExtent(span).into(),
+            span: ParsedSpan::from(SourceExtent(span)).0,
         })
     }
     /// `return step;`.
@@ -199,7 +199,7 @@ impl<
         .parse_next(input)?;
         Ok(FragmentReturn {
             step,
-            span: SourceExtent(span).into(),
+            span: ParsedSpan::from(SourceExtent(span)).0,
         })
     }
     /// `observe matched as "usage";`: a semantic output that never becomes a diagnostic by itself.
@@ -222,7 +222,7 @@ impl<
         Ok(WrittenObservation {
             step: StepName(StepSpelling(step.0.into()), StepIdentified::Unassigned),
             name: ObservationName(Box::from(name.0)),
-            span: SourceExtent(span).into(),
+            span: ParsedSpan::from(SourceExtent(span)).0,
             origin: Attribution::Unlocated,
         })
     }
@@ -246,7 +246,7 @@ impl<
         Ok(ImportDeclaration {
             alias: WrittenName(Box::from(alias.0)),
             module,
-            span: SourceExtent(span).into(),
+            span: ParsedSpan::from(SourceExtent(span)).0,
         })
     }
     /// `param max-lines: integer;`.
@@ -265,7 +265,7 @@ impl<
         Ok(ParameterDeclaration {
             parameter: WrittenParameter(Box::from(name.0)),
             kind: TypeName(Box::from(kind)),
-            span: SourceExtent(span).into(),
+            span: ParsedSpan::from(SourceExtent(span)).0,
         })
     }
     /// `emit step subject column key(columns);`.
@@ -304,7 +304,7 @@ impl<
                 step: StepName(StepSpelling(step.0.into()), StepIdentified::Unassigned),
                 subject,
                 key,
-                span: SourceExtent(span).into(),
+                span: ParsedSpan::from(SourceExtent(span)).0,
             })
         })
     }
@@ -328,7 +328,7 @@ impl<
         Ok(LetStep {
             name: StepName(StepSpelling(name.0.into()), StepIdentified::Unassigned),
             expression,
-            span: SourceExtent(span).into(),
+            span: ParsedSpan::from(SourceExtent(span)).0,
         })
     }
 

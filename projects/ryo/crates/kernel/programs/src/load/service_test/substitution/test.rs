@@ -151,7 +151,7 @@ fn injected_components_receive_every_attempt() {
     super::super::check(&service);
     let answer = cases::load_pack(&service, &["accepted"], &[ordinal], &[]);
     assert!(answer.refused.is_empty());
-    assert_eq!(answer.programs.as_ref().admitted.len(), 1);
+    assert_eq!(answer.programs.0.0.admitted.len(), 1);
     assert_eq!(
         cases::lock(events).as_slice(),
         [
@@ -224,7 +224,7 @@ fn repeated_loads_reuse_the_selected_lowerer_and_preparer() {
 
     let report = cases::load_pack(&loader, &["selected"], &[rule], &[]);
     assert!(report.refused.is_empty());
-    assert_eq!(report.programs.as_ref().admitted.len(), 1);
+    assert_eq!(report.programs.0.0.admitted.len(), 1);
     assert_eq!(first.calls.load(Ordering::Relaxed), 3);
     assert_eq!(next.calls.load(Ordering::Relaxed), 2);
     let expected = cases::ordinary_worker(rule, BindingNumber(Count::from(0_usize)));
@@ -254,7 +254,7 @@ fn the_selected_normalizer_records_each_successful_load() {
     for (rule, expected_calls) in [(RuleOrdinal::from(3_u32), 1), (RuleOrdinal::from(8_u32), 2)] {
         let answer = cases::load_pack(&service, &["observed"], &[rule], &[]);
         assert!(answer.refused.is_empty(), "{:?}", answer.refused);
-        assert!(answer.programs.as_ref().admitted_index.contains_key(&rule));
+        assert!(answer.programs.0.0.admitted_index.contains_key(&rule));
         let recorded = selected
             .snapshot()
             .expect("all selected spans closed after load");

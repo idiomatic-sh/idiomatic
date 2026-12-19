@@ -4,7 +4,7 @@ use crate::fragment_binding::types::Bindings;
 use crate::fragment_binding::types::FragmentBindingKey;
 use crate::linking::errors::LinkFault;
 use crate::linking::errors::LinkingError;
-use crate::linking::types::LinkRefusal;
+use crate::linking::types::{LinkFailure, LinkRefusal};
 use crate::query_syntax::types::ArgumentValue;
 use crate::query_syntax::types::Condition;
 use crate::query_syntax::types::Filter;
@@ -148,12 +148,13 @@ fn remap_operand(
     match operand {
         WrittenOperand::Parameter(parameter) => {
             let value = parameters.0.get(parameter.as_ref()).ok_or_else(|| {
-                LinkingError::from(LinkRefusal {
+                LinkFailure::from(LinkRefusal {
                     source_id: source,
                     span,
                     trace,
                     message: format!("fragment parameter `${}` was not bound", parameter.as_ref()),
                 })
+                .0
             })?;
             *operand = match value {
                 ArgumentValue::Text(value) => WrittenOperand::Text(value.clone()),
@@ -163,12 +164,13 @@ fn remap_operand(
                 | ArgumentValue::Step(_)
                 | ArgumentValue::List(_)
                 | ArgumentValue::Map(_) => {
-                    return Err(LinkingError::from(LinkRefusal {
+                    return Err(LinkFailure::from(LinkRefusal {
                         source_id: source,
                         span,
                         trace,
                         message: LinkFault::InvalidFilterParameter,
-                    }));
+                    })
+                    .0);
                 }
             };
         }

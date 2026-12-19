@@ -1,6 +1,6 @@
 //! Fixed-price witness ordering service, family classification, and recursive cost scheduling.
 use super::interface::CostServicePort;
-use super::types::{FamilyMask, TestPrice, WitnessFamily};
+use super::types::{ClassifiedFamily, FamilyMask, TestPrice, WitnessFamily};
 use crate::screen::concepts::compact::interface::CompactServicePort;
 use crate::screen::concepts::compile::types::{
     DomainId, NeedId, ScreenDomain, ScreenNeed, WitnessFact, WitnessProgram,
@@ -19,10 +19,9 @@ struct ScoredNeed {
     id: NeedId,
 }
 
-/// Classifies the witness family of a single node domain instruction.
-impl From<(&ScreenDomain, &[WitnessFact])> for WitnessFamily {
+impl From<(&ScreenDomain, &[WitnessFact])> for ClassifiedFamily {
     fn from((domain, facts): (&ScreenDomain, &[WitnessFact])) -> Self {
-        match *domain {
+        Self(match *domain {
             ScreenDomain::Any
             | ScreenDomain::Empty
             | ScreenDomain::Both { .. }
@@ -38,14 +37,13 @@ impl From<(&ScreenDomain, &[WitnessFact])> for WitnessFamily {
             | ScreenDomain::FactScalar { slot, .. } => facts
                 .get(slot.0)
                 .map_or(WitnessFamily::Fact, |fact| fact.family),
-        }
+        })
     }
 }
 
-/// Classifies the witness family of a single file need instruction.
-impl From<(&ScreenNeed, &[ScreenDomain], &[WitnessFact])> for WitnessFamily {
+impl From<(&ScreenNeed, &[ScreenDomain], &[WitnessFact])> for ClassifiedFamily {
     fn from((need, domains, facts): (&ScreenNeed, &[ScreenDomain], &[WitnessFact])) -> Self {
-        match *need {
+        Self(match *need {
             ScreenNeed::PathMatches { .. } => WitnessFamily::Filename,
             ScreenNeed::SyntaxMatches { .. } => WitnessFamily::Text,
             ScreenNeed::RowExists(slot)
@@ -53,18 +51,16 @@ impl From<(&ScreenNeed, &[ScreenDomain], &[WitnessFact])> for WitnessFamily {
             | ScreenNeed::FactColumnScalar { slot, .. } => facts
                 .get(slot.0)
                 .map_or(WitnessFamily::Fact, |fact| fact.family),
-            ScreenNeed::Some(domain) => {
-                domains.get(domain.0).map_or(WitnessFamily::Logic, |item| {
-                    WitnessFamily::from((item, facts))
-                })
-            }
+            ScreenNeed::Some(domain) => domains
+                .get(domain.0)
+                .map_or(WitnessFamily::Logic, |item| Self::from((item, facts)).0),
             ScreenNeed::Any
             | ScreenNeed::Empty
             | ScreenNeed::Both { .. }
             | ScreenNeed::Either { .. }
             | ScreenNeed::Terms { .. }
             | ScreenNeed::InvalidPattern(_) => WitnessFamily::Logic,
-        }
+        })
     }
 }
 
@@ -87,11 +83,12 @@ impl<C, P: Fn(WitnessFamily) -> Count, I> CostService<C, P, I> {
         let Some(need) = schedule.state.needs.get(id.0).cloned() else {
             return TestPrice::default();
         };
-        let family = WitnessFamily::from((
+        let family = ClassifiedFamily::from((
             &need,
             schedule.state.domains.as_slice(),
             schedule.state.facts.as_slice(),
-        ));
+        ))
+        .0;
         let mut total = TestPrice {
             mask: FamilyMask::from(family),
             cost: (self.price)(family),
@@ -157,7 +154,7 @@ impl<C, P: Fn(WitnessFamily) -> Count, I> CostService<C, P, I> {
         let Some(domain) = schedule.state.domains.get(id.0).cloned() else {
             return TestPrice::default();
         };
-        let family = WitnessFamily::from((&domain, schedule.state.facts.as_slice()));
+        let family = ClassifiedFamily::from((&domain, schedule.state.facts.as_slice())).0;
         let mut total = TestPrice {
             mask: FamilyMask::from(family),
             cost: (self.price)(family),

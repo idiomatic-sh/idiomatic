@@ -3,6 +3,7 @@ use super::interface::PrefixSnapshotServicePort;
 use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::constants::MAX_UNION_BRANCHES;
+use crate::prepare::concepts::prefix::schema::RestoredSyntaxPrefix;
 use crate::prepare::concepts::prefix::schema::{NodeBindings, RestoredPrefix};
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, ChildCountIdx, MatcherPlan, NodeCheck, PrefixDedup, PrefixMatcher,
@@ -580,7 +581,7 @@ impl<S: StepSnapshotServicePort, P: PrefixPatternSnapshotServicePort, I: Instrum
                     })
                     .collect::<Result<Vec<_>, _>>()?;
 
-                Ok(SyntaxPrefixProgram::from(RestoredPrefix {
+                Ok(RestoredSyntaxPrefix::from(RestoredPrefix {
                     nodes,
                     kind_words: snap
                         .kind_words
@@ -594,7 +595,8 @@ impl<S: StepSnapshotServicePort, P: PrefixPatternSnapshotServicePort, I: Instrum
                         node_to_binding,
                         node_to_matcher,
                     },
-                }))
+                })
+                .0)
             },
         )
     }

@@ -86,7 +86,7 @@ fn maps_identity_and_binds_items() {
         .bind_item(&call, &[], &mut symbols)
         .expect("empty rows bind");
     assert!(matches!(
-        bound.as_ref().data,
+        bound.0.data,
         crate::kernels::concepts::recipe::types::BoundOperation::Rows(_)
     ));
 }
@@ -173,7 +173,7 @@ fn worker_records_selection_vocabulary() {
             &mut work.context.dictionary,
         )
         .unwrap();
-    assert_eq!(step.as_ref().name, OperatorName::Select);
+    assert_eq!(step.0.name, OperatorName::Select);
     let snapshot = kit.snapshot().unwrap();
     let points = &snapshot.threads[&std::thread::current().id()].points;
     let select = &points["operators.prepare.select"];

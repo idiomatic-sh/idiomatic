@@ -12,7 +12,7 @@ fn wraps_and_borrows_step_recipe() {
         data: BoundOperation::Read,
         scope: RecipeScope::Graph,
     });
-    assert_eq!(step.as_ref().name, OperatorName::Base);
+    assert_eq!(step.0.name, OperatorName::Base);
     step.0.scope = RecipeScope::Worker;
-    assert_eq!(step.as_ref().scope, RecipeScope::Worker);
+    assert_eq!(step.0.scope, RecipeScope::Worker);
 }

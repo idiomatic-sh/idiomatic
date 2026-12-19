@@ -16,12 +16,12 @@ fn check(service: &impl LogicalProgramServicePort) {
         nodes: Count::from(4_usize),
         emits: Count::from(3_usize),
     };
-    assert_eq!(graph.as_ref().nodes.capacity(), 0);
+    assert_eq!(graph.0.nodes.capacity(), 0);
     let requested = 4_usize;
     service.reserve_logical(&mut graph, capacity);
-    assert!(graph.as_ref().nodes.capacity() >= requested);
-    assert!(graph.as_ref().subjects.capacity() >= 4);
-    assert!(graph.as_ref().emits.capacity() >= 3);
-    assert!(graph.as_ref().sources.capacity() >= 2);
+    assert!(graph.0.nodes.capacity() >= requested);
+    assert!(graph.0.subjects.capacity() >= 4);
+    assert!(graph.0.emits.capacity() >= 3);
+    assert!(graph.0.sources.capacity() >= 2);
     assert_eq!(graph, expected);
 }

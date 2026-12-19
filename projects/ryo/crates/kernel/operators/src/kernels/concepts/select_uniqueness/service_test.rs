@@ -4,6 +4,7 @@ use super::schema::BoundProjectionFacts;
 use super::types::{KeyUniqueness, ProjectionFacts, RowDelivery};
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::kernels::concepts::select_uniqueness::schema::BoundProjection;
 use crate::operands::types::{
     CaptureSeparator, CountMark, CountedRows, ProbeMark, RowCondition, SelectItem, SelectSource,
     SelectedColumns, SharedItems,
@@ -97,42 +98,42 @@ fn witness_keeping_enrichment_stays_all_while_node_or_witness_drop_is_distinct_w
     }
     assert_eq!(
         service.select_multiplicity(
-            BoundProjectionFacts {
+            BoundProjection::from(BoundProjectionFacts {
                 program: &work.plan,
                 node: work.node,
                 shapes: &[&enrich_left, &syntax_right],
                 condition: &condition,
                 values: &kept_enrichment
-            }
-            .into()
+            })
+            .0
         ),
         RowDelivery::All,
         "enrichment join keeping all Node columns and equijoin witness must stay Multiplicity::All"
     );
     assert_eq!(
         service.select_multiplicity(
-            BoundProjectionFacts {
+            BoundProjection::from(BoundProjectionFacts {
                 program: &work.plan,
                 node: work.node,
                 shapes: &[&parent_left, &syntax_right],
                 condition: &condition,
                 values: &dropped_node_key
-            }
-            .into()
+            })
+            .0
         ),
         RowDelivery::Distinct,
         "dropping a non-equijoined Node column (parent_rows pattern) must deduplicate"
     );
     assert_eq!(
         service.select_multiplicity(
-            BoundProjectionFacts {
+            BoundProjection::from(BoundProjectionFacts {
                 program: &work.plan,
                 node: work.node,
                 shapes: &[&parent_left, &syntax_right],
                 condition: &condition,
                 values: &dropped_witness
-            }
-            .into()
+            })
+            .0
         ),
         RowDelivery::Distinct,
         "dropping the non-File equijoin witness under Blind multiplicity must deduplicate"
@@ -473,16 +474,17 @@ fn assert_group_min_ties(
     let Some(step) = bound_join.binding.as_deref() else {
         panic!("join must be bound");
     };
-    let BoundOperation::Select(sel) = &step.as_ref().data else {
+    let BoundOperation::Select(sel) = &step.0.data else {
         panic!("join must bind as Select");
     };
-    let facts = ProjectionFacts::from(BoundProjectionFacts {
+    let facts = BoundProjection::from(BoundProjectionFacts {
         program: &plan,
         node: join_id,
         shapes: &[&dup_shape, &right_shape],
         condition: &sel.condition,
         values: &sel.values,
-    });
+    })
+    .0;
     assert_eq!(
         facts,
         ProjectionFacts::Join {

@@ -25,12 +25,15 @@ use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::input_store::interface::InputStoreServicePort as _;
 use crate::run::concepts::inputs::schema::ProducerLoan;
+use crate::run::concepts::inputs::schema::StorageTable;
 use crate::run::concepts::node_publication::interface::NodePublicationServicePort;
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
 use crate::run::concepts::recipe_session::schema::RecipeLookup;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::schema::NodePhase;
+use crate::run::schema::PhaseScope;
+use crate::run::schema::ProgramNode;
 use crate::run::types::FrameSlot;
 use crate::run::types::OperatorsPoint;
 use crate::run::types::Publication;
@@ -216,7 +219,8 @@ where
         excluded_files: &[CellWord],
     ) -> Result<(), OperatorFault> {
         if !matches!(
-            <&BoundNode>::try_from((program, NodeAddress::from(node)))
+            ProgramNode::try_from((program, NodeAddress::from(node)))
+                .map(|bound| bound.0)
                 .map_err(|_err| OperatorFault::NotRun)?
                 .call,
             OperatorCall::AsOf(_)
@@ -282,7 +286,7 @@ where
         let mark = Count::from(self.frame.0.scratch.temporaries.len());
         let cached = excluded.is_none()
             && !matches!(
-                <&NodeTable<_>>::from((&self.frame.0.scratch, node)),
+                StorageTable::from((&self.frame.0.scratch, node)).0,
                 NodeTable::Absent
             );
         let outcome = if cached {
@@ -312,9 +316,10 @@ where
         node: PlanNodeId,
         excluded: Option<&[CellWord]>,
     ) -> Result<(), OperatorFault> {
-        let bound = <&BoundNode>::try_from((program, NodeAddress::from(node)))
+        let bound = ProgramNode::try_from((program, NodeAddress::from(node)))
+            .map(|bound| bound.0)
             .map_err(|_err| OperatorFault::NotRun)?;
-        let lifetime = StepScope::from(NodePhase(bound, &self.inputs.phase()));
+        let lifetime = PhaseScope::from(NodePhase(bound, &self.inputs.phase())).0;
         if let Some(fault) = &bound.fault {
             return Err(fault.clone());
         }
@@ -423,7 +428,7 @@ where
         };
         let kernel_start = self
             .instruments
-            .enter(OperatorsPoint::Kernel(step.as_ref().as_ref().name).into());
+            .enter(OperatorsPoint::Kernel(step.as_ref().0.name).into());
         let run = KernelRun {
             program,
             node,
@@ -490,7 +495,9 @@ where
         if program.as_ref().emission != EmissionMode::Declared {
             return;
         }
-        let Ok(bound) = <&BoundNode>::try_from((program, NodeAddress::from(node))) else {
+        let Ok(bound) =
+            ProgramNode::try_from((program, NodeAddress::from(node))).map(|bound| bound.0)
+        else {
             return;
         };
         let cross_file = matches!(phase, RunPhase::AfterLastFile(_));

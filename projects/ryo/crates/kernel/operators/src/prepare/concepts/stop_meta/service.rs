@@ -249,7 +249,7 @@ fn static_tree_source<'a>(
 /// Inspect a prepared `Select` node's bound predicate.
 fn select_condition(bound: &BoundNode) -> Option<&Scalar> {
     let step = bound.binding.as_ref()?;
-    match &step.as_ref().as_ref().data {
+    match &step.as_ref().0.data {
         BoundOperation::Select(selection) => Some(&selection.condition),
         BoundOperation::Read
         | BoundOperation::Pattern(_)

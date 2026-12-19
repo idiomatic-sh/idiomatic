@@ -207,7 +207,7 @@ impl<I: Instruments> StateServicePort for StateService<I> {
             .find(hash.0, |candidate| {
                 expander
                     .steps
-                    .as_ref()
+                    .0
                     .calls
                     .get(usize::from(candidate.step))
                     .is_some_and(|existing| existing == call)
@@ -226,8 +226,8 @@ impl<I: Instruments> StateServicePort for StateService<I> {
         admitted_shape: Shape,
         bases: Vec<BaseUse>,
     ) -> StepNumber {
-        let step_num = StepNumber::from(expander.steps.as_ref().calls.len());
-        let inner = expander.steps.as_mut();
+        let step_num = StepNumber::from(expander.steps.0.calls.len());
+        let inner = &mut expander.steps.0;
         inner.calls.push(call);
         inner.shapes.push(admitted_shape);
         inner.emitted.push(Presence::Absent);

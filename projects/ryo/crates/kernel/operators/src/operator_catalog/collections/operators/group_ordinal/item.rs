@@ -10,7 +10,7 @@ use crate::operator_catalog::concepts::paired_columns::schema::{
 };
 use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
-use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
+use crate::operator_catalog::concepts::row_write::schema::InternalRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupOrdinalArguments;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
@@ -98,12 +98,12 @@ where
                     let suffix = u64::try_from(rank)
                         .map_err(|_overflow| OperatorFault::ShapeMismatch)?
                         .into();
-                    writer.project_row(ProjectedRow::from((
+                    writer.project_row(InternalRow::from((
                         &whole,
                         index,
                         CellKind::Number,
                         suffix,
-                    )));
+                    )).0);
                 }
                 Ok(())
             },

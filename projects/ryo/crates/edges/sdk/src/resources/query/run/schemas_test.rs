@@ -1,5 +1,6 @@
 //! Schema tests for `query run`.
 use super::super::super::validate::types::QueryTextSchema;
+use super::super::types::CheckedRunRequest;
 use super::super::types::{RowLimit, RunRequest};
 use super::{RunRequestSchema, RunRequestSchemaError};
 use crate::cases;
@@ -47,7 +48,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Converts one run request through the schema.
 fn subject(request: RunRequest) -> Result<usize, RunRequestSchemaError> {
-    let checked = RunRequest::try_from(RunRequestSchema { request })?;
+    let checked = CheckedRunRequest::try_from(RunRequestSchema { request })?.0;
     Ok(checked.queries.len())
 }
 

@@ -17,6 +17,7 @@ use crate::operator_catalog::concepts::occurrence_sink::types::{
 use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::row_write::schema::InternalRow;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SourceMatchesArguments;
@@ -158,15 +159,15 @@ where
                         pattern.as_ref().map_err(Clone::clone)?,
                         &mut *resources,
                         |matched: &[CellWord]| {
-                            writer.project_row(ProjectedRow::from((
-                                ProjectedRow::from((&output_columns, at)),
+                            writer.project_row(InternalRow::from((
+                                InternalRow::from((&output_columns, at)).0,
                                 ProjectedRow {
                                     kinds: generated.iter().copied(),
                                     values: (0..generated.len()).map(|index| {
                                         matched.get(index).copied().unwrap_or_default()
                                     }),
                                 },
-                            )));
+                            )).0);
                             Ok(())
                         },
                     );

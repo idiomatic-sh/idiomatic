@@ -22,6 +22,7 @@ use crate::observation::interface::ObservationServicePort;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
 use crate::run::concepts::recipe_session::schema::RecipeLookup;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
+use crate::run::schema::ProgramNode;
 use crate::run::types::Publication;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::schema::NodeAddress;
@@ -120,7 +121,7 @@ where
                 recipes.store_recipe(entry.entry_id, entry.entry_node, built)?
             }
         };
-        let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
+        let BoundOperation::Select(selection) = &step.as_ref().0.data else {
             return Err(OperatorFault::WrongOperation);
         };
         let spec = SelectSpec {
@@ -353,14 +354,11 @@ where
                     let owned = match NodeTable::from((&*buffers, target_id)) {
                         NodeTable::Materialized(tbl) => Some(tbl),
                         NodeTable::Empty => {
-                            let shape = &<&BoundNode>::try_from((
-                                self.0.run.program,
-                                NodeAddress::from(target_id),
-                            ))?
-                            .shape;
+                            let node =
+                                ProgramNode::try_from((self.0.run.program, target_id.into()))?.0;
                             Some(
                                 <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.0.owner.policies().restricted(), self.0.owner, buffers, &[]))
-                                    .empty_table_of(target_id, shape)?,
+                                    .empty_table_of(target_id, &node.shape)?,
                             )
                         }
                         NodeTable::Absent => None,

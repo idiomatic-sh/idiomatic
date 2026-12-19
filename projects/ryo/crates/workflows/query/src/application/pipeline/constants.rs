@@ -21,7 +21,7 @@ pub(super) const MAX_CONCURRENT_GIANT_FILES: usize = 1_usize;
 pub(crate) const PORT_CORPUS: &str = "corpus";
 /// Display name for [`super::types::Port::Memory`].
 pub(crate) const PORT_MEMORY: &str = "memory";
-/// Display name for [`super::types::Port::Cache`].
+/// Display name for the cache port.
 pub(crate) const PORT_CACHE: &str = "cache";
 
 /// Diagnostic message when a given corpus omits a file path.

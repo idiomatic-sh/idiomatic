@@ -12,7 +12,7 @@ use std::sync::Arc;
 mod conversions;
 /// The alias a source is given after `as`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct AliasName(AliasSpelling);
+pub struct AliasName(pub(super) AliasSpelling);
 /// Owned source alias used by the external string conversions.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct AliasSpelling(pub Box<str>);
@@ -220,12 +220,7 @@ pub struct RowComparison {
 
 /// A value a select computes or tests, over the columns of its sources.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SharedExpression(ExpressionTree);
-impl From<ExpressionTree> for SharedExpression {
-    fn from(value: ExpressionTree) -> Self {
-        Self(value)
-    }
-}
+pub struct SharedExpression(pub(crate) ExpressionTree);
 
 /// Private backing for a shareable expression.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -268,17 +263,7 @@ pub enum PredicateOutcome {
 }
 /// A predicate whose constant operand has already been parsed or compiled.
 #[derive(Debug)]
-pub struct BoundComparison(BoundPredicate);
-impl From<BoundPredicate> for BoundComparison {
-    fn from(value: BoundPredicate) -> Self {
-        Self(value)
-    }
-}
-impl AsRef<BoundPredicate> for BoundComparison {
-    fn as_ref(&self) -> &BoundPredicate {
-        &self.0
-    }
-}
+pub struct BoundComparison(pub(crate) BoundPredicate);
 /// Per-function bound state, kept outside the row loop.
 #[derive(Clone, Debug)]
 pub(crate) enum BoundPredicate {
@@ -299,6 +284,9 @@ pub(crate) enum BoundPredicate {
     /// Right-hand integer for comparison with the left operand plus one.
     Successor(BoundSuccessor),
 }
+
+/// Crate-internal wrapper keeping private `From` impls off public [`Scalar`].
+pub(crate) struct BuiltScalar(pub(crate) Scalar);
 
 /// A column, scalar or predicate with all names and literal patterns bound before scanning.
 #[derive(Debug)]

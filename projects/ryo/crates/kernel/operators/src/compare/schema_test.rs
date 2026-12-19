@@ -1,6 +1,7 @@
 //! The evaluator must see a row-dependent expression and preserve all bound literal identities.
 use super::types::{AnswerScope, BoundComparison, BoundPredicate, Scalar};
 use crate::compare::schema::WorkerFork;
+use crate::compare::types::BuiltScalar;
 use regex::bytes::Regex;
 use ryo_table::table::types::CellKind;
 
@@ -10,7 +11,7 @@ fn finds_a_nested_literal_without_claiming_a_plain_column() {
     assert!(Option::<&BoundComparison>::from(&column).is_none());
     let regex = Regex::new("α+").unwrap();
     let test = Scalar::Test(
-        BoundComparison::from(BoundPredicate::Regex(regex)),
+        BoundComparison(BoundPredicate::Regex(regex)),
         Box::new(column),
         AnswerScope::Shared,
     );
@@ -18,9 +19,8 @@ fn finds_a_nested_literal_without_claiming_a_plain_column() {
         Box::new(Scalar::Value(CellKind::Flag, 1.into())),
         Box::new(test),
     );
-    for expr in [&condition, &Scalar::from(WorkerFork(&condition))] {
-        let BoundPredicate::Regex(pattern) =
-            Option::<&BoundComparison>::from(expr).unwrap().as_ref()
+    for expr in [&condition, &BuiltScalar::from(WorkerFork(&condition)).0] {
+        let BoundPredicate::Regex(pattern) = &Option::<&BoundComparison>::from(expr).unwrap().0
         else {
             panic!("expected an actual regex")
         };

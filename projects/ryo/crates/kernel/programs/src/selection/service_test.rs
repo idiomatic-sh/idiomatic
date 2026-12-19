@@ -60,7 +60,7 @@ fn selected_components_handle_real_requests() {
     let selected = crate::composition::load(load_parts(plan)).loader();
     let accepted = cases::load_pack(&selected, &["selected"], &[ordinal], &[]);
     assert!(accepted.refused.is_empty(), "{:?}", accepted.refused);
-    let index = &accepted.programs.as_ref().admitted_index;
+    let index = &accepted.programs.0.0.admitted_index;
     assert_eq!(index.len(), 1);
     assert_eq!(index.get(&ordinal), Some(&0_usize.into()));
     assert!(matches!(

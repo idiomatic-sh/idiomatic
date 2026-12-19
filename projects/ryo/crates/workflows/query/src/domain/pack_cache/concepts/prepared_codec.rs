@@ -1,4 +1,4 @@
-//! Binary wire codec for [`PreparedSnapshot`].
+//! Binary wire codec for `PreparedSnapshot`.
 
 pub(crate) mod factory;
 pub(crate) mod interface;

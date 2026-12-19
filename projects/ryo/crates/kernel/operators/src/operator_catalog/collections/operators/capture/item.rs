@@ -16,6 +16,7 @@ use crate::operator_catalog::concepts::paired_columns::schema::{
 };
 use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::row_write::schema::InternalRow;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::CaptureArguments;
@@ -141,19 +142,19 @@ where
                     if let Some(captured) = cache.get(&key) {
                         if captures.is_empty() {
                             for _ in 0..usize::from(captured.matches) {
-                                writer.project_row(ProjectedRow::from((&output_columns, at)));
+                                writer.project_row(InternalRow::from((&output_columns, at)).0);
                             }
                         } else {
                             for capture in captured.ids.chunks_exact(captures.len()) {
-                                writer.project_row(ProjectedRow::from((
-                                    ProjectedRow::from((&output_columns, at)),
+                                writer.project_row(InternalRow::from((
+                                    InternalRow::from((&output_columns, at)).0,
                                     ProjectedRow {
                                         kinds: capture.iter().map(|_| CellKind::Symbol),
                                         values: capture
                                             .iter()
                                             .map(|id| u64::from(u32::from(*id)).into()),
                                     },
-                                )));
+                                )).0);
                             }
                         }
                     }

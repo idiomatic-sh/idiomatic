@@ -1,6 +1,6 @@
 //! Static per-file key-uniqueness and join-witness analysis for `Select` multiplicity elision.
 use super::interface::SelectUniquenessServicePort;
-use super::schema::BoundProjectionFacts;
+use super::schema::{BoundProjection, BoundProjectionFacts};
 use super::types::{KeyUniqueness, ProjectionFacts, RowDelivery};
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
@@ -172,7 +172,7 @@ fn pair_unique_output_key(
     node: &BoundNode,
     depth: Count,
 ) -> Option<ColumnNumber> {
-    let BoundOperation::Select(selection) = &node.binding.as_deref()?.as_ref().data else {
+    let BoundOperation::Select(selection) = &node.binding.as_deref()?.0.data else {
         return None;
     };
     let k0 = source_unique_key(program, node, 0.into(), depth);
@@ -556,7 +556,7 @@ fn drops_join_witness(
     KeyUniqueness::Unique
 }
 
-impl From<BoundProjectionFacts<'_>> for ProjectionFacts {
+impl From<BoundProjectionFacts<'_>> for BoundProjection {
     fn from(input: BoundProjectionFacts<'_>) -> Self {
         let BoundProjectionFacts {
             program,
@@ -569,10 +569,12 @@ impl From<BoundProjectionFacts<'_>> for ProjectionFacts {
             .iter()
             .all(|value| matches!(value, Scalar::Column(..)))
         {
-            return Self::Preserve;
+            return Self(ProjectionFacts::Preserve);
         }
         if matches!(shapes,[source] if values.len() < source.as_ref().len()) {
-            return Self::SingleSource(preserves_unique_key(program, node, values));
+            return Self(ProjectionFacts::SingleSource(preserves_unique_key(
+                program, node, values,
+            )));
         }
         if shapes.len() < 2
             || values.is_empty()
@@ -590,7 +592,7 @@ impl From<BoundProjectionFacts<'_>> for ProjectionFacts {
                     .map(|shape| shape.as_ref().len())
                     .sum::<usize>()
         {
-            return Self::Preserve;
+            return Self(ProjectionFacts::Preserve);
         }
         let witness = drops_join_witness(program, node, shapes, condition, values);
         let pair = if witness == KeyUniqueness::NonUnique && shapes.len() == 2 {
@@ -598,7 +600,7 @@ impl From<BoundProjectionFacts<'_>> for ProjectionFacts {
         } else {
             KeyUniqueness::NonUnique
         };
-        Self::Join { witness, pair }
+        Self(ProjectionFacts::Join { witness, pair })
     }
 }
 

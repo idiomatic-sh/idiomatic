@@ -19,14 +19,14 @@ use ryo_tree::tree_read::types::{FieldCode, KindBits};
 
 fn write_notes(completing: &mut ElementCompletion<'_>, write: impl FnOnce(&Tree<'_>, &mut Bytes)) {
     let engine = completing.engine_mut();
-    let mut notes = std::mem::take(&mut engine.elements.as_mut().engine.notes);
+    let mut notes = std::mem::take(&mut engine.elements.0.engine.notes);
     let tree = Tree {
         elements: engine.elements,
         source: engine.source,
         file: engine.file,
     };
     write(&tree, &mut notes);
-    engine.elements.as_mut().engine.notes = notes;
+    engine.elements.0.engine.notes = notes;
 }
 
 fn write_fields(
@@ -34,12 +34,11 @@ fn write_fields(
     assign: impl Fn(&Tree<'_>, Position) -> FieldCode,
 ) {
     let engine = completing.engine_mut();
-    let mut roles = std::mem::take(&mut engine.elements.as_mut().field);
+    let mut roles = std::mem::take(&mut engine.elements.0.field);
     roles.values.clear();
-    roles.values.resize(
-        engine.elements.as_ref().kind.values.len(),
-        FieldCode::NO_FIELD,
-    );
+    roles
+        .values
+        .resize(engine.elements.0.kind.values.len(), FieldCode::NO_FIELD);
     let tree = Tree {
         elements: engine.elements,
         source: engine.source,
@@ -56,7 +55,7 @@ fn write_fields(
             *slot = assign(&tree, at);
         }
     }
-    engine.elements.as_mut().field = roles;
+    engine.elements.0.field = roles;
 }
 
 #[test]
@@ -144,12 +143,12 @@ fn completion_records_field_names_roles_and_notes() {
         });
     }
     assert_eq!(
-        elements.as_ref().field.values,
+        elements.0.field.values,
         vec![FieldCode::NO_FIELD, FieldCode::from(1_u16)],
         "assigned field codes are persisted"
     );
     assert_eq!(
-        elements.as_ref().engine.notes.as_ref(),
+        elements.0.engine.notes.as_ref(),
         b"note",
         "written notes are retained on the element table"
     );

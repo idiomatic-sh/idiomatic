@@ -163,7 +163,7 @@ pub trait ShardServicePort<F: StoreFactory> {
 /// Publish one rule's measured answers.
 pub trait PublishServicePort<F: StoreFactory> {
     /// Locates candidate emit rows, admits repeat memo entries when eligible, and publishes the
-    /// deduplicated [`crate::answers::types::AnswerTable`] through [`crate::answers::types::AnswerTable::publish`].
+    /// deduplicated `AnswerTable` through `AnswersServicePort::publish`.
     ///
     /// # Errors
     ///

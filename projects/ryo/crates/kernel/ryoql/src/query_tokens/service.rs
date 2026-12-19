@@ -16,10 +16,10 @@ use crate::query_tokens::types::Keyword;
 use crate::query_tokens::types::Mark;
 use crate::query_tokens::types::OperationName;
 use crate::query_tokens::types::QuerySpan;
-use crate::query_tokens::types::SourceExtent;
 use crate::query_tokens::types::WordText;
 use crate::query_tokens::types::WrittenLiteral;
 use crate::query_tokens::types::WrittenParameter;
+use crate::query_tokens::types::{ParsedSpan, SourceExtent};
 use crate::ryo_ql_syntax::constants as ryo_ql_syntax_constants;
 use instrumentation::Instruments;
 use ryo_operators::compare::types::AliasName;
@@ -44,12 +44,12 @@ const WORD_BYTES: (
 ) = (b'a'..=b'z', b'A'..=b'Z', b'0'..=b'9', b'_', b'-');
 
 /// Preserve both UTF-8 byte offsets obtained from Winnow's located source.
-impl From<SourceExtent> for QuerySpan {
+impl From<SourceExtent> for ParsedSpan {
     fn from(SourceExtent(range): SourceExtent) -> Self {
-        QuerySpan {
+        Self(QuerySpan {
             start: range.start.into(),
             end: range.end.into(),
-        }
+        })
     }
 }
 
@@ -156,7 +156,7 @@ impl<I: Instruments> QueryTokensService<I> {
             Ok(Call {
                 name: OperationName(Box::from(name.0)),
                 arguments,
-                span: SourceExtent(span).into(),
+                span: ParsedSpan::from(SourceExtent(span)).0,
             })
         })
     }
@@ -196,7 +196,7 @@ fn function(input: &mut LocatingSlice<&str>) -> ModalResult<WrittenApplied> {
     Ok(WrittenApplied {
         function,
         arguments,
-        span: SourceExtent(span).into(),
+        span: ParsedSpan::from(SourceExtent(span)).0,
     })
 }
 /// `alias.column`, or `column`; a column is a word or a string.

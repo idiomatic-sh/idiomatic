@@ -125,7 +125,7 @@ fn capture_observes_the_transfer_and_releases_the_original_call() {
     let lists = builder.borrow_owned_lists(&owned);
     let restored = builder.build_borrowed_logical(&owned, &lists);
     assert_eq!(
-        restored.as_ref().emits,
+        restored.0.emits,
         [RuleOutput {
             rule: 13.into(),
             node: 0.into(),
@@ -177,7 +177,7 @@ fn single_capture() -> OwnedLogicalProgram {
 /// A single declared input before any operator has been added.
 fn with_input<'a>() -> LogicalProgram<'a> {
     let mut graph = LogicalProgram::default();
-    graph.as_mut().sources.push(DeclaredInput {
+    graph.0.sources.push(DeclaredInput {
         source: PlanInput::Supplied(5.into()),
         shape: Shape::from(Vec::new()),
     });
@@ -191,19 +191,19 @@ fn with_subject<'a>(
     scope: SubjectScope,
 ) -> LogicalProgram<'a> {
     let mut graph = with_input();
-    graph.as_mut().nodes.push(LogicalNode {
+    graph.0.nodes.push(LogicalNode {
         call,
         inputs: PlanInputList(inputs),
         scope: StepScope::PerFile,
     });
-    graph.as_mut().subjects.push(scope);
+    graph.0.subjects.push(scope);
     graph
 }
 
 /// The single-node graph after rule thirteen has selected its output.
 fn with_output<'a>(call: &'a OperatorCall, inputs: &'a [PlanInput<'a>]) -> LogicalProgram<'a> {
     let mut graph = with_subject(call, inputs, SubjectScope::AdmittedBy(7.into()));
-    graph.as_mut().emits.push(RuleOutput {
+    graph.0.emits.push(RuleOutput {
         rule: 13.into(),
         node: 0.into(),
         column: 2.into(),
@@ -217,7 +217,7 @@ struct Reservation(LogicalCapacity);
 
 impl PartialEq<Reservation> for LogicalProgram<'_> {
     fn eq(&self, other: &Reservation) -> bool {
-        let graph = self.as_ref();
+        let graph = &self.0;
         graph.sources.capacity() >= usize::from(other.0.sources)
             && graph.nodes.capacity() >= usize::from(other.0.nodes)
             && graph.subjects.capacity() >= usize::from(other.0.nodes)

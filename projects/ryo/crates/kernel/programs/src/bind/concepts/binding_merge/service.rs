@@ -466,7 +466,7 @@ impl Hasher for FingerprintHasher {
 impl From<(&Programs, &CompactCatalog, &SharedLoadedPlan)> for SlicePlanFingerprint {
     fn from((programs, compact, shared): (&Programs, &CompactCatalog, &SharedLoadedPlan)) -> Self {
         let mut hasher = FingerprintHasher::initial();
-        let state = programs.as_ref();
+        let state = programs.0.0.as_ref();
         u32::from(state.absent).hash(&mut hasher);
         let sym_count = u64::from(TextCount::from(&state.symbols));
         sym_count.hash(&mut hasher);

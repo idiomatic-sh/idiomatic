@@ -303,7 +303,7 @@ fn shape_column(step_shape: &Shape, col: ColumnNumber) -> Option<&ShapeColumn> {
 /// Borrow the direct input steps of `step`.
 fn step_inputs_of(steps: &Steps, step: StepNumber) -> &[StepNumber] {
     steps
-        .as_ref()
+        .0
         .inputs
         .get(usize::from(step))
         .map_or(&[], Vec::as_slice)

@@ -187,19 +187,19 @@ impl<
 /// Construct a [`PartitionedRule`] from its cut, slice, and per-step ordinary scopes.
 #[must_use = "Constructing PartitionedRule has no effect unless returned from PartitionServicePort::cut."]
 fn partitioned_rule(cut: RuleCut, slice: RuleSlice, scopes: Vec<StepScope>) -> PartitionedRule {
-    PartitionedRule::from(PartitionedRuleData { cut, slice, scopes })
+    PartitionedRule(PartitionedRuleData { cut, slice, scopes })
 }
 
 impl<'a> From<&'a KeyBytes> for TextBytes<'a> {
     fn from(key: &'a KeyBytes) -> Self {
-        Self::from(key.as_ref().as_ref())
+        Self::from(key.0.as_ref())
     }
 }
 
 impl<'a> From<TextBytes<'a>> for KeyBytes {
     fn from(value: TextBytes<'a>) -> Self {
         let raw: &[u8] = value.into();
-        Self::from(KeyStorage::from(Box::from(raw)))
+        Self(KeyStorage::from(Box::from(raw)))
     }
 }
 
@@ -214,7 +214,7 @@ impl<
     fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
         let start = self.instruments.enter(PlanPoint::Partition.into());
         let answer = self.partition_rule(steps, rule);
-        let crossing_count = match &answer.as_ref().cut {
+        let crossing_count = match &answer.0.cut {
             RuleCut::FileLocal | RuleCut::ProjectOnly => 0_usize,
             RuleCut::Split(cut) => cut.crossing.len(),
         };
@@ -237,6 +237,6 @@ impl<
 
 impl<'a> From<&'a PartitionedRule> for &'a [StepScope] {
     fn from(rule: &'a PartitionedRule) -> Self {
-        &rule.as_ref().scopes
+        &rule.0.scopes
     }
 }

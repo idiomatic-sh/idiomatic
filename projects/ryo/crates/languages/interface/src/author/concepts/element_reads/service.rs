@@ -80,19 +80,19 @@ where
     }
 
     fn diagnostic_count(&self, elements: &Elements) -> Count {
-        Count::from(elements.as_ref().engine.diagnostics.from.len())
+        Count::from(elements.0.engine.diagnostics.from.len())
     }
 
     fn diagnostics<'e>(&self, elements: &'e Elements) -> impl Iterator<Item = Diagnostic<'e>> + 'e {
-        listed(&elements.as_ref().engine.diagnostics)
+        listed(&elements.0.engine.diagnostics)
     }
 
     fn end_at(&self, elements: &Elements, position: Position) -> Offset {
-        number_or(&elements.as_ref().end, position, Offset::default())
+        number_or(&elements.0.end, position, Offset::default())
     }
 
     fn end_of(&self, elements: &Elements) -> Position {
-        Position::from(u32::try_from(elements.as_ref().kind.values.len()).unwrap_or(u32::MAX))
+        Position::from(u32::try_from(elements.0.kind.values.len()).unwrap_or(u32::MAX))
     }
 
     fn first_token_text(&self, elements: &Elements, of: Position) -> FirstToken {
@@ -113,11 +113,11 @@ where
     }
 
     fn flags_at(&self, elements: &Elements, at: Position) -> Flags {
-        number_or(&elements.as_ref().flags, at, Flags::from(0_u16))
+        number_or(&elements.0.flags, at, Flags::from(0_u16))
     }
 
     fn kind_at(&self, elements: &Elements, position: Position) -> KindBits {
-        number_or(&elements.as_ref().kind, position, KindBits::default())
+        number_or(&elements.0.kind, position, KindBits::default())
     }
 
     fn last_at(&self, elements: &Elements, at: Position) -> Position {
@@ -126,11 +126,11 @@ where
     }
 
     fn ordinal_at(&self, elements: &Elements, at: Position) -> ChildOrdinal {
-        number_or(&elements.as_ref().ordinal, at, ChildOrdinal::from(0_u32))
+        number_or(&elements.0.ordinal, at, ChildOrdinal::from(0_u32))
     }
 
     fn parent_at(&self, elements: &Elements, at: Position) -> Position {
-        number_or(&elements.as_ref().parent, at, Position::from(0_u32))
+        number_or(&elements.0.parent, at, Position::from(0_u32))
     }
 
     fn positions(&self, elements: &Elements) -> impl Iterator<Item = Position> {
@@ -139,11 +139,11 @@ where
     }
 
     fn start_at(&self, elements: &Elements, position: Position) -> Offset {
-        number_or(&elements.as_ref().start, position, Offset::default())
+        number_or(&elements.0.start, position, Offset::default())
     }
 
     fn text_at(&self, elements: &Elements, at: Position) -> Symbol {
-        number_or(&elements.as_ref().text, at, Symbol::NO_SYMBOL)
+        number_or(&elements.0.text, at, Symbol::NO_SYMBOL)
     }
 }
 
@@ -163,14 +163,14 @@ where
 #[inline]
 #[must_use = "discarding the subtree size drops the descendant count"]
 fn size_at(elements: &Elements, at: Position) -> Extent {
-    number_or(&elements.as_ref().size, at, Extent::default())
+    number_or(&elements.0.size, at, Extent::default())
 }
 
 /// Number of elements belonging to the file's own tree (excluding adopted rows).
 #[inline]
 #[must_use = "discarding the count drops the native element count"]
 fn real_count(elements: &Elements) -> Count {
-    let kind = &elements.as_ref().kind;
+    let kind = &elements.0.kind;
     Count::from(kind.values.len().saturating_sub(usize::from(kind.added)))
 }
 
@@ -222,7 +222,7 @@ impl Iterator for Children<'_> {
         let Ok(slot) = usize::try_from(u32::from(child)) else {
             return None;
         };
-        let size = *self.elements.as_ref().size.values.get(slot)?;
+        let size = *self.elements.0.size.values.get(slot)?;
         let step = u32::from(size).checked_add(1_u32);
         match step.and_then(|delta| u32::from(child).checked_add(delta)) {
             Some(following) => self.next = Position::from(following),

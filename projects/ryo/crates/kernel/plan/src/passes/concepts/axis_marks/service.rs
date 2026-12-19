@@ -372,7 +372,7 @@ impl<I: Instruments, E: PlanExpressionsServicePort, R: ReachabilityServicePort> 
                 let mut next = *axis;
                 next.domain = new_domain;
                 let inputs = StepInputs(vec![next.from, next.relation, next.domain]);
-                steps.extend([StepReplacement {
+                steps.0.extend([StepReplacement {
                     step: axis_step,
                     call: OperatorCall::Axis(next),
                     inputs,
@@ -426,7 +426,7 @@ impl<I: Instruments, E: PlanExpressionsServicePort, R: ReachabilityServicePort> 
                     next.exists = ExistsMark::Marked;
                     let call = OperatorCall::Axis(next);
                     let next_inputs = self.expressions.step_inputs(steps, step_number);
-                    steps.extend([StepReplacement {
+                    steps.0.extend([StepReplacement {
                         step: step_number,
                         call,
                         inputs: next_inputs,

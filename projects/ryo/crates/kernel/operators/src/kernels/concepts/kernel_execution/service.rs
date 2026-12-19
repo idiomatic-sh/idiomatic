@@ -19,6 +19,7 @@ use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServiceP
 use crate::observation::interface::ObservationServicePort;
 use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::concepts::inputs::schema::ProducerLoan;
+use crate::run::concepts::inputs::schema::StorageTable;
 use crate::run::types::FileBuffers;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::schema::NodeAddress;
@@ -128,7 +129,7 @@ where
         }
         if let Some(Producer::Node(id)) = node.producers.get(usize::from(kept_ord))
             && let NodeTable::Materialized(table) =
-                <&NodeTable<_>>::from((&self.0.run.buffers.scratch, *id))
+                StorageTable::from((&self.0.run.buffers.scratch, *id)).0
         {
             return Some(table.as_ref());
         }
@@ -169,7 +170,7 @@ where
                 ProducerLoan::Node
             )
             && matches!(
-                <&NodeTable<_>>::from((&self.0.run.buffers.scratch, id)),
+                StorageTable::from((&self.0.run.buffers.scratch, id)).0,
                 NodeTable::Absent
             )
         {

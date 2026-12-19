@@ -20,7 +20,7 @@ use crate::expansion::types::Emitted;
 use crate::expansion::types::Readers;
 use crate::expansion::types::RuleEmit;
 use crate::expansion::types::StepReplacement;
-use crate::expansion::types::{ExpandedFailure, ExpandedPack, Steps};
+use crate::expansion::types::{ExpandedFailure, ExpandedPack, Steps, StepsInner};
 use crate::lower::constants::PlanCount;
 use crate::lower::constants::PlanPoint;
 use crate::lower::errors::PlanLoweringError;
@@ -77,13 +77,13 @@ struct FragmentCall<'p> {
 impl Index<RangeFull> for Steps {
     type Output = [OperatorCall];
     fn index(&self, index: RangeFull) -> &Self::Output {
-        self.as_ref().calls.index(index)
+        self.0.calls.index(index)
     }
 }
 impl Index<RuleOrdinal> for Steps {
     type Output = RuleEmit;
     fn index(&self, index: RuleOrdinal) -> &Self::Output {
-        let inner = self.as_ref();
+        let inner = &self.0;
         inner.emits.get(&index).unwrap_or(&inner.unwritten)
     }
 }
@@ -91,7 +91,7 @@ impl Index<StepNumber> for Steps {
     type Output = Shape;
     fn index(&self, index: StepNumber) -> &Self::Output {
         let step = index;
-        let inner = self.as_ref();
+        let inner = &self.0;
         inner
             .shapes
             .get(usize::from(step))
@@ -101,7 +101,7 @@ impl Index<StepNumber> for Steps {
 impl Index<Readers> for Steps {
     type Output = [StepNumber];
     fn index(&self, Readers(step): Readers) -> &Self::Output {
-        self.as_ref()
+        self.0
             .readers
             .get(usize::from(step))
             .map_or(&[], Vec::as_slice)
@@ -110,7 +110,7 @@ impl Index<Readers> for Steps {
 impl Index<Emitted> for Steps {
     type Output = Presence;
     fn index(&self, Emitted(step): Emitted) -> &Self::Output {
-        self.as_ref()
+        self.0
             .emitted
             .get(usize::from(step))
             .unwrap_or(&Presence::Absent)
@@ -119,19 +119,19 @@ impl Index<Emitted> for Steps {
 impl Index<BaseUses> for Steps {
     type Output = [BaseUse];
     fn index(&self, BaseUses(step): BaseUses) -> &Self::Output {
-        self.as_ref()
+        self.0
             .bases
             .get(usize::from(step))
             .map_or(&[], Vec::as_slice)
     }
 }
-impl Extend<StepReplacement> for Steps {
+impl Extend<StepReplacement> for StepsInner {
     fn extend<T>(&mut self, iter: T)
     where
         T: IntoIterator<Item = StepReplacement>,
     {
         for StepReplacement { step, call, inputs } in iter {
-            let inner = self.as_mut();
+            let inner = &mut *self;
             let place = usize::from(step);
             assert!(
                 place < inner.calls.len() && place < inner.inputs.len(),
@@ -217,7 +217,7 @@ where
 
         for rule in &request.pack.rules {
             let mark = RollbackMark {
-                step_count: StepLen(expander.steps.as_ref().calls.len()),
+                step_count: StepLen(expander.steps.0.calls.len()),
                 relation_count: RelationLen(expander.relations.len()),
             };
             let lowered = self.lower_pack_rule(&mut expander, rule);
@@ -308,7 +308,7 @@ where
             StepLookup::Vacant(hash) => hash,
         };
         let step_inputs = self.operators.inputs(&call);
-        let step_num = StepNumber::from(expander.steps.as_ref().calls.len());
+        let step_num = StepNumber::from(expander.steps.0.calls.len());
         let admitted_shape = if let Some(explicit) = base_shape {
             explicit
         } else {
@@ -775,7 +775,7 @@ where
                 },
                 MeasurementCount {
                     name: PlanCount::RowsOut.into(),
-                    value: u64::try_from(pack.steps.as_ref().calls.len())
+                    value: u64::try_from(pack.steps.0.calls.len())
                         .unwrap_or(u64::MAX)
                         .into(),
                 },

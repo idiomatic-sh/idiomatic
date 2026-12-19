@@ -4,8 +4,8 @@ use super::interface::{ScreenedFileServicePort, ScreeningPassServicePort};
 use super::types::LendState;
 use super::types::{
     CheckFileLoan, FieldVocabulary, FileLend, GroupProjectionState, GroupScreenContext,
-    GroupScreenRequest, GroupViewInputs, LentWalk, ScreenedFile, ScreenedRule, WordProjectionMode,
-    WordProjectionRequest, WordProjectionState,
+    GroupScreenRequest, GroupViewInputs, LentWalk, ScreenedFile, ScreenedFileInputs, ScreenedRule,
+    WordProjectionMode, WordProjectionRequest, WordProjectionState,
 };
 use crate::file_visit::types::{GroupKey, ScanScratch};
 use crate::project_tables::interface::ProjectTablesServicePort;
@@ -75,10 +75,10 @@ impl<F> Debug for FileLend<'_, '_, F> {
     }
 }
 impl<'a, S: Tables> From<(&'a GroupViewInputs<'a, S::Table>, &'a FileColumns)>
-    for FileInputs<'a, S>
+    for ScreenedFileInputs<'a, S>
 {
     fn from((inputs, tree): (&'a GroupViewInputs<'a, S::Table>, &'a FileColumns)) -> Self {
-        Self {
+        Self(FileInputs {
             file: inputs.file_id,
             path: inputs.path,
             source: inputs.source,
@@ -102,7 +102,7 @@ impl<'a, S: Tables> From<(&'a GroupViewInputs<'a, S::Table>, &'a FileColumns)>
             refusal_out: RefusalSlot::Ignored,
             walk: &inputs.group.walk,
             file_language: inputs.file_language,
-        }
+        })
     }
 }
 
@@ -509,7 +509,7 @@ where
                             owner.upfront().words(),
                             &core.reader_store,
                             worker_group.buffers.writes(),
-                            FileInputs::from((&view_inputs, tree)),
+                            ScreenedFileInputs::from((&view_inputs, tree)).0,
                             &mut worker_group.fact_cache,
                             RunWordsView::Borrowed(&worker_group.dictionary),
                             ProviderLoan::Absent,
@@ -657,7 +657,7 @@ where
                         owner.upfront().words(),
                         &core.reader_store,
                         worker_group.buffers.writes(),
-                        FileInputs::from((&checks_view, tree)),
+                        ScreenedFileInputs::from((&checks_view, tree)).0,
                         &mut worker_group.fact_cache,
                         words,
                         provider,

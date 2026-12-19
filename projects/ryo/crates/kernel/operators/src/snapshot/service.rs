@@ -10,9 +10,9 @@ use crate::prepare::concepts::step_snapshot::interface::StepSnapshotServicePort;
 use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
 use crate::prepare::concepts::step_snapshot::types::RestoredPools;
 use crate::prepare::types::{
-    BoundGraph, BoundNode, EmissionMode, PartitionTarget, PreparedProgram, StaticPartitionEntry,
+    BoundGraph, BoundNode, EmissionMode, PartitionTarget, PreparedProgram, PreparingGraph,
+    StaticPartitionEntry,
 };
-use crate::snapshot::types::RestoredGraph;
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use rustc_hash::{FxBuildHasher, FxHashMap};
@@ -27,7 +27,7 @@ use crate::prepare::types::{
 use crate::snapshot::types::{
     FaultRiskSnapshot, FileDomainSnapshot, MembershipSnapshot, MultiplicityBlindnessSnapshot,
     NodeProfileSnapshot, ProbeReachabilitySnapshot, RelationDepsMask, RelationOverflowSnapshot,
-    ScanSelectivitySnapshot, SubgraphWeightValue, TraversalCostSnapshot,
+    ScanSelectivitySnapshot, SnapshotNodeProfile, SubgraphWeightValue, TraversalCostSnapshot,
 };
 /// Extracts prepared graphs and their pooled values for persistence.
 #[derive(Clone, Debug)]
@@ -185,7 +185,9 @@ impl<S: StepSnapshotServicePort, P: PrefixSnapshotServicePort, I: Instruments> S
                     prefix,
                     compile_scope: None,
                 };
-                Ok(RestoredGraph(graph, ()).into())
+                let mut program = PreparedProgram::default();
+                *PreparingGraph::from(&mut program).0 = graph;
+                Ok(program)
             },
         )
     }
@@ -294,9 +296,9 @@ impl From<NodeProfileSnapshot> for NodeProfile {
     }
 }
 
-impl From<NodeProfile> for NodeProfileSnapshot {
+impl From<NodeProfile> for SnapshotNodeProfile {
     fn from(profile: NodeProfile) -> Self {
-        NodeProfileSnapshot {
+        Self(NodeProfileSnapshot {
             heavy_traversal: match profile.heavy_traversal {
                 TraversalCost::Light => TraversalCostSnapshot::Light,
                 TraversalCost::Heavy => TraversalCostSnapshot::Heavy,
@@ -330,7 +332,7 @@ impl From<NodeProfile> for NodeProfileSnapshot {
                 ProbeReachability::None => ProbeReachabilitySnapshot::None,
                 ProbeReachability::HeavyPartition => ProbeReachabilitySnapshot::HeavyPartition,
             },
-        }
+        })
     }
 }
 

@@ -505,7 +505,7 @@ impl<
             assembled.entries,
             assembled.shared_build,
         );
-        let accepted_count = Count::from(built.as_ref().admitted.len());
+        let accepted_count = Count::from(built.0.0.admitted.len());
         let loaded = LoadedRules {
             programs: built,
             refused: assembled.refused,
@@ -582,7 +582,7 @@ fn build_programs(
         }
     }
 
-    Programs::from(SharedPrograms(Arc::new(ProgramsState {
+    Programs(SharedPrograms(Arc::new(ProgramsState {
         symbols,
         absent,
         catalogs,

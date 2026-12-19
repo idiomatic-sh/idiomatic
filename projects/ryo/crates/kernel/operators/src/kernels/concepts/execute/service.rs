@@ -35,6 +35,7 @@ use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::concepts::writers::interface::WriterSessionServicePort as _;
 use crate::run::concepts::writers::interface::WritersServicePort as Writers;
+use crate::run::schema::ProgramNode;
 use crate::run::types::RunPhase;
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::SourceOrdinal;
@@ -292,9 +293,10 @@ where
         let node_id = frame.node;
         let program = frame.program;
         let buffers = &frame.buffers;
-        let node = <&BoundNode>::try_from((program, NodeAddress::from(node_id)))
+        let node = ProgramNode::try_from((program, NodeAddress::from(node_id)))
+            .map(|bound| bound.0)
             .map_err(|_err| OperatorFault::NotRun)?;
-        if step.as_ref().name != OperatorName::from(&node.call) {
+        if step.0.name != OperatorName::from(&node.call) {
             return Err(OperatorFault::WrongOperation);
         }
         if !buffers.scratch.prepared.contains_key(&node_id) {

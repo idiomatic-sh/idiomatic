@@ -1,4 +1,4 @@
-//! Binary wire codec for [`SyntaxPrefixSnapshot`].
+//! Binary wire codec for `SyntaxPrefixSnapshot`.
 
 pub(crate) mod factory;
 pub(crate) mod interface;

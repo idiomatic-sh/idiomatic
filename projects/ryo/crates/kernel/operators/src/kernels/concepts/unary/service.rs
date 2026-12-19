@@ -136,7 +136,7 @@ where
             Call::SpanBetween(arguments) => self.span_between(arguments, shape),
             Call::SpanBounds(arguments) => self.span_bounds(arguments, shape),
             Call::Replace(arguments) => {
-                let pattern = pattern(&step.as_ref().data)?;
+                let pattern = pattern(&step.0.data)?;
                 self.replace(arguments, pattern, shape)
             }
             Call::Antijoin(_)
@@ -226,7 +226,7 @@ where
     }
     /// Use the worker’s project scratch for the bound source columns.
     fn project_bound(&mut self, step: &PreparedStep) -> Result<(), OperatorFault> {
-        let BoundOperation::Columns(columns) = &step.as_ref().data else {
+        let BoundOperation::Columns(columns) = &step.0.data else {
             return Err(OperatorFault::Unbound);
         };
         <<Worker::Groups as ProjectionBinding>::Output as ProjectionOutput>::Writer::from((
@@ -250,13 +250,13 @@ where
         match operation {
             Call::Capture(arguments) => self.capture(arguments, shape, phase),
             Call::SourceMatches(arguments) => {
-                let pattern = pattern(&step.as_ref().data)?;
+                let pattern = pattern(&step.0.data)?;
                 self.source_matches(arguments, pattern, shape)
             }
             Call::Words(arguments) => self.words(arguments, shape),
             Call::Prefixes(arguments) => self.prefixes(arguments, shape),
             Call::Rank(arguments) => {
-                let BoundOperation::Ranks(ranks) = &step.as_ref().data else {
+                let BoundOperation::Ranks(ranks) = &step.0.data else {
                     return Err(OperatorFault::Unbound);
                 };
                 self.rank(arguments, ranks, shape)

@@ -20,7 +20,7 @@ use std::collections::HashMap;
 
 /// Construct an empty [`Steps`] container.
 fn empty_steps() -> Steps {
-    Steps::from(StepsInner {
+    Steps(StepsInner {
         calls: Vec::new(),
         readers: Vec::new(),
         inputs: Vec::new(),
@@ -79,7 +79,7 @@ impl<I: Instruments, State: StateServicePort> SplitServicePort for SplitService<
         self.instruments.measure(
             concat!(module_path!(), stringify!(::count_reachable_steps)).into(),
             || {
-                let all_inputs = &steps.as_ref().inputs;
+                let all_inputs = &steps.0.inputs;
                 let mut seen = vec![VisitState::Unseen; all_inputs.len()];
                 let mut stack = vec![root];
                 let mut count = 0_u64;
@@ -110,7 +110,7 @@ impl<I: Instruments, State: StateServicePort> SplitServicePort for SplitService<
         };
         let root = usize::from(written.step);
         if steps
-            .as_ref()
+            .0
             .readers
             .iter()
             .enumerate()
@@ -135,7 +135,7 @@ impl<I: Instruments, State: StateServicePort> SplitServicePort for SplitService<
             };
         };
         let all_calls = &pack_steps[..];
-        let all_inputs = &pack_steps.as_ref().inputs;
+        let all_inputs = &pack_steps.0.inputs;
         let total = all_calls.len();
         let reached = reachable_steps(all_inputs, written.step);
         let mut shared = SharedSteps {
@@ -212,7 +212,7 @@ impl<I: Instruments, State: StateServicePort> SplitServicePort for SplitService<
         });
         let mut emits = HashMap::new();
         drop(emits.insert(ordinal, remapped_emit.clone()));
-        let steps = Steps::from(StepsInner {
+        let steps = Steps(StepsInner {
             calls: new_calls,
             readers,
             inputs,
@@ -222,7 +222,7 @@ impl<I: Instruments, State: StateServicePort> SplitServicePort for SplitService<
             bases: step_bases,
             unwritten: RuleEmit::Unwritten,
             empty_shape: Shape::from(Vec::new()),
-            file_inventory: pack_steps.as_ref().file_inventory,
+            file_inventory: pack_steps.0.file_inventory,
         });
         SplitRuleSteps {
             steps,

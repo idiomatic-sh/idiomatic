@@ -85,7 +85,7 @@ impl<I: Instruments> DecodedServicePort for DecodedService<I> {
         at: Position,
         property: PropertyId,
     ) -> DecodedText<'e> {
-        let table = &elements.as_ref().engine;
+        let table = &elements.0.engine;
         let properties = &table.decoded;
         let text = table.decoded_text.as_ref();
         let target = ElementPropertyKey {

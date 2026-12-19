@@ -29,7 +29,7 @@ impl<Owner: ObservationServicePort> FunctionsItem for MatchesItem<Owner> {
             || {
                 bind(ScalarText(&String::from_utf8_lossy(right.into())))
                     .map(BoundPredicate::Regex)
-                    .map(BoundComparison::from)
+                    .map(BoundComparison)
                     .map(FunctionResult::Bound)
             },
         )

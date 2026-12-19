@@ -8,6 +8,7 @@ use crate::compare::concepts::binding::schema::{
 };
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::concepts::scalar_literals::interface::ScalarLiteralsServicePort;
+use crate::compare::types::BuiltScalar;
 use crate::compare::types::{
     AnswerScope, BoundComparison, ExpressionColumn, FoldChain, Function, FunctionCall, Membership,
     MembershipList, PlanConstant, PlanExpression, PlanNumber, PredicateChain, Scalar, SourceAlias,
@@ -201,11 +202,12 @@ fn reduce_scalar(
                     binder.pending = Some(first);
                     return Ok(None);
                 }
-                value = Scalar::from(MembershipList {
+                value = BuiltScalar::from(MembershipList {
                     subject: value,
                     items: Vec::new(),
                     membership,
-                });
+                })
+                .0;
             }
             BindFrame::TestTarget(test) => {
                 value = Scalar::Test(test, Box::new(value), AnswerScope::Shared);
@@ -250,11 +252,14 @@ fn reduce_list_frame<'a>(
                 binder.pending = Some(next);
                 Ok(None)
             } else {
-                Ok(Some(Scalar::from(MembershipList {
-                    subject: left,
-                    items: bound,
-                    membership,
-                })))
+                Ok(Some(
+                    BuiltScalar::from(MembershipList {
+                        subject: left,
+                        items: bound,
+                        membership,
+                    })
+                    .0,
+                ))
             }
         }
         BindFrame::CallArgs {
@@ -386,10 +391,11 @@ fn fold_membership(expr: Scalar) -> Scalar {
                     | Scalar::Call(..)) => leaves.push(fold_membership(other)),
                 }
             }
-            Scalar::from(PredicateChain {
+            BuiltScalar::from(PredicateChain {
                 leaves,
                 chain: FoldChain::Disjunction,
             })
+            .0
         }
         Scalar::And(left, right) => {
             let mut stack = vec![*right, *left];
@@ -412,10 +418,11 @@ fn fold_membership(expr: Scalar) -> Scalar {
                     | Scalar::Call(..)) => leaves.push(fold_membership(other)),
                 }
             }
-            Scalar::from(PredicateChain {
+            BuiltScalar::from(PredicateChain {
                 leaves,
                 chain: FoldChain::Conjunction,
             })
+            .0
         }
         Scalar::Not(inner) => Scalar::Not(Box::new(fold_membership(*inner))),
         Scalar::Compare(op, left, right) => Scalar::Compare(

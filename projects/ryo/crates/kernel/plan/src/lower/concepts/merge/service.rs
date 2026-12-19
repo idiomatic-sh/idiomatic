@@ -249,7 +249,7 @@ where
         self.passes
             .projections
             .unfold_base_projections(steps, &plan.relations, keys);
-        let inner = steps.as_mut();
+        let inner = &mut steps.0;
         self.passes
             .interner
             .intern_steps(shared, &mut inner.calls, &inner.shapes);

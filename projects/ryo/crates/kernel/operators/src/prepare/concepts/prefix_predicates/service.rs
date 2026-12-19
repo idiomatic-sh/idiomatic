@@ -296,7 +296,7 @@ fn compile_test(
     if resolve_symbol_col(subject, target_reg, cols)? != PrefixPhysicalCol::Text {
         return None;
     }
-    let (key, pred) = match bound_cmp.as_ref() {
+    let (key, pred) = match &bound_cmp.0 {
         BoundPredicate::Prefix(bytes) => (
             PredKey::StartsWith(PrefixPatternBytes(bytes.0.clone())),
             BytePredicate::StartsWith(PrefixPatternBytes(bytes.0.clone())),

@@ -2,9 +2,9 @@
 //! population collection, caching, receipt refusal, and missing contribution handling.
 use super::interface::CollectSessionServicePort as _;
 use super::interface::ProjectCollectServicePort;
-use super::types::CacheEntry;
-use super::types::ObservedBatch;
-use super::types::{ClosedCollectRequest, ReceiptCheck};
+use super::types::{
+    CacheEntry, ClosedCollectRequest, ObservedBatch, ReceiptCheck, RetainedPopulation,
+};
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::constants::CLOSED_POPULATION_LIMIT;
 use crate::cross_file::types::ClosedPopulations;
@@ -557,7 +557,10 @@ fn closed_populations_matches_full_key_and_evicts_beyond_limit() {
         authority: OwnedAuthority::from(ProjectAuthority::Disk(Path::new("/repo"))),
         ..key_a.clone()
     };
-    retained.extend([(key_a.clone(), Arc::new(empty_collected()))]);
+    RetainedPopulation(&mut retained).extend(std::iter::once((
+        key_a.clone(),
+        Arc::new(empty_collected()),
+    )));
     assert!(CacheEntry::from((&retained, &key_a)).0.is_some());
     assert!(CacheEntry::from((&retained, &key_b)).0.is_none());
     assert_eq!(retained.len(), Count::from(1_usize));
@@ -569,7 +572,8 @@ fn closed_populations_matches_full_key_and_evicts_beyond_limit() {
             inputs_digest: InventoryInputsDigest([idx + 10_u64, idx]),
             ..key_a.clone()
         };
-        retained.extend([(key.clone(), Arc::new(empty_collected()))]);
+        RetainedPopulation(&mut retained)
+            .extend(std::iter::once((key.clone(), Arc::new(empty_collected()))));
         keys.push(key);
     }
     assert_eq!(retained.len(), Count::from(CLOSED_POPULATION_LIMIT));
@@ -580,7 +584,10 @@ fn closed_populations_matches_full_key_and_evicts_beyond_limit() {
         inputs_digest: InventoryInputsDigest([999_u64, 999_u64]),
         ..key_a.clone()
     };
-    retained.extend([(overflow_key.clone(), Arc::new(empty_collected()))]);
+    RetainedPopulation(&mut retained).extend(std::iter::once((
+        overflow_key.clone(),
+        Arc::new(empty_collected()),
+    )));
     assert_eq!(retained.len(), Count::from(CLOSED_POPULATION_LIMIT));
     assert!(
         CacheEntry::from((&retained, &key_a)).0.is_some(),
@@ -600,7 +607,8 @@ fn closed_populations_matches_full_key_and_evicts_beyond_limit() {
             inputs_digest: InventoryInputsDigest([idx + 10_u64, idx]),
             ..key_a.clone()
         };
-        retained.extend([(key, Arc::new(empty_collected()))]);
+        RetainedPopulation(&mut retained)
+            .extend(std::iter::once((key, Arc::new(empty_collected()))));
     }
     assert_eq!(retained.len(), Count::from(CLOSED_POPULATION_LIMIT));
     assert!(CacheEntry::from((&retained, &key_a)).0.is_none());

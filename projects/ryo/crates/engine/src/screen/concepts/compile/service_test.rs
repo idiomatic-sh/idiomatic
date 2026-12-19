@@ -2,8 +2,8 @@
 use super::interface::CompileServicePort;
 use super::types::{
     CompileInput, CompileState, CompileTarget, ConjunctionKind, DomainId, ExactEligibility,
-    FactAvailability, FactScalarTest, FactSlot, FlagTarget, NeedId, ReachMode, ScopeTag,
-    ScreenDomain, ScreenNeed, StepDirection, TargetOffer, WitnessFact, WitnessProgram,
+    FactAvailability, FactScalarTest, FactSlot, FlagTarget, InternedNeed, NeedId, ReachMode,
+    ScopeTag, ScreenDomain, ScreenNeed, StepDirection, TargetOffer, WitnessFact, WitnessProgram,
 };
 use crate::scan::service_test as wiring;
 use crate::screen::concepts::clauses::types::ClauseBinding;
@@ -99,26 +99,28 @@ fn witness_builder_simplifies_identity_and_empty_combinators() {
         DOMAIN_EMPTY,
         "Both(EMPTY, d) must simplify to EMPTY"
     );
-    let some_kind = NeedId::from((&mut program, ScreenNeed::Some(kind_dom)));
+    let some_kind = InternedNeed::from((&mut program, ScreenNeed::Some(kind_dom))).0;
     assert_eq!(
-        NeedId::from((
+        InternedNeed::from((
             &mut program,
             ScreenNeed::Either {
                 left: NEED_ANY,
                 right: some_kind,
             }
-        )),
+        ))
+        .0,
         NEED_ANY,
         "Either(ANY, n) must simplify to ANY"
     );
     assert_eq!(
-        NeedId::from((
+        InternedNeed::from((
             &mut program,
             ScreenNeed::Both {
                 left: NEED_EMPTY,
                 right: some_kind,
             }
-        )),
+        ))
+        .0,
         NEED_EMPTY,
         "Both(EMPTY, n) must simplify to EMPTY"
     );

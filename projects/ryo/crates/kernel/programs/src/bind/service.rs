@@ -1,5 +1,6 @@
 //! Owner-side binding service, `BoundPrograms` constructor, and read-only selectors.
 use super::interface::BindServicePort;
+use super::types;
 use super::types::BoundBindingsView;
 use super::types::BoundCrossingsView;
 use super::types::BoundCutView;
@@ -12,8 +13,8 @@ use super::types::BoundPlanView;
 use super::types::BoundReadsView;
 use super::types::SlicePlanFingerprint;
 use super::types::{
-    BindLanguage, BindRequest, BoundPlan, BoundPrograms, BoundRule, BoundState, GateReads,
-    InputSource, SliceCacheOutcome, TailSplit, WeakSlicePlan,
+    BindLanguage, BindRequest, BoundPlan, BoundPrograms, BoundRule, BoundState, BoundStateRef,
+    GateReads, InputSource, SliceCacheOutcome, TailSplit, WeakSlicePlan,
 };
 use crate::bind::concepts::binding_merge::interface::BindingMergeServicePort;
 use crate::bind::concepts::binding_merge::types::GivenOverlap;
@@ -159,7 +160,7 @@ impl<
         if merge_rules.is_empty() {
             return None;
         }
-        let shared: &SharedLoadedPlan = programs.as_ref().shared_build.as_ref()?;
+        let shared: &SharedLoadedPlan = programs.0.0.shared_build.as_ref()?;
         if usize::from(PreparedOverview::from(shared.plan.as_ref()).node_count) == 0_usize {
             return None;
         }
@@ -198,7 +199,7 @@ impl<
             return None;
         };
 
-        let mut slice_dict = self.dictionaries.seeded(&programs.as_ref().symbols);
+        let mut slice_dict = self.dictionaries.seeded(&programs.0.0.symbols);
         let seed_count = TextCount::from(&slice_dict);
         let built = self.build_merged_program(compact, &slice_workers, &[], &mut slice_dict);
         if TextCount::from(&slice_dict) != seed_count {
@@ -268,10 +269,10 @@ impl<
         };
         // A loaded graph was prepared without language words and against this precise
         // frozen dictionary. Matching endpoint spellings cannot prove seed identity.
-        let seed = &programs.as_ref().symbols;
+        let seed = &programs.0.0.symbols;
         let reusable = kind_words.is_empty()
             && !merge_rules.is_empty()
-            && programs.as_ref().shared_build.is_some()
+            && programs.0.0.shared_build.is_some()
             && (BodyMatch::from((seed, self.dictionaries.base(words))) == BodyMatch::Shared
                 || (TextCount::from(&*words) == TextCount::from(seed)
                     && BodyMatch::from((seed, &self.dictionaries.share(words)))
@@ -389,7 +390,7 @@ fn bound_programs_shared(
         .into_iter()
         .map(|(rule, list)| (rule, list.into_boxed_slice()))
         .collect();
-    BoundPrograms::from(BoundState {
+    types::bound_programs(BoundState {
         plan,
         nodes,
         inputs,
@@ -406,7 +407,7 @@ fn bound_rule(
     programs: &BoundPrograms,
     binding: BindingNumber,
 ) -> Result<&BoundRule, &RuleRefusal> {
-    let state = programs.as_ref();
+    let state = BoundStateRef::from(programs).0;
     state
         .bound_index
         .get(&binding)
@@ -597,7 +598,7 @@ fn try_reuse_shared_plan(programs: &Programs, merge_rules: &[WorkerRule]) -> Opt
     if merge_rules.is_empty() {
         return None;
     }
-    let shared: &SharedLoadedPlan = programs.as_ref().shared_build.as_ref()?;
+    let shared: &SharedLoadedPlan = programs.0.0.shared_build.as_ref()?;
     if usize::from(PreparedOverview::from(shared.plan.as_ref()).node_count) == 0_usize {
         return None;
     }
@@ -639,7 +640,7 @@ fn try_reuse_shared_plan(programs: &Programs, merge_rules: &[WorkerRule]) -> Opt
 
 impl<'a> From<&'a BoundPrograms> for BoundPlanView<'a> {
     fn from(programs: &'a BoundPrograms) -> Self {
-        Self(match &programs.as_ref().plan {
+        Self(match &BoundStateRef::from(programs).0.plan {
             BoundPlan::Direct(plan) => plan,
             BoundPlan::SharedSlice(shared) => &shared.plan,
         })
@@ -653,8 +654,8 @@ impl<'a> From<(&'a BoundPrograms, BindingNumber)> for BoundCutView<'a> {
 impl<'a> From<(&'a BoundPrograms, BindingNumber, StepNumber)> for BoundNodeView<'a> {
     fn from((programs, binding, step): (&'a BoundPrograms, BindingNumber, StepNumber)) -> Self {
         Self(bound_rule(programs, binding).and_then(|_| {
-            programs
-                .as_ref()
+            BoundStateRef::from(programs)
+                .0
                 .nodes
                 .as_ref()
                 .get(&binding)
@@ -676,7 +677,7 @@ impl<'a> From<(&'a BoundPrograms, BindingNumber)> for BoundReadsView<'a> {
 }
 impl<'a> From<(&'a BoundPrograms, BindingNumber)> for BoundGateReadsView<'a> {
     fn from((programs, binding): (&'a BoundPrograms, BindingNumber)) -> Self {
-        let state = programs.as_ref();
+        let state = BoundStateRef::from(programs).0;
         if let Some(&position) = state.bound_index.get(&binding) {
             if let Ok(idx) = state
                 .tail_splits
@@ -707,8 +708,8 @@ impl<'a> From<(&'a BoundPrograms, BindingNumber)> for BoundGateReadsView<'a> {
 impl<'a> From<(&'a BoundPrograms, RelationInput)> for BoundInputView {
     fn from((programs, input): (&'a BoundPrograms, RelationInput)) -> Self {
         Self(
-            programs
-                .as_ref()
+            BoundStateRef::from(programs)
+                .0
                 .inputs
                 .get(usize::try_from(u32::from(input)).unwrap_or(usize::MAX))
                 .cloned()
@@ -724,8 +725,8 @@ impl<'a> From<(&'a BoundPrograms, BindingNumber)> for BoundCrossingsView<'a> {
 impl<'a> From<(&'a BoundPrograms, RuleOrdinal)> for BoundBindingsView<'a> {
     fn from((programs, rule): (&'a BoundPrograms, RuleOrdinal)) -> Self {
         Self(
-            programs
-                .as_ref()
+            BoundStateRef::from(programs)
+                .0
                 .by_rule
                 .get(&rule)
                 .map_or(&[], |list| list),

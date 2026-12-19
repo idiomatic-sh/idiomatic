@@ -1,8 +1,10 @@
 //! Per-file evaluation view types.
 
 use crate::file_visit::types::FileDemand;
+use crate::scan::concepts::rule_dispatch::types::RuleLoopContext;
 use crate::scan::types::{FileBytes, ScanFile};
 use crate::screen::types::Verdict;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Whether the current open file activates more than one prepared group for the language.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -33,3 +35,6 @@ pub(super) struct EvalFileView<'a> {
     /// Screening verdicts in enabled-rule order.
     pub(super) verdicts: &'a [Verdict],
 }
+
+/// Crate-internal wrapper for assembling [`RuleLoopContext`] from private evaluation views.
+pub(super) struct EvalLoopContext<'v, S: Tables>(pub(super) RuleLoopContext<'v, S>);

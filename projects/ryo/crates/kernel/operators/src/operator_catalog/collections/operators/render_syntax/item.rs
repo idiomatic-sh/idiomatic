@@ -12,7 +12,7 @@ use crate::operator_catalog::concepts::paired_columns::schema::{
     InputShapes, LowOrdinal, RowNumbers,
 };
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
+use crate::operator_catalog::concepts::row_write::schema::InternalRow;
 use crate::operator_catalog::errors::{OperatorFault, RenderContext, UnsupportedRenderFault};
 use crate::operator_catalog::types::RenderSyntaxArguments;
 use crate::render_rows::interface::RenderRowsServicePort as _;
@@ -86,12 +86,13 @@ where
                         RenderOutcome::Rendered(id) => {
                             RowWriteServicePort::project_row(
                                 writer,
-                                ProjectedRow::from((
+                                InternalRow::from((
                                     &output_columns,
                                     at,
                                     CellKind::Symbol,
                                     u64::from(u32::from(id)).into(),
-                                )),
+                                ))
+                                .0,
                             );
                         }
                         RenderOutcome::Unsupported(reason) => {

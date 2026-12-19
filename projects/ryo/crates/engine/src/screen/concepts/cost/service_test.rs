@@ -1,5 +1,6 @@
 //! Tests for `CostService` witness test ordering and family classification.
 use super::interface::CostServicePort;
+use super::types::ClassifiedFamily;
 use crate::scan::service_test as wiring;
 use crate::screen::concepts::compact;
 use crate::screen::concepts::compact::interface::CompactServicePort;
@@ -19,21 +20,22 @@ use std::sync::Mutex;
 fn domain_and_need_families_classify_shape_and_logic() {
     let kind_dom = ScreenDomain::Kind(KindBits::from(1_u16));
     assert_eq!(
-        WitnessFamily::from((&kind_dom, &[][..])),
+        ClassifiedFamily::from((&kind_dom, &[][..])).0,
         WitnessFamily::Shape,
         "Kind domain must belong to WitnessFamily::Shape"
     );
     assert_eq!(
-        WitnessFamily::from((
+        ClassifiedFamily::from((
             &ScreenNeed::Some(DomainId(0_usize)),
             &[kind_dom][..],
             &[][..]
-        )),
+        ))
+        .0,
         WitnessFamily::Shape,
         "Some(Kind) need must inherit WitnessFamily::Shape"
     );
     assert_eq!(
-        WitnessFamily::from((&ScreenNeed::Any, &[][..], &[][..])),
+        ClassifiedFamily::from((&ScreenNeed::Any, &[][..], &[][..])).0,
         WitnessFamily::Logic,
         "Any need must belong to WitnessFamily::Logic"
     );

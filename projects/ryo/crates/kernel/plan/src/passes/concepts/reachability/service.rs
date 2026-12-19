@@ -212,7 +212,7 @@ impl<I: Instruments, E: PlanExpressionsServicePort> ReachabilityServicePort
                 continue;
             };
             let reader_inputs = steps
-                .as_ref()
+                .0
                 .inputs
                 .get(usize::from(reader))
                 .map_or(&[][..], Vec::as_slice);

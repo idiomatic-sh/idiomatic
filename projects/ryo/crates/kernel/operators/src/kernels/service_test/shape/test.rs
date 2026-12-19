@@ -132,7 +132,7 @@ fn project_rows(
                 &[],
                 &mut work.context.dictionary
             )
-            .map(|step| step.as_ref().name),
+            .map(|step| step.0.name),
         Err(OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
             name: "item".to_owned().into(),
             shape: unrelated,
@@ -146,7 +146,7 @@ fn project_rows(
                 &[],
                 &mut work.context.dictionary
             )
-            .map(|step| step.as_ref().name),
+            .map(|step| step.0.name),
         Err(OperatorFault::NotRun)
     );
     let explicit = service
@@ -158,11 +158,11 @@ fn project_rows(
             &mut work.context.dictionary,
         )
         .unwrap();
-    assert_eq!(explicit.as_ref().name, OperatorName::Project);
+    assert_eq!(explicit.0.name, OperatorName::Project);
     let derived = service
         .prepare_for_run(&work.plan, work.node, &[], &mut work.context.dictionary)
         .unwrap();
-    assert_eq!(derived.as_ref().name, OperatorName::Project);
+    assert_eq!(derived.0.name, OperatorName::Project);
     for step in [explicit, derived] {
         let TestFrame { driver, buffers } = work.worker.split_frame();
         let _slot = crate::run::concepts::writers::service_test::prepare(

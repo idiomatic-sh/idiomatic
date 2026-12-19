@@ -12,7 +12,7 @@ fn borrowing_the_step_keeps_the_prepared_column_mapping() {
         data: BoundOperation::Columns(columns),
         scope: RecipeScope::Graph,
     });
-    let BoundOperation::Columns(mapping) = &step.as_ref().data else {
+    let BoundOperation::Columns(mapping) = &step.0.data else {
         panic!("expected the original column mapping");
     };
     assert_eq!(mapping.as_ref(), &[2.into(), 0.into(), 1.into()]);

@@ -11,6 +11,7 @@ use crate::prepare::concepts::prefix::types::{
     BytePredicate, PrefixAtom, PrefixCondition, PrefixOutCol, PrefixPatternBytes,
     PrefixPhysicalCol, PrefixPredicateId, PrefixReg,
 };
+use crate::run::concepts::prefix_match::types::ByteOutcome;
 use crate::run::concepts::prefix_match::types::ByteTest;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -66,28 +67,31 @@ fn compiles_kind_and_text_predicates_and_evaluates_directly_on_bytes() {
     assert_eq!(needs.span, Presence::Absent);
     assert_eq!(compiler.predicates.len(), 1_usize);
     assert_eq!(
-        PredicateOutcome::from(ByteTest(
+        ByteOutcome::from(ByteTest(
             &compiler.predicates[0],
             b"alpha".as_slice().into()
-        )),
+        ))
+        .0,
         PredicateOutcome::Holds
     );
     assert_eq!(
-        PredicateOutcome::from(ByteTest(&compiler.predicates[0], b"beta".as_slice().into())),
+        ByteOutcome::from(ByteTest(&compiler.predicates[0], b"beta".as_slice().into())).0,
         PredicateOutcome::Fails
     );
     assert_eq!(
-        PredicateOutcome::from(ByteTest(
+        ByteOutcome::from(ByteTest(
             &BytePredicate::StartsWith(PrefixPatternBytes(b"pre_".to_vec().into())),
             b"pre_ok".as_slice().into()
-        )),
+        ))
+        .0,
         PredicateOutcome::Holds
     );
     assert_eq!(
-        PredicateOutcome::from(ByteTest(
+        ByteOutcome::from(ByteTest(
             &BytePredicate::EndsWith(PrefixPatternBytes(b"_end".to_vec().into())),
             b"ok_end".as_slice().into()
-        )),
+        ))
+        .0,
         PredicateOutcome::Holds
     );
     let trivial = Option::<PrefixCondition>::from(ResidualFilter(

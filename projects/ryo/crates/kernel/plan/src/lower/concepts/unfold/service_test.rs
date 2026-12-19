@@ -79,7 +79,7 @@ fn unfold_base_projections_no_ops_on_empty_steps() {
     );
 }
 fn check(owner: &impl UnfoldServicePort, log: &TestEventLog) {
-    let mut empty = Steps::from(StepsInner {
+    let mut empty = Steps(StepsInner {
         calls: Vec::new(),
         inputs: Vec::new(),
         readers: Vec::new(),
@@ -97,5 +97,5 @@ fn check(owner: &impl UnfoldServicePort, log: &TestEventLog) {
     owner.unfold_base_projections(&mut empty, &[], &MergeKeys::default());
     assert_eq!(count_enters(&log.events(), point), 1);
     assert_eq!(count_leaves(&log.events(), point), 1);
-    assert_eq!(empty.as_ref().calls.len(), 0);
+    assert_eq!(empty.0.calls.len(), 0);
 }

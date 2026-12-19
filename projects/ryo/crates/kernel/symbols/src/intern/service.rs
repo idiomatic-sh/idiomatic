@@ -70,7 +70,7 @@ impl<I: Instruments, L: LookupServicePort + ProbeServicePort> InternService<I, L
                 );
             }
             SymbolSnapshot::Packed(seed) if OrdinaryCount::from(&own.ordinary).0 > 1 => {
-                let count = TextCount::from(VisibleSlots::from(own.as_ref()).0);
+                let count = TextCount::from(visible_slots(own.as_ref()).0);
                 return FrozenDictionary(
                     Arc::new(SymbolSnapshot::Paired {
                         first: Arc::clone(seed),
@@ -524,13 +524,19 @@ fn empty_slots(first: TextId) -> SymbolSlots {
     }
 }
 
+/// Count the visible prefix and all slots in a published segment.
+fn visible_slots(slots: &SymbolSlots) -> VisibleSlots {
+    let length = BoundaryCount::from(&slots.boundaries).0.saturating_sub(1);
+    VisibleSlots(u64::from(u32::from(slots.first)) + u64::try_from(length).unwrap_or(u64::MAX))
+}
+
 /// Attach a packed tail to an immutable directory without copying spelling bytes.
 fn persistent(
     seed: FrozenDictionary,
     history: FragmentHistory,
     tail: Arc<SymbolSlots>,
 ) -> FrozenDictionary {
-    let count = TextCount::from(VisibleSlots::from(tail.as_ref()).0);
+    let count = TextCount::from(visible_slots(tail.as_ref()).0);
     FrozenDictionary(
         Arc::new(SymbolSnapshot::Persistent {
             publication: if OrdinaryCount::from(&tail.ordinary).0 > 1 {

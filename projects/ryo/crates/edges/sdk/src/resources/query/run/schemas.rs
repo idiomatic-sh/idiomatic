@@ -2,7 +2,7 @@
 
 use super::constants::EMPTY_QUERIES_MESSAGE;
 use super::errors::RunError;
-use super::types::RunRequest;
+use super::types::{CheckedRunRequest, RunRequest};
 use ryo_query::inbound::use_cases::query::types::QueryDiagnostic;
 
 #[cfg(test)]
@@ -23,29 +23,29 @@ pub(super) enum RunRequestSchemaError {
     EmptyQueries,
 }
 
-impl TryFrom<RunRequestSchema> for RunRequest {
+impl TryFrom<RunRequestSchema> for CheckedRunRequest {
     type Error = RunRequestSchemaError;
 
     fn try_from(schema: RunRequestSchema) -> Result<Self, Self::Error> {
         if schema.request.queries.is_empty() {
             return Err(RunRequestSchemaError::EmptyQueries);
         }
-        Ok(schema.request)
+        Ok(Self(schema.request))
     }
 }
 
-/// Decodes `request` through [`RunRequestSchema`], mapping empty query lists into [`RowsError`].
+/// Decodes `request` through [`RunRequestSchema`], mapping empty query lists into [`RunError`].
 ///
 /// # Errors
 ///
-/// Returns [`RowsError::Query`] when no queries were supplied or [`RowsError::PathNotText`] when
+/// Returns [`RunError::Query`] when no queries were supplied or [`RunError::PathNotText`] when
 /// `request.root` is not valid UTF-8.
 pub(super) fn read(request: RunRequest) -> Result<RunRequest, RunError> {
-    match RunRequest::try_from(RunRequestSchema { request }) {
-        Ok(valid) if valid.root.to_str().is_none() => {
+    match CheckedRunRequest::try_from(RunRequestSchema { request }) {
+        Ok(CheckedRunRequest(valid)) if valid.root.to_str().is_none() => {
             Err(RunError::PathNotText { path: valid.root })
         }
-        Ok(valid) => Ok(valid),
+        Ok(CheckedRunRequest(valid)) => Ok(valid),
         Err(RunRequestSchemaError::EmptyQueries) => Err(RunError::Query {
             reason: QueryDiagnostic::from(EMPTY_QUERIES_MESSAGE),
         }),

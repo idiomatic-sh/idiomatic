@@ -1,5 +1,6 @@
 //! Verify cursor reuse, column order and projection on the supplied reader.
 use crate::kernels::concepts::graph_read_binding::types::GraphKeys;
+use crate::operator_catalog::concepts::row_write::schema::InternalRow;
 
 use super::interface::ColumnAccessServicePort;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
@@ -60,19 +61,20 @@ fn check(reader: &impl ColumnAccessServicePort, output: &mut impl RowWriteServic
     assert_eq!(single[0].at(1.into()), 11.into());
     let all = reader.all_columns().unwrap();
     assert_eq!(all.as_ref().len(), 2);
-    check_words(ProjectedRow::from((&all, 1.into())), &[7, 11]);
+    check_words(InternalRow::from((&all, 1.into())).0, &[7, 11]);
     check_words(
-        ProjectedRow::from((&all, 0.into(), CellKind::Number, 17.into())),
+        InternalRow::from((&all, 0.into(), CellKind::Number, 17.into())).0,
         &[13, 5, 17],
     );
     check_words(
-        ProjectedRow::from((
-            ProjectedRow::from((&all, 1.into())),
+        InternalRow::from((
+            InternalRow::from((&all, 1.into())).0,
             ProjectedRow {
                 kinds: [CellKind::Number; 2].into_iter(),
                 values: [19.into(), 23.into()].into_iter(),
             },
-        )),
+        ))
+        .0,
         &[7, 11, 19, 23],
     );
     output.project_row(ProjectedRow {
@@ -82,7 +84,7 @@ fn check(reader: &impl ColumnAccessServicePort, output: &mut impl RowWriteServic
     let graph = GraphColumns {
         state: (),
         destination: value,
-        keys: GraphKeys::from(keys),
+        keys: GraphKeys(keys),
         endpoints: [CellKind::Number; 2],
     };
     output.emit_partitioned(
@@ -190,8 +192,8 @@ fn selected_reader_controls_cell_order_and_opens_only_consumed_columns() {
     let mut output = TestWriter::new(&shape);
     let opened = reader.all_columns().unwrap();
     assert_eq!(reader.opened.get(), 4);
-    output.project_row(ProjectedRow::from((&opened, 1.into())));
-    output.project_row(ProjectedRow::from((&opened, 0.into())));
+    output.project_row(InternalRow::from((&opened, 1.into())).0);
+    output.project_row(InternalRow::from((&opened, 0.into())).0);
     assert_eq!(output.finish().rows_as_words(), [[11, 7], [5, 13]]);
     assert_eq!(reader.opened.get(), 4);
 }

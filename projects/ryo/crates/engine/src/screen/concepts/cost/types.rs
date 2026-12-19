@@ -44,3 +44,7 @@ pub(crate) struct TestPrice {
     /// Highest family price across this sub-expression.
     pub cost: Count,
 }
+
+/// Crate-internal wrapper for classifying private screen instructions into a [`WitnessFamily`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ClassifiedFamily(pub(super) WitnessFamily);

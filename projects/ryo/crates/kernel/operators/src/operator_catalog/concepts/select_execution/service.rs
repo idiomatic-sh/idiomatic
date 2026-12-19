@@ -5,6 +5,7 @@ use super::schema::{
     ScoredCandidate, SeedJoin, SeedProjection, SourceMask, SourcePredicate,
 };
 use crate::compare::schema::WorkerFork;
+use crate::compare::types::BuiltScalar;
 use crate::compare::types::{
     BoundComparison, Comparator, Function, LiteralWord, Membership, Scalar,
 };
@@ -319,7 +320,7 @@ fn candidates(condition: &Scalar, sources: Count) -> Candidates {
 
 impl<'a> From<SeedJoin<'a, '_>> for Option<SeedProjection<'a>> {
     fn from(SeedJoin(step, arguments): SeedJoin<'a, '_>) -> Self {
-        let BoundOperation::Select(selection) = &step.as_ref().data else {
+        let BoundOperation::Select(selection) = &step.0.data else {
             return None;
         };
         if !matches!(arguments.probe, ProbeMark::Unmarked)
@@ -367,11 +368,11 @@ impl From<WorkerFork<'_, Selection>> for Selection {
             admission: selection.admission.clone(),
             candidates: selection.candidates.clone(),
             multiplicity: selection.multiplicity,
-            condition: Scalar::from(WorkerFork(&selection.condition)),
+            condition: BuiltScalar::from(WorkerFork(&selection.condition)).0,
             values: selection
                 .values
                 .iter()
-                .map(|value| Scalar::from(WorkerFork(value)))
+                .map(|value| BuiltScalar::from(WorkerFork(value)).0)
                 .collect(),
         }
     }

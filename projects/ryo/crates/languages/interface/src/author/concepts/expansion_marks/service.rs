@@ -30,7 +30,7 @@ where
     R: ElementReadsServicePort,
 {
     fn adopt(&self, builder: &mut TableBuilder<'_>, host: Position) {
-        let engine = builder.as_mut();
+        let engine = &mut builder.0;
         if engine.writing != TableWriting::Writes {
             return;
         }
@@ -41,9 +41,9 @@ where
             stringify!(ExpansionMarksService.adopt)
         )));
         let at = self.reads.end_of(elements);
-        let _first: &mut Position = elements.as_mut().engine.expanded_from.get_or_insert(at);
+        let _first: &mut Position = elements.0.engine.expanded_from.get_or_insert(at);
         let next = self.reads.children(elements, host).count();
-        elements.as_mut().engine.open.push(OpenElement {
+        elements.0.engine.open.push(OpenElement {
             position: host,
             next: ChildOrdinal::from(u32::try_from(next).unwrap_or(u32::MAX)),
         });
@@ -57,11 +57,11 @@ where
         call_site: Position,
         expansion: ExpansionId,
     ) {
-        let engine = builder.as_mut();
+        let engine = &mut builder.0;
         if engine.writing != TableWriting::Writes {
             return;
         }
-        engine.elements.as_mut().engine.expanded.push(Expanded {
+        engine.elements.0.engine.expanded.push(Expanded {
             element,
             call_site,
             expansion,
@@ -69,20 +69,20 @@ where
     }
 
     fn release(&self, builder: &mut TableBuilder<'_>) {
-        let engine = builder.as_mut();
+        let engine = &mut builder.0;
         if engine.writing != TableWriting::Writes {
             return;
         }
         let elements = &mut *engine.elements;
-        let _popped: Option<OpenElement> = elements.as_mut().engine.open.pop();
+        let _popped: Option<OpenElement> = elements.0.engine.open.pop();
         let end = u32::from(self.reads.end_of(elements));
         let added_u32 = elements
-            .as_ref()
+            .0
             .engine
             .expanded_from
             .map_or(0_u32, |from| end.saturating_sub(u32::from(from)));
         let added = Count::from(usize::try_from(added_u32).unwrap_or(usize::MAX));
-        let inner = elements.as_mut();
+        let inner = &mut elements.0;
         inner.kind.added = added;
         inner.flags.added = added;
         inner.start.added = added;

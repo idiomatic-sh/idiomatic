@@ -79,7 +79,7 @@ pub enum MemoAdmission {
     Rejected,
 }
 
-/// Borrowed candidate evaluation offered to [`super::service::try_remember`].
+/// Borrowed candidate evaluation offered to `try_remember`.
 #[derive(Debug)]
 pub struct MemoCandidate<'a, S>
 where

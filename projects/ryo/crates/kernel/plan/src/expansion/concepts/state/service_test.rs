@@ -107,7 +107,7 @@ fn check(service: &(impl StateServicePort + Clone)) {
         service.inspect_step(&graph, &call),
         StepLookup::Admitted(StepNumber::from(0_usize))
     );
-    assert_eq!(graph.steps.as_ref().calls, [call]);
+    assert_eq!(graph.steps.0.calls, [call]);
     let missing = lower_fixture::single_pack(
         "requires",
         r#"param kind: string; let n = select id, file, span from "syntax-tree" where kind = $kind; emit n subject file key(span);"#,

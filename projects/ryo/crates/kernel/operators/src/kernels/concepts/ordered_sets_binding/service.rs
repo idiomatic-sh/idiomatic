@@ -223,7 +223,7 @@ where
         let worker = &self.policy.outputs;
         let run = &mut *self.frame;
         let result = {
-            let BoundOperation::Rows(rows) = &step.as_ref().data else {
+            let BoundOperation::Rows(rows) = &step.0.data else {
                 return Err(OperatorFault::Unbound);
             };
             let mut out = W::Session::from((&self.policy.writers, FrameLoan(&mut *run.buffers)))
@@ -392,7 +392,7 @@ where
     /// Test left rows for whole-row membership on the right.
     fn membership(&mut self, step: &PreparedStep, expected: RowHit) -> Result<(), OperatorFault> {
         let (run, left, right) = (&mut *self.frame.0, self.frame.1, self.frame.2);
-        let BoundOperation::Columns(order) = &step.as_ref().data else {
+        let BoundOperation::Columns(order) = &step.0.data else {
             return Err(OperatorFault::Unbound);
         };
         let result = {
@@ -532,7 +532,7 @@ impl<I, B, W, O: OutputBindingServicePort, D, S: Tables, P, R> OrderedUnionServi
     fn union_many(self, node: &BoundNode, step: &PreparedStep) -> Result<(), OperatorFault> {
         let worker = &self.policy.outputs;
         let (run, sources) = self.frame;
-        let BoundOperation::Columns(columns) = &step.as_ref().data else {
+        let BoundOperation::Columns(columns) = &step.0.data else {
             return Err(OperatorFault::Unbound);
         };
         let width = Count::from(node.shape.as_ref().len());

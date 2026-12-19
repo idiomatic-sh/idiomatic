@@ -222,16 +222,19 @@ pub struct ScanFilter<'a> {
     pub extent: ScanExtent,
 }
 
-impl<'a> From<(&'a Selection, Count, Option<ColumnNumber>)> for ScanFilter<'a> {
+/// Crate-internal wrapper for a [`ScanFilter`] built from [`Selection`].
+pub(crate) struct SelectionFilter<'a>(pub(crate) ScanFilter<'a>);
+
+impl<'a> From<(&'a Selection, Count, Option<ColumnNumber>)> for SelectionFilter<'a> {
     fn from(
         (selection, input_count, bucket): (&'a Selection, Count, Option<ColumnNumber>),
     ) -> Self {
-        Self {
+        Self(ScanFilter {
             authored: &selection.candidates,
             condition: &selection.condition,
             input_count,
             extent: bucket.map_or(ScanExtent::Full, ScanExtent::Bucket),
-        }
+        })
     }
 }
 

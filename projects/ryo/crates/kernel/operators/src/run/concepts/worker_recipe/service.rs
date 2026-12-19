@@ -82,7 +82,7 @@ impl<I: Instruments, Y: WritersServicePort, S: Tables> RecipeSessionServicePort<
                 let state = &mut self.frame.0.scratch;
                 let ordinal = NodeAddress::from(id).0;
                 let found = if let Some(shared) = &node.binding
-                    && shared.as_ref().as_ref().scope == RecipeScope::Graph
+                    && shared.as_ref().0.scope == RecipeScope::Graph
                 {
                     Some(Arc::clone(shared))
                 } else {
@@ -164,10 +164,7 @@ impl<I: Instruments, Y: WritersServicePort, S: Tables> RecipeSessionServicePort<
 fn retain(expr: &mut Scalar, bank: &mut AnswerBank) {
     match expr {
         Scalar::Test(test, subject, scope) => {
-            if matches!(
-                test.as_ref(),
-                BoundPredicate::Regex(_) | BoundPredicate::Globs(_)
-            ) {
+            if matches!(&test.0, BoundPredicate::Regex(_) | BoundPredicate::Globs(_)) {
                 let slot = AnswerSlot(bank.matchers.len());
                 bank.matchers.push(AnswerPages::default());
                 *scope = AnswerScope::Worker(slot);

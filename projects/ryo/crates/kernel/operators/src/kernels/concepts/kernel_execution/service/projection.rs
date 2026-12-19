@@ -14,6 +14,7 @@ use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as
 use crate::run::concepts::recipe_session::schema::RecipeLookup;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::schema::ProgramNode;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::schema::NodeAddress;
 
@@ -32,7 +33,6 @@ use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SelectArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::prepare::types::BoundNode;
 use crate::run::concepts::node_publication::interface::NodePublicationServicePort;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
 use crate::run::concepts::writers::interface::{WriterGatherServicePort as _, WritersServicePort};
@@ -108,7 +108,7 @@ where
         // Preparation and projection can both fail after gathering. Return the
         // private table to this worker on every result, including early errors.
         let result = (|| {
-            let bound = <&BoundNode>::try_from((run.program, NodeAddress::from(id)))?;
+            let bound = ProgramNode::try_from((run.program, NodeAddress::from(id)))?.0;
             let step = {
                 let mut recipes = <Eval::Recipes as WorkerRecipeServicePort>::Session::from((
                     self.0.evaluator.recipes(),
@@ -128,7 +128,7 @@ where
                     recipes.store_recipe(id, bound, built)?
                 }
             };
-            let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
+            let BoundOperation::Select(selection) = &step.as_ref().0.data else {
                 return Err(OperatorFault::WrongOperation);
             };
             let state = &mut buffers.scratch;
@@ -190,7 +190,8 @@ where
         let (run, sources) = (&mut *self.0.run, self.0.readers);
         let phase = match run.inputs.phase() {
             RunPhase::File(_) => {
-                if <&BoundNode>::try_from((run.program, NodeAddress::from(run.node)))
+                if ProgramNode::try_from((run.program, NodeAddress::from(run.node)))
+                    .map(|bound| bound.0)
                     .is_ok_and(|bound| bound.profile.file_domain == FileDomain::SingleFileClean)
                 {
                     PairPhase::SingleFileClean

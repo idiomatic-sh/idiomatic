@@ -7,13 +7,10 @@ use ryo_table::table::schema::ColumnNumber;
 fn only_bound_keys_are_visible_in_the_inline_result() {
     let mut slots = [ColumnNumber::from(0); INLINE_COLUMNS];
     slots[0] = 3.into();
-    let keys = GraphKeys::from(BoundCursors::Short {
+    let keys = GraphKeys(BoundCursors::Short {
         slots,
         width: 1.into(),
     });
     assert_eq!(keys.as_ref(), [ColumnNumber::from(3)]);
-    assert_eq!(
-        GraphKeys::from(BoundCursors::<ColumnNumber>::Empty).as_ref(),
-        []
-    );
+    assert_eq!(GraphKeys(BoundCursors::<ColumnNumber>::Empty).as_ref(), []);
 }

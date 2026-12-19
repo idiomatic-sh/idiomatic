@@ -171,7 +171,7 @@ impl<P: CatalogParseServicePort, A: AssemblyServicePort, I: Instruments> LoadSer
 
         let parsed = self.parse.parse_packs(&request);
         let loaded = self.assembly.build(&request, parsed);
-        let accepted_count = Count::from(loaded.programs.as_ref().admitted.len());
+        let accepted_count = Count::from(loaded.programs.0.0.admitted.len());
         self.instruments.leave(
             load_start,
             &RowCounts::from((Count::from(total_rules), accepted_count)).0,
@@ -250,7 +250,7 @@ impl From<ProgramParts> for Programs {
             }
         }
 
-        Programs::from(SharedPrograms(Arc::new(ProgramsState {
+        Programs(SharedPrograms(Arc::new(ProgramsState {
             symbols,
             absent,
             catalogs,
@@ -272,7 +272,8 @@ impl From<ProgramParts> for Programs {
 /// Use the retained refusal whenever the caller asks about a failed rule.
 fn missing_record(programs: &Programs, rule: RuleOrdinal) -> &RuleRefusal {
     programs
-        .as_ref()
+        .0
+        .0
         .refusals
         .get(&rule)
         .unwrap_or(&RuleRefusal::MissingRecord)
@@ -280,7 +281,7 @@ fn missing_record(programs: &Programs, rule: RuleOrdinal) -> &RuleRefusal {
 
 /// Borrow an admitted rule, retaining the reason a request was refused.
 fn admitted_rule(programs: &Programs, rule: RuleOrdinal) -> Result<&AdmittedRecord, &RuleRefusal> {
-    let state = programs.as_ref();
+    let state = programs.0.0.as_ref();
     state
         .admitted_index
         .get(&rule)
@@ -336,12 +337,12 @@ impl From<Plan> for CompactCatalog {
 
 impl<'a> From<&'a Programs> for ProgramSymbolsView<'a> {
     fn from(programs: &'a Programs) -> Self {
-        Self(&programs.as_ref().symbols)
+        Self(&programs.0.0.symbols)
     }
 }
 impl<'a> From<&'a Programs> for ProgramAbsentWordView {
     fn from(programs: &'a Programs) -> Self {
-        Self(programs.as_ref().absent)
+        Self(programs.0.0.absent)
     }
 }
 impl<'a> From<(&'a Programs, RuleOrdinal)> for ProgramPlanView<'a> {
@@ -366,7 +367,7 @@ impl<'a> From<(&'a Programs, RuleOrdinal)> for ProgramAdmissionView<'a> {
 }
 impl<'a> From<(&'a Programs, RuleOrdinal, BindingSlice)> for ProgramCoverageView<'a> {
     fn from((programs, rule, slice): (&'a Programs, RuleOrdinal, BindingSlice)) -> Self {
-        let state = programs.as_ref();
+        let state = programs.0.0.as_ref();
         let table = match slice {
             BindingSlice::Ordinary => &state.ordinary_coverage,
             BindingSlice::FileSlice => &state.slice_coverage,
@@ -381,7 +382,7 @@ impl<'a> From<(&'a Programs, RuleOrdinal, BindingSlice)> for ProgramCoverageView
 }
 impl<'a> From<(&'a Programs, RuleOrdinal)> for ProgramEmitView<'a> {
     fn from((programs, rule): (&'a Programs, RuleOrdinal)) -> Self {
-        let state = programs.as_ref();
+        let state = programs.0.0.as_ref();
         Self(
             state
                 .emit_index
@@ -409,7 +410,7 @@ impl<'a> From<(&'a Programs, RuleOrdinal)> for ProgramCutView<'a> {
 
 impl<'a> From<(&'a Programs, RuleOrdinal)> for PlanLookup<'a> {
     fn from((programs, rule): (&'a Programs, RuleOrdinal)) -> Self {
-        let state = programs.as_ref();
+        let state = programs.0.0.as_ref();
         Self(state.plan_index.get(&rule).and_then(|location| {
             let plan = state.catalogs.get(usize::from(location.catalog))?;
             let planned = plan.rules.get(usize::from(location.planned))?;

@@ -187,7 +187,7 @@ pub(crate) fn check_operator<'a, T>(
     let bound = binder
         .bind_selected(selection, &mut symbols)
         .expect("valid operator binding");
-    check_recipe(recipe, &bound.as_ref().data, &symbols);
+    check_recipe(recipe, &bound.0.data, &symbols);
     if expected == OperatorName::Rows {
         let malformed = sample(&calls.invalid).expect("malformed rows fixture");
         let short_row = malformed.prepare(&[]).expect("selected malformed rows");

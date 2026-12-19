@@ -28,7 +28,7 @@ fn collect_base_projections(
     unique_keys: &MergeKeys,
 ) -> FxHashMap<StepNumber, BaseProj> {
     let mut base_projs: FxHashMap<StepNumber, BaseProj> = FxHashMap::default();
-    for (step_idx, call) in steps.as_ref().calls.iter().enumerate() {
+    for (step_idx, call) in steps.0.calls.iter().enumerate() {
         let OperatorCall::Select(mid) = call else {
             continue;
         };
@@ -45,8 +45,7 @@ fn collect_base_projections(
         let Some(src) = mid.sources.first() else {
             continue;
         };
-        let Some(OperatorCall::Base(rel_input)) = steps.as_ref().calls.get(usize::from(src.step))
-        else {
+        let Some(OperatorCall::Base(rel_input)) = steps.0.calls.get(usize::from(src.step)) else {
             continue;
         };
         let rel_idx = usize::try_from(u32::from(*rel_input)).unwrap_or(usize::MAX);
@@ -149,8 +148,8 @@ impl<I: Instruments, N: ProjectionColumnsServicePort> UnfoldServicePort for Unfo
             if base_projs.is_empty() {
                 return;
             }
-            let total = steps.as_ref().calls.len();
-            let inner = steps.as_mut();
+            let total = steps.0.calls.len();
+            let inner = &mut steps.0;
             for step_idx in 0..total {
                 let Some(OperatorCall::Select(select)) = inner.calls.get(step_idx) else {
                     continue;

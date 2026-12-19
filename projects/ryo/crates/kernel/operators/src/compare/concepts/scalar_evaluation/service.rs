@@ -5,6 +5,7 @@ use crate::compare::collections::functions::interface::{FunctionKind, PredicateM
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::row_evaluation::interface::RowEvaluationServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
+use crate::compare::concepts::scalar_evaluation::schema::OrderedScalar;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::concepts::scalar_worker::interface::ScalarWorkerServicePort;
@@ -344,7 +345,7 @@ impl<
             }
         }
         let order = self.order_cells(left_value, right_value);
-        ScalarCell::from(OrderedComparison(op, order))
+        OrderedScalar::from(OrderedComparison(op, order)).0
     }
     fn evaluate_member_set(
         &mut self,
@@ -589,7 +590,7 @@ impl<
             concat!(module_path!(), stringify!(::), stringify!(matched)).into(),
             || {
                 let value = ScalarCell(kind, word);
-                if matches!(test.as_ref(), BoundPredicate::Finite(_))
+                if matches!(test.0, BoundPredicate::Finite(_))
                     && Option::<TextId>::from(value).is_none()
                 {
                     return PredicateOutcome::Fails;

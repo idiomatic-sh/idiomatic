@@ -49,8 +49,11 @@ impl From<(&FrameColoring, &FxHashSet<PlanNodeId>, PlanNodeId)> for FrameSlot {
     }
 }
 
+/// Crate-internal wrapper for a borrowed [`NodeTable`] resolved from [`WorkerStorage`].
+pub(crate) struct StorageTable<'a, T>(pub(crate) &'a NodeTable<TableHandle<T>>);
+
 /// An occupied frame slot shadows the constant memo only for its current owner.
-impl<'a, T, P> From<(&'a WorkerStorage<T, P>, PlanNodeId)> for &'a NodeTable<TableHandle<T>> {
+impl<'a, T, P> From<(&'a WorkerStorage<T, P>, PlanNodeId)> for StorageTable<'a, T> {
     #[inline]
     fn from((state, node): (&'a WorkerStorage<T, P>, PlanNodeId)) -> Self {
         let slot_idx =
@@ -60,12 +63,12 @@ impl<'a, T, P> From<(&'a WorkerStorage<T, P>, PlanNodeId)> for &'a NodeTable<Tab
             && entry.owner == node
             && !matches!(entry.value, NodeTable::Absent)
         {
-            return &entry.value;
+            return Self(&entry.value);
         }
         if state.constants.is_empty() {
-            return &NodeTable::Absent;
+            return Self(&NodeTable::Absent);
         }
-        state.constants.get(&node).unwrap_or(&NodeTable::Absent)
+        Self(state.constants.get(&node).unwrap_or(&NodeTable::Absent))
     }
 }
 
@@ -95,7 +98,7 @@ impl<'p, T, P>
             return Self::Node;
         };
         if matches!(phase, RunPhase::File(_))
-            && matches!(<&NodeTable<_>>::from((buffers, id)), NodeTable::Absent)
+            && matches!(StorageTable::from((buffers, id)).0, NodeTable::Absent)
             && node.fault.is_none()
             && matches!(node.call, OperatorCall::Base(_))
             && !matches!(node.sources.as_slice(), [BoundSource::Tree { .. }])

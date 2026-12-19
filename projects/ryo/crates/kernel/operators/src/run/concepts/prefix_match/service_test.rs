@@ -15,6 +15,7 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, PrefixAtom, PrefixCondition, PrefixPatternBytes, PrefixPredicateId,
 };
+use crate::run::concepts::prefix_match::types::ConditionOutcome;
 use crate::run::concepts::prefix_match::types::EvalOutcome;
 use crate::run::service_test::Recording;
 use crate::run::types::PrefixPassInput;
@@ -64,13 +65,14 @@ fn only_invalid_spans_can_be_ignored_by_a_text_independent_condition() {
         (OperatorFault::WrongBinding, EvalOutcome::Fallback),
     ] {
         assert_eq!(
-            EvalOutcome::from(ConditionInput {
+            ConditionOutcome::from(ConditionInput {
                 cond: &PrefixCondition::Always,
                 predicates: &[],
                 kind_word: LiteralWord(1),
                 text: &Err(fault),
                 span: SpanBytes::NoSpan,
-            }),
+            })
+            .0,
             expected
         );
     }
@@ -81,24 +83,26 @@ fn eval_condition_signals_fallback_on_missing_text_or_invalid_span() {
     let preds = [BytePredicate::Eq(PrefixPatternBytes(Box::from(*b"abc")))];
     let text_cond = PrefixCondition::All(Box::from([PrefixAtom::Text(PrefixPredicateId(0))]));
     assert_eq!(
-        EvalOutcome::from(ConditionInput {
+        ConditionOutcome::from(ConditionInput {
             cond: &text_cond,
             predicates: &preds,
             kind_word: LiteralWord(1),
             text: &Err(OperatorFault::InvalidSpan),
             span: SpanBytes::NoSpan
-        }),
+        })
+        .0,
         EvalOutcome::Fallback
     );
     let span_cond = PrefixCondition::All(Box::from([PrefixAtom::SpanRegex(PrefixPredicateId(0))]));
     assert_eq!(
-        EvalOutcome::from(ConditionInput {
+        ConditionOutcome::from(ConditionInput {
             cond: &span_cond,
             predicates: &preds,
             kind_word: LiteralWord(1),
             text: &Ok(b"abc".as_slice().into()),
             span: SpanBytes::Invalid
-        }),
+        })
+        .0,
         EvalOutcome::Fallback
     );
     let mut tree = crate::run_factory::empty_tree();

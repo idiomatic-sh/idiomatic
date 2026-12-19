@@ -4,7 +4,7 @@ use super::interface::JoinServicePort as _;
 use super::types::IntakeState;
 use super::types::SeedPrefix;
 use crate::answers::types::AbsentWord;
-use crate::cross_file::concepts::carry::types::TransferSeed;
+use crate::cross_file::concepts::carry::types::{SeededHandover, TransferSeed};
 use crate::cross_file::concepts::joined::interface::{
     JoinedFrontiersServicePort as _, JoinedServicePort,
 };
@@ -809,7 +809,7 @@ pub(super) fn handover(
     vocab: &[TransferVocabulary<'_>],
     dict: &impl InternServicePort,
 ) -> Handover<TestStore> {
-    Handover::from((TransferSeed(prefix, absent), vocab, dict))
+    SeededHandover::from((TransferSeed(prefix, absent), vocab, dict)).0
 }
 pub(super) fn writer<'a, W, S>(sink: &'a mut S, w: W) -> S::Writer<'a, W>
 where

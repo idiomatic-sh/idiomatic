@@ -132,7 +132,7 @@ fn partition_select_inputs(
     if args.count == CountMark::Counted || !(1..=2).contains(&node.producers.len()) {
         return None;
     }
-    let BoundOperation::Select(selection) = &node.binding.as_deref()?.as_ref().data else {
+    let BoundOperation::Select(selection) = &node.binding.as_deref()?.0.data else {
         return None;
     };
     let mapped = Option::<ProjectedColumn>::from(ProjectionKey(selection, column))?;
@@ -234,14 +234,14 @@ fn partition_inputs(node: &BoundNode, column: ColumnNumber) -> Option<PartitionS
             group_key_input_column(node, column, &args.keys).map(single_partition_step)
         }
         OperatorCall::Project(_) => {
-            let BoundOperation::Columns(mapping) = &node.binding.as_deref()?.as_ref().data else {
+            let BoundOperation::Columns(mapping) = &node.binding.as_deref()?.0.data else {
                 return None;
             };
             let in_col = *mapping.get(usize::try_from(u32::from(column)).unwrap_or(usize::MAX))?;
             Some(single_partition_step(in_col))
         }
         OperatorCall::Union(args) if args.extra.is_empty() => {
-            let BoundOperation::Columns(mapping) = &node.binding.as_deref()?.as_ref().data else {
+            let BoundOperation::Columns(mapping) = &node.binding.as_deref()?.0.data else {
                 return None;
             };
             let right_col =
@@ -540,7 +540,7 @@ fn discover_partitions(
         match &node.call {
             OperatorCall::Select(_) if node.producers.len() == 2 => {
                 if let Some(step) = node.binding.as_deref()
-                    && let BoundOperation::Select(selection) = &step.as_ref().data
+                    && let BoundOperation::Select(selection) = &step.0.data
                     && let Candidates::Pair { left, right } = selection.candidates
                 {
                     if let Some(Producer::Node(id0)) = node.producers.first() {

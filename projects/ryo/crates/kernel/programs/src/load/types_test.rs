@@ -28,7 +28,7 @@ fn programs_from_and_as_ref_preserve_state() {
         restored_pool: RestoredPool::default(),
         shared_build: None,
     };
-    let loaded = Programs::from(SharedPrograms(Arc::new(state)));
-    assert_eq!(loaded.as_ref().absent, absent);
-    assert_eq!(loaded.clone().as_ref().absent, absent);
+    let loaded = Programs(SharedPrograms(Arc::new(state)));
+    assert_eq!(loaded.0.0.absent, absent);
+    assert_eq!(loaded.clone().0.0.absent, absent);
 }

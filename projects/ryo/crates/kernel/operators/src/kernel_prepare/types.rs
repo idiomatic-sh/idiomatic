@@ -36,8 +36,6 @@ pub struct CompileScopeId {
 #[derive(Debug)]
 pub struct PreparedStep(pub(crate) StepRecipe);
 
-impl AsRef<StepRecipe> for PreparedStep {
-    fn as_ref(&self) -> &StepRecipe {
-        &self.0
-    }
-}
+/// Crate-internal wrapper for constructing a [`PreparedStep`] from an operator binding.
+#[derive(Debug)]
+pub(crate) struct BuiltStep(pub(crate) PreparedStep);

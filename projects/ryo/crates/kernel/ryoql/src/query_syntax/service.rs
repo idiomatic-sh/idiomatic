@@ -13,7 +13,8 @@ use crate::query_tokens::types::BareWord;
 use crate::query_tokens::types::GrammarFault;
 use crate::query_tokens::types::WrittenLiteral;
 use crate::query_tokens::types::{
-    Keyword, Mark, SourceExtent, StepIdentified, StepName, StepSpelling, WrittenRelation,
+    Keyword, Mark, ParsedSpan, SourceExtent, StepIdentified, StepName, StepSpelling,
+    WrittenRelation,
 };
 use crate::ryo_ql_syntax::constants as ryo_ql_syntax_constants;
 use instrumentation::Instruments;
@@ -160,7 +161,7 @@ impl<Tokens: for<'i> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFault>, 
             alias: alias.map_or(SourceAlias::Unwritten, |alias| {
                 SourceAlias::Written(AliasName::from(alias.0.to_owned()))
             }),
-            span: SourceExtent(span).into(),
+            span: ParsedSpan::from(SourceExtent(span)).0,
         })
     }
     /// ` join source on a = b and c = d`.
@@ -279,7 +280,7 @@ impl<Tokens: for<'i> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFault>, 
                 left: left.clone(),
                 test,
                 right,
-                span: SourceExtent(span.clone()).into(),
+                span: ParsedSpan::from(SourceExtent(span.clone())).0,
             })
         });
         Ok(if test == WrittenTest::Equal {
@@ -333,7 +334,7 @@ impl<Tokens: for<'i> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFault>, 
             left,
             test,
             right,
-            span: SourceExtent(span).into(),
+            span: ParsedSpan::from(SourceExtent(span)).0,
         })
     }
     /// `float_text_gte(left, right)`.
@@ -357,7 +358,7 @@ impl<Tokens: for<'i> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFault>, 
             left,
             test: WrittenTest::FloatTextGreaterThanOrEqual,
             right,
-            span: SourceExtent(span).into(),
+            span: ParsedSpan::from(SourceExtent(span)).0,
         })
     }
     /// `numeric_gte(left, right)`.
@@ -381,7 +382,7 @@ impl<Tokens: for<'i> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFault>, 
             left,
             test: WrittenTest::NumericGreaterThanOrEqual,
             right,
-            span: SourceExtent(span).into(),
+            span: ParsedSpan::from(SourceExtent(span)).0,
         })
     }
     /// `integer_successor(left, right)`.
@@ -405,7 +406,7 @@ impl<Tokens: for<'i> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFault>, 
             left,
             test: WrittenTest::IntegerSuccessor,
             right,
-            span: SourceExtent(span).into(),
+            span: ParsedSpan::from(SourceExtent(span)).0,
         })
     }
     /// `glob_any(left, right)` and `not glob_any(left, right)`.
@@ -434,7 +435,7 @@ impl<Tokens: for<'i> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFault>, 
                 WrittenTest::GlobAny
             },
             right,
-            span: SourceExtent(span).into(),
+            span: ParsedSpan::from(SourceExtent(span)).0,
         })
     }
     /// `left = right`, `left in right`, and the rest of the comparisons.
@@ -454,7 +455,7 @@ impl<Tokens: for<'i> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFault>, 
             left,
             test,
             right,
-            span: SourceExtent(span).into(),
+            span: ParsedSpan::from(SourceExtent(span)).0,
         })
     }
     /// The test a comparison makes, by its mark: `!=`, `<=`, `>=`, `=`, `<` or `>`.

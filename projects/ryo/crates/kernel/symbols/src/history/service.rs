@@ -603,18 +603,17 @@ impl<'a> Iterator for HistoryParts<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         let part = segment_for(self.history, self.through.take()?)?;
         self.through = u32::from(part.first).checked_sub(1).map(TextId::from);
-        Some(HistoryEntries::from(part.as_ref()))
+        Some(history_entries(part.as_ref()))
     }
 }
 
-impl<'a> From<&'a SymbolSlots> for HistoryEntries<'a> {
-    fn from(part: &'a SymbolSlots) -> Self {
-        let slots = match &part.ordinary {
-            OrdinaryIndex::Compact(index) => HistorySlots::Compact(index.iter()),
-            OrdinaryIndex::Wide(index) => HistorySlots::Wide(index.iter()),
-        };
-        HistoryEntries { part, slots }
-    }
+/// Iterate the ordinary interned entries of one immutable history segment.
+fn history_entries(part: &SymbolSlots) -> HistoryEntries<'_> {
+    let slots = match &part.ordinary {
+        OrdinaryIndex::Compact(index) => HistorySlots::Compact(index.iter()),
+        OrdinaryIndex::Wide(index) => HistorySlots::Wide(index.iter()),
+    };
+    HistoryEntries { part, slots }
 }
 
 impl<'a> Iterator for HistoryEntries<'a> {

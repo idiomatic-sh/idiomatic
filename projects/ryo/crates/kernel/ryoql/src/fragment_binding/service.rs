@@ -7,7 +7,7 @@ use crate::fragment_binding::types::CallSite;
 use crate::fragment_binding::types::FragmentBindingKey;
 use crate::fragment_binding::types::ScalarMatch;
 use crate::linking::errors::LinkingError;
-use crate::linking::types::LinkRefusal;
+use crate::linking::types::{LinkFailure, LinkRefusal};
 use crate::operation_shapes::constants as operation_shapes_constants;
 use crate::operation_shapes::constants::BOOLEAN_WORDS;
 use crate::operation_shapes::types::ArgumentRole;
@@ -61,7 +61,7 @@ impl<I: Instruments> FragmentBindingServicePort for FragmentBindingService<I> {
                     .insert(SuppliedName(argument.name.as_ref()), &argument.value)
                     .is_some()
                 {
-                    return Err(LinkingError::from(LinkRefusal {
+                    return Err(LinkFailure::from(LinkRefusal {
                         source_id: source,
                         span: call.span,
                         trace,
@@ -69,26 +69,28 @@ impl<I: Instruments> FragmentBindingServicePort for FragmentBindingService<I> {
                             "argument `{}` is given more than once",
                             argument.name.as_ref()
                         ),
-                    }));
+                    })
+                    .0);
                 }
             }
             validate_names(source, fragment, call, &given, trace)?;
             let mut inputs = Bindings::default();
             for input in &fragment.inputs {
                 let value = given.get(input.name.as_ref()).ok_or_else(|| {
-                    LinkingError::from(LinkRefusal {
+                    LinkFailure::from(LinkRefusal {
                         source_id: source,
                         span: call.span,
                         trace,
                         message: format!("missing relation input `{}`", input.name.as_ref()),
                     })
+                    .0
                 })?;
                 let value = bind_relation_argument(value, &inherited.inputs, preceding);
                 if !matches!(
                     value,
                     ArgumentValue::Text(_) | ArgumentValue::Step(_) | ArgumentValue::Word(_)
                 ) {
-                    return Err(LinkingError::from(LinkRefusal {
+                    return Err(LinkFailure::from(LinkRefusal {
                         source_id: source,
                         span: call.span,
                         trace,
@@ -96,7 +98,8 @@ impl<I: Instruments> FragmentBindingServicePort for FragmentBindingService<I> {
                             "relation input `{}` must name a relation or step",
                             input.name.as_ref()
                         ),
-                    }));
+                    })
+                    .0);
                 }
                 let _previous_input = inputs
                     .0
@@ -105,7 +108,7 @@ impl<I: Instruments> FragmentBindingServicePort for FragmentBindingService<I> {
             let mut parameters = Bindings::default();
             for parameter in &fragment.parameters {
                 let value = given.get(parameter.parameter.as_ref()).ok_or_else(|| {
-                    LinkingError::from(LinkRefusal {
+                    LinkFailure::from(LinkRefusal {
                         source_id: source,
                         span: call.span,
                         trace,
@@ -114,11 +117,12 @@ impl<I: Instruments> FragmentBindingServicePort for FragmentBindingService<I> {
                             parameter.parameter.as_ref()
                         ),
                     })
+                    .0
                 })?;
                 let value = substitute_value(value, &inherited.parameters);
                 if scalar_matches(&parameter.kind, &value, root_parameters) == ScalarMatch::Differs
                 {
-                    return Err(LinkingError::from(LinkRefusal {
+                    return Err(LinkFailure::from(LinkRefusal {
                         source_id: source,
                         span: call.span,
                         trace,
@@ -126,7 +130,8 @@ impl<I: Instruments> FragmentBindingServicePort for FragmentBindingService<I> {
                             "parameter `{}` has a value of the wrong type",
                             parameter.parameter.as_ref()
                         ),
-                    }));
+                    })
+                    .0);
                 }
                 let _previous_parameter = parameters.0.insert(
                     FragmentBindingKey(parameter.parameter.as_ref().into()),
@@ -155,7 +160,7 @@ impl<I: Instruments> FragmentBindingServicePort for FragmentBindingService<I> {
                 .iter()
                 .find_map(|argument| unbound_parameter(&argument.value, parameters))
         {
-            return Err(LinkingError::from(LinkRefusal {
+            return Err(LinkFailure::from(LinkRefusal {
                 source_id: source,
                 span: call.span,
                 trace,
@@ -163,7 +168,8 @@ impl<I: Instruments> FragmentBindingServicePort for FragmentBindingService<I> {
                     "fragment parameter `${}` is not declared",
                     parameter.as_ref()
                 ),
-            }));
+            })
+            .0);
         }
         for argument in &mut call.arguments {
             substitute_argument_value(&mut argument.value, parameters);
@@ -191,7 +197,7 @@ impl<I: Instruments> FragmentBindingServicePort for FragmentBindingService<I> {
                 argument.value,
                 ArgumentValue::Text(_) | ArgumentValue::Step(_) | ArgumentValue::Word(_)
             ) {
-                return Err(LinkingError::from(LinkRefusal {
+                return Err(LinkFailure::from(LinkRefusal {
                     source_id: source,
                     span: call.span,
                     trace,
@@ -199,7 +205,8 @@ impl<I: Instruments> FragmentBindingServicePort for FragmentBindingService<I> {
                         "relation input `{}` must name a relation or step",
                         argument.name.as_ref()
                     ),
-                }));
+                })
+                .0);
             }
         }
         Ok(())
@@ -341,7 +348,7 @@ fn validate_names(
         )
         .collect::<BTreeSet<_>>();
     if let Some(unexpected) = given.keys().find(|name| !expected.contains(name.0)) {
-        return Err(LinkingError::from(LinkRefusal {
+        return Err(LinkFailure::from(LinkRefusal {
             source_id: source,
             span: call.span,
             trace,
@@ -349,7 +356,8 @@ fn validate_names(
                 "fragment has no input or parameter named `{}`",
                 unexpected.0
             ),
-        }));
+        })
+        .0);
     }
     Ok(())
 }

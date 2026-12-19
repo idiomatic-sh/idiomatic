@@ -26,6 +26,7 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::concepts::prefix::types::{FieldCondition, FieldConstraint, NodeCheck};
 use crate::prepare::concepts::prefix_patterns::schema::MergedRel;
 use crate::prepare::concepts::prefix_patterns::schema::RelationPair;
+use crate::prepare::concepts::prefix_patterns::schema::SwappedComparator;
 use crate::prepare::concepts::prefix_patterns::schema::{
     ChainInput, ResolvedInputChain, SwappedOperands,
 };
@@ -159,7 +160,7 @@ fn try_build_sibling_probe(rhs: &ChainState, anchor: PrefixReg) -> Option<ProbeS
                 let norm = if lhs == sib {
                     op
                 } else {
-                    Comparator::from(SwappedOperands(op))
+                    SwappedComparator::from(SwappedOperands(op)).0
                 };
                 if matches!(
                     norm,
@@ -276,7 +277,7 @@ fn resolve_universal_axis_domain(
         return None;
     }
     let step = dom.binding.as_deref()?;
-    let BoundOperation::Select(selection) = &step.as_ref().data else {
+    let BoundOperation::Select(selection) = &step.0.data else {
         return None;
     };
     let Some(Scalar::Column(src, logical_col, CellKind::Node)) =
@@ -734,7 +735,7 @@ fn try_probed_sibling_check(
             Option::<PrefixOutCol>::from(PrefixColumnProjection(l_expr.as_ref(), kept.columns)),
             Option::<PrefixOutCol>::from(PrefixColumnProjection(r_expr.as_ref(), probed.columns)),
         ) {
-            (kc, pr, Comparator::from(SwappedOperands(*op)))
+            (kc, pr, SwappedComparator::from(SwappedOperands(*op)).0)
         } else if let (Some(pr), Some(kc)) = (
             Option::<PrefixOutCol>::from(PrefixColumnProjection(l_expr.as_ref(), probed.columns)),
             Option::<PrefixOutCol>::from(PrefixColumnProjection(r_expr.as_ref(), kept.columns)),

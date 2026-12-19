@@ -61,7 +61,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// Read the actual compiled program kind independently of the authored function.
 impl From<&BoundComparison> for Function {
     fn from(comparison: &BoundComparison) -> Self {
-        match comparison.as_ref() {
+        match &comparison.0 {
             BoundPredicate::Prefix(_) => Self::StartsWith,
             BoundPredicate::Suffix(_) => Self::EndsWith,
             BoundPredicate::Regex(_) => Self::Matches,

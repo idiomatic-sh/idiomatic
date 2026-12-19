@@ -258,10 +258,10 @@ fn two_texts_of_one_hash_in_one_file_are_two_symbols() {
         Some(ByteSlice::from(b"right".as_slice())),
         "right bytes stay intact"
     );
-    let symbols = Symbols::from(engine);
+    let symbols = Symbols(engine);
     assert_eq!(
         service::lookup_with_hash(
-            symbols.as_ref(),
+            &symbols.0,
             source,
             ByteSlice::from(b"left".as_slice()),
             hash
@@ -271,7 +271,7 @@ fn two_texts_of_one_hash_in_one_file_are_two_symbols() {
     );
     assert_eq!(
         service::lookup_with_hash(
-            symbols.as_ref(),
+            &symbols.0,
             source,
             ByteSlice::from(b"right".as_slice()),
             hash
@@ -281,7 +281,7 @@ fn two_texts_of_one_hash_in_one_file_are_two_symbols() {
     );
     assert_eq!(
         service::lookup_with_hash(
-            symbols.as_ref(),
+            &symbols.0,
             source,
             ByteSlice::from(b"other".as_slice()),
             hash
@@ -313,7 +313,7 @@ fn lookup_of_source_and_derived_names_does_not_add_a_name() {
     let before_bytes = author_fixture::names().derived_of(&symbols).as_ref().len();
     assert_eq!(
         service::lookup_with_hash(
-            symbols.as_ref(),
+            &symbols.0,
             source,
             ByteSlice::from(b"main".as_slice()),
             service::fingerprint(ByteSlice::from(b"main".as_slice())),
@@ -323,7 +323,7 @@ fn lookup_of_source_and_derived_names_does_not_add_a_name() {
     );
     assert_eq!(
         service::lookup_with_hash(
-            symbols.as_ref(),
+            &symbols.0,
             source,
             ByteSlice::from(b"src/lib".as_slice()),
             service::fingerprint(ByteSlice::from(b"src/lib".as_slice())),
@@ -333,7 +333,7 @@ fn lookup_of_source_and_derived_names_does_not_add_a_name() {
     );
     assert_eq!(
         service::lookup_with_hash(
-            symbols.as_ref(),
+            &symbols.0,
             source,
             ByteSlice::from(b"missing".as_slice()),
             service::fingerprint(ByteSlice::from(b"missing".as_slice())),
@@ -363,7 +363,7 @@ fn lookup_of_term_text_returns_only_the_file_symbol() {
         crate::author::types_test::fixture_terms::new(Off).term_symbol(DeclarationKind::Class);
     let before_names = author_fixture::names().name_count(&symbols);
     let found = service::lookup_with_hash(
-        symbols.as_ref(),
+        &symbols.0,
         empty,
         ByteSlice::from(b"class".as_slice()),
         service::fingerprint(ByteSlice::from(b"class".as_slice())),

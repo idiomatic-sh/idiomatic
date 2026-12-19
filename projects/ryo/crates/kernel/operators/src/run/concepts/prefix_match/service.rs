@@ -1,8 +1,9 @@
 //! Per-element byte-slice resolution and condition evaluation for syntax prefix matchers.
 use super::interface::PrefixMatchServicePort;
 use super::types::{
-    AnchorChoice, AnchorSource, ByteTest, ChildCountOutcome, ConditionInput, EvalOutcome,
-    FieldTest, GuardEvalCtx, OrdinalTest, SeedLookup, SeedStatus, SpanBytes,
+    AnchorChoice, AnchorSource, ByteOutcome, ByteTest, ChildCountOutcome, ConditionInput,
+    ConditionOutcome, EvalOutcome, FieldTest, GuardEvalCtx, OrdinalTest, SeedLookup, SeedStatus,
+    SpanBytes,
 };
 use crate::compare::types::{Comparator, LiteralWord, PredicateOutcome};
 use crate::file_resources::types::OpenFileBytes;
@@ -68,7 +69,7 @@ fn eval_atom(
             let Some(pred) = predicates.get(usize::try_from(id.0).unwrap_or(usize::MAX)) else {
                 return EvalOutcome::Fallback;
             };
-            let holds = PredicateOutcome::from(ByteTest(pred, bytes)) == PredicateOutcome::Holds;
+            let holds = ByteOutcome::from(ByteTest(pred, bytes)).0 == PredicateOutcome::Holds;
             let want = matches!(atom, PrefixAtom::Text(_));
             outcome_from_match(if holds == want {
                 Presence::Present
@@ -83,7 +84,7 @@ fn eval_atom(
                 let Some(pred) = predicates.get(usize::try_from(id.0).unwrap_or(usize::MAX)) else {
                     return EvalOutcome::Fallback;
                 };
-                if PredicateOutcome::from(ByteTest(pred, bytes)) == PredicateOutcome::Holds {
+                if ByteOutcome::from(ByteTest(pred, bytes)).0 == PredicateOutcome::Holds {
                     EvalOutcome::Match
                 } else {
                     EvalOutcome::NoMatch
@@ -153,7 +154,7 @@ fn eval_expr(
     }
 }
 
-impl From<ConditionInput<'_>> for EvalOutcome {
+impl From<ConditionInput<'_>> for ConditionOutcome {
     #[inline]
     fn from(input: ConditionInput<'_>) -> Self {
         let ConditionInput {
@@ -168,21 +169,23 @@ impl From<ConditionInput<'_>> for EvalOutcome {
         let text = match text {
             Ok(bytes) => Some(*bytes),
             Err(OperatorFault::InvalidSpan) => None,
-            Err(_) => return Self::Fallback,
+            Err(_) => return Self(EvalOutcome::Fallback),
         };
-        match cond {
+        Self(match cond {
             PrefixCondition::Always => EvalOutcome::Match,
             PrefixCondition::All(atoms) => {
                 for atom in atoms {
                     match eval_atom(atom, predicates, kind_word, text, span) {
                         EvalOutcome::Match => {}
-                        other @ (EvalOutcome::NoMatch | EvalOutcome::Fallback) => return other,
+                        other @ (EvalOutcome::NoMatch | EvalOutcome::Fallback) => {
+                            return Self(other);
+                        }
                     }
                 }
                 EvalOutcome::Match
             }
             PrefixCondition::Tree(expr) => eval_expr(expr, predicates, kind_word, text, span),
-        }
+        })
     }
 }
 
@@ -245,7 +248,7 @@ impl From<OrdinalTest> for Presence {
     }
 }
 
-impl From<ByteTest<'_>> for PredicateOutcome {
+impl From<ByteTest<'_>> for ByteOutcome {
     #[inline]
     fn from(ByteTest(pred, text): ByteTest<'_>) -> Self {
         let bytes: &[u8] = text.into();
@@ -258,14 +261,14 @@ impl From<ByteTest<'_>> for PredicateOutcome {
             BytePredicate::EndsWith(suffix) => bytes.ends_with(suffix.0.as_ref()),
             BytePredicate::Regex(regex) => regex.is_match(bytes),
             BytePredicate::Glob(program) => {
-                return PredicateOutcome::from((program, text));
+                return Self(PredicateOutcome::from((program, text)));
             }
         };
-        if matched {
+        Self(if matched {
             PredicateOutcome::Holds
         } else {
             PredicateOutcome::Fails
-        }
+        })
     }
 }
 
@@ -610,13 +613,14 @@ impl<I: Instruments, T: TreeLookupServicePort> PrefixMatchServicePort for Prefix
         } else {
             SpanBytes::NoSpan
         };
-        EvalOutcome::from(ConditionInput {
+        ConditionOutcome::from(ConditionInput {
             cond: &check.condition,
             predicates,
             kind_word,
             text: &text,
             span,
         })
+        .0
     }
     /// Check that a text-carrying token has either a decoded value or an in-bounds span.
     fn validate_text_span(

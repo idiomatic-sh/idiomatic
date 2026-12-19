@@ -8,7 +8,7 @@ use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
+use crate::operator_catalog::concepts::row_write::schema::InternalRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
@@ -191,7 +191,7 @@ where
                     {
                         RowWriteServicePort::project_row(
                             writer,
-                            ProjectedRow::from((&left_columns, row)),
+                            InternalRow::from((&left_columns, row)).0,
                         );
                     }
                 }

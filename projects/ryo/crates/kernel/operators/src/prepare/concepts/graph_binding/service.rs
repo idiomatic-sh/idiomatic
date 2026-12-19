@@ -75,7 +75,7 @@ fn source_shape<'a>(
         };
     }
     logical
-        .as_ref()
+        .0
         .sources
         .iter()
         .find(|input| input.source == source)
@@ -422,20 +422,15 @@ impl<
                 PreparingGraph::from(&mut graph)
                     .0
                     .nodes
-                    .reserve_exact(logical.as_ref().nodes.len());
-                PreparingGraph::from(&mut graph).0.emission = if logical.as_ref().emits.is_empty() {
+                    .reserve_exact(logical.0.nodes.len());
+                PreparingGraph::from(&mut graph).0.emission = if logical.0.emits.is_empty() {
                     EmissionMode::AdHoc
                 } else {
                     EmissionMode::Declared
                 };
                 let mut interned_shapes = InternedShapes::default();
                 let empty_shape = intern_shape(&mut interned_shapes, Shape::from(Vec::new()));
-                for (node, scope) in logical
-                    .as_ref()
-                    .nodes
-                    .iter()
-                    .zip(&logical.as_ref().subjects)
-                {
+                for (node, scope) in logical.0.nodes.iter().zip(&logical.0.subjects) {
                     let sources = node
                         .inputs
                         .0
@@ -620,7 +615,7 @@ fn compute_multiplicity_blindness(graph: &mut PreparedProgram, logical: &Logical
     }
     let count = graph.as_ref().nodes.len();
     let mut emitted = vec![NodeEmission::Internal; count];
-    for output in &logical.as_ref().emits {
+    for output in &logical.0.emits {
         if let Some(slot) = emitted.get_mut(NodeAddress::from(output.node).0) {
             *slot = NodeEmission::Emitted;
         }
@@ -685,7 +680,7 @@ fn count_consumers(
     logical: &LogicalProgram<'_>,
 ) -> Result<(), OperatorFault> {
     let readers = logical
-        .as_ref()
+        .0
         .nodes
         .iter()
         .flat_map(|node| node.inputs.0.iter())
@@ -696,7 +691,7 @@ fn count_consumers(
                 None
             }
         })
-        .chain(logical.as_ref().emits.iter().map(|output| &output.node));
+        .chain(logical.0.emits.iter().map(|output| &output.node));
     for id in readers {
         let node = PreparingGraph::from(&mut *graph)
             .0
@@ -714,21 +709,16 @@ fn count_consumers(
 
 /// A producer must precede its consumer and every emitted node must exist.
 fn validate_ordinals(logical: &LogicalProgram<'_>) -> Result<(), OperatorFault> {
-    if logical
-        .as_ref()
-        .nodes
-        .iter()
-        .enumerate()
-        .any(|(ordinal, node)| {
-            node.inputs.0.iter().any(
-                |input| matches!(input,PlanInput::Node(id) if NodeAddress::from(*id).0 >= ordinal),
-            )
-        })
-        || logical
-            .as_ref()
-            .emits
+    if logical.0.nodes.iter().enumerate().any(|(ordinal, node)| {
+        node.inputs
+            .0
             .iter()
-            .any(|output| NodeAddress::from(output.node).0 >= logical.as_ref().nodes.len())
+            .any(|input| matches!(input,PlanInput::Node(id) if NodeAddress::from(*id).0 >= ordinal))
+    }) || logical
+        .0
+        .emits
+        .iter()
+        .any(|output| NodeAddress::from(output.node).0 >= logical.0.nodes.len())
     {
         return Err(OperatorFault::WrongOperation);
     }

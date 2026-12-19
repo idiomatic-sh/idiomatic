@@ -12,7 +12,7 @@ use crate::compare::types::{
     SourceAlias, SymbolSet,
 };
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
-use crate::kernel_prepare::types::PreparedStep;
+use crate::kernel_prepare::types::{BuiltStep, PreparedStep};
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
@@ -120,10 +120,10 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
 }
 
 fn check_recipe(step: &PreparedStep, args: &SelectArguments) {
-    let BoundOperation::Select(selection) = &step.as_ref().data else {
+    let BoundOperation::Select(selection) = &step.0.data else {
         panic!("expected select binding");
     };
-    let unrelated = PreparedStep::from((OperatorName::Extend, BoundOperation::Read));
+    let unrelated = BuiltStep::from((OperatorName::Extend, BoundOperation::Read)).0;
     assert!(Option::<SeedProjection<'_>>::from(SeedJoin(&unrelated, args)).is_none());
     let projection =
         Option::<SeedProjection<'_>>::from(SeedJoin(step, args)).expect("seed equality");

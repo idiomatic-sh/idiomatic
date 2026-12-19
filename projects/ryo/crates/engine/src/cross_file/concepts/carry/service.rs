@@ -2,7 +2,7 @@
 //! `CrossFileSinkServicePort`, shard `receive` finalization, and deterministic file-order handover joining.
 use super::interface::{CarryServicePort, JoinServicePort};
 use super::schema::SourceNumbers;
-use super::types::{DistinctVocabulary, IntakeState, SeedPrefix, TransferSeed};
+use super::types::{DistinctVocabulary, IntakeState, SeedPrefix, SeededHandover, TransferSeed};
 use crate::answers::types::AbsentWord;
 use crate::cross_file::concepts::joined::schema::CheckedFileId;
 use crate::cross_file::concepts::joined::types::{
@@ -529,7 +529,7 @@ pub(super) struct CarryService<I, D, P> {
 }
 
 impl<S: Tables, D: InternServicePort> From<(TransferSeed<'_>, &[TransferVocabulary<'_>], &D)>
-    for Handover<S>
+    for SeededHandover<S>
 {
     fn from(
         (TransferSeed(prefix, absent), vocabularies, dictionaries): (
@@ -549,7 +549,7 @@ impl<S: Tables, D: InternServicePort> From<(TransferSeed<'_>, &[TransferVocabula
             let _prev = reserved_reasons.insert(vocab.language, ids);
         }
         let prefix_count = WordSlot(u64::from(TextCount::from(&words)));
-        Self {
+        Self(Handover {
             prefix: prefix.clone(),
             words,
             prefix_count,
@@ -562,7 +562,7 @@ impl<S: Tables, D: InternServicePort> From<(TransferSeed<'_>, &[TransferVocabula
             reserved_prefix: PackedSuffix::default(),
             finalized_suffix: PackedSuffix::default(),
             finalized: FinalizeState::Open,
-        }
+        })
     }
 }
 

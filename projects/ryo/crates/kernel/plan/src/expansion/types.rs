@@ -49,29 +49,11 @@ pub(crate) struct StepsInner {
 
 /// One pack's expanded steps and the facts read by passes and partition.
 #[derive(Clone, Debug)]
-pub struct Steps(StepsInner);
-
-impl From<StepsInner> for Steps {
-    fn from(value: StepsInner) -> Self {
-        Self(value)
-    }
-}
+pub struct Steps(pub(crate) StepsInner);
 
 impl From<Steps> for StepsInner {
     fn from(value: Steps) -> Self {
         value.0
-    }
-}
-
-impl AsRef<StepsInner> for Steps {
-    fn as_ref(&self) -> &StepsInner {
-        &self.0
-    }
-}
-
-impl AsMut<StepsInner> for Steps {
-    fn as_mut(&mut self) -> &mut StepsInner {
-        &mut self.0
     }
 }
 

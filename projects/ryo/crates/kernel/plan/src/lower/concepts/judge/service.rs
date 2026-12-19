@@ -24,8 +24,7 @@ use crate::lower::constants::PlanCount;
 use crate::lower::constants::PlanOutcome;
 use crate::lower::constants::PlanPoint;
 use crate::lower::errors::WrittenText;
-use crate::lower::schema::BuiltinRule;
-use crate::lower::schema::RuleId;
+use crate::lower::schema::{BuiltinRule, BuiltinRuleId};
 use crate::lower::types::DeclaredShape;
 use crate::lower::types::PackPrograms;
 use crate::lower::types::PackRule;
@@ -114,7 +113,7 @@ impl<I: Instruments> JudgeServicePort for JudgeService<I> {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::build_judge_pack)).into(),
             || {
-                let rule_id = RuleId::from(BuiltinRule::Query);
+                let rule_id = BuiltinRuleId::from(BuiltinRule::Query).0;
                 let mut params = BTreeMap::new();
                 for param in &query.parameters {
                     drop(params.insert(param.name.clone(), placeholder_value(param.kind)));

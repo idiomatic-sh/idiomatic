@@ -36,17 +36,17 @@ pub(crate) const TAG_DEP_PRESENT: u8 = 1_u8;
 
 /// Discriminant tag for [`crate::domain::decode::types::Slot::Nothing`].
 pub(crate) const TAG_SLOT_NOTHING: u8 = 0_u8;
-/// Discriminant tag for [`crate::domain::decode::types::Cell::File`].
+/// Discriminant tag for `Cell::File`.
 pub(crate) const TAG_CELL_FILE: u8 = 1_u8;
-/// Discriminant tag for [`crate::domain::decode::types::Cell::Node`].
+/// Discriminant tag for `Cell::Node`.
 pub(crate) const TAG_CELL_NODE: u8 = 2_u8;
-/// Discriminant tag for [`crate::domain::decode::types::Cell::Span`].
+/// Discriminant tag for `Cell::Span`.
 pub(crate) const TAG_CELL_SPAN: u8 = 3_u8;
-/// Discriminant tag for [`crate::domain::decode::types::Cell::Symbol`].
+/// Discriminant tag for `Cell::Symbol`.
 pub(crate) const TAG_CELL_SYMBOL: u8 = 4_u8;
-/// Discriminant tag for [`crate::domain::decode::types::Cell::Number`].
+/// Discriminant tag for `Cell::Number`.
 pub(crate) const TAG_CELL_NUMBER: u8 = 5_u8;
-/// Discriminant tag for [`crate::domain::decode::types::Cell::Flag`].
+/// Discriminant tag for `Cell::Flag`.
 pub(crate) const TAG_CELL_FLAG: u8 = 6_u8;
 
 /// Discriminant tag for [`ryo_tree::locate::types::Place::Missing`].

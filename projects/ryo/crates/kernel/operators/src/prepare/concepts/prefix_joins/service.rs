@@ -21,6 +21,7 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::concepts::prefix::types::{FieldCondition, FieldConstraint};
 use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort;
 use crate::prepare::concepts::prefix_patterns::schema::Conjunct;
+use crate::prepare::concepts::prefix_patterns::schema::DedupedChain;
 use crate::prepare::concepts::prefix_patterns::schema::MergedRel;
 use crate::prepare::concepts::prefix_patterns::schema::RelationPair;
 use crate::prepare::concepts::prefix_patterns::schema::ResolvedInputChain;
@@ -592,11 +593,7 @@ impl<I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsServicePort
             } else {
                 PrefixDedup::None
             };
-        Some(ChainState::from((
-            merged,
-            inputs.selection.multiplicity,
-            prev_dedup,
-        )))
+        Some(DedupedChain::from((merged, inputs.selection.multiplicity, prev_dedup)).0)
     }
 
     /// Compile one 2-source `Select` step joining two [`ChainState`]s (inner join or `ProbeMark::Probed`).

@@ -1,5 +1,5 @@
 //! Borrowed key and output layouts for ordered edges.
-use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
+use crate::operator_catalog::concepts::row_write::schema::{InternalRow, ProjectedRow};
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::types::{CellKind, CellWord, RowNumber};
 use std::ops::Range;
@@ -78,11 +78,11 @@ impl<C: ColumnReadServicePort> ExactSizeIterator for VisitFields<&EdgeVisit<'_, 
 
 /// The visit determines the width, even if the kind list is incomplete or has extra fields.
 impl<'a, C: ColumnReadServicePort> From<(&'a EdgeVisit<'a, C>, &'a [CellKind])>
-    for ProjectedRow<VisitFields<&'a [CellKind]>, VisitFields<&'a EdgeVisit<'a, C>>>
+    for InternalRow<VisitFields<&'a [CellKind]>, VisitFields<&'a EdgeVisit<'a, C>>>
 {
     fn from((visit, kinds): (&'a EdgeVisit<'a, C>, &'a [CellKind])) -> Self {
         let positions = 0..visit.roots.len() + 4;
-        Self {
+        Self(ProjectedRow {
             kinds: VisitFields {
                 positions: positions.clone(),
                 source: kinds,
@@ -91,6 +91,6 @@ impl<'a, C: ColumnReadServicePort> From<(&'a EdgeVisit<'a, C>, &'a [CellKind])>
                 positions,
                 source: visit,
             },
-        }
+        })
     }
 }

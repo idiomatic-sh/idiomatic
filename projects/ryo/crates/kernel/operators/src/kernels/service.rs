@@ -15,9 +15,10 @@ use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::recipe_binding::interface::RecipeBindingServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::step_policies::interface::StepPoliciesServicePort;
+use crate::run::schema::ProgramNode;
 
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
-use crate::prepare::types::{BoundNode, PreparedProgram};
+use crate::prepare::types::PreparedProgram;
 use crate::run::types::FileBuffers;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
@@ -143,7 +144,8 @@ where
         kind_words: &[CellWord],
         symbols: &mut Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
-        let bound = <&BoundNode>::try_from((program, NodeAddress::from(node)))
+        let bound = ProgramNode::try_from((program, NodeAddress::from(node)))
+            .map(|bound| bound.0)
             .map_err(|_missing| OperatorFault::NotRun)?;
         if let Some(fault) = &bound.fault {
             return Err(fault.clone());

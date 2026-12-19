@@ -4,7 +4,7 @@ use crate::check::types::BoundObservationInput;
 use crate::check::types::ObservationBindingName;
 use crate::checking::types::ImportIndex;
 use crate::linking::errors::LinkingError;
-use crate::linking::types::LinkRefusal;
+use crate::linking::types::{LinkFailure, LinkRefusal};
 use crate::operation_shapes::types::ArgumentRole;
 use crate::operation_shapes::types::OperationShape;
 use crate::program::types::FragmentProgram;
@@ -215,7 +215,7 @@ fn check_declared_step_conflicts(
     for step in &root.steps {
         let step_name = step.name.0.as_ref();
         if names.iter().any(|declared| declared.as_ref() == step_name) {
-            return Err(LinkingError::from(LinkRefusal {
+            return Err(LinkFailure::from(LinkRefusal {
                 source_id: source,
                 span: step.span,
                 trace: &[],
@@ -223,7 +223,8 @@ fn check_declared_step_conflicts(
                     "step `{}` conflicts with a declared observation input",
                     step.name.0
                 ),
-            }));
+            })
+            .0);
         }
     }
     Ok(())

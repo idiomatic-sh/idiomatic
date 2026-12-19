@@ -3,7 +3,7 @@
 //! Constructed [`EvaluationService`] driving per-file screening, project layout population,
 //! rule dispatch, carry/frontier flushing, and scoped lazy-fill refusal propagation.
 use super::interface::{EvaluationServicePort, EvaluationSessionServicePort};
-use super::types::{BindingOrder, EvalFileView, LoadSharing};
+use super::types::{BindingOrder, EvalFileView, EvalLoopContext, LoadSharing};
 use crate::answers::types::{AbsentWord, AnswerPlace};
 use crate::file_visit::types::{FileDemand, FrozenScan, GroupKey, ReleaseTurn, ScanScratch};
 use crate::project_tables::interface::{FileTablesServicePort as _, ProjectTablesServicePort};
@@ -471,10 +471,10 @@ where
 }
 
 impl<'v, S: Tables> From<(&'v EvalFileView<'v>, &'v EvalPhaseInputs<S::Table>)>
-    for RuleLoopContext<'v, S>
+    for EvalLoopContext<'v, S>
 {
     fn from((view, inputs): (&'v EvalFileView<'v>, &'v EvalPhaseInputs<S::Table>)) -> Self {
-        Self {
+        Self(RuleLoopContext {
             file: view.file,
             source_bytes: view.source_bytes,
             syntax_rejected: inputs.syntax_rejected,
@@ -483,7 +483,7 @@ impl<'v, S: Tables> From<(&'v EvalFileView<'v>, &'v EvalPhaseInputs<S::Table>)>
             verdicts: view.verdicts,
             populated: &inputs.populated,
             group_named: &inputs.group_named,
-        }
+        })
     }
 }
 
@@ -735,7 +735,7 @@ where
             let absent_shapes = session.absent_named_shapes(demand);
             session = session.finish_named_and_absent(&absent_shapes, &mut phase, named_start);
             session = session.run_group_prefix_passes(&view, &phase.inputs);
-            let loop_ctx = RuleLoopContext::from((&view, &phase.inputs));
+            let loop_ctx = EvalLoopContext::from((&view, &phase.inputs)).0;
             for (rule_idx, enabled) in file.rules.rules.iter().enumerate() {
                 let idx = Count::from(rule_idx);
                 let turn =
@@ -1162,7 +1162,7 @@ where
         if any_matchers == Presence::Absent {
             return this;
         }
-        let loop_ctx = RuleLoopContext::from((view, inputs));
+        let loop_ctx = EvalLoopContext::from((view, inputs)).0;
         this = this.activate_surviving_prefix_roots(&loop_ctx);
         let LentFileLoan::Lent(lent_file) = &this.lent else {
             return this;

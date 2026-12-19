@@ -104,7 +104,7 @@ fn failed_scalar_formatter_preserves_old_property_and_retained_bytes() {
         "later property value must be recorded"
     );
     assert_eq!(
-        elements.as_ref().engine.decoded_text.as_ref(),
+        elements.0.engine.decoded_text.as_ref(),
         b"17:2342",
         "rolled-back bytes must not remain in retained storage"
     );
@@ -145,7 +145,7 @@ fn check(subject: &impl BuildersServicePort) {
     );
     subject.leave_node(&mut builder, Offset::from(8_u32));
     assert_eq!(
-        elements.as_ref().size.values,
+        elements.0.size.values,
         [3_u32, 0, 0, 0].map(Extent::from),
         "the root covers the implied child and both physical tokens",
     );
@@ -390,9 +390,9 @@ fn a_cleared_graph_writes_no_row() {
         }],
     };
     let mut elements = Elements::default();
-    elements.as_mut().engine.flow = graph;
+    elements.0.engine.flow = graph;
     author_fixture::writer(Off).clear_elements(&mut elements);
-    let cleared = &elements.as_ref().engine.flow;
+    let cleared = &elements.0.engine.flow;
     assert_eq!(
         cleared.blocks.len() + cleared.edges.len() + cleared.steps.len() + cleared.members.len(),
         0_usize,
@@ -410,7 +410,7 @@ pub(crate) fn discarding_builder<'a>(
     symbols: &'a mut Symbols,
     source: ByteSlice<'a>,
 ) -> TableBuilder<'a> {
-    TableBuilder::from(BuilderEngine {
+    TableBuilder(BuilderEngine {
         keep_decoded: DecodedRetention::Keep,
         elements,
         symbols,
@@ -423,7 +423,7 @@ pub(crate) fn discarding_builder<'a>(
 /// Records the parser's syntax acceptance verdict on the underlying table.
 #[cfg(test)]
 pub(crate) fn set_syntax_acceptance(builder: &mut TableBuilder<'_>, acceptance: SyntaxAcceptance) {
-    builder.as_mut().elements.as_mut().engine.syntax_acceptance = acceptance;
+    builder.0.elements.0.engine.syntax_acceptance = acceptance;
 }
 #[test]
 fn syntax_acceptance_is_separate_and_resets_conservatively() {
@@ -459,12 +459,12 @@ fn syntax_acceptance_is_separate_and_resets_conservatively() {
 fn a_foreign_position_read_returns_default_and_write_is_ignored() {
     let mut elements = Elements::default();
     set_number(
-        &mut elements.as_mut().size,
+        &mut elements.0.size,
         Position::from(3_u32),
         Extent::from(1_u32),
     );
     assert_eq!(
-        elements.as_ref().size.values.len(),
+        elements.0.size.values.len(),
         0,
         "foreign position write leaves empty table untouched"
     );

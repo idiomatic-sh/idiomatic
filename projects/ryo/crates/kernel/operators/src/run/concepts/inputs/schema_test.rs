@@ -1,5 +1,6 @@
 //! Proof of the sub-concept's schema role.
 use super::schema::InputCount;
+use crate::run::concepts::inputs::schema::StorageTable;
 use crate::run::types::{
     FileBuffers, FrameColoring, FrameSlot, FrameSlotEntry, NodeTable, SlotColoring, SlotDirty,
     TableHandle,
@@ -29,11 +30,11 @@ fn live_owner_shadows_memo_until_the_slot_is_reused_or_protected() {
         dirty: SlotDirty::Queued,
     });
     assert!(matches!(
-        <&NodeTable<_>>::from((&*state, first)),
+        StorageTable::from((&*state, first)).0,
         NodeTable::Empty
     ));
     state.frame[0].owner = second;
-    let NodeTable::Materialized(table) = <&NodeTable<_>>::from((&*state, first)) else {
+    let NodeTable::Materialized(table) = StorageTable::from((&*state, first)).0 else {
         panic!("another slot owner hid the constant")
     };
     assert_eq!(table.as_ref().rows_as_words(), [[37]]);
@@ -55,7 +56,7 @@ fn live_owner_shadows_memo_until_the_slot_is_reused_or_protected() {
         FrameSlot(5)
     );
     assert!(matches!(
-        <&NodeTable<_>>::from((&*state, second)),
+        StorageTable::from((&*state, second)).0,
         NodeTable::Absent
     ));
 }

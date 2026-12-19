@@ -133,7 +133,7 @@ impl<P: PlanSnapshots, I: Instruments, D: InternServicePort> ProgramSnapshotServ
     ) -> Result<ProgramsSnapshot, ProgramsSnapshotFault> {
         self.instruments
             .measure_result(super::constants::SNAPSHOT_PROGRAMS.into(), || {
-                let state = programs.as_ref();
+                let state = programs.0.0.as_ref();
                 if !state.refusals.is_empty()
                     || state.catalogs.iter().any(|cat| !cat.unplanned.is_empty())
                 {
@@ -315,7 +315,7 @@ impl<P: PlanSnapshots, I: Instruments, D: InternServicePort> ProgramSnapshotServ
                 };
                 let shared_build = restore_shared_build(snapshot.shared_build, &plans)?;
 
-                Ok(Programs::from(SharedPrograms(Arc::new(ProgramsState {
+                Ok(Programs(SharedPrograms(Arc::new(ProgramsState {
                     symbols,
                     absent: snapshot.absent,
                     catalogs,

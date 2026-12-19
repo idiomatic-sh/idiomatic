@@ -2,8 +2,9 @@
 use super::interface::{CollectSessionServicePort, ProjectCollectServicePort};
 use super::types::{
     ActivePopulation, CacheEntry, ClosedCollectRequest, DigestState, DigestTag, InventoryInputs,
-    ObservationFreshness, ObservedBatch, ProjectRowCollector, RawWord, ReceiptCheck, RowWidth,
-    StagedPartial, StagedProjectRows, StagedRowSpan, ValidatedProject,
+    ObservationFreshness, ObservedBatch, ProjectRowCollector, RawWord, ReceiptCheck,
+    RetainedPopulation, RowWidth, StagedPartial, StagedProjectRows, StagedRowSpan,
+    ValidatedProject,
 };
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::concepts::project_writing::interface::{
@@ -624,7 +625,7 @@ where
             consulted: answer.consulted,
             observed: observed.as_ref().to_vec(),
         }));
-        retained.extend([(key, Arc::clone(&active.0))]);
+        RetainedPopulation(retained).extend(std::iter::once((key, Arc::clone(&active.0))));
         Ok(active)
     }
 }
@@ -678,17 +679,17 @@ impl<'a, K: Send + Sync + 'static> From<(&'a mut ClosedPopulations<K>, &ClosedPo
 }
 
 impl<K: Send + Sync + 'static> Extend<(ClosedPopulationKey, Arc<CollectedPopulation<K>>)>
-    for ClosedPopulations<K>
+    for RetainedPopulation<'_, K>
 {
     fn extend<T>(&mut self, iter: T)
     where
         T: IntoIterator<Item = (ClosedPopulationKey, Arc<CollectedPopulation<K>>)>,
     {
         for (key, population) in iter {
-            self.remove(&key);
-            self.entries.push(CachedPopulation { key, population });
-            while self.entries.len() > CLOSED_POPULATION_LIMIT {
-                let _evicted = self.entries.remove(0);
+            self.0.remove(&key);
+            self.0.entries.push(CachedPopulation { key, population });
+            while self.0.entries.len() > CLOSED_POPULATION_LIMIT {
+                let _evicted = self.0.entries.remove(0);
             }
         }
     }

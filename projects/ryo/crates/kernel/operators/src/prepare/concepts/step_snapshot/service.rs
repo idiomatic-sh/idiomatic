@@ -20,14 +20,15 @@ use crate::prepare::types::{
     BoundNode, BoundSource, Consumers, NodeProfile, Producer, StopDeps, StopFlags,
 };
 use crate::snapshot::schema::{GlobPoolId, RegexPoolId, SnapshotBytes, SnapshotWord};
+use crate::snapshot::types::SnapshotNodeProfile;
 use crate::snapshot::types::{
     BoundNodeSnapshot, BoundOperationSnapshot, BoundPredicateSnapshot, CallPoolId,
     CandidatesSnapshot, ConsumersSnapshot, FloatBitPattern, GlobByteOffset, GlobPoolEntry,
-    InterpretedGlobSnapshot, MembershipSnapshot, MultiplicitySnapshot, NodeProfileSnapshot,
-    OptionalAdmission, OptionalFloatBits, OptionalNodeFault, OptionalPreparedStep,
-    OptionalSuccessor, PatternString, PreparedRestoreFault, PreparedStepSnapshot, ProducerSnapshot,
-    RankMappingSnapshot, RecipeScopeSnapshot, ScalarSnapshot, SelectionSnapshot, ShapePoolId,
-    StopDepsSnapshot, StopFlagsBits, SuccessorValue, SymbolSetPoolId, WordList,
+    InterpretedGlobSnapshot, MembershipSnapshot, MultiplicitySnapshot, OptionalAdmission,
+    OptionalFloatBits, OptionalNodeFault, OptionalPreparedStep, OptionalSuccessor, PatternString,
+    PreparedRestoreFault, PreparedStepSnapshot, ProducerSnapshot, RankMappingSnapshot,
+    RecipeScopeSnapshot, ScalarSnapshot, SelectionSnapshot, ShapePoolId, StopDepsSnapshot,
+    StopFlagsBits, SuccessorValue, SymbolSetPoolId, WordList,
 };
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
@@ -387,7 +388,7 @@ fn restore_predicate(
             }))
         }
     };
-    Ok(BoundComparison::from(inner))
+    Ok(BoundComparison(inner))
 }
 
 /// Convert a [`Scalar`] tree into [`ScalarSnapshot`].
@@ -421,7 +422,7 @@ fn snap_scalar(scalar: &Scalar, pools: &mut PoolEncoder) -> ScalarSnapshot {
             MembershipSnapshot::from(*mode),
         ),
         Scalar::Test(comp, subject, _scope) => ScalarSnapshot::Test(
-            snap_predicate(comp.as_ref(), pools),
+            snap_predicate(&comp.0, pools),
             Box::new(snap_scalar(subject, pools)),
         ),
         Scalar::RejectedPattern(pat, reason, args) => ScalarSnapshot::RejectedPattern(
@@ -503,7 +504,7 @@ fn restore_scalar(
 
 /// Snapshot a [`PreparedStep`] using `pools`.
 fn snap_step(step: &PreparedStep, pools: &mut PoolEncoder) -> PreparedStepSnapshot {
-    let recipe = step.as_ref();
+    let recipe = &step.0;
     let payload = match &recipe.data {
         BoundOperation::Read => BoundOperationSnapshot::Read,
         BoundOperation::Pattern(result) => BoundOperationSnapshot::Pattern(match result {
@@ -688,7 +689,7 @@ fn snap_node(node: &BoundNode, pools: &mut PoolEncoder) -> BoundNodeSnapshot {
             Some(fault) => OptionalNodeFault::Fault(fault.clone()),
         },
         step_lifetime: node.lifetime,
-        node_profile: NodeProfileSnapshot::from(node.profile),
+        node_profile: SnapshotNodeProfile::from(node.profile).0,
         node_stop_flags: StopFlagsBits(node.stop_flags.0),
         node_stop_deps: match &node.stop_deps {
             StopDeps::None => StopDepsSnapshot::None,

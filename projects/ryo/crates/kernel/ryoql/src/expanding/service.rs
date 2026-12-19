@@ -5,7 +5,7 @@ use crate::checking::types::ImportIndexes;
 use crate::fragment_binding::types::Bindings;
 use crate::linking::errors::LinkFault;
 use crate::linking::errors::LinkingError;
-use crate::linking::types::LinkRefusal;
+use crate::linking::types::{LinkFailure, LinkRefusal};
 use crate::program::types::FragmentContract;
 use crate::program::types::FragmentContractInput;
 use crate::program::types::FragmentProgram;
@@ -52,20 +52,22 @@ impl<I: Instruments> ExpandingServicePort for ExpandingService<I> {
             let mut next = 1;
             for step in &root.steps {
                 let Some(identity) = Option::<StepIdentity>::from(step.name.1) else {
-                    return Err(LinkingError::from(LinkRefusal {
+                    return Err(LinkFailure::from(LinkRefusal {
                         source_id: source,
                         span: step.span,
                         trace: &[],
                         message: LinkFault::MissingRootIdentity,
-                    }));
+                    })
+                    .0);
                 };
                 let successor = u64::from(identity).checked_add(1).ok_or_else(|| {
-                    LinkingError::from(LinkRefusal {
+                    LinkFailure::from(LinkRefusal {
                         source_id: source,
                         span: step.span,
                         trace: &[],
                         message: LinkFault::ExhaustedStepIdentities,
                     })
+                    .0
                 })?;
                 next = next.max(successor);
             }
@@ -90,43 +92,47 @@ impl<I: Instruments> ExpandingServicePort for ExpandingService<I> {
     ) -> Result<BTreeMap<StepIdentity, StepIdentity>, LinkingError> {
         let result_identity =
             Option::<StepIdentity>::from(fragment.result.step.1).ok_or_else(|| {
-                LinkingError::from(LinkRefusal {
+                LinkFailure::from(LinkRefusal {
                     source_id: source,
                     span: fragment.result.span,
                     trace,
                     message: LinkFault::UndeclaredReturnedStep,
                 })
+                .0
             })?;
         let mut identities = BTreeMap::new();
         let mut available = *next;
         for step in &fragment.steps {
             let identity = Option::<StepIdentity>::from(step.name.1).ok_or_else(|| {
-                LinkingError::from(LinkRefusal {
+                LinkFailure::from(LinkRefusal {
                     source_id: source,
                     span: step.span,
                     trace,
                     message: LinkFault::MissingStepIdentity,
                 })
+                .0
             })?;
             let replacement = if identity == result_identity {
                 Option::<StepIdentity>::from(result_name.1).ok_or_else(|| {
-                    LinkingError::from(LinkRefusal {
+                    LinkFailure::from(LinkRefusal {
                         source_id: source,
                         span: call_span,
                         trace,
                         message: LinkFault::MissingCallIdentity,
                     })
+                    .0
                 })?
             } else {
                 let fresh = available;
                 available =
                     StepIdentity::from(u64::from(fresh).checked_add(1).ok_or_else(|| {
-                        LinkingError::from(LinkRefusal {
+                        LinkFailure::from(LinkRefusal {
                             source_id: source,
                             span: step.span,
                             trace,
                             message: LinkFault::ExhaustedStepIdentities,
                         })
+                        .0
                     })?);
                 fresh
             };
@@ -151,32 +157,35 @@ impl<I: Instruments> ExpandingServicePort for ExpandingService<I> {
             .first()
             .and_then(|step| Option::<StepIdentity>::from(step.name.1))
             .ok_or_else(|| {
-                LinkingError::from(LinkRefusal {
+                LinkFailure::from(LinkRefusal {
                     source_id: source,
                     span: fragment.output_span,
                     trace: trace.as_ref(),
                     message: LinkFault::EmptyFragment,
                 })
+                .0
             })?;
         let result = Option::<StepIdentity>::from(result_name.1).ok_or_else(|| {
-            LinkingError::from(LinkRefusal {
+            LinkFailure::from(LinkRefusal {
                 source_id: source,
                 span: fragment.result.span,
                 trace: trace.as_ref(),
                 message: LinkFault::MissingResultIdentity,
             })
+            .0
         })?;
         let input_contracts = fragment
             .inputs
             .iter()
             .map(|input| {
                 let value = inputs.0.get(input.name.as_ref()).cloned().ok_or_else(|| {
-                    LinkingError::from(LinkRefusal {
+                    LinkFailure::from(LinkRefusal {
                         source_id: source,
                         span: input.span,
                         trace: trace.as_ref(),
                         message: format!("relation input `{}` was not bound", input.name.as_ref()),
                     })
+                    .0
                 })?;
                 Ok(FragmentContractInput {
                     name: input.name.clone(),

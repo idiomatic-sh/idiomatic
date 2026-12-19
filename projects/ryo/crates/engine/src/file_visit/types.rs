@@ -331,7 +331,7 @@ where
     pub(crate) instruments: I,
 }
 
-/// Shared inputs for constructing a [`FileVisitService`](super::service::FileVisitService).
+/// Shared inputs for constructing a `FileVisitService`.
 #[derive(Debug)]
 pub struct FilePreparation<St, B, Sc> {
     /// Worker table factory.

@@ -9,7 +9,9 @@ use super::concepts::evaluation_binding::interface::{
 use super::concepts::glob_pattern::types::TextGlobProgram;
 use super::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::schema::WorkerFork;
-use crate::compare::types::{Comparator, FoldChain, Membership, MembershipList, PredicateChain};
+use crate::compare::types::{
+    BuiltScalar, Comparator, FoldChain, Membership, MembershipList, PredicateChain,
+};
 use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::steps::types::SourceOrdinal;
 use ryo_table::table::schema::ColumnNumber;
@@ -41,12 +43,12 @@ use std::sync::Arc;
 
 impl From<TextGlobProgram> for BoundComparison {
     fn from(program: TextGlobProgram) -> Self {
-        Self::from(BoundPredicate::Globs(program))
+        Self(BoundPredicate::Globs(program))
     }
 }
 impl From<String> for AliasName {
     fn from(value: String) -> Self {
-        Self::from(AliasSpelling(value.into_boxed_str()))
+        Self(AliasSpelling(value.into_boxed_str()))
     }
 }
 impl From<AliasName> for String {
@@ -56,7 +58,7 @@ impl From<AliasName> for String {
 }
 impl From<PlanExpression> for SharedExpression {
     fn from(value: PlanExpression) -> Self {
-        Self::from(ExpressionTree(Arc::new(value)))
+        Self(ExpressionTree(Arc::new(value)))
     }
 }
 
@@ -283,7 +285,7 @@ where
 impl From<(&BoundComparison, TextBytes<'_>)> for PredicateOutcome {
     fn from((comparison, text): (&BoundComparison, TextBytes<'_>)) -> Self {
         let bytes = <&[u8]>::from(text);
-        let answer = match comparison.as_ref() {
+        let answer = match &comparison.0 {
             BoundPredicate::Prefix(right) => bytes.starts_with(&right.0),
             BoundPredicate::Suffix(right) => bytes.ends_with(&right.0),
             BoundPredicate::Regex(regex) => regex.is_match(bytes),
@@ -351,7 +353,7 @@ enum FoldEmitState {
 }
 
 /// Index homogeneous symbol or number literals in a membership set.
-impl From<MembershipList> for Scalar {
+impl From<MembershipList> for BuiltScalar {
     fn from(
         MembershipList {
             subject: left,
@@ -360,12 +362,12 @@ impl From<MembershipList> for Scalar {
         }: MembershipList,
     ) -> Self {
         if items.is_empty() {
-            return Scalar::MemberSet(
+            return Self(Scalar::MemberSet(
                 Box::new(left),
                 CellKind::Symbol,
                 std::iter::empty::<LiteralWord>().collect(),
                 membership,
-            );
+            ));
         }
         let homogeneous = match items.first() {
             Some(Scalar::Value(kind @ (CellKind::Symbol | CellKind::Number), _)) => {
@@ -386,7 +388,7 @@ impl From<MembershipList> for Scalar {
             }
             _ => None,
         };
-        if let Some((kind, words)) = homogeneous {
+        Self(if let Some((kind, words)) = homogeneous {
             Scalar::MemberSet(
                 Box::new(left),
                 kind,
@@ -398,7 +400,7 @@ impl From<MembershipList> for Scalar {
             )
         } else {
             Scalar::Member(Box::new(left), items, membership)
-        }
+        })
     }
 }
 
@@ -464,7 +466,7 @@ fn extract_fold_leaf(
 
 /// Fold `>= 2` pure `col = lit` leaves in an `Or` chain (or `col != lit` conjuncts in an `And` chain)
 /// targeting the same `(source, column, kind)` into one `Scalar::MemberSet`.
-impl From<PredicateChain> for Scalar {
+impl From<PredicateChain> for BuiltScalar {
     fn from(PredicateChain { leaves, chain }: PredicateChain) -> Self {
         let (comparator, membership) = match chain {
             FoldChain::Disjunction => (Comparator::Equal, Membership::Inside),
@@ -542,10 +544,10 @@ impl From<PredicateChain> for Scalar {
                 push_term(leaf);
             }
         }
-        combined.unwrap_or_else(|| match chain {
+        Self(combined.unwrap_or_else(|| match chain {
             FoldChain::Disjunction => Scalar::Value(CellKind::Flag, 0.into()),
             FoldChain::Conjunction => Scalar::Value(CellKind::Flag, 1.into()),
-        })
+        }))
     }
 }
 
@@ -587,10 +589,7 @@ impl<'a> From<&'a Scalar> for Option<&'a BoundComparison> {
     fn from(term: &'a Scalar) -> Self {
         match term {
             Scalar::Test(test, subject, _) => {
-                if matches!(
-                    test.as_ref(),
-                    BoundPredicate::Regex(_) | BoundPredicate::Globs(_)
-                ) {
+                if matches!(&test.0, BoundPredicate::Regex(_) | BoundPredicate::Globs(_)) {
                     Some(test)
                 } else {
                     Self::from(subject.as_ref())
@@ -613,15 +612,15 @@ impl<'a> From<&'a Scalar> for Option<&'a BoundComparison> {
     }
 }
 /// Copy a prepared expression into a worker with private matcher caches.
-impl From<WorkerFork<'_, Scalar>> for Scalar {
+impl From<WorkerFork<'_, Scalar>> for BuiltScalar {
     fn from(WorkerFork(term): WorkerFork<'_, Scalar>) -> Self {
-        let fork = |inner: &Scalar| Self::from(WorkerFork(inner));
+        let fork = |inner: &Scalar| Self::from(WorkerFork(inner)).0;
         let boxed = |inner: &Scalar| Box::new(fork(inner));
-        match term {
+        Self(match term {
             Scalar::Column(source, column, kind) => Scalar::Column(*source, *column, *kind),
             Scalar::Value(kind, value) => Scalar::Value(*kind, *value),
             Scalar::Test(test, subject, _) => Scalar::Test(
-                BoundComparison::from(test.as_ref().clone()),
+                BoundComparison(test.0.clone()),
                 boxed(subject),
                 AnswerScope::Shared,
             ),
@@ -641,7 +640,7 @@ impl From<WorkerFork<'_, Scalar>> for Scalar {
                 arguments.iter().map(fork).collect(),
             ),
             Scalar::Call(name, list) => Scalar::Call(*name, list.iter().map(fork).collect()),
-        }
+        })
     }
 }
 impl<C: CompareServicePort> ExpressionBindingServicePort for C {

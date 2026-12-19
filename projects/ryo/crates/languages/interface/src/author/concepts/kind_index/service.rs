@@ -274,9 +274,9 @@ macro_rules! kinds {
 /// Groups element positions by kind into `kind_start`/`kind_order` for O(1) kind slicing.
 #[cfg(test)]
 pub(crate) fn index_kinds(elements: &mut Elements) {
-    let mut starts = std::mem::take(&mut elements.as_mut().engine.kind_start);
-    let mut order = std::mem::take(&mut elements.as_mut().engine.kind_order);
-    let kinds = &elements.as_ref().kind.values;
+    let mut starts = std::mem::take(&mut elements.0.engine.kind_start);
+    let mut order = std::mem::take(&mut elements.0.engine.kind_order);
+    let kinds = &elements.0.kind.values;
     let count = kinds
         .iter()
         .copied()
@@ -309,7 +309,7 @@ pub(crate) fn index_kinds(elements: &mut Elements) {
     if let Some(first) = starts.first_mut() {
         *first = Count::from(0_usize);
     }
-    let written = &mut elements.as_mut().engine;
+    let written = &mut elements.0.engine;
     written.kind_start = starts;
     written.kind_order = order;
 }

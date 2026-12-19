@@ -3,6 +3,7 @@ use super::types::{
     AliasName, Comparator, FoldChain, LiteralWord, Membership, MembershipList, PlanExpression,
     PlanNumber, PredicateChain, RegexReason, Scalar, SharedExpression,
 };
+use crate::compare::types::BuiltScalar;
 use ryo_table::table::types::CellKind;
 
 #[test]
@@ -27,13 +28,14 @@ fn round_trips_regex_reason() {
 
 #[test]
 fn numeric_membership_keeps_the_subject_and_deduplicates_literal_words() {
-    let expression = Scalar::from(MembershipList {
+    let expression = BuiltScalar::from(MembershipList {
         subject: Scalar::Column(0.into(), 2.into(), CellKind::Number),
         items: [65_u64, 4, 65]
             .map(|word| Scalar::Value(CellKind::Number, word.into()))
             .into(),
         membership: Membership::Outside,
-    });
+    })
+    .0;
     let Scalar::MemberSet(subject, CellKind::Number, set, Membership::Outside) = expression else {
         panic!("numeric alternatives form a membership set");
     };
@@ -46,14 +48,15 @@ fn numeric_membership_keeps_the_subject_and_deduplicates_literal_words() {
 
 #[test]
 fn mixed_membership_preserves_the_original_subject_and_operands() {
-    let expression = Scalar::from(MembershipList {
+    let expression = BuiltScalar::from(MembershipList {
         subject: Scalar::Column(0.into(), 1.into(), CellKind::Symbol),
         items: vec![
             Scalar::Value(CellKind::Symbol, 4.into()),
             Scalar::Value(CellKind::Number, 7.into()),
         ],
         membership: Membership::Outside,
-    });
+    })
+    .0;
     let Scalar::Member(subject, items, Membership::Outside) = expression else {
         panic!("heterogeneous operands need ordinary comparisons");
     };
@@ -81,10 +84,11 @@ fn equals(column: u32, value: u64) -> Scalar {
 
 #[test]
 fn equalities_for_one_column_fold_without_absorbing_another_column() {
-    let expression = Scalar::from(PredicateChain {
+    let expression = BuiltScalar::from(PredicateChain {
         chain: FoldChain::Disjunction,
         leaves: vec![equals(0, 7), equals(1, 6), equals(0, 4)],
-    });
+    })
+    .0;
     let Scalar::Or(left, right) = expression else {
         panic!("two columns remain");
     };
@@ -116,10 +120,11 @@ fn inequalities_on_one_column_require_a_present_value_outside_the_set() {
             )
         })
         .collect();
-    let expression = Scalar::from(PredicateChain {
+    let expression = BuiltScalar::from(PredicateChain {
         chain: FoldChain::Conjunction,
         leaves,
-    });
+    })
+    .0;
     let Scalar::MemberSet(subject, CellKind::Number, set, Membership::OutsidePresent) = expression
     else {
         panic!("a missing value must not satisfy either inequality");
@@ -134,10 +139,11 @@ fn inequalities_on_one_column_require_a_present_value_outside_the_set() {
 #[test]
 fn empty_disjunction_is_false_and_empty_conjunction_is_true() {
     for (chain, expected) in [(FoldChain::Disjunction, 0), (FoldChain::Conjunction, 1)] {
-        let expression = Scalar::from(PredicateChain {
+        let expression = BuiltScalar::from(PredicateChain {
             chain,
             leaves: Vec::new(),
-        });
+        })
+        .0;
         let Scalar::Value(CellKind::Flag, word) = expression else {
             panic!("an empty chain has a constant truth value");
         };

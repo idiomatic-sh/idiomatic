@@ -3,10 +3,10 @@ use super::interface::PrefixAnchorsServicePort;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::schema::NodeBindings;
-use crate::prepare::concepts::prefix::schema::RestoredPrefix;
 use crate::prepare::concepts::prefix::schema::{
     BuiltPattern, ChainLink, ChainState, PredKey, PrefixCompiler,
 };
+use crate::prepare::concepts::prefix::schema::{RestoredPrefix, RestoredSyntaxPrefix};
 use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     AnchorPlan, AnchorWeight, BytePredicate, HopOp, MatcherPlan, NodeCheck, PatternAxisIdx,
@@ -624,7 +624,7 @@ fn compute_fingerprint_from_parts(
 
 /// Rebuild both indexes from the same grammar map. A snapshot never supplies
 /// trusted derived state, even when its matcher set is empty.
-impl From<RestoredPrefix<'_>> for SyntaxPrefixProgram {
+impl From<RestoredPrefix<'_>> for RestoredSyntaxPrefix {
     fn from(restored: RestoredPrefix<'_>) -> Self {
         let RestoredPrefix {
             nodes,
@@ -660,7 +660,7 @@ impl From<RestoredPrefix<'_>> for SyntaxPrefixProgram {
             &matchers,
             &bindings.node_to_matcher,
         );
-        Self {
+        Self(SyntaxPrefixProgram {
             fingerprint,
             kind_words_snapshot: kind_words,
             kind_offsets: offsets.into_boxed_slice(),
@@ -671,7 +671,7 @@ impl From<RestoredPrefix<'_>> for SyntaxPrefixProgram {
             matchers,
             node_to_binding: bindings.node_to_binding.into_boxed_slice(),
             node_to_matcher: bindings.node_to_matcher.into_boxed_slice(),
-        }
+        })
     }
 }
 /// Selected syntax anchors for prefix compilation.

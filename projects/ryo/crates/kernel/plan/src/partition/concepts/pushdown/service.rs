@@ -110,7 +110,7 @@ impl<
         let mut old_to_new = Vec::with_capacity(old_len);
 
         for (old_idx, maybe_plan) in plans.into_iter().enumerate() {
-            let Some(old_call) = steps.as_ref().calls.get(old_idx) else {
+            let Some(old_call) = steps.0.calls.get(old_idx) else {
                 continue;
             };
             let mut mapped_call = self
@@ -126,32 +126,23 @@ impl<
             let new_step = StepNumber::from(rebuilt.calls.len());
             old_to_new.push(new_step);
             let step_ins = rewritten_inputs.unwrap_or_else(|| {
-                steps
-                    .as_ref()
-                    .inputs
-                    .get(old_idx)
-                    .map_or_else(Vec::new, |ins| {
-                        ins.iter()
-                            .map(|&src| lookup_remapped(&old_to_new, src))
-                            .collect()
-                    })
+                steps.0.inputs.get(old_idx).map_or_else(Vec::new, |ins| {
+                    ins.iter()
+                        .map(|&src| lookup_remapped(&old_to_new, src))
+                        .collect()
+                })
             });
             rebuilt.calls.push(mapped_call);
             rebuilt.inputs.push(step_ins);
             rebuilt
                 .shapes
                 .push(steps[StepNumber::from(old_idx)].clone());
-            rebuilt.bases.push(
-                steps
-                    .as_ref()
-                    .bases
-                    .get(old_idx)
-                    .cloned()
-                    .unwrap_or_default(),
-            );
+            rebuilt
+                .bases
+                .push(steps.0.bases.get(old_idx).cloned().unwrap_or_default());
             rebuilt.emitted.push(
                 steps
-                    .as_ref()
+                    .0
                     .emitted
                     .get(old_idx)
                     .copied()
@@ -588,7 +579,7 @@ impl<
 /// Verify that every step's direct inputs strictly precede it in step order.
 fn step_ordering(steps: &Steps) -> StepOrdering {
     let ordered = steps
-        .as_ref()
+        .0
         .inputs
         .iter()
         .enumerate()
@@ -654,14 +645,14 @@ fn finalize_rebuilt_steps(
         }),
     };
     let new_emits = steps
-        .as_ref()
+        .0
         .emits
         .iter()
         .map(|(&ord, emit)| (ord, remap_emit(emit)))
         .collect();
     *rule_emit = remap_emit(rule_emit);
-    let file_inventory = steps.as_ref().file_inventory;
-    *steps = Steps::from(StepsInner {
+    let file_inventory = steps.0.file_inventory;
+    *steps = Steps(StepsInner {
         calls: rebuilt.calls,
         readers: new_readers,
         inputs: rebuilt.inputs,

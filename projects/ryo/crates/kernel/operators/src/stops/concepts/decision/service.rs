@@ -18,6 +18,7 @@ use crate::prepare::schema::StopMask;
 use crate::prepare::types::{
     BoundNode, PreparedProgram, RelationOverflow, StepScope, StopDeps, StopFlags,
 };
+use crate::run::concepts::inputs::schema::StorageTable;
 use crate::run::types::FileBuffers;
 use crate::run::types::{
     EmptyRelationMask, KnownStop, NodeTable, OverflowEpoch, RunPhase, StopEpoch,
@@ -146,7 +147,7 @@ impl<
 {
     /// Stop only when an existing result is logically or physically empty.
     fn stored_stop(&self, node: PlanNodeId) -> StopAnswer {
-        match <&NodeTable<_>>::from((&self.0.buffers.scratch, node)) {
+        match StorageTable::from((&self.0.buffers.scratch, node)).0 {
             NodeTable::Empty => StopAnswer::Empty,
             NodeTable::Materialized(table)
                 if usize::from(self.0.buffers.store.read(table.as_ref()).rows()) == 0 =>
@@ -163,7 +164,7 @@ impl<
         let Some(bound) = program.as_ref().nodes.get(index) else {
             return StopAnswer::Proceed;
         };
-        match <&NodeTable<_>>::from((&self.0.buffers.scratch, node)) {
+        match StorageTable::from((&self.0.buffers.scratch, node)).0 {
             NodeTable::Empty => return StopAnswer::Empty,
             NodeTable::Materialized(table) => {
                 return if usize::from(StoredReadServicePort::rows(
@@ -397,7 +398,7 @@ impl<
             RunPhase::AfterLastFile(_) => StopAnswer::Proceed,
             RunPhase::File(file) => match program.as_ref().nodes.get(NodeAddress::from(node).0) {
                 None => StopAnswer::Proceed,
-                Some(bound) => match <&NodeTable<_>>::from((&self.0.buffers.scratch, node)) {
+                Some(bound) => match StorageTable::from((&self.0.buffers.scratch, node)).0 {
                     NodeTable::Empty => StopAnswer::Empty,
                     NodeTable::Materialized(table) => {
                         if usize::from(StoredReadServicePort::rows(
@@ -441,7 +442,7 @@ impl<
 /// Inspect only a Select's prepared predicate when proving a node empty.
 fn condition(bound: &BoundNode) -> Option<&Scalar> {
     let step = bound.binding.as_ref()?;
-    match &step.as_ref().as_ref().data {
+    match &step.as_ref().0.data {
         BoundOperation::Select(select) => Some(&select.condition),
         BoundOperation::Read
         | BoundOperation::Pattern(_)

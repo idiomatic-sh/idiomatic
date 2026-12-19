@@ -1,6 +1,7 @@
 //! Joining projected streams preserves empty prefixes, kind order and exact lengths.
 use super::interface::RowWriteServicePort as _;
 use super::schema::ProjectedRow;
+use crate::operator_catalog::concepts::row_write::schema::InternalRow;
 use crate::test_tables::TestWriter;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::ShapeColumn;
@@ -17,12 +18,12 @@ fn concatenation_keeps_the_schema_and_values_aligned() {
         kinds: std::iter::once(CellKind::Node),
         values: std::iter::once(CellWord::from(7)),
     };
-    let prefix = ProjectedRow::from((empty, single));
+    let prefix = InternalRow::from((empty, single)).0;
     let tail = ProjectedRow {
         kinds: [CellKind::Flag, CellKind::Number].into_iter(),
         values: [CellWord::from(1_u64), 11.into()].into_iter(),
     };
-    let row = ProjectedRow::from((prefix, tail));
+    let row = InternalRow::from((prefix, tail)).0;
     assert_eq!(row.kinds.len(), 3);
     assert_eq!(row.values.len(), 3);
     assert_eq!(
@@ -42,7 +43,7 @@ fn consuming_a_partial_projection_resumes_at_the_first_unread_field() {
         kinds: [CellKind::Number, CellKind::Flag].into_iter(),
         values: [CellWord::from(3), 1.into()].into_iter(),
     };
-    let mut joined = ProjectedRow::from((left, right));
+    let mut joined = InternalRow::from((left, right)).0;
     assert_eq!(joined.values.next(), Some(9.into()));
     assert_eq!(joined.values.len(), 3);
     let digits = joined
@@ -69,12 +70,12 @@ fn valid()
 #[test]
 #[should_panic(expected = "one kind per prefix field")]
 fn a_bad_prefix_cannot_shift_suffix_kinds() {
-    let _row = ProjectedRow::from((malformed(), valid()));
+    let _row = InternalRow::from((malformed(), valid())).0;
 }
 #[test]
 #[should_panic(expected = "one kind per suffix field")]
 fn a_bad_suffix_cannot_fabricate_a_kind() {
-    let _row = ProjectedRow::from((valid(), malformed()));
+    let _row = InternalRow::from((valid(), malformed())).0;
 }
 
 #[test]

@@ -12,7 +12,7 @@ use crate::operator_catalog::concepts::paired_columns::schema::{
 };
 use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
-use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
+use crate::operator_catalog::concepts::row_write::schema::InternalRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::RankArguments;
 use instrumentation::Instruments as _;
@@ -83,12 +83,9 @@ where
                         }
                     };
                     if let Some(&rank) = ranks.0.get(<&[u8]>::from(bytes)) {
-                        writer.project_row(ProjectedRow::from((
-                            &output_columns,
-                            at,
-                            CellKind::Number,
-                            rank,
-                        )));
+                        writer.project_row(
+                            InternalRow::from((&output_columns, at, CellKind::Number, rank)).0,
+                        );
                     }
                 }
                 Ok(())

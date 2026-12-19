@@ -6,6 +6,7 @@ use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::concepts::select_execution::schema::Conjuncts;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::prepare::concepts::prefix::schema::Chains;
+use crate::prepare::concepts::prefix::schema::FilterChainState;
 use crate::prepare::concepts::prefix::schema::FilterInput;
 use crate::prepare::concepts::prefix::schema::PrefixColumnProjection;
 use crate::prepare::concepts::prefix::schema::TextBucketSink;
@@ -22,7 +23,9 @@ use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServiceP
 use crate::prepare::concepts::prefix_patterns::schema::Conjunct;
 use crate::prepare::concepts::prefix_patterns::schema::MergedRel;
 use crate::prepare::concepts::prefix_patterns::schema::RelationPair;
-use crate::prepare::concepts::prefix_patterns::schema::{ChainInput, ResolvedInputChain};
+use crate::prepare::concepts::prefix_patterns::schema::{
+    ChainInput, DedupedChain, ResolvedInputChain,
+};
 use crate::prepare::concepts::prefix_probes::interface::PrefixProbesServicePort;
 use crate::prepare::concepts::prefix_probes::schema::SiblingPredicates;
 use crate::prepare::concepts::prefix_probes::schema::SiblingSide;
@@ -408,7 +411,7 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
                 kept_map,
                 probed_map,
             )?;
-            let mut next = ChainState::from(FilterInput(kept));
+            let mut next = FilterChainState::from(FilterInput(kept)).0;
             next.elements_rel = spec.elements_rel;
             next.edges_rel = spec.edges_rel;
             for conjunct in split.kept {
@@ -470,11 +473,7 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
                 next.checks.push(check);
             }
             next.output_cols = output_cols;
-            Some(ChainState::from((
-                next,
-                spec.selection.multiplicity,
-                kept.dedup,
-            )))
+            Some(DedupedChain::from((next, spec.selection.multiplicity, kept.dedup)).0)
         })();
         result.map_or(Lowering::Declined, Lowering::Compiled)
     }

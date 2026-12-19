@@ -185,7 +185,7 @@ pub(crate) struct CachedAdmission {
 }
 
 /// Cached pair of loaded [`Programs`] and shared [`ScreenRequirements`] returned by
-/// [`super::service::session_state_get`].
+/// `session_state_get`.
 #[derive(Debug)]
 pub(crate) struct CachedProgramGroup {
     /// Lowered shared programs for this compatible group.

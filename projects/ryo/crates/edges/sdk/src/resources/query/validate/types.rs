@@ -208,3 +208,7 @@ impl From<ValidationPoint> for PointName {
         }
     }
 }
+
+/// Validated request carrying a non-blank root query document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CheckedValidateRequest(pub(super) ValidateRequest);

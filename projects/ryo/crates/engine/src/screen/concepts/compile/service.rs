@@ -7,8 +7,8 @@ use super::types::{
     BindingWitnessPlan, CompileInput, CompilePolicies, CompileState, CompileTarget,
     CrossingDomainRoot, DomainId, EdgeColumns, ExactEligibility, ExactProjectionSpec,
     ExactRowState, FactAvailability, FactColumnFilter, FactScalarTest, FactSlot, FlagTarget,
-    GateWitness, GuardWitness, NeedId, NodeWitness, PatternSlot, Polarity, RootIndex, ScopeTag,
-    ScreenDomain, ScreenNeed, SyntaxOnlyFlag, TargetOffer, WitnessFact, WitnessProgram,
+    GateWitness, GuardWitness, InternedNeed, NeedId, NodeWitness, PatternSlot, Polarity, RootIndex,
+    ScopeTag, ScreenDomain, ScreenNeed, SyntaxOnlyFlag, TargetOffer, WitnessFact, WitnessProgram,
 };
 use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
 use crate::screen::concepts::compile::constants::{DOMAIN_ANY, DOMAIN_EMPTY, NEED_ANY, NEED_EMPTY};
@@ -283,26 +283,27 @@ impl From<(&mut WitnessProgram, ScreenDomain)> for DomainId {
     }
 }
 
-/// Simplifies and interns one file need instruction inside `program`.
-impl From<(&mut WitnessProgram, ScreenNeed)> for NeedId {
+impl From<(&mut WitnessProgram, ScreenNeed)> for InternedNeed {
     fn from((program, need): (&mut WitnessProgram, ScreenNeed)) -> Self {
         match need {
-            ScreenNeed::Any => return NEED_ANY,
-            ScreenNeed::Empty => return NEED_EMPTY,
-            ScreenNeed::Some(domain) if domain == DOMAIN_ANY => return NEED_ANY,
-            ScreenNeed::Some(domain) if domain == DOMAIN_EMPTY => return NEED_EMPTY,
+            ScreenNeed::Any => return Self(NEED_ANY),
+            ScreenNeed::Empty => return Self(NEED_EMPTY),
+            ScreenNeed::Some(domain) if domain == DOMAIN_ANY => return Self(NEED_ANY),
+            ScreenNeed::Some(domain) if domain == DOMAIN_EMPTY => return Self(NEED_EMPTY),
             ScreenNeed::Both { left, right } if left == NEED_EMPTY || right == NEED_EMPTY => {
-                return NEED_EMPTY;
+                return Self(NEED_EMPTY);
             }
-            ScreenNeed::Both { left, right } if left == NEED_ANY || left == right => return right,
-            ScreenNeed::Both { left, right } if right == NEED_ANY => return left,
+            ScreenNeed::Both { left, right } if left == NEED_ANY || left == right => {
+                return Self(right);
+            }
+            ScreenNeed::Both { left, right } if right == NEED_ANY => return Self(left),
             ScreenNeed::Either { left, right } if left == NEED_ANY || right == NEED_ANY => {
-                return NEED_ANY;
+                return Self(NEED_ANY);
             }
             ScreenNeed::Either { left, right } if left == NEED_EMPTY || left == right => {
-                return right;
+                return Self(right);
             }
-            ScreenNeed::Either { left, right } if right == NEED_EMPTY => return left,
+            ScreenNeed::Either { left, right } if right == NEED_EMPTY => return Self(left),
             ScreenNeed::Some(_)
             | ScreenNeed::Both { .. }
             | ScreenNeed::Either { .. }
@@ -317,7 +318,7 @@ impl From<(&mut WitnessProgram, ScreenNeed)> for NeedId {
         let state = program;
         let id = NeedId(state.needs.len());
         state.needs.push(need);
-        id
+        Self(id)
     }
 }
 
@@ -338,13 +339,14 @@ fn combine_gate_witnesses(
             let mut first = true;
             for &input_num in &required.0 {
                 if let Some(item) = inputs.get(usize::from(input_num)) {
-                    acc_need = NeedId::from((
+                    acc_need = InternedNeed::from((
                         &mut *program,
                         ScreenNeed::Both {
                             left: acc_need,
                             right: item.need,
                         },
-                    ));
+                    ))
+                    .0;
                     if first {
                         acc_dom = item.domain;
                         first = false;
@@ -365,13 +367,14 @@ fn combine_gate_witnesses(
             let mut acc_dom = DOMAIN_EMPTY;
             for &input_num in &branches.0 {
                 if let Some(item) = inputs.get(usize::from(input_num)) {
-                    acc_need = NeedId::from((
+                    acc_need = InternedNeed::from((
                         &mut *program,
                         ScreenNeed::Either {
                             left: acc_need,
                             right: item.need,
                         },
-                    ));
+                    ))
+                    .0;
                     acc_dom = DomainId::from((
                         &mut *program,
                         ScreenDomain::Either {
@@ -894,7 +897,7 @@ where
                     )
                 }
             };
-        let need = NeedId::from((&mut state.program, ScreenNeed::Some(domain)));
+        let need = InternedNeed::from((&mut state.program, ScreenNeed::Some(domain))).0;
         let exact = if own_tree {
             self.policies
                 .exact
@@ -964,7 +967,7 @@ where
                 } else {
                     DOMAIN_ANY
                 };
-                let need = NeedId::from((&mut state.program, ScreenNeed::RowExists(slot)));
+                let need = InternedNeed::from((&mut state.program, ScreenNeed::RowExists(slot))).0;
                 let exact = self
                     .policies
                     .exact
@@ -1064,31 +1067,32 @@ where
             .map_or(PatternValidity::Refused, PatternValidity::from)
             == PatternValidity::Refused
         {
-            let invalid = NeedId::from((&mut state.program, ScreenNeed::InvalidPattern(pat_slot)));
-            gate.need = NeedId::from((
-                &mut state.program,
-                ScreenNeed::Both {
-                    left: gate.need,
-                    right: invalid,
-                },
-            ));
+            let InternedNeed(invalid) =
+                (&mut state.program, ScreenNeed::InvalidPattern(pat_slot)).into();
+            let both = ScreenNeed::Both {
+                left: gate.need,
+                right: invalid,
+            };
+            gate.need = InternedNeed::from((&mut state.program, both)).0;
             return PatternValidity::Refused;
         }
         if col_kind == Some(CellKind::File) {
-            let path_need = NeedId::from((
+            let path_need = InternedNeed::from((
                 &mut state.program,
                 ScreenNeed::PathMatches {
                     pattern: pat_slot,
                     polarity: Polarity::Positive,
                 },
-            ));
-            gate.need = NeedId::from((
+            ))
+            .0;
+            gate.need = InternedNeed::from((
                 &mut state.program,
                 ScreenNeed::Both {
                     left: gate.need,
                     right: path_need,
                 },
-            ));
+            ))
+            .0;
             PatternValidity::Refused
         } else {
             let mut exact_valid = PatternValidity::Valid;
@@ -1158,17 +1162,19 @@ where
         let Some(&slot) = state.fact_by_relation.get(&relation) else {
             return Presence::Absent;
         };
-        let scalar_need = NeedId::from((
+        let scalar_need = InternedNeed::from((
             &mut state.program,
             ScreenNeed::FactColumnScalar { slot, column, test },
-        ));
-        *join_state.need = NeedId::from((
+        ))
+        .0;
+        *join_state.need = InternedNeed::from((
             &mut state.program,
             ScreenNeed::Both {
                 left: *join_state.need,
                 right: scalar_need,
             },
-        ));
+        ))
+        .0;
         let has_key = state
             .program
             .facts
@@ -1303,7 +1309,7 @@ where
         };
         let mut any_need = NEED_EMPTY;
         for value in numbers {
-            let term = NeedId::from((
+            let term = InternedNeed::from((
                 &mut state.program,
                 ScreenNeed::FactColumnScalar {
                     slot,
@@ -1313,22 +1319,25 @@ where
                         value,
                     },
                 },
-            ));
-            any_need = NeedId::from((
+            ))
+            .0;
+            any_need = InternedNeed::from((
                 &mut state.program,
                 ScreenNeed::Either {
                     left: any_need,
                     right: term,
                 },
-            ));
+            ))
+            .0;
         }
-        *join_state.need = NeedId::from((
+        *join_state.need = InternedNeed::from((
             &mut state.program,
             ScreenNeed::Both {
                 left: *join_state.need,
                 right: any_need,
             },
-        ));
+        ))
+        .0;
     }
 
     /// Reports whether `expr` is exhaustively covered by an unconsumed `StepTest` in `cx.step_tests`
@@ -1640,15 +1649,19 @@ where
                     }
                     *gate_need = local_gate.need;
                     if local_gate.domain != DOMAIN_ANY {
-                        let some_dom =
-                            NeedId::from((&mut state.program, ScreenNeed::Some(local_gate.domain)));
-                        *gate_need = NeedId::from((
+                        let some_dom = InternedNeed::from((
+                            &mut state.program,
+                            ScreenNeed::Some(local_gate.domain),
+                        ))
+                        .0;
+                        *gate_need = InternedNeed::from((
                             &mut state.program,
                             ScreenNeed::Both {
                                 left: *gate_need,
                                 right: some_dom,
                             },
-                        ));
+                        ))
+                        .0;
                     }
                 } else {
                     exact_valid = PatternValidity::Refused;
@@ -1669,13 +1682,14 @@ where
     ) -> Option<ExactRowState> {
         let e0 = cx.compiled_inputs.first()?.exact.as_ref()?;
         let e1 = cx.compiled_inputs.get(1_usize)?.exact.as_ref()?;
-        let combined_guard = NeedId::from((
+        let combined_guard = InternedNeed::from((
             &mut state.program,
             ScreenNeed::Either {
                 left: e0.guard,
                 right: e1.guard,
             },
-        ));
+        ))
+        .0;
         let extra_facts = merge_fact_slots(&e0.extra_facts, &e1.extra_facts);
         let try_side = |kept_input: InputNumber, facts: Box<[FactSlot]>| -> Option<ExactRowState> {
             let idx = usize::from(kept_input);
@@ -1890,7 +1904,7 @@ where
                 }) {
                     NEED_EMPTY
                 } else {
-                    NeedId::from((&mut state.program, ScreenNeed::RowExists(slot)))
+                    InternedNeed::from((&mut state.program, ScreenNeed::RowExists(slot))).0
                 };
                 (need != NEED_ANY).then_some(GuardWitness {
                     need,
@@ -2036,13 +2050,14 @@ where
             if branch.need == NEED_ANY {
                 return None;
             }
-            acc_need = NeedId::from((
+            acc_need = InternedNeed::from((
                 &mut state.program,
                 ScreenNeed::Either {
                     left: acc_need,
                     right: branch.need,
                 },
-            ));
+            ))
+            .0;
             acc_facts.extend_from_slice(&branch.extra_facts);
         }
         if acc_need == NEED_ANY {
@@ -2297,12 +2312,10 @@ where
             ),
         };
         if dom_state.domain != DOMAIN_ANY {
-            let some_dom = NeedId::from((&mut state.program, ScreenNeed::Some(dom_state.domain)));
-            let both = ScreenNeed::Both {
-                left: need,
-                right: some_dom,
-            };
-            need = NeedId::from((&mut state.program, both));
+            let some = ScreenNeed::Some(dom_state.domain);
+            let InternedNeed(right) = (&mut state.program, some).into();
+            let both = ScreenNeed::Both { left: need, right };
+            need = InternedNeed::from((&mut state.program, both)).0;
         }
         let live_left = match left_src {
             BoundSource::Node(left_id) => Some(*left_id),
@@ -2320,13 +2333,14 @@ where
             && rhs_guard.need != need
             && guard_uses_only_provider_facts(&state.program, &rhs_guard) == Presence::Present
         {
-            let combined_guard = NeedId::from((
+            let combined_guard = InternedNeed::from((
                 &mut state.program,
                 ScreenNeed::Either {
                     left: left_exact.guard,
                     right: rhs_guard.need,
                 },
-            ));
+            ))
+            .0;
             let extra_facts = merge_fact_slots(&left_exact.extra_facts, &rhs_guard.extra_facts);
             self.policies
                 .exact
@@ -2480,14 +2494,15 @@ where
                     filter: Some(filter),
                 },
             ));
-            let f_need = NeedId::from((&mut state.program, ScreenNeed::Some(f_dom)));
-            keys_need = NeedId::from((
+            let f_need = InternedNeed::from((&mut state.program, ScreenNeed::Some(f_dom))).0;
+            keys_need = InternedNeed::from((
                 &mut state.program,
                 ScreenNeed::Either {
                     left: keys_need,
                     right: f_need,
                 },
-            ));
+            ))
+            .0;
         }
         Some(keys_need)
     }
@@ -2525,13 +2540,14 @@ where
                 && let Some(keys_need) =
                     self.crossing_keys_need(state, input, cross_node, fact_slot, &bound_cross.keys)
             {
-                witness.need = NeedId::from((
+                witness.need = InternedNeed::from((
                     &mut state.program,
                     ScreenNeed::Both {
                         left: witness.need,
                         right: keys_need,
                     },
-                ));
+                ))
+                .0;
             }
             let root_idx = RootIndex(state.program.roots.len());
             state.program.roots.push(witness.need);
@@ -2983,25 +2999,27 @@ fn propagate_parent_edge_join(
         domain: parent_dom,
     });
     if child_dom != DOMAIN_ANY {
-        let some = NeedId::from((&mut *program, ScreenNeed::Some(child_dom)));
-        *acc.need = NeedId::from((
+        let some = InternedNeed::from((&mut *program, ScreenNeed::Some(child_dom))).0;
+        *acc.need = InternedNeed::from((
             &mut *program,
             ScreenNeed::Both {
                 left: *acc.need,
                 right: some,
             },
-        ));
+        ))
+        .0;
         acc.join_narrowed = Presence::Present;
     }
     if parent_dom != DOMAIN_ANY {
-        let some = NeedId::from((&mut *program, ScreenNeed::Some(parent_dom)));
-        *acc.need = NeedId::from((
+        let some = InternedNeed::from((&mut *program, ScreenNeed::Some(parent_dom))).0;
+        *acc.need = InternedNeed::from((
             &mut *program,
             ScreenNeed::Both {
                 left: *acc.need,
                 right: some,
             },
-        ));
+        ))
+        .0;
         acc.join_narrowed = Presence::Present;
     }
 }
@@ -3083,14 +3101,15 @@ fn propagate_join_equality(
             *slot = joined;
         }
         if joined != DOMAIN_ANY {
-            let some = NeedId::from((&mut *program, ScreenNeed::Some(joined)));
-            *acc.need = NeedId::from((
+            let some = InternedNeed::from((&mut *program, ScreenNeed::Some(joined))).0;
+            *acc.need = InternedNeed::from((
                 &mut *program,
                 ScreenNeed::Both {
                     left: *acc.need,
                     right: some,
                 },
-            ));
+            ))
+            .0;
             acc.join_narrowed = Presence::Present;
         }
         record_same_node_edge_parent(program, w_l, w_r, lhs, rhs, joined, acc);
@@ -3218,14 +3237,15 @@ fn attach_aligned_tree_domain(
             PatternValidity::Valid
         }
         DomainColumnAlignment::EdgeParent if allow_edge_parent == Presence::Present => {
-            let some_dom = NeedId::from((&mut *program, ScreenNeed::Some(test_dom)));
-            gate.need = NeedId::from((
+            let some_dom = InternedNeed::from((&mut *program, ScreenNeed::Some(test_dom))).0;
+            gate.need = InternedNeed::from((
                 &mut *program,
                 ScreenNeed::Both {
                     left: gate.need,
                     right: some_dom,
                 },
-            ));
+            ))
+            .0;
             let parent_dom = if test_dom == DOMAIN_EMPTY {
                 DOMAIN_EMPTY
             } else {
@@ -3241,14 +3261,15 @@ fn attach_aligned_tree_domain(
             PatternValidity::Refused
         }
         DomainColumnAlignment::EdgeParent | DomainColumnAlignment::Different => {
-            let some_dom = NeedId::from((&mut *program, ScreenNeed::Some(test_dom)));
-            gate.need = NeedId::from((
+            let some_dom = InternedNeed::from((&mut *program, ScreenNeed::Some(test_dom))).0;
+            gate.need = InternedNeed::from((
                 &mut *program,
                 ScreenNeed::Both {
                     left: gate.need,
                     right: some_dom,
                 },
-            ));
+            ))
+            .0;
             PatternValidity::Refused
         }
     }
@@ -3397,7 +3418,7 @@ fn attach_pattern(
     if let ColumnProvenance::FactColumn { column, .. } = meta.provenance
         && let Some(slot) = meta.fact_slot
     {
-        let m_need = NeedId::from((
+        let m_need = InternedNeed::from((
             &mut *program,
             ScreenNeed::FactColumnMatches {
                 slot,
@@ -3405,14 +3426,16 @@ fn attach_pattern(
                 pattern: pat_slot,
                 polarity: Polarity::Positive,
             },
-        ));
-        gate.need = NeedId::from((
+        ))
+        .0;
+        gate.need = InternedNeed::from((
             &mut *program,
             ScreenNeed::Both {
                 left: gate.need,
                 right: m_need,
             },
-        ));
+        ))
+        .0;
         let m_dom = DomainId::from((
             &mut *program,
             ScreenDomain::FactMatching {
@@ -3434,20 +3457,22 @@ fn attach_pattern(
             && gate.domain != DOMAIN_ANY
             && is_syntax_only_domain(program, gate.domain) == Presence::Present;
         if !narrowed_syntax_domain {
-            let m_need = NeedId::from((
+            let m_need = InternedNeed::from((
                 &mut *program,
                 ScreenNeed::SyntaxMatches {
                     pattern: pat_slot,
                     polarity: Polarity::Positive,
                 },
-            ));
-            gate.need = NeedId::from((
+            ))
+            .0;
+            gate.need = InternedNeed::from((
                 &mut *program,
                 ScreenNeed::Both {
                     left: gate.need,
                     right: m_need,
                 },
-            ));
+            ))
+            .0;
         }
         if meta.alignment == DomainColumnAlignment::SameNode {
             let m_dom = DomainId::from((
@@ -3798,12 +3823,10 @@ where
             None
         };
         if dom_state.domain != DOMAIN_ANY {
-            let some_dom = NeedId::from((&mut state.program, ScreenNeed::Some(dom_state.domain)));
-            let both = ScreenNeed::Both {
-                left: need,
-                right: some_dom,
-            };
-            need = NeedId::from((&mut state.program, both));
+            let some = ScreenNeed::Some(dom_state.domain);
+            let InternedNeed(right) = (&mut state.program, some).into();
+            let both = ScreenNeed::Both { left: need, right };
+            need = InternedNeed::from((&mut state.program, both)).0;
         }
         let fact_slot = if let [single] = compiled_inputs.as_slice() {
             single.fact_slot

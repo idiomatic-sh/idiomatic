@@ -16,7 +16,7 @@ impl<Owner: ObservationServicePort> FunctionsItem for StartsWithItem<Owner> {
         self.0.operation_observer().measure(
             concat!(module_path!(), stringify!(::), stringify!(bind)).into(),
             || {
-                Ok(FunctionResult::Bound(BoundComparison::from(
+                Ok(FunctionResult::Bound(BoundComparison(
                     BoundPredicate::Prefix(BoundBytes(<&[u8]>::from(right).into())),
                 )))
             },

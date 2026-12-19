@@ -64,3 +64,9 @@ pub(crate) struct ChainInput<'a>(
 
 /// A comparison whose right-hand operand becomes the left-hand operand.
 pub(crate) struct SwappedOperands(pub Comparator);
+
+/// Crate-internal wrapper for a flipped [`Comparator`] built from [`SwappedOperands`].
+pub(crate) struct SwappedComparator(pub(crate) Comparator);
+
+/// Crate-internal wrapper for a deduped [`ChainState`].
+pub(crate) struct DedupedChain(pub(crate) ChainState);

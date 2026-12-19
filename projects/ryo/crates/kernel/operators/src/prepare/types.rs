@@ -284,7 +284,7 @@ pub struct ColumnSet(pub Box<[ColumnNumber]>);
 
 /// Borrowed graph compiled for the rules and relations of one language.
 #[derive(Default, Debug, PartialEq, Eq)]
-pub struct LogicalProgram<'p>(LogicalGraph<'p>);
+pub struct LogicalProgram<'p>(pub(crate) LogicalGraph<'p>);
 
 /// Owned input descriptor mirroring [`PlanInput`] so a logical program can outlive its source `Plan`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -431,7 +431,7 @@ pub(crate) struct LogicalGraph<'p> {
 pub struct PreparedProgram(BoundGraph);
 
 /// Only preparation stages can borrow a program for mutation.
-pub(super) struct PreparingGraph<'a>(pub &'a mut BoundGraph);
+pub(crate) struct PreparingGraph<'a>(pub &'a mut BoundGraph);
 
 /// Whether the logical program declared explicit rule emissions (`emit()`), making
 /// `Consumers::Single` safe to release immediately after its sole consumer finishes.

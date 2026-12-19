@@ -40,7 +40,7 @@ struct AlwaysFileLocal;
 impl PartitionServicePort for AlwaysFileLocal {
     fn cut(&self, steps: &Steps, _rule: RuleOrdinal) -> PartitionedRule {
         let count = steps[..].len();
-        PartitionedRule::from(PartitionedRuleData {
+        PartitionedRule(PartitionedRuleData {
             cut: RuleCut::FileLocal,
             slice: RuleSlice::Unsliced,
             scopes: vec![StepScope::PerFile; count],
@@ -387,7 +387,7 @@ fn check(service: &impl PartitionServicePort) {
         });
     assert_eq!(
         service.cut(&expanded.steps, RuleOrdinal::from(0_u32)),
-        PartitionedRule::from(PartitionedRuleData {
+        PartitionedRule(PartitionedRuleData {
             cut: RuleCut::FileLocal,
             slice: RuleSlice::Unsliced,
             scopes: vec![StepScope::PerFile; expanded.steps[..].len()]

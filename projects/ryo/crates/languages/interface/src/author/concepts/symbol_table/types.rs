@@ -32,28 +32,7 @@ pub enum SymbolText<'a> {
 
 /// Per-file symbol table holding source spans, derived spellings, vocabulary cache, and notes.
 #[derive(Debug, Default)]
-pub struct Symbols(SymbolsEngine);
-
-impl From<SymbolsEngine> for Symbols {
-    #[inline]
-    fn from(engine: SymbolsEngine) -> Self {
-        Self(engine)
-    }
-}
-
-impl AsRef<SymbolsEngine> for Symbols {
-    #[inline]
-    fn as_ref(&self) -> &SymbolsEngine {
-        &self.0
-    }
-}
-
-impl AsMut<SymbolsEngine> for Symbols {
-    #[inline]
-    fn as_mut(&mut self) -> &mut SymbolsEngine {
-        &mut self.0
-    }
-}
+pub struct Symbols(pub(crate) SymbolsEngine);
 
 /// One 64-bit note word stored in per-file reader notes or word-stream codecs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]

@@ -2,8 +2,8 @@
 use super::interface::{ScreenedFileServicePort as _, ScreeningPassServicePort};
 use super::service;
 use super::types::{
-    FieldVocabulary, FileLend, GroupViewInputs, LentWalk, ScreenedFile, ScreenedRule,
-    WordProjectionMode, WordProjectionRequest,
+    FieldVocabulary, FileLend, GroupViewInputs, LentWalk, ScreenedFile, ScreenedFileInputs,
+    ScreenedRule, WordProjectionMode, WordProjectionRequest,
 };
 use crate::answers::types::{AbsentWord, AnswerWordsIndex, RowKeeping};
 use crate::file_visit::interface::{
@@ -26,7 +26,7 @@ use crate::scan::concepts::file_inputs::interface::{
     CacheResetServicePort as _, FileInputsServicePort,
 };
 use crate::scan::concepts::file_inputs::types::{
-    FileFactCache, FileInputs, LentProvider, ProviderLoan, RunWordsView, WordSlice,
+    FileFactCache, LentProvider, ProviderLoan, RunWordsView, WordSlice,
 };
 use crate::scan::concepts::file_relations::types::{ExtentBounds, WordTranslationCache};
 use crate::scan::concepts::{
@@ -591,7 +591,7 @@ where
         policy,
         reader_store,
         worker_group.buffers.writes(),
-        FileInputs::from((view_inputs, num_file.tree)),
+        ScreenedFileInputs::from((view_inputs, num_file.tree)).0,
         &mut worker_group.fact_cache,
         RunWordsView::Mutable(&mut worker_group.dictionary),
         provider,

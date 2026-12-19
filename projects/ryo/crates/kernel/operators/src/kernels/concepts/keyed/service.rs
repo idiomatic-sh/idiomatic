@@ -38,7 +38,7 @@ fn form<'a>(
     node: &'a BoundNode,
     column: ColumnNumber,
 ) -> Option<Form<'a>> {
-    match (&node.call, &node.binding.as_deref()?.as_ref().data) {
+    match (&node.call, &node.binding.as_deref()?.0.data) {
         (OperatorCall::Select(arguments), BoundOperation::Select(bound))
             if arguments.count != CountMark::Counted
                 && (1..=2).contains(&node.producers.len())

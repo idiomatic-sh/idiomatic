@@ -1,5 +1,7 @@
 //! Cursors and the lazy schema stream are opened together in ordinal order.
-use crate::operator_catalog::concepts::row_write::schema::{JoinedFields, ProjectedRow};
+use crate::operator_catalog::concepts::row_write::schema::{
+    InternalRow, JoinedFields, ProjectedRow,
+};
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::types::{CellKind, CellWord, RowNumber};
 use std::iter::{self, Once};
@@ -42,27 +44,27 @@ impl<C: ColumnReadServicePort> Iterator for RowCells<'_, C> {
 impl<C: ColumnReadServicePort> ExactSizeIterator for RowCells<'_, C> {}
 
 impl<'a, K: ExactSizeIterator<Item = CellKind> + Clone, C: ColumnReadServicePort>
-    From<(&'a WholeColumns<K, C>, RowNumber)> for ProjectedRow<K, RowCells<'a, C>>
+    From<(&'a WholeColumns<K, C>, RowNumber)> for InternalRow<K, RowCells<'a, C>>
 {
     fn from((columns, row): (&'a WholeColumns<K, C>, RowNumber)) -> Self {
-        Self {
+        Self(ProjectedRow {
             kinds: columns.kinds.clone(),
             values: RowCells {
                 cursors: columns.cursors.iter(),
                 row,
             },
-        }
+        })
     }
 }
 impl<'a, K: ExactSizeIterator<Item = CellKind> + Clone, C: ColumnReadServicePort>
     From<(&'a WholeColumns<K, C>, RowNumber, CellKind, CellWord)>
-    for ProjectedRow<JoinedFields<K, Once<CellKind>>, JoinedFields<RowCells<'a, C>, Once<CellWord>>>
+    for InternalRow<JoinedFields<K, Once<CellKind>>, JoinedFields<RowCells<'a, C>, Once<CellWord>>>
 {
     fn from(
         (columns, row, kind, value): (&'a WholeColumns<K, C>, RowNumber, CellKind, CellWord),
     ) -> Self {
         Self::from((
-            ProjectedRow::from((columns, row)),
+            InternalRow::from((columns, row)).0,
             ProjectedRow {
                 kinds: iter::once(kind),
                 values: iter::once(value),

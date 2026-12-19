@@ -111,7 +111,7 @@ pub enum CrossFileOutcome {
     ReadError,
 }
 
-/// Zero-based interleaved shard ordinal passed to [`crate::shard_spread::types::CrossFileJobs::run_shard`].
+/// Zero-based interleaved shard ordinal passed to `CrossFileJobs::run_shard`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ShardOrdinal(u32);
 

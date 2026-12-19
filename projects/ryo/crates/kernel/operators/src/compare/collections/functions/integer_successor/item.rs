@@ -37,7 +37,7 @@ impl<Owner: ObservationServicePort> FunctionsItem for IntegerSuccessorItem<Owner
         self.0.operation_observer().measure(
             concat!(module_path!(), stringify!(::), stringify!(bind)).into(),
             || {
-                Ok(FunctionResult::Bound(BoundComparison::from(
+                Ok(FunctionResult::Bound(BoundComparison(
                     BoundPredicate::Successor(BoundSuccessor::from(right)),
                 )))
             },

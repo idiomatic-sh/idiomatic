@@ -1,5 +1,5 @@
 //! Syntax anchor choices and observations from the current file.
-use crate::compare::types::{Comparator, LiteralWord};
+use crate::compare::types::{Comparator, LiteralWord, PredicateOutcome};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::PrefixHitOffset;
 use crate::prefix::types::{MatcherFileState, PrefixEpoch};
@@ -95,6 +95,9 @@ pub(crate) enum SpanBytes<'a> {
     Invalid,
 }
 
+/// Crate-internal wrapper for an [`EvalOutcome`] built from [`ConditionInput`].
+pub(crate) struct ConditionOutcome(pub(crate) EvalOutcome);
+
 /// All precomputed values needed by a single condition on a syntax element.
 pub(crate) struct ConditionInput<'a> {
     /// Compiled condition on this element.
@@ -125,6 +128,9 @@ pub(crate) struct OrdinalTest(
 
 /// Compiled predicate paired with bytes from the current syntax element.
 pub(crate) struct ByteTest<'a>(pub(crate) &'a BytePredicate, pub(crate) TextBytes<'a>);
+
+/// Crate-internal wrapper for a [`PredicateOutcome`] built from [`ByteTest`].
+pub(crate) struct ByteOutcome(pub(crate) PredicateOutcome);
 
 /// A node's fused seed is usable only within its original file epoch and extent.
 pub(crate) struct SeedLookup<'a> {

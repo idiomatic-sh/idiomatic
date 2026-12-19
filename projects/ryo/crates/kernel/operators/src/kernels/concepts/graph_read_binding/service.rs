@@ -136,7 +136,7 @@ impl<'r, I: Instruments, T: TableColumnsServicePort> GraphReaderServicePort
             Ok(GraphInput {
                 origin: *origin_cursor,
                 destination: *destination_cursor,
-                keys: GraphKeys::from(BoundCursors::from(rest)),
+                keys: GraphKeys(BoundCursors::from(rest)),
                 endpoints,
             })
         })

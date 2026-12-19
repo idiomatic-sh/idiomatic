@@ -525,3 +525,7 @@ pub(super) struct CompilePolicies<C, A, Desc, I> {
     /// Records only the actual compilation pass.
     pub(super) instruments: I,
 }
+
+/// Crate-internal wrapper for interning a private [`ScreenNeed`] into a [`NeedId`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct InternedNeed(pub(super) NeedId);

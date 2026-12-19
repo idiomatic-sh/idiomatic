@@ -640,7 +640,7 @@ impl<C: Catalog, I: Instruments, D: Intern> ClassificationService<C, I, D> {
         words: &mut Dictionary,
         accum: &mut BindAccum<'a>,
     ) -> Result<PreparedAttempt, RuleRefusal> {
-        if let Some(refusal) = programs.as_ref().refusals.get(&worker.rule) {
+        if let Some(refusal) = programs.0.0.refusals.get(&worker.rule) {
             return Err(refusal.clone());
         }
         let Some(PlannedEntry {
@@ -739,7 +739,7 @@ impl<C: Catalog + Send + Sync, I: Instruments, D: Intern> ClassificationServiceP
         self.instruments.measure(
             concat!(module_path!(), stringify!(::classify_bindings)).into(),
             || {
-                let active_plan = programs.as_ref().catalogs.first();
+                let active_plan = programs.0.0.catalogs.first();
                 let relation_count = active_plan.map_or(0, |plan| plan.relations.len());
                 let mut accum = BindAccum {
                     merge_plan: active_plan.map_or(MergeSource::Empty, MergeSource::Catalog),

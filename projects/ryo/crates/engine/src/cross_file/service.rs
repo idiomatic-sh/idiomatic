@@ -1,6 +1,6 @@
 //! Cross-file coordination, project reuse and worker dispatch.
 use super::concepts::carry::interface::{CarryServicePort, JoinServicePort as _};
-use super::concepts::carry::types::{SeedPrefix, TransferSeed};
+use super::concepts::carry::types::{SeedPrefix, SeededHandover, TransferSeed};
 use super::concepts::evaluate::interface::{EvaluateServicePort, ShardServicePort as _};
 use super::concepts::framing::interface::FramingServicePort;
 use super::concepts::framing::types::{RequestIndex, ShardData, WorkEntry};
@@ -588,11 +588,12 @@ where
         absent: AbsentWord,
         vocabularies: &[TransferVocabulary<'_>],
     ) -> Handover<Self::Store> {
-        Handover::from((
+        SeededHandover::from((
             TransferSeed(prefix, absent),
             vocabularies,
             &self.dictionaries,
         ))
+        .0
     }
 
     /// Open the worker's per-file intake and borrow its handover until the sink drops.

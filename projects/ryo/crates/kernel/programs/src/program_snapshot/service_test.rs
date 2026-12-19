@@ -179,7 +179,7 @@ fn snapshot_and_restore_round_trips_shared_plan_and_hits_try_reuse_shared_plan()
     );
 
     // Verify Arc sharing between shared_build.plan and every admitted[i].plan.
-    let state = restored.as_ref();
+    let state = restored.0.0.as_ref();
     let shared = state.shared_build.as_ref().expect("shared_build present");
     assert_eq!(state.admitted.len(), 2_usize);
     for record in &state.admitted {
@@ -390,7 +390,7 @@ fn check(service: &impl ProgramSnapshotServicePort) {
     assert_eq!(
         service
             .restore_programs(invalid)
-            .map(|programs| programs.as_ref().absent),
+            .map(|programs| programs.0.0.absent),
         Err(ProgramsRestoreFault::InvalidAbsentWord)
     );
     let absent = TextId::from(0_u32);
@@ -398,7 +398,7 @@ fn check(service: &impl ProgramSnapshotServicePort) {
     assert_eq!(
         service
             .restore_programs(fresh)
-            .map(|programs| programs.as_ref().absent),
+            .map(|programs| programs.0.0.absent),
         Ok(absent)
     );
 }

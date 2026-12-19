@@ -333,7 +333,7 @@ where
                 shared_data = SharedPlanData::default();
             }
 
-            let pack_steps = expanded.steps.as_ref().calls.len();
+            let pack_steps = expanded.steps.0.calls.len();
             let has_observers = pack
                 .rules
                 .iter()
@@ -566,7 +566,7 @@ impl<T> From<SchemaResolution<T>> for Option<T> {
 
 /// Trim the expanded graph once all pack-wide passes have run.
 fn compact_pack_storage(steps: &mut Steps, emitting_in_pack: Count) {
-    let inner = steps.as_mut();
+    let inner = &mut steps.0;
     inner.calls.shrink_to_fit();
     inner.inputs.shrink_to_fit();
     inner.shapes.shrink_to_fit();

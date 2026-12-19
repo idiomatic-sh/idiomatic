@@ -1,12 +1,13 @@
 //! Public `ScreenedFile`, `ScreenedRule`, `FileLend`, and internal screening-pass state types.
 use crate::file_visit::types::{GroupKey, PreparedGroup};
-use crate::scan::concepts::file_inputs::types::{ProviderLoan, RunWordsView};
+use crate::scan::concepts::file_inputs::types::{FileInputs, ProviderLoan, RunWordsView};
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use crate::scan::concepts::upfront_fill::types::GroupRuleEntry;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::BindingPlace;
 use crate::scan::types::{FileBytes, FileLanguage, HostSource, ScanFile};
 use crate::screen::types::{Completeness, ParseRecovery, PositionWords, Verdict};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::Bytes;
@@ -47,7 +48,7 @@ impl AsRef<[ScreenedRule]> for ScreenedFile {
     }
 }
 
-/// Borrowed fields of a walked file lent into [`super::interface::ScreeningPassServicePort::pass`].
+/// Borrowed fields of a walked file lent into [`super::interface::ScreeningPassServicePort`].
 pub struct LentWalk<'l, 'a, F> {
     /// Finished file tree written by the walk.
     pub tree: &'a FileColumns,
@@ -69,7 +70,7 @@ pub struct LentWalk<'l, 'a, F> {
     pub symbols: &'l mut Symbols,
 }
 
-/// Language lend passed into [`super::interface::ScreeningPassServicePort::pass`].
+/// Language lend passed into [`super::interface::ScreeningPassServicePort`].
 pub enum FileLend<'l, 'a, F> {
     /// Language's walked file and symbol arena borrowed inside `TypedReader::visit`.
     Lent(LentWalk<'l, 'a, F>),
@@ -198,3 +199,6 @@ pub(super) struct CheckFileLoan<'l, F> {
     /// Lazy fact provider loan (or `Absent`).
     pub provider: ProviderLoan<'l, F>,
 }
+
+/// Crate-internal wrapper for assembling [`FileInputs`] from private screening-pass views.
+pub(super) struct ScreenedFileInputs<'a, S: Tables>(pub(super) FileInputs<'a, S>);

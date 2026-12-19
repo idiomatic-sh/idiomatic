@@ -15,6 +15,7 @@ use crate::kernels::concepts::storage::schema::{
     VisitMark,
 };
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch, Search};
+use crate::operator_catalog::concepts::row_write::schema::InternalRow;
 
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
@@ -670,16 +671,19 @@ impl<W: RowWriteServicePort> GraphOutputServicePort for W {
                     endpoints[1]
                 })
             };
-            self.project_row(ProjectedRow::from((
-                ProjectedRow {
-                    kinds: (0..width).map(kind_at),
-                    values: prefix,
-                },
-                ProjectedRow {
-                    kinds: (width..width + 2).map(kind_at),
-                    values: [origin, word].into_iter(),
-                },
-            )));
+            self.project_row(
+                InternalRow::from((
+                    ProjectedRow {
+                        kinds: (0..width).map(kind_at),
+                        values: prefix,
+                    },
+                    ProjectedRow {
+                        kinds: (width..width + 2).map(kind_at),
+                        values: [origin, word].into_iter(),
+                    },
+                ))
+                .0,
+            );
         }
     }
     /// Emit each vertex in a nontrivial component or with a self-edge exactly once.

@@ -235,9 +235,9 @@ pub(crate) fn write_embedded(
     mapping: EmbeddedMapping,
     write: impl FnOnce(&mut TableBuilder<'_>),
 ) {
-    if builder.as_mut().writing != TableWriting::Writes {
-        let engine = builder.as_mut();
-        let mut logical = TableBuilder::from(BuilderEngine {
+    if builder.0.writing != TableWriting::Writes {
+        let engine = &mut builder.0;
+        let mut logical = TableBuilder(BuilderEngine {
             keep_decoded: DecodedRetention::Keep,
             elements: engine.elements,
             symbols: engine.symbols,
@@ -249,12 +249,12 @@ pub(crate) fn write_embedded(
         return;
     }
     author_fixture::marks(Off).adopt(builder, host);
-    let engine = builder.as_mut();
+    let engine = &mut builder.0;
     let root = author_fixture::reads().end_of(engine.elements);
     let host_start = author_fixture::reads().start_at(engine.elements, host);
     let host_end = author_fixture::reads().end_at(engine.elements, host);
     {
-        let mut logical = TableBuilder::from(BuilderEngine {
+        let mut logical = TableBuilder(BuilderEngine {
             keep_decoded: DecodedRetention::Keep,
             elements: engine.elements,
             symbols: engine.symbols,
@@ -267,7 +267,7 @@ pub(crate) fn write_embedded(
     let end = author_fixture::reads().end_of(engine.elements);
     for raw_pos in u32::from(root)..u32::from(end) {
         let index = usize::try_from(raw_pos).unwrap_or(usize::MAX);
-        let inner = engine.elements.as_mut();
+        let inner = &mut engine.elements.0;
         if let (Some(start_slot), Some(end_slot)) = (
             inner.start.values.get_mut(index),
             inner.end.values.get_mut(index),
@@ -286,17 +286,12 @@ pub(crate) fn write_embedded(
         }
     }
     if root != end {
-        engine
-            .elements
-            .as_mut()
-            .engine
-            .embedded
-            .push(EmbeddedSource {
-                host,
-                root,
-                end,
-                mapping,
-            });
+        engine.elements.0.engine.embedded.push(EmbeddedSource {
+            host,
+            root,
+            end,
+            mapping,
+        });
     }
     author_fixture::marks(Off).release(builder);
 }
@@ -306,5 +301,5 @@ pub(crate) fn write_embedded(
 pub(crate) fn embedded_expressions(
     elements: &Elements,
 ) -> impl Iterator<Item = EmbeddedSource> + '_ {
-    elements.as_ref().engine.embedded.iter().copied()
+    elements.0.engine.embedded.iter().copied()
 }

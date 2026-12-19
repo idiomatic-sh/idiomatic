@@ -21,7 +21,7 @@ impl<I: Instruments> NotesService<I> {
 }
 impl<I: Instruments> NotesServicePort for NotesService<I> {
     fn has_noted_words(&self, symbols: &Symbols) -> Noted {
-        if symbols.as_ref().notes.listed.is_empty() {
+        if symbols.0.notes.listed.is_empty() {
             Noted::Nothing
         } else {
             Noted::Words
@@ -31,7 +31,7 @@ impl<I: Instruments> NotesServicePort for NotesService<I> {
     fn note_of(&self, symbols: &Symbols, name: Symbol) -> NameNote {
         let index = usize::try_from(u32::from(name)).unwrap_or(usize::MAX);
         symbols
-            .as_ref()
+            .0
             .notes
             .indexed
             .get(index)
@@ -40,7 +40,7 @@ impl<I: Instruments> NotesServicePort for NotesService<I> {
     }
 
     fn note_word(&self, symbols: &mut Symbols, word: CellWord) {
-        symbols.as_mut().notes.listed.push(NoteWord::from(word));
+        symbols.0.notes.listed.push(NoteWord::from(word));
     }
 
     fn set_note(&self, symbols: &mut Symbols, name: Symbol, value: NameNote) {
@@ -50,7 +50,7 @@ impl<I: Instruments> NotesServicePort for NotesService<I> {
             stringify!(NotesService.set_note)
         )));
         let index = usize::try_from(u32::from(name)).unwrap_or(usize::MAX);
-        let indexed = &mut symbols.as_mut().notes.indexed;
+        let indexed = &mut symbols.0.notes.indexed;
         if indexed.len() <= index {
             indexed.resize(index.saturating_add(1_usize), NameNote::default());
         }

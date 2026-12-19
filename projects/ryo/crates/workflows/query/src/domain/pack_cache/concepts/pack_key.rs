@@ -1,4 +1,4 @@
-//! Canonical `blake3` hashing of `(BuildIdentity, PackGroup)` into a 32-byte [`PackGroupKey`].
+//! Canonical `blake3` hashing of `(BuildIdentity, PackGroup)` into a 32-byte `PackGroupKey`.
 
 pub(crate) mod factory;
 pub(crate) mod interface;

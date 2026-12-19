@@ -133,8 +133,8 @@ fn check(service: &impl PackServicePort) {
         service.finish_written_program(&mut graph, &scope, rule, parsed.as_ref()),
         Ok(emit.clone())
     );
-    graph.steps.as_mut().emits.clear();
-    graph.steps.as_mut().emitted.fill(Presence::Absent);
+    graph.steps.0.emits.clear();
+    graph.steps.0.emitted.fill(Presence::Absent);
     let refused = ExpandedUnplanned {
         ordinal: RuleOrdinal::from(0_u32),
         role: RuleRole::Emits,
@@ -144,20 +144,17 @@ fn check(service: &impl PackServicePort) {
         service.record_rule(&mut graph, rule, Err(error)),
         Err(refused)
     );
-    assert_eq!(graph.steps.as_ref().emits.len(), 0);
+    assert_eq!(graph.steps.0.emits.len(), 0);
     let planned = ExpandedRule {
         ordinal: RuleOrdinal::from(0_u32),
         role: RuleRole::Emits,
         emit: emit.clone(),
     };
     assert_eq!(service.record_rule(&mut graph, rule, Ok(emit)), Ok(planned));
-    assert_eq!(graph.steps.as_ref().emits.len(), 1);
-    assert_eq!(
-        graph.steps.as_ref().emitted,
-        [Presence::Absent, Presence::Present]
-    );
-    graph.steps.as_mut().emits.clear();
-    graph.steps.as_mut().emitted.fill(Presence::Absent);
+    assert_eq!(graph.steps.0.emits.len(), 1);
+    assert_eq!(graph.steps.0.emitted, [Presence::Absent, Presence::Present]);
+    graph.steps.0.emits.clear();
+    graph.steps.0.emitted.fill(Presence::Absent);
     let mark = RollbackMark {
         step_count: StepLen(0),
         relation_count: RelationLen(0),

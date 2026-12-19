@@ -116,7 +116,7 @@ impl<I: Instruments, R: ReachabilityServicePort> SelectMarksServicePort
                 ),
                 [] => continue,
             };
-            steps.extend([StepReplacement {
+            steps.0.extend([StepReplacement {
                 step: step_number,
                 call,
                 inputs,
@@ -186,13 +186,13 @@ fn apply_probes(steps: &mut Steps, patches: &[ProbePatch], count: CountMark) {
             let call = OperatorCall::Select(next);
             let next_inputs = StepInputs(
                 steps
-                    .as_ref()
+                    .0
                     .inputs
                     .get(usize::from(patch.step))
                     .cloned()
                     .unwrap_or_default(),
             );
-            steps.extend([StepReplacement {
+            steps.0.extend([StepReplacement {
                 step: patch.step,
                 call,
                 inputs: next_inputs,

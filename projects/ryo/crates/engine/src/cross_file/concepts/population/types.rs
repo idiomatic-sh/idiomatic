@@ -23,7 +23,7 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::types::{CellKind, Count};
 use std::sync::Arc;
 
-/// Snapshot of catalog relation names and column kinds captured from an injected [`ryo_relations::catalog::interface::Catalog`].
+/// Snapshot of catalog relation names and column kinds captured from an injected [`ryo_relations::catalog::interface::CatalogServicePort`].
 #[derive(Clone, Debug, Default)]
 pub struct PopulationCatalog {
     /// Column kinds per catalog relation.
@@ -162,7 +162,7 @@ pub struct RelationFileSlice<K> {
     pub(crate) slices: FxHashMap<FilePath, K>,
 }
 
-/// One relation part inside [`super::service::ProjectPopulation`], either precollected per file or read in-visit.
+/// One relation part inside `ProjectPopulation`, either precollected per file or read in-visit.
 #[derive(Debug)]
 pub(crate) struct PopulationPart<K>
 where

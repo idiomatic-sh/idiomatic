@@ -83,7 +83,7 @@ pub enum AnswerWord {
     Unknown,
 }
 
-/// Shared reference-counted UTF-8 spelling stored inside [`AnswerWordsStorage`].
+/// Shared reference-counted UTF-8 spelling stored inside `AnswerWordsStorage`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) struct StoredText(pub Arc<str>);
 

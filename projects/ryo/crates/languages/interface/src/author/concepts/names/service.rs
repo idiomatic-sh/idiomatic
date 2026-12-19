@@ -26,12 +26,12 @@ impl<S: SymbolTableServicePort, I: Instruments> NamesService<S, I> {
 }
 impl<S: SymbolTableServicePort, I: Instruments> NamesServicePort for NamesService<S, I> {
     fn begin_name(&self, symbols: &Symbols) -> NameStart {
-        let len = symbols.as_ref().derived.as_ref().len();
+        let len = symbols.0.derived.as_ref().len();
         NameStart(Count::from(len))
     }
 
     fn derived_of<'s>(&self, symbols: &'s Symbols) -> &'s Bytes {
-        &symbols.as_ref().derived
+        &symbols.0.derived
     }
 
     fn end_name(&self, symbols: &mut Symbols, source: ByteSlice<'_>, from: NameStart) -> Symbol {
@@ -45,15 +45,15 @@ impl<S: SymbolTableServicePort, I: Instruments> NamesServicePort for NamesServic
         )
     }
     fn name_count(&self, symbols: &Symbols) -> Count {
-        Count::from(symbols.as_ref().start.len())
+        Count::from(symbols.0.start.len())
     }
 
     fn places_of<'s>(&self, symbols: &'s Symbols) -> &'s [NamePlace] {
-        &symbols.as_ref().places
+        &symbols.0.places
     }
 
     fn push_name(&self, symbols: &mut Symbols, source: ByteSlice<'_>, symbol: Symbol) {
-        let engine = symbols.as_mut();
+        let engine = &mut symbols.0;
         let at = usize::try_from(u32::from(symbol)).unwrap_or(usize::MAX);
         let (Some(&start), Some(&end)) = (engine.start.get(at), engine.end.get(at)) else {
             return;
@@ -74,14 +74,14 @@ impl<S: SymbolTableServicePort, I: Instruments> NamesServicePort for NamesServic
     }
 
     fn push_span(&self, symbols: &mut Symbols, source: ByteSlice<'_>, start: Offset, end: Offset) {
-        push_bytes(symbols.as_mut(), source, start, end);
+        push_bytes(&mut symbols.0, source, start, end);
     }
 
     fn push_text(&self, symbols: &mut Symbols, text: NameText<'_>) {
         symbols
-            .as_mut()
+            .0
             .derived
-            .as_mut()
+            .0
             .extend_from_slice(<&str>::from(text).as_bytes());
     }
 }

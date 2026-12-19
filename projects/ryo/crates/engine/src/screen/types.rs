@@ -317,7 +317,7 @@ pub(crate) struct OverflowRuleMap {
 
 /// Per-program requirement cache belonging to one loaded `Programs`, shared by every worker.
 ///
-/// Uses lazily allocated dense [`RuleCachePage`]s and per-target [`OnceLock`] cells providing
+/// Uses lazily allocated dense `RuleCachePage`s and per-target [`OnceLock`] cells providing
 /// lock-free reads and bounded-depth lookup with synchronized derive-once initialization across
 /// concurrent callers, constant drop depth, and zero linear bucket scans.
 #[derive(Debug)]

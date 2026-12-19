@@ -286,7 +286,7 @@ fn index_kinds_groups_positions_by_kind_in_order() {
     }
     service::index_kinds(&mut elements);
     assert_eq!(
-        elements.as_ref().engine.kind_start,
+        elements.0.engine.kind_start,
         vec![
             Count::from(0_usize),
             Count::from(0_usize),
@@ -296,7 +296,7 @@ fn index_kinds_groups_positions_by_kind_in_order() {
         "kind_start marks cumulative buckets"
     );
     assert_eq!(
-        elements.as_ref().engine.kind_order,
+        elements.0.engine.kind_order,
         vec![
             Position::from(1_u32),
             Position::from(0_u32),

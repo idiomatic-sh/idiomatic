@@ -20,15 +20,13 @@ impl ResolvedTarget {
     /// Appends a path segment or suffix text onto this resolved target.
     #[inline]
     fn push_part(&mut self, part: PathPart<'_>) {
-        let storage: &mut ResolvedTargetText = self.as_mut();
-        storage.0.push_str(part.0);
+        self.0.0.push_str(part.0);
     }
 
     /// Appends the canonical `/` path separator onto this resolved target.
     #[inline]
     fn push_separator(&mut self) {
-        let storage: &mut ResolvedTargetText = self.as_mut();
-        storage.0.push(SEPARATOR);
+        self.0.0.push(SEPARATOR);
     }
 }
 

@@ -14,13 +14,6 @@ pub(super) struct ResolvedTargetText(pub String);
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResolvedTarget(pub(super) ResolvedTargetText);
 
-impl AsMut<ResolvedTargetText> for ResolvedTarget {
-    #[inline]
-    fn as_mut(&mut self) -> &mut ResolvedTargetText {
-        &mut self.0
-    }
-}
-
 impl From<ResolvedTarget> for String {
     #[inline]
     fn from(target: ResolvedTarget) -> Self {

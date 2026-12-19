@@ -62,16 +62,19 @@ impl From<(&AnswerBank, DynamicPatternKey)> for DynamicPatternSlot {
 /// A comparison after cell ordering, with no ordering for an absent operand.
 pub(super) struct OrderedComparison(pub(super) Comparator, pub(super) Option<Ordering>);
 
-impl From<OrderedComparison> for ScalarCell {
+/// Crate-internal wrapper for a [`ScalarCell`] built from [`OrderedComparison`].
+pub(super) struct OrderedScalar(pub(super) ScalarCell);
+
+impl From<OrderedComparison> for OrderedScalar {
     fn from(OrderedComparison(op, ordering): OrderedComparison) -> Self {
-        Self::from(ordering.is_some_and(|order| match op {
+        Self(ScalarCell::from(ordering.is_some_and(|order| match op {
             Comparator::Equal => order.is_eq(),
             Comparator::NotEqual => order.is_ne(),
             Comparator::Less => order.is_lt(),
             Comparator::LessOrEqual => order.is_le(),
             Comparator::Greater => order.is_gt(),
             Comparator::GreaterOrEqual => order.is_ge(),
-        }))
+        })))
     }
 }
 

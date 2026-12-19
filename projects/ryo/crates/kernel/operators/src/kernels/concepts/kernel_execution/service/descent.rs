@@ -237,8 +237,7 @@ where
         let next_phase = if let (Some(step), Some(Producer::Node(other_id))) = (
             target_node.binding.as_ref(),
             target_node.producers.get(usize::from(other_ord)),
-        ) && let BoundOperation::Select(inner_sel) =
-            &step.as_ref().as_ref().data
+        ) && let BoundOperation::Select(inner_sel) = &step.as_ref().0.data
             && let ProbePlan::Keyed(eq_cols) = <Keyed<O> as KeyedServicePort>::Probe::from((
                 self.0.owner.policies().scans().keyed(),
                 &*self.0.run.buffers,
@@ -411,7 +410,7 @@ where
             PairPhase::SingleFile
         };
         let result = step_result.and_then(|step| {
-            let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
+            let BoundOperation::Select(selection) = &step.as_ref().0.data else {
                 return Err(OperatorFault::WrongOperation);
             };
             let spec = SelectSpec {

@@ -180,7 +180,7 @@ impl<
             &[
                 MeasurementCount {
                     name: crate::prepare::constants::ROWS_IN.into(),
-                    value: u64::try_from(program.as_ref().nodes.len())
+                    value: u64::try_from(program.0.nodes.len())
                         .unwrap_or(u64::MAX)
                         .into(),
                 },
@@ -208,7 +208,7 @@ fn record_step_result(
         .ok_or(OperatorFault::MissingInput)?;
     let refusal = match result {
         Ok(bound) => {
-            let refusal = if let BoundOperation::Select(selection) = &bound.as_ref().data {
+            let refusal = if let BoundOperation::Select(selection) = &bound.0.data {
                 selection.admission.as_deref().cloned()
             } else {
                 None

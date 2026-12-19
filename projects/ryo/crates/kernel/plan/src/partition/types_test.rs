@@ -21,12 +21,12 @@ fn key_bytes_round_trip_and_order_lexicographically() {
 #[test]
 fn partitioned_rule_preserves_cut_slice_and_scopes() {
     let scopes = vec![StepScope::PerFile, StepScope::CrossFile];
-    let rule = PartitionedRule::from(PartitionedRuleData {
+    let rule = PartitionedRule(PartitionedRuleData {
         cut: RuleCut::FileLocal,
         slice: RuleSlice::Unsliced,
         scopes: scopes.clone(),
     });
-    assert!(matches!(rule.as_ref().cut, RuleCut::FileLocal));
-    assert_eq!(rule.as_ref().slice, RuleSlice::Unsliced);
-    assert_eq!(rule.as_ref().scopes, scopes);
+    assert!(matches!(rule.0.cut, RuleCut::FileLocal));
+    assert_eq!(rule.0.slice, RuleSlice::Unsliced);
+    assert_eq!(rule.0.scopes, scopes);
 }

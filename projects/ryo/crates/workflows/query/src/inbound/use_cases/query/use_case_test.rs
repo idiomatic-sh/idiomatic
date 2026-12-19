@@ -7,7 +7,7 @@ use super::fixtures::contract::{self, CASES};
 use super::fixtures::{CountingKernelLoad, DummyMissing, FakeScan, HarnessOptions, ScanBehavior};
 use super::interface::QueryUseCase;
 use super::types::{
-    BatchQueryRequest, CacheSelection, ClosedWorkersLimit, CorpusSelection, DiskListing,
+    BatchQueryRequest, Boundary, CacheSelection, ClosedWorkersLimit, CorpusSelection, DiskListing,
     ExecutableMode, FailedPort, InlineSource, MaxRows, MemorySelection, PackCacheSelection,
     ProjectInventory, ProjectRepository, QueryBuildIdentity, QueryBuildTag, QueryCacheKeepOutcome,
     QueryCachePersistence, QueryCell, QueryConfig, QueryCorpus, QueryCrossFileWiring,
@@ -336,47 +336,56 @@ fn run_scenario(scenario: Scenario) -> Result<OutcomeSummary, QueryError> {
             run_single_probe_memory_budget_scenario()
         }
         Scenario::MapDuplicateHostRelation => {
-            Err(QueryError::from(PipelineError::DuplicateHostRelation {
+            Err(Boundary::from(PipelineError::DuplicateHostRelation {
                 name: HostRelationName::from("dup".to_owned()),
-            }))
+            })
+            .0)
         }
-        Scenario::MapHostCellKind => Err(QueryError::from(PipelineError::HostCellKind {
+        Scenario::MapHostCellKind => Err(Boundary::from(PipelineError::HostCellKind {
             relation: HostRelationName::from("rel".to_owned()),
             row: HostRowNumber::from(0_usize),
             column: HostColumnName::from("col".to_owned()),
             expected: HostKind::Number,
-        })),
-        Scenario::MapHostRowWidth => Err(QueryError::from(PipelineError::HostRowWidth {
+        })
+        .0),
+        Scenario::MapHostRowWidth => Err(Boundary::from(PipelineError::HostRowWidth {
             relation: HostRelationName::from("rel".to_owned()),
             row: HostRowNumber::from(0_usize),
             expected: Count::from(2_usize),
             given: Count::from(1_usize),
-        })),
-        Scenario::MapIo => Err(QueryError::from(PipelineError::Io {
+        })
+        .0),
+        Scenario::MapIo => Err(Boundary::from(PipelineError::Io {
             what: InternalPort::Corpus,
             reason: ReadFailure::from("denied".to_owned()),
-        })),
-        Scenario::MapMissingParameter => Err(QueryError::from(PipelineError::MissingParameter {
+        })
+        .0),
+        Scenario::MapMissingParameter => Err(Boundary::from(PipelineError::MissingParameter {
             id: fixtures::rule_id(WrittenText::from("r1".to_owned())),
-        })),
+        })
+        .0),
         Scenario::MapObservationBindings => {
-            Err(QueryError::from(PipelineError::ObservationBindings {
+            Err(Boundary::from(PipelineError::ObservationBindings {
                 reason: Message::from("obs bind"),
-            }))
+            })
+            .0)
         }
-        Scenario::MapPathNotText => Err(QueryError::from(PipelineError::PathNotText {
+        Scenario::MapPathNotText => Err(Boundary::from(PipelineError::PathNotText {
             path: PathBuf::from("/bad"),
-        })),
-        Scenario::MapRowsLanguageRefusal => Err(QueryError::from((
+        })
+        .0),
+        Scenario::MapRowsLanguageRefusal => Err(Boundary::from((
             PipelineError::SourceLanguage {
                 name: LanguageName::from("unknown".to_owned()),
             },
             QueryPlurality::One,
-        ))),
-        Scenario::MapUnrunnable => Err(QueryError::from(PipelineError::Unrunnable {
+        ))
+        .0),
+        Scenario::MapUnrunnable => Err(Boundary::from(PipelineError::Unrunnable {
             id: fixtures::rule_id(WrittenText::from("r1".to_owned())),
             reason: Message::from("unrunnable"),
-        })),
+        })
+        .0),
     }
 }
 

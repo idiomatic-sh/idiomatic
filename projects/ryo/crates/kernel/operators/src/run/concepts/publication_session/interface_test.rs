@@ -2,6 +2,7 @@
 use super::interface::PublicationSessionServicePort as _;
 use crate::frame_owner::types::FrameLoan;
 use crate::prepare::types::StepScope;
+use crate::run::concepts::inputs::schema::StorageTable;
 use crate::run::concepts::node_publication::interface::NodePublicationServicePort;
 use crate::run::types::{FileBuffers, NodeTable, Publication, StopEpoch};
 use crate::test_tables::Store;
@@ -29,11 +30,11 @@ where
     assert_eq!(first.scratch.known_epoch, StopEpoch(2));
     assert_eq!(second.scratch.known_epoch, StopEpoch(1));
     assert!(matches!(
-        <&NodeTable<_>>::from((&first.scratch, node)),
+        StorageTable::from((&first.scratch, node)).0,
         NodeTable::Absent
     ));
     assert!(matches!(
-        <&NodeTable<_>>::from((&second.scratch, node)),
+        StorageTable::from((&second.scratch, node)).0,
         NodeTable::Empty
     ));
 }

@@ -70,7 +70,7 @@ impl<I: Instruments, W: InternServicePort> DemandsServicePort for DemandsService
                 let mut visited = vec![None; graph.nodes.len()];
                 let mut pending = Vec::new();
                 let mut global = FxHashMap::default();
-                for output in &logical.as_ref().emits {
+                for output in &logical.0.emits {
                     let rule = &output.rule;
                     let node = &output.node;
                     let root = graph

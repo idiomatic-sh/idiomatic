@@ -2,8 +2,8 @@
 
 use super::errors::ValidateError;
 use super::types::{
-    QueryBundleSchema, QueryCatalogSchema, QueryModuleCatalog, QueryModuleSchema,
-    QueryModuleSource, QueryTextSchema, ValidateRequest,
+    CheckedValidateRequest, QueryBundleSchema, QueryCatalogSchema, QueryModuleCatalog,
+    QueryModuleSchema, QueryModuleSource, QueryTextSchema, ValidateRequest,
 };
 use crate::domain::query::types::RyoQlQuery;
 use ryo_ryoql::check::types::{RefusedKind, RefusedQuery};
@@ -92,7 +92,7 @@ pub(super) enum ValidateRequestSchemaError {
     BlankRoot,
 }
 
-impl TryFrom<ValidateRequestSchema> for ValidateRequest {
+impl TryFrom<ValidateRequestSchema> for CheckedValidateRequest {
     type Error = ValidateRequestSchemaError;
 
     fn try_from(schema: ValidateRequestSchema) -> Result<Self, Self::Error> {
@@ -102,7 +102,7 @@ impl TryFrom<ValidateRequestSchema> for ValidateRequest {
         {
             return Err(ValidateRequestSchemaError::BlankRoot);
         }
-        Ok(schema.request)
+        Ok(Self(schema.request))
     }
 }
 
@@ -113,8 +113,8 @@ impl TryFrom<ValidateRequestSchema> for ValidateRequest {
 /// Returns [`ValidateError::Refused`] when the root query text is blank.
 pub(super) fn read(request: ValidateRequest) -> Result<ValidateRequest, ValidateError> {
     let root_len = <&str>::from(request.text.root_text()).len();
-    match ValidateRequest::try_from(ValidateRequestSchema { request }) {
-        Ok(valid) => Ok(valid),
+    match CheckedValidateRequest::try_from(ValidateRequestSchema { request }) {
+        Ok(CheckedValidateRequest(valid)) => Ok(valid),
         Err(ValidateRequestSchemaError::BlankRoot) => Err(ValidateError::Refused {
             error: RefusedQuery {
                 kind: RefusedKind::Syntax,

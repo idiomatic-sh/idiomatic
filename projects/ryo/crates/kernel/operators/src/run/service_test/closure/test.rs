@@ -97,7 +97,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
         &[],
         &mut work.context.dictionary,
     )?;
-    let BoundOperation::Select(_) = &prepared.as_ref().data else {
+    let BoundOperation::Select(_) = &prepared.0.data else {
         panic!("expected select binding");
     };
     let plan = Option::<SeedProjection<'_>>::from(SeedJoin(&prepared, args))

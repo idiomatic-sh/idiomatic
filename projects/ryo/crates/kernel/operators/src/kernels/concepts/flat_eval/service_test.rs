@@ -1,9 +1,10 @@
 //! Verify flat compiled predicates and projections match exact scalar and null semantics.
 use super::interface::{FlatCompilerServicePort, FlatEvalServicePort};
+use super::schema::SelectScanPlan;
 use super::schema::{Check, FlatCheck, FlatCol, FlatProj, FlatProjection, FlatVerdict};
-use super::schema::{ScanFilter, SelectScanPlan};
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{Comparator, LiteralWord, Membership, Scalar, SymbolSet};
+use crate::kernels::concepts::flat_eval::schema::SelectionFilter;
 use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
@@ -417,8 +418,8 @@ where
     let columns = &[vec![DirectCol(&source)]][..];
     let selection = selection();
     let one = 1_usize.into();
-    let full = ScanFilter::from((&selection, one, None));
-    let bucketed = ScanFilter::from((&selection, one, Some(0.into())));
+    let full = SelectionFilter::from((&selection, one, None)).0;
+    let bucketed = SelectionFilter::from((&selection, one, Some(0.into()))).0;
     let symbols = [10_u64, 20, 10].map(CellWord::from);
     let equality = [ExpectedCheck::Equals(&symbols, 10.into())];
     let direct = ExpectedPlan {
@@ -475,7 +476,8 @@ fn the_plan_checks_and_projections_borrow_the_original_column() {
     let columns = [vec![DirectCol(&symbols)]];
     let service = open_compiler(&worker, &columns);
     let selection = selection();
-    let plan = service.plan_select_scan(ScanFilter::from((&selection, 1_usize.into(), None)));
+    let plan =
+        service.plan_select_scan(SelectionFilter::from((&selection, 1_usize.into(), None)).0);
     let checks = service.compile_checks(&[&selection.condition]);
     let projections = service.compile_projections(&selection.values);
     for compiled in [plan.checks.as_slice(), checks.as_slice()] {
@@ -526,8 +528,8 @@ fn selection() -> Selection {
 fn check_compiler<'a>(service: &impl FlatCompilerServicePort<'a, DirectCol<'a>>) {
     let selection = selection();
     let one = 1_usize.into();
-    let full = ScanFilter::from((&selection, one, None));
-    let bucketed = ScanFilter::from((&selection, one, Some(0.into())));
+    let full = SelectionFilter::from((&selection, one, None)).0;
+    let bucketed = SelectionFilter::from((&selection, one, Some(0.into()))).0;
     let symbols = [10_u64, 20, 10].map(CellWord::from);
     let direct = service.plan_select_scan(full);
     let bucket = service.plan_select_scan(bucketed);
@@ -600,11 +602,9 @@ fn bucket_exemption_does_not_cross_inputs_or_columns() {
     let compiler = open_compiler(&worker, &columns);
     let select = selection();
     for (sources, bucket) in [(1_usize, 1_u32), (2, 0)] {
-        let plan = compiler.plan_select_scan(ScanFilter::from((
-            &select,
-            sources.into(),
-            Some(bucket.into()),
-        )));
+        let plan = compiler.plan_select_scan(
+            SelectionFilter::from((&select, sources.into(), Some(bucket.into()))).0,
+        );
         assert_eq!(
             plan.candidates,
             &Candidates::Literal {
