@@ -357,8 +357,10 @@ impl<I: Instruments, C: Borrow<UnknownObservations> + Clone + Send + Sync> Corpu
         state
     }
 
-    fn consulted_ancestor(&self, _path: &FilePath) -> ConsultedAncestor {
-        ConsultedAncestor::Unverifiable
+    fn consulted_ancestor(&self, path: &FilePath) -> ConsultedAncestor {
+        match normalize_lookup_path(Path::new(path.as_ref())) {
+            Some(_) | None => ConsultedAncestor::Unverifiable,
+        }
     }
 
     fn for_root(&self, root: RequestRoot) -> Self {

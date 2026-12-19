@@ -608,7 +608,7 @@ impl From<StatOutcome> for OutcomeName {
     }
 }
 
-/// Result of validating one parent-ancestor consulted project dependency (such as `../.cargo/config.toml`).
+/// Result of validating one parent-ancestor consulted project dependency above the repository root.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ConsultedAncestor {
     /// The ancestor entry does not exist on disk.

@@ -10,6 +10,7 @@ use super::types::{PackFileName, PackFrameBytes};
 use crate::outbound::load::types::{
     LoadBuildIdentity, LoadGroupKey, LoadPackBytes, PackBuild, PackCacheDirectory,
 };
+use blake3::Hasher;
 use object::{File as ObjectFile, Object as _, ReadCache};
 use std::fs;
 use std::fs::File;
@@ -88,7 +89,7 @@ fn running_pack_build() -> Option<LoadBuildIdentity> {
         if reader.rewind().is_err() {
             return None;
         }
-        let mut hasher = blake3::Hasher::new();
+        let mut hasher = Hasher::new();
         let mut buf = [0_u8; BUILD_HASH_BUFFER_BYTES];
         loop {
             let n = match reader.read(&mut buf) {

@@ -11,6 +11,7 @@ use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::types::{
     BuildIdentity, CacheBuild, CacheDirectory, CacheFailure, Kept, KeptRecord, RecordBytes,
 };
+use blake3::Hasher;
 use object::{File as ObjectFile, Object as _, ReadCache};
 use std::fs;
 #[cfg(unix)]
@@ -96,7 +97,7 @@ pub(super) fn running_build() -> Result<BuildIdentity, CacheError> {
         reader.rewind().map_err(|err| CacheError::Unidentified {
             reason: CacheFailure::from(err.to_string()),
         })?;
-        let mut hasher = blake3::Hasher::new();
+        let mut hasher = Hasher::new();
         let mut buf = [0_u8; BUILD_HASH_BUFFER_BYTES];
         loop {
             let n = match reader.read(&mut buf) {

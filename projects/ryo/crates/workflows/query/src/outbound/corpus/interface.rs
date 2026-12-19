@@ -42,9 +42,9 @@ pub(crate) trait CorpusOutboundPort: Send + Sync {
     /// lookups.
     fn observe_entry(&self, path: &Path) -> ObservedEntryState;
 
-    /// Validates one pure parent-ancestor consulted dependency (e.g. `../.cargo/config.toml`)
-    /// outside the repository root for cache publication and invalidation without widening
-    /// `inventory`, `read`, `stat`, or `observe_entry` containment.
+    /// Validates one pure parent-ancestor consulted dependency above the repository root for cache
+    /// publication and invalidation without widening `inventory`, `read`, `stat`, or
+    /// `observe_entry` containment.
     fn consulted_ancestor(&self, path: &FilePath) -> ConsultedAncestor;
 
     /// Returns a handle to this corpus re-rooted at `root` for dynamic per-request disk roots.

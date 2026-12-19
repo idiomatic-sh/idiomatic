@@ -1,13 +1,15 @@
 //! Disk-backed `CorpusOutboundPort` adapter using `ignore::WalkBuilder` and single-`fstat` reads.
 use super::constants::{
-    ANCESTOR_HASH_BUFFER_BYTES, CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR, EXACT_SKIP_PREFIX,
-    FNV1A_OFFSET_BASIS, FNV1A_PRIME, GIT_DIRECTORY, NON_UTF8_PATH_MESSAGE,
-    NOT_REGULAR_FILE_MESSAGE, PATH_ESCAPES_ROOT_MESSAGE,
+    ANCESTOR_HASH_BUFFER_BYTES, BACKSLASH_CHAR, CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR,
+    COLON_CHAR, CURRENT_SEGMENT, EXACT_SKIP_PREFIX, FNV1A_OFFSET_BASIS, FNV1A_PRIME, GIT_DIRECTORY,
+    NON_UTF8_PATH_MESSAGE, NOT_REGULAR_FILE_MESSAGE, NUL_CHAR, PARENT_SEGMENT,
+    PATH_ESCAPES_ROOT_MESSAGE,
 };
 #[cfg(unix)]
 use super::constants::{NANOS_PER_SECOND, POSIX_EXEC_MASK};
 use super::types::{
-    DescentDecision, IgnoreCorpusShared, ReadStability, UnreadableWalkEntry, WalkItem, WalkedRoot,
+    AncestorTarget, DescentDecision, IgnoreCorpusShared, ReadStability, UnreadableWalkEntry,
+    WalkItem, WalkedRoot,
 };
 use crate::outbound::corpus::constants::{MAX_READ_FILE_BYTES, ROOT_NOT_DIRECTORY};
 use crate::outbound::corpus::errors::CorpusError;
@@ -441,50 +443,55 @@ fn probe_disk_entry(root: &RootPath, path: &Path) -> ObservedEntryState {
     }
 }
 
-/// Resolves a pure parent-ancestor Cargo config path (`../.cargo/config` or
-/// `../.cargo/config.toml`) relative to canonical `root`, returning `(cargo_dir, config_file)`.
-fn resolve_ancestor_cargo_config(root: &Path, raw: &str) -> Option<(PathBuf, PathBuf)> {
-    let mut parts = raw.split('/');
-    let mut parents = 0_usize;
-    let first_non_parent = loop {
-        match parts.next()? {
-            ".." => parents = parents.saturating_add(1_usize),
-            seg => break seg,
-        }
+/// Resolves a pure leading-parent ancestor path (`../...`) relative to canonical `root`.
+fn resolve_ancestor_target(root: &Path, raw: &str) -> Option<AncestorTarget> {
+    let segs: Vec<&str> = raw.split(CANONICAL_SEPARATOR).collect();
+    let parents = segs
+        .iter()
+        .take_while(|seg| **seg == PARENT_SEGMENT)
+        .count();
+    let tail = segs.get(parents..)?;
+    let bad = |seg: &&str| {
+        seg.is_empty()
+            || *seg == PARENT_SEGMENT
+            || *seg == CURRENT_SEGMENT
+            || seg.contains([BACKSLASH_CHAR, COLON_CHAR, NUL_CHAR])
     };
-    if parents == 0_usize || first_non_parent != ".cargo" {
+    if parents == 0_usize || tail.is_empty() || tail.iter().any(bad) {
         return None;
     }
-    let name = parts.next()?;
-    if parts.next().is_some() || (name != "config" && name != "config.toml") {
-        return None;
-    }
-    let Ok(canonical) = std::fs::canonicalize(root) else {
-        return None;
-    };
+    let canonical = std::fs::canonicalize(root).ok()?;
     let mut base = canonical.as_path();
     for _ in 0_usize..parents {
         base = base.parent()?;
     }
-    let cargo_dir = base.join(".cargo");
-    let config_file = cargo_dir.join(name);
-    Some((cargo_dir, config_file))
+    let (file_name, dir_parts) = tail.split_last()?;
+    let mut cur = base.to_path_buf();
+    let dirs = dir_parts
+        .iter()
+        .map(|seg| {
+            cur.push(seg);
+            cur.clone()
+        })
+        .collect();
+    cur.push(file_name);
+    Some(AncestorTarget { dirs, file: cur })
 }
 
-/// Validates one ancestor Cargo config dependency on disk, rejecting symlinks and non-regular
-/// files and verifying `fstat` stability across the bounded streaming FNV-1a read.
+/// Validates one ancestor dependency on disk, rejecting symlinks and non-regular files and
+/// verifying `fstat` stability across the bounded streaming FNV-1a read.
 fn probe_ancestor_consulted(root: &RootPath, path: &FilePath) -> ConsultedAncestor {
-    let Some((cargo_dir, full)) =
-        resolve_ancestor_cargo_config(Path::new(root.as_ref()), path.as_ref())
-    else {
+    let Some(target) = resolve_ancestor_target(Path::new(root.as_ref()), path.as_ref()) else {
         return ConsultedAncestor::Unverifiable;
     };
-    match std::fs::symlink_metadata(&cargo_dir) {
-        Ok(meta) if meta.file_type().is_dir() => {}
-        Err(err) if err.kind() == ErrorKind::NotFound => return ConsultedAncestor::Missing,
-        Ok(_) | Err(_) => return ConsultedAncestor::Unverifiable,
+    for dir in &target.dirs {
+        match std::fs::symlink_metadata(dir) {
+            Ok(meta) if !meta.file_type().is_symlink() && meta.file_type().is_dir() => {}
+            Err(err) if err.kind() == ErrorKind::NotFound => return ConsultedAncestor::Missing,
+            Ok(_) | Err(_) => return ConsultedAncestor::Unverifiable,
+        }
     }
-    let lstat_stamp = match std::fs::symlink_metadata(&full) {
+    let lstat_stamp = match std::fs::symlink_metadata(&target.file) {
         Ok(meta)
             if !meta.file_type().is_symlink()
                 && meta.is_file()
@@ -495,40 +502,36 @@ fn probe_ancestor_consulted(root: &RootPath, path: &FilePath) -> ConsultedAncest
         Err(err) if err.kind() == ErrorKind::NotFound => return ConsultedAncestor::Missing,
         Ok(_) | Err(_) => return ConsultedAncestor::Unverifiable,
     };
-    let Ok(mut file) = File::open(&full) else {
+    let Ok(mut file) = File::open(&target.file) else {
         return ConsultedAncestor::Unverifiable;
     };
-    let mut hash = FNV1A_OFFSET_BASIS;
-    let mut total = 0_u64;
+    let (mut hash, mut total) = (FNV1A_OFFSET_BASIS, 0_u64);
     let mut buf = [0_u8; ANCESTOR_HASH_BUFFER_BYTES];
     loop {
-        let n = match file.read(&mut buf) {
-            Ok(n) => n,
+        let count = match file.read(&mut buf) {
+            Ok(0_usize) => break,
+            Ok(count) => count,
             Err(err) if err.kind() == ErrorKind::Interrupted => continue,
             Err(_err) => return ConsultedAncestor::Unverifiable,
         };
-        let Some(chunk) = buf.get(..n) else {
+        let Some(chunk) = buf.get(..count) else {
             return ConsultedAncestor::Unverifiable;
         };
-        if chunk.is_empty() {
-            break;
-        }
-        total = total.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
+        total = total.saturating_add(u64::try_from(count).unwrap_or(u64::MAX));
         if total > MAX_READ_FILE_BYTES {
             return ConsultedAncestor::Unverifiable;
         }
         for &byte in chunk {
-            hash ^= u128::from(byte);
-            hash = hash.wrapping_mul(FNV1A_PRIME);
+            hash = (hash ^ u128::from(byte)).wrapping_mul(FNV1A_PRIME);
         }
     }
-    let Ok(after_meta) = file.metadata() else {
+    let Ok(after) = file.metadata() else {
         return ConsultedAncestor::Unverifiable;
     };
-    if !after_meta.is_file()
+    if !after.is_file()
         || read_is_stable(
             FileSize::from(total),
-            &disk_stamp(&after_meta),
+            &disk_stamp(&after),
             Some(&lstat_stamp),
         ) != ReadStability::Stable
     {

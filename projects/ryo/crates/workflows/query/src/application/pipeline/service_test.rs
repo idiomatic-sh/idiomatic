@@ -47,9 +47,9 @@ use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::fixtures::fake::CorpusFake;
 use crate::outbound::corpus::interface::CorpusOutboundPort;
 use crate::outbound::corpus::types::{
-    ClosedInventory, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
-    DeviceNumber, DiskMode, FileExecutable, FileIdentity, FileOrigin, FileSize, FileStat,
-    FileVersion, InodeNumber, Nanoseconds, OwnedCorpusEntry, OwnedFileBytes, PathList,
+    ClosedInventory, ConsultedAncestor, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory,
+    CorpusListing, DeviceNumber, DiskMode, FileExecutable, FileIdentity, FileOrigin, FileSize,
+    FileStat, FileVersion, InodeNumber, Nanoseconds, OwnedCorpusEntry, OwnedFileBytes, PathList,
     PermissionBits, ProjectAuthorityInputs, ReadFailure, RepositorySource, RequestRoot, RootState,
     SkippedDirectories as SkippedDirs, Stamp, StampedEntry,
 };
@@ -980,11 +980,8 @@ impl CorpusOutboundPort for ScriptedCorpus {
     fn observe_entry(&self, _path: &Path) -> ObservedEntryState {
         ObservedEntryState::Missing
     }
-    fn consulted_ancestor(
-        &self,
-        _path: &FilePath,
-    ) -> crate::outbound::corpus::types::ConsultedAncestor {
-        crate::outbound::corpus::types::ConsultedAncestor::Unverifiable
+    fn consulted_ancestor(&self, _path: &FilePath) -> ConsultedAncestor {
+        ConsultedAncestor::Unverifiable
     }
     fn for_root(&self, _root: RequestRoot) -> Self {
         self.clone()
@@ -2252,11 +2249,8 @@ impl CorpusOutboundPort for SecondReadUnstableCorpus {
         ObservedEntryState::Missing
     }
 
-    fn consulted_ancestor(
-        &self,
-        _path: &FilePath,
-    ) -> crate::outbound::corpus::types::ConsultedAncestor {
-        crate::outbound::corpus::types::ConsultedAncestor::Unverifiable
+    fn consulted_ancestor(&self, _path: &FilePath) -> ConsultedAncestor {
+        ConsultedAncestor::Unverifiable
     }
 
     fn for_root(&self, _root: RequestRoot) -> Self {
@@ -2476,11 +2470,8 @@ impl CorpusOutboundPort for SecondReadDivergingCorpus {
         ObservedEntryState::Missing
     }
 
-    fn consulted_ancestor(
-        &self,
-        _path: &FilePath,
-    ) -> crate::outbound::corpus::types::ConsultedAncestor {
-        crate::outbound::corpus::types::ConsultedAncestor::Unverifiable
+    fn consulted_ancestor(&self, _path: &FilePath) -> ConsultedAncestor {
+        ConsultedAncestor::Unverifiable
     }
 
     fn for_root(&self, _root: RequestRoot) -> Self {
@@ -3273,7 +3264,7 @@ fn cross_file_ancestor_consulted_dependency_caches_and_invalidates_on_change() {
     let cache = CacheFake::new();
     let rec = Recorder::default();
     let state = ScriptedCrossFileState::default();
-    let ancestor = FilePath::from("../.cargo/config.toml".to_owned());
+    let ancestor = FilePath::from("../.workspace/settings.cfg".to_owned());
     seed_ancestor_dep(&state, &ancestor, ProjectDependencyState::Missing);
     let svc = test_pipeline(
         route_factory::new(rec.clone()),
@@ -3320,9 +3311,9 @@ fn cross_file_ancestor_consulted_dependency_caches_and_invalidates_on_change() {
         .expect("warm");
     assert_eq!(scans.load(Ordering::SeqCst), 1_usize);
 
-    let cargo_dir = outer.path().join(".cargo");
-    fs::create_dir_all(&cargo_dir).expect("create outer/.cargo");
-    let config_path = cargo_dir.join("config.toml");
+    let cfg_dir = outer.path().join(".workspace");
+    fs::create_dir_all(&cfg_dir).expect("create outer/.workspace");
+    let config_path = cfg_dir.join("settings.cfg");
     let v1 = b"[build]\ntarget-dir = \"out\"\n";
     fs::write(&config_path, v1).expect("create ancestor config");
     seed_ancestor_dep(

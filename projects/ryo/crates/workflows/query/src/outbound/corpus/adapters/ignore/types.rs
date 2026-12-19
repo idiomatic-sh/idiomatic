@@ -6,6 +6,16 @@ use crate::outbound::corpus::types::{
 };
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::FilePath;
+use std::path::PathBuf;
+
+/// Resolved parent directories and final file path for one ancestor dependency check.
+#[derive(Debug)]
+pub(super) struct AncestorTarget {
+    /// Intermediate ancestor subdirectories traversed before `file` (checked against symlinks).
+    pub(super) dirs: Vec<PathBuf>,
+    /// Final ancestor file path to validate and fingerprint.
+    pub(super) file: PathBuf,
+}
 
 /// Shared immutable overlay and skip configuration cloned cheaply via `Arc` when re-rooting
 /// [`super::adapter::CorpusIgnoreAdapter`] across dynamic per-request roots.

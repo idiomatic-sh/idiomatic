@@ -7,9 +7,9 @@ use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::fixtures::fake::NoopInstruments;
 use crate::outbound::corpus::interface::CorpusOutboundPort as _;
 use crate::outbound::corpus::types::{
-    CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, FileExecutable,
-    FileOrigin, FileSize, FileStat, OwnedCorpusEntry, OwnedFileBytes, PathList, RootState,
-    SkippedDirectories, Stamp, StampedEntry,
+    ConsultedAncestor, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
+    FileExecutable, FileOrigin, FileSize, FileStat, OwnedCorpusEntry, OwnedFileBytes, PathList,
+    RootState, SkippedDirectories, Stamp, StampedEntry,
 };
 use instrumentation::recording::Recorder;
 use ryo_language::author::types::{FilePath, ObservedEntryState, RootPath};
@@ -457,13 +457,11 @@ fn non_utf8_paths_and_non_regular_files_fail_cleanly() {
 }
 
 #[test]
-fn consulted_ancestor_validates_parent_cargo_config_without_widening_containment() {
-    use crate::outbound::corpus::types::ConsultedAncestor;
-
+fn consulted_ancestor_validates_parent_dependency_without_widening_containment() {
     let outer = TempDir::new().expect("create outer temp dir");
     let repo = outer.path().join("repo");
     fs::create_dir_all(&repo).expect("create repo dir");
-    fs::write(repo.join("lib.rs"), b"pub fn ok() {}\n").expect("write lib.rs");
+    fs::write(repo.join("sample.txt"), b"ok\n").expect("write sample.txt");
 
     let root = RootPath::from(repo.to_string_lossy().into_owned());
     let adapter = super::factory::new(
@@ -472,7 +470,7 @@ fn consulted_ancestor_validates_parent_cargo_config_without_widening_containment
         SkippedDirectories::default(),
         NoopInstruments,
     );
-    let ancestor = FilePath::from(String::from("../.cargo/config.toml"));
+    let ancestor = FilePath::from(String::from("../.workspace/settings.cfg"));
 
     // Containment on observe_entry / stat / read stays strictly closed.
     assert_eq!(
@@ -497,15 +495,15 @@ fn consulted_ancestor_validates_parent_cargo_config_without_widening_containment
     );
 
     // Present ancestor file validates with exact 128-bit FNV-1a fingerprint and changes on edit.
-    let cargo_dir = outer.path().join(".cargo");
-    fs::create_dir_all(&cargo_dir).expect("create outer/.cargo");
-    let config_path = cargo_dir.join("config.toml");
-    fs::write(&config_path, b"[build]\ntarget-dir = \"out\"\n").expect("write config v1");
+    let cfg_dir = outer.path().join(".workspace");
+    fs::create_dir_all(&cfg_dir).expect("create outer/.workspace");
+    let cfg_path = cfg_dir.join("settings.cfg");
+    fs::write(&cfg_path, b"[section]\nvalue = \"v1\"\n").expect("write config v1");
     let first = adapter.consulted_ancestor(&ancestor);
     let ConsultedAncestor::Present(fp_v1) = first else {
         panic!("expected Present for existing ancestor file, got {first:?}");
     };
-    fs::write(&config_path, b"[build]\ntarget-dir = \"out2\"\n").expect("write config v2");
+    fs::write(&cfg_path, b"[section]\nvalue = \"v2\"\n").expect("write config v2");
     let second = adapter.consulted_ancestor(&ancestor);
     let ConsultedAncestor::Present(fp_v2) = second else {
         panic!("expected Present after edit, got {second:?}");
@@ -514,31 +512,29 @@ fn consulted_ancestor_validates_parent_cargo_config_without_widening_containment
 
     // Non-file ancestor (directory), in-root path, absolute path, and embedded `..` are Unverifiable.
     assert_eq!(
-        adapter.consulted_ancestor(&FilePath::from(String::from("../.cargo"))),
+        adapter.consulted_ancestor(&FilePath::from(String::from("../.workspace"))),
         ConsultedAncestor::Unverifiable
     );
     assert_eq!(
-        adapter.consulted_ancestor(&FilePath::from(String::from("lib.rs"))),
+        adapter.consulted_ancestor(&FilePath::from(String::from("sample.txt"))),
         ConsultedAncestor::Unverifiable
     );
     assert_eq!(
-        adapter.consulted_ancestor(&FilePath::from(String::from("../a/../.cargo/config.toml"))),
+        adapter.consulted_ancestor(&FilePath::from(String::from(
+            "../a/../.workspace/settings.cfg"
+        ))),
         ConsultedAncestor::Unverifiable
     );
     assert_eq!(
         adapter.consulted_ancestor(&FilePath::from(String::from("/etc/passwd"))),
         ConsultedAncestor::Unverifiable
     );
-    assert_eq!(
-        adapter.consulted_ancestor(&FilePath::from(String::from("../secret.txt"))),
-        ConsultedAncestor::Unverifiable
-    );
     #[cfg(unix)]
     {
-        let link = cargo_dir.join("config");
-        std::os::unix::fs::symlink(&config_path, &link).expect("create ancestor symlink");
+        let link = cfg_dir.join("settings");
+        std::os::unix::fs::symlink(&cfg_path, &link).expect("create ancestor symlink");
         assert_eq!(
-            adapter.consulted_ancestor(&FilePath::from(String::from("../.cargo/config"))),
+            adapter.consulted_ancestor(&FilePath::from(String::from("../.workspace/settings"))),
             ConsultedAncestor::Unverifiable
         );
     }

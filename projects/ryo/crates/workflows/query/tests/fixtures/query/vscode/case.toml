@@ -118,7 +118,6 @@ roles = ["expected"]
 sha256 = "ce462e9e3248cfed1452d39220f1be7ef2aabac711995c458d55b04dea47010d"
 
 
-
 [[points]]
 operation = "query.budget"
 point = "query.budget.check"

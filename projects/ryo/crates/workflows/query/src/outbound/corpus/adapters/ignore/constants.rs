@@ -37,3 +37,18 @@ pub(super) const FNV1A_PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
 
 /// Stack buffer size used when streaming-hashing a consulted ancestor configuration file.
 pub(super) const ANCESTOR_HASH_BUFFER_BYTES: usize = 16_384_usize;
+
+/// Parent-directory path segment leading an ancestor dependency path.
+pub(super) const PARENT_SEGMENT: &str = "..";
+
+/// Current-directory path segment rejected inside canonical ancestor dependency paths.
+pub(super) const CURRENT_SEGMENT: &str = ".";
+
+/// Backslash character rejected inside canonical ancestor dependency paths.
+pub(super) const BACKSLASH_CHAR: char = '\\';
+
+/// Drive/volume colon character rejected inside canonical ancestor dependency paths.
+pub(super) const COLON_CHAR: char = ':';
+
+/// NUL character rejected inside canonical ancestor dependency paths.
+pub(super) const NUL_CHAR: char = '\0';

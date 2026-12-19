@@ -105,7 +105,7 @@ fn a_refused_query_is_fixed_in_the_query_text() {
     );
     let unrunnable = QueryError::Unrunnable {
         id: RuleId::try_from(WrittenText::from("1".to_owned())).expect("valid rule id"),
-        reason: "kind `functoin` names no kind of rust".to_owned(),
+        reason: "kind `bogus_kind` names no kind of rust".to_owned(),
     };
     assert!(
         matches!(Next::from(&unrunnable), Next::Fix(fix) if fix.as_str().contains("query validate")),
