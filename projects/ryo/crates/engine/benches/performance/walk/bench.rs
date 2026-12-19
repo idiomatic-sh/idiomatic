@@ -9,53 +9,35 @@ use ryo_engine::host_tables::types::HostValue;
 use ryo_engine::project_tables::interface::{
     FileTablesServicePort, ProjectTablesServicePort as ProjectTables, WitnessServicePort,
 };
-use ryo_engine::project_tables::types::FileTablesRequest;
-use ryo_engine::project_tables::types::ProjectFileRead;
-use ryo_engine::project_tables::types::WitnessAvailability;
+use ryo_engine::project_tables::types::{FileTablesRequest, ProjectFileRead, WitnessAvailability};
 use ryo_engine::scan::errors::FileRefusal;
-use ryo_engine::scan::interface::CarryWriterServicePort;
-use ryo_engine::scan::interface::CrossFileSinkServicePort;
-use ryo_engine::scan::types::BindingPlace;
-use ryo_engine::scan::types::CarrySource;
-use ryo_engine::scan::types::CarryTable;
-use ryo_engine::scan::types::CutFrontier;
-use ryo_engine::scan::types::EnabledRule;
-use ryo_engine::scan::types::EnabledRules;
-use ryo_engine::scan::types::ExecutablePermission;
-use ryo_engine::scan::types::FileBytes;
-use ryo_engine::scan::types::FileLanguage;
-use ryo_engine::scan::types::FileRead;
-use ryo_engine::scan::types::ProjectNotes;
-use ryo_engine::scan::types::RequestPlace;
-use ryo_engine::scan::types::ScanFile;
-use ryo_engine::scan::types::SelectionNumber;
-use ryo_language::AbsenceCause;
-use ryo_language::CellsServicePort;
-use ryo_language::Demand;
-use ryo_language::Expansions;
-use ryo_language::RenderOutcome;
+use ryo_engine::scan::interface::{CarryWriterServicePort, CrossFileSinkServicePort};
+use ryo_engine::scan::types::{
+    BindingPlace, CarrySource, CarryTable, CutFrontier, EnabledRule, EnabledRules,
+    ExecutablePermission, FileBytes, FileLanguage, FileRead, ProjectNotes, RequestPlace, ScanFile,
+    SelectionNumber,
+};
 use ryo_language::author::types::Bytes;
 use ryo_language::connection::concepts::facts::interface::{
     CatalogFillServicePort as _, FactsServicePort, FileFactsServicePort,
     WorkerFactsServicePort as _,
 };
-use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
-use ryo_language::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
-use ryo_language::connection::concepts::typed_reader::interface::TypedReaderServicePort as TypedReader;
-use ryo_language::connection::concepts::typed_reader::interface::VisitServicePort;
+use ryo_language::connection::concepts::typed_reader::interface::{
+    ConsumeServicePort, NumberedConsumerServicePort as NumberedConsumer,
+    TypedReaderServicePort as TypedReader, VisitServicePort,
+};
 use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
-use ryo_language::connection::concepts::vocabulary::types::FieldNames;
-use ryo_language::connection::concepts::vocabulary::types::ParseConfigurationIdentity;
-use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
-use ryo_language::connection::concepts::vocabulary::types::WalkKinds;
-use ryo_language::connection::types::Coverage;
-use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::concepts::vocabulary::types::{
+    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds,
+};
+use ryo_language::connection::types::{Coverage, VisitRequest};
 use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
 use ryo_language::walk::concepts::numbered::schema::{CheckedVocabulary, ReaderParts};
 use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
 use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
+use ryo_language::{AbsenceCause, CellsServicePort, Demand, Expansions, RenderOutcome};
 use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_tree::trees::interface::TreesServicePort;
 
