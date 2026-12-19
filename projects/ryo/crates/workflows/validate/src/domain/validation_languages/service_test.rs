@@ -18,7 +18,7 @@ use ryo_language::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort, VisitServicePort,
 };
 use ryo_language::connection::concepts::vocabulary::types::{
-    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary, WordForm,
 };
 use ryo_language::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort, WalkEngineServicePort,
@@ -39,7 +39,7 @@ use ryo_relations::description::types::{
 };
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
 use ryo_ryoql::check::types::NamedRelationSchema;
-use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
+use ryo_table::table::types::{CellKind, ColumnName, Count, NameText, ShapeColumn};
 use std::sync::LazyLock;
 
 pub(crate) struct StubReader;
@@ -100,6 +100,12 @@ impl WalkEngineServicePort for DeclaringWalk {
     }
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
+    }
+
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
     }
     fn spells(&self, _: KindBits) -> TextCarriage {
         TextCarriage::Omitted

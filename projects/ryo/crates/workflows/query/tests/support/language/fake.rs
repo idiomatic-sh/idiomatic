@@ -21,7 +21,7 @@ use ryo_language::connection::concepts::typed_reader::interface::{
 };
 use ryo_language::connection::concepts::vocabulary::types::{
     FieldNames, LinkedNames, ParseConfigurationIdentity, SkippedDirectory, UnknownReasons,
-    WalkKinds, WalkVocabulary,
+    WalkKinds, WalkVocabulary, WordForm,
 };
 use ryo_language::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort, WalkEngineServicePort,
@@ -37,7 +37,7 @@ use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::KindVocabularies;
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
-use ryo_table::table::types::Count;
+use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::types::KindBits;
 
 /// Placeholder `WalkEngineServicePort` for empty language-port doubles returning `&[]`.
@@ -114,6 +114,12 @@ impl WalkEngineServicePort for EmptyWalk {
     }
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
+    }
+
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
     }
     fn spells(&self, _kind: KindBits) -> TextCarriage {
         TextCarriage::Omitted

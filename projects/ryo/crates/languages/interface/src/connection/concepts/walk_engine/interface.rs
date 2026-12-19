@@ -7,7 +7,7 @@ use crate::connection::concepts::typed_reader::interface::{
 };
 
 use crate::connection::concepts::vocabulary::types::{
-    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary, WordForm,
 };
 use crate::connection::types::{Coverage, FileRelation, ProjectUse, Recognition, RenderSupport};
 
@@ -17,7 +17,7 @@ use ryo_relations::{
     catalog::types::{Expansions, OptionalCapability, Relation},
     terms::types::UnknownName,
 };
-use ryo_table::table::types::Count;
+use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::types::KindBits;
 
 /// Typed per-worker reader opened from `WalkEngine::open`.
@@ -76,6 +76,9 @@ pub trait WalkEngineServicePort: Send + Sync {
 
     /// Source-word screening guarantee declared by the language.
     fn source_words(&self) -> SourceWords;
+
+    /// Classifies candidate texts as identifiers or non-identifiers for source-word screening.
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]);
 
     /// Whether tokens of `kind` carry their written text.
     fn spells(&self, kind: KindBits) -> TextCarriage;

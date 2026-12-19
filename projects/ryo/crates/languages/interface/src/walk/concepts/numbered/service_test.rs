@@ -20,7 +20,7 @@ use crate::connection::concepts::typed_reader::interface::{
     ConsumeServicePort, VisitServicePort as _,
 };
 use crate::connection::concepts::vocabulary::types::{
-    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
+    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary, WordForm,
 };
 use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
 use crate::connection::concepts::{facts, filler_writer, parsed_file_visit};
@@ -162,6 +162,11 @@ macro_rules! stub_walk {
             }
             fn source_words(&self) -> SourceWords {
                 SourceWords::Undeclared
+            }
+            fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+                for (_, slot) in texts.iter().zip(out) {
+                    *slot = WordForm::NotIdentifier;
+                }
             }
             fn unknown_reasons(&self) -> &'static [UnknownName] {
                 &[]
@@ -420,6 +425,11 @@ impl WalkProviderServicePort for GatedWalk {
     }
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
+    }
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
     }
     fn unknown_reasons(&self) -> &'static [UnknownName] {
         &[]
@@ -1035,6 +1045,11 @@ impl WalkProviderServicePort for StubWalk {
     }
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
+    }
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
     }
     fn unknown_reasons(&self) -> &'static [UnknownName] {
         &[]

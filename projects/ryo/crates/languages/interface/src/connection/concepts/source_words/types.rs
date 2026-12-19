@@ -1,14 +1,11 @@
 //! Source-word screening guarantee declared by a language.
-use super::interface::IdentifierClassifier;
 use crate::connection::concepts::vocabulary::types::DeclaredColumn;
 
 /// Source-word screening guarantee declared by a language.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceWords {
-    /// Language declares an identifier classifier and screened columns.
+    /// Language declares screened source-word columns.
     Declared {
-        /// Classifier distinguishing identifiers from other words.
-        identifier: IdentifierClassifier,
         /// Columns whose cells carry source words.
         columns: &'static [DeclaredColumn],
     },

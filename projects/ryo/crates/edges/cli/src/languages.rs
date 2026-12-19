@@ -42,7 +42,7 @@ use ryo_language::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort, VisitServicePort,
 };
 use ryo_language::connection::concepts::vocabulary::types::{
-    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary, WordForm,
 };
 use ryo_language::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort, WalkEngineServicePort,
@@ -61,7 +61,7 @@ use ryo_language::{
     InternServicePort, OptionalCapability, Relation, TermsServicePort, TextCarriage,
     TreesServicePort, UnknownName,
 };
-use ryo_table::table::types::Count;
+use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::types::KindBits;
 use std::sync::Arc;
 
@@ -203,6 +203,12 @@ macro_rules! define_cli_languages {
             fn source_words(&self) -> SourceWords {
                 match self {
                     $(Self::$lang(inner) => inner.source_words(),)+
+                }
+            }
+
+            fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+                match self {
+                    $(Self::$lang(inner) => inner.classify_source_words(texts, out),)+
                 }
             }
 

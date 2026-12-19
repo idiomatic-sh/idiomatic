@@ -42,7 +42,7 @@ use ryo_language::connection::concepts::typed_reader::interface::ConsumeServiceP
 use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 use ryo_language::connection::concepts::vocabulary::types::{
-    ParseConfigurationIdentity, WalkVocabulary,
+    ParseConfigurationIdentity, WalkVocabulary, WordForm,
 };
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use ryo_language::connection::concepts::{
@@ -595,7 +595,14 @@ where
     let walk = &connection.as_ref().walk;
     let path = SourcePath::from("Cargo.toml");
     let screening = WalkEngineServicePort::source_words(walk.as_ref());
+    let mut forms = [WordForm::Identifier];
+    WalkEngineServicePort::classify_source_words(
+        walk.as_ref(),
+        &[NameText::from("sample")],
+        &mut forms,
+    );
     walk.vocabulary() == WalkVocabulary::default()
+        && forms == [WordForm::NotIdentifier]
         && usize::from(walk.kind_count()) == 4
         && walk.spells(KindBits::from(1)) == TextCarriage::Carries
         && walk.configuration_identity() == ParseConfigurationIdentity::default()

@@ -5,7 +5,7 @@ use crate::connection::concepts::fillers::interface::FillersServicePort as Fille
 use crate::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
-    ParseConfigurationIdentity, SkippedDirectory,
+    ParseConfigurationIdentity, SkippedDirectory, WordForm,
 };
 use crate::connection::errors::WalkError;
 use crate::connection::types::{FileRelation, ProjectUse, Recognition, WalkRequest};
@@ -14,7 +14,7 @@ use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 
 use ryo_relations::terms::types::UnknownName;
 
-use ryo_table::table::types::Count;
+use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 /// Lifecycle contract for per-worker scratch buffers reused across file walks.
@@ -63,6 +63,9 @@ pub trait WalkProviderServicePort: Fillers + Sized {
 
     /// Source-word screening metadata declared by this language.
     fn source_words(&self) -> SourceWords;
+
+    /// Classifies candidate texts as identifiers or non-identifiers for source-word screening.
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]);
 
     /// Reasons this language may emit for unresolved names.
     fn unknown_reasons(&self) -> &'static [UnknownName];

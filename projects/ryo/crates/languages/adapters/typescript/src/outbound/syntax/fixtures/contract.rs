@@ -123,11 +123,11 @@ where
         "ok"
     );
     let words = adapter.source_words();
-    let SourceWords::Declared { identifier, .. } = words else {
+    let SourceWords::Declared { .. } = words else {
         panic!("syntax adapter must declare source_words identifier test");
     };
     let mut forms = [WordForm::NotIdentifier; 2];
-    identifier(&[NameText::from("foo"), NameText::from("123")], &mut forms);
+    adapter.classify_source_words(&[NameText::from("foo"), NameText::from("123")], &mut forms);
     assert_eq!(forms[0], WordForm::Identifier);
     cases::run(CASES, Word::Succeeds, |source| {
         let elements = elements_of(adapter, source);

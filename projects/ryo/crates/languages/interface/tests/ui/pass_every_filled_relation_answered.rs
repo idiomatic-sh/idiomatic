@@ -15,7 +15,7 @@ use ryo_language::connection::concepts::manifest::types::{ProjectRequest, Resolv
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::{
-    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary, WordForm,
 };
 use ryo_language::connection::errors::{ProjectError, WalkError};
 use ryo_language::connection::types::{
@@ -37,7 +37,7 @@ use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::table::types::Count;
+use ryo_table::table::types::{Count, NameText};
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
 use ryo_tree::tree_read::types::KindBits;
@@ -195,6 +195,12 @@ impl WalkProviderServicePort for CompleteLanguage {
 
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
+    }
+
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
     }
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {

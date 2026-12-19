@@ -48,7 +48,7 @@ use ryo_language::connection::concepts::typed_reader::interface::{
 };
 use ryo_language::connection::concepts::vocabulary::types::{
     FieldNames, LinkedName, LinkedNames, ParseConfigurationIdentity, SkippedDirectory,
-    UnknownReasons, WalkKinds, WalkVocabulary,
+    UnknownReasons, WalkKinds, WalkVocabulary, WordForm,
 };
 use ryo_language::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort, WalkEngineServicePort,
@@ -597,6 +597,12 @@ impl WalkEngineServicePort for SampleWalk {
     }
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
+    }
+
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
     }
     fn spells(&self, _kind: KindBits) -> TextCarriage {
         TextCarriage::Omitted

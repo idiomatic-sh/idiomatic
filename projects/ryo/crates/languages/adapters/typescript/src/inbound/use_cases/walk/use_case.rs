@@ -37,7 +37,7 @@ use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisi
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::{
-    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary, WordForm,
 };
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::{
@@ -54,7 +54,7 @@ use ryo_language::walk::concepts::walk_provider::interface::{
 };
 use ryo_language::{
     AbsenceCause, Count, CountName, Demand, Dictionary, Expansions, FileSummary, Instruments,
-    KindBits, MeasurementCount, OptionalCapability, PointName, Relation, RelationsItem,
+    KindBits, MeasurementCount, NameText, OptionalCapability, PointName, Relation, RelationsItem,
     RowsServicePort, TableFillServicePort as TableFill, TextCarriage,
     TreeReadServicePort as TreeRead, UnknownName,
 };
@@ -346,6 +346,10 @@ where
 
     fn source_words(&self) -> SourceWords {
         self.ports.syntax.source_words()
+    }
+
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        self.ports.syntax.classify_source_words(texts, out);
     }
 
     fn uses_project(&self) -> ProjectUse {

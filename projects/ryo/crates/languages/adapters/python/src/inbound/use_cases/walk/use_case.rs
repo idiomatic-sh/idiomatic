@@ -342,12 +342,13 @@ where
 
     fn source_words(&self) -> SourceWords {
         SourceWords::Declared {
-            identifier: |texts, out| {
-                for (text, slot) in texts.iter().zip(out) {
-                    *slot = Identifier::from(*text).0;
-                }
-            },
             columns: PYTHON_SOURCE_WORD_COLUMNS,
+        }
+    }
+
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (text, slot) in texts.iter().zip(out) {
+            *slot = Identifier::from(*text).0;
         }
     }
 

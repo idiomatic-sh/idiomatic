@@ -44,7 +44,7 @@ use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::{
-    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
+    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary, WordForm,
 };
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use ryo_language::connection::errors::{ProjectError, WalkError};
@@ -1311,6 +1311,12 @@ impl<K: Instruments, Words: InternServicePort<Instruments = K>> WalkProviderServ
         SourceWords::Undeclared
     }
 
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
+    }
+
     fn unknown_reasons(&self) -> &'static [UnknownName] {
         &[]
     }
@@ -1485,6 +1491,11 @@ macro_rules! impl_named_stub_walk {
             }
             fn source_words(&self) -> SourceWords {
                 SourceWords::Undeclared
+            }
+            fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+                for (_, slot) in texts.iter().zip(out) {
+                    *slot = WordForm::NotIdentifier;
+                }
             }
             fn unknown_reasons(&self) -> &'static [UnknownName] {
                 &[]

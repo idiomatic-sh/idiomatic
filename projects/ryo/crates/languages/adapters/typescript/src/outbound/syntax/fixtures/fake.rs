@@ -234,10 +234,11 @@ impl SyntaxOutboundPort for SyntaxFake {
     }
 
     fn source_words(&self) -> SourceWords {
-        SourceWords::Declared {
-            identifier: |texts, out| FakeIdentifierTest.classify(texts, out),
-            columns: &[],
-        }
+        SourceWords::Declared { columns: &[] }
+    }
+
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        FakeIdentifierTest.classify(texts, out);
     }
 }
 

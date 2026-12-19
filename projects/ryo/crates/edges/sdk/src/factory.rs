@@ -86,7 +86,7 @@ use ryo_language::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort, TypedReaderServicePort, VisitServicePort,
 };
 use ryo_language::connection::concepts::vocabulary::types::{
-    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary, WordForm,
 };
 use ryo_language::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort, WalkEngineServicePort,
@@ -197,7 +197,7 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort;
-use ryo_table::table::types::{ColumnName, Count};
+use ryo_table::table::types::{ColumnName, Count, NameText};
 use ryo_table::tables::interface::TablesServicePort;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
@@ -2755,6 +2755,12 @@ impl WalkEngineServicePort for NoWalkService {
         match *self {}
     }
 
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        mark_read(&texts);
+        mark_read(&out);
+        match *self {}
+    }
+
     fn spells(&self, kind: KindBits) -> TextCarriage {
         mark_read(&kind);
         match *self {}
@@ -3086,6 +3092,13 @@ impl<A: WalkEngineServicePort, B: WalkEngineServicePort> WalkEngineServicePort
         match self {
             Self::First(inner) => inner.source_words(),
             Self::Second(inner) => inner.source_words(),
+        }
+    }
+
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        match self {
+            Self::First(inner) => inner.classify_source_words(texts, out),
+            Self::Second(inner) => inner.classify_source_words(texts, out),
         }
     }
 

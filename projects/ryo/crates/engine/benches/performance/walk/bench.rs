@@ -105,6 +105,7 @@ use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_language::connection::errors::ProjectError;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FileCompleteness;
@@ -533,6 +534,11 @@ impl<I: Instruments, C: CellsServicePort + Send + Sync + 'static, D: Words<Instr
     }
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
+    }
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
     }
     fn unknown_reasons(&self) -> &'static [UnknownName] {
         &[]

@@ -7,6 +7,7 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, OpaqueMacros, ParserScratch};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::interface::SyntaxOutboundPort as RustSyntaxOutboundPort;
 use ryo_language::Count;
 use ryo_language::Element;
 use ryo_language::EmbeddedSpans;
@@ -14,6 +15,7 @@ use ryo_language::FileColumns;
 use ryo_language::FileId;
 use ryo_language::FileSummary;
 use ryo_language::Instruments;
+use ryo_language::NameText;
 use ryo_language::Position;
 use ryo_language::PropertyId;
 use ryo_language::PropertyText;
@@ -21,6 +23,7 @@ use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::WalkRequest;
@@ -297,7 +300,7 @@ where
 /// Runs the syntax port contract against an adapter constructed by `make`.
 pub(crate) fn check<A>(make: impl Fn(OpaqueMacros<'static>) -> A)
 where
-    A: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+    A: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch> + RustSyntaxOutboundPort,
 {
     cases::run(CASES, Word::Succeeds, |(source, told)| {
         let opaque = match told {
@@ -309,6 +312,13 @@ where
         let built = made_by(&adapter, source);
         Ok(&*Box::leak(built.into_boxed_slice()))
     });
+    let classifier = make(OpaqueMacros(&OPAQUE_MACROS));
+    let mut forms = [WordForm::NotIdentifier, WordForm::Identifier];
+    classifier.classify_source_words(
+        &[NameText::from("holder"), NameText::from("fn")],
+        &mut forms,
+    );
+    assert_eq!(forms, [WordForm::Identifier, WordForm::NotIdentifier]);
     check_reuse(&make(OpaqueMacros(&CALLED)));
 }
 
@@ -316,8 +326,11 @@ where
 mod tests {
     //! The `syntax` port's contract holds an adapter to account: one that makes no elements fails it.
     use crate::domain::syntax::types::ParserScratch;
+    use crate::outbound::syntax::interface::SyntaxOutboundPort as RustSyntaxOutboundPort;
     use ryo_language::Instruments;
+    use ryo_language::NameText;
     use ryo_language::TreeReadServicePort as TreeRead;
+    use ryo_language::connection::concepts::vocabulary::types::WordForm;
     use ryo_language::connection::errors::WalkError;
     use ryo_language::connection::types::WalkRequest;
     use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as SyntaxReadServicePort;
@@ -325,6 +338,14 @@ mod tests {
 
     /// An adapter that makes nothing of any source.
     struct Nothing;
+
+    impl RustSyntaxOutboundPort for Nothing {
+        fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+            for (_, slot) in texts.iter().zip(out) {
+                *slot = WordForm::NotIdentifier;
+            }
+        }
+    }
 
     impl<I: Instruments> SyntaxOutboundPort<I> for Nothing {
         type Scratch = ParserScratch;

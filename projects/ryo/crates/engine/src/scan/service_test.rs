@@ -797,6 +797,12 @@ impl WalkEngine for DummyWalkEngine {
         SourceWords::Undeclared
     }
 
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
+    }
+
     fn spells(&self, _kind: KindBits) -> TextCarriage {
         TextCarriage::Omitted
     }

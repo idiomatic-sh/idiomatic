@@ -7,7 +7,7 @@ use ryo_language::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort, VisitServicePort,
 };
 use ryo_language::connection::concepts::vocabulary::types::{
-    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary, WordForm,
 };
 use ryo_language::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort, WalkEngineServicePort,
@@ -20,7 +20,7 @@ use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells::interface::CellsServicePort as Cells;
 use ryo_relations::terms::types::UnknownName;
-use ryo_table::table::types::Count;
+use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::types::KindBits;
 
 /// Statically dispatch between two registered workers.
@@ -62,6 +62,7 @@ impl<A: WalkEngineServicePort, B: WalkEngineServicePort> WalkEngineServicePort f
         render_support()->RenderSupport;
         skips()->&'static [SkippedDirectory];
         source_words()->SourceWords;
+        classify_source_words(texts:&[NameText<'_>],out:&mut [WordForm])->();
         spells(kind:KindBits)->TextCarriage;
         unknown_reasons()->&'static [UnknownName];
         uses_project()->ProjectUse;

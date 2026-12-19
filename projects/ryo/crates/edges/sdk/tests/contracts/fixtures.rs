@@ -336,10 +336,11 @@ impl<K: Instruments, Words: InternServicePort<Instruments = K>> WalkProviderServ
     }
 
     fn source_words(&self) -> SourceWords {
-        SourceWords::Declared {
-            identifier: classify_demo_identifiers,
-            columns: &[],
-        }
+        SourceWords::Declared { columns: &[] }
+    }
+
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        classify_demo_identifiers(texts, out);
     }
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {
@@ -599,6 +600,12 @@ impl<Words: InternServicePort<Instruments = Off>> WalkProviderServicePort for Be
 
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
+    }
+
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
     }
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {

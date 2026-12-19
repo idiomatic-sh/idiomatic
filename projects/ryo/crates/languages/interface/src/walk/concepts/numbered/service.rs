@@ -24,7 +24,7 @@ use crate::connection::concepts::typed_reader::interface::{
 };
 use crate::connection::concepts::typed_reader::types::NumberedFile;
 use crate::connection::concepts::vocabulary::types::{
-    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary, WordForm,
 };
 use crate::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
@@ -52,7 +52,7 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use std::panic::AssertUnwindSafe;
 
-use ryo_table::table::types::Count;
+use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::KindBits;
 use ryo_tree::trees::interface::TreesServicePort;
@@ -436,6 +436,9 @@ where
     }
     fn source_words(&self) -> SourceWords {
         self.registration.walk.source_words()
+    }
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        self.registration.walk.classify_source_words(texts, out);
     }
     fn spells(&self, kind: KindBits) -> TextCarriage {
         self.registration.walk.spells(kind)

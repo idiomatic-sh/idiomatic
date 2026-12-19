@@ -17,6 +17,7 @@ use crate::domain::syntax::types::{OpaqueMacros, ParserScratch};
 use crate::domain::visibilities::interface::VisibilitiesServicePort;
 use crate::fixtures::contract::QuietKit;
 use crate::lib_test::wiring;
+use crate::outbound::syntax::interface::SyntaxOutboundPort as RustSyntaxOutboundPort;
 use ryo_language::CellsServicePort as Cells;
 use ryo_language::Instruments;
 use ryo_language::InternServicePort as Dictionaries;
@@ -203,7 +204,9 @@ pub(crate) fn worker_with_syntax<I>(
     cells: impl Cells + Clone + Send + Sync + 'static,
     scopes: impl ScopesServicePort + Clone + Send + Sync + 'static,
     RustSyntaxInputs { syntax, decoded }: RustSyntaxInputs<
-        impl SyntaxOutboundPort<I, Scratch = ParserScratch> + AsRef<SourceWords>,
+        impl SyntaxOutboundPort<I, Scratch = ParserScratch>
+        + AsRef<SourceWords>
+        + RustSyntaxOutboundPort,
         impl Decoded + Clone + Send + Sync + 'static,
     >,
 ) -> impl WalkProviderServicePort<Instruments = I>

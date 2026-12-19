@@ -11,6 +11,7 @@ use crate::domain::model::interface::ModelServicePort;
 use crate::domain::syntax::types::OpaqueMacros;
 use crate::domain::syntax::types::ParserScratch;
 use crate::outbound::notes::interface::NotesOutboundPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort as RustSyntaxOutboundPort;
 use crate::types::RustReaderInputs;
 use ryo_language::Instruments;
 use ryo_language::TreeLookupServicePort as TreeLookup;
@@ -149,7 +150,7 @@ where
     F: FactExtractionServicePort + Send + Sync + 'static,
     H: FillsServicePort<I>,
     M: MentionServicePort + Send + Sync + 'static,
-    S: AsRef<SourceWords> + SyntaxOutboundPort<I, Scratch = ParserScratch>,
+    S: AsRef<SourceWords> + RustSyntaxOutboundPort + SyntaxOutboundPort<I, Scratch = ParserScratch>,
     N: NotesOutboundPort + 'static,
     Reset: Fn(I, RustScratch) -> Buffers + Send + Sync + 'static,
     Buffers: BuffersServicePort,

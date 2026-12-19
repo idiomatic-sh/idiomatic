@@ -70,13 +70,12 @@ use ryo_language::connection::concepts::fill_binding::interface::FillBindingServ
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
-use ryo_language::connection::concepts::source_words::interface::IdentifierClassifier;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_language::connection::concepts::vocabulary::types::DeclaredColumn;
 use ryo_language::connection::concepts::vocabulary::types::Spelling;
 use ryo_language::connection::concepts::vocabulary::types::WordForm;
-use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
@@ -684,14 +683,17 @@ fn refuses() {
     cases::run(CASES, Word::Refuses, subject);
 }
 
-fn verify_python_declared_columns(
+fn verify_python_declared_columns<W>(
     facts: &mut impl FileFactsServicePort,
     file: &mut NumberedFile<'_>,
     syms: &Symbols,
     src_bytes: ByteSlice<'_>,
-    identifier: IdentifierClassifier,
+    walk: &W,
     columns: &[DeclaredColumn],
-) -> usize {
+) -> usize
+where
+    W: WalkEngineServicePort,
+{
     let mut token_words: HashSet<String> = HashSet::new();
     for &sym in file.words {
         if sym != Symbol::NO_SYMBOL
@@ -753,7 +755,7 @@ fn verify_python_declared_columns(
                 Spelling::LastSegment(sep) => raw.rsplit(char::from(sep)).next().unwrap_or(raw),
             };
             let mut form = [WordForm::NotIdentifier];
-            identifier(&[NameText::from(spelling)], &mut form);
+            walk.classify_source_words(&[NameText::from(spelling)], &mut form);
             if form[0] == WordForm::Identifier {
                 checked_rows += 1;
                 assert!(
@@ -775,11 +777,7 @@ fn check_source_words_declared_columns() {
         &contracts::ordinary(QuietKit),
     )
     .expect("link python");
-    let SourceWords::Declared {
-        identifier,
-        columns,
-    } = linked.as_ref().walk.source_words()
-    else {
+    let SourceWords::Declared { columns } = linked.as_ref().walk.source_words() else {
         panic!("Python must declare SourceWords::Declared");
     };
     assert!(
@@ -824,7 +822,7 @@ fn check_source_words_declared_columns() {
         &mut DeclaredCheck {
             checked_rows: &mut checked_rows,
             src_bytes,
-            identifier,
+            walk: linked.as_ref().walk.as_ref(),
             columns,
         },
     )
@@ -1240,13 +1238,16 @@ fn check_indexed_guard_lifecycle(source: &str) {
 }
 
 /// Checks a delivery while its tree, dictionary and facts are live.
-struct DeclaredCheck<'a> {
+struct DeclaredCheck<'a, W> {
     checked_rows: &'a mut usize,
     src_bytes: ByteSlice<'a>,
-    identifier: IdentifierClassifier,
+    walk: &'a W,
     columns: &'a [DeclaredColumn],
 }
-impl Receive for DeclaredCheck<'_> {
+impl<W> Receive for DeclaredCheck<'_, W>
+where
+    W: WalkEngineServicePort,
+{
     fn receive<F>(&mut self, mut file: NumberedFile<'_>, facts: &mut F, symbols: &mut Symbols)
     where
         F: FileFactsServicePort,
@@ -1256,7 +1257,7 @@ impl Receive for DeclaredCheck<'_> {
             &mut file,
             symbols,
             self.src_bytes,
-            self.identifier,
+            self.walk,
             self.columns,
         );
     }

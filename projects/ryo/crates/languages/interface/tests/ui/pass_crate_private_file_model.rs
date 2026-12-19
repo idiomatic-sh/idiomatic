@@ -15,7 +15,7 @@ mod private_language {
     use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
     use ryo_language::connection::concepts::source_words::types::SourceWords;
     use ryo_language::connection::concepts::vocabulary::types::{
-        ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+        ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary, WordForm,
     };
     use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
     use ryo_language::connection::errors::{ProjectError, WalkError};
@@ -38,7 +38,7 @@ mod private_language {
     use ryo_relations::terms::types::{AbsenceCause, UnknownName};
     use ryo_table::row_lookup::types::IndexSpare;
 
-    use ryo_table::table::types::Count;
+    use ryo_table::table::types::{Count, NameText};
     use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
     use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
     use ryo_tree::tree_read::types::FileColumns;
@@ -158,6 +158,12 @@ mod private_language {
 
         fn source_words(&self) -> SourceWords {
             SourceWords::Undeclared
+        }
+
+        fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+            for (_, slot) in texts.iter().zip(out) {
+                *slot = WordForm::NotIdentifier;
+            }
         }
 
         fn unknown_reasons(&self) -> &'static [UnknownName] {

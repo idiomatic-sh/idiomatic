@@ -23,6 +23,7 @@ use crate::domain::syntax::types::Leaf;
 use crate::domain::syntax::types::OpaqueMacros;
 use crate::domain::syntax::types::ParserScratch;
 use crate::domain::syntax::types::TokenBitWord;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ra_ap_syntax::Edition;
 use ryo_language::Count;
 use ryo_language::EmbeddedMapping;
@@ -74,21 +75,25 @@ impl<I: Instruments, D: Decoded> SyntaxRaApSyntaxAdapter<I, D> {
 impl<I, D> AsRef<SourceWords> for SyntaxRaApSyntaxAdapter<I, D> {
     fn as_ref(&self) -> &SourceWords {
         const COLUMNS: SourceWords = SourceWords::Declared {
-            identifier: |texts, out| {
-                for (text, slot) in texts.iter().zip(out.iter_mut()) {
-                    *slot = if ra_ap_syntax::utils::is_identifier(
-                        <&str>::from(*text),
-                        Edition::CURRENT,
-                    ) {
-                        WordForm::Identifier
-                    } else {
-                        WordForm::NotIdentifier
-                    };
-                }
-            },
             columns: RUST_SOURCE_WORD_COLUMNS,
         };
         &COLUMNS
+    }
+}
+
+impl<I, D> SyntaxOutboundPort for SyntaxRaApSyntaxAdapter<I, D>
+where
+    I: Send + Sync + 'static,
+    D: Send + Sync + 'static,
+{
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (text, slot) in texts.iter().zip(out.iter_mut()) {
+            *slot = if ra_ap_syntax::utils::is_identifier(<&str>::from(*text), Edition::CURRENT) {
+                WordForm::Identifier
+            } else {
+                WordForm::NotIdentifier
+            };
+        }
     }
 }
 impl<I: Instruments, D: Decoded + Send + Sync + 'static> SyntaxReadServicePort<I>

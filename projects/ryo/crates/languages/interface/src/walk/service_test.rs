@@ -28,7 +28,7 @@ use crate::connection::concepts::typed_reader::interface::{
 };
 use crate::connection::concepts::typed_reader::types::NumberedFile;
 use crate::connection::concepts::vocabulary::types::{
-    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
+    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary, WordForm,
 };
 use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
 use crate::connection::errors::{ProjectError, WalkError};
@@ -234,6 +234,11 @@ impl<I: Instruments, D: DiagnosticsServicePort + Clone + Send + Sync + 'static>
         fn recognizes(&self, path: SourcePath<'_>) -> Recognition { self.language.recognizes(path) }
         fn skips(&self) -> &'static [SkippedDirectory] { &[] }
         fn source_words(&self) -> SourceWords { SourceWords::Undeclared }
+        fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+            for (_, slot) in texts.iter().zip(out) {
+                *slot = WordForm::NotIdentifier;
+            }
+        }
         fn unknown_reasons(&self) -> &'static [UnknownName] { &[] }
         fn uses_project(&self) -> ProjectUse { ProjectUse::Ignores }
     }

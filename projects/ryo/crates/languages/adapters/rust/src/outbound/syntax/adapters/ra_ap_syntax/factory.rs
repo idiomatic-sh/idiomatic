@@ -4,6 +4,7 @@ use super::adapter::{ParserSession, SyntaxRaApSyntaxReader};
 use super::passes::RustPassesReader;
 use super::passes::arguments::OutputServicePort;
 use crate::domain::syntax::types::{OpaqueMacros, ParserScratch};
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
@@ -15,7 +16,7 @@ pub(crate) fn new<I>(
     opaque: OpaqueMacros<'static>,
     instruments: I,
     decoded: impl Decoded + Send + Sync + 'static,
-) -> impl SyntaxReadServicePort<I, Scratch = ParserScratch> + AsRef<SourceWords>
+) -> impl SyntaxReadServicePort<I, Scratch = ParserScratch> + AsRef<SourceWords> + SyntaxOutboundPort
 where
     I: Instruments,
 {

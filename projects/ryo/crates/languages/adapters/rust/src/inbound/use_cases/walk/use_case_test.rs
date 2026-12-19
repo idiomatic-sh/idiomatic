@@ -60,7 +60,6 @@ use ryo_language::connection::concepts::facts::interface::{
     CatalogFillServicePort as _, FileFactsServicePort,
 };
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort as Fillers;
-use ryo_language::connection::concepts::source_words::interface::IdentifierClassifier;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::typed_reader::interface::{
     ConsumeServicePort, NumberedConsumerServicePort, VisitServicePort as _,
@@ -70,7 +69,7 @@ use ryo_language::connection::concepts::vocabulary::types::DeclaredColumn;
 use ryo_language::connection::concepts::vocabulary::types::Spelling;
 use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_language::connection::concepts::walk_engine::interface::{
-    NumberedReaderServicePort, WalkEngineServicePort as _,
+    NumberedReaderServicePort, WalkEngineServicePort,
 };
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::Coverage;
@@ -819,14 +818,17 @@ fn refuses() {
     cases::run(CASES, Word::Refuses, subject);
 }
 
-fn verify_rust_declared_columns(
+fn verify_rust_declared_columns<W>(
     facts: &mut impl FileFactsServicePort,
     file: &mut NumberedFile<'_>,
     syms: &Symbols,
     src_bytes: ByteSlice<'_>,
-    identifier: IdentifierClassifier,
+    walk: &W,
     columns: &[DeclaredColumn],
-) -> usize {
+) -> usize
+where
+    W: WalkEngineServicePort,
+{
     let mut token_words: HashSet<String> = HashSet::new();
     for &sym in file.words {
         if sym != Symbol::NO_SYMBOL
@@ -889,7 +891,7 @@ fn verify_rust_declared_columns(
                 Spelling::LastSegment(sep) => raw.rsplit(char::from(sep)).next().unwrap_or(raw),
             };
             let mut form = [WordForm::NotIdentifier];
-            identifier(&[NameText::from(spelling)], &mut form);
+            walk.classify_source_words(&[NameText::from(spelling)], &mut form);
             if form[0] == WordForm::Identifier {
                 checked_rows += 1;
                 assert!(
@@ -905,16 +907,12 @@ fn verify_rust_declared_columns(
 
 fn check_source_words_declared_columns() {
     let linked = contracts::linked().expect("link rust");
-    let SourceWords::Declared {
-        identifier,
-        columns,
-    } = linked.as_ref().walk.as_ref().source_words()
-    else {
+    let SourceWords::Declared { columns } = linked.as_ref().walk.as_ref().source_words() else {
         panic!("Rust must declare SourceWords::Declared");
     };
     assert!(!columns.is_empty(), "Rust must declare source-word columns");
     let mut forms = [WordForm::NotIdentifier, WordForm::Identifier];
-    identifier(
+    linked.as_ref().walk.as_ref().classify_source_words(
         &[NameText::from("holder"), NameText::from("fn")],
         &mut forms,
     );
@@ -942,7 +940,7 @@ fn check_source_words_declared_columns() {
     let src_bytes = ByteSlice::from(source.as_bytes());
     let mut check = WordCheck {
         src_bytes,
-        identifier,
+        walk: linked.as_ref().walk.as_ref(),
         columns,
         checked_rows: 0,
     };
@@ -1121,25 +1119,32 @@ fn check_numeric_decoder() {
 }
 
 /// Check every declared source column during the numbered borrow.
-struct WordCheck<'a> {
+struct WordCheck<'a, W> {
     src_bytes: ByteSlice<'a>,
-    identifier: IdentifierClassifier,
+    walk: &'a W,
     columns: &'a [DeclaredColumn],
     checked_rows: usize,
 }
-struct WordSession<'a, 'b, F>(&'a mut WordCheck<'b>, &'a mut F);
-impl<'b> NumberedConsumerServicePort for WordCheck<'b> {
+struct WordSession<'a, 'b, W, F>(&'a mut WordCheck<'b, W>, &'a mut F);
+impl<'b, W> NumberedConsumerServicePort for WordCheck<'b, W>
+where
+    W: WalkEngineServicePort,
+{
     type Session<'a, F: FileFactsServicePort + 'a>
-        = WordSession<'a, 'b, F>
+        = WordSession<'a, 'b, W, F>
     where
         Self: 'a;
 }
-impl<'a, 'b, F> From<(&'a mut WordCheck<'b>, &'a mut F)> for WordSession<'a, 'b, F> {
-    fn from((check, facts): (&'a mut WordCheck<'b>, &'a mut F)) -> Self {
+impl<'a, 'b, W, F> From<(&'a mut WordCheck<'b, W>, &'a mut F)> for WordSession<'a, 'b, W, F> {
+    fn from((check, facts): (&'a mut WordCheck<'b, W>, &'a mut F)) -> Self {
         Self(check, facts)
     }
 }
-impl<F: FileFactsServicePort> ConsumeServicePort for WordSession<'_, '_, F> {
+impl<W, F> ConsumeServicePort for WordSession<'_, '_, W, F>
+where
+    W: WalkEngineServicePort,
+    F: FileFactsServicePort,
+{
     fn consume(self, mut file: NumberedFile<'_>, symbols: &mut Symbols) {
         let Self(check, facts) = self;
         check.checked_rows += verify_rust_declared_columns(
@@ -1147,19 +1152,20 @@ impl<F: FileFactsServicePort> ConsumeServicePort for WordSession<'_, '_, F> {
             &mut file,
             symbols,
             check.src_bytes,
-            check.identifier,
+            check.walk,
             check.columns,
         );
     }
 }
-fn visit<R>(
+fn visit<R, W>(
     reader: &mut R,
-    check: &mut WordCheck<'_>,
+    check: &mut WordCheck<'_, W>,
     request: VisitRequest<'_>,
     symbols: &mut Symbols,
 ) -> Result<(), WalkError>
 where
     R: NumberedReaderServicePort,
+    W: WalkEngineServicePort,
 {
     R::Session::from((reader, check)).visit(request, symbols)
 }

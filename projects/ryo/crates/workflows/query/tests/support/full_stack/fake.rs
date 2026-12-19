@@ -32,7 +32,7 @@ use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::{
     FieldNames, LinkedName, LinkedNames, ParseConfigurationIdentity, SkippedDirectory,
-    UnknownReasons, WalkKinds, WalkVocabulary,
+    UnknownReasons, WalkKinds, WalkVocabulary, WordForm,
 };
 use ryo_language::connection::errors::{ProjectError, WalkError};
 use ryo_language::connection::interface::ConnectionServicePort as _;
@@ -324,6 +324,12 @@ impl<D: Dictionaries<Instruments = Off>> WalkProviderServicePort for ExtWalk<D> 
 
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
+    }
+
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
     }
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {

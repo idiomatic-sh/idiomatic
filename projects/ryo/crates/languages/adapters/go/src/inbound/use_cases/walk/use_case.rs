@@ -28,6 +28,7 @@ use ryo_language::FileSummary;
 use ryo_language::Instruments;
 use ryo_language::KindBits;
 use ryo_language::MeasurementCount;
+use ryo_language::NameText;
 use ryo_language::OptionalCapability;
 use ryo_language::PointName;
 use ryo_language::Relation;
@@ -50,6 +51,7 @@ use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::ParseConfigurationIdentity;
 use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FieldRequest;
@@ -225,6 +227,12 @@ where
 
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
+    }
+
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
     }
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {

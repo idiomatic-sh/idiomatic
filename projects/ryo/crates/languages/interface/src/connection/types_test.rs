@@ -23,7 +23,7 @@ use crate::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort as NumberedConsumer, VisitServicePort,
 };
 use crate::connection::concepts::vocabulary::types::{
-    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary, WordForm,
 };
 use crate::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
@@ -41,7 +41,7 @@ use ryo_relations::{
     description::types::LanguageName,
     terms::types::{AbsenceCause, UnknownName},
 };
-use ryo_table::table::types::Count;
+use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::types::KindBits;
 
 struct StubProject(ProjectSearchScope);
@@ -184,6 +184,11 @@ impl WalkEngine for StubWalk {
     }
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
+    }
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
     }
     fn spells(&self, _: KindBits) -> TextCarriage {
         TextCarriage::Omitted

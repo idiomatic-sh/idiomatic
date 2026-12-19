@@ -59,6 +59,7 @@ use ryo_language::connection::concepts::vocabulary::types::ParseConfigurationIde
 use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
 use ryo_language::connection::concepts::vocabulary::types::WalkKinds;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_language::connection::errors::ProjectError;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::interface::ConnectionServicePort as _;
@@ -348,10 +349,10 @@ impl<
         &[]
     }
     fn source_words(&self) -> SourceWords {
-        SourceWords::Declared {
-            identifier: |texts, out| DEMO_IDENTIFIERS.classify(texts, out),
-            columns: &[],
-        }
+        SourceWords::Declared { columns: &[] }
+    }
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        DEMO_IDENTIFIERS.classify(texts, out);
     }
     fn unknown_reasons(&self) -> &'static [UnknownName] {
         &[]

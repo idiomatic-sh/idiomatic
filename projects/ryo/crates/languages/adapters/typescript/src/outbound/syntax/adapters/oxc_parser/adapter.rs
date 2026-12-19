@@ -415,9 +415,12 @@ impl<
 
     fn source_words(&self) -> SourceWords {
         SourceWords::Declared {
-            identifier: classify_identifiers,
             columns: TYPESCRIPT_SOURCE_WORD_COLUMNS,
         }
+    }
+
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        classify_identifiers(texts, out);
     }
 }
 

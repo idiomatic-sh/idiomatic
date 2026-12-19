@@ -121,12 +121,10 @@ use ryo_language::author::types::{
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
 use ryo_language::connection::concepts::language_port::types::{LanguageNumber, ManifestReading};
 use ryo_language::connection::concepts::manifest::types::Refused;
-use ryo_language::connection::concepts::source_words::interface::{
-    IdentifierClassifier, SourceWordsServicePort,
-};
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::WordForm;
-use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use ryo_language::connection::types::{Coverage, LanguageNaming};
 use ryo_language::project::concepts::linked::interface::LinkedServicePort as _;
 use ryo_operators::prepare::types::RuleOrdinal;
@@ -454,18 +452,21 @@ type EnvDomain<E> = PipelineDomain<
 >;
 
 /// Per-language source-word classifier reader for `ScanWorkersServicePort::Preparation`.
-pub(super) struct SourceWordsReader(Option<IdentifierClassifier>);
+pub(super) struct SourceWordsReader<W>(Option<Arc<W>>);
 
-impl From<Option<IdentifierClassifier>> for SourceWordsReader {
-    fn from(classifier: Option<IdentifierClassifier>) -> Self {
-        Self(classifier)
+impl<W> From<Option<Arc<W>>> for SourceWordsReader<W> {
+    fn from(walk: Option<Arc<W>>) -> Self {
+        Self(walk)
     }
 }
 
-impl SourceWordsServicePort for SourceWordsReader {
+impl<W> SourceWordsServicePort for SourceWordsReader<W>
+where
+    W: WalkEngineServicePort,
+{
     fn classify(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
-        if let Some(classify) = self.0 {
-            classify(texts, out);
+        if let Some(walk) = &self.0 {
+            walk.classify_source_words(texts, out);
         } else {
             for (_, slot) in texts.iter().zip(out.iter_mut()) {
                 *slot = WordForm::NotIdentifier;
@@ -2814,7 +2815,12 @@ where
     }
 }
 
-impl<E: PipelineEnv> PipelineServicePort for PipelineService<E> {
+impl<E, W> PipelineServicePort for PipelineService<E>
+where
+    E: PipelineEnv,
+    E::Language: LanguagePort<Walk = W>,
+    W: WalkEngineServicePort,
+{
     type Globs = <E::PathGlobs as PathGlobsOutboundPort>::Compiled;
 
     type Checked<'a, G, E2>
@@ -2830,14 +2836,14 @@ impl<E: PipelineEnv> PipelineServicePort for PipelineService<E> {
         Self: 'a,
         O: SlotObserverSessionServicePort + 'a;
 
-    type SourceWords = SourceWordsReader;
+    type SourceWords = SourceWordsReader<W>;
 
     fn build_source_words(&self, language: Option<LanguageNumber>) -> Self::SourceWords {
-        let classifier = match language {
+        let walk = match language {
             Some(lang) => match usize::try_from(u32::from(lang)) {
                 Ok(idx) => match self.parts.language.connections().get(idx) {
                     Some(conn) => match conn.as_ref().walk.source_words() {
-                        SourceWords::Declared { identifier, .. } => Some(identifier),
+                        SourceWords::Declared { .. } => Some(Arc::clone(&conn.as_ref().walk)),
                         SourceWords::Undeclared => None,
                     },
                     None => None,
@@ -2846,7 +2852,7 @@ impl<E: PipelineEnv> PipelineServicePort for PipelineService<E> {
             },
             None => None,
         };
-        Self::SourceWords::from(classifier)
+        Self::SourceWords::from(walk)
     }
 
     fn session_report(&self) -> Option<SessionReportText> {

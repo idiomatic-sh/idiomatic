@@ -5,6 +5,7 @@ use crate::domain::file_view::types::{
 use crate::domain::syntax::types::Dialect;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort;
 use ryo_language::{FileColumns, NameText, TreeReadServicePort as TreeRead};
 /// Additional dialect and semantic projections selected with the syntax reader.
@@ -60,4 +61,7 @@ pub(crate) trait SyntaxOutboundPort: Send + Sync + 'static {
 
     /// Declares identifier classification for source-word screening.
     fn source_words(&self) -> SourceWords;
+
+    /// Classifies candidate texts as identifiers or non-identifiers for source-word screening.
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]);
 }

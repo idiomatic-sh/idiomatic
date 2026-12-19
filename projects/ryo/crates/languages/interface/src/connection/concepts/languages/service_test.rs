@@ -15,7 +15,7 @@ use crate::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort as NumberedConsumer, VisitServicePort,
 };
 use crate::connection::concepts::vocabulary::types::{
-    ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
+    ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary, WordForm,
 };
 use crate::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
@@ -35,7 +35,7 @@ use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::LanguageName;
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
-use ryo_table::table::types::Count;
+use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::types::KindBits;
 
 struct ExtWalk {
@@ -108,6 +108,11 @@ impl WalkEngine for ExtWalk {
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
     }
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
+    }
     fn spells(&self, _kind: KindBits) -> TextCarriage {
         TextCarriage::Omitted
     }
@@ -119,9 +124,7 @@ impl WalkEngine for ExtWalk {
     }
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
-            kinds: WalkKinds(vec![ryo_table::table::types::NameText::from(
-                self.extension,
-            )]),
+            kinds: WalkKinds(vec![NameText::from(self.extension)]),
             ..WalkVocabulary::default()
         }
     }

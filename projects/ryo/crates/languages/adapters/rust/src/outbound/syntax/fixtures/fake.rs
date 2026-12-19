@@ -2,8 +2,11 @@
 use super::script;
 use super::script::Piece;
 use crate::domain::syntax::types::ParserScratch;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
+use ryo_language::NameText;
 use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
@@ -12,6 +15,19 @@ use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 /// Fake syntax adapter that replays the scripted tree spelling the input.
 #[derive(Clone, Debug)]
 pub(crate) struct SyntaxFake(pub(crate) Vec<Piece>);
+
+impl SyntaxOutboundPort for SyntaxFake {
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (text, slot) in texts.iter().zip(out.iter_mut()) {
+            let word: &str = (*text).into();
+            *slot = if word == "holder" {
+                WordForm::Identifier
+            } else {
+                WordForm::NotIdentifier
+            };
+        }
+    }
+}
 
 impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake {
     type Scratch = ParserScratch;

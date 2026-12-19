@@ -31,10 +31,7 @@ fn source_words_formats_and_classifies() {
         spelling: Spelling::Whole,
     }];
 
-    let declared = SourceWords::Declared {
-        identifier: |texts, out| TESTER.classify(texts, out),
-        columns: COLUMNS,
-    };
+    let declared = SourceWords::Declared { columns: COLUMNS };
     let undeclared = SourceWords::Undeclared;
 
     assert!(
@@ -47,21 +44,18 @@ fn source_words_formats_and_classifies() {
         "Undeclared debug prints variant name"
     );
 
-    if let SourceWords::Declared {
-        identifier,
-        columns,
-    } = declared
-    {
+    if let SourceWords::Declared { columns } = declared {
         assert_eq!(columns.len(), 1_usize, "preserves declared columns");
-        let mut forms = [WordForm::NotIdentifier; 2];
-        identifier(
-            &[NameText::from("alpha"), NameText::from("123")],
-            &mut forms,
-        );
-        assert_eq!(
-            forms,
-            [WordForm::Identifier, WordForm::NotIdentifier],
-            "IdentifierTest classifies identifiers and non-identifiers"
-        );
     }
+
+    let mut forms = [WordForm::NotIdentifier; 2];
+    TESTER.classify(
+        &[NameText::from("alpha"), NameText::from("123")],
+        &mut forms,
+    );
+    assert_eq!(
+        forms,
+        [WordForm::Identifier, WordForm::NotIdentifier],
+        "IdentifierTest classifies identifiers and non-identifiers"
+    );
 }

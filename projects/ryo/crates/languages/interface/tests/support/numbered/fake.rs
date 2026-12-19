@@ -23,7 +23,7 @@ use ryo_language::connection::concepts::typed_reader::interface::NumberedConsume
 use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::concepts::vocabulary::types::{
-    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds,
+    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WordForm,
 };
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FactAnswer;
@@ -423,6 +423,11 @@ impl<I: Instruments, C: CellsServicePort + Send + Sync + 'static> WalkProviderSe
 
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
+    }
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
     }
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {

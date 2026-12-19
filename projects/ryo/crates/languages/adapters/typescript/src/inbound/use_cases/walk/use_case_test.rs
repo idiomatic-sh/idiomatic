@@ -28,7 +28,7 @@ use ryo_language::connection::concepts::typed_reader::interface::{
     ConsumeServicePort, NumberedConsumerServicePort, VisitServicePort as _,
 };
 use ryo_language::connection::concepts::walk_engine::interface::{
-    NumberedReaderServicePort, WalkEngineServicePort as _,
+    NumberedReaderServicePort, WalkEngineServicePort,
 };
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
 
@@ -61,7 +61,6 @@ use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
-use ryo_language::connection::concepts::source_words::interface::IdentifierClassifier;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_language::connection::concepts::vocabulary::types::DeclaredColumn;
@@ -887,6 +886,10 @@ where
     fn source_words(&self) -> SourceWords {
         self.inner.source_words()
     }
+
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        self.inner.classify_source_words(texts, out);
+    }
 }
 
 /// Builds a `Demand::Columns` requesting every column of `relation`.
@@ -1033,14 +1036,17 @@ fn refuses() {
     cases::run(CASES, Word::Refuses, subject);
 }
 
-fn verify_ts_declared_columns(
+fn verify_ts_declared_columns<W>(
     facts: &mut impl FileFactsServicePort,
     file: &mut NumberedFile<'_>,
     syms: &Symbols,
     src_bytes: ByteSlice<'_>,
-    identifier: IdentifierClassifier,
+    walk: &W,
     columns: &[DeclaredColumn],
-) -> usize {
+) -> usize
+where
+    W: WalkEngineServicePort,
+{
     let mut token_words: HashSet<String> = HashSet::new();
     for &sym in file.words {
         if sym != Symbol::NO_SYMBOL
@@ -1097,7 +1103,7 @@ fn verify_ts_declared_columns(
                 Spelling::LastSegment(sep) => raw.rsplit(char::from(sep)).next().unwrap_or(raw),
             };
             let mut form = [WordForm::NotIdentifier];
-            identifier(&[NameText::from(spelling)], &mut form);
+            walk.classify_source_words(&[NameText::from(spelling)], &mut form);
             if form[0] == WordForm::Identifier {
                 checked_rows += 1;
                 assert!(
@@ -1113,11 +1119,7 @@ fn verify_ts_declared_columns(
 
 fn check_source_words_declared_columns() {
     let linked = crate::fixtures::contracts::linked().expect("link typescript");
-    let SourceWords::Declared {
-        identifier,
-        columns,
-    } = linked.as_ref().walk.as_ref().source_words()
-    else {
+    let SourceWords::Declared { columns } = linked.as_ref().walk.as_ref().source_words() else {
         panic!("TypeScript must declare SourceWords::Declared");
     };
     assert!(
@@ -1163,7 +1165,7 @@ fn check_source_words_declared_columns() {
         SpellingProbe {
             checked_rows: &mut checked_rows,
             src_bytes,
-            identifier,
+            walk: linked.as_ref().walk.as_ref(),
             columns,
         },
     )
@@ -1241,30 +1243,37 @@ where
 }
 
 /// Identifier spellings and columns declared by the selected parser.
-struct SpellingProbe<'a> {
+struct SpellingProbe<'a, W> {
     /// Number of checked rows.
     checked_rows: &'a mut usize,
     /// Original file bytes used to resolve source-backed symbols.
     src_bytes: ByteSlice<'a>,
     /// Parser-owned identifier classifier.
-    identifier: IdentifierClassifier,
+    walk: &'a W,
     /// Columns that promise identifier spellings.
     columns: &'a [DeclaredColumn],
 }
 /// Deferred facts held only for the numbered-file callback.
-struct Checked<'a, 'b, F>(&'a mut SpellingProbe<'b>, &'a mut F);
-impl<'b> NumberedConsumerServicePort for SpellingProbe<'b> {
+struct Checked<'a, 'b, W, F>(&'a mut SpellingProbe<'b, W>, &'a mut F);
+impl<'b, W> NumberedConsumerServicePort for SpellingProbe<'b, W>
+where
+    W: WalkEngineServicePort,
+{
     type Session<'a, F: FileFactsServicePort + 'a>
-        = Checked<'a, 'b, F>
+        = Checked<'a, 'b, W, F>
     where
         Self: 'a;
 }
-impl<'a, 'b, F> From<(&'a mut SpellingProbe<'b>, &'a mut F)> for Checked<'a, 'b, F> {
-    fn from((columns, facts): (&'a mut SpellingProbe<'b>, &'a mut F)) -> Self {
+impl<'a, 'b, W, F> From<(&'a mut SpellingProbe<'b, W>, &'a mut F)> for Checked<'a, 'b, W, F> {
+    fn from((columns, facts): (&'a mut SpellingProbe<'b, W>, &'a mut F)) -> Self {
         Self(columns, facts)
     }
 }
-impl<F: FileFactsServicePort> ConsumeServicePort for Checked<'_, '_, F> {
+impl<W, F> ConsumeServicePort for Checked<'_, '_, W, F>
+where
+    W: WalkEngineServicePort,
+    F: FileFactsServicePort,
+{
     fn consume(self, mut file: NumberedFile<'_>, symbols: &mut Symbols) {
         let Self(probe, facts) = self;
         *probe.checked_rows += verify_ts_declared_columns(
@@ -1272,20 +1281,21 @@ impl<F: FileFactsServicePort> ConsumeServicePort for Checked<'_, '_, F> {
             &mut file,
             symbols,
             probe.src_bytes,
-            probe.identifier,
+            probe.walk,
             probe.columns,
         );
     }
 }
 /// Deliver the accepted file and deferred rows together.
-fn check_columns<R>(
+fn check_columns<R, W>(
     reader: &mut R,
     request: VisitRequest<'_>,
     symbols: &mut Symbols,
-    mut columns: SpellingProbe<'_>,
+    mut columns: SpellingProbe<'_, W>,
 ) -> Result<(), WalkError>
 where
     R: NumberedReaderServicePort,
+    W: WalkEngineServicePort,
 {
     R::Session::from((reader, &mut columns)).visit(request, symbols)
 }

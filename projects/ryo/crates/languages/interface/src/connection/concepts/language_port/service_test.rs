@@ -26,7 +26,7 @@ use crate::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort as NumberedConsumer, VisitServicePort,
 };
 use crate::connection::concepts::vocabulary::types::{
-    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
+    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary, WordForm,
 };
 use crate::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
@@ -101,6 +101,11 @@ impl WalkEngine for StubWalk {
         fn render_support(&self) -> RenderSupport { RenderSupport::Unsupported }
         fn skips(&self) -> &'static [SkippedDirectory] { &[] }
         fn source_words(&self) -> SourceWords { SourceWords::Undeclared }
+        fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+            for (_, slot) in texts.iter().zip(out) {
+                *slot = WordForm::NotIdentifier;
+            }
+        }
         fn spells(&self, _: KindBits) -> TextCarriage { TextCarriage::Omitted }
         fn unknown_reasons(&self) -> &'static [UnknownName] { self.0 }
         fn uses_project(&self) -> ProjectUse { ProjectUse::Ignores }

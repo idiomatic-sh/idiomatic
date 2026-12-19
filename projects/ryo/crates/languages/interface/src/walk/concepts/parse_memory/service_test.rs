@@ -27,7 +27,7 @@ use crate::connection::concepts::parsed_file_visit::interface::ParsedVisitServic
 use crate::connection::concepts::parsed_file_visit::types::ParsedFile;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
-    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
+    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary, WordForm,
 };
 use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use crate::connection::errors::{ProjectError, WalkError};
@@ -185,6 +185,12 @@ impl<I: Instruments> WalkProviderServicePort for FakeWalk<I> {
 
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
+    }
+
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
     }
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {

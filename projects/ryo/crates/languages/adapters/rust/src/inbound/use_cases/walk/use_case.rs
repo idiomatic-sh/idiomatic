@@ -29,10 +29,10 @@ use ryo_language::walk::concepts::walk_provider::interface::{
 use ryo_language::{
     AbsenceCause, Count, CountName, Demand, DiagnosticRows as FileDiagnostics, Dictionary, Element,
     EmbeddedSpans, ExpansionId, Expansions, FileColumns, FileSummary, Flag, Instruments, KindBits,
-    MeasurementCount, OptionalCapability, PointName, Position, PropertyId, PropertyText, Relation,
-    RelationsItem, ReportText, RowsServicePort as Rows, TableFillServicePort as TableFill,
-    TextCarriage, TreeLookupServicePort as TreeLookup, TreeReadServicePort as TreeRead,
-    UnknownName,
+    MeasurementCount, NameText, OptionalCapability, PointName, Position, PropertyId, PropertyText,
+    Relation, RelationsItem, ReportText, RowsServicePort as Rows,
+    TableFillServicePort as TableFill, TextCarriage, TreeLookupServicePort as TreeLookup,
+    TreeReadServicePort as TreeRead, UnknownName,
 };
 
 use crate::domain::nodes::types::Node;
@@ -43,6 +43,7 @@ use crate::domain::syntax::constants::NUMERIC_VALUE;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesOutboundPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort as RustSyntaxOutboundPort;
 use crate::types::RustPoint;
 use ryo_language::author::concepts::builders::interface::BuildersServicePort as Builders;
 
@@ -57,6 +58,7 @@ use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::ParseConfigurationIdentity;
 use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
@@ -316,7 +318,7 @@ where
     F: FactExtractionServicePort + Send + Sync + 'static,
     H: FillsServicePort<I>,
     M: MentionServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch> + RustSyntaxOutboundPort,
     N: NotesOutboundPort + 'static,
     Reset: Fn(I, RustScratch) -> Buffers + Send + Sync + 'static,
     Buffers: BuffersServicePort,
@@ -364,6 +366,10 @@ where
 
     fn source_words(&self) -> SourceWords {
         self.ports.source_words
+    }
+
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        self.ports.syntax.classify_source_words(texts, out);
     }
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {
@@ -422,7 +428,7 @@ where
     F: FactExtractionServicePort + Send + Sync + 'static,
     H: FillsServicePort<I>,
     M: MentionServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch> + RustSyntaxOutboundPort,
     N: NotesOutboundPort + 'static,
     Reset: Fn(I, RustScratch) -> Buffers + Send + Sync + 'static,
     Buffers: BuffersServicePort,

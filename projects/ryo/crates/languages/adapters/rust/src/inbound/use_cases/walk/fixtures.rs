@@ -3,6 +3,7 @@
 use crate::domain::syntax::types::ParserScratch;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::fixtures::contracts::{RustLanguageInputs, RustSyntaxInputs};
+use crate::outbound::syntax::interface::SyntaxOutboundPort as RustSyntaxOutboundPort;
 use ryo_language::AbsenceCause;
 use ryo_language::ColumnNumber;
 use ryo_language::ColumnSet;
@@ -15,6 +16,7 @@ use ryo_language::FrozenDictionary;
 use ryo_language::Instruments;
 use ryo_language::InternServicePort as Dictionaries;
 use ryo_language::MeasurementCount;
+use ryo_language::NameText;
 use ryo_language::OutcomeName;
 use ryo_language::PointName;
 use ryo_language::Relation;
@@ -31,6 +33,7 @@ use ryo_language::connection::concepts::fillers::interface::FillersServicePort a
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FactAnswer;
 use ryo_language::connection::types::FieldRequest;
@@ -146,6 +149,14 @@ pub(crate) struct FailingSyntax;
 impl AsRef<SourceWords> for FailingSyntax {
     fn as_ref(&self) -> &SourceWords {
         &SourceWords::Undeclared
+    }
+}
+
+impl RustSyntaxOutboundPort for FailingSyntax {
+    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out) {
+            *slot = WordForm::NotIdentifier;
+        }
     }
 }
 
