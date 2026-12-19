@@ -10,16 +10,16 @@ use ryo::query::{
     Attribution, BasisPoints, ByteOffset, CacheAdapter, CaseSource, Cell, ClosedInventory,
     ColumnName, Corpus, CorpusListing, ExecutablePermission, FilePath, GivenProjectInventory,
     HostCell, HostColumnName, HostKind, HostNumber, HostRelation, HostRelationName, HostRow,
-    HostText, HostedColumn, LanguageBuild, LanguageName, Line, LineColumn, LintEntryServicePort,
-    Linter, MemoryBudget, MemoryBytes, NamedQuery, ObservationBinding, ObservationName,
-    OperatorName, PathList, Place, Port, ProducerSelection, ProjectAuthorityInputs,
-    ProjectSearchScope, QueryApplicability, QueryBundleError, QueryBundleSchema,
-    QueryCatalogSchema, QueryError, QueryModuleCatalog, QueryModuleSchema, QueryModuleSource,
-    QueryRequest, QuerySpan, QueryTextSchema, QueryView, RefusalMessage, RefusedKind, RefusedQuery,
-    RegistrationError, ReportAdapter, RepositorySource, RowLimit, RowsError, RuleId, RuleIdSchema,
-    RunRequest, Runner, RyoQlQuery, SkipReason, Skipped, Slot, SourceLanguage, SourceText,
-    StepCount, ValidateEntryServicePort as _, ValidateError, ValidateRequest, Validator,
-    WorkerCount, WorkerPool, Workers,
+    HostText, HostedColumn, LanguageBuild, LanguageName, LanguageRegistrations, Line, LineColumn,
+    LintEntryServicePort, Linter, MemoryBudget, MemoryBytes, NamedQuery, ObservationBinding,
+    ObservationName, OperatorName, PathList, Place, Port, ProducerSelection,
+    ProjectAuthorityInputs, ProjectSearchScope, QueryApplicability, QueryBundleError,
+    QueryBundleSchema, QueryCatalogSchema, QueryError, QueryModuleCatalog, QueryModuleSchema,
+    QueryModuleSource, QueryRequest, QuerySpan, QueryTextSchema, QueryView, RefusalMessage,
+    RefusedKind, RefusedQuery, RegistrationError, ReportAdapter, RepositorySource, RowLimit,
+    RowsError, RuleId, RuleIdSchema, RunRequest, Runner, RyoQlQuery, SkipReason, Skipped, Slot,
+    SourceLanguage, SourceText, StepCount, ValidateEntryServicePort as _, ValidateError,
+    ValidateRequest, Validator, WorkerCount, WorkerPool, Workers,
 };
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError as CoreValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
@@ -2212,5 +2212,65 @@ fn given_isolation_empty_listed_root_and_unidentified_session_tally() {
             })]
         ),
         "empty root with CorpusListing::Listed must fail with Io(Corpus), got {empty_answers:?}"
+    );
+}
+
+#[test]
+fn with_provider_with_connections_and_custom_report_work_end_to_end() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("alpha.demo"), "fn_via_provider").expect("write demo");
+
+    let (regs, first_num) = LanguageRegistrations::instrumented(InstrumentsOff)
+        .with_provider(|wiring| fixtures::build_demo_connection(&wiring, "demo"))
+        .expect("with_provider registration succeeds");
+    assert_eq!(u32::from(first_num), 0_u32);
+
+    // Chaining `with_connections` with an additional connection works and assigns ordinal 1.
+    let (regs, extra_nums) = regs
+        .with_connections(|wiring| {
+            Ok(vec![fixtures::build_demo_connection(
+                &wiring,
+                "demo-extra",
+            )?])
+        })
+        .expect("with_connections succeeds");
+    assert_eq!(
+        extra_nums
+            .iter()
+            .map(|num| u32::from(*num))
+            .collect::<Vec<_>>(),
+        vec![1_u32]
+    );
+
+    // Duplicate language name via `with_provider` is rejected.
+    let dup = regs
+        .clone()
+        .with_provider(|wiring| fixtures::build_demo_connection(&wiring, "demo"));
+    assert!(matches!(
+        dup,
+        Err(RegistrationError::DuplicateLanguage { name }) if name.as_ref() == "demo"
+    ));
+
+    // Custom `ReportAdapter::custom` captures the round tally alongside real lint rows.
+    let recorder = RecordingReport::default();
+    let linter = Linter::instrumented(
+        regs,
+        WorkerPool::current_thread(InstrumentsOff),
+        CacheAdapter::off(),
+        ReportAdapter::custom(recorder.clone()),
+    );
+    let answers = linter.lint(vec![walked_request(
+        dir.path(),
+        rule_id("provider-fns").expect("rule id"),
+        query_of(FUNCTION_QUERY).expect("query"),
+    )]);
+    let report = answers[0]
+        .as_ref()
+        .expect("lint with with_provider + with_connections succeeds");
+    assert_eq!(report.rows.len(), 1_usize);
+    assert_eq!(
+        recorder.snapshot().len(),
+        1_usize,
+        "ReportAdapter::custom must receive the completed round tally"
     );
 }

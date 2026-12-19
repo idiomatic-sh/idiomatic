@@ -14,8 +14,8 @@ use super::super::types::{self as query_types, DeclaredLanguage};
 use super::super::validate::types::QueryTextSchema;
 use super::errors::{RegistrationError, RunError, SchedulerError};
 use super::types::{
-    BasisPoints, LanguageRegistrations, MemoryBudget, RowLimit, RunRequest, Runner, WorkerCount,
-    WorkerPool, Workers,
+    BasisPoints, LanguageRegistrations, MemoryBudget, ProviderWiring, RowLimit, RunRequest, Runner,
+    WorkerCount, WorkerPool, Workers,
 };
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::query::types::RyoQlQuery;
@@ -27,6 +27,7 @@ use instrumentation::{
 use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::errors::FixedNamesError;
 use ryo_language::author::types::{
     Bytes, FixedNames, FixedWord, GivenProjectInventory, ManifestName, ObservedEntries,
     PrimaryFileRole, ProjectEntries, ProjectSearchScope, SourcePath, SyntaxCompleteness,
@@ -48,11 +49,15 @@ use ryo_language::connection::concepts::vocabulary::types::{
 };
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use ryo_language::connection::errors::{ProjectError, WalkError};
+use ryo_language::connection::interface::ConnectionServicePort as _;
 use ryo_language::connection::types::{
     Coverage, FileColumn, FileCompleteness, FileRelation, Fill, FillCompleteness, LanguageBuild,
-    ProjectUse, Recognition, WalkRequest,
+    LanguageConnection, ProjectUse, Recognition, WalkRequest,
 };
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+use ryo_language::walk::concepts::numbered::schema::{CheckedVocabulary, ReaderParts};
+use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort as _;
 use ryo_language::walk::concepts::walk_provider::interface::{
     WalkProviderServicePort, WalkServicePort,
 };
@@ -1858,6 +1863,8 @@ fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
             if relation.as_ref() == "shared.rel"
     );
 
+    check_with_provider_wires_and_validates();
+    check_with_connections_wires_and_validates();
     Err(RunCaseError::RegistrationRejected {
         fixed_names_rejected,
         duplicate_rejected,
@@ -1942,4 +1949,192 @@ fn fails() {
 #[test]
 fn rejects() {
     cases::run(CASES, Word::Rejects, subject);
+}
+
+/// Builds a [`LanguageConnection`] from a [`WalkProviderServicePort`] using [`ProviderWiring`],
+/// exercising every public wiring accessor (`kit`, `dictionaries`, `trees`, `symbols`, `cells`,
+/// `catalog`, `description`, `terms`, `registrar`) just as official language crates do.
+fn build_connection_from_wiring<K, Words, Trees, Syms, Wk, F>(
+    wiring: &ProviderWiring<K, Words, Trees, Syms>,
+    name: &str,
+    make_worker: F,
+) -> Result<
+    LanguageConnection<
+        impl NumberedServicePort + 'static + use<K, Words, Trees, Syms, Wk, F>,
+        MiniProjectEngine,
+    >,
+    FixedNamesError,
+>
+where
+    K: Instruments,
+    Words: InternServicePort<Instruments = K>,
+    Trees: TreesServicePort,
+    Syms: SymbolTableServicePort + Clone + Send + Sync + 'static,
+    Wk: WalkProviderServicePort<Instruments = K> + 'static,
+    F: Fn() -> Wk + Send + Sync + 'static,
+{
+    let registrar = wiring.registrar();
+    let _terms = wiring.terms();
+    let _trees = wiring.trees();
+    let _symbols = wiring.symbols();
+    let author =
+        ryo_language::author::factory::new(wiring.dictionaries().clone(), wiring.kit().clone());
+    let checked = CheckedVocabulary::try_from((make_worker, author, wiring.kit()))?;
+    let writers = ryo_language::connection::concepts::filler_writer::factory::new(
+        wiring.cells(),
+        wiring.kit().clone(),
+    );
+    let facts =
+        ryo_language::connection::concepts::facts::factory::new(writers, wiring.kit().clone());
+    let visits = ryo_language::connection::concepts::parsed_file_visit::factory::new(
+        facts,
+        wiring.kit().clone(),
+    );
+    let walk = ryo_language::walk::concepts::numbered::factory::new(
+        checked,
+        ReaderParts {
+            tokens: registrar.symbol_table(),
+            trees: registrar.trees().clone(),
+            visits,
+        },
+        wiring.kit().clone(),
+        wiring.catalog(),
+        wiring.description(),
+    );
+    Ok(
+        ryo_language::connection::factory::new(walk, MiniProjectEngine, wiring.kit().clone())
+            .connect(
+                LanguageName::from(String::from(name)),
+                LanguageBuild::from(String::from("1.0")),
+            ),
+    )
+}
+
+fn check_with_provider_wires_and_validates() {
+    let (single, first_num) = LanguageRegistrations::instrumented(InstrumentsOff)
+        .with_provider(|wiring| build_connection_from_wiring(&wiring, "prov-a", || NamedWalkA))
+        .expect("single provider registration succeeds");
+    assert_eq!(u32::from(first_num), 0_u32);
+
+    let dup_provider = single
+        .clone()
+        .with_provider(|wiring| build_connection_from_wiring(&wiring, "prov-a", || NamedWalkA));
+    assert!(matches!(
+        dup_provider,
+        Err(RegistrationError::DuplicateLanguage { name }) if name.as_ref() == "prov-a"
+    ));
+
+    let conflict_provider = single
+        .with_provider(|wiring| build_connection_from_wiring(&wiring, "prov-b", || NamedWalkB));
+    assert!(matches!(
+        conflict_provider,
+        Err(RegistrationError::ConflictingNamedRelation { relation, .. })
+            if relation.as_ref() == "shared.rel"
+    ));
+
+    let blank_provider =
+        LanguageRegistrations::instrumented(InstrumentsOff).with_provider(|wiring| {
+            build_connection_from_wiring(&wiring, "bad-blank", || BlankFixedWalk)
+        });
+    assert!(matches!(
+        blank_provider,
+        Err(RegistrationError::EmptyFixedName { place }) if place == FixedWord::from(0_u32)
+    ));
+    let dup_fixed_provider =
+        LanguageRegistrations::instrumented(InstrumentsOff).with_provider(|wiring| {
+            build_connection_from_wiring(&wiring, "bad-dup", || DuplicateFixedWalk)
+        });
+    assert!(matches!(
+        dup_fixed_provider,
+        Err(RegistrationError::DuplicateFixedName { first, again })
+            if first == FixedWord::from(0_u32) && again == FixedWord::from(1_u32)
+    ));
+}
+
+fn check_with_connections_wires_and_validates() {
+    let make_named_a: fn() -> NamedWalkA = || NamedWalkA;
+    let (_empty_after, empty_nums) = LanguageRegistrations::instrumented(InstrumentsOff)
+        .with_connections(|wiring| {
+            let debug_text = format!("{wiring:?}");
+            assert!(debug_text.contains("ProviderWiring"));
+            let cloned = wiring.clone();
+            let _kit = cloned.kit();
+            let mut batch = Vec::new();
+            if false {
+                batch.push(build_connection_from_wiring(
+                    &wiring,
+                    "never",
+                    make_named_a,
+                )?);
+            }
+            Ok(batch)
+        })
+        .expect("empty with_connections batch succeeds");
+    assert_eq!(empty_nums.len(), 0_usize);
+
+    let (two_langs, batch_nums) = LanguageRegistrations::instrumented(InstrumentsOff)
+        .with_connections(|wiring| {
+            Ok(vec![
+                build_connection_from_wiring(&wiring, "batch-1", make_named_a)?,
+                build_connection_from_wiring(&wiring, "batch-2", make_named_a)?,
+            ])
+        })
+        .expect("multi-connection batch succeeds");
+    assert_eq!(
+        batch_nums
+            .iter()
+            .map(|num| u32::from(*num))
+            .collect::<Vec<_>>(),
+        vec![0_u32, 1_u32]
+    );
+
+    let dup_within_batch =
+        LanguageRegistrations::instrumented(InstrumentsOff).with_connections(|wiring| {
+            Ok(vec![
+                build_connection_from_wiring(&wiring, "same", make_named_a)?,
+                build_connection_from_wiring(&wiring, "same", make_named_a)?,
+            ])
+        });
+    assert!(matches!(
+        dup_within_batch,
+        Err(RegistrationError::DuplicateLanguage { name }) if name.as_ref() == "same"
+    ));
+
+    let dup_cross_batch = two_langs.clone().with_connections(|wiring| {
+        Ok(vec![build_connection_from_wiring(
+            &wiring,
+            "batch-2",
+            make_named_a,
+        )?])
+    });
+    assert!(matches!(
+        dup_cross_batch,
+        Err(RegistrationError::DuplicateLanguage { name }) if name.as_ref() == "batch-2"
+    ));
+
+    let conflict_cross_batch = two_langs.with_connections(|wiring| {
+        Ok(vec![build_connection_from_wiring(
+            &wiring,
+            "batch-conflict",
+            || NamedWalkB,
+        )?])
+    });
+    assert!(matches!(
+        conflict_cross_batch,
+        Err(RegistrationError::ConflictingNamedRelation { relation, .. })
+            if relation.as_ref() == "shared.rel"
+    ));
+
+    let bad_batch =
+        LanguageRegistrations::instrumented(InstrumentsOff).with_connections(|wiring| {
+            Ok(vec![build_connection_from_wiring(
+                &wiring,
+                "bad-batch",
+                || BlankFixedWalk,
+            )?])
+        });
+    assert!(matches!(
+        bad_batch,
+        Err(RegistrationError::EmptyFixedName { place }) if place == FixedWord::from(0_u32)
+    ));
 }

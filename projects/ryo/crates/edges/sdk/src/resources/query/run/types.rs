@@ -105,6 +105,29 @@ impl<K, Words, Trees, Syms, W, P> Debug for LanguageRegistrations<K, Words, Tree
     }
 }
 
+/// Wiring bundle passed into [`LanguageRegistrations::with_connections`] and
+/// [`LanguageRegistrations::with_provider`] so language provider factories bind to the bundle's
+/// hoisted instruments, dictionaries, syntax trees, symbol tables, relation services, and
+/// registrar without trait-object erasure.
+#[derive(Clone)]
+pub struct ProviderWiring<K, Words, Trees, Syms> {
+    /// The caller's instruments shared by language providers and query execution.
+    pub(crate) kit: K,
+    /// Shared dictionary interning service hoisted for this registration bundle.
+    pub(crate) dictionaries: Words,
+    /// Shared syntax tree factory with hoisted lookup spares.
+    pub(crate) trees: Trees,
+    /// Shared symbol table service hoisted for this registration bundle.
+    pub(crate) symbols: Syms,
+}
+
+impl<K, Words, Trees, Syms> Debug for ProviderWiring<K, Words, Trees, Syms> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(ProviderWiring))
+            .finish_non_exhaustive()
+    }
+}
+
 /// Memory size in bytes supplied to [`MemoryBudget::Bytes`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MemoryBytes(pub u64);

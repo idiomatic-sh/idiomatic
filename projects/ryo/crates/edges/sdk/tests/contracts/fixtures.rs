@@ -7,8 +7,9 @@ use ryo::query::report::{
     ReportDelivery, ReportEntryServicePort, RoundTally, SessionReportBytes, TallyDelivery,
 };
 use ryo::query::{
-    EntryObservation, FilePath, Glob, GlobSchema, LanguageBuild, LanguageName,
-    LanguageRegistrations, ObservedEntryState, RootPath,
+    EntryObservation, FilePath, FixedNamesError, Glob, GlobSchema, LanguageBuild,
+    LanguageConnection, LanguageName, LanguageRegistrations, ObservedEntryState, ProviderWiring,
+    RootPath,
 };
 use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
@@ -21,8 +22,11 @@ use ryo_language::connection::concepts::fillers::interface::{
     FileNotes, FillersServicePort as Fillers, NamedFills,
 };
 use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::manifest::interface::{
+    ManifestReader, ManifestServicePort,
+};
 use ryo_language::connection::concepts::manifest::types::{
-    PerFileSupport, ProjectRequest, Resolved,
+    PerFileSupport, ProjectRequest, Resolved, Support,
 };
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
@@ -38,16 +42,21 @@ use ryo_language::connection::types::{
     WalkRequest,
 };
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
+use ryo_language::project::concepts::provider::interface::{PerFileHandle, ProviderServicePort};
+use ryo_language::project::concepts::provider::types::NoPerFileReader;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::{
     WalkProviderServicePort, WalkServicePort,
 };
 use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
 use ryo_language::{
-    AbsenceCause, CellsServicePort as _, Demand, Dictionary, Element, Expansions, FileColumns,
-    FilePackageRow, FileSummary, Function, FunctionRow, InternServicePort, KindBits,
-    ModuleIdentityRow, NameText, Offset, OptionalCapability, Position, Relation,
-    RowsServicePort as Rows, Symbol, TableFillServicePort, TextBytes, TextCarriage,
-    TreeReadServicePort as TreeRead, TreesServicePort, UnknownName,
+    AbsenceCause, AnalyzedSource, CellsServicePort as _, Demand, Dictionary, Element, Expansions,
+    FileColumns, FilePackage, FilePackageRow, FileSummary, Function, FunctionRow,
+    InternServicePort, KindBits, ManifestDiagnostic, ModuleIdentity, ModuleIdentityRow, NameText,
+    Offset, OptionalCapability, PackageDependency, Position, ProjectNamespaceMembership, Relation,
+    RowsServicePort as Rows, SourceDependency, Symbol, TableFillServicePort, TextBytes,
+    TextCarriage, TreeReadServicePort as TreeRead, TreesServicePort, UnknownName, WorkspaceMember,
 };
 use ryo_query::inbound::use_cases::query::types::SessionReportSelection;
 use ryo_relations::catalog::types::Provenance;
@@ -1296,4 +1305,158 @@ impl Instruments for RecordingInstruments {
                 String::from(<&str>::from(outcome)),
             ));
     }
+}
+
+/// Minimal no-manifest [`ProviderServicePort`] for exercising `ryo_language::link!` through
+/// [`ProviderWiring`].
+struct NoopProjectProvider;
+
+impl ProviderServicePort for NoopProjectProvider {
+    type Derived = ();
+    type PerFile = NoPerFileReader;
+
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+        PerFileHandle::Unsupported
+    }
+
+    fn receipt<'a>(&'a self, _observed: &'a ObservedEntries) -> &'a [EntryObservation] {
+        &[]
+    }
+
+    fn manifests(&self) -> &'static [ManifestName] {
+        &[]
+    }
+
+    fn primary_role(&self, _path: SourcePath<'_>) -> PrimaryFileRole {
+        PrimaryFileRole::Source
+    }
+
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
+        ProjectEntrySource::Absent
+    }
+
+    fn resolve(
+        &self,
+        _request: &ProjectRequest<'_>,
+    ) -> Result<Resolved<Self::Derived>, ProjectError> {
+        Ok(Resolved {
+            observed_entries: Vec::new(),
+            refused: Vec::new(),
+            unlisted: Vec::new(),
+            consulted: Vec::new(),
+            derived: (),
+        })
+    }
+
+    fn package_dependency<Worker>(
+        &self,
+    ) -> Support<ManifestReader<PackageDependency, Self::Derived, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(AbsenceCause::NoManifests)
+    }
+
+    fn workspace_member<Worker>(
+        &self,
+    ) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(AbsenceCause::NoManifests)
+    }
+
+    fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Self::Derived, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(AbsenceCause::NoManifests)
+    }
+
+    fn analyzed_source<Worker>(
+        &self,
+    ) -> Support<ManifestReader<AnalyzedSource, Self::Derived, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(AbsenceCause::NoManifests)
+    }
+
+    fn manifest_diagnostic<Worker>(
+        &self,
+    ) -> Support<ManifestReader<ManifestDiagnostic, Self::Derived, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(AbsenceCause::NoManifests)
+    }
+
+    fn module_identity<Worker>(
+        &self,
+    ) -> Support<ManifestReader<ModuleIdentity, Self::Derived, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(AbsenceCause::NoManifests)
+    }
+
+    fn source_dependency<Worker>(
+        &self,
+    ) -> Support<ManifestReader<SourceDependency, Self::Derived, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(AbsenceCause::NoManifests)
+    }
+
+    fn project_namespace_membership<Worker>(
+        &self,
+    ) -> Support<ManifestReader<ProjectNamespaceMembership, Self::Derived, Worker>>
+    where
+        Worker: ManifestServicePort,
+    {
+        Support::from(AbsenceCause::NoManifests)
+    }
+}
+
+/// Builds a real `DemoWorker` [`LanguageConnection`] through `ryo_language::link!` and the public
+/// [`ProviderWiring`] API (matching how external callers wire official `ryo_<lang>::factory::new`).
+pub(crate) fn build_demo_connection<K, Words, Trees, Syms>(
+    wiring: &ProviderWiring<K, Words, Trees, Syms>,
+    name: &str,
+) -> Result<
+    LanguageConnection<
+        impl NumberedServicePort + 'static + use<K, Words, Trees, Syms>,
+        impl LinkedServicePort + 'static + use<K, Words, Trees, Syms>,
+    >,
+    FixedNamesError,
+>
+where
+    K: Instruments,
+    Words: InternServicePort<Instruments = K>,
+    Trees: TreesServicePort,
+    Syms: SymbolTableServicePort + Clone + Send + Sync + 'static,
+{
+    let registrar = wiring.registrar();
+    let kit = wiring.kit().clone();
+    let words = wiring.dictionaries().clone();
+    let make_worker = move || DemoWorker {
+        walk: DemoWalk::new(kit.clone()),
+        function: DemoFunctionItem {
+            instruments: kit.clone(),
+            dictionaries: words.clone(),
+        },
+        on_walk: None,
+    };
+    ryo_language::link!(
+        name,
+        walk: make_worker,
+        project: NoopProjectProvider,
+        dictionaries: wiring.dictionaries().clone(),
+        cells: wiring.cells(),
+        catalog: wiring.catalog(),
+        description: wiring.description(),
+        instruments: wiring.kit().clone(),
+        register: &registrar,
+    )
 }

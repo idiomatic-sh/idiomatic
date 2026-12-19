@@ -22,8 +22,8 @@ pub use report::types::ReportAdapter;
 pub use run::errors::{RegistrationError, RunError, RunError as RowsError, SchedulerError};
 pub use run::interface::RunEntryServicePort;
 pub use run::types::{
-    BasisPoints, Heading, LanguageRegistrations, MemoryBudget, MemoryBytes, RowLimit, RunReport,
-    RunRequest, Runner, TabularRow, WorkerCount, WorkerPool, Workers,
+    BasisPoints, Heading, LanguageRegistrations, MemoryBudget, MemoryBytes, ProviderWiring,
+    RowLimit, RunReport, RunRequest, Runner, TabularRow, WorkerCount, WorkerPool, Workers,
 };
 pub use ryo_language::author::errors::FixedNamesError;
 pub use ryo_language::author::types::{

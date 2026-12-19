@@ -24,8 +24,8 @@ use crate::resources::query::run::constants::{BLANK_ROOT_HEADING_MESSAGE, ROOT_S
 use crate::resources::query::run::errors::{RegistrationError, SchedulerError};
 use crate::resources::query::run::interface::RunEntryServicePort;
 use crate::resources::query::run::types::{
-    self as run_types, MemoryBudget, RepositoryRowsUseCaseImpl, Runner, WorkerCount, WorkerPool,
-    Workers,
+    self as run_types, MemoryBudget, ProviderWiring, RepositoryRowsUseCaseImpl, Runner,
+    WorkerCount, WorkerPool, Workers,
 };
 use crate::resources::query::types::{self as query_types, DeclaredLanguage, SdkQueryUseCaseImpl};
 use crate::resources::query::validate::composition as validate_composition;
@@ -69,6 +69,7 @@ use ryo_engine::screen::interface::ScreenServicePort;
 use ryo_engine::whole_file_openers::interface::WholeFileOpenersServicePort;
 use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::errors::FixedNamesError;
 use ryo_language::author::types::{
     Bytes, FilePath, GivenProjectInventory, ManifestName, ObservedEntries, PrimaryFileRole,
     ProjectEntries, SourcePath,
@@ -99,6 +100,7 @@ use ryo_language::connection::types::{
 };
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use ryo_language::walk::concepts::numbered::schema::{CheckedVocabulary, ReaderParts};
+use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_operators as ops;
 use ryo_operators::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
@@ -167,11 +169,15 @@ use ryo_query::inbound::use_cases::query::types::{
 };
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::cells::interface::CellsServicePort;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::interface::DescriptionServicePort;
 use ryo_relations::description::types::{HostedRelation, KindVocabularies, LanguageName};
-use ryo_relations::terms::interface::TermsServicePort;
-use ryo_relations::terms::types::UnknownName;
+use ryo_relations::terms::interface::{Term, TermsServicePort};
+use ryo_relations::terms::types::{
+    AbsenceCause, DeclaredTerm, Symbol, SymbolMeaning, UnknownName, UnknownReason, WordBlock,
+    Wordness,
+};
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::{
@@ -194,6 +200,11 @@ use ryo_store::tables::concepts::{
     prepared_shape, store, worker_column, worker_reader, worker_room, worker_table, worker_writer,
 };
 use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::{Dictionary, DictionaryRestoreFault, DictionarySnapshot};
+use ryo_symbols::lookup::interface::LookupServicePort;
+use ryo_symbols::lookup::types::{
+    DictionaryView, FrozenDictionary, TextBytes, TextCount, TextId, TextLookup,
+};
 use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort;
@@ -328,6 +339,164 @@ type Registered<K, Words, Trees, Syms, W, P> = Result<
     RegistrationError,
 >;
 
+/// Outcome of appending zero or more statically typed language connections to
+/// [`LanguageRegistrations`].
+type RegisteredMany<K, Words, Trees, Syms, W, P> = Result<
+    (
+        LanguageRegistrations<K, Words, Trees, Syms, W, P>,
+        Vec<LanguageNumber>,
+    ),
+    RegistrationError,
+>;
+
+impl<K, Words, Trees, Syms> ProviderWiring<K, Words, Trees, Syms>
+where
+    K: Instruments,
+    Words: InternServicePort<Instruments = K>,
+    Trees: TreesServicePort,
+    Syms: SymbolTableServicePort + Clone + Send + Sync + 'static,
+{
+    /// Returns the registration bundle's shared instrumentation kit.
+    #[must_use = "clone or borrow the registration kit for provider wiring"]
+    pub const fn kit(&self) -> &K {
+        &self.kit
+    }
+
+    /// Returns the registration bundle's hoisted dictionary interning service.
+    #[must_use = "pass or clone the shared dictionary service for provider wiring"]
+    pub const fn dictionaries(&self) -> &Words {
+        &self.dictionaries
+    }
+
+    /// Returns the registration bundle's hoisted syntax tree service.
+    #[must_use = "read the shared tree lookup or pass trees into provider wiring"]
+    pub const fn trees(&self) -> &Trees {
+        &self.trees
+    }
+
+    /// Returns the registration bundle's hoisted symbol table service.
+    #[must_use = "use or clone the shared symbol table service for provider wiring"]
+    pub const fn symbols(&self) -> &Syms {
+        &self.symbols
+    }
+
+    /// Builds a relation cells encoder bound to this bundle's instrumentation kit.
+    #[must_use = "pass the cells encoder into the language provider factory"]
+    pub fn cells(
+        &self,
+    ) -> impl CellsServicePort + Clone + Send + Sync + 'static + use<K, Words, Trees, Syms> {
+        ryo_relations::cells::factory::new(self.kit.clone())
+    }
+
+    /// Builds a relation catalog service bound to this bundle's instrumentation kit.
+    #[must_use = "pass the relation catalog into the language provider factory"]
+    pub fn catalog(
+        &self,
+    ) -> impl CatalogServicePort + Send + Sync + 'static + use<K, Words, Trees, Syms> {
+        build_catalog(self.kit.clone())
+    }
+
+    /// Builds a relation description service bound to this bundle's instrumentation kit.
+    #[must_use = "pass the relation description service into the language provider factory"]
+    pub fn description(
+        &self,
+    ) -> impl DescriptionServicePort + Clone + Send + Sync + 'static + use<K, Words, Trees, Syms>
+    {
+        build_description(self.kit.clone())
+    }
+
+    /// Builds a relation vocabulary terms service bound to this bundle's instrumentation kit.
+    #[must_use = "pass or clone the relation terms service for language provider roles"]
+    pub fn terms(
+        &self,
+    ) -> impl TermsServicePort + Clone + Send + Sync + 'static + use<K, Words, Trees, Syms> {
+        build_terms(self.kit.clone())
+    }
+
+    /// Builds a [`RegistrarServicePort`] sharing this bundle's hoisted symbol table and syntax
+    /// tree lookup pools.
+    #[must_use = "borrow the registrar when calling language provider factories"]
+    pub fn registrar(
+        &self,
+    ) -> impl RegistrarServicePort<Trees = Trees> + 'static + use<K, Words, Trees, Syms> {
+        let tokens = ryo_language::author::concepts::token_words::factory::new(
+            self.symbols.clone(),
+            self.kit.clone(),
+        );
+        ryo_language::walk::concepts::registrar::factory::new(
+            tokens,
+            self.trees.clone(),
+            self.kit.clone(),
+        )
+    }
+}
+
+/// Validates and appends `incoming` connections onto `registrations`, lifting existing and new
+/// walk/project engines into static [`EitherWalkService`] / [`EitherProjectService`] dispatch.
+fn append_connections<K, Words, Trees, Syms, W, P, W2, P2>(
+    registrations: LanguageRegistrations<K, Words, Trees, Syms, W, P>,
+    incoming: Vec<LanguageConnection<W2, P2>>,
+) -> RegisteredMany<K, Words, Trees, Syms, EitherWalkService<W, W2>, EitherProjectService<P, P2>>
+where
+    K: Instruments,
+    W: WalkEngineServicePort + 'static,
+    P: LinkedServicePort + 'static,
+    W2: WalkEngineServicePort + 'static,
+    P2: LinkedServicePort + 'static,
+{
+    let mut declared: Vec<DeclaredLanguage<'_>> =
+        Vec::with_capacity(registrations.connections.len() + incoming.len());
+    for entry in &registrations.connections {
+        let reg = entry.as_ref();
+        declared.push(DeclaredLanguage {
+            name: &reg.identity.name,
+            relations: reg.walk.named_declarations(),
+        });
+    }
+    let mut numbers: Vec<LanguageNumber> = Vec::with_capacity(incoming.len());
+    for entry in &incoming {
+        let reg = entry.as_ref();
+        let candidate = DeclaredLanguage {
+            name: &reg.identity.name,
+            relations: reg.walk.named_declarations(),
+        };
+        let number = query_types::check_declared_compatible(&declared, &candidate)?;
+        declared.push(candidate);
+        numbers.push(number);
+    }
+    let mut connections: Vec<
+        LanguageConnection<EitherWalkService<W, W2>, EitherProjectService<P, P2>>,
+    > = Vec::with_capacity(registrations.connections.len() + incoming.len());
+    for prior in registrations.connections {
+        let reg = prior.as_ref();
+        let lifted = ryo_language::connection::factory::new(
+            EitherWalkService::First(Arc::clone(&reg.walk)),
+            EitherProjectService::First(Arc::clone(&reg.project)),
+            registrations.kit.clone(),
+        )
+        .connect(reg.identity.name.clone(), reg.identity.build.clone());
+        connections.push(lifted);
+    }
+    for added in incoming {
+        let reg = added.as_ref();
+        let lifted = ryo_language::connection::factory::new(
+            EitherWalkService::Second(Arc::clone(&reg.walk)),
+            EitherProjectService::Second(Arc::clone(&reg.project)),
+            registrations.kit.clone(),
+        )
+        .connect(reg.identity.name.clone(), reg.identity.build.clone());
+        connections.push(lifted);
+    }
+    Ok((
+        LanguageRegistrations {
+            kit: registrations.kit,
+            workers: registrations.workers,
+            connections,
+        },
+        numbers,
+    ))
+}
+
 impl<K, Words, Trees, Syms, W, P> LanguageRegistrations<K, Words, Trees, Syms, W, P>
 where
     K: Instruments,
@@ -399,55 +568,84 @@ where
         let project = make_project(&self.kit);
         let connection = ryo_language::connection::factory::new(walk, project, self.kit.clone())
             .connect(name, build);
-        let existing_declared: Vec<DeclaredLanguage<'_>> = self
-            .connections
-            .iter()
-            .map(|entry| {
-                let reg = entry.as_ref();
-                DeclaredLanguage {
-                    name: &reg.identity.name,
-                    relations: reg.walk.named_declarations(),
-                }
-            })
-            .collect();
-        let incoming_reg = connection.as_ref();
-        let incoming_declared = DeclaredLanguage {
-            name: &incoming_reg.identity.name,
-            relations: incoming_reg.walk.named_declarations(),
+        let (registrations, numbers) = append_connections(self, vec![connection])?;
+        let number = numbers
+            .into_iter()
+            .next()
+            .ok_or(RegistrationError::CapacityExceeded)?;
+        Ok((registrations, number))
+    }
+
+    /// Registers one or more statically typed [`LanguageConnection`]s built with this bundle's
+    /// hoisted wiring services, validating duplicate language names, named-relation column schema
+    /// compatibility, and capacity before lifting into static dispatch.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistrationError`] if any provider reports a [`FixedNamesError`], if any
+    /// language name duplicates an existing or earlier-returned language, if named-relation column
+    /// schemas conflict, or if registration capacity is exceeded.
+    pub fn with_connections<W2, P2, B>(
+        self,
+        build: B,
+    ) -> RegisteredMany<
+        K,
+        Words,
+        Trees,
+        Syms,
+        impl WalkEngineServicePort + 'static,
+        impl LinkedServicePort + 'static,
+    >
+    where
+        W2: WalkEngineServicePort + 'static,
+        P2: LinkedServicePort + 'static,
+        B: FnOnce(
+            ProviderWiring<K, Words, Trees, Syms>,
+        ) -> Result<Vec<LanguageConnection<W2, P2>>, FixedNamesError>,
+    {
+        let wiring = ProviderWiring {
+            kit: self.kit.clone(),
+            dictionaries: self.workers.dictionaries.clone(),
+            trees: self.workers.trees.clone(),
+            symbols: self.workers.symbols.clone(),
         };
-        let number =
-            query_types::check_declared_compatible(&existing_declared, &incoming_declared)?;
-        let mut connections: Vec<
-            LanguageConnection<EitherWalkService<W, _>, EitherProjectService<P, Pr>>,
-        > = Vec::with_capacity(self.connections.len() + 1_usize);
-        for prior in self.connections {
-            let reg = prior.as_ref();
-            let lifted = ryo_language::connection::factory::new(
-                EitherWalkService::First(Arc::clone(&reg.walk)),
-                EitherProjectService::First(Arc::clone(&reg.project)),
-                self.kit.clone(),
-            )
-            .connect(reg.identity.name.clone(), reg.identity.build.clone());
-            connections.push(lifted);
-        }
-        let appended = ryo_language::connection::factory::new(
-            EitherWalkService::Second(Arc::clone(&incoming_reg.walk)),
-            EitherProjectService::Second(Arc::clone(&incoming_reg.project)),
-            self.kit.clone(),
-        )
-        .connect(
-            incoming_reg.identity.name.clone(),
-            incoming_reg.identity.build.clone(),
-        );
-        connections.push(appended);
-        Ok((
-            LanguageRegistrations {
-                kit: self.kit,
-                workers: self.workers,
-                connections,
-            },
-            number,
-        ))
+        let incoming = build(wiring)?;
+        append_connections(self, incoming)
+    }
+
+    /// Registers a single statically typed [`LanguageConnection`] built with this bundle's hoisted
+    /// wiring services (for example, any official `ryo_<lang>::factory::new` provider).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistrationError`] if the provider reports a [`FixedNamesError`], if its
+    /// language name is already registered, if named-relation column schemas conflict, or if
+    /// registration capacity is exceeded.
+    pub fn with_provider<W2, P2, B>(
+        self,
+        build: B,
+    ) -> Registered<
+        K,
+        Words,
+        Trees,
+        Syms,
+        impl WalkEngineServicePort + 'static,
+        impl LinkedServicePort + 'static,
+    >
+    where
+        W2: WalkEngineServicePort + 'static,
+        P2: LinkedServicePort + 'static,
+        B: FnOnce(
+            ProviderWiring<K, Words, Trees, Syms>,
+        ) -> Result<LanguageConnection<W2, P2>, FixedNamesError>,
+    {
+        let (registrations, numbers) =
+            self.with_connections(|wiring| build(wiring).map(|connection| vec![connection]))?;
+        let number = numbers
+            .into_iter()
+            .next()
+            .ok_or(RegistrationError::CapacityExceeded)?;
+        Ok((registrations, number))
     }
 }
 
@@ -775,8 +973,8 @@ impl Runner<()> {
     }
 }
 
-/// Assembles a dictionary interning service bound to `kit`.
-fn build_dictionaries<I>(kit: I) -> impl InternServicePort<Instruments = I>
+/// Constructs the underlying `InternService` bound to `kit`.
+fn raw_dictionaries<I>(kit: I) -> impl InternServicePort<Instruments = I>
 where
     I: Instruments,
 {
@@ -785,8 +983,94 @@ where
     ryo_symbols::factory::new(kit, lookup)
 }
 
-/// Assembles the relation vocabulary terms service bound to `kit`.
-fn build_terms<I>(kit: I) -> impl TermsServicePort + Send + Sync + Clone
+/// Compact static wrapper over [`InternServicePort`] keeping monomorphized symbol names bounded
+/// while preserving instrumentation on all measured dictionary paths.
+#[derive(Clone, Debug)]
+struct SdkInternService<I>(I);
+
+impl<I: Instruments> LookupServicePort for SdkInternService<I> {
+    fn count<'a>(&self, words: impl Into<DictionaryView<'a>>) -> TextCount {
+        raw_dictionaries(Off).count(words)
+    }
+
+    fn find<'a>(&self, words: impl Into<DictionaryView<'a>>, text: TextBytes<'_>) -> TextLookup {
+        raw_dictionaries(self.0.clone()).find(words, text)
+    }
+
+    fn text<'a>(&self, words: impl Into<DictionaryView<'a>>, id: TextId) -> TextBytes<'a> {
+        raw_dictionaries(Off).text(words, id)
+    }
+}
+
+impl<I: Instruments> InternServicePort for SdkInternService<I> {
+    type Instruments = I;
+
+    fn layer(&self, base: &FrozenDictionary) -> Dictionary {
+        raw_dictionaries(Off).layer(base)
+    }
+
+    fn seeded(&self, words: &FrozenDictionary) -> Dictionary {
+        raw_dictionaries(Off).seeded(words)
+    }
+
+    fn base<'a>(&self, words: &'a Dictionary) -> &'a FrozenDictionary {
+        raw_dictionaries(Off).base(words)
+    }
+
+    fn clear(&self, words: &mut Dictionary) {
+        raw_dictionaries(Off).clear(words);
+    }
+
+    fn share(&self, words: &Dictionary) -> FrozenDictionary {
+        raw_dictionaries(self.0.clone()).share(words)
+    }
+
+    fn freeze(&self, words: Dictionary) -> FrozenDictionary {
+        raw_dictionaries(self.0.clone()).freeze(words)
+    }
+
+    fn intern(&self, words: &mut Dictionary, text: TextBytes<'_>) -> TextId {
+        raw_dictionaries(self.0.clone()).intern(words, text)
+    }
+
+    fn reserve(&self, words: &mut Dictionary, text: TextBytes<'_>) -> TextId {
+        raw_dictionaries(self.0.clone()).reserve(words, text)
+    }
+
+    fn intern_all<B, E>(
+        &self,
+        words: &mut Dictionary,
+        input: impl IntoIterator<Item = Result<B, E>>,
+        ids: &mut Vec<TextId>,
+    ) -> Result<(), E>
+    where
+        B: AsRef<[u8]>,
+    {
+        raw_dictionaries(self.0.clone()).intern_all(words, input, ids)
+    }
+
+    fn snapshot_frozen(&self, words: &FrozenDictionary) -> DictionarySnapshot {
+        raw_dictionaries(Off).snapshot_frozen(words)
+    }
+
+    fn restore_frozen(
+        &self,
+        snapshot: DictionarySnapshot,
+    ) -> Result<FrozenDictionary, DictionaryRestoreFault> {
+        raw_dictionaries(Off).restore_frozen(snapshot)
+    }
+}
+
+/// Assembles a compact dictionary interning service bound to `kit`.
+fn build_dictionaries<I>(kit: I) -> SdkInternService<I>
+where
+    I: Instruments,
+{
+    SdkInternService(kit)
+}
+
+/// Constructs the underlying `TermsService` bound to `kit`.
+fn raw_terms<I>(kit: I) -> impl TermsServicePort + Send + Sync + Clone
 where
     I: Instruments,
 {
@@ -801,6 +1085,62 @@ where
         ryo_relations::terms::collections::vocabularies::dependency_kind::factory::new(kit.clone()),
         ryo_relations::terms::collections::vocabularies::dependency_origin::factory::new(kit),
     )
+}
+
+/// Compact static wrapper over [`TermsServicePort`] keeping monomorphized symbol names bounded
+/// while avoiding per-call allocations and preserving instrumentation on `words_of`.
+#[derive(Clone, Debug)]
+struct SdkTermsService<I> {
+    /// Instrumentation kit bound for measured vocabulary queries (`words_of`).
+    kit: I,
+    /// Pre-collected declared vocabulary terms built once at composition.
+    declared: Arc<[DeclaredTerm]>,
+}
+
+impl<I: Instruments> TermsServicePort for SdkTermsService<I> {
+    fn symbol_meaning(&self, symbol: Symbol) -> SymbolMeaning {
+        raw_terms(Off).symbol_meaning(symbol)
+    }
+
+    fn is_term(&self, symbol: Symbol) -> Wordness {
+        raw_terms(Off).is_term(symbol)
+    }
+
+    fn term_symbol<T>(&self, term: T) -> Symbol
+    where
+        T: Term,
+    {
+        raw_terms(Off).term_symbol(term)
+    }
+
+    fn unknown_symbol(&self, reason: UnknownReason) -> Symbol {
+        raw_terms(Off).unknown_symbol(reason)
+    }
+
+    fn declared_terms(&self) -> impl Iterator<Item = DeclaredTerm> {
+        self.declared.iter().copied()
+    }
+
+    fn reason_name(&self, cause: AbsenceCause) -> NameText<'static> {
+        raw_terms(Off).reason_name(cause)
+    }
+
+    fn words_of(&self, block: WordBlock) -> Vec<NameText<'static>> {
+        raw_terms(self.kit.clone()).words_of(block)
+    }
+
+    fn owner_of(&self, block: WordBlock) -> NameText<'static> {
+        raw_terms(Off).owner_of(block)
+    }
+}
+
+/// Assembles the compact relation vocabulary terms service bound to `kit`.
+fn build_terms<I>(kit: I) -> SdkTermsService<I>
+where
+    I: Instruments,
+{
+    let declared: Arc<[DeclaredTerm]> = raw_terms(Off).declared_terms().collect();
+    SdkTermsService { kit, declared }
 }
 
 /// Assembles the relation description service bound to `kit`.
