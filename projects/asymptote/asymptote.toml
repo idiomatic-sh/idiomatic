@@ -152,6 +152,24 @@ run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --forma
 timeout-seconds = 7200
 
 [[tools]]
+id = "mutants/values"
+groups = ["nightly-mutants"]
+run = ["cargo", "mutants", "--package", "idiomatic-sh-asymptote-values", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/values"]
+timeout-seconds = 10800
+
+[[tools]]
+id = "mutants/core"
+groups = ["nightly-mutants"]
+run = ["cargo", "mutants", "--package", "idiomatic-sh-asymptote-core", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/core"]
+timeout-seconds = 10800
+
+[[tools]]
+id = "mutants/cli"
+groups = ["nightly-mutants"]
+run = ["cargo", "mutants", "--package", "idiomatic-sh-asymptote", "--test-tool=nextest", "--timeout=60", "--build-timeout=300", "--cap-lints=true", "--cargo-arg=--locked", "--output", "target/checks/mutants/cli"]
+timeout-seconds = 10800
+
+[[tools]]
 id = "build"
 groups = ["build"]
 # Compile reusable test/doc artifacts before independent quality and speed jobs.

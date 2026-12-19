@@ -1,5 +1,5 @@
 # Pinned parity, determinism, wall-time (seconds), and Peak RSS (MB, 1 MB = 1024 KiB)
-# budgets for the Ryo E2E gate (`tools/perf/e2e-gate/e2e-gate.py`).
+# budgets for the pure-Rust Ryo E2E gate (`e2e-shootout gate`).
 #
 # Defaults are anchored to verified Wave-3 floors with ~20% headroom (plus sub-second
 # floor padding on fast runs) so any perf, memory, parity, or determinism regression

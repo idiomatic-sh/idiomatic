@@ -19,7 +19,11 @@ class FakeManifest(Manifest):
         return frozenset(self.declared[product]) if product in self.declared else None
 
     def tools(self, product: str, group: str) -> tuple[str, ...]:
-        return ("test-default", "smoke") if group in self.declared[product] else ()
+        if group not in self.declared[product]:
+            return ()
+        if group == "nightly-mutants":
+            return ("mutants/core", "mutants/cli")
+        return ("test-default", "smoke")
 
     def has_api_package(self, product: str) -> bool:
         return product in self.api_products
@@ -82,12 +86,16 @@ def test_a_product_s_release_rows_filter_undeclared_groups_and_api_without_packa
 
 
 def test_nightly_rows_include_root_nightly_and_filter_api_to_sdk_products() -> None:
-    every = {row["group"] for row in RELEASE_ROWS if "root" not in row} | set(NIGHTLY_LINUX_GROUPS) | {"bench"}
+    every = (
+        {row["group"] for row in RELEASE_ROWS if "root" not in row}
+        | set(NIGHTLY_LINUX_GROUPS)
+        | {"bench", "cpu-instructions", "nightly-mutants"}
+    )
     manifest = FakeManifest(
         {
             "ryo": every,
-            "tastemaker": every - {"bench", "python-release", "nightly-32bit"},
-            "asymptote": every - {"bench", "memory", "python-release", "nightly-32bit"},
+            "tastemaker": every - {"bench", "cpu-instructions", "python-release", "nightly-32bit"},
+            "asymptote": every - {"bench", "cpu-instructions", "memory", "python-release", "nightly-32bit"},
         },
         api_products=set(),
     )
@@ -101,8 +109,12 @@ def test_nightly_rows_include_root_nightly_and_filter_api_to_sdk_products() -> N
     }
     assert not any(row["group"] == "api" for row in nightly)
     assert any(row["product"] == "ryo" and row["group"] == "bench" for row in nightly)
+    assert any(row["product"] == "ryo" and row["group"] == "cpu-instructions" and row["runner"] == "ubuntu-26.04-arm" for row in nightly)
     assert any(row["product"] == "ryo" and row["group"] == "python-release" for row in nightly)
     assert any(row["label"] == "ryo-linux" and "nightly-32bit" in row["group"].split(",") for row in nightly)
+    for prod in ("ryo", "tastemaker", "asymptote"):
+        mutant_tools = [row["tool"] for row in nightly if row["product"] == prod and row["group"] == "nightly-mutants"]
+        assert mutant_tools == ["mutants/core", "mutants/cli"]
     assert not any(row["product"] in ("tastemaker", "asymptote") and "nightly-32bit" in row["group"].split(",") for row in nightly)
     assert not any(row["product"] == "asymptote" and "memory" in row["group"] for row in nightly)
 

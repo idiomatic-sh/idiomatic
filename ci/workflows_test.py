@@ -524,12 +524,33 @@ def test_nightly_yml_covers_slow_cross_os_and_release_checks() -> None:
         "release-hack",
         "release-resolution",
         "nightly-32bit",
+        "cpu-instructions",
+        "nightly-mutants",
     } <= groups
     ryo_linux = next(row for row in rows if row["label"] == "ryo-linux")
     assert "nightly-32bit" in ryo_linux["group"].split(",")
-    assert [step["run"] for step in workflow["jobs"]["check"]["steps"] if "asymptote check" in step.get("run", "")] == [
-        "asymptote check --format github --root ${{ matrix.root }} --groups ${{ matrix.group }}"
+    ryo_cpu = next(row for row in rows if row["label"] == "ryo-cpu-instructions")
+    assert ryo_cpu["runner"] == "ubuntu-26.04-arm"
+    assert ryo_cpu["group"] == "cpu-instructions"
+    for product in PRODUCTS:
+        product_mutants = [row["tool"] for row in rows if row["product"] == product and row["group"] == "nightly-mutants"]
+        declared_mutants = [
+            tool["id"]
+            for tool in tomllib.loads(read(ROOT / f"projects/{product}/asymptote.toml"))["tools"]
+            if "nightly-mutants" in tool["groups"]
+        ]
+        assert product_mutants == declared_mutants and product_mutants, product
+    assert [step for step in workflow["jobs"]["check"]["steps"] if "asymptote check" in step.get("run", "")] == [
+        {
+            "env": {
+                "ROOT": "${{ matrix.root }}",
+                "GROUP": "${{ matrix.group }}",
+                "TOOL": "${{ matrix.tool }}",
+            },
+            "run": RELEASE_CHECK,
+        }
     ]
+    assert any("valgrind" in str(step.get("run", "")) for step in workflow["jobs"]["check"]["steps"])
     # No product currently declares [workspace.metadata.api] package, so no wasted macOS api row is scheduled.
     assert not any(row["group"] == "api" for row in rows)
 
@@ -574,7 +595,7 @@ def test_product_scoped_pr_selection() -> None:
     ryo_css = changed("projects/ryo/crates/languages/adapters/css/src/lib.rs")
     assert [c.crate for c in ryo_css.crates] == ["cli", "css"]
     # E2E-gate-only PR runs ONLY ryo lint + check-perf (skips crate and check-clippy).
-    assert changed("tools/perf/e2e-gate/e2e-gate.py") == ChangesPlan(
+    assert changed("tools/perf/e2e-gate/runner/src/gate.rs") == ChangesPlan(
         products=("ryo",), clippy_products=(), crates=(), perf_products=("ryo",), skips=("check-clippy", "crate")
     )
     assert changed("tools/perf/e2e-gate/runner/src/main.rs") == ChangesPlan(
@@ -860,12 +881,21 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         for manifest in sorted((ryo_root / "crates/kernel").glob("**/Cargo.toml"))
     }
     assert checked_32bit_packages == kernel_packages
-    assert by_id["bench"]["run"] == ["python3", "../../tools/perf/e2e-gate/e2e-gate.py", "--full"]
+    cpu_tool = by_id["cpu-instructions"]
+    assert cpu_tool["groups"] == ["cpu-instructions"]
+    assert cpu_tool["output"] == "bmf"
+    assert cpu_tool["run"] == ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "callgrind"]
+    assert cpu_tool["tolerance-percent"] == {"instructions": 2, "l1-misses": 5, "ll-misses": 5, "estimated-cycles": 2}
+    assert by_id["bench"]["run"] == [
+        "bash",
+        "-c",
+        'set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo run --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir "${CARGO_TARGET_DIR:-../../target}" -- gate --nightly --report-dir ../../target/benchmark/e2e-gate',
+    ]
     assert by_id["bench"]["groups"] == ["bench"]
     assert by_id["check-e2e-gate"]["run"] == [
         "bash",
         "-c",
-        "set -euo pipefail; python3 -B -c 'import pathlib; compile(pathlib.Path(\"../../tools/perf/e2e-gate/e2e-gate.py\").read_text(encoding=\"utf-8\"), \"e2e-gate.py\", \"exec\")'; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo test --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir \"${CARGO_TARGET_DIR:-../../target}\"",
+        'set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo test --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir "${CARGO_TARGET_DIR:-../../target}"',
     ]
     assert "target" not in by_id["check-e2e-gate"]
     assert {"pr", "pr-perf", "pr-perf-main", "check"} <= set(by_id["check-e2e-gate"]["groups"])

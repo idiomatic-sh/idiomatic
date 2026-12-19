@@ -315,7 +315,7 @@ inherits = "release"
 inherits = "dev"
 
 # Keep workspace crates at opt-level = 0 for fast incremental PR builds while keeping third-party dependencies at opt-level = 1
-# (the 267 engine + CLI tests complete in <1s under opt-level = 0; large corpus replays run in release via e2e-gate.py).
+# (the 267 engine + CLI tests complete in <1s under opt-level = 0; large corpus replays run in release via `e2e-shootout gate`).
 [profile.dev]
 opt-level = 0
 debug = "line-tables-only"

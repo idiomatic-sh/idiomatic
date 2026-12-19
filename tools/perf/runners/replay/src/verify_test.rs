@@ -1,8 +1,9 @@
 //! Comprehensive unit tests for the native Rust replay, audit, keyed-fill, baseline, and tool-deps verifiers.
 
 use crate::verify::{
-    Contract, DispatchedKey, base_revision_from_event, contract_for, dispatched_key, fill_clock,
-    operator_identities, run_baseline, run_cli,
+    CallgrindMetrics, Contract, DispatchedKey, base_revision_from_event, callgrind_benchmark_name,
+    contract_for, dispatched_key, fill_clock, format_callgrind_bmf, operator_identities,
+    parse_callgrind_summary, run_baseline, run_cli,
     runner::{inventory, inventory_json},
     tool_deps::{
         check_config_table, check_manifest_git_pins, check_tool_symlink, check_workspace_git_pins,
@@ -1198,4 +1199,130 @@ probe = 1
     );
 
     drop(fs::remove_dir_all(&root));
+}
+
+#[test]
+fn callgrind_summary_parser_extracts_exact_counters_and_estimated_cycles() {
+    let sample = "\
+# callgrind format
+version: 1
+creator: callgrind-3.24.0
+events: Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw
+summary: 50000000 12000000 9000000 1000 2000 3000 100 200 300
+";
+    let metrics = match parse_callgrind_summary(sample) {
+        Ok(val) => val,
+        Err(error) => panic!("expected valid callgrind summary: {error}"),
+    };
+    assert_eq!(
+        metrics,
+        CallgrindMetrics {
+            instructions: 50_000_000,
+            data_reads: 12_000_000,
+            data_writes: 9_000_000,
+            l1_misses: 6_000,
+            ll_misses: 600,
+            estimated_cycles: 50_120_000,
+        }
+    );
+}
+
+#[test]
+fn callgrind_summary_parser_rejects_missing_or_zero_instructions() {
+    assert_err(parse_callgrind_summary("events: Ir Dr Dw\n"));
+    assert_err(parse_callgrind_summary("summary: 1 2 3\n"));
+    assert_err(parse_callgrind_summary(
+        "events: Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw\nsummary: 0 0 0 0 0 0 0 0 0\n",
+    ));
+    assert_err(parse_callgrind_summary(
+        "events: Ir Dr\nsummary: 100 200 300\n",
+    ));
+    assert_err(parse_callgrind_summary(
+        "events: Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw\nsummary: 10 2 3 4 5 6 7 8 nope\n",
+    ));
+}
+
+#[test]
+fn callgrind_bmf_formatter_emits_sorted_asymptote_bmf_json() {
+    assert_err(format_callgrind_bmf(&BTreeMap::new()));
+    let mut results = BTreeMap::new();
+    let _prev: Option<CallgrindMetrics> = results.insert(
+        "engine/screen.contents_and_checks".to_owned(),
+        CallgrindMetrics {
+            instructions: 1_000,
+            data_reads: 200,
+            data_writes: 100,
+            l1_misses: 10,
+            ll_misses: 2,
+            estimated_cycles: 1_300,
+        },
+    );
+    let rendered = match format_callgrind_bmf(&results) {
+        Ok(val) => val,
+        Err(error) => panic!("expected valid BMF JSON: {error}"),
+    };
+    let parsed: serde_json::Value = match serde_json::from_str(&rendered) {
+        Ok(val) => val,
+        Err(error) => panic!("expected parseable JSON: {error}"),
+    };
+    assert_eq!(
+        parsed,
+        json!({
+            "engine/screen.contents_and_checks": {
+                "estimated-cycles": { "value": 1_300_u64 },
+                "instructions": { "value": 1_000_u64 },
+                "l1-misses": { "value": 10_u64 },
+                "ll-misses": { "value": 2_u64 }
+            }
+        })
+    );
+}
+
+#[test]
+fn callgrind_summary_parser_treats_omitted_trailing_zeros_as_zero() {
+    let sample = "\
+events: Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw
+summary: 10000 3000 2000 50 40 10 5
+";
+    let metrics = match parse_callgrind_summary(sample) {
+        Ok(val) => val,
+        Err(error) => panic!("expected trailing-zero summary to parse: {error}"),
+    };
+    assert_eq!(
+        metrics,
+        CallgrindMetrics {
+            instructions: 10_000,
+            data_reads: 3_000,
+            data_writes: 2_000,
+            l1_misses: 100,
+            ll_misses: 5,
+            estimated_cycles: 11_500,
+        }
+    );
+    assert_eq!(
+        callgrind_benchmark_name(
+            "idiomatic-sh-ryo-engine",
+            "engine.completeness.sensitivity_of"
+        ),
+        "engine/completeness.sensitivity_of"
+    );
+    assert_eq!(
+        callgrind_benchmark_name("idiomatic-sh-ryo-engine", "custom.op"),
+        "engine/custom.op"
+    );
+}
+
+#[test]
+fn callgrind_cli_rejects_case_without_package_and_unknown_flags() {
+    assert_err(run_cli([
+        OsString::from("ryo-replay"),
+        OsString::from("callgrind"),
+        OsString::from("--case"),
+        OsString::from("engine.screen.contents_and_checks"),
+    ]));
+    assert_err(run_cli([
+        OsString::from("ryo-replay"),
+        OsString::from("callgrind"),
+        OsString::from("--bogus"),
+    ]));
 }

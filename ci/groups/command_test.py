@@ -48,11 +48,17 @@ def test_on_github_actions_the_release_rows_are_the_step_s_output(tmp_path, monk
 
 
 def test_nightly_rows_prints_full_matrix(capsys, monkeypatch) -> None:
-    every = {row["group"] for row in RELEASE_ROWS if "root" not in row} | set(NIGHTLY_LINUX_GROUPS) | {"bench"}
+    every = (
+        {row["group"] for row in RELEASE_ROWS if "root" not in row}
+        | set(NIGHTLY_LINUX_GROUPS)
+        | {"bench", "cpu-instructions", "nightly-mutants"}
+    )
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     composed = composition.compose(composition.Parts(manifest=FakeManifest({"ryo": every, "tastemaker": every, "asymptote": every})))
     assert command.run(["--nightly-rows", "--product", "ryo"], composed) == 0
     rows = json.loads(capsys.readouterr().out)
     assert rows[0]["label"] == "root"
     assert any(row["label"] == "ryo-bench" for row in rows)
+    assert any(row["label"] == "ryo-cpu-instructions" for row in rows)
+    assert any(row["group"] == "nightly-mutants" and row["tool"] == "mutants/core" for row in rows)
     assert not any(row["group"] == "api" for row in rows)

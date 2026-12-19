@@ -28,10 +28,10 @@ serde_json = { version = "1", features = ["raw_value"] }
 toml = "1"
 sha2 = "0.10"
 cpu-time = "1"
+tempfile = "=3.27.0"
 
 [dev-dependencies]
 instrumentation = { package = "idiomatic-instrumentation", path = "../../instrumentation/interface", features = ["recording"] }
-tempfile = "=3.27.0"
 
 [features]
 jemalloc = ["dep:tikv-jemallocator"]

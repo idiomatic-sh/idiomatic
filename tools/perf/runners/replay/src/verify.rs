@@ -10,8 +10,9 @@ use std::{
 };
 
 pub use runner::{
-    Selection, base_revision_from_event, default_base_revision, locate_repo_root, run_audit,
-    run_baseline, run_check, run_cli, run_verify,
+    CallgrindMetrics, Selection, base_revision_from_event, callgrind_benchmark_name,
+    default_base_revision, format_callgrind_bmf, locate_repo_root, parse_callgrind_summary,
+    run_audit, run_baseline, run_callgrind, run_check, run_cli, run_verify,
 };
 
 /// Verified manifest contract for one `(operation, capture digest)` pair.

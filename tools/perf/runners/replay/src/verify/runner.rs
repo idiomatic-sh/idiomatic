@@ -1079,6 +1079,479 @@ fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
+/// Deterministic Valgrind Callgrind instruction and simulated cache-miss counters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallgrindMetrics {
+    /// Total CPU instructions fetched (`Ir`).
+    pub instructions: u64,
+    /// Total data cache reads (`Dr`).
+    pub data_reads: u64,
+    /// Total data cache writes (`Dw`).
+    pub data_writes: u64,
+    /// Combined L1 instruction and data cache misses (`I1mr + D1mr + D1mw`).
+    pub l1_misses: u64,
+    /// Combined last-level instruction and data cache misses (`ILmr + DLmr + DLmw`).
+    pub ll_misses: u64,
+    /// Deterministic estimated cycles (`Ir + 10 * l1_misses + 100 * ll_misses`).
+    pub estimated_cycles: u64,
+}
+
+/// Default curated `(package, operation, bmf_benchmark_name)` workloads for `ryo-replay callgrind`.
+const DEFAULT_CALLGRIND_CASES: [(&str, &str, &str); 10] = [
+    (
+        "idiomatic-sh-ryo-engine",
+        "engine.completeness.sensitivity_of",
+        "engine/completeness.sensitivity_of",
+    ),
+    (
+        "idiomatic-sh-ryo-engine",
+        "engine.cross_file.receive_and_evaluate",
+        "engine/cross_file.receive_and_evaluate",
+    ),
+    (
+        "idiomatic-sh-ryo-engine",
+        "engine.scan.visit_and_publish",
+        "engine/scan.visit_and_publish",
+    ),
+    (
+        "idiomatic-sh-ryo-engine",
+        "engine.screen.contents_and_checks",
+        "engine/screen.contents_and_checks",
+    ),
+    (
+        "idiomatic-sh-ryo-engine",
+        "engine.screen.prepare_screens",
+        "engine/screen.prepare_screens",
+    ),
+    (
+        "idiomatic-sh-ryo-operators",
+        "item.antijoin",
+        "operators/item.antijoin",
+    ),
+    (
+        "idiomatic-sh-ryo-operators",
+        "item.axis",
+        "operators/item.axis",
+    ),
+    (
+        "idiomatic-sh-ryo-operators",
+        "item.group-count",
+        "operators/item.group-count",
+    ),
+    (
+        "idiomatic-sh-ryo-operators",
+        "kernel.graph-publish",
+        "operators/kernel.graph-publish",
+    ),
+    (
+        "idiomatic-sh-ryo-operators",
+        "kernel.sorted-band",
+        "operators/kernel.sorted-band",
+    ),
+];
+
+/// Fixed simulated cache hierarchy passed to Valgrind Callgrind for hardware-independent counts.
+const CALLGRIND_CACHE_FLAGS: [&str; 9] = [
+    "--tool=callgrind",
+    "--I1=32768,8,64",
+    "--D1=32768,8,64",
+    "--LL=8388608,16,64",
+    "--cache-sim=yes",
+    "--branch-sim=no",
+    "--dump-instr=no",
+    "--collect-jumps=no",
+    "--collect-atstart=no",
+];
+
+/// Non-inlined symbol filter matching `ryo_replay::suite::ryo_replay_callgrind_region`.
+const CALLGRIND_TOGGLE_FLAG: &str = "--toggle-collect=*ryo_replay_callgrind_region*";
+
+/// Parse Valgrind Callgrind `events:` and `summary:` lines into deterministic counters.
+///
+/// # Errors
+///
+/// Returns [`ReplayError`] when required header lines, event columns, or non-zero instruction
+/// counts are absent or malformed.
+pub fn parse_callgrind_summary(content: &str) -> Result<CallgrindMetrics, ReplayError> {
+    let mut events: Option<Vec<&str>> = None;
+    let mut summary: Option<Vec<u64>> = None;
+    for line in content.lines() {
+        if let Some(rest) = line.strip_prefix("events:") {
+            let names: Vec<&str> = rest.split_whitespace().collect();
+            if names.is_empty() {
+                return Err(ReplayError::new("callgrind output has empty events header"));
+            }
+            events = Some(names);
+        } else if let Some(rest) = line.strip_prefix("summary:") {
+            let mut values = Vec::new();
+            for token in rest.split_whitespace() {
+                let parsed = token.parse::<u64>().map_err(|error| {
+                    ReplayError::new(format!("invalid callgrind counter '{token}': {error}"))
+                })?;
+                values.push(parsed);
+            }
+            summary = Some(values);
+        } else {
+            // Non-summary callgrind profile record.
+        }
+    }
+    let event_names =
+        events.ok_or_else(|| ReplayError::new("callgrind output missing 'events:' header"))?;
+    let summary_values =
+        summary.ok_or_else(|| ReplayError::new("callgrind output missing 'summary:' line"))?;
+    if summary_values.len() > event_names.len() {
+        return Err(ReplayError::new(format!(
+            "callgrind events/summary column mismatch: {} events vs {} values",
+            event_names.len(),
+            summary_values.len()
+        )));
+    }
+    let mut by_name: BTreeMap<&str, u64> = BTreeMap::new();
+    for (index, name) in event_names.into_iter().enumerate() {
+        // Valgrind Callgrind omits trailing zero counters from `summary:`.
+        let value = summary_values.get(index).copied().unwrap_or(0_u64);
+        let _prev: Option<u64> = by_name.insert(name, value);
+    }
+    let read_counter = |key: &str| -> Result<u64, ReplayError> {
+        by_name
+            .get(key)
+            .copied()
+            .ok_or_else(|| ReplayError::new(format!("callgrind output missing counter '{key}'")))
+    };
+    let instructions = read_counter("Ir")?;
+    if instructions == 0_u64 {
+        return Err(ReplayError::new(
+            "callgrind recorded 0 instructions (toggle-collect symbol did not match)",
+        ));
+    }
+    let data_reads = read_counter("Dr")?;
+    let data_writes = read_counter("Dw")?;
+    let primary_instr_misses = read_counter("I1mr")?;
+    let primary_read_misses = read_counter("D1mr")?;
+    let primary_write_misses = read_counter("D1mw")?;
+    let last_level_instr_misses = read_counter("ILmr")?;
+    let last_level_read_misses = read_counter("DLmr")?;
+    let last_level_write_misses = read_counter("DLmw")?;
+    let primary_cache_misses = primary_instr_misses
+        .checked_add(primary_read_misses)
+        .and_then(|sum| sum.checked_add(primary_write_misses))
+        .ok_or_else(|| ReplayError::new("callgrind L1 cache-miss total overflowed u64"))?;
+    let last_level_cache_misses = last_level_instr_misses
+        .checked_add(last_level_read_misses)
+        .and_then(|sum| sum.checked_add(last_level_write_misses))
+        .ok_or_else(|| ReplayError::new("callgrind LL cache-miss total overflowed u64"))?;
+    let primary_penalty = primary_cache_misses
+        .checked_mul(10_u64)
+        .ok_or_else(|| ReplayError::new("callgrind L1 cycle penalty overflowed u64"))?;
+    let last_level_penalty = last_level_cache_misses
+        .checked_mul(100_u64)
+        .ok_or_else(|| ReplayError::new("callgrind LL cycle penalty overflowed u64"))?;
+    let estimated_cycles = instructions
+        .checked_add(primary_penalty)
+        .and_then(|sum| sum.checked_add(last_level_penalty))
+        .ok_or_else(|| ReplayError::new("callgrind estimated cycles overflowed u64"))?;
+    Ok(CallgrindMetrics {
+        instructions,
+        data_reads,
+        data_writes,
+        l1_misses: primary_cache_misses,
+        ll_misses: last_level_cache_misses,
+        estimated_cycles,
+    })
+}
+
+/// Serialize deterministic Callgrind measurements as Asymptote Bencher Metric Format JSON.
+///
+/// # Errors
+///
+/// Returns [`ReplayError`] when `results` is empty or JSON serialization fails.
+pub fn format_callgrind_bmf(
+    results: &BTreeMap<String, CallgrindMetrics>,
+) -> Result<String, ReplayError> {
+    if results.is_empty() {
+        return Err(ReplayError::new("no callgrind measurements collected"));
+    }
+    let mut document: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
+    for (benchmark, metrics) in results {
+        let mut measures = serde_json::Map::new();
+        drop(measures.insert(
+            "estimated-cycles".to_owned(),
+            serde_json::json!({ "value": metrics.estimated_cycles }),
+        ));
+        drop(measures.insert(
+            "instructions".to_owned(),
+            serde_json::json!({ "value": metrics.instructions }),
+        ));
+        drop(measures.insert(
+            "l1-misses".to_owned(),
+            serde_json::json!({ "value": metrics.l1_misses }),
+        ));
+        drop(measures.insert(
+            "ll-misses".to_owned(),
+            serde_json::json!({ "value": metrics.ll_misses }),
+        ));
+        drop(document.insert(benchmark.clone(), serde_json::Value::Object(measures)));
+    }
+    serde_json::to_string_pretty(&serde_json::Value::Object(document))
+        .map_err(|error| ReplayError::new(format!("failed to serialize callgrind BMF: {error}")))
+}
+
+/// Build the release replay target binary with line tables so Callgrind resolves toggle symbols.
+fn build_callgrind_binary(ryo_root: &Path, package: &CargoPackage) -> Result<PathBuf, ReplayError> {
+    let kind_flag = format!("--{}", package.replay_kind);
+    let output = Command::new("cargo")
+        .args([
+            "build",
+            "--release",
+            "--locked",
+            &kind_flag,
+            &package.replay_name,
+            "--package",
+            &package.name,
+            "--message-format=json-render-diagnostics",
+        ])
+        .current_dir(ryo_root)
+        .env("CARGO_PROFILE_RELEASE_LTO", "off")
+        .env("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "16")
+        .env("CARGO_PROFILE_RELEASE_DEBUG", "line-tables-only")
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|error| {
+            ReplayError::new(format!(
+                "{}: failed to invoke cargo build for callgrind: {error}",
+                package.name
+            ))
+        })?;
+    if !output.status.success() {
+        return Err(ReplayError::new(format!(
+            "{}: callgrind cargo build exited with status {}",
+            package.name, output.status
+        )));
+    }
+    let stdout = String::from_utf8(output.stdout).map_err(|error| {
+        ReplayError::new(format!(
+            "{}: non-UTF-8 cargo JSON output: {error}",
+            package.name
+        ))
+    })?;
+    let mut executables = Vec::new();
+    for line in stdout.lines() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if value.get("reason").and_then(serde_json::Value::as_str) != Some("compiler-artifact") {
+            continue;
+        }
+        if value.get("package_id").and_then(serde_json::Value::as_str) != Some(package.id.as_str())
+        {
+            continue;
+        }
+        let target_ok = value.get("target").is_some_and(|target| {
+            target.get("name").and_then(serde_json::Value::as_str)
+                == Some(package.replay_name.as_str())
+                && target
+                    .get("kind")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|kinds| {
+                        kinds
+                            .iter()
+                            .any(|kind| kind.as_str() == Some(package.replay_kind.as_str()))
+                    })
+        });
+        if target_ok && let Some(exe) = value.get("executable").and_then(serde_json::Value::as_str)
+        {
+            executables.push(PathBuf::from(exe));
+        }
+    }
+    let [binary] = executables.as_slice() else {
+        return Err(ReplayError::new(format!(
+            "{}: expected 1 callgrind replay executable, found {}",
+            package.name,
+            executables.len()
+        )));
+    };
+    Ok(binary.clone())
+}
+
+/// Resolve the canonical Callgrind BMF benchmark name for `(package, operation)`.
+#[must_use]
+pub fn callgrind_benchmark_name(package: &str, operation: &str) -> String {
+    if let Some(&(_, _, curated)) = DEFAULT_CALLGRIND_CASES
+        .iter()
+        .find(|&&(pkg, op, _)| pkg == package && op == operation)
+    {
+        return curated.to_owned();
+    }
+    let short = package.strip_prefix("idiomatic-sh-ryo-").unwrap_or(package);
+    format!("{short}/{operation}")
+}
+
+/// Atomically create an isolated scratch directory for Valgrind Callgrind outputs.
+fn callgrind_scratch_dir() -> Result<PathBuf, ReplayError> {
+    let base = env::temp_dir();
+    let pid = std::process::id();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0_u128, |elapsed| elapsed.as_nanos());
+    for attempt in 0_u32..64_u32 {
+        let dir = base.join(format!("ryo-callgrind-{pid}-{nanos}-{attempt}"));
+        #[expect(
+            clippy::create_dir,
+            reason = "atomic exclusive directory creation prevents predictable /tmp collision or symlink races"
+        )]
+        match fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                return Err(ReplayError::new(format!(
+                    "failed to create callgrind scratch dir {}: {error}",
+                    dir.display()
+                )));
+            }
+        }
+    }
+    Err(ReplayError::new(
+        "failed to allocate unique callgrind scratch directory after 64 attempts",
+    ))
+}
+
+/// Run one replay operation under Valgrind Callgrind, verify its transcript, and parse its counters.
+fn measure_callgrind_case(
+    binary: &Path,
+    directory: &Path,
+    operation: &str,
+    out_file: &Path,
+    pkg_inv: &PackageInventory,
+) -> Result<CallgrindMetrics, ReplayError> {
+    let out_flag = format!("--callgrind-out-file={}", out_file.display());
+    let output = Command::new("valgrind")
+        .args(CALLGRIND_CACHE_FLAGS)
+        .arg(CALLGRIND_TOGGLE_FLAG)
+        .arg(&out_flag)
+        .arg(binary)
+        .args(["--case", operation, "--samples", "1"])
+        .current_dir(directory)
+        .env("RYO_REPLAY_FORMAT", "text")
+        .output()
+        .map_err(|error| {
+            ReplayError::new(format!(
+                "failed to run valgrind callgrind for {operation} (ensure valgrind is installed): {error}"
+            ))
+        })?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(ReplayError::new(format!(
+            "callgrind failed for {operation} ({}):\n{}\n{}",
+            output.status,
+            stdout.trim(),
+            stderr.trim()
+        )));
+    }
+    if let Some(fixtures) = pkg_inv.operations.get(operation) {
+        let _dispatched: Option<DispatchedKey> =
+            verify_operation_transcript(operation, fixtures, &stdout)?;
+    } else if let Some(contracts) = pkg_inv.workflows.get(operation) {
+        verify_workflow(operation, contracts, &stdout)?;
+    } else {
+        return Err(ReplayError::new(format!(
+            "{}: no replay capture inventory registered for {operation}",
+            directory.display()
+        )));
+    }
+    let profile = fs::read_to_string(out_file).map_err(|error| {
+        ReplayError::new(format!(
+            "failed to read callgrind profile {}: {error}",
+            out_file.display()
+        ))
+    })?;
+    parse_callgrind_summary(&profile)
+}
+
+/// Measure deterministic Valgrind Callgrind CPU instruction & cache counters and emit Asymptote BMF JSON.
+///
+/// # Errors
+///
+/// Returns [`ReplayError`] if Valgrind is unavailable, a build or replay fails, or summary parsing fails.
+pub fn run_callgrind(ryo_root: &Path, selection: &Selection) -> Result<(), ReplayError> {
+    let cases: Vec<(String, String, String)> = match (&selection.package, &selection.case) {
+        (None, None) => DEFAULT_CALLGRIND_CASES
+            .iter()
+            .map(|&(pkg, op, bench)| (pkg.to_owned(), op.to_owned(), bench.to_owned()))
+            .collect(),
+        (Some(pkg), Some(op)) => {
+            vec![(pkg.clone(), op.clone(), callgrind_benchmark_name(pkg, op))]
+        }
+        (Some(pkg), None) => {
+            let matched: Vec<(String, String, String)> = DEFAULT_CALLGRIND_CASES
+                .iter()
+                .filter(|&&(default_pkg, _, _)| default_pkg == pkg)
+                .map(|&(default_pkg, op, bench)| {
+                    (default_pkg.to_owned(), op.to_owned(), bench.to_owned())
+                })
+                .collect();
+            if matched.is_empty() {
+                return Err(ReplayError::new(format!(
+                    "no default callgrind cases for {pkg}; pass --case <operation>"
+                )));
+            }
+            matched
+        }
+        (None, Some(_)) => {
+            return Err(ReplayError::new("--case requires --package"));
+        }
+    };
+
+    let discovered = discover_packages(ryo_root, None)?;
+    let by_name: BTreeMap<&str, &CargoPackage> = discovered
+        .iter()
+        .map(|pkg| (pkg.name.as_str(), pkg))
+        .collect();
+    let mut binaries: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut inventories: BTreeMap<String, PackageInventory> = BTreeMap::new();
+    for (pkg_name, _, _) in &cases {
+        if !binaries.contains_key(pkg_name) {
+            let pkg = by_name
+                .get(pkg_name.as_str())
+                .copied()
+                .ok_or_else(|| ReplayError::new(format!("unknown replay package '{pkg_name}'")))?;
+            let bin = build_callgrind_binary(ryo_root, pkg)?;
+            let pkg_inv = inventory(&pkg.directory, None)?;
+            drop(binaries.insert(pkg_name.clone(), bin));
+            drop(inventories.insert(pkg_name.clone(), pkg_inv));
+        }
+    }
+
+    let scratch = callgrind_scratch_dir()?;
+    let mut results: BTreeMap<String, CallgrindMetrics> = BTreeMap::new();
+    let run_result = (|| -> Result<(), ReplayError> {
+        for (index, (pkg_name, operation, benchmark)) in cases.iter().enumerate() {
+            let pkg = by_name
+                .get(pkg_name.as_str())
+                .copied()
+                .ok_or_else(|| ReplayError::new(format!("unknown replay package '{pkg_name}'")))?;
+            let binary = binaries.get(pkg_name).ok_or_else(|| {
+                ReplayError::new(format!("missing built binary for '{pkg_name}'"))
+            })?;
+            let pkg_inv = inventories.get(pkg_name).ok_or_else(|| {
+                ReplayError::new(format!("missing capture inventory for '{pkg_name}'"))
+            })?;
+            let out_file = scratch.join(format!("case-{index}.callgrind.out"));
+            let metrics =
+                measure_callgrind_case(binary, &pkg.directory, operation, &out_file, pkg_inv)?;
+            let _prev: Option<CallgrindMetrics> = results.insert(benchmark.clone(), metrics);
+        }
+        Ok(())
+    })();
+    drop(fs::remove_dir_all(&scratch));
+    run_result?;
+
+    let bmf = format_callgrind_bmf(&results)?;
+    writeln!(io::stdout(), "{bmf}")
+        .map_err(|error| ReplayError::new(format!("failed to write callgrind BMF: {error}")))?;
+    Ok(())
+}
+
 /// Entrypoint dispatcher for the `ryo-replay` CLI binary.
 ///
 /// # Errors
@@ -1088,7 +1561,7 @@ pub fn run_cli(args: impl IntoIterator<Item = OsString>) -> Result<(), ReplayErr
     let mut iter = args.into_iter().skip(1);
     let Some(subcommand) = iter.next().and_then(|val| val.into_string().ok()) else {
         return Err(ReplayError::new(
-            "usage: ryo-replay <check|audit|verify|baseline|tool-deps|verify-report|inventory> [options]",
+            "usage: ryo-replay <check|audit|verify|baseline|callgrind|tool-deps|verify-report|inventory> [options]",
         ));
     };
     let cwd = env::current_dir()
@@ -1097,7 +1570,7 @@ pub fn run_cli(args: impl IntoIterator<Item = OsString>) -> Result<(), ReplayErr
     let ryo_root = repo_root.join("projects/ryo");
 
     match subcommand.as_str() {
-        "check" | "audit" | "verify" => {
+        "check" | "audit" | "verify" | "callgrind" => {
             let mut selection = Selection::default();
             while let Some(arg) = iter.next() {
                 let flag = arg
@@ -1127,7 +1600,8 @@ pub fn run_cli(args: impl IntoIterator<Item = OsString>) -> Result<(), ReplayErr
             match subcommand.as_str() {
                 "check" => run_check(&ryo_root, &selection),
                 "audit" => run_audit(&ryo_root, &selection),
-                _ => run_verify(&ryo_root, &selection),
+                "verify" => run_verify(&ryo_root, &selection),
+                _ => run_callgrind(&ryo_root, &selection),
             }
         }
         "baseline" => {
@@ -1170,7 +1644,7 @@ pub fn run_cli(args: impl IntoIterator<Item = OsString>) -> Result<(), ReplayErr
         "verify-report" => run_verify_report_cli(iter),
         "inventory" => run_inventory_cli(iter),
         other => Err(ReplayError::new(format!(
-            "unknown subcommand '{other}'; expected check, audit, verify, baseline, tool-deps, verify-report, or inventory"
+            "unknown subcommand '{other}'; expected check, audit, verify, baseline, callgrind, tool-deps, verify-report, or inventory"
         ))),
     }
 }

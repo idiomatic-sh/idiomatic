@@ -203,7 +203,7 @@ def test_docs_only_asymptote_locks_and_unrelated_edits_skip_nextest_cleanly(tmp_
         ["projects/ryo/docs/architecture.md"],
         ["projects/ryo/LICENSE", "projects/ryo/CHANGELOG.md"],
         ["projects/ryo/.asymptote/operations/03c3896695a8e27bc0de857557b2c84ae7217c3232d53672564406822d1c5b48.lock"],
-        ["tools/perf/e2e-gate/e2e-gate.py"],
+        ["tools/perf/e2e-gate/runner/src/gate.rs"],
         ["projects/tastemaker/cli/src/main.rs"],
     ):
         selection = affected.select_targets(graph, tmp_path, ignored)
