@@ -5,6 +5,8 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use ryo_engine::missing::interface::MissingServicePort as _;
 use ryo_language::author::types::{FilePath, RootPath};
+#[cfg(unix)]
+use std::io::{Error as IoError, ErrorKind};
 use std::path::PathBuf;
 
 /// Input case for `run::connections::connect()`.
@@ -96,6 +98,18 @@ fn subject(input: Input) -> Result<Value, Failure> {
                 let alias_escape = dir.path().join("alias_link");
                 std::os::unix::fs::symlink("alias/../outside/file", &alias_escape)
                     .map_err(|_err| "alias escape symlink failed")?;
+                let missing_escape = dir.path().join("missing_escape");
+                std::os::unix::fs::symlink("missing/../escape_link.rs", &missing_escape)
+                    .map_err(|_err| "missing escape symlink failed")?;
+                let regular_file = dir.path().join("regular_file.rs");
+                std::fs::write(&regular_file, "fn main() {}")
+                    .map_err(|_err| "write regular file failed")?;
+                let other_file = dir.path().join("other.rs");
+                std::fs::write(&other_file, "fn other() {}")
+                    .map_err(|_err| "write other file failed")?;
+                let regular_traverse = dir.path().join("regular_traverse");
+                std::os::unix::fs::symlink("regular_file.rs/../other.rs", &regular_traverse)
+                    .map_err(|_err| "regular traverse symlink failed")?;
                 let file_msg = MissingContributionService::disk()
                     .missing_contribution(&root, &FilePath::from(String::from("escape_link.rs")));
                 let dir_msg = MissingContributionService::disk().missing_contribution(
@@ -108,11 +122,19 @@ fn subject(input: Input) -> Result<Value, Failure> {
                     .missing_contribution(&root, &FilePath::from(String::from("root_dangling")));
                 let alias_escape_msg = MissingContributionService::disk()
                     .missing_contribution(&root, &FilePath::from(String::from("alias_link")));
+                let missing_escape_msg = MissingContributionService::disk()
+                    .missing_contribution(&root, &FilePath::from(String::from("missing_escape")));
+                let regular_traverse_msg = MissingContributionService::disk()
+                    .missing_contribution(&root, &FilePath::from(String::from("regular_traverse")));
+                let expected_not_dir = IoError::from(ErrorKind::NotADirectory).to_string();
                 file_msg.as_ref().contains("escapes")
                     && dir_msg.as_ref().contains("escapes")
                     && dangling_inside_msg.as_ref().contains("escapes")
                     && dangling_root_msg.as_ref().contains("escapes")
                     && alias_escape_msg.as_ref().contains("escapes")
+                    && missing_escape_msg.as_ref() != "cannot read the file"
+                    && !missing_escape_msg.as_ref().contains("escapes")
+                    && regular_traverse_msg.as_ref() == expected_not_dir
             };
             #[cfg(not(unix))]
             let symlink_escape_ok = true;

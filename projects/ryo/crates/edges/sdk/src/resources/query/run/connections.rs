@@ -9,7 +9,7 @@ use ryo_table::table::types::Count;
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::ErrorKind;
+use std::io::{Error as IoError, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 
 /// Queries the host's available logical parallelism, defaulting to `1` if unavailable.
@@ -149,13 +149,14 @@ enum QueueStep {
     Normal(OsString),
 }
 
-/// Whether the component walker has crossed into a non-existent suffix beneath `canonical_root`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ExistenceState {
-    /// All resolved components so far exist on disk.
-    Existing,
-    /// A missing component was reached; remaining steps are checked strictly against `canonical_root`.
-    Missing,
+/// Outcome of strict POSIX symlink-resolving traversal beneath `canonical_root`.
+enum ResolveOutcome {
+    /// Resolved path (or its first missing component) stays strictly beneath `canonical_root`.
+    Contained(PathBuf),
+    /// Traversal attempted to step past a non-directory entry (POSIX `ENOTDIR`).
+    NotADirectory,
+    /// Traversal escaped `canonical_root`, exceeded symlink hops, or failed metadata checks.
+    Escapes,
 }
 
 /// Prepends all relative components of `path` onto the front of `queue` in forward traversal order.
@@ -199,59 +200,60 @@ fn expand_symlink_target(
     PathContainment::Escapes
 }
 
-/// Resolves `rel_path` beneath `canonical_root` using a POSIX component-queue walker that expands
-/// every symlink before evaluating subsequent `..` segments, returning `None` if any step escapes
-/// `canonical_root`, exceeds [`MAX_SYMLINK_HOPS`], or encounters a non-`NotFound` metadata error.
-fn resolve_contained_path(canonical_root: &Path, rel_path: &Path) -> Option<PathBuf> {
+/// Resolves `rel_path` beneath `canonical_root` using strict POSIX component-by-component traversal:
+/// expands symlinks before evaluating subsequent `..`, stops immediately on the first missing
+/// component (never traversing `missing/..`), and stops immediately with `NotADirectory` when
+/// stepping past a non-directory entry (`file/..`, `file/.`, `file/sub`).
+fn resolve_contained_path(canonical_root: &Path, rel_path: &Path) -> ResolveOutcome {
     let mut queue = VecDeque::new();
     if prepend_relative_steps(&mut queue, rel_path) == PathContainment::Escapes {
-        return None;
+        return ResolveOutcome::Escapes;
     }
     let mut current = canonical_root.to_path_buf();
-    let mut existence = ExistenceState::Existing;
     let mut hops = 0_usize;
     while let Some(step) = queue.pop_front() {
         match step {
             QueueStep::CurDir => {}
             QueueStep::ParentDir => {
                 if !current.pop() || !current.starts_with(canonical_root) {
-                    return None;
+                    return ResolveOutcome::Escapes;
                 }
             }
             QueueStep::Normal(segment) => {
                 current.push(&segment);
-                if existence == ExistenceState::Existing {
-                    match std::fs::symlink_metadata(&current) {
-                        Ok(meta) if meta.file_type().is_symlink() => {
-                            hops = hops.saturating_add(1_usize);
-                            if hops > MAX_SYMLINK_HOPS {
-                                return None;
-                            }
-                            let Ok(target) = std::fs::read_link(&current) else {
-                                return None;
-                            };
-                            let _popped = current.pop();
-                            if expand_symlink_target(
-                                canonical_root,
-                                &mut current,
-                                &mut queue,
-                                &target,
-                            ) == PathContainment::Escapes
-                            {
-                                return None;
-                            }
+                match std::fs::symlink_metadata(&current) {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        hops = hops.saturating_add(1_usize);
+                        if hops > MAX_SYMLINK_HOPS {
+                            return ResolveOutcome::Escapes;
                         }
-                        Ok(_) => {}
-                        Err(err) if err.kind() == ErrorKind::NotFound => {
-                            existence = ExistenceState::Missing;
+                        let Ok(target) = std::fs::read_link(&current) else {
+                            return ResolveOutcome::Escapes;
+                        };
+                        let _popped = current.pop();
+                        if expand_symlink_target(canonical_root, &mut current, &mut queue, &target)
+                            == PathContainment::Escapes
+                        {
+                            return ResolveOutcome::Escapes;
                         }
-                        Err(_) => return None,
                     }
+                    Ok(meta) if !meta.file_type().is_dir() && !queue.is_empty() => {
+                        return ResolveOutcome::NotADirectory;
+                    }
+                    Ok(_) => {}
+                    Err(err) if err.kind() == ErrorKind::NotFound => {
+                        return ResolveOutcome::Contained(current);
+                    }
+                    Err(_) => return ResolveOutcome::Escapes,
                 }
             }
         }
     }
-    current.starts_with(canonical_root).then_some(current)
+    if current.starts_with(canonical_root) {
+        ResolveOutcome::Contained(current)
+    } else {
+        ResolveOutcome::Escapes
+    }
 }
 
 impl MissingServicePort for MissingContributionService {
@@ -267,12 +269,15 @@ impl MissingServicePort for MissingContributionService {
         let Ok(canonical_root) = std::fs::canonicalize(root_str) else {
             return ToolMessage::from(PATH_ESCAPES_ROOT_MESSAGE.to_owned());
         };
-        let Some(resolved) = resolve_contained_path(&canonical_root, rel_path) else {
-            return ToolMessage::from(PATH_ESCAPES_ROOT_MESSAGE.to_owned());
-        };
-        match File::open(&resolved) {
-            Ok(_) => ToolMessage::from(CANNOT_READ_FILE_MESSAGE.to_owned()),
-            Err(error) => ToolMessage::from(error.to_string()),
+        match resolve_contained_path(&canonical_root, rel_path) {
+            ResolveOutcome::Contained(resolved) => match File::open(&resolved) {
+                Ok(_) => ToolMessage::from(CANNOT_READ_FILE_MESSAGE.to_owned()),
+                Err(error) => ToolMessage::from(error.to_string()),
+            },
+            ResolveOutcome::NotADirectory => {
+                ToolMessage::from(IoError::from(ErrorKind::NotADirectory).to_string())
+            }
+            ResolveOutcome::Escapes => ToolMessage::from(PATH_ESCAPES_ROOT_MESSAGE.to_owned()),
         }
     }
 }

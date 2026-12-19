@@ -447,15 +447,23 @@ fn eval_unidentified_build() -> Result<PolicyValue, PolicyFailure> {
         .write(&mut rendered_bytes)
         .map_err(|_err| "write session report failed")?;
     let rendered = String::from_utf8(rendered_bytes.0).map_err(|_err| "non-utf8 session report")?;
+    let has_exact_failed_calls = rendered.lines().any(|line| {
+        line.starts_with("CHECK_SESSION live ")
+            && line
+                .split_whitespace()
+                .any(|token| token == "failed_calls=2")
+    });
     let unanswered_lines: Vec<&str> = rendered
         .lines()
         .filter(|line| line.starts_with("UNANSWERED\t"))
         .collect();
-    if !(rendered.contains("failed_calls=2")
-        && unanswered_lines.len() == 1_usize
-        && unanswered_lines[0].starts_with("UNANSWERED\t2\t")
-        && unanswered_lines[0].contains("missing binary build id"))
-    {
+    let expected_unanswered = format!(
+        "UNANSWERED\t2\t{}",
+        CoreQueryError::Execution {
+            reason: String::from("missing binary build id"),
+        }
+    );
+    if !(has_exact_failed_calls && unanswered_lines == vec![expected_unanswered.as_str()]) {
         return Err(
             "unidentified build-ID refusal did not record exact failed_calls=2 and single reason",
         );
