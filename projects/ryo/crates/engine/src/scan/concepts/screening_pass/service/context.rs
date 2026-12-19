@@ -10,8 +10,8 @@ use crate::scan::concepts::upfront_fill::types::{GroupRuleEntry, UpfrontFillCont
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::{FileBytes, FileLanguage, FileRead, HostSource, ScanFile};
 use crate::screen::types::{
-    Completeness, NonAsciiBareWord, ParseRecovery, PositionWords, ProjectionCoverage, ScreenDemand,
-    ScreenResults, Verdict,
+    Completeness, DeferredExclusion, NonAsciiBareWord, ParseRecovery, PositionWords,
+    ProjectionCoverage, ScreenDemand, ScreenResults, ScreenScratch, Verdict,
 };
 use ryo_language::NameText;
 use ryo_language::author::types::SyntaxCompleteness;
@@ -163,11 +163,16 @@ pub(super) fn surviving_word_demand(
     group: &PreparedGroup,
     entries: &[GroupRuleEntry],
     verdicts: &[Verdict],
+    scratch: &ScreenScratch,
+    has_partials: Presence,
 ) -> Option<WordProjectionMode> {
     let mut needs_words = false;
     let mut needs_intern = can_find_only(group) == Presence::Absent;
     for (entry, &verdict) in entries.iter().zip(verdicts.iter()) {
-        if verdict == Verdict::Skip {
+        if verdict == Verdict::Skip
+            || (has_partials == Presence::Absent
+                && DeferredExclusion::from((scratch, entry.binding)).0 == Presence::Present)
+        {
             continue;
         }
         let gate_needs_words = BoundGateReadsView::from((&group.bound, entry.binding))

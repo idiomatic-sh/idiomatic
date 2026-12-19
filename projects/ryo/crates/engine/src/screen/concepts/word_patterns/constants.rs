@@ -23,3 +23,6 @@ pub(crate) const CLASS_OPEN: char = '[';
 
 /// Closing bracket of a glob character class.
 pub(crate) const CLASS_CLOSE: char = ']';
+
+/// Maximum number of vocabulary entries materialized from a compiled kind/field pattern.
+pub(crate) const MAX_VOCAB_PATTERN_MATCHES: usize = 64_usize;

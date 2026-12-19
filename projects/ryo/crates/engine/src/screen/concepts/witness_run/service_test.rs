@@ -349,7 +349,17 @@ fn fixture_screens() -> Screens {
         nodes: kind_dom,
         guard: NEED_EMPTY,
         facts: Box::new([]),
-        columns: vec![LocationColumn::File, LocationColumn::Span].into_boxed_slice(),
+        columns: vec![
+            crate::screen::concepts::exact::types::ExactOutputColumn::Location(
+                LocationColumn::File,
+            ),
+            crate::screen::concepts::exact::types::ExactOutputColumn::Location(
+                LocationColumn::Span,
+            ),
+        ]
+        .into_boxed_slice(),
+        location_columns: Some(vec![LocationColumn::File, LocationColumn::Span].into_boxed_slice()),
+        distinct: Presence::Absent,
     });
     let _old1 = state.by_binding.insert(
         BindingNumber(Count::from(1_usize)),

@@ -651,6 +651,7 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
             | ScreenDomain::Kind(_)
             | ScreenDomain::Field(_)
             | ScreenDomain::Text(_)
+            | ScreenDomain::NonEmptyText
             | ScreenDomain::TextMatching { .. }
             | ScreenDomain::Both { .. }
             | ScreenDomain::Either { .. }

@@ -1,9 +1,10 @@
 //! Requirement extraction, clause atom binding, and per-file contents-pass evaluation service.
 use super::constants::CLAUSE_CAP;
 use super::types::{
-    BindingClausePlan, BoundShapeClause, BoundWordClause, ClauseAnswer, ClauseList, ClauseSpelling,
-    ClauseTable, CutStatus, EarlyRetireEligibility, FieldProjectionState, FieldWordKey,
-    FileClauseState, FileStamp, RawClause, UnsatisfiableFlag, WordClauseOrigin,
+    BindingClausePlan, BoundShapeClause, BoundWordClause, ClauseAnswer, ClauseId, ClauseList,
+    ClauseSpelling, ClauseTable, CutStatus, EarlyRetireEligibility, ExclusionCheck,
+    FieldProjectionState, FieldWordKey, FileClauseState, FileStamp, RawClause, UnsatisfiableFlag,
+    WordClauseOrigin,
 };
 use crate::screen::concepts::clause_evaluation::interface::ClauseEvaluationServicePort;
 use crate::screen::concepts::clauses::interface::ClausesServicePort;
@@ -399,19 +400,6 @@ impl<I: Instruments, F: ScreenFileServicePort> ClauseEvaluationServicePort
         }
     }
 
-    /// Evaluates one shape clause, entering `screen.contents.populate` if field projection runs.
-    fn shape_clause_missing(&mut self, clause: &BoundShapeClause) -> ClauseAnswer {
-        if self.clause_needs_field_load(clause) == Presence::Present {
-            let pop_start = self
-                .owner
-                .instruments
-                .enter(ScreenPoint::ContentsPopulate.into());
-            self.project_present_fields();
-            self.owner.instruments.leave(pop_start, &[]);
-        }
-        self.eval_shape_clause_loaded(clause)
-    }
-
     /// Executes the instrumented contents pass over `bindings`, returning the count left `Run`.
     fn run_contents_pass(
         &mut self,
@@ -423,6 +411,7 @@ impl<I: Instruments, F: ScreenFileServicePort> ClauseEvaluationServicePort
         self.reset_contents_scratch(clause_table);
         let file = self.file;
         let partials = file.read_in_part();
+        let parse = file.parse();
         let mut survivors = 0_usize;
 
         for (&binding, verdict) in bindings.iter().zip(verdicts.iter_mut()) {
@@ -431,41 +420,105 @@ impl<I: Instruments, F: ScreenFileServicePort> ClauseEvaluationServicePort
                 survivors = survivors.saturating_add(1_usize);
                 continue;
             };
-            if plan.cut == CutStatus::Cut
+            if plan.cut == CutStatus::ProjectOnly
                 || plan.filled_reads.iter().any(|rel| partials.contains(rel))
             {
                 *verdict = Verdict::Run;
                 survivors = survivors.saturating_add(1_usize);
                 continue;
             }
-            let shape_excluded = plan.unsatisfiable == UnsatisfiableFlag::Unsatisfiable
-                || plan.shape_clauses.iter().any(|&cid| {
-                    clause_table.shape_clauses.get(cid.0).is_some_and(|clause| {
-                        self.shape_clause_missing(clause) == ClauseAnswer::Missing
-                    })
-                });
-            let excluded = if shape_excluded
-                || plan.word_clauses.iter().any(|&cid| {
-                    clause_table.word_clauses.get(cid.0).is_some_and(|clause| {
-                        self.word_clause_missing(clause) == ClauseAnswer::Missing
-                    })
-                }) {
+            let outcome = match self.check_binding_plan(clause_table, plan) {
+                ExclusionCheck::NeedsFields => {
+                    let pop_start = self
+                        .owner
+                        .instruments
+                        .enter(ScreenPoint::ContentsPopulate.into());
+                    self.project_present_fields();
+                    self.owner.instruments.leave(pop_start, &[]);
+                    self.check_binding_plan(clause_table, plan)
+                }
+                other @ (ExclusionCheck::Excluded | ExclusionCheck::Survived) => other,
+            };
+            let excluded = if outcome == ExclusionCheck::Excluded {
                 Presence::Present
             } else {
                 Presence::Absent
             };
-            if self.record_binding_verdict(
-                binding,
-                plan,
-                excluded,
-                self.file.parse(),
-                &partials,
-                verdict,
-            ) == Presence::Present
+            if self.record_binding_verdict(binding, plan, excluded, parse, &partials, verdict)
+                == Presence::Present
             {
                 survivors = survivors.saturating_add(1_usize);
             }
         }
         Count::from(survivors)
+    }
+}
+
+impl<I: Instruments, F: ScreenFileServicePort> ClausesSessionWriter<'_, ClausesService<I>, F> {
+    /// Evaluates one clause set against `self.file`, requesting field projection lazily only when needed.
+    fn check_clause_set(
+        &mut self,
+        table: &ClauseTable,
+        unsat: UnsatisfiableFlag,
+        shapes: &[ClauseId],
+        words: &[ClauseId],
+    ) -> ExclusionCheck {
+        if unsat == UnsatisfiableFlag::Unsatisfiable {
+            return ExclusionCheck::Excluded;
+        }
+        for &cid in shapes {
+            if let Some(clause) = table.shape_clauses.get(cid.0) {
+                if self.clause_needs_field_load(clause) == Presence::Present {
+                    return ExclusionCheck::NeedsFields;
+                }
+                if self.eval_shape_clause_loaded(clause) == ClauseAnswer::Missing {
+                    return ExclusionCheck::Excluded;
+                }
+            }
+        }
+        if words.iter().any(|&cid| {
+            table
+                .word_clauses
+                .get(cid.0)
+                .is_some_and(|clause| self.word_clause_missing(clause) == ClauseAnswer::Missing)
+        }) {
+            ExclusionCheck::Excluded
+        } else {
+            ExclusionCheck::Survived
+        }
+    }
+
+    /// Evaluates whether `plan` is proved excluded on `self.file`, or requests lazy field projection.
+    fn check_binding_plan(
+        &mut self,
+        table: &ClauseTable,
+        plan: &BindingClausePlan,
+    ) -> ExclusionCheck {
+        match plan.cut {
+            CutStatus::ProjectOnly => ExclusionCheck::Survived,
+            CutStatus::FileLocal => self.check_clause_set(
+                table,
+                plan.unsatisfiable,
+                &plan.shape_clauses,
+                &plan.word_clauses,
+            ),
+            CutStatus::Split if plan.crossings.is_empty() => ExclusionCheck::Survived,
+            CutStatus::Split => {
+                for crossing in &plan.crossings {
+                    match self.check_clause_set(
+                        table,
+                        crossing.unsatisfiable,
+                        &crossing.shape_clauses,
+                        &crossing.word_clauses,
+                    ) {
+                        ExclusionCheck::Excluded => {}
+                        other @ (ExclusionCheck::Survived | ExclusionCheck::NeedsFields) => {
+                            return other;
+                        }
+                    }
+                }
+                ExclusionCheck::Excluded
+            }
+        }
     }
 }

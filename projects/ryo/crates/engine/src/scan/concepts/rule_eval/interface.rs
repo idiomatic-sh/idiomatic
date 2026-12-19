@@ -13,6 +13,7 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextLookup};
 use ryo_table::table::types::{ByteSpan, Position};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::types::FileColumns;
 
 /// Select the scoped node evaluator at scan construction. A worker must be
@@ -25,8 +26,12 @@ where
     type Classifier: CompletenessServicePort;
     /// The same answer policy is shared by computed and certified rows.
     type Publisher: AnswersServicePort;
+    /// Tree lookup resolving parser-decoded token spellings for certified publication.
+    type TreeLookup: TreeLookupServicePort;
     /// Borrow the worker's preselected publisher.
     fn publisher(&self) -> &Self::Publisher;
+    /// Borrow the worker's preselected tree lookup.
+    fn tree_lookup(&self) -> &Self::TreeLookup;
     /// Classify declared partials with the same policy as lazy fills.
     fn classifier(&self) -> &Self::Classifier;
     /// Resolve a crossing key in this worker's dictionary.

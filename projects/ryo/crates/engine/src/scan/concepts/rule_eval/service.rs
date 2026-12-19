@@ -416,9 +416,14 @@ where
 {
     type Classifier = Policy;
     type Publisher = Answers;
+    type TreeLookup = W::Lookup;
 
     fn publisher(&self) -> &Answers {
         &self.answers
+    }
+
+    fn tree_lookup(&self) -> &Self::TreeLookup {
+        self.catalog_words.lookup()
     }
 
     fn classifier(&self) -> &Policy {

@@ -47,7 +47,9 @@ fn domain_needs_word_intern(
         }
     } else {
         match program.domains.get(domain_id.0) {
-            Some(ScreenDomain::TextMatching { .. }) => InternNeedState::NeedsIntern,
+            Some(ScreenDomain::TextMatching { .. } | ScreenDomain::NonEmptyText) => {
+                InternNeedState::NeedsIntern
+            }
             Some(ScreenDomain::Text(spelling)) if spelling.0.is_empty() => {
                 InternNeedState::NeedsIntern
             }
@@ -161,8 +163,10 @@ impl<I: Instruments> RootsServicePort for RootsService<I> {
         bindings: &[AdmittedBinding],
     ) -> FxHashSet<BindingNumber> {
         let has_pattern_need = program.domains.iter().any(|domain| {
-            matches!(domain, ScreenDomain::TextMatching { .. })
-                || matches!(domain, ScreenDomain::Text(spelling) if spelling.0.is_empty())
+            matches!(
+                domain,
+                ScreenDomain::TextMatching { .. } | ScreenDomain::NonEmptyText
+            ) || matches!(domain, ScreenDomain::Text(spelling) if spelling.0.is_empty())
         }) || program
             .needs
             .iter()

@@ -1,8 +1,8 @@
 //! Witness algebra types, compiled witness program, and per-binding root plans.
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::exact::types::ExactColumn;
-use crate::screen::concepts::exact::types::LocationColumn;
-use crate::screen::concepts::exact::types::RowDerivation;
+use crate::screen::concepts::exact::types::{
+    ExactColumn, ExactOutputColumn, LocationColumn, RowDerivation,
+};
 use crate::screen::concepts::word_patterns::types::{CompiledPattern, PatternKey, PatternText};
 use rustc_hash::FxHashMap;
 use ryo_language::connection::concepts::vocabulary::types::DeclaredColumn;
@@ -19,6 +19,7 @@ use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::{FieldCode, KindBits, Presence};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Scope identifier tagging a worker cache slot for one `WitnessProgram`.
@@ -152,6 +153,8 @@ pub enum ScreenDomain {
     Field(FieldCode),
     /// Nodes whose projected word matches a literal spelling resolved via `ScreenFileServicePort::find`.
     Text(PatternText),
+    /// Nodes whose projected source text is non-empty (`text != ""`).
+    NonEmptyText,
     /// Nodes whose projected word satisfies a compiled pattern.
     TextMatching {
         /// Pattern slot in `WitnessProgram`.
@@ -317,8 +320,13 @@ pub struct RootCertificate {
     pub guard: NeedId,
     /// Fact slots that must be complete for the certificate to hold.
     pub facts: Box<[FactSlot]>,
-    /// Location columns emitted by this certified output.
-    pub columns: Box<[LocationColumn]>,
+    /// Output columns emitted by this certified output (`Location`, `NodeKind`, `NodeText`, or `Constant`).
+    pub columns: Box<[ExactOutputColumn]>,
+    /// Pure location-only slice populated when every column is `ExactOutputColumn::Location`.
+    pub location_columns: Option<Box<[LocationColumn]>>,
+    /// `Present` when an upstream `Project` or distinct `Select` dropped node identity and requires
+    /// encounter-order row deduplication under `RowKeeping::EveryRow`.
+    pub distinct: Presence,
 }
 
 /// Single-origin domain root tracked for a cut binding's crossing input.
@@ -360,6 +368,8 @@ pub struct WitnessProgram {
     pub(crate) patterns: Vec<CompiledPattern>,
     /// Prepared root need for each registered target, indexed by [`RootIndex`].
     pub(crate) roots: Vec<NeedId>,
+    /// Monotone syntax-only upper-bound need for each root in `roots` (touches zero fact relations).
+    pub(crate) root_syntax_bounds: Vec<NeedId>,
     /// Certified exact outputs sorted by [`RootIndex`].
     pub(crate) exact: Vec<RootCertificate>,
     /// Optional lazy neighbor edge per [`DomainId`].
@@ -398,9 +408,9 @@ pub struct CompileTarget {
     /// Offered availability, expansions, and absence per catalog relation.
     pub offers: FxHashMap<Relation, TargetOffer>,
     /// Grammar kind names mapped to their `KindBits` codes for this target language.
-    pub kinds: FxHashMap<PatternText, KindBits>,
+    pub kinds: BTreeMap<PatternText, KindBits>,
     /// Grammar field names mapped to their `FieldCode`s for this target language.
-    pub fields: FxHashMap<PatternText, FieldCode>,
+    pub fields: BTreeMap<PatternText, FieldCode>,
 }
 
 /// Compiled fault-free emptiness guard for a deferred RHS subgraph (such as `Antijoin` right).
@@ -421,10 +431,12 @@ pub struct ExactRowState {
     pub guard: NeedId,
     /// Additional catalog fact slots required complete for guarded certification.
     pub extra_facts: Box<[FactSlot]>,
-    /// Per-column location provenance in output column order (shared across memo clones).
+    /// Per-column provenance in output column order (shared across memo clones).
     pub columns: Arc<[ExactColumn]>,
-    /// Whether any non-location column is still present in the row.
+    /// Whether any non-certifiable column is still present in the row.
     pub derivation: RowDerivation,
+    /// Whether an upstream distinct `Project` or `Select` dropped node identity.
+    pub distinct: Presence,
 }
 
 /// Output column pair `(parent, child)` carried by an own-tree `syntax-child` edge node.
@@ -443,6 +455,8 @@ pub struct NodeWitness {
     pub(crate) domain: DomainId,
     /// Output column described by `domain`, when known.
     pub(crate) domain_column: Option<ColumnNumber>,
+    /// Own-tree `Elements` anchor column surviving when `domain_column` was projected away.
+    pub(crate) anchor_column: Option<ColumnNumber>,
     /// Own-tree `(parent, child)` column pair when this node carries direct `syntax-child` edges.
     pub(crate) edge_columns: Option<EdgeColumns>,
     /// File need that must hold for this step to emit any row.

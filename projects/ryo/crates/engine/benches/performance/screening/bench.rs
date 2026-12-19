@@ -21,6 +21,7 @@ use ryo_engine::screen::concepts::exact::types::ColumnProvenance;
 use ryo_engine::screen::concepts::exact::types::DomainColumnAlignment;
 use ryo_engine::screen::concepts::exact::types::FactKeyColumn;
 use ryo_engine::screen::concepts::exact::types::LocationColumn;
+use ryo_engine::screen::concepts::exact::types::NodeColumnAnchor;
 use ryo_engine::screen::concepts::exact::types::Proof;
 use ryo_engine::screen::concepts::exact::types::SourceColumnInfo;
 use ryo_engine::screen::concepts::fact_words::interface::{
@@ -389,7 +390,10 @@ where
             node,
             input,
             name,
-            ColumnNumber::from(0_u32),
+            NodeColumnAnchor {
+                domain: Some(ColumnNumber::from(0_u32)),
+                anchor: None,
+            },
             &offers,
         ) != DomainColumnAlignment::Different
     {
@@ -506,7 +510,7 @@ fn verify_projections(
                 "location projection must produce a certificate",
             ));
         };
-        if certificate.columns.as_ref() != expected
+        if certificate.location_columns.as_deref() != Some(&expected)
             || certificate.nodes != DOMAIN_EMPTY
             || !certificate.facts.is_empty()
         {

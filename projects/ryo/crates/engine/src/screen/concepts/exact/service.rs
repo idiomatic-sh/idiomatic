@@ -1,20 +1,22 @@
 // ignore: idiomatic.arch/file-length - Cohesive exact-certificate derivation, column provenance tracing, and rule clause extraction service.
 //! Exact-certificate derivation and catalog-backed column provenance analysis.
-use super::constants::{EMPTY_NAME, INLINE_EXACT_COLUMNS, INLINE_WORD_CLASSIFY_CAP};
+use super::constants::{EMPTY_NAME, INLINE_WORD_CLASSIFY_CAP};
 use super::interface::{
     BindingRequirementsServicePort, ColumnAnalysisServicePort, ExactRowsServicePort,
     ExactServicePort, ProjectExactServicePort, RelationFactsServicePort, SourceMetadataServicePort,
 };
 use super::types::ExactColumnsBuf;
 use super::types::{
-    CollectedClauses, ColumnProvenance, DomainColumnAlignment, ExactColumn, ExactField,
-    ExactPolicies, FactKeyColumn, LocationColumn, Proof, RowDerivation, SourceColumnInfo,
-    TreeDepth,
+    CollectedClauses, ColumnProvenance, DomainColumnAlignment, ExactColumn, ExactConstant,
+    ExactField, ExactFlag, ExactOutputColumn, ExactPolicies, FactKeyColumn, LocationColumn,
+    NodeColumnAnchor, Proof, RowDerivation, SourceColumnInfo, TreeDepth,
 };
 use crate::screen::concepts::clauses::constants::{FIELD_PREFIX, KIND_PREFIX};
 use crate::screen::concepts::compile::constants::{DOMAIN_ANY, NEED_EMPTY};
 use crate::screen::concepts::compile::types::CertificateFacts;
 use crate::screen::concepts::compile::types::FactAvailability;
+use crate::screen::concepts::word_patterns::types::PatternText;
+use crate::screen::constants::{FLAG_FALSE_BYTES, FLAG_TRUE_BYTES};
 use crate::screen::types::{Availability, ScreenLanguage};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 
@@ -48,11 +50,12 @@ use ryo_language::connection::concepts::vocabulary::types::DeclaredColumn;
 use ryo_language::connection::concepts::vocabulary::types::SegmentSeparator;
 use ryo_language::connection::concepts::vocabulary::types::Spelling;
 use ryo_language::connection::concepts::vocabulary::types::WordForm;
-use ryo_operators::compare::types::Function;
+use ryo_operators::compare::types::{Function, PlanConstant, PlanExpression, PlanNumber};
+use ryo_operators::operands::types::SelectedColumns;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::OperatorName;
-use ryo_operators::prepare::types::BoundSource;
+use ryo_operators::prepare::types::{BoundSource, SelectCall};
 use ryo_operators::prepare::types::ColumnOrigin;
 use ryo_operators::prepare::types::Gate;
 use ryo_operators::prepare::types::InputNumber;
@@ -63,8 +66,11 @@ use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::prepare::types::StepTest;
 use ryo_operators::prepare::types::TreeForm;
 use ryo_operators::steps::types::PlanNodeId;
-use ryo_programs::bind::types::BoundPrograms;
-use ryo_programs::bind::types::BoundReadsView;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::partition::types::{Cut, RuleCut};
+use ryo_programs::bind::types::{
+    BoundCutView, BoundNodeView, BoundPlanView, BoundPrograms, BoundReadsView,
+};
 use ryo_programs::load::types::ProgramEmitView;
 use ryo_programs::load::types::ProgramPlanView;
 use ryo_programs::load::types::ProgramSymbolsView;
@@ -159,10 +165,10 @@ fn col_num_from_index(idx: Count) -> Option<ColumnNumber> {
 impl Default for ExactColumnsBuf {
     fn default() -> Self {
         Self {
-            inline: [ExactColumn {
+            inline: array::from_fn(|_| ExactColumn {
                 depth: TreeDepth(0_u8),
                 field: ExactField::Other,
-            }; INLINE_EXACT_COLUMNS],
+            }),
             inline_len: Count::from(0_usize),
             overflow: Vec::new(),
         }
@@ -188,15 +194,89 @@ impl ExactColumnsBuf {
     /// Finalizes the accumulated columns into a single shared `Arc<[ExactColumn]>`.
     fn into_arc(self) -> Arc<[ExactColumn]> {
         if self.overflow.is_empty() {
-            let slice = self
-                .inline
-                .get(..usize::from(self.inline_len))
-                .unwrap_or(&[]);
-            Arc::from(slice)
+            let len = usize::from(self.inline_len);
+            let collected: Vec<ExactColumn> = self.inline.into_iter().take(len).collect();
+            Arc::from(collected)
         } else {
             Arc::from(self.overflow)
         }
     }
+}
+
+/// Converts a `PlanConstant` into an [`ExactConstant`] matching `expected_kind`, returning `None`
+/// for non-scalar or faulting constants (`Fraction`, `List`, `Map`, `Absent`).
+fn exact_constant_from_plan_constant(
+    constant: &PlanConstant,
+    expected_kind: CellKind,
+) -> Option<ExactConstant> {
+    match (constant, expected_kind) {
+        (PlanConstant::Number(PlanNumber::Whole(n)), CellKind::Number) => {
+            Some(ExactConstant::Number(*n))
+        }
+        (PlanConstant::Text(text), CellKind::Flag) => {
+            let bytes = text.as_ref().as_bytes();
+            if bytes == FLAG_TRUE_BYTES {
+                Some(ExactConstant::Flag(ExactFlag::True))
+            } else if bytes == FLAG_FALSE_BYTES {
+                Some(ExactConstant::Flag(ExactFlag::False))
+            } else {
+                None
+            }
+        }
+        (PlanConstant::Text(text), CellKind::Symbol) => {
+            Some(ExactConstant::Symbol(PatternText(Box::from(text.as_ref()))))
+        }
+        (
+            PlanConstant::Number(_)
+            | PlanConstant::Text(_)
+            | PlanConstant::List(_)
+            | PlanConstant::Map(_)
+            | PlanConstant::Absent,
+            _,
+        ) => None,
+    }
+}
+
+/// Converts a constant `Select` item expression into an [`ExactConstant`] matching `expected_kind`.
+fn exact_constant_from_expr(
+    expr: &PlanExpression,
+    expected_kind: CellKind,
+) -> Option<ExactConstant> {
+    match expr {
+        PlanExpression::Number(PlanNumber::Whole(n)) if expected_kind == CellKind::Number => {
+            Some(ExactConstant::Number(*n))
+        }
+        PlanExpression::Literal(constant) => {
+            exact_constant_from_plan_constant(constant, expected_kind)
+        }
+        PlanExpression::And(_)
+        | PlanExpression::Call(_)
+        | PlanExpression::Column(_)
+        | PlanExpression::Compare(_)
+        | PlanExpression::In(_)
+        | PlanExpression::List(_)
+        | PlanExpression::Not(_)
+        | PlanExpression::NotIn(_)
+        | PlanExpression::Number(_)
+        | PlanExpression::Or(_) => None,
+    }
+}
+
+/// Resolves a `Select` item's constant value at `col_idx` when `node` is a listed `Select`.
+fn select_made_constant(
+    plan: &PreparedProgram,
+    node: PlanNodeId,
+    col_idx: Count,
+    expected_kind: CellKind,
+) -> Option<ExactConstant> {
+    let SelectCall::Select(select) = SelectCall::from(PreparedNode::from((plan, node)).call) else {
+        return None;
+    };
+    let SelectedColumns::Items(shared) = &select.columns else {
+        return None;
+    };
+    let item = shared.as_ref().get(usize::from(col_idx))?;
+    exact_constant_from_expr(&item.value, expected_kind)
 }
 
 /// Catalog-backed exact analysis for witness preparation and root certification.
@@ -238,6 +318,12 @@ fn tree_column(form: TreeForm, phys: ColumnNumber, kind: CellKind) -> Option<Exa
     let (depth, field) = match form {
         TreeForm::Elements if u32::from(phys) == TREE_ID_COLUMN => {
             (TreeDepth(0_u8), ExactField::Location(LocationColumn::Node))
+        }
+        TreeForm::Elements if u32::from(phys) == TREE_KIND_COLUMN => {
+            (TreeDepth(0_u8), ExactField::NodeKind)
+        }
+        TreeForm::Elements if u32::from(phys) == TREE_TEXT_COLUMN => {
+            (TreeDepth(0_u8), ExactField::NodeText)
         }
         TreeForm::Edges if u32::from(phys) == EDGE_PARENT_COLUMN => {
             (TreeDepth(1_u8), ExactField::Location(LocationColumn::Node))
@@ -313,6 +399,7 @@ where
             extra_facts: Box::new([]),
             columns: cols.into_arc(),
             derivation,
+            distinct: Presence::Absent,
         })
     }
 
@@ -366,6 +453,7 @@ where
             extra_facts: Box::new([]),
             columns: cols.into_arc(),
             derivation,
+            distinct: Presence::Absent,
         })
     }
 
@@ -399,7 +487,12 @@ where
                         .catalog
                         .covers_own_tree_for(*relation, expands)
                         == TreeCoverage::OwnTree;
-                    if !own_tree {
+                    let is_node_table = own_tree
+                        || matches!(
+                            self.policies.catalog.fact_form(*relation),
+                            FactForm::NodeTable(_)
+                        );
+                    if !is_node_table {
                         return None;
                     }
                     let physical =
@@ -609,16 +702,23 @@ where
                         .catalog
                         .covers_own_tree_for(*relation, expands)
                         == TreeCoverage::OwnTree;
-                    if own_tree {
-                        match Option::<ColumnNumber>::from(map_physical_column(columns, column)) {
-                            Some(phys) if phys == ColumnNumber::from(TREE_KIND_COLUMN) => {
-                                return ColumnProvenance::SyntaxKind;
-                            }
-                            Some(phys) if phys == ColumnNumber::from(TREE_TEXT_COLUMN) => {
-                                return ColumnProvenance::SourceText;
-                            }
-                            Some(_) | None => {}
+                    let is_node_table = own_tree
+                        || matches!(
+                            self.policies.catalog.fact_form(*relation),
+                            FactForm::NodeTable(_)
+                        );
+                    match Option::<ColumnNumber>::from(map_physical_column(columns, column)) {
+                        Some(phys)
+                            if is_node_table && phys == ColumnNumber::from(TREE_KIND_COLUMN) =>
+                        {
+                            return ColumnProvenance::SyntaxKind;
                         }
+                        Some(phys)
+                            if own_tree && phys == ColumnNumber::from(TREE_TEXT_COLUMN) =>
+                        {
+                            return ColumnProvenance::SourceText;
+                        }
+                        Some(_) | None => {}
                     }
                     return ColumnProvenance::Other;
                 }
@@ -636,7 +736,12 @@ where
                         .catalog
                         .covers_own_tree_for(*relation, expands)
                         == TreeCoverage::OwnTree;
-                    if own_tree
+                    let is_node_table = own_tree
+                        || matches!(
+                            self.policies.catalog.fact_form(*relation),
+                            FactForm::NodeTable(_)
+                        );
+                    if is_node_table
                         && Option::<ColumnNumber>::from(map_physical_column(columns, column))
                             == Some(ColumnNumber::from(EDGE_FIELD_COLUMN))
                     {
@@ -1168,15 +1273,15 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysisServicePor
         self.trace_provenance(plan, node, input, column, offers)
     }
 
-    /// Checks whether `test_column` and `domain_column` on `(node, input)` trace along the exact
-    /// same upstream branch path to the same own-tree node or edge row.
+    /// Checks whether `test_column` and `anchor` (`domain` or own-tree `Elements` fallback `anchor`)
+    /// on `(node, input)` trace along the exact same upstream branch path to the same own-tree row.
     fn domain_column_alignment(
         &self,
         plan: &PreparedProgram,
         node: PlanNodeId,
         input: InputNumber,
         test_column: ColumnNumber,
-        domain_column: ColumnNumber,
+        anchor: NodeColumnAnchor,
         offers: &FxHashMap<Relation, TargetOffer>,
     ) -> DomainColumnAlignment {
         let Some(test_origin) =
@@ -1184,27 +1289,47 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysisServicePor
         else {
             return DomainColumnAlignment::Different;
         };
-        let Some(dom_origin) =
-            self.trace_tree_column_origin(plan, node, input, domain_column, offers)
+        if let Some(dom_col) = anchor.domain {
+            let Some(dom_origin) =
+                self.trace_tree_column_origin(plan, node, input, dom_col, offers)
+            else {
+                return DomainColumnAlignment::Different;
+            };
+            if test_origin.form != dom_origin.form || test_origin.path != dom_origin.path {
+                return DomainColumnAlignment::Different;
+            }
+            return match test_origin.form {
+                TreeForm::Elements if dom_origin.physical == ColumnNumber::from(TREE_ID_COLUMN) => {
+                    DomainColumnAlignment::SameNode
+                }
+                TreeForm::Edges if dom_origin.physical == ColumnNumber::from(EDGE_CHILD_COLUMN) => {
+                    DomainColumnAlignment::SameNode
+                }
+                TreeForm::Edges
+                    if dom_origin.physical == ColumnNumber::from(EDGE_PARENT_COLUMN) =>
+                {
+                    DomainColumnAlignment::EdgeParent
+                }
+                TreeForm::Elements | TreeForm::Edges | TreeForm::Places | TreeForm::TokenLinks => {
+                    DomainColumnAlignment::Different
+                }
+            };
+        }
+        let Some(anchor_col) = anchor.anchor else {
+            return DomainColumnAlignment::Different;
+        };
+        let Some(anchor_origin) =
+            self.trace_tree_column_origin(plan, node, input, anchor_col, offers)
         else {
             return DomainColumnAlignment::Different;
         };
-        if test_origin.form != dom_origin.form || test_origin.path != dom_origin.path {
-            return DomainColumnAlignment::Different;
-        }
-        match test_origin.form {
-            TreeForm::Elements if dom_origin.physical == ColumnNumber::from(TREE_ID_COLUMN) => {
-                DomainColumnAlignment::SameNode
-            }
-            TreeForm::Edges if dom_origin.physical == ColumnNumber::from(EDGE_CHILD_COLUMN) => {
-                DomainColumnAlignment::SameNode
-            }
-            TreeForm::Edges if dom_origin.physical == ColumnNumber::from(EDGE_PARENT_COLUMN) => {
-                DomainColumnAlignment::EdgeParent
-            }
-            TreeForm::Elements | TreeForm::Edges | TreeForm::Places | TreeForm::TokenLinks => {
-                DomainColumnAlignment::Different
-            }
+        if test_origin.form == TreeForm::Elements
+            && anchor_origin.form == TreeForm::Elements
+            && test_origin.path == anchor_origin.path
+        {
+            DomainColumnAlignment::SameNode
+        } else {
+            DomainColumnAlignment::Different
         }
     }
 }
@@ -1258,6 +1383,77 @@ impl<P, W: SourceWordsServicePort> ExactRequirementsReader<'_, P, W> {
         let mut forms = vec![WordForm::NotIdentifier; word_count];
         self.classifier.classify(&names, &mut forms);
         build_filtered_requirements(raw, &forms)
+    }
+    /// Derives per-crossing unbound prerequisites for one `RuleCut::Split` binding.
+    ///
+    /// Returns an empty slice unless `split.crossing` is non-empty AND every single crossing has
+    /// at least one file-local shape or word clause (or is unsatisfiable).
+    fn derive_split_crossing_requirements(
+        &self,
+        programs: &Programs,
+        bound: &BoundPrograms,
+        binding: BindingNumber,
+        split: &Cut,
+        target: ScreenTarget<'_>,
+    ) -> Box<[RuleRequirements]>
+    where
+        P: RuleClausesServicePort,
+    {
+        let ScreenTarget::Claimed(language) = target else {
+            return Box::new([]);
+        };
+        if split.crossing.is_empty() {
+            return Box::new([]);
+        }
+        let plan = BoundPlanView::from(bound).0;
+        let symbols = ProgramSymbolsView::from(programs).0;
+        let offers = language_offers(language);
+        let ctx = ClauseCollectionInput {
+            plan,
+            symbols,
+            offers: &offers,
+            word_columns: language.word_columns,
+        };
+        let mut memo = FxHashMap::default();
+        let mut active = FxHashSet::default();
+        let mut out = Vec::with_capacity(split.crossing.len());
+        for crossing in &split.crossing {
+            let Ok(cross_node) = BoundNodeView::from((bound, binding, crossing.step)).0 else {
+                return Box::new([]);
+            };
+            let collected = self
+                .owner
+                .collect_rule_clauses(ctx, cross_node, &mut memo, &mut active);
+            if collected.shape.items.is_empty() && collected.words.items.is_empty() {
+                return Box::new([]);
+            }
+            let mut candidate_words: Vec<ClauseSpelling> = collected
+                .words
+                .items
+                .iter()
+                .flat_map(|clause| clause.0.iter().cloned())
+                .collect();
+            candidate_words.sort_unstable();
+            candidate_words.dedup();
+            let raw = RawRuleRequirements {
+                unfiltered: Arc::new(RuleRequirements {
+                    unsatisfiable: UnsatisfiableFlag::Satisfiable,
+                    shape: collected.shape,
+                    words: collected.words,
+                    word_origin: collected.word_origin,
+                }),
+                candidate_words: candidate_words.into_boxed_slice(),
+            };
+            let req = self.filter_word_clauses(&raw);
+            if req.unsatisfiable == UnsatisfiableFlag::Satisfiable
+                && req.shape.items.is_empty()
+                && req.words.items.is_empty()
+            {
+                return Box::new([]);
+            }
+            out.push((*req).clone());
+        }
+        out.into_boxed_slice()
     }
 }
 
@@ -1317,9 +1513,20 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments, W: SourceWordsServicePor
             if lookup.inserted == InsertionState::Inserted {
                 insertions = insertions.saturating_add(1_usize);
             }
+            let crossing_requirements = match BoundCutView::from((bound, entry.binding)).0 {
+                Ok(RuleCut::Split(split)) => self.derive_split_crossing_requirements(
+                    programs,
+                    bound,
+                    entry.binding,
+                    split,
+                    target,
+                ),
+                Ok(RuleCut::FileLocal | RuleCut::ProjectOnly) | Err(_) => Box::new([]),
+            };
             entries.push(DerivedBindingRequirements {
                 binding: entry.binding,
                 requirements: lookup.requirements,
+                crossing_requirements,
             });
         }
         self.owner.policies.instruments.leave(
@@ -1393,9 +1600,12 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRowsServicePort
         let Some(&parent_row) = input_rows.get(usize::from(single_input)) else {
             return Proof::Unproven;
         };
+        let call = PreparedNode::from((plan, node)).call;
+        let op_name = self.policies.operators.name(call);
         let shape_cols = Shape::as_ref(PreparedNode::from((plan, node)).shape);
         let mut cols = ExactColumnsBuf::default();
         let mut derivation = RowDerivation::Pure;
+        let mut has_depth0_node = false;
         for col_idx in 0_usize..shape_cols.len() {
             let Some(origin) = summary.columns.get(col_idx) else {
                 return Proof::Unproven;
@@ -1405,27 +1615,42 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRowsServicePort
                     let Ok(idx) = usize::try_from(u32::from(column)) else {
                         return Proof::Unproven;
                     };
-                    let Some(&projected) = parent_row.columns.get(idx) else {
+                    let Some(projected) = parent_row.columns.get(idx) else {
                         return Proof::Unproven;
                     };
-                    projected
+                    projected.clone()
                 }
                 ColumnOrigin::Input { .. } | ColumnOrigin::Made => ExactColumn {
                     depth: TreeDepth(0_u8),
                     field: ExactField::Other,
                 },
             };
+            if exact_col.depth == TreeDepth(0_u8)
+                && exact_col.field == ExactField::Location(LocationColumn::Node)
+            {
+                has_depth0_node = true;
+            }
             if exact_col.field == ExactField::Other {
                 derivation = RowDerivation::HasDerived;
             }
             cols.push(exact_col);
         }
+        let is_project = op_name == OperatorName::Project;
+        if is_project && !has_depth0_node && parent_row.guard != NEED_EMPTY {
+            return Proof::Unproven;
+        }
+        let distinct = if is_project && !has_depth0_node {
+            Presence::Present
+        } else {
+            parent_row.distinct
+        };
         Proof::Proven(ExactRowState {
             nodes: node_domain,
             guard: parent_row.guard,
             extra_facts: parent_row.extra_facts.clone(),
             columns: cols.into_arc(),
             derivation,
+            distinct,
         })
     }
 }
@@ -1433,7 +1658,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRowsServicePort
 impl<Cat, Op, I> ProjectExactServicePort for ExactService<ExactPolicies<Cat, Op, I>> {
     /// Projects exact row columns from a single surviving input side (`kept_input`) through
     /// `node`'s `summary.columns`, rejecting if any `Location` column would come from another input
-    /// or if a strict subset projection omits a depth-0 node identity column.
+    /// or if a strict subset projection omits a depth-0 node identity column when required.
     fn project_exact_from_input(
         &self,
         plan: &PreparedProgram,
@@ -1453,6 +1678,7 @@ impl<Cat, Op, I> ProjectExactServicePort for ExactService<ExactPolicies<Cat, Op,
         let mut cols = ExactColumnsBuf::default();
         let mut derivation = RowDerivation::Pure;
         let mut has_depth0_node = false;
+        let mut all_direct_cols = true;
         for (col_idx, shape_col) in shape_cols.iter().enumerate() {
             let Some(origin) = summary.columns.get(col_idx) else {
                 return Proof::Unproven;
@@ -1462,12 +1688,13 @@ impl<Cat, Op, I> ProjectExactServicePort for ExactService<ExactPolicies<Cat, Op,
                     let Ok(idx) = usize::try_from(u32::from(column)) else {
                         return Proof::Unproven;
                     };
-                    let Some(&projected) = parent_row.columns.get(idx) else {
+                    let Some(projected) = parent_row.columns.get(idx) else {
                         return Proof::Unproven;
                     };
-                    projected
+                    projected.clone()
                 }
                 ColumnOrigin::Input { .. } => {
+                    all_direct_cols = false;
                     // Reject if a Location column (File/Node/Span) is taken from a non-kept side.
                     if self.field_from_kind(shape_col.kind) != ExactField::Other {
                         return Proof::Unproven;
@@ -1477,10 +1704,22 @@ impl<Cat, Op, I> ProjectExactServicePort for ExactService<ExactPolicies<Cat, Op,
                         field: ExactField::Other,
                     }
                 }
-                ColumnOrigin::Made => ExactColumn {
-                    depth: TreeDepth(0_u8),
-                    field: ExactField::Other,
-                },
+                ColumnOrigin::Made => {
+                    all_direct_cols = false;
+                    if let Some(constant) =
+                        select_made_constant(plan, node, Count::from(col_idx), shape_col.kind)
+                    {
+                        ExactColumn {
+                            depth: TreeDepth(0_u8),
+                            field: ExactField::Constant(constant),
+                        }
+                    } else {
+                        ExactColumn {
+                            depth: TreeDepth(0_u8),
+                            field: ExactField::Other,
+                        }
+                    }
+                }
             };
             if exact_col.depth == TreeDepth(0_u8)
                 && exact_col.field == ExactField::Location(LocationColumn::Node)
@@ -1495,12 +1734,25 @@ impl<Cat, Op, I> ProjectExactServicePort for ExactService<ExactPolicies<Cat, Op,
         if require_node_id == Presence::Present && !has_depth0_node {
             return Proof::Unproven;
         }
+        let is_distinct_select = !has_depth0_node
+            && all_direct_cols
+            && shape_cols.len() < parent_row.columns.len()
+            && matches!(
+                SelectCall::from(PreparedNode::from((plan, node)).call),
+                SelectCall::Select(_)
+            );
+        let distinct = if is_distinct_select {
+            Presence::Present
+        } else {
+            parent_row.distinct
+        };
         Proof::Proven(ExactRowState {
             nodes: out_domain,
             guard,
             extra_facts,
             columns: cols.into_arc(),
             derivation,
+            distinct,
         })
     }
 
@@ -1516,12 +1768,15 @@ impl<Cat, Op, I> ProjectExactServicePort for ExactService<ExactPolicies<Cat, Op,
         guard: NeedId,
         extra_facts: Box<[FactSlot]>,
     ) -> Proof<ExactRowState> {
+        if inputs[0].distinct == Presence::Present || inputs[1].distinct == Presence::Present {
+            return Proof::Unproven;
+        }
         let summary = PreparedNode::from((plan, node)).summary;
         let shape_cols = Shape::as_ref(PreparedNode::from((plan, node)).shape);
         let mut cols = ExactColumnsBuf::default();
         let mut derivation = RowDerivation::Pure;
         let mut has_depth0_node = false;
-        for col_idx in 0_usize..shape_cols.len() {
+        for (col_idx, shape_col) in shape_cols.iter().enumerate() {
             let Some(origin) = summary.columns.get(col_idx) else {
                 return Proof::Unproven;
             };
@@ -1533,15 +1788,26 @@ impl<Cat, Op, I> ProjectExactServicePort for ExactService<ExactPolicies<Cat, Op,
                     let Ok(idx) = usize::try_from(u32::from(column)) else {
                         return Proof::Unproven;
                     };
-                    let Some(&projected) = parent.columns.get(idx) else {
+                    let Some(projected) = parent.columns.get(idx) else {
                         return Proof::Unproven;
                     };
-                    projected
+                    projected.clone()
                 }
-                ColumnOrigin::Made => ExactColumn {
-                    depth: TreeDepth(0_u8),
-                    field: ExactField::Other,
-                },
+                ColumnOrigin::Made => {
+                    if let Some(constant) =
+                        select_made_constant(plan, node, Count::from(col_idx), shape_col.kind)
+                    {
+                        ExactColumn {
+                            depth: TreeDepth(0_u8),
+                            field: ExactField::Constant(constant),
+                        }
+                    } else {
+                        ExactColumn {
+                            depth: TreeDepth(0_u8),
+                            field: ExactField::Other,
+                        }
+                    }
+                }
             };
             if exact_col.depth == TreeDepth(0_u8)
                 && exact_col.field == ExactField::Location(LocationColumn::Node)
@@ -1562,6 +1828,7 @@ impl<Cat, Op, I> ProjectExactServicePort for ExactService<ExactPolicies<Cat, Op,
             extra_facts,
             columns: cols.into_arc(),
             derivation,
+            distinct: Presence::Absent,
         })
     }
 }
@@ -1720,7 +1987,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactServicePort
     where
         Self: 'a,
         W: SourceWordsServicePort + 'a;
-    /// Finalizes a [`RootCertificate`] if `row` certifies pure depth-zero location columns.
+    /// Finalizes a [`RootCertificate`] if `row` certifies pure depth-zero output columns.
     fn build_certificate(
         &self,
         program: &WitnessProgram,
@@ -1731,22 +1998,37 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactServicePort
             return Proof::Unproven;
         }
         let mut columns = Vec::with_capacity(row.columns.len());
+        let mut locs = Vec::with_capacity(row.columns.len());
+        let mut all_locations = true;
         let mut has_file = false;
         let mut has_span = false;
         for col in row.columns.iter() {
             if col.depth != TreeDepth(0_u8) {
                 return Proof::Unproven;
             }
-            match col.field {
+            match &col.field {
                 ExactField::Location(loc) => {
-                    if loc == LocationColumn::File {
+                    if *loc == LocationColumn::File {
                         has_file = true;
-                    } else if loc == LocationColumn::Span {
+                    } else if *loc == LocationColumn::Span {
                         has_span = true;
                     } else {
                         // Node column requires no extra flag.
                     }
-                    columns.push(loc);
+                    locs.push(*loc);
+                    columns.push(ExactOutputColumn::Location(*loc));
+                }
+                ExactField::NodeKind => {
+                    all_locations = false;
+                    columns.push(ExactOutputColumn::NodeKind);
+                }
+                ExactField::NodeText => {
+                    all_locations = false;
+                    columns.push(ExactOutputColumn::NodeText);
+                }
+                ExactField::Constant(constant) => {
+                    all_locations = false;
+                    columns.push(ExactOutputColumn::Constant(constant.clone()));
                 }
                 ExactField::Other => return Proof::Unproven,
             }
@@ -1764,6 +2046,8 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactServicePort
             guard: row.guard,
             facts: facts.into_boxed_slice(),
             columns: columns.into_boxed_slice(),
+            location_columns: all_locations.then(|| locs.into_boxed_slice()),
+            distinct: row.distinct,
         })
     }
 }

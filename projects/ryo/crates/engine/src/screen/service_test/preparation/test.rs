@@ -27,7 +27,8 @@ use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::bind::types::BoundPrograms;
 use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::lookup::types::TextBytes;
+use ryo_operators::prepare::types::StepTest;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::Presence;
 use std::sync::Mutex;
@@ -61,6 +62,14 @@ impl WordPatternsServicePort for Refusal<'_> {
         CompiledPattern {
             outcome: CompiledOutcome::Refused,
         }
+    }
+    fn build_pattern_key(&self, test: &StepTest, symbols: &FrozenDictionary) -> Option<PatternKey> {
+        crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off)
+            .build_pattern_key(test, symbols)
+    }
+    fn push_plain_glob_bytes(&self, raw: TextBytes<'_>, out: &mut Vec<PatternText>) -> Presence {
+        crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off)
+            .push_plain_glob_bytes(raw, out)
     }
 }
 

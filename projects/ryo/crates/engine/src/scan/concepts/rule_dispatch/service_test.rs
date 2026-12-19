@@ -39,7 +39,7 @@ use crate::scan::types::{
 };
 use crate::screen::concepts::compile::constants::{DOMAIN_EMPTY, NEED_EMPTY};
 use crate::screen::concepts::compile::types::{BindingWitnessPlan, RootCertificate, RootIndex};
-use crate::screen::concepts::exact::types::LocationColumn;
+use crate::screen::concepts::exact::types::{ExactOutputColumn, LocationColumn};
 use crate::screen::concepts::witness_run::types::WitnessBitMask;
 use crate::screen::interface::{
     ScreenCleanupServicePort, ScreenFileServicePort, ScreenPreparationServicePort,
@@ -648,19 +648,27 @@ fn external_replacement_drives_scoped_dispatch_turn_contract() {
 }
 
 /// A second node evaluator that records the requested operation without running an operator.
-struct RefusingNodes<'a, D, C, A>(&'a RefCell<Vec<&'static str>>, D, C, A);
+struct RefusingNodes<'a, D, C, A, T>(&'a RefCell<Vec<&'static str>>, D, C, A, T);
 struct RefusingWorker<'a>(&'a RefCell<Vec<&'static str>>);
 
-impl<C: CompletenessServicePort, A: AnswersServicePort, D: InternServicePort<Instruments = Off>>
-    RuleEvalServicePort<TestStore, Off> for RefusingNodes<'_, D, C, A>
+impl<
+    C: CompletenessServicePort,
+    A: AnswersServicePort,
+    D: InternServicePort<Instruments = Off>,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+> RuleEvalServicePort<TestStore, Off> for RefusingNodes<'_, D, C, A, T>
 {
     type Classifier = C;
     type Publisher = A;
+    type TreeLookup = T;
     fn classifier(&self) -> &C {
         &self.2
     }
     fn publisher(&self) -> &A {
         &self.3
+    }
+    fn tree_lookup(&self) -> &T {
+        &self.4
     }
     fn child_rows<'a>(
         &self,
@@ -691,10 +699,11 @@ impl<
     D: InternServicePort<Instruments = Off>,
     C: CompletenessServicePort,
     A: AnswersServicePort,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
     Exec: RunServicePort<TestStore>,
 >
     From<(
-        &'a RefusingNodes<'_, D, C, A>,
+        &'a RefusingNodes<'_, D, C, A, T>,
         &'a NodeEvalContext<'a, TestStore, <TestStore as PackTablesServicePort>::Table>,
         &'a mut GroupWorkerState<TestStore, Exec>,
         &'a mut LentFileLoan<'f, F>,
@@ -703,7 +712,7 @@ impl<
 {
     fn from(
         (factory, ctx, _worker_group, lent, _locate): (
-            &'a RefusingNodes<'_, D, C, A>,
+            &'a RefusingNodes<'_, D, C, A, T>,
             &'a NodeEvalContext<'a, TestStore, <TestStore as PackTablesServicePort>::Table>,
             &'a mut GroupWorkerState<TestStore, Exec>,
             &'a mut LentFileLoan<'f, F>,
@@ -834,7 +843,9 @@ fn dispatch_group() -> PreparedGroup {
         nodes: DOMAIN_EMPTY,
         guard: NEED_EMPTY,
         facts: Box::new([]),
-        columns: Box::new([LocationColumn::File]),
+        columns: Box::new([ExactOutputColumn::Location(LocationColumn::File)]),
+        location_columns: Some(Box::new([LocationColumn::File])),
+        distinct: Presence::Absent,
     });
     PreparedGroup {
         bound,
@@ -1065,6 +1076,7 @@ fn screened_rules_bypass_both_node_factories_and_each_outcome_is_counted_once() 
             service_test::dictionaries(Off),
             crate::completeness::factory::new(Off),
             crate::answers::factory::new(Off),
+            service_test::trees(Off).lookup().clone(),
         ),
     );
     assert_eq!(recorded.into_inner(), ["local", "cut"]);

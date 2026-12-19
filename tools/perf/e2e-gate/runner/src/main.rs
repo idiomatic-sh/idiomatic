@@ -401,6 +401,7 @@ fn emit_profile_report(report: &ProfileReport, dest: &Path) -> Result<(), String
     Ok(())
 }
 
+#[cfg(any(test, not(any(feature = "profile-only", feature = "off-only"))))]
 #[derive(Clone, Default)]
 struct PackHitInstruments {
     hits: Arc<AtomicUsize>,
@@ -2587,7 +2588,44 @@ fn run_cli_pass(
     measure_pack_hits: bool,
     profile_points: Option<&Path>,
 ) -> Result<PassSummary, String> {
-    #[cfg(not(test))]
+    #[cfg(all(not(test), feature = "profile-only"))]
+    {
+        let dest = profile_points.ok_or_else(|| {
+            "e2e-shootout built with --features profile-only requires --profile-points".to_string()
+        })?;
+        let prof_kit = TimedProfileInstruments::new();
+        let mut summary = run_once(
+            meta,
+            py_target,
+            workers,
+            cache_dir,
+            requests,
+            prof_kit.clone(),
+        )?;
+        if measure_pack_hits {
+            let (hits, misses) = prof_kit.pack_counts();
+            summary.ryopack_hits = Some(hits);
+            summary.ryopack_misses = Some(misses);
+        }
+        let report = prof_kit.report();
+        emit_profile_report(&report, dest)?;
+        Ok(summary)
+    }
+    #[cfg(all(not(test), feature = "off-only", not(feature = "profile-only")))]
+    {
+        if profile_points.is_some() || measure_pack_hits {
+            return Err("e2e-shootout built with --features off-only does not support --profile-points or --measure-pack-hits".to_string());
+        }
+        run_once(
+            meta,
+            py_target,
+            workers,
+            cache_dir,
+            requests,
+            InstrumentsOff,
+        )
+    }
+    #[cfg(all(not(test), not(feature = "profile-only"), not(feature = "off-only")))]
     {
         if let Some(dest) = profile_points {
             let prof_kit = TimedProfileInstruments::new();

@@ -8,7 +8,7 @@ use crate::screen::concepts::clauses::types::{
     ClauseSpelling, ClauseTable, FileClauseState, RuleRequirements,
 };
 use crate::screen::concepts::compile::types::{RootIndex, WitnessProgram};
-use crate::screen::concepts::exact::types::LocationColumn;
+use crate::screen::concepts::exact::types::{ExactOutputColumn, LocationColumn};
 use crate::screen::concepts::witness_run::types::{BitWord, WitnessBitMask, WitnessEvalState};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
@@ -194,6 +194,17 @@ pub struct LocatedNodes<'a> {
     pub(crate) nodes: NodeSet<'a>,
 }
 
+/// The proved nodes and generalized output columns of one emit of an `ExactCandidate` rule.
+#[derive(Clone, Copy, Debug)]
+pub struct CertifiedNodes<'a> {
+    /// Generalized output columns (`Location`, `NodeKind`, `NodeText`, or `Constant`).
+    pub(crate) columns: &'a [ExactOutputColumn],
+    /// Whether `EveryRow` publication must deduplicate equal projected rows in encounter order.
+    pub(crate) distinct: Presence,
+    /// The proved tree positions.
+    pub(crate) nodes: NodeSet<'a>,
+}
+
 /// Which projections the language says are complete, so the screen never skips on an incomplete one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Completeness {
@@ -366,6 +377,10 @@ pub struct ExactMaskRange {
     pub end: Count,
 }
 
+/// Whether a binding was proved excluded in `contents` and deferred to `checks`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DeferredExclusion(pub Presence);
+
 /// One worker's mutable state for screening files: shared between `contents` and `checks`.
 #[derive(Debug, Default)]
 pub struct ScreenScratch {
@@ -422,6 +437,15 @@ pub struct ScreenResults {
 /// Certified emits, preserving gaps between roots and matching masks.
 #[derive(Debug)]
 pub struct LocatedNodesIter<'a> {
+    /// Plan owning the root certificates.
+    pub(super) program: &'a WitnessProgram,
+    /// Root ids and masks in original emit order.
+    pub(super) roots: Zip<Iter<'a, RootIndex>, Iter<'a, WitnessBitMask>>,
+}
+
+/// Generalized certified emits, preserving gaps between roots and matching masks.
+#[derive(Debug)]
+pub struct CertifiedNodesIter<'a> {
     /// Plan owning the root certificates.
     pub(super) program: &'a WitnessProgram,
     /// Root ids and masks in original emit order.

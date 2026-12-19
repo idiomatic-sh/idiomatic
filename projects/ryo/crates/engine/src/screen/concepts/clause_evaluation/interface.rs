@@ -31,8 +31,6 @@ pub(crate) trait ClauseEvaluationServicePort {
         partials: &[Relation],
         verdict: &mut Verdict,
     ) -> Presence;
-    /// Shape clause missing.
-    fn shape_clause_missing(&mut self, clause: &BoundShapeClause) -> ClauseAnswer;
     /// Run contents pass.
     fn run_contents_pass(
         &mut self,

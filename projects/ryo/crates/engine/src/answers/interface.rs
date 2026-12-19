@@ -1,7 +1,8 @@
 //! Publication of materialized rows through a loan of one running worker.
 use super::types::{
     AnswerPlace, AnswerWord, AnswerWords, AnswerWordsIndex, AnswerWordsRead,
-    CertifiedLocationContext, PathOrdinal, PublishAnswers,
+    CertifiedLocationContext, CertifiedOutputContext, CertifiedPublish, PathOrdinal,
+    PublishAnswers,
 };
 use crate::scan::errors::FileRefusal;
 use core::ops::Index;
@@ -12,6 +13,7 @@ use ryo_symbols::lookup::types::TextCount;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::{ByteSpan, CellWord};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 
 /// Policy selected once for file-local and cross-file publication.
 pub trait AnswersServicePort: Send + Sync {
@@ -88,4 +90,19 @@ pub trait LocationsServicePort {
         words: &mut AnswerWordsIndex,
         ctx: &CertifiedLocationContext<'_>,
     ) -> Result<<Self::Store as WorkerTablesServicePort>::Answers, FileRefusal>;
+
+    /// Publish generalized certified positions (`Location`, `NodeKind`, `NodeText`, `Constant`),
+    /// returning `CertifiedPublish::Fallback` if any span, UTF-8 text, or kind code could fault.
+    ///
+    /// # Errors
+    /// Reject paths outside this run or exhausted identifiers.
+    fn publish_certified<L, T>(
+        &mut self,
+        words: &mut AnswerWordsIndex,
+        ctx: &CertifiedOutputContext<'_, L, T>,
+    ) -> Result<CertifiedPublish<<Self::Store as WorkerTablesServicePort>::Answers>, FileRefusal>
+    where
+        L: Index<TextId, Output = [u8]>,
+        for<'d> TextCount: From<&'d L>,
+        T: TreeLookupServicePort;
 }

@@ -184,7 +184,13 @@ fn uncertified_root_keeps_the_next_certificates_mask_aligned() {
         nodes: DOMAIN_EMPTY,
         guard: NEED_EMPTY,
         facts: Box::new([]),
-        columns: Box::new([LocationColumn::Node]),
+        columns: Box::new([
+            crate::screen::concepts::exact::types::ExactOutputColumn::Location(
+                LocationColumn::Node,
+            ),
+        ]),
+        location_columns: Some(Box::new([LocationColumn::Node])),
+        distinct: Presence::Absent,
     });
     let mut columns = RootColumnsIter::from((&screens, binding));
     assert!(matches!(columns.next(), Some(Proof::Unproven)));

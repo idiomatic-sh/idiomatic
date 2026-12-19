@@ -38,7 +38,7 @@ use crate::screen::concepts::exact::types::{
 use crate::screen::concepts::witness_run::interface::WitnessRunSessionServicePort as _;
 use crate::screen::concepts::word_patterns::types::PatternText;
 use crate::screen::interface::ScreenSessionServicePort as _;
-use crate::screen::types::LocatedNodesIter;
+use crate::screen::types::{CertifiedNodesIter, LocatedNodesIter};
 use crate::screen::types::ScreenPlan;
 use crate::screen::types::ScreenResults;
 use crate::screen::types::ScreenText;
@@ -670,6 +670,7 @@ fn recovered_parse_with_declared_or_hosted_reads_never_commits_skip() {
             unsatisfiable: UnsatisfiableFlag::Unsatisfiable,
             shape_clauses: Box::new([]),
             word_clauses: Box::new([]),
+            crossings: Box::new([]),
             early_retire: EarlyRetireEligibility::Deferred,
             cut: CutStatus::FileLocal,
             filled_reads: Box::new([]),
@@ -1358,7 +1359,12 @@ fn eval_spans_screen_off(
     let mut inputs = EvalInputs {
         tree: &file.tree,
         kind_words,
-        text_kinds: vec![TextCarriage::Carries; KINDS.len()],
+        text_kinds: vec![
+            TextCarriage::Omitted,
+            TextCarriage::Omitted,
+            TextCarriage::Carries,
+            TextCarriage::Carries,
+        ],
     };
     let mut resources = EvalResources {
         dictionaries: file.dictionaries.clone(),
@@ -1402,7 +1408,7 @@ fn eval_spans_screen_on(
         Verdict::Skip | Verdict::DeferredEmpty => BTreeSet::new(),
         Verdict::ExactCandidate => {
             let mut set = BTreeSet::new();
-            for loc in LocatedNodesIter::from((&scratch, screens, binding)) {
+            for loc in CertifiedNodesIter::from((&scratch, screens, binding)) {
                 for pos in loc.nodes {
                     let span = Element::from((file.tree.as_ref(), pos)).span;
                     let _ins = set.insert((u32::from(span.start), u32::from(span.end)));
@@ -2644,6 +2650,7 @@ fn domain_contains_fact_scalar(program: &WitnessProgram, root: DomainId) -> Pres
                 | ScreenDomain::Kind(_)
                 | ScreenDomain::Field(_)
                 | ScreenDomain::Text(_)
+                | ScreenDomain::NonEmptyText
                 | ScreenDomain::TextMatching { .. }
                 | ScreenDomain::Fact { .. }
                 | ScreenDomain::FactMatching { .. },
@@ -2931,11 +2938,11 @@ impl<A: ColumnAnalysisServicePort> ColumnAnalysisServicePort for EvaluateAll<A> 
         node: PlanNodeId,
         input: InputNumber,
         test_column: ColumnNumber,
-        domain_column: ColumnNumber,
+        anchor: crate::screen::concepts::exact::types::NodeColumnAnchor,
         offers: &FxHashMap<Relation, TargetOffer>,
     ) -> DomainColumnAlignment {
         self.0
-            .domain_column_alignment(plan, node, input, test_column, domain_column, offers)
+            .domain_column_alignment(plan, node, input, test_column, anchor, offers)
     }
 }
 struct EvaluateAllRequirements<'a, A, W>(&'a A, &'a W);
@@ -3166,6 +3173,7 @@ fn check(service: &impl ScreenServicePort) {
             unsatisfiable: UnsatisfiableFlag::Unsatisfiable,
             shape_clauses: Box::new([]),
             word_clauses: Box::new([]),
+            crossings: Box::new([]),
             early_retire: EarlyRetireEligibility::Eligible,
             cut: CutStatus::FileLocal,
             filled_reads: Box::new([]),

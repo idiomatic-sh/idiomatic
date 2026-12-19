@@ -29,7 +29,9 @@ impl From<(&ScreenDomain, &[WitnessFact])> for ClassifiedFamily {
             ScreenDomain::Kind(_) | ScreenDomain::Field(_) | ScreenDomain::HasParent => {
                 WitnessFamily::Shape
             }
-            ScreenDomain::Text(_) | ScreenDomain::TextMatching { .. } => WitnessFamily::Text,
+            ScreenDomain::Text(_)
+            | ScreenDomain::NonEmptyText
+            | ScreenDomain::TextMatching { .. } => WitnessFamily::Text,
             ScreenDomain::Parents(_) => WitnessFamily::Parent,
             ScreenDomain::Children(_) => WitnessFamily::Child,
             ScreenDomain::Fact { slot, .. }
@@ -188,6 +190,7 @@ impl<C, P: Fn(WitnessFamily) -> Count, I> CostService<C, P, I> {
             | ScreenDomain::Kind(_)
             | ScreenDomain::Field(_)
             | ScreenDomain::Text(_)
+            | ScreenDomain::NonEmptyText
             | ScreenDomain::TextMatching { .. }
             | ScreenDomain::Fact { .. }
             | ScreenDomain::FactMatching { .. }

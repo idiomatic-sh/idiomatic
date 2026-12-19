@@ -428,8 +428,8 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
     let (programs, plan, n_reordered, n_derived) = build_b3_plan();
     let target = CompileTarget {
         offers: FxHashMap::default(),
-        kinds: FxHashMap::default(),
-        fields: FxHashMap::default(),
+        kinds: std::collections::BTreeMap::new(),
+        fields: std::collections::BTreeMap::new(),
     };
     let compiler = super::factory::new(
         crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
@@ -564,8 +564,8 @@ fn filesystem_executable_stays_available_and_never_attaches_symbol_pattern_to_fl
     );
     let target = CompileTarget {
         offers,
-        kinds: FxHashMap::default(),
-        fields: FxHashMap::default(),
+        kinds: std::collections::BTreeMap::new(),
+        fields: std::collections::BTreeMap::new(),
     };
     let compiler = super::factory::new(
         crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
@@ -762,10 +762,10 @@ fn build_literal_domain_plan() -> LiteralDomainPlan {
 #[test]
 fn compile_node_emits_kind_field_and_multi_literal_text_domains() {
     let built = build_literal_domain_plan();
-    let mut kinds = FxHashMap::default();
+    let mut kinds = std::collections::BTreeMap::new();
     let _k1 = kinds.insert(PatternText(Box::from("fn_def")), KindBits::from(1_u16));
     let _k2 = kinds.insert(PatternText(Box::from("class_def")), KindBits::from(2_u16));
-    let mut fields = FxHashMap::default();
+    let mut fields = std::collections::BTreeMap::new();
     let _f1 = fields.insert(PatternText(Box::from("name")), FieldCode::from(3_u16));
     let target = CompileTarget {
         offers: FxHashMap::default(),
@@ -1012,12 +1012,12 @@ fn build_join_and_scalar_plan() -> JoinAndScalarPlan {
 #[test]
 fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed_needs() {
     let fixture = build_join_and_scalar_plan();
-    let mut kinds = FxHashMap::default();
+    let mut kinds = std::collections::BTreeMap::new();
     let _k = kinds.insert(PatternText(Box::from("fn_def")), KindBits::from(1_u16));
     let target = CompileTarget {
         offers: FxHashMap::default(),
         kinds,
-        fields: FxHashMap::default(),
+        fields: std::collections::BTreeMap::new(),
     };
     let compiler = super::factory::new(
         crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
@@ -1180,8 +1180,8 @@ where
     );
     let target = CompileTarget {
         offers: FxHashMap::default(),
-        kinds: FxHashMap::default(),
-        fields: FxHashMap::default(),
+        kinds: std::collections::BTreeMap::new(),
+        fields: std::collections::BTreeMap::new(),
     };
     let scope = ScopeTag(8_u64);
     let built = build_literal_domain_plan();

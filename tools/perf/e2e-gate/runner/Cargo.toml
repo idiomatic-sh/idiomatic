@@ -35,6 +35,8 @@ tempfile = "=3.27.0"
 
 [features]
 jemalloc = ["dep:tikv-jemallocator"]
+profile-only = []
+off-only = []
 
 [[bin]]
 name = "e2e-shootout"

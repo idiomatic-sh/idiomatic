@@ -4,7 +4,9 @@
 use super::interface::{RuleDispatchServicePort, RuleTurnServicePort};
 use super::types::{GroupLayoutKey, RuleDispatchState, RuleLoopContext};
 use crate::answers::interface::{AnswersServicePort, LocationsServicePort as _};
-use crate::answers::types::{AnswerPlace, AnswerWords, CertifiedLocationContext};
+use crate::answers::types::{
+    AnswerPlace, AnswerWords, CertifiedOutputContext, CertifiedPublish,
+};
 use crate::completeness::interface::CompletenessServicePort as _;
 use crate::completeness::types::NamedPartial;
 use crate::file_visit::types::{FrozenScan, GroupKey, PreparedGroup};
@@ -33,11 +35,11 @@ use crate::scan::types::{
     BindingLayout, CarriedInput, EnabledRule, FileAnswers, FileBytes, FileLanguage, PartialRead,
     RuleAnswer, RuleCount, RuleOutcome, ScanCounters, ScanOutcome, ScanPoint, SyntaxGate,
 };
-use crate::screen::types::{LocatedNodesIter, ScreenScratch, Verdict};
+use crate::screen::types::{CertifiedNodesIter, Verdict};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
 use ryo_operators::prepare::types::{PreparedNode, PreparedProgram};
 use ryo_operators::run::interface::RunServicePort;
@@ -46,11 +48,10 @@ use ryo_operators::steps::types::PlanNodeId;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_plan::partition::types::{Crossing, CrossingBound, CrossingKey, NodeDemand, RuleCut};
 use ryo_programs::bind::types::{
-    BoundCrossing, BoundCrossingsView, BoundCutView, BoundEmitView, BoundKey, BoundNodeView,
-    BoundPlanView,
+    BoundCrossing, BoundCrossingsView, BoundCutView, BoundEmit, BoundEmitView, BoundKey,
+    BoundNodeView, BoundPlanView,
 };
 use ryo_relations::catalog::types::NodeExtent;
-use ryo_relations::cells::types::FileId;
 use ryo_symbols::lookup::types::{TextBytes, TextLookup};
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -157,13 +158,8 @@ struct EmptyRuleOutcome {
 enum FastPathDecision<'a> {
     /// Turn already recorded its rule outcome and optional frontier.
     Finished(EmptyRuleOutcome),
-    /// Turn qualifies for certified exact-candidate location publication (subject to located nodes).
-    PublishCertified {
-        /// Emitted location subject column.
-        subject: ColumnNumber,
-        /// Emitted location deduplication keys.
-        keys: &'a [ColumnNumber],
-    },
+    /// Turn qualifies for generalized certified exact-candidate publication.
+    PublishCertified(&'a BoundEmit),
     /// Turn must execute a `FileLocal` rule emission.
     FileLocal(LocalEmitTarget<'a>),
     /// Turn must evaluate a `Split` rule across its cut crossings.
@@ -750,9 +746,22 @@ where
                     self.state.queued_frontiers,
                 );
             }
-            FastPathDecision::PublishCertified { subject, keys } => {
-                self.publish_certified_rule(&resolved, subject, keys);
-                return owner.leave_rule_frame(frame_start, None);
+            FastPathDecision::PublishCertified(emit_desc) => {
+                match self.publish_certified_rule(&resolved, emit_desc) {
+                    CertifiedRuleOutcome::Published => {
+                        return owner.leave_rule_frame(frame_start, None);
+                    }
+                    CertifiedRuleOutcome::Fallback(this) => {
+                        increment_rule_count(&mut this.state.counters.evaluated);
+                        let eval_start = owner.instruments.enter(ScanPoint::RuleEvaluate.into());
+                        let target = LocalEmitTarget {
+                            emit_desc,
+                            rows: resolved.enabled.rows,
+                        };
+                        let event = this.evaluate_local_rule(&resolved, target, partials);
+                        return owner.finish_local_frame(frame_start, eval_start, event);
+                    }
+                }
             }
             FastPathDecision::FileLocal(target) => {
                 let eval_start = owner.instruments.enter(ScanPoint::RuleEvaluate.into());
@@ -808,26 +817,12 @@ where
     }
 }
 
-/// Builds the certified location publication context if screening recorded any located nodes.
-fn next_certified_ctx<'b>(
-    scratch: &'b ScreenScratch,
-    resolved: &ResolvedRuleData<'b, '_>,
-    file: FileId,
-    paths: &'b [SourcePath<'b>],
-    subject: ColumnNumber,
-    keys: &'b [ColumnNumber],
-) -> Option<CertifiedLocationContext<'b>> {
-    let located =
-        LocatedNodesIter::from((scratch, &resolved.group.screens, resolved.binding_num)).next()?;
-    Some(CertifiedLocationContext {
-        located,
-        subject,
-        keys,
-        rows: resolved.enabled.rows,
-        file,
-        paths,
-        tree: resolved.tree,
-    })
+/// Outcome of attempting generalized certified publication for one exact-candidate rule.
+enum CertifiedRuleOutcome<T> {
+    /// Certified rows (or refusal) were recorded on `findings`.
+    Published,
+    /// Certificate could not be published safely (e.g. invalid UTF-8/span/kind); run operators.
+    Fallback(T),
 }
 
 /// Identifies the ancestor `Id` column and crossing `Child` (or fallback column `1`) when present.
@@ -1032,26 +1027,42 @@ where
         }
     }
 
-    /// Publishes certified exact-candidate locations and records counters and answer rows.
+    /// Publishes generalized certified exact-candidate rows and records counters and answer rows,
+    /// returning `CertifiedRuleOutcome::Fallback(self)` when validation requires operator evaluation.
     fn publish_certified_rule(
         self,
         resolved: &ResolvedRuleData<'a, '_>,
-        subject: ColumnNumber,
-        keys: &[ColumnNumber],
-    ) {
+        emit_desc: &'a BoundEmit,
+    ) -> CertifiedRuleOutcome<Self> {
         let this = self;
         let Some(wg) = this.state.groups.get_mut(&resolved.key) else {
-            return;
+            return CertifiedRuleOutcome::Fallback(this);
         };
-        let Some(ctx) = next_certified_ctx(
+        let Some(certified) = CertifiedNodesIter::from((
             &wg.screen_scratch,
-            resolved,
-            this.loop_ctx.file.file,
-            this.state.shared.paths,
-            subject,
-            keys,
-        ) else {
-            return;
+            &resolved.group.screens,
+            resolved.binding_num,
+        ))
+        .next() else {
+            return CertifiedRuleOutcome::Fallback(this);
+        };
+        let plan = BoundPlanView::from(&resolved.group.bound).0;
+        let shape = PreparedNode::from((plan, emit_desc.node)).shape;
+        let ctx = CertifiedOutputContext {
+            certified,
+            shape,
+            subject: emit_desc.subject,
+            keys: &emit_desc.key,
+            rows: resolved.enabled.rows,
+            file: this.loop_ctx.file.file,
+            paths: this.state.shared.paths,
+            tree: resolved.tree,
+            tree_lookup: this.owner.eval().tree_lookup(),
+            source_bytes: ByteSlice::from(<&[u8]>::from(this.loop_ctx.source_bytes)),
+            kind_words: resolved.group.kind_words.as_ref(),
+            text_kinds: &resolved.group.text_kinds,
+            absent: resolved.group.absent,
+            dictionary: &wg.dictionary,
         };
         let mut locate = |span| (this.locate)(span, this.loop_ctx.source_bytes);
         let res = <<Owner::Eval as RuleEvalServicePort<S, Owner::Kit>>::Publisher as AnswersServicePort>::Locations::from((
@@ -1059,7 +1070,7 @@ where
             &mut *wg.buffers,
             &mut locate,
         ))
-        .publish_locations(&mut wg.answer_words, &ctx);
+        .publish_certified(&mut wg.answer_words, &ctx);
         let counters = &mut *this.state.counters;
         let wg_answer_words = this
             .state
@@ -1068,7 +1079,8 @@ where
             .map(|group_state| AnswerWords::from(&group_state.answer_words))
             .unwrap_or_default();
         let answer = match res {
-            Ok(rows) if usize::from(rows.rows()) > 0_usize => {
+            Ok(CertifiedPublish::Fallback) => return CertifiedRuleOutcome::Fallback(this),
+            Ok(CertifiedPublish::Published(rows)) if usize::from(rows.rows()) > 0_usize => {
                 increment_rule_count(&mut counters.certified);
                 increment_rule_count(&mut counters.productive);
                 RuleAnswer::Rows {
@@ -1077,7 +1089,7 @@ where
                     partial: Vec::new(),
                 }
             }
-            Ok(_) => {
+            Ok(CertifiedPublish::Published(_)) => {
                 increment_rule_count(&mut counters.certified);
                 increment_rule_count(&mut counters.empty);
                 RuleAnswer::Empty {
@@ -1090,6 +1102,7 @@ where
             }
         };
         push_rule_outcome(this.state.findings, resolved.enabled, answer);
+        CertifiedRuleOutcome::Published
     }
 
     /// Evaluates one file-local rule target, updates counters/findings, and returns its event.
@@ -1362,7 +1375,7 @@ where
                 .groups
                 .get(&resolved.key)
                 .and_then(|wg| {
-                    LocatedNodesIter::from((
+                    CertifiedNodesIter::from((
                         &wg.screen_scratch,
                         &resolved.group.screens,
                         resolved.binding_num,
@@ -1373,10 +1386,7 @@ where
             && let Ok(emit_desc) =
                 BoundEmitView::from((&resolved.group.bound, resolved.binding_num)).0
         {
-            Some(FastPathDecision::PublishCertified {
-                subject: emit_desc.subject,
-                keys: &emit_desc.key,
-            })
+            Some(FastPathDecision::PublishCertified(emit_desc))
         } else {
             None
         }

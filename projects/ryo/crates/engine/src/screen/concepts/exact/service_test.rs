@@ -4,7 +4,8 @@ use super::interface::{
     SourceMetadataServicePort as _,
 };
 use super::types::{
-    ExactColumn, ExactField, FactKeyColumn, LocationColumn, Proof, RowDerivation, TreeDepth,
+    ExactColumn, ExactField, ExactOutputColumn, FactKeyColumn, LocationColumn, Proof,
+    RowDerivation, TreeDepth,
 };
 use crate::scan::service_test as wiring;
 use crate::screen::concepts::clauses::types::RawClause;
@@ -23,6 +24,7 @@ use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::connection::concepts::vocabulary::types::SegmentSeparator;
 use ryo_language::connection::concepts::vocabulary::types::Spelling;
+use ryo_tree::tree_read::types::Presence;
 use ryo_operators::compare::types::ExpressionColumn;
 use ryo_operators::compare::types::ExpressionPair;
 use ryo_operators::compare::types::Function;
@@ -127,6 +129,7 @@ fn check(analyzer: &impl ExactServicePort) {
         ]
         .into(),
         derivation: RowDerivation::Pure,
+        distinct: Presence::Absent,
     };
     assert!(
         matches!(
@@ -156,6 +159,7 @@ fn check(analyzer: &impl ExactServicePort) {
         ]
         .into(),
         derivation: RowDerivation::Pure,
+        distinct: Presence::Absent,
     };
     let expected = Proof::Proven(RootCertificate {
         root: RootIndex(0_usize),
@@ -163,11 +167,20 @@ fn check(analyzer: &impl ExactServicePort) {
         guard: NEED_EMPTY,
         facts: Box::new([]),
         columns: vec![
-            LocationColumn::File,
-            LocationColumn::Node,
-            LocationColumn::Span,
+            ExactOutputColumn::Location(LocationColumn::File),
+            ExactOutputColumn::Location(LocationColumn::Node),
+            ExactOutputColumn::Location(LocationColumn::Span),
         ]
         .into_boxed_slice(),
+        location_columns: Some(
+            vec![
+                LocationColumn::File,
+                LocationColumn::Node,
+                LocationColumn::Span,
+            ]
+            .into_boxed_slice(),
+        ),
+        distinct: Presence::Absent,
     });
     assert_eq!(
         analyzer.build_certificate(&program, RootIndex(0_usize), &certified),
@@ -343,6 +356,7 @@ fn b4_propagate_exact_allows_project_and_rejects_antijoin_difference_and_select(
         ]
         .into(),
         derivation: RowDerivation::HasDerived,
+        distinct: Presence::Absent,
     };
 
     let analyzer = exact_service();
@@ -706,9 +720,9 @@ fn projection_row(fields: &[ExactField]) -> ExactRowState {
         extra_facts: Box::new([]),
         columns: fields
             .iter()
-            .map(|&field| ExactColumn {
+            .map(|field| ExactColumn {
                 depth: TreeDepth(0_u8),
-                field,
+                field: field.clone(),
             })
             .collect(),
         derivation: if fields.contains(&ExactField::Other) {
@@ -716,6 +730,7 @@ fn projection_row(fields: &[ExactField]) -> ExactRowState {
         } else {
             RowDerivation::Pure
         },
+        distinct: Presence::Absent,
     }
 }
 

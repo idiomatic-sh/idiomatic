@@ -6,7 +6,7 @@ use super::constants::{
 use super::interface::WordPatternsServicePort;
 use super::types::{
     CompiledMatcher, CompiledOutcome, CompiledPattern, GlobLiteral, GlobPatternText, PatternKey,
-    PatternMatch, PatternValidity,
+    PatternMatch, PatternText, PatternValidity,
 };
 use crate::screen::concepts::compile::types::{PatternSlot, Polarity, WitnessProgram};
 use crate::screen::types::ScreenPoint;
@@ -17,8 +17,116 @@ use ryo_operators::compare::interface::CompareServicePort;
 use ryo_operators::compare::types::Function;
 use ryo_operators::compare::types::LiteralText;
 use ryo_operators::compare::types::PredicateOutcome;
-use ryo_symbols::lookup::types::TextBytes;
+use ryo_operators::prepare::types::StepTest;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_tree::tree_read::types::Presence;
 use std::sync::{Arc, Mutex, OnceLock};
+
+/// Maximum number of alternatives expanded from a single brace group `{a,b,...}`.
+const MAX_BRACE_ALTERNATIVES: usize = 128_usize;
+
+/// Extracts a [`PatternKey`] from a static `StepTest` when it uses glob, regex, or bound matching.
+#[must_use = "Compile the returned PatternKey into the WitnessProgram pattern table."]
+fn build_pattern_key(test: &StepTest, symbols: &FrozenDictionary) -> Option<PatternKey> {
+    match test.function {
+        Function::GlobAny => {
+            let mut globs = Vec::with_capacity(test.literals.len());
+            for &word in &test.literals {
+                let raw: &[u8] = &symbols[word];
+                globs.push(LiteralText::from(String::from_utf8_lossy(raw).into_owned()));
+            }
+            if globs.is_empty() {
+                None
+            } else {
+                Some(PatternKey::Globs(globs.into_boxed_slice()))
+            }
+        }
+        Function::Matches => {
+            let first = *test.literals.first()?;
+            let raw: &[u8] = &symbols[first];
+            Some(PatternKey::Regex(PatternText(
+                String::from_utf8_lossy(raw).into_owned().into_boxed_str(),
+            )))
+        }
+        Function::StartsWith
+        | Function::EndsWith
+        | Function::NumericGreaterOrEqual
+        | Function::NaturalLess
+        | Function::FloatTextGreaterOrEqual => {
+            let first = *test.literals.first()?;
+            let raw: &[u8] = &symbols[first];
+            Some(PatternKey::Bound {
+                function: test.function,
+                literal: PatternText(String::from_utf8_lossy(raw).into_owned().into_boxed_str()),
+            })
+        }
+        Function::Camel
+        | Function::Concat
+        | Function::IntegerSuccessor
+        | Function::Kebab
+        | Function::Lower
+        | Function::Pascal
+        | Function::Snake => None,
+    }
+}
+
+/// Appends the exact finite set of literal spellings matched by a wildcard-free glob or a single
+/// non-nested ASCII brace alternation `prefix{a,b}suffix` onto `out`.
+#[must_use = "Inspect Presence to decide whether direct exact matching applies."]
+fn push_plain_glob_bytes(raw: TextBytes<'_>, out: &mut Vec<PatternText>) -> Presence {
+    let bytes: &[u8] = raw.into();
+    let has_meta = bytes
+        .iter()
+        .any(|&byte| matches!(byte, b'*' | b'?' | b'[' | b']' | b'{' | b'}' | b'\\'));
+    if !has_meta {
+        let Ok(text) = core::str::from_utf8(bytes) else {
+            return Presence::Absent;
+        };
+        out.push(PatternText(Box::from(text)));
+        return Presence::Present;
+    }
+    if !bytes.is_ascii()
+        || bytes
+            .iter()
+            .any(|&byte| matches!(byte, b'*' | b'?' | b'[' | b']' | b'\\'))
+    {
+        return Presence::Absent;
+    }
+    let Ok(text) = core::str::from_utf8(bytes) else {
+        return Presence::Absent;
+    };
+    let Some((prefix, after_open)) = text.split_once('{') else {
+        return Presence::Absent;
+    };
+    let Some((inside, suffix)) = after_open.split_once('}') else {
+        return Presence::Absent;
+    };
+    if inside.contains(['{', '}']) || suffix.contains(['{', '}']) {
+        return Presence::Absent;
+    }
+    let start_len = out.len();
+    for alt in inside.split(',') {
+        if out.len().saturating_sub(start_len) >= MAX_BRACE_ALTERNATIVES {
+            out.truncate(start_len);
+            return Presence::Absent;
+        }
+        let mut combined = String::with_capacity(
+            prefix
+                .len()
+                .saturating_add(alt.len())
+                .saturating_add(suffix.len()),
+        );
+        combined.push_str(prefix);
+        combined.push_str(alt);
+        combined.push_str(suffix);
+        out.push(PatternText(combined.into_boxed_str()));
+    }
+    if out.len() > start_len {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
+}
 
 /// Sub-service owning the injected `CompareServicePort` collaborator and thread-safe pattern memo.
 #[derive(Debug)]
@@ -204,6 +312,12 @@ impl<C: CompareServicePort + Send + Sync, I: Instruments> WordPatternsServicePor
         let outcome = slot.get_or_init(|| self.compile_key(key)).clone();
         self.instruments.leave(start, &[]);
         CompiledPattern { outcome }
+    }
+    fn build_pattern_key(&self, test: &StepTest, symbols: &FrozenDictionary) -> Option<PatternKey> {
+        build_pattern_key(test, symbols)
+    }
+    fn push_plain_glob_bytes(&self, raw: TextBytes<'_>, out: &mut Vec<PatternText>) -> Presence {
+        push_plain_glob_bytes(raw, out)
     }
 }
 

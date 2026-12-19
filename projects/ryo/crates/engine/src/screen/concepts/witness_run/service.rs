@@ -18,8 +18,8 @@ use super::types::{
 };
 use crate::screen::concepts::compile::constants::{DOMAIN_ANY, DOMAIN_EMPTY, NEED_ANY, NEED_EMPTY};
 use crate::screen::concepts::compile::types::{
-    BindingWitnessPlan, ConjunctionKind, DomainId, NeedId, ReachMode, ScopeTag, ScreenDomain,
-    ScreenNeed as Need, StepDirection, SyntaxOnlyFlag, WitnessEdge, WitnessProgram,
+    BindingWitnessPlan, ConjunctionKind, DomainId, NeedId, ReachMode, RootIndex, ScopeTag,
+    ScreenDomain, ScreenNeed as Need, StepDirection, SyntaxOnlyFlag, WitnessEdge, WitnessProgram,
 };
 use crate::screen::concepts::fact_words::interface::FactWordsSessionServicePort as _;
 use crate::screen::concepts::probe::interface::{ProbeServicePort, ProbeSessionServicePort as _};
@@ -36,6 +36,7 @@ use crate::screen::concepts::word_patterns::interface::WordPatternsServicePort a
 use crate::screen::concepts::word_patterns::types::{
     CompiledOutcome, CompiledPattern, PatternMatch, PatternText,
 };
+use crate::screen::constants::EMPTY_BYTES;
 use crate::screen::interface::ScreenFileServicePort;
 use crate::screen::types::{
     DomainDemand, ExactMaskRange, NodeSet, PositionWords, ProjectionCoverage, ScreenCount,
@@ -417,6 +418,28 @@ fn is_pure_text_literals(program: &WitnessProgram, id: DomainId, depth: Count) -
             let next = Count::from(level.saturating_add(1_usize));
             if is_pure_text_literals(program, *left, next) == Presence::Present
                 && is_pure_text_literals(program, *right, next) == Presence::Present
+            {
+                Presence::Present
+            } else {
+                Presence::Absent
+            }
+        }
+        _ => Presence::Absent,
+    }
+}
+
+/// Reports whether a pure `Text`/`Either` domain tree contains the empty string literal `""`.
+fn pure_text_has_empty_literal(program: &WitnessProgram, id: DomainId, depth: Count) -> Presence {
+    let level = usize::from(depth);
+    if level >= MAX_TEXT_DISJUNCTION_DEPTH {
+        return Presence::Present;
+    }
+    match program.domains.get(id.0) {
+        Some(ScreenDomain::Text(spelling)) if spelling.0.is_empty() => Presence::Present,
+        Some(ScreenDomain::Either { left, right }) => {
+            let next = Count::from(level.saturating_add(1_usize));
+            if pure_text_has_empty_literal(program, *left, next) == Presence::Present
+                || pure_text_has_empty_literal(program, *right, next) == Presence::Present
             {
                 Presence::Present
             } else {
@@ -925,6 +948,72 @@ where
             value,
         }
     }
+    /// Filters `lhs_domain` directly against `ScreenDomain::NonEmptyText` without scanning the full file.
+    fn intersect_mask_non_empty_text(&self, lhs_domain: DomainId) -> DomainMemoAnswer {
+        let Some(Ans::Nodes {
+            mask: lhs_mask,
+            precision: lhs_precision,
+        }) = self.buffers.eval.domain_answers.get(lhs_domain.0)
+        else {
+            return DomainMemoAnswer::Unconstrained;
+        };
+        let lhs_precision = *lhs_precision;
+        if self.file.complete().words != ProjectionCoverage::Complete
+            || core::str::from_utf8(<&[u8]>::from(self.file.source())).is_err()
+        {
+            return DomainMemoAnswer::approx(lhs_mask.clone());
+        }
+        let PositionWords::Projected(words) = self.file.words() else {
+            return DomainMemoAnswer::approx(lhs_mask.clone());
+        };
+        let zero = TextId::from(0_u32);
+        let empty_id = match self.file.find(TextBytes::from(EMPTY_BYTES)) {
+            TextLookup::Found(found) => Some(found),
+            TextLookup::Missing => None,
+        };
+        let mut mask = WitnessBitMask::default();
+        for pos in NodeSet::from_words(&lhs_mask.words) {
+            let idx = usize::try_from(u32::from(pos)).unwrap_or(usize::MAX);
+            if let Some(&word) = words.get(idx)
+                && word != zero
+                && Some(word) != empty_id
+            {
+                mask.extend([pos]);
+            }
+        }
+        DomainMemoAnswer::Nodes {
+            mask,
+            precision: lhs_precision,
+        }
+    }
+
+    /// Evaluates `ScreenDomain::NonEmptyText` over projected words under complete UTF-8 coverage.
+    fn eval_non_empty_text_domain(&self) -> DomainMemoAnswer {
+        if self.file.complete().words != ProjectionCoverage::Complete
+            || core::str::from_utf8(<&[u8]>::from(self.file.source())).is_err()
+        {
+            return DomainMemoAnswer::Unconstrained;
+        }
+        let PositionWords::Projected(words) = self.file.words() else {
+            return DomainMemoAnswer::Unconstrained;
+        };
+        let zero = TextId::from(0_u32);
+        let empty_id = match self.file.find(TextBytes::from(EMPTY_BYTES)) {
+            TextLookup::Found(found) => Some(found),
+            TextLookup::Missing => None,
+        };
+        let mut mask = WitnessBitMask::default();
+        for (idx, &word) in words.iter().enumerate() {
+            if word != zero
+                && Some(word) != empty_id
+                && let Ok(pos_u32) = u32::try_from(idx)
+            {
+                mask.extend([Position::from(pos_u32)]);
+            }
+        }
+        DomainMemoAnswer::exact(mask)
+    }
+
     /// Intersect candidates with the union of literal postings.
     fn intersect_mask_text_literals(
         &self,
@@ -941,6 +1030,11 @@ where
         };
         let lhs_precision = *lhs_precision;
         if self.file.complete().words != ProjectionCoverage::Complete {
+            return DomainMemoAnswer::approx(lhs_mask.clone());
+        }
+        if pure_text_has_empty_literal(program, rhs, Count::from(0_usize)) == Presence::Present
+            && core::str::from_utf8(<&[u8]>::from(self.file.source())).is_err()
+        {
             return DomainMemoAnswer::approx(lhs_mask.clone());
         }
         let PositionWords::Projected(words) = self.file.words() else {
@@ -991,12 +1085,12 @@ where
             program.syntax_only.get(right.0).copied() == Some(SyntaxOnlyFlag::SyntaxOnly);
         let left_is_text_scan = matches!(
             program.domains.get(left.0),
-            Some(ScreenDomain::TextMatching { .. })
+            Some(ScreenDomain::TextMatching { .. } | ScreenDomain::NonEmptyText)
         ) || is_pure_text_literals(program, left, Count::from(0_usize))
             == Presence::Present;
         let right_is_text_scan = matches!(
             program.domains.get(right.0),
-            Some(ScreenDomain::TextMatching { .. })
+            Some(ScreenDomain::TextMatching { .. } | ScreenDomain::NonEmptyText)
         ) || is_pure_text_literals(program, right, Count::from(0_usize))
             == Presence::Present;
         let (first, second) = if (left_reads_facts && right_syntax_only)
@@ -1029,6 +1123,13 @@ where
                             polarity: *polarity,
                         },
                     );
+                }
+                if matches!(
+                    program.domains.get(second.0),
+                    Some(ScreenDomain::NonEmptyText)
+                ) {
+                    let value = this.intersect_mask_non_empty_text(first);
+                    return EvalStep { next: this, value };
                 }
                 if is_pure_text_literals(program, second, Count::from(0_usize)) == Presence::Present
                 {
@@ -1140,7 +1241,10 @@ where
             file,
             buffers,
         } = self;
-        let value = if file.complete().words == ProjectionCoverage::Complete {
+        let value = if file.complete().words == ProjectionCoverage::Complete
+            && (!spelling.0.is_empty()
+                || core::str::from_utf8(<&[u8]>::from(file.source())).is_ok())
+        {
             match file.words() {
                 PositionWords::NotProjected => DomainMemoAnswer::Unconstrained,
                 PositionWords::Projected(words) => {
@@ -1205,6 +1309,10 @@ where
                 EvalStep { next: self, value }
             }
             ScreenDomain::Text(spelling) => self.eval_text_domain(spelling),
+            ScreenDomain::NonEmptyText => {
+                let value = self.eval_non_empty_text_domain();
+                EvalStep { next: self, value }
+            }
             ScreenDomain::TextMatching { pattern, polarity } => self.eval_text_matching_domain(
                 program,
                 PatternCheck {
@@ -1245,7 +1353,13 @@ where
     /// Check projection coverage before certifying a result.
     fn exact_preconditions_met(&self, plan: &BindingWitnessPlan) -> Presence {
         let complete = self.file.complete();
-        if self.file.read_in_part().is_empty()
+        let summary = FileSummary::from(self.file.tree());
+        let own_equals_whole = match usize::try_from(u32::from(summary.own_end)) {
+            Ok(end) => end == usize::from(summary.elements),
+            Err(_) => false,
+        };
+        if own_equals_whole
+            && self.file.read_in_part().is_empty()
             && complete.words == ProjectionCoverage::Complete
             && complete.kinds == ProjectionCoverage::Complete
             && matches!(self.file.words(), PositionWords::Projected(_))
@@ -1255,6 +1369,101 @@ where
         } else {
             Presence::Absent
         }
+    }
+
+    /// Evaluates the compile-time syntax-only upper bound for `root_idx` without probing any facts.
+    fn eval_root_syntax_bound(
+        &mut self,
+        program: &WitnessProgram,
+        root_idx: RootIndex,
+    ) -> NeedMemoAnswer {
+        let Some(&bound_need) = program.root_syntax_bounds.get(root_idx.0) else {
+            return NeedMemoAnswer::MayHold;
+        };
+        if bound_need == NEED_ANY {
+            return NeedMemoAnswer::MayHold;
+        }
+        WitnessSessionWriter::with(self.owner, self.file, &mut *self.buffers)
+            .eval_need(program, bound_need)
+            .value
+    }
+
+    /// Evaluates `root_idx` syntax-first: checks its syntax-only upper bound before probing facts.
+    fn eval_root_syntax_first(
+        &mut self,
+        program: &WitnessProgram,
+        root_idx: RootIndex,
+    ) -> NeedMemoAnswer {
+        if self.eval_root_syntax_bound(program, root_idx) == NeedMemoAnswer::Empty {
+            return NeedMemoAnswer::Empty;
+        }
+        let Some(&need_id) = program.roots.get(root_idx.0) else {
+            return NeedMemoAnswer::MayHold;
+        };
+        WitnessSessionWriter::with(self.owner, self.file, &mut *self.buffers)
+            .eval_need(program, need_id)
+            .value
+    }
+
+    /// Phase 1 of checks: evaluates compile-time syntax-only upper bounds across all active
+    /// bindings before any fact witness is probed, retiring syntax-provably-empty bindings in place.
+    fn run_syntax_phase(
+        &mut self,
+        screens: &Screens,
+        bindings: &[BindingNumber],
+        verdicts: &mut [Verdict],
+    ) {
+        let program = &screens.program;
+        let active_len = self.buffers.eval.active_bindings.len();
+        let mut write_idx = 0_usize;
+        for pos in 0_usize..active_len {
+            let Some(&idx_count) = self.buffers.eval.active_bindings.get(pos) else {
+                break;
+            };
+            let idx = usize::from(idx_count);
+            let Some(&binding) = bindings.get(idx) else {
+                continue;
+            };
+            let Some(plan) = program.by_binding.get(&binding) else {
+                continue;
+            };
+            let crossing_len = usize::from(plan.crossing_count);
+            let all_syntax_empty = if crossing_len > 0_usize {
+                plan.roots.len() >= crossing_len
+                    && plan.roots.iter().take(crossing_len).all(|&root_idx| {
+                        self.eval_root_syntax_bound(program, root_idx) == NeedMemoAnswer::Empty
+                    })
+            } else {
+                plan.roots.iter().all(|&root_idx| {
+                    self.eval_root_syntax_bound(program, root_idx) == NeedMemoAnswer::Empty
+                })
+            };
+            if all_syntax_empty {
+                let prev_pairs = usize::from(self.buffers.eval.distinct_pairs);
+                self.buffers.eval.distinct_pairs = Count::from(prev_pairs.saturating_add(1_usize));
+                if let Some(verdict) = verdicts.get_mut(idx) {
+                    if crossing_len > 0_usize {
+                        let _old = self
+                            .buffers
+                            .absent
+                            .insert(binding, vec![Presence::Absent; crossing_len]);
+                        *verdict = Verdict::DeferredEmpty;
+                    } else {
+                        *verdict = if plan.has_late_reads == Presence::Present {
+                            Verdict::DeferredEmpty
+                        } else {
+                            Verdict::Skip
+                        };
+                    }
+                }
+                continue;
+            }
+            if let Some(slot) = self.buffers.eval.active_bindings.get_mut(write_idx) {
+                *slot = idx_count;
+            }
+            write_idx = write_idx.saturating_add(1_usize);
+        }
+        self.buffers.eval.active_bindings.truncate(write_idx);
     }
     #[cfg(test)]
     pub(super) fn memoized_need(self, program: &WitnessProgram, id: NeedId) -> NeedMemoAnswer {
@@ -1588,23 +1797,16 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
         plan: &BindingWitnessPlan,
     ) -> CutBindingOutcome {
         let program = &screens.program;
-        let prog_state = program;
         let crossing_len = usize::from(plan.crossing_count);
         let mut absent_mask = vec![Presence::Present; crossing_len];
         let mut alive_roots = 0_usize;
         for (idx, &root_idx) in plan.roots.iter().enumerate() {
-            if let Some(&need_id) = prog_state.roots.get(root_idx.0) {
-                if WitnessSessionWriter::with(self.owner, self.file, &mut *self.buffers)
-                    .eval_need(program, need_id)
-                    .value
-                    == NeedMemoAnswer::Empty
-                {
-                    if let Some(slot) = absent_mask.get_mut(idx) {
-                        *slot = Presence::Absent;
-                    }
-                } else {
-                    alive_roots = alive_roots.saturating_add(1_usize);
+            if self.eval_root_syntax_first(program, root_idx) == NeedMemoAnswer::Empty {
+                if let Some(slot) = absent_mask.get_mut(idx) {
+                    *slot = Presence::Absent;
                 }
+            } else {
+                alive_roots = alive_roots.saturating_add(1_usize);
             }
         }
         for domain_root in &plan.domain_roots {
@@ -1613,11 +1815,7 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
                 input: domain_root.input,
             };
             if self.file.projection_domain(binding, place) == DomainDemand::Needed
-                && let Some(&need_id) = prog_state.roots.get(domain_root.root.0)
-                && WitnessSessionWriter::with(self.owner, self.file, &mut *self.buffers)
-                    .eval_need(program, need_id)
-                    .value
-                    == NeedMemoAnswer::Empty
+                && self.eval_root_syntax_first(program, domain_root.root) == NeedMemoAnswer::Empty
                 && let Some(slot) = absent_mask.get_mut(usize::from(domain_root.input))
             {
                 *slot = Presence::Absent;
@@ -1723,15 +1921,9 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
         plan: &BindingWitnessPlan,
     ) -> UncutRootOutcome {
         let program = &screens.program;
-        let prog_state = program;
         let mut alive_roots = 0_usize;
-        for root_idx in &plan.roots {
-            let is_empty = prog_state.roots.get(root_idx.0).is_some_and(|&need_id| {
-                WitnessSessionWriter::with(self.owner, self.file, &mut *self.buffers)
-                    .eval_need(program, need_id)
-                    .value
-                    == NeedMemoAnswer::Empty
-            });
+        for &root_idx in &plan.roots {
+            let is_empty = self.eval_root_syntax_first(program, root_idx) == NeedMemoAnswer::Empty;
             if !is_empty {
                 alive_roots = alive_roots.saturating_add(1_usize);
             }
@@ -1789,6 +1981,7 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
             .policies
             .instruments
             .enter(ScreenPoint::ChecksWitness.into());
+        self.run_syntax_phase(screens, bindings, verdicts);
         let active_len = self.buffers.eval.active_bindings.len();
         for pos in 0_usize..active_len {
             let Some(&idx_count) = self.buffers.eval.active_bindings.get(pos) else {

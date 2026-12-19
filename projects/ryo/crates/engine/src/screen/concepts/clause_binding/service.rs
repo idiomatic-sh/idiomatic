@@ -4,9 +4,10 @@ use crate::screen::concepts::clauses::constants::{FIELD_PREFIX, KIND_PREFIX};
 use crate::screen::concepts::compile::types::{ScreenDomain, WitnessProgram};
 
 use crate::screen::concepts::clauses::types::{
-    BindingClausePlan, BoundShapeClause, BoundWordClause, ClauseId, ClauseTable, CutStatus,
-    DerivedRequirements, EarlyRetireEligibility, PreparedClauses, RawClause, WordClauseKey,
-    WordClauseOrigin,
+    BindingClausePlan, BoundShapeClause, BoundWordClause, ClauseId, ClauseInternCtx, ClauseTable,
+    CrossingClausePlan, CutStatus, DerivedBindingRequirements, DerivedRequirements,
+    EarlyRetireEligibility, InternedBindingPlan, InternedClauseLists, PreparedClauses, RawClause,
+    RuleRequirements, UnsatisfiableFlag, WordClauseKey, WordClauseOrigin,
 };
 
 use crate::screen::types::{ScreenPoint, ScreenTarget};
@@ -17,8 +18,8 @@ use ryo_plan::partition::types::RuleCut;
 use ryo_programs::bind::types::BoundCutView;
 use ryo_programs::bind::types::BoundPrograms;
 use ryo_programs::bind::types::BoundReadsView;
+use ryo_programs::bind::types::RuleReads;
 use ryo_programs::bind::types::TreeNeed;
-use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as Intern;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
@@ -40,6 +41,117 @@ impl<D: Intern, I: Instruments> ClauseBindingService<D, I> {
             instruments,
             dictionaries,
         }
+    }
+
+    /// Interns one [`RuleRequirements`] record's shape and word clauses into `ctx.table`.
+    fn intern_requirement_clauses(
+        &self,
+        req: &RuleRequirements,
+        ctx: &mut ClauseInternCtx<'_>,
+    ) -> InternedClauseLists {
+        let mut shape_ids = Vec::with_capacity(req.shape.items.len());
+        let mut needs_fields = Presence::Absent;
+        for raw_shape in &req.shape.items {
+            let cid = self.intern_shape_clause(
+                raw_shape,
+                ctx.kinds_vocab,
+                ctx.fields_vocab,
+                &mut ctx.table.shape_clauses,
+                ctx.shape_dedup,
+            );
+            if ctx
+                .table
+                .shape_clauses
+                .get(cid.0)
+                .is_some_and(|clause| !clause.fields.is_empty())
+            {
+                needs_fields = Presence::Present;
+            }
+            shape_ids.push(cid);
+        }
+        let mut word_ids = Vec::with_capacity(req.words.items.len());
+        for raw_word in &req.words.items {
+            word_ids.push(self.intern_word_clause(
+                raw_word,
+                req.word_origin,
+                ctx.words,
+                &mut ctx.table.word_clauses,
+                ctx.word_dedup,
+            ));
+        }
+        InternedClauseLists {
+            shape_ids: shape_ids.into_boxed_slice(),
+            word_ids: word_ids.into_boxed_slice(),
+            needs_fields,
+        }
+    }
+
+    /// Builds a [`BindingClausePlan`] and optional extra `TreeNeed`s for one admitted binding.
+    fn intern_binding_plan(
+        &self,
+        entry: &DerivedBindingRequirements,
+        cut: CutStatus,
+        reads: &RuleReads,
+        ctx: &mut ClauseInternCtx<'_>,
+    ) -> InternedBindingPlan {
+        let mut unsatisfiable = UnsatisfiableFlag::Satisfiable;
+        let mut shape_clauses: Box<[ClauseId]> = Box::default();
+        let mut word_clauses: Box<[ClauseId]> = Box::default();
+        let mut crossings: Box<[CrossingClausePlan]> = Box::default();
+        let (mut needs_fields, mut needs_words) = (false, false);
+        match cut {
+            CutStatus::FileLocal => {
+                let lists = self.intern_requirement_clauses(&entry.requirements, ctx);
+                unsatisfiable = entry.requirements.unsatisfiable;
+                needs_fields = lists.needs_fields == Presence::Present;
+                needs_words = !lists.word_ids.is_empty();
+                shape_clauses = lists.shape_ids;
+                word_clauses = lists.word_ids;
+            }
+            CutStatus::Split => {
+                let mut bound_crossings = Vec::with_capacity(entry.crossing_requirements.len());
+                for crossing_req in &entry.crossing_requirements {
+                    let lists = self.intern_requirement_clauses(crossing_req, ctx);
+                    needs_fields |= lists.needs_fields == Presence::Present;
+                    needs_words |= !lists.word_ids.is_empty();
+                    bound_crossings.push(CrossingClausePlan {
+                        unsatisfiable: crossing_req.unsatisfiable,
+                        shape_clauses: lists.shape_ids,
+                        word_clauses: lists.word_ids,
+                    });
+                }
+                crossings = bound_crossings.into_boxed_slice();
+            }
+            CutStatus::ProjectOnly => {}
+        }
+        let mut extra = Vec::new();
+        if needs_fields {
+            extra.push(TreeNeed::Fields);
+        }
+        if needs_words {
+            extra.push(TreeNeed::Words);
+        }
+        let has_late_reads = if !reads.declared.is_empty() || !reads.hosted.is_empty() {
+            Presence::Present
+        } else {
+            Presence::Absent
+        };
+        let early_retire = if cut == CutStatus::FileLocal && reads.declared.is_empty() {
+            EarlyRetireEligibility::Eligible
+        } else {
+            EarlyRetireEligibility::Deferred
+        };
+        let plan = BindingClausePlan {
+            unsatisfiable,
+            shape_clauses,
+            word_clauses,
+            crossings,
+            early_retire,
+            cut,
+            filled_reads: reads.filled.iter().map(|item| item.relation).collect(),
+            has_late_reads,
+        };
+        InternedBindingPlan { plan, extra }
     }
 }
 impl<D: Intern, I: Instruments> ClauseBindingServicePort for ClauseBindingService<D, I> {
@@ -160,81 +272,35 @@ impl<D: Intern, I: Instruments> ClauseBindingServicePort for ClauseBindingServic
             ScreenTarget::Claimed(lang) => (lang.kinds, lang.fields),
             ScreenTarget::Unclaimed => (&[][..], &[][..]),
         };
+        let mut intern_ctx = ClauseInternCtx {
+            kinds_vocab,
+            fields_vocab,
+            table: &mut table,
+            shape_dedup: &mut shape_dedup,
+            word_dedup: &mut word_dedup,
+            words,
+        };
         for entry in &derived.entries {
             let Ok(reads) = BoundReadsView::from((bound, entry.binding)).0 else {
                 continue;
             };
-            let mut shape_ids = Vec::with_capacity(entry.requirements.shape.items.len());
-            let mut needs_fields = false;
-            for raw_shape in &entry.requirements.shape.items {
-                let cid = self.intern_shape_clause(
-                    raw_shape,
-                    kinds_vocab,
-                    fields_vocab,
-                    &mut table.shape_clauses,
-                    &mut shape_dedup,
-                );
-                if table
-                    .shape_clauses
-                    .get(cid.0)
-                    .is_some_and(|clause| !clause.fields.is_empty())
-                {
-                    needs_fields = true;
-                }
-                shape_ids.push(cid);
-            }
-            let mut word_ids = Vec::with_capacity(entry.requirements.words.items.len());
-            for raw_word in &entry.requirements.words.items {
-                word_ids.push(self.intern_word_clause(
-                    raw_word,
-                    entry.requirements.word_origin,
-                    words,
-                    &mut table.word_clauses,
-                    &mut word_dedup,
-                ));
-            }
-            let mut extra = Vec::new();
-            if needs_fields {
-                extra.push(TreeNeed::Fields);
-            }
-            if !word_ids.is_empty() {
-                extra.push(TreeNeed::Words);
-            }
-            if !extra.is_empty() {
-                let _old = extra_tree_needs.insert(entry.binding, extra);
-            }
             let cut = match BoundCutView::from((bound, entry.binding)).0 {
                 Ok(RuleCut::FileLocal) => CutStatus::FileLocal,
-                Ok(RuleCut::ProjectOnly | RuleCut::Split(_)) | Err(_) => CutStatus::Cut,
+                Ok(RuleCut::Split(_)) => CutStatus::Split,
+                Ok(RuleCut::ProjectOnly) | Err(_) => CutStatus::ProjectOnly,
             };
-            let has_late_reads = if !reads.declared.is_empty() || !reads.hosted.is_empty() {
-                Presence::Present
-            } else {
-                Presence::Absent
-            };
-            let early_retire = if cut == CutStatus::FileLocal && reads.declared.is_empty() {
-                EarlyRetireEligibility::Eligible
-            } else {
-                EarlyRetireEligibility::Deferred
-            };
-            let filled_reads: Box<[Relation]> =
-                reads.filled.iter().map(|item| item.relation).collect();
-            let _old = table.by_binding.insert(
-                entry.binding,
-                BindingClausePlan {
-                    unsatisfiable: entry.requirements.unsatisfiable,
-                    shape_clauses: shape_ids.into_boxed_slice(),
-                    word_clauses: word_ids.into_boxed_slice(),
-                    early_retire,
-                    cut,
-                    filled_reads,
-                    has_late_reads,
-                },
-            );
+            let interned = self.intern_binding_plan(entry, cut, reads, &mut intern_ctx);
+            if !interned.extra.is_empty() {
+                let _old = extra_tree_needs.insert(entry.binding, interned.extra);
+            }
+            let _old = intern_ctx
+                .table
+                .by_binding
+                .insert(entry.binding, interned.plan);
         }
         for domain in &program.domains {
             if let ScreenDomain::Text(spelling) = domain {
-                let _id = self.intern(words, TextBytes::from(spelling.0.as_bytes()));
+                let _id = self.intern(intern_ctx.words, TextBytes::from(spelling.0.as_bytes()));
             }
         }
         self.instruments.leave(start, &[]);

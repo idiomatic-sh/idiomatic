@@ -2,7 +2,7 @@
 use crate::scan::service_test as wiring;
 use crate::screen::concepts::exact::interface::ColumnAnalysisServicePort;
 use crate::screen::concepts::exact::types::{
-    ColumnProvenance, DomainColumnAlignment, Proof, SourceColumnInfo,
+    ColumnProvenance, DomainColumnAlignment, NodeColumnAnchor, Proof, SourceColumnInfo,
 };
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
@@ -53,13 +53,26 @@ fn check(service: &impl ColumnAnalysisServicePort) {
             node,
             input,
             kind,
-            ColumnNumber::from(0_u32),
+            NodeColumnAnchor {
+                domain: Some(ColumnNumber::from(0_u32)),
+                anchor: None,
+            },
             &offers
         ),
         DomainColumnAlignment::SameNode
     );
     assert_eq!(
-        service.domain_column_alignment(&plan, node, input, kind, kind, &offers),
+        service.domain_column_alignment(
+            &plan,
+            node,
+            input,
+            kind,
+            NodeColumnAnchor {
+                domain: Some(kind),
+                anchor: None,
+            },
+            &offers
+        ),
         DomainColumnAlignment::Different
     );
 }

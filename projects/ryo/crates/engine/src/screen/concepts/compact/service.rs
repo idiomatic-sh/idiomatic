@@ -14,6 +14,8 @@ use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_table::table::types::Count;
 
+mod syntax_bounds;
+
 /// Sentinel count marking an instruction not yet copied during compaction.
 const UNSEEN_INDEX: usize = usize::MAX;
 
@@ -174,6 +176,7 @@ impl ReachableCompactor<'_> {
             | ScreenDomain::Kind(_)
             | ScreenDomain::Field(_)
             | ScreenDomain::Text(_)
+            | ScreenDomain::NonEmptyText
             | ScreenDomain::TextMatching { .. }
             | ScreenDomain::Fact { .. }
             | ScreenDomain::FactMatching { .. }
@@ -189,6 +192,9 @@ impl ReachableCompactor<'_> {
                 Some(right)
             }
             ScreenDomain::Both { left, right } if right == DOMAIN_ANY => Some(left),
+            ScreenDomain::Either { left, right } if left == DOMAIN_ANY || right == DOMAIN_ANY => {
+                Some(DOMAIN_ANY)
+            }
             ScreenDomain::Either { left, right } if left == DOMAIN_EMPTY || left == right => {
                 Some(right)
             }
@@ -199,6 +205,7 @@ impl ReachableCompactor<'_> {
             | ScreenDomain::Kind(_)
             | ScreenDomain::Field(_)
             | ScreenDomain::Text(_)
+            | ScreenDomain::NonEmptyText
             | ScreenDomain::TextMatching { .. }
             | ScreenDomain::Fact { .. }
             | ScreenDomain::FactMatching { .. }
@@ -354,6 +361,7 @@ fn compile_lazy_edges(domains: &[ScreenDomain]) -> Vec<Option<WitnessEdge>> {
                 | ScreenDomain::Kind(_)
                 | ScreenDomain::Field(_)
                 | ScreenDomain::Text(_)
+                | ScreenDomain::NonEmptyText
                 | ScreenDomain::TextMatching { .. }
                 | ScreenDomain::Fact { .. }
                 | ScreenDomain::FactMatching { .. }
@@ -390,6 +398,7 @@ fn compute_syntax_only(domains: &[ScreenDomain]) -> Vec<SyntaxOnlyFlag> {
             | ScreenDomain::Kind(_)
             | ScreenDomain::Field(_)
             | ScreenDomain::Text(_)
+            | ScreenDomain::NonEmptyText
             | ScreenDomain::TextMatching { .. } => false,
         };
         if reads_facts && let Some(slot) = flags.get_mut(idx) {
@@ -447,6 +456,7 @@ fn compact_and_optimize(state: &mut WitnessProgram, need_costs: &[Count]) {
     state.domains = compactor.domains.kept;
     state.needs = compactor.needs.kept;
     group_associative_needs(state, &compact_costs);
+    syntax_bounds::derive_root_syntax_bounds(state);
     state.edges = LazyEdges::from(state.domains.as_slice()).0;
     state.syntax_only = compute_syntax_only(&state.domains);
 }

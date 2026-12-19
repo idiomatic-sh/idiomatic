@@ -24,8 +24,13 @@ fn check(service: &impl ExactRowsServicePort) {
     let id = ExactField::Location(LocationColumn::Node);
     let file = ExactField::Location(LocationColumn::File);
     let span = ExactField::Location(LocationColumn::Span);
-    let parent =
-        super::super::projection_row(&[id, ExactField::Other, ExactField::Other, file, span]);
+    let parent = super::super::projection_row(&[
+        id.clone(),
+        ExactField::NodeKind,
+        ExactField::NodeText,
+        file.clone(),
+        span.clone(),
+    ]);
     let expected = Proof::Proven(super::super::projection_row(&[file, span, id]));
 
     let source = BoundSource::Tree {

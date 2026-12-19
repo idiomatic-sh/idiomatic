@@ -1,14 +1,15 @@
 //! Public answer word dictionary, row-keeping policy, emit descriptor, placement, and absent-word types.
 use super::constants::CHUNK_WIDTH;
-use crate::screen::types::LocatedNodes;
+use crate::screen::types::{CertifiedNodes, LocatedNodes};
 use rustc_hash::FxHashMap;
-use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::{ByteSlice, SourcePath};
 use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::run::types::TextCarriage;
 use ryo_programs::bind::types::BoundEmit;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{ByteSpan, RowNumber};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{ByteSpan, CellWord, RowNumber};
 use ryo_tree::locate::types::{Line, LineColumn};
 use ryo_tree::tree_read::types::FileColumns;
 use std::sync::Arc;
@@ -264,7 +265,7 @@ pub struct PublishAnswers<'a> {
 }
 
 /// Packed 64-bit typed cell value staged prior to writing into `S::Answers`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct TypedWord(u64);
 
 impl From<u64> for TypedWord {
@@ -322,4 +323,45 @@ pub struct CertifiedLocationContext<'a> {
     pub paths: &'a [SourcePath<'a>],
     /// Lent file syntax tree.
     pub tree: &'a FileColumns,
+}
+
+/// Context for direct publication of generalized screen-certified [`CertifiedNodes`].
+pub struct CertifiedOutputContext<'a, L, T> {
+    /// Proved tree positions, generalized columns, and distinct flag.
+    pub certified: CertifiedNodes<'a>,
+    /// Actual emit table schema from the prepared plan.
+    pub shape: &'a Shape,
+    /// Subject column ordinal in `shape`.
+    pub subject: ColumnNumber,
+    /// Deduplication key column ordinals in `shape`.
+    pub keys: &'a [ColumnNumber],
+    /// Row retention policy.
+    pub rows: RowKeeping,
+    /// Visited file identifier.
+    pub file: FileId,
+    /// Run-wide repository paths.
+    pub paths: &'a [SourcePath<'a>],
+    /// Lent file syntax tree.
+    pub tree: &'a FileColumns,
+    /// Selected tree lookup resolving parser-decoded token text.
+    pub tree_lookup: &'a T,
+    /// Raw file source bytes for `NodeText` slices.
+    pub source_bytes: ByteSlice<'a>,
+    /// Per-kind `CellWord` table for `NodeKind`.
+    pub kind_words: &'a [CellWord],
+    /// Per-kind text carriage policy (`Carries` vs `Omitted`) for `NodeText`.
+    pub text_kinds: &'a [TextCarriage],
+    /// Reserved absent symbol word for the active group.
+    pub absent: AbsentWord,
+    /// Worker dictionary resolving `kind_words` and `absent`.
+    pub dictionary: &'a L,
+}
+
+/// Outcome of publishing a generalized [`CertifiedNodes`] candidate.
+#[derive(Debug)]
+pub enum CertifiedPublish<A> {
+    /// Certified rows published cleanly.
+    Published(A),
+    /// A node span, UTF-8 text, or kind code could fault; caller must fall back to operator eval.
+    Fallback,
 }

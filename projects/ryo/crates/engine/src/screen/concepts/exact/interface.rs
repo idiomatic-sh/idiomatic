@@ -1,6 +1,7 @@
 //! Column provenance, clause extraction and exact row proofs.
 use super::types::{
-    ColumnProvenance, DomainColumnAlignment, FactKeyColumn, Proof, SourceColumnInfo,
+    ColumnProvenance, DomainColumnAlignment, FactKeyColumn, NodeColumnAnchor, Proof,
+    SourceColumnInfo,
 };
 use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
 use crate::screen::concepts::compile::types::{
@@ -78,8 +79,8 @@ pub trait ColumnAnalysisServicePort {
         column: ColumnNumber,
         offers: &FxHashMap<Relation, TargetOffer>,
     ) -> ColumnProvenance;
-    /// Checks whether `test_column` and `domain_column` on `(node, input)` trace along the exact
-    /// same upstream branch path to the same own-tree node or edge row.
+    /// Checks whether `test_column` and `anchor` (`domain` or own-tree `Elements` fallback `anchor`)
+    /// on `(node, input)` trace along the exact same upstream branch path to the same own-tree row.
     #[must_use = "Verify DomainColumnAlignment before intersecting a tree StepTest domain into gate.domain."]
     fn domain_column_alignment(
         &self,
@@ -87,7 +88,7 @@ pub trait ColumnAnalysisServicePort {
         node: PlanNodeId,
         input: InputNumber,
         test_column: ColumnNumber,
-        domain_column: ColumnNumber,
+        anchor: NodeColumnAnchor,
         offers: &FxHashMap<Relation, TargetOffer>,
     ) -> DomainColumnAlignment;
 }

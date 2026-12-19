@@ -18,17 +18,20 @@ use crate::screen::concepts::exact::interface::{
 };
 use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::concepts::exact::types::{
-    ColumnProvenance, DomainColumnAlignment, ExactField, FactKeyColumn, Proof, RowDerivation,
-    TreeDepth,
+    ColumnProvenance, DomainColumnAlignment, ExactField, FactKeyColumn, NodeColumnAnchor, Proof,
+    RowDerivation, TreeDepth,
 };
 use core::fmt::{Debug, Error as FmtError, Formatter, Result as FmtResult};
 use ryo_operators::steps::types::StepNumber;
 use ryo_plan::partition::types::NodeDemand;
 
 use crate::screen::concepts::roots::types::AdmittedBinding;
+use crate::screen::concepts::word_patterns::constants::MAX_VOCAB_PATTERN_MATCHES;
 use crate::screen::concepts::word_patterns::interface::WordPatternsServicePort;
-use crate::screen::concepts::word_patterns::types::{PatternKey, PatternText, PatternValidity};
-use crate::screen::constants::{FLAG_FALSE_BYTES, FLAG_TRUE_BYTES};
+use crate::screen::concepts::word_patterns::types::{
+    CompiledPattern, PatternKey, PatternMatch, PatternText, PatternValidity,
+};
+use crate::screen::constants::{EMPTY_BYTES, FLAG_FALSE_BYTES, FLAG_TRUE_BYTES};
 use crate::screen::types::{ScreenPoint, ScreenRequirements, ScreenTarget};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -44,9 +47,9 @@ use ryo_operators::compare::types::PlanNumber;
 use ryo_operators::compare::types::RowComparison;
 use ryo_operators::compare::types::SourceAlias;
 use ryo_operators::compare::types::WholeNumber;
+use ryo_operators::operands::types::CountMark;
 use ryo_operators::operands::types::ProbeMark;
 use ryo_operators::operands::types::RowCondition;
-use ryo_operators::operands::types::SelectedColumns;
 use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_operators::operator_catalog::types::SelectArguments;
 
@@ -79,7 +82,7 @@ use ryo_relations::catalog::types::{
     Class, Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,
 };
 use ryo_relations::description::interface::DescriptionServicePort as Description;
-use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, Count};
 use ryo_tree::tree_read::types::{FieldCode, Presence};
@@ -104,6 +107,7 @@ impl WitnessProgram {
             facts: Vec::new(),
             patterns: Vec::new(),
             roots: Vec::new(),
+            root_syntax_bounds: Vec::new(),
             exact: Vec::new(),
             edges: vec![None, None],
             syntax_only: vec![SyntaxOnlyFlag::SyntaxOnly, SyntaxOnlyFlag::SyntaxOnly],
@@ -132,6 +136,7 @@ impl WitnessProgram {
                 | ScreenDomain::Kind(_)
                 | ScreenDomain::Field(_)
                 | ScreenDomain::Text(_)
+                | ScreenDomain::NonEmptyText
                 | ScreenDomain::TextMatching { .. },
             )
             | None => return,
@@ -165,6 +170,7 @@ impl WitnessProgram {
                     | ScreenDomain::Kind(_)
                     | ScreenDomain::Field(_)
                     | ScreenDomain::Text(_)
+                    | ScreenDomain::NonEmptyText
                     | ScreenDomain::TextMatching { .. },
                 )
                 | None => {}
@@ -255,6 +261,7 @@ impl CompileState {
             facts: Vec::new(),
             patterns: Vec::new(),
             roots: Vec::new(),
+            root_syntax_bounds: Vec::new(),
             exact: Vec::new(),
             edges,
             syntax_only,
@@ -271,6 +278,46 @@ impl CompileState {
     }
 }
 
+/// Reports whether every position admitted by `id` is statically guaranteed to have non-empty text.
+fn domain_guarantees_non_empty_text(program: &WitnessProgram, id: DomainId) -> Presence {
+    match program.domains.get(id.0) {
+        Some(ScreenDomain::NonEmptyText | ScreenDomain::Empty) => Presence::Present,
+        Some(ScreenDomain::Text(spelling)) if !spelling.0.is_empty() => Presence::Present,
+        Some(ScreenDomain::Both { left, right }) => {
+            if domain_guarantees_non_empty_text(program, *left) == Presence::Present
+                || domain_guarantees_non_empty_text(program, *right) == Presence::Present
+            {
+                Presence::Present
+            } else {
+                Presence::Absent
+            }
+        }
+        Some(ScreenDomain::Either { left, right }) => {
+            if domain_guarantees_non_empty_text(program, *left) == Presence::Present
+                && domain_guarantees_non_empty_text(program, *right) == Presence::Present
+            {
+                Presence::Present
+            } else {
+                Presence::Absent
+            }
+        }
+        Some(
+            ScreenDomain::Any
+            | ScreenDomain::HasParent
+            | ScreenDomain::Kind(_)
+            | ScreenDomain::Field(_)
+            | ScreenDomain::Text(_)
+            | ScreenDomain::TextMatching { .. }
+            | ScreenDomain::Fact { .. }
+            | ScreenDomain::FactMatching { .. }
+            | ScreenDomain::FactScalar { .. }
+            | ScreenDomain::Parents(_)
+            | ScreenDomain::Children(_),
+        )
+        | None => Presence::Absent,
+    }
+}
+
 /// Simplifies and interns one node domain instruction inside `program`.
 impl From<(&mut WitnessProgram, ScreenDomain)> for DomainId {
     fn from((program, domain): (&mut WitnessProgram, ScreenDomain)) -> Self {
@@ -284,6 +331,40 @@ impl From<(&mut WitnessProgram, ScreenDomain)> for DomainId {
                 return right;
             }
             ScreenDomain::Both { left, right } if right == DOMAIN_ANY => return left,
+            ScreenDomain::Both { left, right } => {
+                if let (Some(l_dom), Some(r_dom)) =
+                    (program.domains.get(left.0), program.domains.get(right.0))
+                {
+                    match (l_dom, r_dom) {
+                        (ScreenDomain::NonEmptyText, ScreenDomain::Text(spelling))
+                            if spelling.0.is_empty() =>
+                        {
+                            return DOMAIN_EMPTY;
+                        }
+                        (ScreenDomain::Text(spelling), ScreenDomain::NonEmptyText)
+                            if spelling.0.is_empty() =>
+                        {
+                            return DOMAIN_EMPTY;
+                        }
+                        (ScreenDomain::NonEmptyText, _)
+                            if domain_guarantees_non_empty_text(program, right)
+                                == Presence::Present =>
+                        {
+                            return right;
+                        }
+                        (_, ScreenDomain::NonEmptyText)
+                            if domain_guarantees_non_empty_text(program, left)
+                                == Presence::Present =>
+                        {
+                            return left;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            ScreenDomain::Either { left, right } if left == DOMAIN_ANY || right == DOMAIN_ANY => {
+                return DOMAIN_ANY;
+            }
             ScreenDomain::Either { left, right } if left == DOMAIN_EMPTY || left == right => {
                 return right;
             }
@@ -292,11 +373,11 @@ impl From<(&mut WitnessProgram, ScreenDomain)> for DomainId {
             | ScreenDomain::Kind(_)
             | ScreenDomain::Field(_)
             | ScreenDomain::Text(_)
+            | ScreenDomain::NonEmptyText
             | ScreenDomain::TextMatching { .. }
             | ScreenDomain::Fact { .. }
             | ScreenDomain::FactMatching { .. }
             | ScreenDomain::FactScalar { .. }
-            | ScreenDomain::Both { .. }
             | ScreenDomain::Either { .. }
             | ScreenDomain::Parents(_)
             | ScreenDomain::Children(_) => {}
@@ -417,71 +498,29 @@ fn combine_gate_witnesses(
     }
 }
 
-/// Returns exact wildcard-free literal spellings when `test` is a plain `GlobAny` test.
+/// Returns exact literal spellings when `test` is a plain `GlobAny` test (including single
+/// non-nested ASCII brace alternations `{a,b,c}`).
 #[must_use = "Use the returned PatternText list for direct kind, field, or text literal witnesses."]
-fn exact_literal_globs(test: &StepTest, symbols: &FrozenDictionary) -> Option<Vec<PatternText>> {
+fn exact_literal_globs<C>(
+    patterns: &C,
+    test: &StepTest,
+    symbols: &FrozenDictionary,
+) -> Option<Vec<PatternText>>
+where
+    C: WordPatternsServicePort,
+{
     if test.function != Function::GlobAny || test.literals.is_empty() {
         return None;
     }
     let mut literals = Vec::with_capacity(test.literals.len());
     for &word in &test.literals {
-        let raw: &[u8] = &symbols[word];
-        if raw
-            .iter()
-            .any(|&byte| matches!(byte, b'*' | b'?' | b'[' | b']' | b'{' | b'}' | b'\\'))
+        if patterns.push_plain_glob_bytes(TextBytes::from(&symbols[word]), &mut literals)
+            == Presence::Absent
         {
             return None;
         }
-        literals.push(PatternText(
-            String::from_utf8_lossy(raw).into_owned().into_boxed_str(),
-        ));
     }
     Some(literals)
-}
-
-/// Extracts a [`PatternKey`] from a static `StepTest` when it uses glob or regex matching.
-#[must_use = "Compile the returned PatternKey into the WitnessProgram pattern table."]
-fn build_pattern_key(test: &StepTest, symbols: &FrozenDictionary) -> Option<PatternKey> {
-    match test.function {
-        Function::GlobAny => {
-            let mut globs = Vec::with_capacity(test.literals.len());
-            for &word in &test.literals {
-                let raw: &[u8] = &symbols[word];
-                globs.push(LiteralText::from(String::from_utf8_lossy(raw).into_owned()));
-            }
-            if globs.is_empty() {
-                None
-            } else {
-                Some(PatternKey::Globs(globs.into_boxed_slice()))
-            }
-        }
-        Function::Matches => {
-            let first = *test.literals.first()?;
-            let raw: &[u8] = &symbols[first];
-            Some(PatternKey::Regex(PatternText(
-                String::from_utf8_lossy(raw).into_owned().into_boxed_str(),
-            )))
-        }
-        Function::StartsWith
-        | Function::EndsWith
-        | Function::NumericGreaterOrEqual
-        | Function::NaturalLess
-        | Function::FloatTextGreaterOrEqual => {
-            let first = *test.literals.first()?;
-            let raw: &[u8] = &symbols[first];
-            Some(PatternKey::Bound {
-                function: test.function,
-                literal: PatternText(String::from_utf8_lossy(raw).into_owned().into_boxed_str()),
-            })
-        }
-        Function::Camel
-        | Function::Concat
-        | Function::IntegerSuccessor
-        | Function::Kebab
-        | Function::Lower
-        | Function::Pascal
-        | Function::Snake => None,
-    }
 }
 
 /// Borrowed metadata describing a tested input column's kind, provenance, and domain alignment.
@@ -530,6 +569,8 @@ struct NodeDomainState {
     domain: DomainId,
     /// Output column carrying `domain`, if any.
     domain_column: Option<ColumnNumber>,
+    /// Own-tree `Elements` anchor column surviving when `domain_column` was dropped.
+    anchor_column: Option<ColumnNumber>,
     /// Own-tree `(parent, child)` edge column pair, if preserved.
     edge_columns: Option<EdgeColumns>,
 }
@@ -880,6 +921,11 @@ where
             .map_or(Expansions::Included, |item| item.expands);
         let own_tree =
             self.policies.exact.covers_own_tree(tree.relation, expands) == TreeCoverage::OwnTree;
+        let in_file_tree = own_tree
+            || matches!(
+                self.policies.exact.fact_form(tree.relation),
+                FactForm::NodeTable(_)
+            );
         let (domain, domain_column, edge_columns) =
             match (self.policies.exact.tree_reading(tree.relation), tree.form) {
                 (TreeReading::Edges, _) | (_, TreeForm::Edges) => {
@@ -890,7 +936,7 @@ where
                         DomainId::from((&mut state.program, ScreenDomain::Children(parents)));
                     let parent_col = logical_tree_column(tree.columns, ColumnNumber::from(0_u32));
                     let child_col = logical_tree_column(tree.columns, ColumnNumber::from(1_u32));
-                    let edges = if own_tree {
+                    let edges = if in_file_tree {
                         parent_col
                             .zip(child_col)
                             .map(|(parent, child)| EdgeColumns { parent, child })
@@ -922,6 +968,11 @@ where
                     )
                 }
             };
+        let anchor_column = if in_file_tree && tree.form == TreeForm::Elements {
+            domain_column.or(Some(ColumnNumber::from(0_u32)))
+        } else {
+            None
+        };
         let need = InternedNeed::from((&mut state.program, ScreenNeed::Some(domain))).0;
         let exact = if own_tree {
             self.policies
@@ -934,6 +985,7 @@ where
         NodeWitness {
             domain,
             domain_column,
+            anchor_column,
             edge_columns,
             need,
             exact,
@@ -977,6 +1029,7 @@ where
                     return NodeWitness {
                         domain: DOMAIN_EMPTY,
                         domain_column: None,
+                        anchor_column: None,
                         edge_columns: None,
                         need: NEED_EMPTY,
                         exact: None,
@@ -1001,6 +1054,7 @@ where
                 NodeWitness {
                     domain,
                     domain_column: key_column,
+                    anchor_column: None,
                     edge_columns: None,
                     need,
                     exact,
@@ -1010,6 +1064,7 @@ where
             BoundSource::Other => NodeWitness {
                 domain: DOMAIN_ANY,
                 domain_column: None,
+                anchor_column: None,
                 edge_columns: None,
                 need: NEED_ANY,
                 exact: None,
@@ -1044,19 +1099,17 @@ where
             test.column,
             &input.target.offers,
         );
-        let alignment =
-            input_witness
-                .domain_column
-                .map_or(DomainColumnAlignment::Different, |domain_column| {
-                    self.policies.exact.domain_column_alignment(
-                        input.plan,
-                        node,
-                        test.input,
-                        test.column,
-                        domain_column,
-                        &input.target.offers,
-                    )
-                });
+        let alignment = self.policies.exact.domain_column_alignment(
+            input.plan,
+            node,
+            test.input,
+            test.column,
+            NodeColumnAnchor {
+                domain: input_witness.domain_column,
+                anchor: input_witness.anchor_column,
+            },
+            &input.target.offers,
+        );
         let meta = StepColumnMeta {
             col_kind,
             provenance,
@@ -1064,12 +1117,24 @@ where
             fact_slot: input_witness.fact_slot,
         };
         let symbols = ProgramSymbolsView::from(input.loaded).0;
-        if let Some(validity) =
-            apply_exact_literal_test(&mut state.program, input.target, test, symbols, meta, gate)
-        {
+        if let Some(validity) = apply_exact_literal_test(
+            &self.policies.patterns,
+            &mut state.program,
+            input.target,
+            test,
+            symbols,
+            meta,
+            gate,
+        ) {
             return validity;
         }
-        let Some(pattern_key) = build_pattern_key(test, symbols) else {
+        if matches!(
+            meta.provenance,
+            ColumnProvenance::SyntaxKind | ColumnProvenance::ChildField
+        ) {
+            return self.apply_vocab_pattern_test(state, input.target, test, symbols, meta, gate);
+        }
+        let Some(pattern_key) = self.policies.patterns.build_pattern_key(test, symbols) else {
             return PatternValidity::Refused;
         };
         let can_attach = col_kind == Some(CellKind::File)
@@ -1085,6 +1150,16 @@ where
             return PatternValidity::Refused;
         }
         let pat_slot = self.add_pattern(state, &pattern_key);
+        Self::attach_compiled_step_pattern(state, pat_slot, meta, gate)
+    }
+
+    /// Attaches a compiled `PatternSlot` onto `gate`, recording `InvalidPattern` on refusal.
+    fn attach_compiled_step_pattern(
+        state: &mut CompileState,
+        pat_slot: PatternSlot,
+        meta: StepColumnMeta,
+        gate: &mut GateWitness,
+    ) -> PatternValidity {
         if state
             .program
             .patterns
@@ -1101,7 +1176,7 @@ where
             gate.need = InternedNeed::from((&mut state.program, both)).0;
             return PatternValidity::Refused;
         }
-        if col_kind == Some(CellKind::File) {
+        if meta.col_kind == Some(CellKind::File) {
             let path_need = InternedNeed::from((
                 &mut state.program,
                 ScreenNeed::PathMatches {
@@ -1229,6 +1304,145 @@ where
         Presence::Absent
     }
 
+    /// Evaluates a compiled pattern against `target.kinds` or `target.fields`, attaching an exact
+    /// `Kind`/`Field` disjunction onto `gate` when a bounded subset matches.
+    fn attach_vocab_pattern(
+        &self,
+        program: &mut WitnessProgram,
+        compiled: &CompiledPattern,
+        target: &CompileTarget,
+        meta: StepColumnMeta,
+        gate: &mut GateWitness,
+    ) -> PatternValidity {
+        match meta.provenance {
+            ColumnProvenance::SyntaxKind => {
+                let mut matched = Vec::new();
+                for (name, &bits) in &target.kinds {
+                    match self
+                        .policies
+                        .patterns
+                        .test_pattern(compiled, TextBytes::from(name.0.as_bytes()))
+                    {
+                        PatternMatch::Matches => matched.push(bits),
+                        PatternMatch::Misses => {}
+                        PatternMatch::Unknown => return PatternValidity::Refused,
+                    }
+                }
+                if matched.len() == target.kinds.len() {
+                    return PatternValidity::Valid;
+                }
+                if matched.len() > MAX_VOCAB_PATTERN_MATCHES {
+                    return PatternValidity::Refused;
+                }
+                matched.sort_unstable();
+                let mut kind_dom = DOMAIN_EMPTY;
+                for kind_bits in matched {
+                    let one = DomainId::from((&mut *program, ScreenDomain::Kind(kind_bits)));
+                    kind_dom = DomainId::from((
+                        &mut *program,
+                        ScreenDomain::Either {
+                            left: kind_dom,
+                            right: one,
+                        },
+                    ));
+                }
+                attach_aligned_tree_domain(
+                    program,
+                    kind_dom,
+                    meta.alignment,
+                    Presence::Absent,
+                    gate,
+                )
+            }
+            ColumnProvenance::ChildField => {
+                if self
+                    .policies
+                    .patterns
+                    .test_pattern(compiled, TextBytes::from(EMPTY_BYTES))
+                    != PatternMatch::Misses
+                {
+                    return PatternValidity::Refused;
+                }
+                let mut matched = Vec::new();
+                for (name, &code) in &target.fields {
+                    if code == FieldCode::from(0_u16) {
+                        continue;
+                    }
+                    match self
+                        .policies
+                        .patterns
+                        .test_pattern(compiled, TextBytes::from(name.0.as_bytes()))
+                    {
+                        PatternMatch::Matches => matched.push(code),
+                        PatternMatch::Misses => {}
+                        PatternMatch::Unknown => return PatternValidity::Refused,
+                    }
+                }
+                if matched.len() > MAX_VOCAB_PATTERN_MATCHES {
+                    return PatternValidity::Refused;
+                }
+                matched.sort_unstable();
+                let mut field_dom = DOMAIN_EMPTY;
+                for field_code in matched {
+                    let one = DomainId::from((&mut *program, ScreenDomain::Field(field_code)));
+                    field_dom = DomainId::from((
+                        &mut *program,
+                        ScreenDomain::Either {
+                            left: field_dom,
+                            right: one,
+                        },
+                    ));
+                }
+                attach_aligned_tree_domain(
+                    program,
+                    field_dom,
+                    meta.alignment,
+                    Presence::Present,
+                    gate,
+                )
+            }
+            ColumnProvenance::SourceText
+            | ColumnProvenance::FactColumn { .. }
+            | ColumnProvenance::Other => PatternValidity::Refused,
+        }
+    }
+
+    /// Evaluates a wildcard/regex/prefix/suffix pattern against the closed `target.kinds` or
+    /// `target.fields` vocabulary at compile time, preserving `InvalidPattern` faults on refusal.
+    fn apply_vocab_pattern_test(
+        &self,
+        state: &mut CompileState,
+        target: &CompileTarget,
+        test: &StepTest,
+        symbols: &FrozenDictionary,
+        meta: StepColumnMeta,
+        gate: &mut GateWitness,
+    ) -> PatternValidity {
+        if !matches!(
+            test.function,
+            Function::GlobAny | Function::Matches | Function::StartsWith | Function::EndsWith
+        ) || (test.function != Function::GlobAny && test.literals.len() != 1_usize)
+        {
+            return PatternValidity::Refused;
+        }
+        let Some(pattern_key) = self.policies.patterns.build_pattern_key(test, symbols) else {
+            return PatternValidity::Refused;
+        };
+        let compiled = self.policies.patterns.compile(&pattern_key);
+        if PatternValidity::from(&compiled) == PatternValidity::Refused {
+            let pat_slot = self.add_pattern(state, &pattern_key);
+            let InternedNeed(invalid) =
+                (&mut state.program, ScreenNeed::InvalidPattern(pat_slot)).into();
+            let both = ScreenNeed::Both {
+                left: gate.need,
+                right: invalid,
+            };
+            gate.need = InternedNeed::from((&mut state.program, both)).0;
+            return PatternValidity::Refused;
+        }
+        self.attach_vocab_pattern(&mut state.program, &compiled, target, meta, gate)
+    }
+
     /// Applies one `PlanExpression::Compare` conjunct inside a `Select` condition, reporting
     /// whether it was exhaustively captured into a node domain or 2-source node join equality.
     fn apply_select_compare(
@@ -1273,6 +1487,44 @@ where
                 join_state,
             ) == Presence::Present
             {
+                return CompareCapture::ScalarDomain;
+            }
+        } else if cmp.comparator == Comparator::NotEqual
+            && let Some(col_ref) = extract_non_empty_text_column(&cmp.left, &cmp.right)
+            && let Some(resolved) =
+                self.resolve_select_col(input.plan, cx.select, cx.sources, col_ref)
+            && resolved.kind == CellKind::Symbol
+            && self.policies.exact.trace_column_provenance(
+                input.plan,
+                cx.node,
+                resolved.input,
+                resolved.column,
+                &input.target.offers,
+            ) == ColumnProvenance::SourceText
+        {
+            let inp_idx = usize::from(resolved.input);
+            if let Some(input_w) = cx.compiled_inputs.get(inp_idx)
+                && self.policies.exact.domain_column_alignment(
+                    input.plan,
+                    cx.node,
+                    resolved.input,
+                    resolved.column,
+                    NodeColumnAnchor {
+                        domain: input_w.domain_column,
+                        anchor: input_w.anchor_column,
+                    },
+                    &input.target.offers,
+                ) == DomainColumnAlignment::SameNode
+                && let Some(dom_slot) = join_state.input_domains.get_mut(inp_idx)
+            {
+                let non_empty = DomainId::from((&mut state.program, ScreenDomain::NonEmptyText));
+                *dom_slot = DomainId::from((
+                    &mut state.program,
+                    ScreenDomain::Both {
+                        left: *dom_slot,
+                        right: non_empty,
+                    },
+                ));
                 return CompareCapture::ScalarDomain;
             }
         } else if cx.all_of == Presence::Present
@@ -1640,11 +1892,12 @@ where
         let mut exact_valid = PatternValidity::Valid;
         for pass in [Presence::Present, Presence::Absent] {
             for test in &summary.tests {
-                let is_exact_lit = if exact_literal_globs(test, symbols).is_some() {
-                    Presence::Present
-                } else {
-                    Presence::Absent
-                };
+                let is_exact_lit =
+                    if exact_literal_globs(&self.policies.patterns, test, symbols).is_some() {
+                        Presence::Present
+                    } else {
+                        Presence::Absent
+                    };
                 if is_exact_lit != pass {
                     continue;
                 }
@@ -1796,20 +2049,21 @@ where
         let summary = PreparedNode::from((input.plan, cx.node)).summary;
         if cx.exact_valid != PatternValidity::Valid
             || !matches!(summary.fails, RowFailure::Never)
+            || cx.select.count != CountMark::Unmarked
             || capture.all_conjuncts_captured != Presence::Present
         {
             return None;
         }
-        let require_node_id = if matches!(cx.select.columns, SelectedColumns::All) {
-            Presence::Absent
-        } else {
-            Presence::Present
-        };
         if cx.sources.len() == 1_usize {
             let parent_exact = cx.compiled_inputs.first()?.exact.as_ref()?;
             if dom_state.domain == DOMAIN_ANY {
                 return None;
             }
+            let require_node_id = if parent_exact.guard == NEED_EMPTY {
+                Presence::Absent
+            } else {
+                Presence::Present
+            };
             return self
                 .policies
                 .exact
@@ -2315,6 +2569,7 @@ where
             return NodeWitness {
                 domain: DOMAIN_ANY,
                 domain_column: None,
+                anchor_column: None,
                 edge_columns: None,
                 need: NEED_ANY,
                 exact: None,
@@ -2323,13 +2578,21 @@ where
         };
         let left_w = self.compile_source(state, input, left_src, shape);
         let mut need = left_w.need;
+        let dom_col = map_input_column(
+            &summary.columns,
+            InputNumber::from(0_usize),
+            left_w.domain_column,
+        );
+        let anchor_col = map_anchor_column(
+            &summary.columns,
+            InputNumber::from(0_usize),
+            dom_col,
+            left_w.anchor_column,
+        );
         let dom_state = NodeDomainState {
             domain: left_w.domain,
-            domain_column: map_input_column(
-                &summary.columns,
-                InputNumber::from(0_usize),
-                left_w.domain_column,
-            ),
+            domain_column: dom_col,
+            anchor_column: anchor_col,
             edge_columns: map_edge_columns(
                 &summary.columns,
                 InputNumber::from(0_usize),
@@ -2388,6 +2651,7 @@ where
         let witness = NodeWitness {
             domain: dom_state.domain,
             domain_column: dom_state.domain_column,
+            anchor_column: dom_state.anchor_column,
             edge_columns: dom_state.edge_columns,
             need,
             exact,
@@ -2709,13 +2973,21 @@ fn initial_node_domain(
     if let (Some(&only_dom), Some(only_w)) = (input_domains.first(), compiled_inputs.first())
         && compiled_inputs.len() == 1_usize
     {
+        let dom_col = map_input_column(
+            &summary.columns,
+            InputNumber::from(0_usize),
+            only_w.domain_column,
+        );
+        let anchor_col = map_anchor_column(
+            &summary.columns,
+            InputNumber::from(0_usize),
+            dom_col,
+            only_w.anchor_column,
+        );
         NodeDomainState {
             domain: only_dom,
-            domain_column: map_input_column(
-                &summary.columns,
-                InputNumber::from(0_usize),
-                only_w.domain_column,
-            ),
+            domain_column: dom_col,
+            anchor_column: anchor_col,
             edge_columns: map_edge_columns(
                 &summary.columns,
                 InputNumber::from(0_usize),
@@ -2729,9 +3001,13 @@ fn initial_node_domain(
             compiled_inputs.get(usize::from(*single_in)),
         )
     {
+        let dom_col = map_input_column(&summary.columns, *single_in, inp_w.domain_column);
+        let anchor_col =
+            map_anchor_column(&summary.columns, *single_in, dom_col, inp_w.anchor_column);
         NodeDomainState {
             domain: dom,
-            domain_column: map_input_column(&summary.columns, *single_in, inp_w.domain_column),
+            domain_column: dom_col,
+            anchor_column: anchor_col,
             edge_columns: map_edge_columns(&summary.columns, *single_in, inp_w.edge_columns),
         }
     } else if matches!(summary.gate, Gate::AnyOf(_)) {
@@ -2746,14 +3022,52 @@ fn initial_node_domain(
         NodeDomainState {
             domain: gate_domain,
             domain_column: shared_col,
+            anchor_column: None,
             edge_columns: None,
         }
     } else {
         NodeDomainState {
             domain: gate_domain,
             domain_column: None,
+            anchor_column: None,
             edge_columns: None,
         }
+    }
+}
+
+/// Propagates an own-tree `Elements` anchor column through `origins`, falling back to any
+/// surviving column originating from `input` when the original anchor column was projected away.
+fn map_anchor_column(
+    origins: &[ColumnOrigin],
+    input: InputNumber,
+    mapped_dom_col: Option<ColumnNumber>,
+    source_anchor: Option<ColumnNumber>,
+) -> Option<ColumnNumber> {
+    let anchor = source_anchor?;
+    mapped_dom_col
+        .or_else(|| map_input_column(origins, input, Some(anchor)))
+        .or_else(|| {
+            origins.iter().enumerate().find_map(|(idx, origin)| {
+                matches!(*origin, ColumnOrigin::Input { input: src_in, .. } if src_in == input)
+                    .then(|| col_from_index(Count::from(idx)))
+                    .flatten()
+            })
+        })
+}
+
+/// Extracts the column reference from a `col != ""` or `"" != col` expression.
+fn extract_non_empty_text_column<'a>(
+    left: &'a PlanExpression,
+    right: &'a PlanExpression,
+) -> Option<&'a ExpressionColumn> {
+    match (left, right) {
+        (PlanExpression::Column(col), PlanExpression::Literal(PlanConstant::Text(lit)))
+        | (PlanExpression::Literal(PlanConstant::Text(lit)), PlanExpression::Column(col))
+            if lit.as_ref().is_empty() =>
+        {
+            Some(col)
+        }
+        _ => None,
     }
 }
 
@@ -3303,22 +3617,24 @@ fn attach_aligned_tree_domain(
 /// Applies a wildcard-free kind, field, or source-text `GlobAny` test onto `gate`, intersecting
 /// into `gate.domain` only when `meta.alignment` proves the tested column and `domain_column`
 /// track the same node position (or parent/child of the same own-tree edge).
-fn apply_exact_literal_test(
+fn apply_exact_literal_test<C>(
+    patterns: &C,
     program: &mut WitnessProgram,
     target: &CompileTarget,
     test: &StepTest,
     symbols: &FrozenDictionary,
     meta: StepColumnMeta,
     gate: &mut GateWitness,
-) -> Option<PatternValidity> {
+) -> Option<PatternValidity>
+where
+    C: WordPatternsServicePort,
+{
     match meta.provenance {
         ColumnProvenance::SyntaxKind => {
             if target.kinds.is_empty() {
                 return Some(PatternValidity::Refused);
             }
-            let Some(literals) = exact_literal_globs(test, symbols) else {
-                return Some(PatternValidity::Refused);
-            };
+            let literals = exact_literal_globs(patterns, test, symbols)?;
             let mut kind_dom = DOMAIN_EMPTY;
             for literal in literals {
                 if let Some(&kind_bits) = target.kinds.get(&literal) {
@@ -3344,9 +3660,7 @@ fn apply_exact_literal_test(
             if target.fields.is_empty() {
                 return Some(PatternValidity::Refused);
             }
-            let Some(literals) = exact_literal_globs(test, symbols) else {
-                return Some(PatternValidity::Refused);
-            };
+            let literals = exact_literal_globs(patterns, test, symbols)?;
             if literals.iter().any(|lit| lit.0.is_empty()) {
                 return Some(PatternValidity::Refused);
             }
@@ -3374,7 +3688,7 @@ fn apply_exact_literal_test(
             ))
         }
         ColumnProvenance::SourceText if meta.col_kind != Some(CellKind::File) => {
-            let literals = exact_literal_globs(test, symbols)?;
+            let literals = exact_literal_globs(patterns, test, symbols)?;
             let mut text_dom = DOMAIN_EMPTY;
             for literal in literals {
                 let one = DomainId::from((&mut *program, ScreenDomain::Text(literal)));
@@ -3424,6 +3738,7 @@ fn is_syntax_only_domain(program: &WitnessProgram, id: DomainId) -> Presence {
                 | ScreenDomain::Kind(_)
                 | ScreenDomain::Field(_)
                 | ScreenDomain::Text(_)
+                | ScreenDomain::NonEmptyText
                 | ScreenDomain::TextMatching { .. },
             )
             | None => {}
@@ -3679,12 +3994,12 @@ fn merge_fact_slots(left: &[FactSlot], right: &[FactSlot]) -> Box<[FactSlot]> {
 }
 
 /// Checks whether `row` meets the strict left-hand soundness preconditions for guarded `Antijoin`
-/// propagation (`Pure` derivation, non-`Any` domain, all depth-0 location columns, and node identity).
+/// propagation (`Pure` derivation, non-`Any` domain, all depth-0 certifiable columns, and node identity).
 fn is_guard_eligible_left(row: &ExactRowState) -> Presence {
     let eligible = row.nodes != DOMAIN_ANY
         && row.derivation == RowDerivation::Pure
         && row.columns.iter().all(|col| {
-            col.depth == TreeDepth(0_u8) && matches!(col.field, ExactField::Location(_))
+            col.depth == TreeDepth(0_u8) && !matches!(col.field, ExactField::Other)
         })
         && row
             .columns
@@ -3873,6 +4188,7 @@ where
         let witness = NodeWitness {
             domain: dom_state.domain,
             domain_column: dom_state.domain_column,
+            anchor_column: dom_state.anchor_column,
             edge_columns: dom_state.edge_columns,
             need,
             exact,

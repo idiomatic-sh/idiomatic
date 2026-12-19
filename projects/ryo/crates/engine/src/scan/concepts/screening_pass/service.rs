@@ -573,9 +573,19 @@ where
         else {
             return this;
         };
+        let has_partials = if worker_group.fact_cache.log.partials.is_empty() {
+            Presence::Absent
+        } else {
+            Presence::Present
+        };
         if ctx.lend_state.parse == ParseRecovery::Whole
-            && let Some(needed_mode) =
-                context::surviving_word_demand(group, request.entries, request.verdicts)
+            && let Some(needed_mode) = context::surviving_word_demand(
+                group,
+                request.entries,
+                request.verdicts,
+                &worker_group.screen_scratch,
+                has_partials,
+            )
             && context::needs_post_word_projection(request.projection.word_state, needed_mode)
                 == Presence::Present
         {

@@ -34,15 +34,17 @@ fn evaluate_binding_guard(
         || clause_plan.is_some_and(|plan| plan.has_late_reads == Presence::Present);
 
     if deferred.contains(&binding) {
-        let resolved = if reads_partial || (has_late_reads && !partials.is_empty()) {
-            Verdict::Run
-        } else if has_late_reads {
-            Verdict::DeferredEmpty
-        } else if recovered {
-            Verdict::Run
-        } else {
-            Verdict::DeferredEmpty
-        };
+        let is_cut = witness_plan.is_some_and(|plan| usize::from(plan.crossing_count) > 0_usize);
+        let resolved =
+            if reads_partial || (has_late_reads && !partials.is_empty()) || (is_cut && recovered) {
+                Verdict::Run
+            } else if has_late_reads {
+                Verdict::DeferredEmpty
+            } else if recovered {
+                Verdict::Run
+            } else {
+                Verdict::DeferredEmpty
+            };
         return GuardDecision::Resolved(resolved);
     }
     if recovered || reads_partial {
@@ -156,6 +158,16 @@ where
             ) {
                 GuardDecision::Resolved(resolved) => {
                     *verdict = resolved;
+                    if resolved == Verdict::DeferredEmpty
+                        && let Some(plan) = screens.program.by_binding.get(&binding)
+                        && usize::from(plan.crossing_count) > 0_usize
+                    {
+                        let count = usize::from(plan.crossing_count);
+                        let _old = self
+                            .buffers
+                            .absent
+                            .insert(binding, vec![Presence::Absent; count]);
+                    }
                     if resolved == Verdict::Run {
                         survivors = survivors.saturating_add(1_usize);
                     }

@@ -4,9 +4,10 @@ use super::constants::{CHUNK_BITS, CHUNK_MASK, CHUNK_WIDTH};
 use super::interface::{AnswersServicePort, AnswersSessionServicePort, LocationsServicePort};
 use super::types::{
     AbsentWord, AdmittedFiles, AnswerPlace, AnswerPlaces, AnswerText, AnswerWord, AnswerWords,
-    AnswerWordsIndex, AnswerWordsRead, CertifiedLocationContext, ChunkBranch, ChunkChild,
-    ChunkLeaf, ChunkLen, ChunkShift, LocatedBatch, NodeOrigin, PathOrdinal, PersistentTextChunks,
-    PublishAnswers, RowAdmission, RowKeeping, StoredText, TypedCandidate, TypedWord,
+    AnswerWordsIndex, AnswerWordsRead, CertifiedLocationContext, CertifiedOutputContext,
+    CertifiedPublish, ChunkBranch, ChunkChild, ChunkLeaf, ChunkLen, ChunkShift, LocatedBatch,
+    NodeOrigin, PathOrdinal, PersistentTextChunks, PublishAnswers, RowAdmission, RowKeeping,
+    StoredText, TypedCandidate, TypedWord,
 };
 use crate::scan::constants::{
     FINDING_NO_SOURCE_ORIGIN, LOCATION_FILE_COLUMN, LOCATION_NODE_COLUMN, LOCATION_SPAN_COLUMN,
@@ -14,17 +15,21 @@ use crate::scan::constants::{
 };
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::{ScanOutcome, ScanPoint};
-use crate::screen::concepts::exact::types::LocationColumn;
+use crate::screen::concepts::exact::types::{
+    ExactConstant, ExactFlag, ExactOutputColumn, LocationColumn,
+};
+use crate::screen::constants::EMPTY_BYTES;
 use core::borrow::Borrow;
 use core::cmp::Ordering;
 use core::fmt::{Debug, Display, Formatter, Result as FmtResult};
 use core::marker::PhantomData;
 use core::ops::Index;
 use instrumentation::Instruments;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::author::types::{SourcePath, ToolMessage};
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::run::types::NodeTable;
+use ryo_operators::run::types::{NodeTable, TextCarriage};
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_relations::cells::types::{FileId, Flag, Integer};
 use ryo_symbols::lookup::types::{TextBytes, TextCount, TextId};
@@ -39,7 +44,8 @@ use ryo_table::table::types::{
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::locate::types::{Line, LineColumn};
-use ryo_tree::tree_read::types::Element;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
+use ryo_tree::tree_read::types::{Element, Presence, TokenText};
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::sync::Arc;
 
@@ -689,6 +695,190 @@ where
             })
     }
 }
+/// Resolves one generalized [`ExactOutputColumn`] cell into a [`TypedWord`], returning `Ok(None)`
+/// when a span, UTF-8 sequence, or kind code could fault and requires fallback to operator eval.
+fn resolve_certified_cell<L, T>(
+    col: &ExactOutputColumn,
+    pos: Position,
+    elem: Element<'_>,
+    origin: PathOrdinal,
+    absent_is_empty: Presence,
+    ctx: &CertifiedOutputContext<'_, L, T>,
+    words: &mut AnswerWordsIndex,
+) -> Result<Option<TypedWord>, FileRefusal>
+where
+    L: Index<TextId, Output = [u8]>,
+    for<'d> TextCount: From<&'d L>,
+    T: TreeLookupServicePort,
+{
+    let span = elem.span;
+    let raw = match col {
+        ExactOutputColumn::Location(LocationColumn::File) => u64::from(u32::from(origin)),
+        ExactOutputColumn::Location(LocationColumn::Span) => {
+            (u64::from(u32::from(span.start)) << 32_u32) | u64::from(u32::from(span.end))
+        }
+        ExactOutputColumn::Location(LocationColumn::Node) => {
+            (u64::from(u32::from(origin)) << 32_u32) | u64::from(u32::from(pos))
+        }
+        ExactOutputColumn::NodeKind => {
+            let kind_code = usize::from(u16::from(elem.kind));
+            let Some(&word) = ctx.kind_words.get(kind_code) else {
+                return Ok(None);
+            };
+            let raw_word = u64::from(word);
+            if raw_word == NULL_WORD {
+                return Ok(Some(TypedWord::from(NULL_WORD)));
+            }
+            let sym_id = TextId::from(
+                u32::try_from(raw_word)
+                    .map_err(|err| FileRefusal::Answer(ToolMessage::from(err.to_string())))?,
+            );
+            if ctx.absent == AbsentWord::Known(sym_id) {
+                return Ok(Some(TypedWord::from(NULL_WORD)));
+            }
+            if raw_word >= u64::from(TextCount::from(ctx.dictionary)) {
+                return Err(FileRefusal::Answer(ToolMessage::from(format!(
+                    "symbol outside the source dictionary: {raw_word}"
+                ))));
+            }
+            let answer_id = words
+                .intern_symbol(TextBytes::from(&ctx.dictionary[sym_id]))
+                .map_err(FileRefusal::Answer)?;
+            return Ok(Some(TypedWord::from(u64::from(u32::from(answer_id)))));
+        }
+        ExactOutputColumn::NodeText => {
+            let kind_code = usize::from(u16::from(elem.kind));
+            let bytes: &[u8] = if ctx.text_kinds.get(kind_code) == Some(&TextCarriage::Carries) {
+                match ctx.tree_lookup.decoded_of(ctx.tree, pos) {
+                    TokenText::Decoded(text) => <&str>::from(text).as_bytes(),
+                    TokenText::AsWritten => {
+                        let Ok(start) = usize::try_from(u32::from(span.start)) else {
+                            return Ok(None);
+                        };
+                        let Ok(end) = usize::try_from(u32::from(span.end)) else {
+                            return Ok(None);
+                        };
+                        let Some(slice) = <&[u8]>::from(ctx.source_bytes).get(start..end) else {
+                            return Ok(None);
+                        };
+                        if core::str::from_utf8(slice).is_err() {
+                            return Ok(None);
+                        }
+                        slice
+                    }
+                }
+            } else {
+                EMPTY_BYTES
+            };
+            if bytes.is_empty() && absent_is_empty == Presence::Present {
+                NULL_WORD
+            } else {
+                let id = words
+                    .intern_symbol(TextBytes::from(bytes))
+                    .map_err(FileRefusal::Answer)?;
+                u64::from(u32::from(id))
+            }
+        }
+        ExactOutputColumn::Constant(ExactConstant::Symbol(text)) => {
+            if text.0.is_empty() && absent_is_empty == Presence::Present {
+                NULL_WORD
+            } else {
+                let id = words
+                    .intern_symbol(TextBytes::from(text.0.as_bytes()))
+                    .map_err(FileRefusal::Answer)?;
+                u64::from(u32::from(id))
+            }
+        }
+        ExactOutputColumn::Constant(ExactConstant::Number(n)) => i64::from(*n).cast_unsigned(),
+        ExactOutputColumn::Constant(ExactConstant::Flag(ExactFlag::False)) => 0_u64,
+        ExactOutputColumn::Constant(ExactConstant::Flag(ExactFlag::True)) => 1_u64,
+    };
+    Ok(Some(TypedWord::from(raw)))
+}
+
+/// Deduplicates typed candidates by full row equality in encounter order for distinct projections.
+fn dedup_distinct_rows(candidates: Vec<TypedCandidate>) -> Vec<TypedCandidate> {
+    let mut seen: FxHashSet<Box<[TypedWord]>> =
+        FxHashSet::with_capacity_and_hasher(candidates.len(), FxBuildHasher);
+    let mut kept = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        if seen.insert(candidate.words.clone()) {
+            kept.push(candidate);
+        }
+    }
+    kept
+}
+
+/// Collects certified candidate rows for `ctx`, returning `Ok(None)` when any cell requires fallback.
+fn collect_certified_batch<D, T>(
+    words: &mut AnswerWordsIndex,
+    ctx: &CertifiedOutputContext<'_, D, T>,
+) -> Result<Option<LocatedBatch>, FileRefusal>
+where
+    D: Index<TextId, Output = [u8]>,
+    for<'d> TextCount: From<&'d D>,
+    T: TreeLookupServicePort,
+{
+    let shape_columns = Shape::as_ref(ctx.shape);
+    if ctx.certified.columns.len() != shape_columns.len() {
+        return Ok(None);
+    }
+    let file_idx = usize::try_from(u32::from(ctx.file)).unwrap_or(usize::MAX);
+    let Some(&path) = ctx.paths.get(file_idx) else {
+        return Err(FileRefusal::Answer(ToolMessage::from(
+            FINDING_NO_SOURCE_ORIGIN.to_owned(),
+        )));
+    };
+    let absent_is_empty = match ctx.absent {
+        AbsentWord::Known(id)
+            if u64::from(u32::from(id)) < u64::from(TextCount::from(ctx.dictionary))
+                && ctx.dictionary[id].is_empty() =>
+        {
+            Presence::Present
+        }
+        AbsentWord::Known(_) | AbsentWord::Missing => Presence::Absent,
+    };
+    let origin = words.intern_path(path).map_err(FileRefusal::Answer)?;
+    let mut typed_rows = Vec::new();
+    let mut row_spans = Vec::new();
+    for pos in ctx.certified.nodes {
+        let elem = Element::from((ctx.tree, pos));
+        let span = elem.span;
+        let mut values = Vec::with_capacity(ctx.certified.columns.len());
+        for col in ctx.certified.columns {
+            let Some(typed) =
+                resolve_certified_cell(col, pos, elem, origin, absent_is_empty, ctx, words)?
+            else {
+                return Ok(None);
+            };
+            values.push(typed);
+        }
+        let row_num = RowNumber::from(u32::try_from(row_spans.len()).unwrap_or(u32::MAX));
+        row_spans.push(span);
+        typed_rows.push(TypedCandidate {
+            row: row_num,
+            words: values.into_boxed_slice(),
+        });
+    }
+    let candidates =
+        if ctx.rows == RowKeeping::EveryRow && ctx.certified.distinct == Presence::Present {
+            dedup_distinct_rows(typed_rows)
+        } else {
+            retain_candidates(
+                typed_rows,
+                ctx.rows,
+                ctx.subject,
+                ctx.keys,
+                shape_columns,
+                words.as_ref(),
+            )
+        };
+    Ok(Some(LocatedBatch {
+        candidates,
+        spans: row_spans,
+    }))
+}
+
 /// Builds the answer schema for a certified `LocatedNodes` emit.
 fn location_shape(columns: &[LocationColumn]) -> Shape {
     let shape_cols: Vec<ShapeColumn> = columns
@@ -809,6 +999,60 @@ impl<I: Instruments, S: Tables, R: RunServicePort<S>, L: FnMut(ByteSpan) -> Answ
         }
         result
     }
+
+    fn publish_certified<D, T>(
+        &mut self,
+        words: &mut AnswerWordsIndex,
+        ctx: &CertifiedOutputContext<'_, D, T>,
+    ) -> Result<CertifiedPublish<S::Answers>, FileRefusal>
+    where
+        D: Index<TextId, Output = [u8]>,
+        for<'d> TextCount: From<&'d D>,
+        T: TreeLookupServicePort,
+    {
+        let point = ScanPoint::ScanPublish.into();
+        let result = self.policy.instruments.measure(point, || {
+            let Some(batch) = collect_certified_batch(words, ctx)? else {
+                return Ok(CertifiedPublish::Fallback);
+            };
+            let mut place = |row_num: RowNumber| {
+                let idx = usize::try_from(u32::from(row_num)).unwrap_or(usize::MAX);
+                match batch.spans.get(idx) {
+                    Some(&span) => (self.source)(span),
+                    None => AnswerPlace {
+                        line: Line::from(0_u32),
+                        column: LineColumn::from(0_u32),
+                    },
+                }
+            };
+            let retained = batch.candidates;
+            let buffers = &mut *self.runner;
+            let prepared = buffers.writes().prepare(ctx.shape);
+            let mut writer = buffers
+                .writes()
+                .write_answers(&prepared, RowCount::from(retained.len()));
+            for candidate in retained {
+                let pos = place(candidate.row);
+                let location = AnswerLocation {
+                    line: Half::from(u32::from(pos.line)),
+                    column: Half::from(u32::from(pos.column)),
+                };
+                let packed = candidate
+                    .words
+                    .iter()
+                    .map(|word| CellWord::from(u64::from(*word)))
+                    .collect();
+                writer.answer(packed, location);
+            }
+            Ok(CertifiedPublish::Published(writer.finish()))
+        });
+        if matches!(result, Ok(CertifiedPublish::Published(_))) {
+            self.policy
+                .instruments
+                .outcome(point, ScanOutcome::Certified.into());
+        }
+        result
+    }
 }
 
 impl Debug for AnswerWords {
@@ -838,6 +1082,14 @@ impl Debug for AnswerWordsRead<'_> {
 impl Debug for CertifiedLocationContext<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(CertifiedLocationContext))
+            .field(stringify!(file), &self.file)
+            .field(stringify!(subject), &self.subject)
+            .finish_non_exhaustive()
+    }
+}
+impl<L, T> Debug for CertifiedOutputContext<'_, L, T> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(CertifiedOutputContext))
             .field(stringify!(file), &self.file)
             .field(stringify!(subject), &self.subject)
             .finish_non_exhaustive()
