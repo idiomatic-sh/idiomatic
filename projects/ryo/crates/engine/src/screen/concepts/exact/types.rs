@@ -125,6 +125,9 @@ pub enum DomainColumnAlignment {
     /// Tested column is an own-tree `syntax-child` field, and `domain_column` tracks that same
     /// edge's `parent` node position rather than its `child` position.
     EdgeParent,
+    /// Tested column and tracked `domain_column` originate from two own-tree `Elements` branches
+    /// joined by an exact `span = span` equality conjunct.
+    SameSpan,
     /// Tracked `domain_column` is absent, comes from a different join branch, or tracks another node.
     Different,
 }

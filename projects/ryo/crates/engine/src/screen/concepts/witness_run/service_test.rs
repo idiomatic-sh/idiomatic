@@ -1090,3 +1090,141 @@ where
 {
     S::Session::from((owner, file, buffers))
 }
+
+/// Builds the 4-node tree `0(kind=1,0..10) -> 1(kind=2,1..9) -> 2(kind=2,2..8) -> 3(kind=3,2..8)`.
+fn nested_same_span_tree() -> impl TreeReadServicePort {
+    let mut tree = wiring::trees(Off).empty();
+    let writer = tree.writer(Count::from(16_usize));
+    writer.enter_node(
+        KindBits::from(1_u16),
+        FieldCode::from(0_u16),
+        Offset::from(0_u32),
+    );
+    writer.enter_node(
+        KindBits::from(2_u16),
+        FieldCode::from(0_u16),
+        Offset::from(1_u32),
+    );
+    writer.enter_node(
+        KindBits::from(2_u16),
+        FieldCode::from(0_u16),
+        Offset::from(2_u32),
+    );
+    writer.enter_node(
+        KindBits::from(3_u16),
+        FieldCode::from(0_u16),
+        Offset::from(2_u32),
+    );
+    writer.leave_node(Offset::from(8_u32));
+    writer.leave_node(Offset::from(8_u32));
+    writer.leave_node(Offset::from(9_u32));
+    writer.leave_node(Offset::from(10_u32));
+    let _done = writer.finished();
+    tree
+}
+
+#[test]
+fn transitive_edge_and_same_span_domains_evaluate_accurately() {
+    let file = MockWitnessFile {
+        tree: nested_same_span_tree(),
+        parse: ParseRecovery::Whole,
+        words: Some(vec![TextId::from(1_u32); 4_usize]),
+        partials: Vec::new(),
+        fact_rows_unknown: false,
+        domain_demand: DomainDemand::Unneeded,
+    };
+
+    let mut program = WitnessProgram::empty();
+    let kind2 = DomainId(program.domains.len());
+    program
+        .domains
+        .push(ScreenDomain::Kind(KindBits::from(2_u16)));
+    let kind3 = DomainId(program.domains.len());
+    program
+        .domains
+        .push(ScreenDomain::Kind(KindBits::from(3_u16)));
+    let desc_kind2 = DomainId(program.domains.len());
+    program.domains.push(ScreenDomain::Descendants(kind2));
+    let nested_kind2 = DomainId(program.domains.len());
+    program.domains.push(ScreenDomain::Both {
+        left: kind2,
+        right: desc_kind2,
+    });
+    let same_span_kind3 = DomainId(program.domains.len());
+    program.domains.push(ScreenDomain::SameSpan(kind3));
+    let kind2_with_kind3_span = DomainId(program.domains.len());
+    program.domains.push(ScreenDomain::Both {
+        left: kind2,
+        right: same_span_kind3,
+    });
+    let need_nested = NeedId(program.needs.len());
+    program.needs.push(ScreenNeed::Some(nested_kind2));
+    let need_span = NeedId(program.needs.len());
+    program.needs.push(ScreenNeed::Some(kind2_with_kind3_span));
+    program.roots.extend([need_nested, need_span]);
+    crate::screen::concepts::compact::factory::new(Off).compact(&mut program, &[]);
+
+    let runner = super::factory::new(
+        probe::factory::new(Off),
+        fact_words::factory::new(
+            crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+            Off,
+        ),
+        Off,
+    );
+    let mut scratch = ScreenScratch::default();
+    scratch.eval.start_test_file(
+        Count::from(program.needs.len()),
+        Count::from(program.domains.len()),
+        Count::from(program.facts.len()),
+    );
+    let Some(&ScreenNeed::Some(compacted_nested)) = program
+        .roots
+        .first()
+        .and_then(|root| program.needs.get(root.0))
+    else {
+        panic!("nested root must be Some");
+    };
+    let nested_ans = WitnessSessionWriter::with(&runner, &file, &mut scratch)
+        .eval_domain(&program, compacted_nested);
+    let DomainMemoAnswer::Nodes {
+        mask: nested_mask, ..
+    } = nested_ans
+    else {
+        panic!("expected exact nodes mask for nested kind2");
+    };
+    let nested_positions: Vec<u32> = NodeSet::from_words(&nested_mask.words)
+        .into_iter()
+        .map(u32::from)
+        .collect();
+    assert_eq!(
+        nested_positions,
+        vec![2_u32],
+        "transitive Descendants(kind2) & kind2 must retain node 2 (strict descendant of node 1)"
+    );
+
+    let Some(&ScreenNeed::Some(compacted_span)) = program
+        .roots
+        .get(1_usize)
+        .and_then(|root| program.needs.get(root.0))
+    else {
+        panic!("same-span root must be Some");
+    };
+    let span_ans = WitnessSessionWriter::with(&runner, &file, &mut scratch)
+        .eval_domain(&program, compacted_span);
+    let DomainMemoAnswer::Nodes {
+        mask: span_mask, ..
+    } = span_ans
+    else {
+        panic!("expected exact nodes mask for SameSpan intersection");
+    };
+    let span_positions: Vec<u32> = NodeSet::from_words(&span_mask.words)
+        .into_iter()
+        .map(u32::from)
+        .collect();
+    assert_eq!(
+        span_positions,
+        vec![2_u32],
+        "kind2 & SameSpan(kind3) must retain only node 2 sharing byte span 2..8 with node 3"
+    );
+}

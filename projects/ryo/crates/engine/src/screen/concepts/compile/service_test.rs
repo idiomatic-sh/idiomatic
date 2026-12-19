@@ -1257,3 +1257,60 @@ fn single_domain_step_extracts_unique_origin_and_ignores_ancestor_bound() {
         "BelowAncestorDomain must yield no domain step"
     );
 }
+
+#[test]
+fn source_match_witness_unanchors_extracts_named_captures_and_rejects_unsafe_patterns() {
+    use super::service::source_match::derive_source_bytes_witness;
+    use ryo_operators::operands::types::OptionalColumn::{Unwritten, Written};
+    use ryo_operators::operator_catalog::types::SourceMatchesArguments;
+
+    let make_args = |pattern: &str, capture: Option<&str>| SourceMatchesArguments {
+        from: StepNumber::from(0_usize),
+        span: col("span"),
+        base_line: Unwritten,
+        pattern: LiteralText::from(pattern.to_owned()),
+        output: col("out"),
+        line_output: Unwritten,
+        capture: match capture {
+            Some(name) => Written(col(name)),
+            None => Unwritten,
+        },
+        capture_output: match capture {
+            Some(_) => Written(col("cap_span")),
+            None => Unwritten,
+        },
+        capture_text_output: Unwritten,
+        capture_line_output: Unwritten,
+        capture_texts: Vec::new(),
+    };
+
+    let anchored = derive_source_bytes_witness(&make_args(r"\Afoo\bbar\z", None));
+    assert_eq!(
+        anchored.as_ref().map(|item| item.0.as_ref()),
+        Some("(?:)foo(?:)bar(?:)"),
+        "anchors outside character classes must be replaced by (?:)"
+    );
+
+    let captured = derive_source_bytes_witness(&make_args(
+        r"(?P<octal>\\0[0-7]{1,2})|\\[\s\S]",
+        Some("octal"),
+    ));
+    assert_eq!(
+        captured.as_ref().map(|item| item.0.as_ref()),
+        Some(r"\\0[0-7]{1,2}"),
+        "named capture body must be extracted cleanly for monotone file-bytes matching"
+    );
+
+    assert!(
+        derive_source_bytes_witness(&make_args(r"\A", None)).is_none(),
+        "empty-matching pattern must be rejected"
+    );
+    assert!(
+        derive_source_bytes_witness(&make_args("(?x)foo # comment", None)).is_none(),
+        "extended-mode (?x) pattern must be rejected conservatively"
+    );
+    assert!(
+        derive_source_bytes_witness(&make_args("(?P<a>foo)", Some("missing"))).is_none(),
+        "missing capture name must be rejected"
+    );
+}

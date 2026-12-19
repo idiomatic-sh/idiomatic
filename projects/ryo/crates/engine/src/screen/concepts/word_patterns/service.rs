@@ -166,6 +166,7 @@ where
                     .is_none_or(|regex| regex.is_match(text.into()));
                 gate_ok && self.compare.holds(comparison, text) == PredicateOutcome::Holds
             }
+            CompiledMatcher::SourceBytes(regex) => regex.is_match(text.into()),
         };
         if passed {
             PatternMatch::Matches
@@ -197,6 +198,10 @@ where
                     Err(_) => CompiledOutcome::Refused,
                 }
             }
+            PatternKey::SourceBytes(text) => match Regex::new(text.0.as_ref()) {
+                Ok(regex) => CompiledOutcome::Ready(Arc::new(CompiledMatcher::SourceBytes(regex))),
+                Err(_) => CompiledOutcome::Refused,
+            },
         }
     }
 }

@@ -51,7 +51,10 @@ impl SyntaxBoundBuilder<'_> {
             | ScreenDomain::Both { .. }
             | ScreenDomain::Either { .. }
             | ScreenDomain::Parents(_)
-            | ScreenDomain::Children(_) => {}
+            | ScreenDomain::Children(_)
+            | ScreenDomain::Ancestors(_)
+            | ScreenDomain::Descendants(_)
+            | ScreenDomain::SameSpan(_) => {}
         }
         if let Some(&existing) = self.domain_dedup.get(&domain) {
             return existing;
@@ -87,6 +90,7 @@ impl SyntaxBoundBuilder<'_> {
             | ScreenNeed::Terms { .. }
             | ScreenNeed::PathMatches { .. }
             | ScreenNeed::SyntaxMatches { .. }
+            | ScreenNeed::SourceBytesMatch { .. }
             | ScreenNeed::RowExists(_)
             | ScreenNeed::FactColumnMatches { .. }
             | ScreenNeed::FactColumnScalar { .. }
@@ -155,6 +159,36 @@ impl SyntaxBoundBuilder<'_> {
                     id
                 } else {
                     self.intern_domain(ScreenDomain::Children(bound_in))
+                }
+            }
+            ScreenDomain::Ancestors(inner) => {
+                let bound_in = self.bound_domain(inner);
+                if bound_in == DOMAIN_ANY {
+                    DOMAIN_ANY
+                } else if bound_in == inner {
+                    id
+                } else {
+                    self.intern_domain(ScreenDomain::Ancestors(bound_in))
+                }
+            }
+            ScreenDomain::Descendants(inner) => {
+                let bound_in = self.bound_domain(inner);
+                if bound_in == DOMAIN_ANY {
+                    DOMAIN_ANY
+                } else if bound_in == inner {
+                    id
+                } else {
+                    self.intern_domain(ScreenDomain::Descendants(bound_in))
+                }
+            }
+            ScreenDomain::SameSpan(inner) => {
+                let bound_in = self.bound_domain(inner);
+                if bound_in == DOMAIN_ANY {
+                    DOMAIN_ANY
+                } else if bound_in == inner {
+                    id
+                } else {
+                    self.intern_domain(ScreenDomain::SameSpan(bound_in))
                 }
             }
             ScreenDomain::Any
@@ -244,6 +278,7 @@ impl SyntaxBoundBuilder<'_> {
             | ScreenNeed::Empty
             | ScreenNeed::PathMatches { .. }
             | ScreenNeed::SyntaxMatches { .. }
+            | ScreenNeed::SourceBytesMatch { .. }
             | ScreenNeed::InvalidPattern(_) => id,
         };
         if let Some(slot) = self.need_memo.get_mut(id.0) {

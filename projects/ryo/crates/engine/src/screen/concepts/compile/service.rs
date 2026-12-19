@@ -1,5 +1,7 @@
 // ignore: idiomatic.arch/file-length - Cohesive witness compiler combining WitnessProgram operations, algebra simplification, node compilation, and root preparation under one CompileService impl.
 //! Step-level witness compiler, inherent `WitnessProgram` operations, and root compilation.
+pub(super) mod source_match;
+
 use super::interface::CompileServicePort;
 use super::types::CertificateFacts;
 use super::types::ClauseCollectionInput;
@@ -48,11 +50,17 @@ use ryo_operators::compare::types::RowComparison;
 use ryo_operators::compare::types::SourceAlias;
 use ryo_operators::compare::types::WholeNumber;
 use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::Direction;
+use ryo_operators::operands::types::OptionalColumn;
 use ryo_operators::operands::types::ProbeMark;
 use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operator_catalog::types::AxisArguments;
+use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::operator_catalog::types::SourceMatchesArguments;
 
+use regex::bytes::Regex;
 use ryo_operators::prepare::types::BoundSource;
 use ryo_operators::prepare::types::ColumnOrigin;
 use ryo_operators::prepare::types::Gate;
@@ -84,7 +92,7 @@ use ryo_relations::catalog::types::{
 use ryo_relations::description::interface::DescriptionServicePort as Description;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, Count};
+use ryo_table::table::types::{CellKind, ColumnName, Count};
 use ryo_tree::tree_read::types::{FieldCode, Presence};
 use std::collections::BTreeSet;
 
@@ -144,7 +152,10 @@ impl WitnessProgram {
                 ScreenDomain::Both { .. }
                 | ScreenDomain::Either { .. }
                 | ScreenDomain::Parents(_)
-                | ScreenDomain::Children(_),
+                | ScreenDomain::Children(_)
+                | ScreenDomain::Ancestors(_)
+                | ScreenDomain::Descendants(_)
+                | ScreenDomain::SameSpan(_),
             ) => {}
         }
         let mut seen_domains = FxHashSet::default();
@@ -164,7 +175,13 @@ impl WitnessProgram {
                 Some(ScreenDomain::Both { left, right } | ScreenDomain::Either { left, right }) => {
                     stack.extend([*left, *right]);
                 }
-                Some(ScreenDomain::Parents(inner) | ScreenDomain::Children(inner)) => {
+                Some(
+                    ScreenDomain::Parents(inner)
+                    | ScreenDomain::Children(inner)
+                    | ScreenDomain::Ancestors(inner)
+                    | ScreenDomain::Descendants(inner)
+                    | ScreenDomain::SameSpan(inner),
+                ) => {
                     stack.push(*inner);
                 }
                 Some(
@@ -206,6 +223,7 @@ impl WitnessProgram {
                 | ScreenNeed::Empty
                 | ScreenNeed::PathMatches { .. }
                 | ScreenNeed::SyntaxMatches { .. }
+                | ScreenNeed::SourceBytesMatch { .. }
                 | ScreenNeed::InvalidPattern(_),
             )
             | None => return,
@@ -239,6 +257,7 @@ impl WitnessProgram {
                     | ScreenNeed::Empty
                     | ScreenNeed::PathMatches { .. }
                     | ScreenNeed::SyntaxMatches { .. }
+                    | ScreenNeed::SourceBytesMatch { .. }
                     | ScreenNeed::InvalidPattern(_),
                 )
                 | None => {}
@@ -257,7 +276,13 @@ impl WitnessProgram {
                 Some(ScreenDomain::Both { left, right } | ScreenDomain::Either { left, right }) => {
                     domain_stack.extend([*left, *right]);
                 }
-                Some(ScreenDomain::Parents(inner) | ScreenDomain::Children(inner)) => {
+                Some(
+                    ScreenDomain::Parents(inner)
+                    | ScreenDomain::Children(inner)
+                    | ScreenDomain::Ancestors(inner)
+                    | ScreenDomain::Descendants(inner)
+                    | ScreenDomain::SameSpan(inner),
+                ) => {
                     domain_stack.push(*inner);
                 }
                 Some(
@@ -351,7 +376,10 @@ fn domain_guarantees_non_empty_text(program: &WitnessProgram, id: DomainId) -> P
             | ScreenDomain::FactMatching { .. }
             | ScreenDomain::FactScalar { .. }
             | ScreenDomain::Parents(_)
-            | ScreenDomain::Children(_),
+            | ScreenDomain::Children(_)
+            | ScreenDomain::Ancestors(_)
+            | ScreenDomain::Descendants(_)
+            | ScreenDomain::SameSpan(_),
         )
         | None => Presence::Absent,
     }
@@ -419,7 +447,10 @@ impl From<(&mut WitnessProgram, ScreenDomain)> for DomainId {
             | ScreenDomain::FactScalar { .. }
             | ScreenDomain::Either { .. }
             | ScreenDomain::Parents(_)
-            | ScreenDomain::Children(_) => {}
+            | ScreenDomain::Children(_)
+            | ScreenDomain::Ancestors(_)
+            | ScreenDomain::Descendants(_)
+            | ScreenDomain::SameSpan(_) => {}
         }
         let state = program;
         let id = DomainId(state.domains.len());
@@ -455,6 +486,7 @@ impl From<(&mut WitnessProgram, ScreenNeed)> for InternedNeed {
             | ScreenNeed::Terms { .. }
             | ScreenNeed::PathMatches { .. }
             | ScreenNeed::SyntaxMatches { .. }
+            | ScreenNeed::SourceBytesMatch { .. }
             | ScreenNeed::RowExists(_)
             | ScreenNeed::FactColumnMatches { .. }
             | ScreenNeed::FactColumnScalar { .. }
@@ -562,6 +594,17 @@ where
     Some(literals)
 }
 
+/// Fact-slot resolution for a tested input column.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TestedFactSlot {
+    /// Column does not originate from a known catalog fact table.
+    None,
+    /// Column originates from a catalog fact table whose row identity aligns with `gate.domain`.
+    Aligned(FactSlot),
+    /// Column originates from a catalog fact table carried through a multi-source join.
+    Joined(FactSlot),
+}
+
 /// Borrowed metadata describing a tested input column's kind, provenance, and domain alignment.
 #[derive(Clone, Copy)]
 struct StepColumnMeta {
@@ -571,8 +614,8 @@ struct StepColumnMeta {
     provenance: ColumnProvenance,
     /// Alignment between the tested tree column and the input witness's `domain_column`.
     alignment: DomainColumnAlignment,
-    /// Optional fact slot when the input originates from a single catalog fact table.
-    fact_slot: Option<FactSlot>,
+    /// Resolved fact slot and alignment classification for catalog-originated columns.
+    tested_fact_slot: TestedFactSlot,
 }
 
 /// Borrowed context for applying one static `StepTest` onto a node's gate witness.
@@ -627,6 +670,19 @@ struct ParentEdgeJoin {
     node_in: InputNumber,
     /// Current node domain of the joined node input.
     node_dom: DomainId,
+}
+
+/// Borrowed context for compiling `Axis` domain reachability witnesses.
+#[derive(Clone, Copy)]
+struct AxisCompileCtx<'a> {
+    /// Plan node owning `axis`.
+    node: PlanNodeId,
+    /// Axis operator arguments.
+    axis: &'a AxisArguments,
+    /// Compiled witnesses for each input source.
+    compiled_inputs: &'a [NodeWitness],
+    /// Narrowed input node domains.
+    input_domains: &'a [DomainId],
 }
 
 /// Borrowed context for compiling `Select` join domains and scalar fact filters.
@@ -803,6 +859,90 @@ struct SplitBindingInput<'a> {
     filled_reads: Box<[Relation]>,
     /// Whether this binding has declared or hosted late reads.
     has_late_reads: Presence,
+}
+
+/// Intersects `base` with `wrap(other)` when `other != DOMAIN_ANY`.
+fn intersect_wrapped_domain(
+    program: &mut WitnessProgram,
+    base: DomainId,
+    other: DomainId,
+    wrap: fn(DomainId) -> ScreenDomain,
+) -> DomainId {
+    if other == DOMAIN_ANY {
+        return base;
+    }
+    let wrapped = DomainId::from((&mut *program, wrap(other)));
+    DomainId::from((
+        &mut *program,
+        ScreenDomain::Both {
+            left: base,
+            right: wrapped,
+        },
+    ))
+}
+
+/// Computes `(narrowed_from, narrowed_related)` for one in-file `Axis` direction.
+fn narrow_axis_domains(
+    program: &mut WitnessProgram,
+    direction: Direction,
+    from_dom: DomainId,
+    dom_dom: DomainId,
+    need: &mut NeedId,
+) -> (DomainId, DomainId) {
+    match direction {
+        Direction::Parent => (
+            intersect_wrapped_domain(program, from_dom, dom_dom, ScreenDomain::Children),
+            intersect_wrapped_domain(program, dom_dom, from_dom, ScreenDomain::Parents),
+        ),
+        Direction::Child => (
+            intersect_wrapped_domain(program, from_dom, dom_dom, ScreenDomain::Parents),
+            intersect_wrapped_domain(program, dom_dom, from_dom, ScreenDomain::Children),
+        ),
+        Direction::Ancestor | Direction::NearestAncestor => (
+            intersect_wrapped_domain(program, from_dom, dom_dom, ScreenDomain::Descendants),
+            intersect_wrapped_domain(program, dom_dom, from_dom, ScreenDomain::Ancestors),
+        ),
+        Direction::Descendant | Direction::Deep => (
+            intersect_wrapped_domain(program, from_dom, dom_dom, ScreenDomain::Ancestors),
+            intersect_wrapped_domain(program, dom_dom, from_dom, ScreenDomain::Descendants),
+        ),
+        Direction::PreviousSibling | Direction::NextSibling => {
+            if from_dom != DOMAIN_ANY && dom_dom != DOMAIN_ANY {
+                let pf = DomainId::from((&mut *program, ScreenDomain::Parents(from_dom)));
+                let pd = DomainId::from((&mut *program, ScreenDomain::Parents(dom_dom)));
+                let shared = DomainId::from((
+                    &mut *program,
+                    ScreenDomain::Both {
+                        left: pf,
+                        right: pd,
+                    },
+                ));
+                let some_shared = InternedNeed::from((&mut *program, ScreenNeed::Some(shared))).0;
+                *need = InternedNeed::from((
+                    &mut *program,
+                    ScreenNeed::Both {
+                        left: *need,
+                        right: some_shared,
+                    },
+                ))
+                .0;
+            }
+            (from_dom, dom_dom)
+        }
+    }
+}
+
+/// Borrowed inputs for non-`Select` operator witness overlays inside `compile_node`.
+#[derive(Clone, Copy)]
+struct NonSelectOverlayCtx<'a> {
+    /// Prepared node being compiled.
+    node: PlanNodeId,
+    /// Operator call descriptor.
+    call: &'a OperatorCall,
+    /// Compiled witnesses of `node`'s sources.
+    compiled_inputs: &'a [NodeWitness],
+    /// Narrowed input node domains.
+    input_domains: &'a [DomainId],
 }
 
 /// Constructed witness-program and requirement compiler service.
@@ -1149,11 +1289,33 @@ where
             },
             &input.target.offers,
         );
+        let summary = PreparedNode::from((input.plan, node)).summary;
+        let input_required = match &summary.gate {
+            Gate::AllOf(req) => req.0.contains(&test.input),
+            Gate::AnyOf(_) | Gate::Always => {
+                PreparedNode::from((input.plan, node)).sources.len() == 1_usize
+            }
+        };
+        let tested_fact_slot = match provenance {
+            ColumnProvenance::FactColumn { relation, .. } => {
+                match state.fact_by_relation.get(&relation).copied() {
+                    Some(slot) if input_witness.fact_slot == Some(slot) => {
+                        TestedFactSlot::Aligned(slot)
+                    }
+                    Some(slot) if input_required => TestedFactSlot::Joined(slot),
+                    Some(_) | None => TestedFactSlot::None,
+                }
+            }
+            ColumnProvenance::SyntaxKind
+            | ColumnProvenance::SourceText
+            | ColumnProvenance::ChildField
+            | ColumnProvenance::Other => TestedFactSlot::None,
+        };
         let meta = StepColumnMeta {
             col_kind,
             provenance,
             alignment,
-            fact_slot: input_witness.fact_slot,
+            tested_fact_slot,
         };
         let symbols = ProgramSymbolsView::from(input.loaded).0;
         if let Some(validity) = apply_exact_literal_test(
@@ -1179,12 +1341,7 @@ where
         let can_attach = col_kind == Some(CellKind::File)
             || provenance == ColumnProvenance::SourceText
             || (col_kind == Some(CellKind::Symbol)
-                && matches!(
-                    provenance,
-                    ColumnProvenance::FactColumn { relation, .. }
-                        if input_witness.fact_slot.is_some()
-                            && state.fact_by_relation.get(&relation) == input_witness.fact_slot.as_ref()
-                ));
+                && !matches!(tested_fact_slot, TestedFactSlot::None));
         if !can_attach {
             return PatternValidity::Refused;
         }
@@ -1576,16 +1733,121 @@ where
                 self.resolve_select_col(input.plan, cx.select, cx.sources, right_col),
             )
             && lhs.input != rhs.input
-            && lhs.kind == CellKind::Node
-            && rhs.kind == CellKind::Node
-            && let Some(kind) =
-                propagate_join_equality(&mut state.program, cx, lhs, rhs, join_state)
         {
-            return CompareCapture::Join(kind);
+            if lhs.kind == CellKind::Node
+                && rhs.kind == CellKind::Node
+                && let Some(kind) =
+                    propagate_join_equality(&mut state.program, cx, lhs, rhs, join_state)
+            {
+                return CompareCapture::Join(kind);
+            }
+            if lhs.kind == CellKind::Span && rhs.kind == CellKind::Span {
+                self.propagate_span_join_equality(state, input, cx, lhs, rhs, join_state);
+            }
         } else {
             // Other binary comparisons do not narrow scalar or node-join witnesses.
         }
         CompareCapture::Uncaptured
+    }
+
+    /// Narrows two own-tree `Elements` inputs joined on `l.span = r.span` via `ScreenDomain::SameSpan`.
+    fn propagate_span_join_equality(
+        &self,
+        state: &mut CompileState,
+        input: CompileInput<'_>,
+        cx: SelectCompileCtx<'_>,
+        lhs: ResolvedSelectCol,
+        rhs: ResolvedSelectCol,
+        acc: &mut JoinPropagateState<'_>,
+    ) {
+        let (lhs_idx, rhs_idx) = (usize::from(lhs.input), usize::from(rhs.input));
+        let (Some(w_l), Some(w_r)) = (
+            cx.compiled_inputs.get(lhs_idx),
+            cx.compiled_inputs.get(rhs_idx),
+        ) else {
+            return;
+        };
+        let l_aligned = self.policies.exact.domain_column_alignment(
+            input.plan,
+            cx.node,
+            lhs.input,
+            lhs.column,
+            NodeColumnAnchor {
+                domain: w_l.domain_column,
+                anchor: w_l.anchor_column,
+            },
+            &input.target.offers,
+        ) == DomainColumnAlignment::SameNode;
+        let r_aligned = self.policies.exact.domain_column_alignment(
+            input.plan,
+            cx.node,
+            rhs.input,
+            rhs.column,
+            NodeColumnAnchor {
+                domain: w_r.domain_column,
+                anchor: w_r.anchor_column,
+            },
+            &input.target.offers,
+        ) == DomainColumnAlignment::SameNode;
+        if !l_aligned || !r_aligned {
+            return;
+        }
+        let (Some(&dom_l), Some(&dom_r)) = (
+            acc.input_domains.get(lhs_idx),
+            acc.input_domains.get(rhs_idx),
+        ) else {
+            return;
+        };
+        if dom_r != DOMAIN_ANY {
+            let same_r = DomainId::from((&mut state.program, ScreenDomain::SameSpan(dom_r)));
+            let next_l = DomainId::from((
+                &mut state.program,
+                ScreenDomain::Both {
+                    left: dom_l,
+                    right: same_r,
+                },
+            ));
+            if let Some(slot) = acc.input_domains.get_mut(lhs_idx) {
+                *slot = next_l;
+            }
+            if next_l != DOMAIN_ANY {
+                let some = InternedNeed::from((&mut state.program, ScreenNeed::Some(next_l))).0;
+                *acc.need = InternedNeed::from((
+                    &mut state.program,
+                    ScreenNeed::Both {
+                        left: *acc.need,
+                        right: some,
+                    },
+                ))
+                .0;
+                acc.join_narrowed = Presence::Present;
+            }
+        }
+        if dom_l != DOMAIN_ANY {
+            let same_l = DomainId::from((&mut state.program, ScreenDomain::SameSpan(dom_l)));
+            let next_r = DomainId::from((
+                &mut state.program,
+                ScreenDomain::Both {
+                    left: dom_r,
+                    right: same_l,
+                },
+            ));
+            if let Some(slot) = acc.input_domains.get_mut(rhs_idx) {
+                *slot = next_r;
+            }
+            if next_r != DOMAIN_ANY {
+                let some = InternedNeed::from((&mut state.program, ScreenNeed::Some(next_r))).0;
+                *acc.need = InternedNeed::from((
+                    &mut state.program,
+                    ScreenNeed::Both {
+                        left: *acc.need,
+                        right: some,
+                    },
+                ))
+                .0;
+                acc.join_narrowed = Presence::Present;
+            }
+        }
     }
 
     /// Applies one `PlanExpression::In` numeric membership conjunct inside a `Select` condition.
@@ -2332,7 +2594,15 @@ where
                 return Some(guarded);
             }
         }
-        let first_safety = self.classify_subgraph_safety(input.plan, first_src);
+        let first_safety = if let Some(target_left) = live_left
+            && self.is_fault_free_live_left_span_chain(input.plan, first_src, target_left)
+                == Presence::Present
+        {
+            *hit_live_left = Presence::Present;
+            SubgraphSafety::CleanTreeOnly
+        } else {
+            self.classify_subgraph_safety(input.plan, first_src)
+        };
         if matches!(
             first_safety,
             SubgraphSafety::CleanTreeOnly | SubgraphSafety::CleanWithCatalog(_)
@@ -2349,6 +2619,99 @@ where
             );
         }
         None
+    }
+
+    /// Reports whether `source` is a unary chain of `SpanBounds` / valid `SourceMatches` rooted at
+    /// `live_left` (whose own-tree spans are validated on `ParseRecovery::Whole` files and cannot fault).
+    fn is_fault_free_live_left_span_chain(
+        &self,
+        plan: &PreparedProgram,
+        source: &BoundSource,
+        target_left: PlanNodeId,
+    ) -> Presence {
+        let BoundSource::Node(mut cur) = *source else {
+            return Presence::Absent;
+        };
+        let mut visited = FxHashSet::default();
+        while visited.insert(cur) {
+            if cur == target_left {
+                return Presence::Present;
+            }
+            let prepared = PreparedNode::from((plan, cur));
+            if prepared.scope != StepScope::PerFile {
+                return Presence::Absent;
+            }
+            let [BoundSource::Node(upstream)] = prepared.sources else {
+                return Presence::Absent;
+            };
+            match prepared.call {
+                OperatorCall::SpanBounds(_) => {
+                    cur = *upstream;
+                }
+                OperatorCall::SourceMatches(args) => {
+                    if source_match::outputs_valid(args) != Presence::Present {
+                        return Presence::Absent;
+                    }
+                    let Ok(compiled) = Regex::new(args.pattern.as_ref()) else {
+                        return Presence::Absent;
+                    };
+                    if let OptionalColumn::Written(cap_name) = &args.capture
+                        && !compiled
+                            .capture_names()
+                            .any(|name| name == Some(cap_name.as_ref()))
+                    {
+                        return Presence::Absent;
+                    }
+                    let Some(up_src) = prepared.sources.first() else {
+                        return Presence::Absent;
+                    };
+                    let Proof::Proven(span_info) = self
+                        .policies
+                        .exact
+                        .find_source_column(plan, up_src, &args.span)
+                    else {
+                        return Presence::Absent;
+                    };
+                    if span_info.kind != CellKind::Span {
+                        return Presence::Absent;
+                    }
+                    cur = *upstream;
+                }
+                OperatorCall::Antijoin(_)
+                | OperatorCall::AsOf(_)
+                | OperatorCall::Axis(_)
+                | OperatorCall::Base(_)
+                | OperatorCall::Capture(_)
+                | OperatorCall::Closure(_)
+                | OperatorCall::Cycles(_)
+                | OperatorCall::Difference(_)
+                | OperatorCall::Extend(_)
+                | OperatorCall::FitsRendered(_)
+                | OperatorCall::Follow(_)
+                | OperatorCall::GroupCount(_)
+                | OperatorCall::GroupDigest(_)
+                | OperatorCall::GroupMax(_)
+                | OperatorCall::GroupMin(_)
+                | OperatorCall::GroupOrdinal(_)
+                | OperatorCall::Intersection(_)
+                | OperatorCall::Order(_)
+                | OperatorCall::OrderedDfs(_)
+                | OperatorCall::OrderedMatch(_)
+                | OperatorCall::Prefixes(_)
+                | OperatorCall::Project(_)
+                | OperatorCall::Rank(_)
+                | OperatorCall::RenderSyntax(_)
+                | OperatorCall::Replace(_)
+                | OperatorCall::Rows(_)
+                | OperatorCall::Select(_)
+                | OperatorCall::SpanBetween(_)
+                | OperatorCall::SubtreeClass(_)
+                | OperatorCall::Union(_)
+                | OperatorCall::Words(_)
+                | OperatorCall::Worklist(_) => return Presence::Absent,
+            }
+        }
+        Presence::Absent
     }
 
     /// Computes a disjunctive fault-safe guard across all branches of a `Union` RHS node.
@@ -2756,10 +3119,311 @@ where
             dom_state.domain = domain;
             dom_state.domain_column = column;
             dom_state.edge_columns = edge_columns;
+        } else if cx.all_of == Presence::Present
+            && let Some(JoinDomainResult {
+                domain,
+                column,
+                edge_columns,
+            }) = select_output_join_domain(cx, input_domains, None)
+        {
+            dom_state.domain = domain;
+            dom_state.domain_column = column;
+            dom_state.edge_columns = edge_columns;
         } else {
-            // Multi-source Select without a narrowed join domain keeps gate.domain.
+            // Multi-source Select without a surviving projected node domain keeps gate.domain.
         }
         cond_res
+    }
+
+    /// Checks whether `span_name` on `node`'s single input traces to a file-validated span source.
+    fn is_file_validated_span_input(
+        &self,
+        plan: &PreparedProgram,
+        node: PlanNodeId,
+        span_name: &ColumnName,
+    ) -> Presence {
+        let sources = PreparedNode::from((plan, node)).sources;
+        let Some(first_src) = sources.first() else {
+            return Presence::Absent;
+        };
+        let Proof::Proven(info) = self
+            .policies
+            .exact
+            .find_source_column(plan, first_src, span_name)
+        else {
+            return Presence::Absent;
+        };
+        if info.kind != CellKind::Span {
+            return Presence::Absent;
+        }
+        let mut cur_node = node;
+        let mut cur_input = InputNumber::from(0_usize);
+        let mut cur_col = info.column;
+        let mut visited = FxHashSet::default();
+        while visited.insert((cur_node, cur_input, cur_col)) {
+            let cur_sources = PreparedNode::from((plan, cur_node)).sources;
+            match cur_sources.get(usize::from(cur_input)) {
+                Some(BoundSource::Tree {
+                    form: TreeForm::Elements | TreeForm::Places,
+                    ..
+                }) => return Presence::Present,
+                Some(BoundSource::Catalog { relation, .. }) => {
+                    return if self.policies.exact.scope_of(*relation) == RowScope::File {
+                        Presence::Present
+                    } else {
+                        Presence::Absent
+                    };
+                }
+                Some(BoundSource::Node(upstream)) => {
+                    let up_prep = PreparedNode::from((plan, *upstream));
+                    if up_prep.scope != StepScope::PerFile {
+                        return Presence::Absent;
+                    }
+                    let Ok(col_idx) = usize::try_from(u32::from(cur_col)) else {
+                        return Presence::Absent;
+                    };
+                    match up_prep.summary.columns.get(col_idx) {
+                        Some(ColumnOrigin::Input { input, column }) => {
+                            cur_node = *upstream;
+                            cur_input = *input;
+                            cur_col = *column;
+                        }
+                        Some(ColumnOrigin::Made) => {
+                            let op = self.policies.exact.operator_name(up_prep.call);
+                            return if matches!(
+                                op,
+                                OperatorName::SpanBetween | OperatorName::SourceMatches
+                            ) {
+                                Presence::Present
+                            } else {
+                                Presence::Absent
+                            };
+                        }
+                        None => return Presence::Absent,
+                    }
+                }
+                Some(
+                    BoundSource::Tree {
+                        form: TreeForm::Edges | TreeForm::TokenLinks,
+                        ..
+                    }
+                    | BoundSource::Other,
+                )
+                | None => return Presence::Absent,
+            }
+        }
+        Presence::Absent
+    }
+
+    /// Attaches a syntax-only monotone `ScreenNeed::SourceBytesMatch` for a file-local `source-matches`.
+    fn apply_source_matches_overlay(
+        &self,
+        state: &mut CompileState,
+        input: CompileInput<'_>,
+        node: PlanNodeId,
+        args: &SourceMatchesArguments,
+        need: &mut NeedId,
+    ) {
+        if PreparedNode::from((input.plan, node)).scope != StepScope::PerFile {
+            return;
+        }
+        if self.is_file_validated_span_input(input.plan, node, &args.span) != Presence::Present {
+            return;
+        }
+        let Some(witness_pattern) = source_match::derive_source_bytes_witness(args) else {
+            return;
+        };
+        let pat_slot = self.add_pattern(state, &PatternKey::SourceBytes(witness_pattern));
+        if state
+            .program
+            .patterns
+            .get(pat_slot.0)
+            .map_or(PatternValidity::Refused, PatternValidity::from)
+            != PatternValidity::Valid
+        {
+            return;
+        }
+        let bytes_need = InternedNeed::from((
+            &mut state.program,
+            ScreenNeed::SourceBytesMatch { pattern: pat_slot },
+        ))
+        .0;
+        *need = InternedNeed::from((
+            &mut state.program,
+            ScreenNeed::Both {
+                left: *need,
+                right: bytes_need,
+            },
+        ))
+        .0;
+    }
+
+    /// Applies witness overlays for non-`Select` operators (`Axis`, `SourceMatches`).
+    fn apply_non_select_overlay(
+        &self,
+        state: &mut CompileState,
+        input: CompileInput<'_>,
+        cx: NonSelectOverlayCtx<'_>,
+        dom_state: &mut NodeDomainState,
+        need: &mut NeedId,
+    ) {
+        match cx.call {
+            OperatorCall::Axis(axis) => {
+                self.apply_axis_overlay(
+                    &mut state.program,
+                    input,
+                    AxisCompileCtx {
+                        node: cx.node,
+                        axis,
+                        compiled_inputs: cx.compiled_inputs,
+                        input_domains: cx.input_domains,
+                    },
+                    dom_state,
+                    need,
+                );
+            }
+            OperatorCall::SourceMatches(args) => {
+                self.apply_source_matches_overlay(state, input, cx.node, args, need);
+            }
+            OperatorCall::Antijoin(_)
+            | OperatorCall::AsOf(_)
+            | OperatorCall::Base(_)
+            | OperatorCall::Capture(_)
+            | OperatorCall::Closure(_)
+            | OperatorCall::Cycles(_)
+            | OperatorCall::Difference(_)
+            | OperatorCall::Extend(_)
+            | OperatorCall::FitsRendered(_)
+            | OperatorCall::Follow(_)
+            | OperatorCall::GroupCount(_)
+            | OperatorCall::GroupDigest(_)
+            | OperatorCall::GroupMax(_)
+            | OperatorCall::GroupMin(_)
+            | OperatorCall::GroupOrdinal(_)
+            | OperatorCall::Intersection(_)
+            | OperatorCall::Order(_)
+            | OperatorCall::OrderedDfs(_)
+            | OperatorCall::OrderedMatch(_)
+            | OperatorCall::Prefixes(_)
+            | OperatorCall::Project(_)
+            | OperatorCall::Rank(_)
+            | OperatorCall::RenderSyntax(_)
+            | OperatorCall::Replace(_)
+            | OperatorCall::Rows(_)
+            | OperatorCall::Select(_)
+            | OperatorCall::SpanBetween(_)
+            | OperatorCall::SpanBounds(_)
+            | OperatorCall::SubtreeClass(_)
+            | OperatorCall::Union(_)
+            | OperatorCall::Words(_)
+            | OperatorCall::Worklist(_) => {}
+        }
+    }
+
+    /// Narrows `Axis(from, relation, direction, domain)` node domains and existence needs for in-file trees.
+    fn apply_axis_overlay(
+        &self,
+        program: &mut WitnessProgram,
+        input: CompileInput<'_>,
+        cx: AxisCompileCtx<'_>,
+        dom_state: &mut NodeDomainState,
+        need: &mut NeedId,
+    ) {
+        let AxisCompileCtx {
+            node,
+            axis,
+            compiled_inputs,
+            input_domains,
+        } = cx;
+        let prepared = PreparedNode::from((input.plan, node));
+        let sources = prepared.sources;
+        let [from_src, rel_src, dom_src] = sources else {
+            return;
+        };
+        let BoundSource::Tree {
+            relation,
+            form: TreeForm::Edges,
+            ..
+        } = rel_src
+        else {
+            return;
+        };
+        let expands = input
+            .target
+            .offers
+            .get(relation)
+            .map_or(Expansions::Included, |item| item.expands);
+        let in_file_tree = self.policies.exact.covers_own_tree(*relation, expands)
+            == TreeCoverage::OwnTree
+            || matches!(
+                self.policies.exact.fact_form(*relation),
+                FactForm::NodeTable(_)
+            );
+        if !in_file_tree {
+            return;
+        }
+        let (Some(from_w), Some(dom_w)) = (compiled_inputs.first(), compiled_inputs.get(2_usize))
+        else {
+            return;
+        };
+        let (Some(&from_dom), Some(&dom_dom)) = (input_domains.first(), input_domains.get(2_usize))
+        else {
+            return;
+        };
+        let id_name = ColumnName::from(String::from("id"));
+        let id_matches = |src: &BoundSource, witness: &NodeWitness| {
+            matches!(
+                self.policies.exact.find_source_column(input.plan, src, &id_name),
+                Proof::Proven(info) if info.kind == CellKind::Node && witness.domain_column == Some(info.column)
+            )
+        };
+        if !id_matches(from_src, from_w) || !id_matches(dom_src, dom_w) {
+            return;
+        }
+        let (from_narrow, rel_narrow) =
+            narrow_axis_domains(program, axis.direction, from_dom, dom_dom, need);
+        if from_narrow != DOMAIN_ANY {
+            let some = InternedNeed::from((&mut *program, ScreenNeed::Some(from_narrow))).0;
+            *need = InternedNeed::from((
+                &mut *program,
+                ScreenNeed::Both {
+                    left: *need,
+                    right: some,
+                },
+            ))
+            .0;
+        }
+        if rel_narrow != DOMAIN_ANY {
+            let some = InternedNeed::from((&mut *program, ScreenNeed::Some(rel_narrow))).0;
+            *need = InternedNeed::from((
+                &mut *program,
+                ScreenNeed::Both {
+                    left: *need,
+                    right: some,
+                },
+            ))
+            .0;
+        }
+        let mapped_from = map_input_column(
+            &prepared.summary.columns,
+            InputNumber::from(0_usize),
+            from_w.domain_column,
+        );
+        if from_narrow != DOMAIN_ANY && mapped_from.is_some() {
+            dom_state.domain = from_narrow;
+            dom_state.domain_column = mapped_from;
+        } else if rel_narrow != DOMAIN_ANY {
+            let out_len = Shape::as_ref(prepared.shape).len();
+            if let Some(rel_col) = out_len
+                .checked_sub(1_usize)
+                .and_then(|idx| col_from_index(Count::from(idx)))
+            {
+                dom_state.domain = rel_narrow;
+                dom_state.domain_column = Some(rel_col);
+            }
+        } else {
+            // Neither narrowed axis endpoint can be mapped to an output column.
+        }
     }
 
     /// Resolves split-crossing `BoundKey`s through `ColumnOrigin::Input` provenance to raw
@@ -3638,6 +4302,21 @@ fn attach_aligned_tree_domain(
             ));
             PatternValidity::Refused
         }
+        DomainColumnAlignment::SameSpan => {
+            let span_dom = if test_dom == DOMAIN_EMPTY {
+                DOMAIN_EMPTY
+            } else {
+                DomainId::from((&mut *program, ScreenDomain::SameSpan(test_dom)))
+            };
+            gate.domain = DomainId::from((
+                &mut *program,
+                ScreenDomain::Both {
+                    left: gate.domain,
+                    right: span_dom,
+                },
+            ));
+            PatternValidity::Refused
+        }
         DomainColumnAlignment::EdgeParent | DomainColumnAlignment::Different => {
             let some_dom = InternedNeed::from((&mut *program, ScreenNeed::Some(test_dom))).0;
             gate.need = InternedNeed::from((
@@ -3767,7 +4446,13 @@ fn is_syntax_only_domain(program: &WitnessProgram, id: DomainId) -> Presence {
                 stack.push(*left);
                 stack.push(*right);
             }
-            Some(ScreenDomain::Parents(inner) | ScreenDomain::Children(inner)) => {
+            Some(
+                ScreenDomain::Parents(inner)
+                | ScreenDomain::Children(inner)
+                | ScreenDomain::Ancestors(inner)
+                | ScreenDomain::Descendants(inner)
+                | ScreenDomain::SameSpan(inner),
+            ) => {
                 stack.push(*inner);
             }
             Some(
@@ -3786,6 +4471,79 @@ fn is_syntax_only_domain(program: &WitnessProgram, id: DomainId) -> Presence {
     Presence::Present
 }
 
+/// Attaches a compiled pattern onto a fact-column provenance target.
+fn attach_fact_column_pattern(
+    program: &mut WitnessProgram,
+    pat_slot: PatternSlot,
+    column: ColumnNumber,
+    tested_fact_slot: TestedFactSlot,
+    gate: &mut GateWitness,
+    exact_valid: &mut PatternValidity,
+) {
+    match tested_fact_slot {
+        TestedFactSlot::Aligned(slot) => {
+            let m_need = InternedNeed::from((
+                &mut *program,
+                ScreenNeed::FactColumnMatches {
+                    slot,
+                    column,
+                    pattern: pat_slot,
+                    polarity: Polarity::Positive,
+                },
+            ))
+            .0;
+            gate.need = InternedNeed::from((
+                &mut *program,
+                ScreenNeed::Both {
+                    left: gate.need,
+                    right: m_need,
+                },
+            ))
+            .0;
+            let m_dom = DomainId::from((
+                &mut *program,
+                ScreenDomain::FactMatching {
+                    slot,
+                    column,
+                    pattern: pat_slot,
+                    polarity: Polarity::Positive,
+                },
+            ));
+            gate.domain = DomainId::from((
+                &mut *program,
+                ScreenDomain::Both {
+                    left: gate.domain,
+                    right: m_dom,
+                },
+            ));
+        }
+        TestedFactSlot::Joined(slot) => {
+            let m_need = InternedNeed::from((
+                &mut *program,
+                ScreenNeed::FactColumnMatches {
+                    slot,
+                    column,
+                    pattern: pat_slot,
+                    polarity: Polarity::Positive,
+                },
+            ))
+            .0;
+            gate.need = InternedNeed::from((
+                &mut *program,
+                ScreenNeed::Both {
+                    left: gate.need,
+                    right: m_need,
+                },
+            ))
+            .0;
+            *exact_valid = PatternValidity::Refused;
+        }
+        TestedFactSlot::None => {
+            *exact_valid = PatternValidity::Refused;
+        }
+    }
+}
+
 /// Attaches a compiled non-path pattern onto `(domain, need)` according to column provenance.
 fn attach_pattern(
     program: &mut WitnessProgram,
@@ -3794,43 +4552,15 @@ fn attach_pattern(
     gate: &mut GateWitness,
     exact_valid: &mut PatternValidity,
 ) {
-    if let ColumnProvenance::FactColumn { column, .. } = meta.provenance
-        && let Some(slot) = meta.fact_slot
-    {
-        let m_need = InternedNeed::from((
-            &mut *program,
-            ScreenNeed::FactColumnMatches {
-                slot,
-                column,
-                pattern: pat_slot,
-                polarity: Polarity::Positive,
-            },
-        ))
-        .0;
-        gate.need = InternedNeed::from((
-            &mut *program,
-            ScreenNeed::Both {
-                left: gate.need,
-                right: m_need,
-            },
-        ))
-        .0;
-        let m_dom = DomainId::from((
-            &mut *program,
-            ScreenDomain::FactMatching {
-                slot,
-                column,
-                pattern: pat_slot,
-                polarity: Polarity::Positive,
-            },
-        ));
-        gate.domain = DomainId::from((
-            &mut *program,
-            ScreenDomain::Both {
-                left: gate.domain,
-                right: m_dom,
-            },
-        ));
+    if let ColumnProvenance::FactColumn { column, .. } = meta.provenance {
+        attach_fact_column_pattern(
+            program,
+            pat_slot,
+            column,
+            meta.tested_fact_slot,
+            gate,
+            exact_valid,
+        );
     } else if meta.provenance == ColumnProvenance::SourceText {
         let narrowed_syntax_domain = meta.alignment == DomainColumnAlignment::SameNode
             && gate.domain != DOMAIN_ANY
@@ -4173,9 +4903,7 @@ where
         let mut dom_state =
             initial_node_domain(summary, &compiled_inputs, &input_domains, gate.domain);
         let mut need = gate.need;
-        let select_capture = if let SelectCall::Select(select) =
-            SelectCall::from(PreparedNode::from((input.plan, node)).call)
-        {
+        let exact = if let SelectCall::Select(select) = SelectCall::from(call) {
             let cx = SelectCompileCtx {
                 node,
                 select,
@@ -4198,9 +4926,21 @@ where
                 &mut dom_state,
                 &mut need,
             );
-            Some((cx, cond_res))
+            self.propagate_select_exact(state, input, cx, &input_domains, dom_state, cond_res)
         } else {
-            None
+            self.apply_non_select_overlay(
+                state,
+                input,
+                NonSelectOverlayCtx {
+                    node,
+                    call,
+                    compiled_inputs: &compiled_inputs,
+                    input_domains: &input_domains,
+                },
+                &mut dom_state,
+                &mut need,
+            );
+            self.propagate_node_exact(input, node, dom_state.domain, &compiled_inputs, exact_valid)
         };
         if dom_state.domain != DOMAIN_ANY {
             let some = ScreenNeed::Some(dom_state.domain);
@@ -4212,18 +4952,6 @@ where
             single.fact_slot
         } else {
             None
-        };
-        let exact = match select_capture {
-            Some((cx, cond_res)) => {
-                self.propagate_select_exact(state, input, cx, &input_domains, dom_state, cond_res)
-            }
-            None => self.propagate_node_exact(
-                input,
-                node,
-                dom_state.domain,
-                &compiled_inputs,
-                exact_valid,
-            ),
         };
         let witness = NodeWitness {
             domain: dom_state.domain,
@@ -4371,6 +5099,7 @@ fn collect_all_root_fact_slots(program: &WitnessProgram) -> Vec<FactSlot> {
                 | ScreenNeed::Empty
                 | ScreenNeed::PathMatches { .. }
                 | ScreenNeed::SyntaxMatches { .. }
+                | ScreenNeed::SourceBytesMatch { .. }
                 | ScreenNeed::InvalidPattern(_),
             )
             | None => {}
@@ -4392,7 +5121,13 @@ fn collect_all_root_fact_slots(program: &WitnessProgram) -> Vec<FactSlot> {
             Some(ScreenDomain::Both { left, right } | ScreenDomain::Either { left, right }) => {
                 domain_stack.extend([*left, *right]);
             }
-            Some(ScreenDomain::Parents(inner) | ScreenDomain::Children(inner)) => {
+            Some(
+                ScreenDomain::Parents(inner)
+                | ScreenDomain::Children(inner)
+                | ScreenDomain::Ancestors(inner)
+                | ScreenDomain::Descendants(inner)
+                | ScreenDomain::SameSpan(inner),
+            ) => {
                 domain_stack.push(*inner);
             }
             Some(

@@ -50,11 +50,12 @@ use ryo_language::connection::concepts::vocabulary::types::DeclaredColumn;
 use ryo_language::connection::concepts::vocabulary::types::SegmentSeparator;
 use ryo_language::connection::concepts::vocabulary::types::Spelling;
 use ryo_language::connection::concepts::vocabulary::types::WordForm;
-use ryo_operators::compare::types::{Function, PlanConstant, PlanExpression, PlanNumber};
-use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::compare::types::{
+    Comparator, ExpressionColumn, Function, PlanConstant, PlanExpression, PlanNumber, SourceAlias,
+};
+use ryo_operators::operands::types::{RowCondition, SelectedColumns};
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;
-use ryo_operators::operator_catalog::types::OperatorCall;
-use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::operator_catalog::types::{OperatorCall, OperatorName, SelectArguments};
 use ryo_operators::prepare::types::ColumnOrigin;
 use ryo_operators::prepare::types::Gate;
 use ryo_operators::prepare::types::InputNumber;
@@ -95,6 +96,9 @@ const TREE_KIND_COLUMN: u32 = 1_u32;
 
 /// Physical column index of `text` in `TreeForm::Elements` (`id, kind, text, file, span`).
 const TREE_TEXT_COLUMN: u32 = 2_u32;
+
+/// Physical column index of `span` in `TreeForm::Elements` (`id, kind, text, file, span`).
+const TREE_SPAN_COLUMN: u32 = 4_u32;
 
 /// Physical column index of `parent` in `TreeForm::Edges` (`parent, child, ordinal, field, file`).
 const EDGE_PARENT_COLUMN: u32 = 0_u32;
@@ -277,6 +281,18 @@ fn select_made_constant(
     };
     let item = shared.as_ref().get(usize::from(col_idx))?;
     exact_constant_from_expr(&item.value, expected_kind)
+}
+
+/// Maximum nested `Union` depth allowed while tracing uniform column provenance.
+const MAX_PROVENANCE_UNION_DEPTH: usize = 8_usize;
+
+/// Borrowed plan and target offers for column provenance tracing.
+#[derive(Clone, Copy)]
+struct ProvenanceQuery<'a> {
+    /// Prepared rule plan.
+    plan: &'a PreparedProgram,
+    /// Target offers for the active language.
+    offers: &'a FxHashMap<Relation, TargetOffer>,
 }
 
 /// Catalog-backed exact analysis for witness preparation and root certification.
@@ -675,90 +691,110 @@ where
         }
     }
 
-    /// Traces `(input, column)` of `node` through `ColumnOrigin` hops to prove source or fact origin.
+    /// Traces `(input, column)` of `node` through `ColumnOrigin` hops and uniform `Union` branches
+    /// to prove source or fact origin.
     fn trace_provenance(
         &self,
         plan: &PreparedProgram,
+        node: PlanNodeId,
+        input: InputNumber,
+        column: ColumnNumber,
+        offers: &FxHashMap<Relation, TargetOffer>,
+    ) -> ColumnProvenance {
+        let mut active = FxHashSet::default();
+        self.trace_provenance_with(
+            ProvenanceQuery { plan, offers },
+            node,
+            input,
+            column,
+            &mut active,
+            Count::from(0_usize),
+        )
+    }
+
+    /// Classifies a `TreeForm::Elements` or `TreeForm::Edges` source column's provenance.
+    fn trace_tree_source_provenance(
+        &self,
+        offers: &FxHashMap<Relation, TargetOffer>,
+        relation: Relation,
+        form: TreeForm,
+        columns: &[ColumnNumber],
+        column: ColumnNumber,
+    ) -> ColumnProvenance {
+        let expands = offers
+            .get(&relation)
+            .map_or(Expansions::Included, |item| item.expands);
+        let own_tree =
+            self.policies.catalog.covers_own_tree_for(relation, expands) == TreeCoverage::OwnTree;
+        let is_node_table = own_tree
+            || matches!(
+                self.policies.catalog.fact_form(relation),
+                FactForm::NodeTable(_)
+            );
+        let Some(phys) = Option::<ColumnNumber>::from(map_physical_column(columns, column)) else {
+            return ColumnProvenance::Other;
+        };
+        match form {
+            TreeForm::Elements if is_node_table && phys == ColumnNumber::from(TREE_KIND_COLUMN) => {
+                ColumnProvenance::SyntaxKind
+            }
+            TreeForm::Elements if own_tree && phys == ColumnNumber::from(TREE_TEXT_COLUMN) => {
+                ColumnProvenance::SourceText
+            }
+            TreeForm::Edges if is_node_table && phys == ColumnNumber::from(EDGE_FIELD_COLUMN) => {
+                ColumnProvenance::ChildField
+            }
+            TreeForm::Elements | TreeForm::Edges | TreeForm::Places | TreeForm::TokenLinks => {
+                ColumnProvenance::Other
+            }
+        }
+    }
+
+    /// Recursively traces `(node, input, column)` through `ColumnOrigin::Input` hops and
+    /// uniform `Union` branches while preventing cycles with `active`.
+    fn trace_provenance_with(
+        &self,
+        query: ProvenanceQuery<'_>,
         mut node: PlanNodeId,
         mut input: InputNumber,
         mut column: ColumnNumber,
-        offers: &FxHashMap<Relation, TargetOffer>,
+        active: &mut FxHashSet<(PlanNodeId, InputNumber, ColumnNumber)>,
+        union_depth: Count,
     ) -> ColumnProvenance {
-        let mut visited = FxHashSet::default();
-        while visited.insert((node, input, column)) {
-            let sources = PreparedNode::from((plan, node)).sources;
+        let mut trail = Vec::new();
+        let mut result = ColumnProvenance::Other;
+        while active.insert((node, input, column)) {
+            trail.push((node, input, column));
+            let sources = PreparedNode::from((query.plan, node)).sources;
             match sources.get(usize::from(input)) {
                 Some(BoundSource::Tree {
                     relation,
-                    form: TreeForm::Elements,
+                    form: form @ (TreeForm::Elements | TreeForm::Edges),
                     columns,
                     ..
                 }) => {
-                    let expands = offers
-                        .get(relation)
-                        .map_or(Expansions::Included, |item| item.expands);
-                    let own_tree = self
-                        .policies
-                        .catalog
-                        .covers_own_tree_for(*relation, expands)
-                        == TreeCoverage::OwnTree;
-                    let is_node_table = own_tree
-                        || matches!(
-                            self.policies.catalog.fact_form(*relation),
-                            FactForm::NodeTable(_)
-                        );
-                    match Option::<ColumnNumber>::from(map_physical_column(columns, column)) {
-                        Some(phys)
-                            if is_node_table && phys == ColumnNumber::from(TREE_KIND_COLUMN) =>
-                        {
-                            return ColumnProvenance::SyntaxKind;
-                        }
-                        Some(phys) if own_tree && phys == ColumnNumber::from(TREE_TEXT_COLUMN) => {
-                            return ColumnProvenance::SourceText;
-                        }
-                        Some(_) | None => {}
-                    }
-                    return ColumnProvenance::Other;
-                }
-                Some(BoundSource::Tree {
-                    relation,
-                    form: TreeForm::Edges,
-                    columns,
-                    ..
-                }) => {
-                    let expands = offers
-                        .get(relation)
-                        .map_or(Expansions::Included, |item| item.expands);
-                    let own_tree = self
-                        .policies
-                        .catalog
-                        .covers_own_tree_for(*relation, expands)
-                        == TreeCoverage::OwnTree;
-                    let is_node_table = own_tree
-                        || matches!(
-                            self.policies.catalog.fact_form(*relation),
-                            FactForm::NodeTable(_)
-                        );
-                    if is_node_table
-                        && Option::<ColumnNumber>::from(map_physical_column(columns, column))
-                            == Some(ColumnNumber::from(EDGE_FIELD_COLUMN))
-                    {
-                        return ColumnProvenance::ChildField;
-                    }
-                    return ColumnProvenance::Other;
+                    result = self.trace_tree_source_provenance(
+                        query.offers,
+                        *relation,
+                        *form,
+                        columns,
+                        column,
+                    );
+                    break;
                 }
                 Some(BoundSource::Catalog { relation, .. }) => {
-                    return ColumnProvenance::FactColumn {
+                    result = ColumnProvenance::FactColumn {
                         relation: *relation,
                         column,
                     };
+                    break;
                 }
                 Some(BoundSource::Node(upstream)) => {
-                    let up_summary = PreparedNode::from((plan, *upstream)).summary;
+                    let up_prepared = PreparedNode::from((query.plan, *upstream));
                     let Ok(col_idx) = usize::try_from(u32::from(column)) else {
-                        return ColumnProvenance::Other;
+                        break;
                     };
-                    match up_summary.columns.get(col_idx) {
+                    match up_prepared.summary.columns.get(col_idx) {
                         Some(ColumnOrigin::Input {
                             input: up_in,
                             column: up_col,
@@ -767,7 +803,40 @@ where
                             input = *up_in;
                             column = *up_col;
                         }
-                        Some(ColumnOrigin::Made) | None => return ColumnProvenance::Other,
+                        Some(ColumnOrigin::Made)
+                            if self.policies.operators.name(up_prepared.call)
+                                == OperatorName::Union
+                                && !up_prepared.sources.is_empty()
+                                && usize::from(union_depth) < MAX_PROVENANCE_UNION_DEPTH =>
+                        {
+                            let next_depth =
+                                Count::from(usize::from(union_depth).saturating_add(1_usize));
+                            let first = self.trace_provenance_with(
+                                query,
+                                *upstream,
+                                InputNumber::from(0_usize),
+                                column,
+                                active,
+                                next_depth,
+                            );
+                            if first != ColumnProvenance::Other {
+                                let all_same = (1_usize..up_prepared.sources.len()).all(|branch| {
+                                    self.trace_provenance_with(
+                                        query,
+                                        *upstream,
+                                        InputNumber::from(branch),
+                                        column,
+                                        active,
+                                        next_depth,
+                                    ) == first
+                                });
+                                if all_same {
+                                    result = first;
+                                }
+                            }
+                            break;
+                        }
+                        Some(ColumnOrigin::Made) | None => break,
                     }
                 }
                 Some(
@@ -777,10 +846,13 @@ where
                     }
                     | BoundSource::Other,
                 )
-                | None => return ColumnProvenance::Other,
+                | None => break,
             }
         }
-        ColumnProvenance::Other
+        for key in trail {
+            let _removed = active.remove(&key);
+        }
+        result
     }
 
     /// Walks a rule's prepared graph to derive conjunctive/disjunctive shape and word clauses.
@@ -1139,6 +1211,138 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> SourceMetadataServicePor
     }
 }
 
+/// Flattens top-level `PlanExpression::And` conjuncts into `out`.
+fn flatten_and_conjuncts<'a>(expr: &'a PlanExpression, out: &mut Vec<&'a PlanExpression>) {
+    match expr {
+        PlanExpression::And(pair) => {
+            flatten_and_conjuncts(&pair.left, out);
+            flatten_and_conjuncts(&pair.right, out);
+        }
+        PlanExpression::Call(_)
+        | PlanExpression::Column(_)
+        | PlanExpression::Compare(_)
+        | PlanExpression::In(_)
+        | PlanExpression::List(_)
+        | PlanExpression::Literal(_)
+        | PlanExpression::Not(_)
+        | PlanExpression::NotIn(_)
+        | PlanExpression::Number(_)
+        | PlanExpression::Or(_) => out.push(expr),
+    }
+}
+
+/// Checks whether a 2-source `Select` equates the `span` columns of `test_tail` and `dom_tail`.
+fn is_span_equated_select<Cat, Op, I>(
+    exact: &ExactService<ExactPolicies<Cat, Op, I>>,
+    plan: &PreparedProgram,
+    join_node: PlanNodeId,
+    test_tail: &[BranchHop],
+    dom_tail: &[BranchHop],
+    offers: &FxHashMap<Relation, TargetOffer>,
+) -> Presence
+where
+    Cat: Catalog,
+    Op: OperatorCatalog,
+    I: Instruments,
+{
+    let prepared = PreparedNode::from((plan, join_node));
+    if !matches!(prepared.summary.gate, Gate::AllOf(_)) || prepared.sources.len() != 2_usize {
+        return Presence::Absent;
+    }
+    let SelectCall::Select(select) = SelectCall::from(prepared.call) else {
+        return Presence::Absent;
+    };
+    let RowCondition::Tested(cond) = &select.condition else {
+        return Presence::Absent;
+    };
+    let (Some(test_hop), Some(dom_hop)) = (test_tail.first(), dom_tail.first()) else {
+        return Presence::Absent;
+    };
+    let mut conjuncts = Vec::new();
+    flatten_and_conjuncts(cond.as_ref(), &mut conjuncts);
+    for expr in conjuncts {
+        let PlanExpression::Compare(cmp) = expr else {
+            continue;
+        };
+        if cmp.comparator != Comparator::Equal {
+            continue;
+        }
+        let (PlanExpression::Column(left_col), PlanExpression::Column(right_col)) =
+            (cmp.left.as_ref(), cmp.right.as_ref())
+        else {
+            continue;
+        };
+        let (Some((l_in, l_col, l_kind)), Some((r_in, r_col, r_kind))) = (
+            resolve_select_span_col(exact, plan, select, prepared.sources, left_col),
+            resolve_select_span_col(exact, plan, select, prepared.sources, right_col),
+        ) else {
+            continue;
+        };
+        if l_kind != CellKind::Span || r_kind != CellKind::Span || l_in == r_in {
+            continue;
+        }
+        let pair = if l_in == test_hop.input && r_in == dom_hop.input {
+            Some((l_col, r_col))
+        } else if r_in == test_hop.input && l_in == dom_hop.input {
+            Some((r_col, l_col))
+        } else {
+            None
+        };
+        let Some((test_span_col, dom_span_col)) = pair else {
+            continue;
+        };
+        let (Some(t_span), Some(d_span)) = (
+            exact.trace_tree_column_origin(plan, join_node, test_hop.input, test_span_col, offers),
+            exact.trace_tree_column_origin(plan, join_node, dom_hop.input, dom_span_col, offers),
+        ) else {
+            continue;
+        };
+        if t_span.form == TreeForm::Elements
+            && d_span.form == TreeForm::Elements
+            && t_span.physical == ColumnNumber::from(TREE_SPAN_COLUMN)
+            && d_span.physical == ColumnNumber::from(TREE_SPAN_COLUMN)
+            && t_span.path.as_slice() == test_tail
+            && d_span.path.as_slice() == dom_tail
+        {
+            return Presence::Present;
+        }
+    }
+    Presence::Absent
+}
+
+/// Resolves one `ExpressionColumn` inside `select` against `sources`, returning `None` if ambiguous.
+fn resolve_select_span_col<Cat, Op, I>(
+    exact: &ExactService<ExactPolicies<Cat, Op, I>>,
+    plan: &PreparedProgram,
+    select: &SelectArguments,
+    sources: &[BoundSource],
+    col_ref: &ExpressionColumn,
+) -> Option<(InputNumber, ColumnNumber, CellKind)>
+where
+    Cat: Catalog,
+    Op: OperatorCatalog,
+    I: Instruments,
+{
+    let mut found: Option<(InputNumber, ColumnNumber, CellKind)> = None;
+    for (idx, (sel_src, bound_src)) in select.sources.iter().zip(sources.iter()).enumerate() {
+        let alias_matches = match (&col_ref.alias, &sel_src.alias) {
+            (SourceAlias::Unwritten, _) => true,
+            (SourceAlias::Written(_), SourceAlias::Unwritten) => sources.len() == 1_usize,
+            (left_alias, right_alias) => left_alias == right_alias,
+        };
+        if !alias_matches {
+            continue;
+        }
+        if let Proof::Proven(info) = exact.find_source_column(plan, bound_src, &col_ref.column) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some((InputNumber::from(idx), info.column, info.kind));
+        }
+    }
+    found
+}
+
 impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysisServicePort
     for ExactService<ExactPolicies<Cat, Op, I>>
 {
@@ -1293,7 +1497,29 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysisServicePor
             else {
                 return DomainColumnAlignment::Different;
             };
-            if test_origin.form != dom_origin.form || test_origin.path != dom_origin.path {
+            if test_origin.form != dom_origin.form {
+                return DomainColumnAlignment::Different;
+            }
+            if test_origin.path != dom_origin.path {
+                if test_origin.form == TreeForm::Elements
+                    && dom_origin.physical == ColumnNumber::from(TREE_ID_COLUMN)
+                {
+                    let div = test_origin
+                        .path
+                        .iter()
+                        .zip(dom_origin.path.iter())
+                        .position(|(lhs, rhs)| lhs != rhs);
+                    if let Some(idx) = div
+                        && let (Some(t_tail), Some(d_tail)) =
+                            (test_origin.path.get(idx..), dom_origin.path.get(idx..))
+                        && let (Some(t_first), Some(d_first)) = (t_tail.first(), d_tail.first())
+                        && t_first.node == d_first.node
+                        && is_span_equated_select(self, plan, t_first.node, t_tail, d_tail, offers)
+                            == Presence::Present
+                    {
+                        return DomainColumnAlignment::SameSpan;
+                    }
+                }
                 return DomainColumnAlignment::Different;
             }
             return match test_origin.form {

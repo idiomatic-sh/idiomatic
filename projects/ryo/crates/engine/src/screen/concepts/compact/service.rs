@@ -14,6 +14,7 @@ use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_table::table::types::Count;
 
+mod factor;
 mod syntax_bounds;
 
 /// Sentinel count marking an instruction not yet copied during compaction.
@@ -81,6 +82,7 @@ impl ReachableCompactor<'_> {
             | ScreenNeed::Empty
             | ScreenNeed::PathMatches { .. }
             | ScreenNeed::SyntaxMatches { .. }
+            | ScreenNeed::SourceBytesMatch { .. }
             | ScreenNeed::RowExists(_)
             | ScreenNeed::FactColumnMatches { .. }
             | ScreenNeed::FactColumnScalar { .. } => {}
@@ -144,6 +146,7 @@ impl ReachableCompactor<'_> {
             | ScreenNeed::Terms { .. }
             | ScreenNeed::PathMatches { .. }
             | ScreenNeed::SyntaxMatches { .. }
+            | ScreenNeed::SourceBytesMatch { .. }
             | ScreenNeed::RowExists(_)
             | ScreenNeed::FactColumnMatches { .. }
             | ScreenNeed::FactColumnScalar { .. }
@@ -167,7 +170,11 @@ impl ReachableCompactor<'_> {
                 *left = self.compact_domain(*left);
                 *right = self.compact_domain(*right);
             }
-            ScreenDomain::Parents(inner) | ScreenDomain::Children(inner) => {
+            ScreenDomain::Parents(inner)
+            | ScreenDomain::Children(inner)
+            | ScreenDomain::Ancestors(inner)
+            | ScreenDomain::Descendants(inner)
+            | ScreenDomain::SameSpan(inner) => {
                 *inner = self.compact_domain(*inner);
             }
             ScreenDomain::Any
@@ -213,7 +220,10 @@ impl ReachableCompactor<'_> {
             | ScreenDomain::Both { .. }
             | ScreenDomain::Either { .. }
             | ScreenDomain::Parents(_)
-            | ScreenDomain::Children(_) => None,
+            | ScreenDomain::Children(_)
+            | ScreenDomain::Ancestors(_)
+            | ScreenDomain::Descendants(_)
+            | ScreenDomain::SameSpan(_) => None,
         };
         if let Some(mapped) = alias {
             if let Some(entry) = self.domains.remap.get_mut(old.0) {
@@ -237,6 +247,7 @@ impl ReachableCompactor<'_> {
 
 /// Folds single-use associative `Both` and `Either` chains into ordered short-circuit `Terms`.
 fn group_associative_needs(state: &mut WitnessProgram, costs: &[Count]) {
+    let fact_popularity = factor::compute_fact_popularity(state);
     let mut readers = vec![0_u32; state.needs.len()];
     let mut bump = |id: NeedId| {
         if let Some(cnt) = readers.get_mut(id.0) {
@@ -270,6 +281,7 @@ fn group_associative_needs(state: &mut WitnessProgram, costs: &[Count]) {
             | ScreenNeed::Terms { .. }
             | ScreenNeed::PathMatches { .. }
             | ScreenNeed::SyntaxMatches { .. }
+            | ScreenNeed::SourceBytesMatch { .. }
             | ScreenNeed::RowExists(_)
             | ScreenNeed::FactColumnMatches { .. }
             | ScreenNeed::FactColumnScalar { .. }
@@ -305,6 +317,7 @@ fn group_associative_needs(state: &mut WitnessProgram, costs: &[Count]) {
             flat.sort_unstable_by_key(|item| {
                 (
                     costs.get(item.0).copied().map_or(0_usize, usize::from),
+                    factor::fact_tie_rank(state, &fact_popularity, *item),
                     item.0,
                 )
             });
@@ -315,6 +328,8 @@ fn group_associative_needs(state: &mut WitnessProgram, costs: &[Count]) {
                     terms: flat.clone().into_boxed_slice(),
                 };
             }
+        } else {
+            factor::order_binary_need(state, costs, &fact_popularity, root_idx, &flat);
         }
         flat.clear();
     }
@@ -331,7 +346,12 @@ fn compile_lazy_edges(domains: &[ScreenDomain]) -> Vec<Option<WitnessEdge>> {
         let is_axis = |id: DomainId| {
             matches!(
                 domains.get(id.0),
-                Some(ScreenDomain::Parents(_) | ScreenDomain::Children(_))
+                Some(
+                    ScreenDomain::Parents(_)
+                        | ScreenDomain::Children(_)
+                        | ScreenDomain::Ancestors(_)
+                        | ScreenDomain::Descendants(_)
+                )
             )
         };
         let (candidates, step_domain) = if is_axis(left) {
@@ -354,6 +374,18 @@ fn compile_lazy_edges(domains: &[ScreenDomain]) -> Vec<Option<WitnessEdge>> {
                 direction: StepDirection::ToParent,
                 reach: ReachMode::Direct,
             }),
+            Some(ScreenDomain::Ancestors(targets)) => Some(WitnessEdge {
+                candidates,
+                targets: *targets,
+                direction: StepDirection::ToChild,
+                reach: ReachMode::Transitive,
+            }),
+            Some(ScreenDomain::Descendants(targets)) => Some(WitnessEdge {
+                candidates,
+                targets: *targets,
+                direction: StepDirection::ToParent,
+                reach: ReachMode::Transitive,
+            }),
             Some(
                 ScreenDomain::Any
                 | ScreenDomain::Empty
@@ -367,7 +399,8 @@ fn compile_lazy_edges(domains: &[ScreenDomain]) -> Vec<Option<WitnessEdge>> {
                 | ScreenDomain::FactMatching { .. }
                 | ScreenDomain::FactScalar { .. }
                 | ScreenDomain::Both { .. }
-                | ScreenDomain::Either { .. },
+                | ScreenDomain::Either { .. }
+                | ScreenDomain::SameSpan(_),
             )
             | None => None,
         };
@@ -391,7 +424,11 @@ fn compute_syntax_only(domains: &[ScreenDomain]) -> Vec<SyntaxOnlyFlag> {
             ScreenDomain::Both { left, right } | ScreenDomain::Either { left, right } => {
                 reads(*left) || reads(*right)
             }
-            ScreenDomain::Parents(inner) | ScreenDomain::Children(inner) => reads(*inner),
+            ScreenDomain::Parents(inner)
+            | ScreenDomain::Children(inner)
+            | ScreenDomain::Ancestors(inner)
+            | ScreenDomain::Descendants(inner)
+            | ScreenDomain::SameSpan(inner) => reads(*inner),
             ScreenDomain::Any
             | ScreenDomain::Empty
             | ScreenDomain::HasParent
@@ -443,7 +480,7 @@ fn compact_and_optimize(state: &mut WitnessProgram, need_costs: &[Count]) {
     for root in &mut state.roots {
         *root = compactor.compact_need(*root);
     }
-    let compact_costs: Vec<Count> = compactor
+    let mut compact_costs: Vec<Count> = compactor
         .need_origins
         .iter()
         .map(|&orig| {
@@ -455,6 +492,7 @@ fn compact_and_optimize(state: &mut WitnessProgram, need_costs: &[Count]) {
         .collect();
     state.domains = compactor.domains.kept;
     state.needs = compactor.needs.kept;
+    factor::factor_disjunction_common_conjuncts(state, &mut compact_costs);
     group_associative_needs(state, &compact_costs);
     syntax_bounds::derive_root_syntax_bounds(state);
     state.edges = LazyEdges::from(state.domains.as_slice()).0;

@@ -71,11 +71,13 @@ pub(crate) enum StepDirection {
     ToChild,
 }
 
-/// Whether a compiled lazy witness path tests direct neighbors.
+/// Whether a compiled lazy witness path tests direct neighbors or transitive ancestors/descendants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ReachMode {
     /// Direct parent or direct child edge only.
     Direct,
+    /// Strict transitive ancestor or descendant reachability.
+    Transitive,
 }
 
 /// Whether a witness fact relation is filled by the target language.
@@ -207,6 +209,12 @@ pub enum ScreenDomain {
     Parents(DomainId),
     /// Direct children of nodes in the inner domain.
     Children(DomainId),
+    /// Strict ancestors of nodes in the inner domain.
+    Ancestors(DomainId),
+    /// Strict descendants of nodes in the inner domain.
+    Descendants(DomainId),
+    /// Nodes sharing an exact source `ByteSpan` with at least one node in the inner domain.
+    SameSpan(DomainId),
 }
 
 /// File-level witness need instruction.
@@ -252,6 +260,11 @@ pub(crate) enum ScreenNeed {
         pattern: PatternSlot,
         /// Whether the pattern must match.
         polarity: Polarity,
+    },
+    /// Raw file source bytes match a monotone unanchored `source-matches` pattern.
+    SourceBytesMatch {
+        /// Pattern slot in `WitnessProgram`.
+        pattern: PatternSlot,
     },
     /// Filled fact relation has at least one row.
     RowExists(FactSlot),

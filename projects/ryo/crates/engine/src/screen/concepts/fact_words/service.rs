@@ -656,7 +656,10 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
             | ScreenDomain::Both { .. }
             | ScreenDomain::Either { .. }
             | ScreenDomain::Parents(_)
-            | ScreenDomain::Children(_) => DomainMemoAnswer::Unconstrained,
+            | ScreenDomain::Children(_)
+            | ScreenDomain::Ancestors(_)
+            | ScreenDomain::Descendants(_)
+            | ScreenDomain::SameSpan(_) => DomainMemoAnswer::Unconstrained,
         }
     }
     fn eval_syntax_matches(

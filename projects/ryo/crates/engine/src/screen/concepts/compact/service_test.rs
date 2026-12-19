@@ -197,3 +197,101 @@ fn compact_hash_conses_identical_domains_and_needs() {
         "Any, Empty, and one deduplicated Kind domain should remain"
     );
 }
+
+#[test]
+fn compact_factors_common_conjuncts_from_disjunction() {
+    let mut program = WitnessProgram::empty();
+    let kind_a = DomainId(program.domains.len());
+    program
+        .domains
+        .push(ScreenDomain::Kind(KindBits::from(1_u16)));
+    let kind_b = DomainId(program.domains.len());
+    program
+        .domains
+        .push(ScreenDomain::Kind(KindBits::from(2_u16)));
+    let kind_c = DomainId(program.domains.len());
+    program
+        .domains
+        .push(ScreenDomain::Kind(KindBits::from(3_u16)));
+
+    let need_a = NeedId(program.needs.len());
+    program.needs.push(ScreenNeed::Some(kind_a));
+    let need_b = NeedId(program.needs.len());
+    program.needs.push(ScreenNeed::Some(kind_b));
+    let need_c = NeedId(program.needs.len());
+    program.needs.push(ScreenNeed::Some(kind_c));
+    let ab = NeedId(program.needs.len());
+    program.needs.push(ScreenNeed::Both {
+        left: need_a,
+        right: need_b,
+    });
+    let ac = NeedId(program.needs.len());
+    program.needs.push(ScreenNeed::Both {
+        left: need_a,
+        right: need_c,
+    });
+    let factored = NeedId(program.needs.len());
+    program.needs.push(ScreenNeed::Either {
+        left: ab,
+        right: ac,
+    });
+    let absorbed = NeedId(program.needs.len());
+    program.needs.push(ScreenNeed::Either {
+        left: need_a,
+        right: ab,
+    });
+    program.roots.push(factored);
+    program.roots.push(absorbed);
+
+    super::factory::new(Off).compact(&mut program, &[]);
+    let factored_root = *program.roots.first().expect("factored root");
+    assert!(
+        matches!(
+            program.needs.get(factored_root.0),
+            Some(ScreenNeed::Both { .. })
+        ),
+        "(A & B) | (A & C) must factor out common A into Both(A, Either(B, C))"
+    );
+    let absorbed_root = *program.roots.get(1_usize).expect("absorbed root");
+    assert!(
+        matches!(
+            program.needs.get(absorbed_root.0),
+            Some(ScreenNeed::Some(dom)) if matches!(program.domains.get(dom.0), Some(ScreenDomain::Kind(kind)) if *kind == KindBits::from(1_u16))
+        ),
+        "A | (A & B) must simplify by absorption to A"
+    );
+}
+
+#[test]
+fn compile_lazy_edges_recognizes_transitive_ancestor_and_descendant_intersections() {
+    let domains = vec![
+        ScreenDomain::Any,
+        ScreenDomain::Empty,
+        ScreenDomain::HasParent,
+        ScreenDomain::Ancestors(DomainId(2_usize)),
+        ScreenDomain::Both {
+            left: crate::screen::concepts::compile::constants::DOMAIN_ANY,
+            right: DomainId(3_usize),
+        },
+        ScreenDomain::Descendants(DomainId(2_usize)),
+        ScreenDomain::Both {
+            left: DomainId(5_usize),
+            right: crate::screen::concepts::compile::constants::DOMAIN_ANY,
+        },
+    ];
+    let edges = LazyEdges::from(domains.as_slice()).0;
+    let to_child = edges.get(4_usize).and_then(|item| *item);
+    assert!(
+        to_child.is_some_and(|edge| {
+            edge.direction == StepDirection::ToChild && edge.reach == ReachMode::Transitive
+        }),
+        "Both(Any, Ancestors(target)) must compile into a transitive ToChild lazy edge"
+    );
+    let to_parent = edges.get(6_usize).and_then(|item| *item);
+    assert!(
+        to_parent.is_some_and(|edge| {
+            edge.direction == StepDirection::ToParent && edge.reach == ReachMode::Transitive
+        }),
+        "Both(Descendants(target), Any) must compile into a transitive ToParent lazy edge"
+    );
+}

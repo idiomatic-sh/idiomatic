@@ -32,8 +32,10 @@ impl From<(&ScreenDomain, &[WitnessFact])> for ClassifiedFamily {
             ScreenDomain::Text(_)
             | ScreenDomain::NonEmptyText
             | ScreenDomain::TextMatching { .. } => WitnessFamily::Text,
-            ScreenDomain::Parents(_) => WitnessFamily::Parent,
-            ScreenDomain::Children(_) => WitnessFamily::Child,
+            ScreenDomain::Parents(_) | ScreenDomain::Ancestors(_) => WitnessFamily::Parent,
+            ScreenDomain::Children(_)
+            | ScreenDomain::Descendants(_)
+            | ScreenDomain::SameSpan(_) => WitnessFamily::Child,
             ScreenDomain::Fact { slot, .. }
             | ScreenDomain::FactMatching { slot, .. }
             | ScreenDomain::FactScalar { slot, .. } => facts
@@ -48,6 +50,7 @@ impl From<(&ScreenNeed, &[ScreenDomain], &[WitnessFact])> for ClassifiedFamily {
         Self(match *need {
             ScreenNeed::PathMatches { .. } => WitnessFamily::Filename,
             ScreenNeed::SyntaxMatches { .. } => WitnessFamily::Text,
+            ScreenNeed::SourceBytesMatch { .. } => WitnessFamily::Sets,
             ScreenNeed::RowExists(slot)
             | ScreenNeed::FactColumnMatches { slot, .. }
             | ScreenNeed::FactColumnScalar { slot, .. } => facts
@@ -137,6 +140,7 @@ impl<C, P: Fn(WitnessFamily) -> Count, I> CostService<C, P, I> {
             | ScreenNeed::Empty
             | ScreenNeed::PathMatches { .. }
             | ScreenNeed::SyntaxMatches { .. }
+            | ScreenNeed::SourceBytesMatch { .. }
             | ScreenNeed::RowExists(_)
             | ScreenNeed::FactColumnMatches { .. }
             | ScreenNeed::FactColumnScalar { .. }
@@ -181,7 +185,11 @@ impl<C, P: Fn(WitnessFamily) -> Count, I> CostService<C, P, I> {
                     core::mem::swap(lhs, rhs);
                 }
             }
-            ScreenDomain::Parents(inner) | ScreenDomain::Children(inner) => {
+            ScreenDomain::Parents(inner)
+            | ScreenDomain::Children(inner)
+            | ScreenDomain::Ancestors(inner)
+            | ScreenDomain::Descendants(inner)
+            | ScreenDomain::SameSpan(inner) => {
                 total = total | self.schedule_domain(schedule, inner);
             }
             ScreenDomain::Any

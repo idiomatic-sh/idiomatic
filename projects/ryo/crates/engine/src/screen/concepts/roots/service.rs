@@ -62,9 +62,13 @@ fn domain_needs_word_intern(
                     InternNeedState::FindOnly
                 }
             }
-            Some(ScreenDomain::Parents(inner) | ScreenDomain::Children(inner)) => {
-                domain_needs_word_intern(program, *inner, memo)
-            }
+            Some(
+                ScreenDomain::Parents(inner)
+                | ScreenDomain::Children(inner)
+                | ScreenDomain::Ancestors(inner)
+                | ScreenDomain::Descendants(inner)
+                | ScreenDomain::SameSpan(inner),
+            ) => domain_needs_word_intern(program, *inner, memo),
             Some(
                 ScreenDomain::Any
                 | ScreenDomain::Empty
@@ -126,6 +130,7 @@ fn need_needs_word_intern(
             ScreenNeed::Any
             | ScreenNeed::Empty
             | ScreenNeed::PathMatches { .. }
+            | ScreenNeed::SourceBytesMatch { .. }
             | ScreenNeed::RowExists(_)
             | ScreenNeed::FactColumnMatches { .. }
             | ScreenNeed::FactColumnScalar { .. }

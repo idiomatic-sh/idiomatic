@@ -23,6 +23,8 @@ pub enum PatternKey {
         /// Right-hand literal text operand.
         literal: PatternText,
     },
+    /// An unanchored monotone byte-regex compiled directly for `source-matches` file-bytes screening.
+    SourceBytes(PatternText),
 }
 
 /// A compiled pattern matcher ready for repeated byte-slice checks.
@@ -37,6 +39,8 @@ pub enum CompiledMatcher {
         /// Optional literal-substring gate that fast-rejects non-matching inputs.
         gate: Option<Regex>,
     },
+    /// A compiled byte regex matching directly against full file source bytes.
+    SourceBytes(Regex),
 }
 
 /// Outcome of compiling one pattern key.

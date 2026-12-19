@@ -1762,6 +1762,35 @@ fn answered_rows_equal_evaluated_rows() {
     }
 }
 
+/// Wraps a synthetic single-binding `WitnessProgram` into a minimal `Screens` bundle.
+fn single_binding_screens(
+    binding: BindingNumber,
+    mut program: WitnessProgram,
+    need: NeedId,
+) -> Screens {
+    let root = RootIndex(program.roots.len());
+    program.roots.push(need);
+    let _prev = program.by_binding.insert(
+        binding,
+        BindingWitnessPlan {
+            rule: RuleOrdinal::from(0_u32),
+            roots: Box::new([root]),
+            crossing_count: Count::from(0_usize),
+            domain_roots: Box::new([]),
+            filled_reads: Box::new([]),
+            has_late_reads: Presence::Absent,
+        },
+    );
+    Screens {
+        program,
+        clauses: ClauseTable::default(),
+        asked_first: Box::new([]),
+        tree_needs: FxHashMap::default(),
+        word_intern_bindings: FxHashSet::default(),
+        requirement_programs: Count::from(0_usize),
+    }
+}
+
 #[test]
 fn text_literal_witness_activates_literal_positions_index() {
     let (service, programs, _bound, screens, _kind_words) = build_parity_suite();
@@ -1783,7 +1812,7 @@ fn text_literal_witness_activates_literal_positions_index() {
         "Both(Kind, Text) fast path must intersect Kind mask directly without scanning LiteralPosIndex"
     );
 
-    // Standalone ScreenDomain::Text (without a Kind mask) still indexes lazily via LiteralPosIndex.
+    // Standalone Need::Some(Text) checks existence via DistinctWordScan without building LiteralPosIndex.
     let mut standalone = WitnessProgram::empty();
     let text_dom = DomainId(standalone.domains.len());
     standalone
@@ -1793,27 +1822,7 @@ fn text_literal_witness_activates_literal_positions_index() {
     standalone.syntax_only.push(SyntaxOnlyFlag::SyntaxOnly);
     let need = NeedId(standalone.needs.len());
     standalone.needs.push(ScreenNeed::Some(text_dom));
-    let root = RootIndex(standalone.roots.len());
-    standalone.roots.push(need);
-    let _old = standalone.by_binding.insert(
-        binding,
-        BindingWitnessPlan {
-            rule: RuleOrdinal::from(0_u32),
-            roots: Box::new([root]),
-            crossing_count: Count::from(0_usize),
-            domain_roots: Box::new([]),
-            filled_reads: Box::new([]),
-            has_late_reads: Presence::Absent,
-        },
-    );
-    let standalone_screens = Screens {
-        program: standalone,
-        clauses: ClauseTable::default(),
-        asked_first: Box::new([]),
-        tree_needs: FxHashMap::default(),
-        word_intern_bindings: FxHashSet::default(),
-        requirement_programs: Count::from(0_usize),
-    };
+    let standalone_screens = single_binding_screens(binding, standalone, need);
     let mut standalone_scratch = ScreenScratch::default();
     let mut standalone_verdicts = [Verdict::Run];
     with_screen(&service, &file, &mut standalone_scratch).checks(
@@ -1821,9 +1830,37 @@ fn text_literal_witness_activates_literal_positions_index() {
         &[binding],
         &mut standalone_verdicts,
     );
+    assert_eq!(
+        usize::from(ScreenResults::from(&standalone_scratch).literal_positions),
+        0_usize,
+        "standalone Need::Some(Text) must use DistinctWordScan without indexing LiteralPosIndex"
+    );
+
+    // Positional Parents(Text) still indexes lazily via LiteralPosIndex when positions are required.
+    let mut positional = WitnessProgram::empty();
+    let pos_text_dom = DomainId(positional.domains.len());
+    positional
+        .domains
+        .push(ScreenDomain::Text(PatternText(Box::from("target_fn"))));
+    positional.edges.push(None);
+    positional.syntax_only.push(SyntaxOnlyFlag::SyntaxOnly);
+    let parents_dom = DomainId(positional.domains.len());
+    positional.domains.push(ScreenDomain::Parents(pos_text_dom));
+    positional.edges.push(None);
+    positional.syntax_only.push(SyntaxOnlyFlag::SyntaxOnly);
+    let pos_need = NeedId(positional.needs.len());
+    positional.needs.push(ScreenNeed::Some(parents_dom));
+    let positional_screens = single_binding_screens(binding, positional, pos_need);
+    let mut positional_scratch = ScreenScratch::default();
+    let mut positional_verdicts = [Verdict::Run];
+    with_screen(&service, &file, &mut positional_scratch).checks(
+        &positional_screens,
+        &[binding],
+        &mut positional_verdicts,
+    );
     assert!(
-        usize::from(ScreenResults::from(&standalone_scratch).literal_positions) > 0_usize,
-        "standalone literal text witness must index positions via LiteralPosIndex"
+        usize::from(ScreenResults::from(&positional_scratch).literal_positions) > 0_usize,
+        "positional Parents(Text) witness must index positions via LiteralPosIndex"
     );
 }
 
@@ -2640,7 +2677,13 @@ fn domain_contains_fact_scalar(program: &WitnessProgram, root: DomainId) -> Pres
                 stack.push(*left);
                 stack.push(*right);
             }
-            Some(ScreenDomain::Parents(inner) | ScreenDomain::Children(inner)) => {
+            Some(
+                ScreenDomain::Parents(inner)
+                | ScreenDomain::Children(inner)
+                | ScreenDomain::Ancestors(inner)
+                | ScreenDomain::Descendants(inner)
+                | ScreenDomain::SameSpan(inner),
+            ) => {
                 stack.push(*inner);
             }
             Some(
