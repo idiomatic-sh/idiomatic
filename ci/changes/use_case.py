@@ -244,7 +244,7 @@ class UseCase:
         """Select optional groups by declaration and avoid measuring DHAT twice on Linux."""
         rows = []
         for product in plan.products:
-            groups = ["linux-check", "release-tests"]
+            groups = ["linux-check"]
             memory = set(self.groups.tools(product, "memory"))
             for item in plan.crates:
                 if item.product == product and memory:
@@ -257,7 +257,7 @@ class UseCase:
                 "product": product,
                 "msrv": self.builds.msrv(product),
                 "tests": ",".join(groups),
-                "macos": "check,default-tests" + (",api" if self.groups.has_api_package(product) else ""),
+                "macos": "cross-os" + (",api" if self.groups.has_api_package(product) else ""),
             })
         return rows
 

@@ -630,8 +630,18 @@ groups = ["pr-perf-main", "bench"]
 run = ["python3", "../../ci/scripts/checks/component_timings.py"]
 timeout-seconds = 7200
 [[tools]]
+id = "check-all-targets"
+groups = ["check", "linux-check", "cross-os"]
+run = ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+timeout-seconds = 3600
+[[tools]]
+id = "test-benches"
+groups = ["check", "test-benches"]
+run = ["python3", "../../ci/scripts/checks/test_benches.py"]
+timeout-seconds = 3600
+[[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check"]
+groups = ["check", "linux-check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
 timeout-seconds = 3600
@@ -647,12 +657,6 @@ groups = ["check", "linux-check"]
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
 [[tools]]
-id = "test-benches"
-groups = ["check", "linux-check"]
-# Every bench target in test mode, with the default features.
-run = ["cargo", "test", "--workspace", "--locked", "--benches"]
-timeout-seconds = 3600
-[[tools]]
 id = "cargo-clippy-default"
 groups = ["release-clippy"]
 # The same, with the default features: code a feature turns off is compiled and linted as a user builds it.
@@ -661,9 +665,8 @@ output = "sarif"
 timeout-seconds = 3600
 [[tools]]
 id = "test-default"
-groups = ["release-tests", "default-tests"]
-# Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `<crate>/doc`.
+groups = ["release-tests", "default-tests", "cross-os"]
+# Nextest runs libtest targets. BDD and doctests run in `test-bdd` and `<crate>/doc`.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
 timeout-seconds = 3600
 [[tools]]
@@ -691,16 +694,14 @@ run = ["cargo", "msrv", "verify", "--path", "crates/edges/cli", "--output-format
 timeout-seconds = 3600
 [[tools]]
 id = "smoke"
-groups = ["release-tests"]
-# The crates.io package (the command line crate's `smoke` test) and, where `distribution/` holds them, the npm and PyPI
-# packages (the distribution crate's `npm` and `pypi` tests): each built, installed in a scratch directory and run.
+groups = ["release-tests", "smoke"]
+# Build, install and run the CLI package and any npm and PyPI distributions in scratch directories.
 run = ["bash", "-c", "set -e; cargo test --locked --workspace --test smoke; if [ -f distribution/Cargo.toml ]; then cargo test --locked --manifest-path distribution/Cargo.toml --test npm --test pypi; fi"]
 timeout-seconds = 7200
 [[tools]]
 id = "fresh-resolution"
 groups = ["release-resolution"]
-# Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
-# fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
+# Build each published package with freshly resolved dependencies to catch reliance on the workspace lock.
 run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 [[tools]]

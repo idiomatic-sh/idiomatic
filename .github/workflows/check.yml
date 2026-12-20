@@ -312,7 +312,7 @@ jobs:
           key: cargo-bin-pr-cross-${{ matrix.workspace.product }}-${{ matrix.runner == 'macos-26' && contains(matrix.workspace.macos, ',api') }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - env:
           PRODUCT: ${{ matrix.workspace.product }}
-          CHECK_GROUPS: ${{ matrix.runner == 'macos-26' && matrix.workspace.macos || 'check,default-tests' }}
+          CHECK_GROUPS: ${{ matrix.runner == 'macos-26' && matrix.workspace.macos || 'cross-os' }}
         run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
   check-coverage:
     name: check-coverage (${{ matrix.product }})
@@ -429,13 +429,14 @@ jobs:
           PRODUCT: ${{ matrix.product }}
         run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups clippy,release-clippy,release-hack,release-resolution
   check-release-tests:
-    name: check-release-tests (${{ matrix.product }})
+    name: check-release-tests (${{ matrix.workspace.product }}, ${{ matrix.suite }})
     needs: changes
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-release-tests')
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.changes.outputs.workspaces) }}
+        workspace: ${{ fromJSON(needs.changes.outputs.workspaces) }}
+        suite: [linux-check, default-tests, test-benches, smoke]
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -444,11 +445,11 @@ jobs:
           persist-credentials: false
       - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        if: matrix.product != 'ryo'
+        if: matrix.workspace.product != 'ryo'
         with:
           node-version: "24.22.2"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        if: matrix.product == 'tastemaker'
+        if: matrix.workspace.product == 'tastemaker'
         with:
           go-version: "1.26.5"
           cache: false
@@ -464,10 +465,10 @@ jobs:
         with:
           cache-bin: false
           cache-workspace-crates: true
-          shared-key: ${{ runner.os }}-${{ runner.arch }}-release-tests-${{ matrix.product }}
+          shared-key: ${{ runner.os }}-${{ runner.arch }}-release-tests-${{ matrix.suite }}-${{ matrix.workspace.product }}
           add-job-id-key: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          workspaces: projects/${{ matrix.product }} -> ../../target
+          workspaces: projects/${{ matrix.workspace.product }} -> ../../target
       - id: cargo_bin_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -479,7 +480,7 @@ jobs:
       - run: uv run --script tools/install.py --profile pr-release-tests --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref == 'refs/heads/main' && matrix.product == fromJSON(needs.changes.outputs.workspaces)[0].product && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+      - if: github.ref == 'refs/heads/main' && matrix.suite == 'linux-check' && matrix.workspace.product == fromJSON(needs.changes.outputs.workspaces)[0].product && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -488,8 +489,8 @@ jobs:
             ~/.cargo/.crates2.json
           key: cargo-bin-pr-release-tests-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - env:
-          PRODUCT: ${{ matrix.product }}
-          CHECK_GROUPS: ${{ matrix.tests }}
+          PRODUCT: ${{ matrix.workspace.product }}
+          CHECK_GROUPS: ${{ matrix.suite == 'linux-check' && matrix.workspace.tests || matrix.suite }}
         run: asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
   check-msrv:
     name: check-msrv (${{ matrix.product }})

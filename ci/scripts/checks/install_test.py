@@ -538,6 +538,7 @@ WRAPPERS = {
     "check-e2e-gate": {"cargo"},
     "component-timings": {"git", "cargo"},
     "test-bdd": {"cargo"},
+    "test-benches": {"cargo"},
     "test-doc": {"cargo", "python3"},
     "test-operators-doc": {"cargo", "python3"},
     "cargo-dylint": {"cargo", "jq", "cargo-dylint", "dylint-link"},
@@ -566,14 +567,14 @@ def required_binaries(tool: dict) -> set[str]:
 def check_selections(planner, name, product, profile, groups):
     if name == "check-cross-os":
         # Exercise the API-enabled macOS row even before a workspace opts in.
-        return [(profile, "check,default-tests"), (profile + "-api", "check,default-tests,api")]
+        return [(profile, "cross-os"), (profile + "-api", "cross-os,api")]
     if name == "check-perf":
         return [(profile, "pr-perf"), (profile, "pr-perf-main")]
     if name in {"check-release-tests", "crate"}:
         plan = planner.run(Request("workflow_dispatch", product))
         if name == "crate":
             return [(profile, row["groups"]) for row in plan.shards()]
-        return [(profile, planner.workspace_rows(plan)[0]["tests"])]
+        return [(profile, planner.workspace_rows(plan)[0]["tests"]), (profile, "default-tests"), (profile, "test-benches"), (profile, "smoke")]
     return [(profile, groups)]
 
 

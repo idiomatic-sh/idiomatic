@@ -391,9 +391,13 @@ def gate_problems(workflow: dict) -> list[str]:
     for name in ("check-dylint", "check-coverage", "check-release-gates"):
         if jobs[name]["strategy"]["matrix"] != {"product": PRODUCTS_MATRIX}:
             found.append(f"{name} must run each changed product")
-    for name in ("check-msrv", "check-release-tests"):
-        if jobs[name]["strategy"]["matrix"] != {"include": WORKSPACES_MATRIX}:
-            found.append(f"{name} must run each changed workspace")
+    if jobs["check-msrv"]["strategy"]["matrix"] != {"include": WORKSPACES_MATRIX}:
+        found.append("check-msrv must run each changed workspace")
+    if jobs["check-release-tests"]["strategy"] != {
+        "fail-fast": False,
+        "matrix": {"workspace": WORKSPACES_MATRIX, "suite": ["linux-check", "default-tests", "test-benches", "smoke"]},
+    }:
+        found.append("check-release-tests must run every Linux suite independently for each changed workspace")
     if jobs["check-cross-os"]["strategy"]["matrix"] != {
         "workspace": WORKSPACES_MATRIX, "runner": ["ubuntu-26.04-arm", "macos-26", "windows-2025"]
     }:
@@ -516,7 +520,7 @@ def test_check_yml_is_a_parallel_product_scoped_gate() -> None:
     ]
 
 
-def test_nightly_yml_covers_slow_cross_os_and_release_checks() -> None:
+def test_nightly_yml_covers_only_nightly_exclusive_checks() -> None:
     workflow = yaml.safe_load(read(DIRECTORY / "nightly.yml"))
     on = workflow["on" if "on" in workflow else True]
     assert on["schedule"] == [{"cron": "0 3 * * *"}]
@@ -526,28 +530,19 @@ def test_nightly_yml_covers_slow_cross_os_and_release_checks() -> None:
         "uv run ci/groups/command.py --nightly-rows --product=${{ inputs.product || 'all' }}"
     ]
     rows = groups_composition.build().nightly_rows()
-    assert rows[0]["group"] == "repository,repository-check,repository-nightly"
+    assert rows[0]["group"] == "repository-nightly"
     runners = {row["runner"] for row in rows}
-    assert {"ubuntu-26.04", "ubuntu-26.04-arm", "macos-26", "windows-2025"} <= runners
+    assert runners == {"ubuntu-26.04", "ubuntu-26.04-arm"}
     groups = {g for row in rows for g in row["group"].split(",")}
-    assert {
+    assert groups == {
         "repository-nightly",
-        "release-tests",
-        "release-coverage",
-        "memory",
-        "bench",
-        "python-release",
-        "release-clippy",
-        "release-msrv",
-        "release-dylint",
-        "release-hack",
-        "release-resolution",
         "nightly-32bit",
         "cpu-instructions",
+        "bench",
         "nightly-mutants",
-    } <= groups
-    ryo_linux = next(row for row in rows if row["label"] == "ryo-linux")
-    assert "nightly-32bit" in ryo_linux["group"].split(",")
+    }
+    ryo_32bit = next(row for row in rows if row["label"] == "ryo-nightly-32bit")
+    assert ryo_32bit["group"] == "nightly-32bit"
     ryo_cpu = next(row for row in rows if row["label"] == "ryo-cpu-instructions")
     assert ryo_cpu["runner"] == "ubuntu-26.04-arm"
     assert ryo_cpu["group"] == "cpu-instructions"
@@ -570,9 +565,6 @@ def test_nightly_yml_covers_slow_cross_os_and_release_checks() -> None:
         }
     ]
     assert any("valgrind" in str(step.get("run", "")) for step in workflow["jobs"]["check"]["steps"])
-    assert {row["product"] for row in rows if row["group"] == "api"} == {
-        product for product in PRODUCTS if FileGroups(ROOT).has_api_package(product)
-    }
 
 
 class Changed:
@@ -810,12 +802,14 @@ def test_cached_merge_checks_select_their_profiles_and_groups() -> None:
     assert install["env"]["API"] == "${{ matrix.runner == 'macos-26' && contains(matrix.workspace.macos, ',api') }}"
     assert cross["runs-on"] == "${{ matrix.runner }}"
     assert cross["defaults"]["run"]["shell"] == "bash"
-    assert cross["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.runner == 'macos-26' && matrix.workspace.macos || 'check,default-tests' }}"
-    assert jobs["check-release-tests"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.tests }}"
+    assert cross["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.runner == 'macos-26' && matrix.workspace.macos || 'cross-os' }}"
+    assert jobs["check-release-tests"]["steps"][-1]["env"]["CHECK_GROUPS"] == (
+        "${{ matrix.suite == 'linux-check' && matrix.workspace.tests || matrix.suite }}"
+    )
     for name, profile, groups, key in [
         ("check-cross-os", "pr-cross", '"$CHECK_GROUPS"', ""),
         ("check-release-gates", "pr-release-gates", "clippy,release-clippy,release-hack,release-resolution", "release-gates-"),
-        ("check-release-tests", "pr-release-tests", '"$CHECK_GROUPS"', "release-tests-"),
+        ("check-release-tests", "pr-release-tests", '"$CHECK_GROUPS"', "release-tests-${{ matrix.suite }}-"),
         ("check-coverage", "pr-coverage", "release-coverage", "llvm-cov-"),
         ("check-msrv", "pr-msrv", "release-msrv", "msrv-${{ matrix.msrv }}-"),
         ("crate", "pr-crate", '"$CHECK_GROUPS"', ""),
@@ -825,7 +819,7 @@ def test_cached_merge_checks_select_their_profiles_and_groups() -> None:
         if job is not cross:
             assert job["runs-on"] == "ubuntu-26.04"
         steps = job["steps"]
-        product = "${{ matrix.workspace.product }}" if job is cross else "${{ matrix.product }}"
+        product = "${{ matrix.workspace.product }}" if "workspace" in job["strategy"]["matrix"] else "${{ matrix.product }}"
         assert steps[-1]["env"]["PRODUCT"] == product
         if groups:
             assert steps[-1]["run"] == f'asymptote check --format github --timings=tree --root "projects/$PRODUCT" --groups {groups}'
@@ -842,7 +836,7 @@ def test_cached_merge_checks_select_their_profiles_and_groups() -> None:
         assert MAIN in save["if"] and "cache-hit" in save["if"]
 
 
-def test_dylint_caches_are_shared_across_check_and_nightly() -> None:
+def test_dylint_caches_are_scoped_to_check_dylint() -> None:
     def dylint_caches(name: str, job: str) -> list[dict]:
         steps = yaml.safe_load(read(DIRECTORY / name))["jobs"][job]["steps"]
         return [
@@ -853,9 +847,8 @@ def test_dylint_caches_are_shared_across_check_and_nightly() -> None:
         ]
 
     check_steps = dylint_caches("check.yml", "check-dylint")
-    nightly_steps = dylint_caches("nightly.yml", "check")
     assert len(check_steps) == 4
-    assert len(nightly_steps) == 4
+    assert dylint_caches("nightly.yml", "check") == []
     # check.yml: writes strictly on main (first selected product is sole writer for dylint-lib), PRs restore-only.
     assert [step["uses"].split("@", 1)[0] for step in check_steps] == [
         "actions/cache",
@@ -876,22 +869,6 @@ def test_dylint_caches_are_shared_across_check_and_nightly() -> None:
     ]
     assert len(check_bin_saves) == 1
     assert check_bin_saves[0]["if"] == "github.ref == 'refs/heads/main' && matrix.product == fromJSON(needs.changes.outputs.products)[0] && steps.cargo_bin_cache.outputs.cache-hit != 'true'"
-    # nightly.yml: writes strictly on main with single writer coordination for dylint-lib.
-    assert [step["uses"].split("@", 1)[0] for step in nightly_steps] == [
-        "actions/cache",
-        "actions/cache/restore",
-        "actions/cache",
-        "actions/cache/restore",
-    ]
-    assert [step["if"] for step in nightly_steps] == [
-        "matrix.group == 'release-dylint' && github.ref == 'refs/heads/main' && (matrix.product == 'asymptote' || (inputs.product != '' && inputs.product != 'all'))",
-        "matrix.group == 'release-dylint' && (github.ref != 'refs/heads/main' || (matrix.product != 'asymptote' && (inputs.product == '' || inputs.product == 'all')))",
-        "matrix.group == 'release-dylint' && github.ref == 'refs/heads/main'",
-        "matrix.group == 'release-dylint' && github.ref != 'refs/heads/main'",
-    ]
-    steps = yaml.safe_load(read(DIRECTORY / "nightly.yml"))["jobs"]["check"]["steps"]
-    rust_cache = next(step for step in steps if step.get("uses", "").startswith("Swatinem/rust-cache@"))
-    assert "matrix.group != 'release-dylint'" in rust_cache["if"]
     expected_lib = {
         "path": "~/.dylint_drivers\n~/.cargo/git/db\n~/.cargo/git/checkouts\ntarget/dylint/libraries\n",
         "key": "dylint-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-${{ hashFiles('tools/lints/Cargo.lock', 'tools/lints/Cargo.toml', 'tools/lints/src/**', 'tools/lints/.cargo/config.toml', '.cargo/config.toml') }}",
@@ -903,12 +880,6 @@ def test_dylint_caches_are_shared_across_check_and_nightly() -> None:
         "restore-keys": "dylint-target-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-${{ hashFiles('tools/lints/rust-toolchain.toml') }}-\n",
     }
     assert [step["with"] for step in check_steps] == [
-        expected_lib,
-        expected_lib,
-        expected_target_matrix,
-        expected_target_matrix,
-    ]
-    assert [step["with"] for step in nightly_steps] == [
         expected_lib,
         expected_lib,
         expected_target_matrix,
@@ -1003,7 +974,6 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     pinned_nightly = ryo_manifest["workspace"]["metadata"]["api"]["nightly"]
     tools = tomllib.loads(read(ryo_root / "asymptote.toml"))["tools"]
     by_id = {tool["id"]: tool for tool in tools}
-    assert by_id["test-benches"]["run"] == ["cargo", "test", "--workspace", "--locked", "--benches"]
     assert "check" in by_id["test-benches"]["groups"]
     assert "check" in by_id["test-operators-doc"]["groups"]
     assert "set -euo pipefail" in " ".join(by_id["test-operators-doc"]["run"])
@@ -1345,7 +1315,12 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
         return {tool["id"] for tool in tools if set(groups).intersection(tool["groups"])}
 
     assert members("default-tests") == members("release-tests") - {"smoke"} == {"test-default"}
-    assert members("check", "default-tests") == members("check", "release-tests") - {"smoke"}
+    assert members("smoke") == {"smoke"}
+    assert members("test-benches") == {"test-benches"}
+    assert members("cross-os") == {"check-all-targets", "test-default", "test-bdd"}
+    by_id = {tool["id"]: tool for tool in tools}
+    assert by_id["check-all-targets"]["run"] == ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+    assert by_id["test-benches"]["run"] == ["python3", "../../ci/scripts/checks/test_benches.py"]
     assert next(t["run"] for t in tools if t["id"] == "coverage") == [
         "cargo", "llvm-cov", "nextest", "--workspace", "--all-features", "--locked"
     ]
@@ -1364,10 +1339,11 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
     row, = gate.workspace_rows(plan)
     assert row["product"] == product
     assert row["msrv"] == tomllib.loads(read(ROOT / "projects" / product / "Cargo.toml"))["workspace"]["package"]["rust-version"]
-    assert row["macos"] == "check,default-tests" + (",api" if gate.groups.has_api_package(product) else "")
+    assert row["macos"] == "cross-os" + (",api" if gate.groups.has_api_package(product) else "")
     for perf in ("pr-perf", "pr-perf-main"):
         buckets = [members("lint"), members("release-dylint"), members("release-coverage"), members("release-msrv"),
-                   members("clippy", "release-clippy", "release-hack", "release-resolution"), members(*row["tests"].split(","))]
+                   members("clippy", "release-clippy", "release-hack", "release-resolution"), members(*row["tests"].split(",")),
+                   members("default-tests"), members("test-benches"), members("smoke")]
         buckets.extend(members(*shard["groups"].split(",")) for shard in plan.shards())
         if plan.perf_products:
             buckets.append(members(perf))
@@ -1377,14 +1353,14 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
             seen |= bucket
         expected = members("lint", "clippy", "check", "memory", "python-release")
         expected |= {tool["id"] for tool in tools if any(group.startswith("release-") for group in tool["groups"])}
-        assert len(expected) == (101 if product == "ryo" else 19)
+        assert len(expected) == (102 if product == "ryo" else 21)
         assert seen == expected | members(perf, "crate-clippy"), product
 
 
 def test_linux_runs_memory_even_when_the_owning_crate_is_unaffected() -> None:
     plan = changed("projects/ryo/crates/edges/cli/src/main.rs")
     row, = changes_composition.build().workspace_rows(plan)
-    assert row["tests"] == "linux-check,release-tests,memory,python-release"
+    assert row["tests"] == "linux-check,memory,python-release"
 
 
 @pytest.mark.parametrize("product", PRODUCTS)
@@ -1451,6 +1427,9 @@ def test_check_caches_have_one_writer_per_key_and_no_automatic_uv_saves():
                 install = next(s for s in job["steps"] if "tools/install.py" in s.get("run", ""))
                 assert install["env"]["API"] in key
                 assert all(field in key for field in ("matrix.workspace.product", "runner.os", "runner.arch"))
+            elif name == "check-release-tests":
+                assert "matrix.suite == 'linux-check'" in step["if"]
+                assert "matrix.workspace.product == fromJSON(needs.changes.outputs.workspaces)[0].product" in step["if"]
             elif "strategy" in job:
                 matrix = job["strategy"]["matrix"]
                 rows = matrix.get("product", matrix.get("include"))

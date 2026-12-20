@@ -12,10 +12,7 @@ fn run() -> io::Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../..")
         .canonicalize()?;
-    let mut args: Vec<_> = env::args_os().skip(1).collect();
-    if args.last().is_some_and(|arg| arg == "--bench") {
-        drop(args.pop());
-    }
+    let args: Vec<_> = ryo_replay::bench_args(env::args_os().skip(1)).collect();
     match args.as_slice() {
         [] => writeln!(
             io::stdout().lock(),

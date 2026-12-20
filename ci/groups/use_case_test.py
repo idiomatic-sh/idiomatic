@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from ci.groups.manifest.interface import Manifest
-from ci.groups.use_case import NIGHTLY_EXTRA_ROWS, NIGHTLY_LINUX_GROUPS, Refused, Request, UseCase
+from ci.groups.use_case import NIGHTLY_ROWS, Refused, Request, UseCase
 
 
 class FakeManifest(Manifest):
@@ -62,43 +62,46 @@ def test_a_name_that_is_no_product_is_refused() -> None:
         kept("nope", "lint")
 
 
-ALL_GROUPS = set(NIGHTLY_LINUX_GROUPS) | {group for _, csv, _ in NIGHTLY_EXTRA_ROWS for group in csv.split(",")}
+ALL_GROUPS = {group for _, csv, _ in NIGHTLY_ROWS for group in csv.split(",")}
 
 
-def test_nightly_rows_include_root_nightly_and_filter_api_to_sdk_products() -> None:
+def test_nightly_rows_include_only_nightly_exclusive_checks() -> None:
     every = ALL_GROUPS
     manifest = FakeManifest(
         {
             "ryo": every,
-            "tastemaker": every - {"bench", "cpu-instructions", "python-release", "nightly-32bit"},
-            "asymptote": every - {"bench", "cpu-instructions", "memory", "python-release", "nightly-32bit"},
+            "tastemaker": every - {"bench", "cpu-instructions", "nightly-32bit"},
+            "asymptote": every - {"bench", "cpu-instructions", "nightly-32bit"},
         },
-        api_products=set(),
+        api_products={"ryo"},
     )
     nightly = UseCase(manifest).nightly_rows()
     assert nightly[0] == {
         "label": "root",
         "product": "root",
         "runner": "ubuntu-26.04",
-        "group": "repository,repository-check,repository-nightly",
+        "group": "repository-nightly",
         "root": ".",
     }
-    assert not any(row["group"] == "api" for row in nightly)
     assert any(row["product"] == "ryo" and row["group"] == "bench" for row in nightly)
     assert any(row["product"] == "ryo" and row["group"] == "cpu-instructions" and row["runner"] == "ubuntu-26.04-arm" for row in nightly)
-    assert any(row["product"] == "ryo" and row["group"] == "python-release" for row in nightly)
-    assert any(row["label"] == "ryo-linux" and "nightly-32bit" in row["group"].split(",") for row in nightly)
+    assert any(row["label"] == "ryo-nightly-32bit" and row["group"] == "nightly-32bit" for row in nightly)
     for prod in ("ryo", "tastemaker", "asymptote"):
         mutant_tools = [row["tool"] for row in nightly if row["product"] == prod and row["group"] == "nightly-mutants"]
         assert mutant_tools == ["mutants/core", "mutants/cli"]
-    assert not any(row["product"] in ("tastemaker", "asymptote") and "nightly-32bit" in row["group"].split(",") for row in nightly)
-    assert not any(row["product"] == "asymptote" and "memory" in row["group"] for row in nightly)
+    assert not any(row["product"] in ("tastemaker", "asymptote") and row["group"] == "nightly-32bit" for row in nightly)
+    assert {g for row in nightly for g in row["group"].split(",")} == {
+        "repository-nightly",
+        "nightly-32bit",
+        "cpu-instructions",
+        "bench",
+        "nightly-mutants",
+    }
 
-    with_api = UseCase(FakeManifest({"ryo": every, "tastemaker": every, "asymptote": every}, api_products={"ryo"})).nightly_rows("ryo")
-    assert any(row["product"] == "ryo" and row["group"] == "api" and row["runner"] == "macos-26" for row in with_api)
-    assert all(row["product"] in ("root", "ryo") for row in with_api)
+    single = UseCase(FakeManifest({"ryo": every, "tastemaker": every, "asymptote": every})).nightly_rows("ryo")
+    assert all(row["product"] in ("root", "ryo") for row in single)
 
 
-def test_a_nightly_extra_row_whose_group_no_product_declares_is_refused() -> None:
+def test_a_nightly_row_whose_group_no_product_declares_is_refused() -> None:
     with pytest.raises(Refused, match="^no product declares "):
         UseCase(FakeManifest(DECLARED)).nightly_rows("ryo")

@@ -413,10 +413,7 @@ fn growth(count: u32) -> IoResult<()> {
     ryo_replay::report::write(&subjects, &rows, SIZE, &mut out)
 }
 fn main() -> IoResult<()> {
-    let args = std::env::args()
-        .skip(1)
-        .filter(|arg| arg != "--bench")
-        .collect::<Vec<_>>();
+    let args = ryo_replay::bench_args(std::env::args().skip(1)).collect::<Vec<_>>();
     match args.as_slice() {
         [flag, ..] if flag == "--ordered-study" => {
             ordered_current::study(&Study::parse(&args)?)?;

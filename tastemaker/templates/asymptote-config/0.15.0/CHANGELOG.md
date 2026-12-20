@@ -1,3 +1,7 @@
+## 0.15.0
+
+Check all targets, BDD and default tests across platforms. Isolate parallel bench tests and installation smoke tests in the Linux matrix.
+
 ## 0.14.0
 
 Use Nextest for coverage. Select default tests without installation smoke tests and Linux workspace checks without repeating crate jobs.

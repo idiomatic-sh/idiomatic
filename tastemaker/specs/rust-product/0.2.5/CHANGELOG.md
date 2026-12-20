@@ -1,3 +1,7 @@
+## 0.2.5
+
+Use asymptote-config 0.15.0 for cross-platform checks and parallel Linux test jobs.
+
 ## 0.2.4
 
 Require asymptote-config 0.14.0 for the merge gate.

@@ -8,7 +8,7 @@ use ryo_relations::catalog::types::Relation;
 
 /// Per-operator locality classification for steps whose inputs are already classified.
 pub trait ClassifyServicePort: Send + Sync {
-    /// Classify every step in topological order as [`Locality::Local`] or [`Locality::Wide`].
+    /// Classify every step in topological order as `Locality::Local` or `Locality::Wide`.
     fn classify(
         &self,
         steps: &Steps,

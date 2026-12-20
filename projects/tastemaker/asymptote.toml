@@ -82,8 +82,20 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 timeout-seconds = 3600
 
 [[tools]]
+id = "check-all-targets"
+groups = ["check", "linux-check", "cross-os"]
+run = ["cargo", "check", "--workspace", "--all-targets", "--locked"]
+timeout-seconds = 3600
+
+[[tools]]
+id = "test-benches"
+groups = ["check", "test-benches"]
+run = ["python3", "../../ci/scripts/checks/test_benches.py"]
+timeout-seconds = 3600
+
+[[tools]]
 id = "test-bdd"
-groups = ["check", "linux-check"]
+groups = ["check", "linux-check", "cross-os"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["bash", "-c", "mkdir -p target/checks/bdd; set +e; cargo test --workspace --locked --all-features --test bdd > target/checks/bdd/stdout.log 2> target/checks/bdd/stderr.log; tool_status=$?; cat target/checks/bdd/stdout.log; cat target/checks/bdd/stderr.log >&2; printf '%s\\n' \"$tool_status\" > target/checks/bdd/status; exit \"$tool_status\""]
 timeout-seconds = 3600
@@ -113,7 +125,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-default"
-groups = ["release-tests", "default-tests"]
+groups = ["release-tests", "default-tests", "cross-os"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
 # doctests, which it cannot list, run in `test-bdd` and `test-doc`.
 run = ["cargo", "nextest", "run", "--workspace", "--locked"]
@@ -148,7 +160,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "smoke"
-groups = ["release-tests"]
+groups = ["release-tests", "smoke"]
 # The crates.io package (the command line crate's `smoke` test) and, where `distribution/` holds them, the npm and PyPI
 # packages (the distribution crate's `npm` and `pypi` tests): each built, installed in a scratch directory and run.
 run = ["bash", "-c", "set -e; cargo test --locked --workspace --test smoke; if [ -f distribution/Cargo.toml ]; then cargo test --locked --manifest-path distribution/Cargo.toml --test npm --test pypi; fi"]

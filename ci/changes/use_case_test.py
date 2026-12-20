@@ -382,7 +382,7 @@ def test_root_documents_skip_product_jobs_but_fixtures_do_not():
 
 @pytest.mark.parametrize("event", ["pull_request", "push"])
 def test_shared_changelogs_skip_product_jobs(event):
-    selection = job("tastemaker/CHANGELOG.md", "tastemaker/specs/ci/0.3.1/CHANGELOG.md", "tastemaker/benchmarks/CHANGELOG.md")
+    selection = job("tastemaker/CHANGELOG.md", "tastemaker/specs/ci/0.3.2/CHANGELOG.md", "tastemaker/benchmarks/CHANGELOG.md")
     assert selection.run(Request(event, "", "a" * 40)).skips == DECIDED
 
 
@@ -416,6 +416,6 @@ def test_only_an_api_package_adds_the_macos_group():
     selection = job("projects/ryo/Cargo.toml")
     selection.groups = FakeGroups({"ryo": {"python-release", "memory"}}, api_products={"ryo"})
     assert selection.workspace_rows(selection.run(Request("pull_request", ""))) == [{
-        "product": "ryo", "msrv": "1.97", "tests": "linux-check,release-tests,memory,python-release",
-        "macos": "check,default-tests,api",
+        "product": "ryo", "msrv": "1.97", "tests": "linux-check,memory,python-release",
+        "macos": "cross-os,api",
     }]

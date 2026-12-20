@@ -60,6 +60,17 @@ impl ReplayCase<RecordingKit> for VerifyCapture {
 }
 
 #[test]
+fn explicit_test_mode_keeps_the_default_workloads_and_replay_options() {
+    for flag in ["--test", "--bench"] {
+        assert!(crate::bench_args([flag]).next().is_none());
+        let args = [flag, "--samples", "2"];
+        assert!(crate::bench_args(args).eq(["--samples", "2"]));
+        let options = crate::arguments::parse_os(args).expect("replay options");
+        assert_eq!(options.samples.get(), 2);
+    }
+}
+
+#[test]
 fn collection_resets_preparation_and_checks_the_declared_count() {
     let directory = std::env::temp_dir().join(format!("ryo-replay-suite-{}", std::process::id()));
     std::fs::create_dir_all(&directory).expect("create test capture");

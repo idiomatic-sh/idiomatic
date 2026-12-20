@@ -3,8 +3,9 @@
 A job that runs the same groups for every product asks each product for the ones its tools declare, since asymptote refuses a
 `--groups` naming a group no tool of the product declares. A group no product declares is refused, not dropped, so a misspelt
 group never leaves a check unseen; so are a product with no `asymptote.toml` and a product left with no group to run.
-The nightly workflow's check is one job per row of `nightly_rows`: the root's full groups (`repository`, `repository-check`,
-`repository-nightly`) plus every slow, cross-OS, coverage, memory, benchmark, and release check for each selected product.
+The nightly workflow's check is one job per row of `nightly_rows`: only the slow nightly-only suites (`repository-nightly`,
+`nightly-32bit`, `cpu-instructions`, `bench`, and per-crate `nightly-mutants`) that `check.yml` does not already prove on
+every pull request and push to `main`.
 """
 
 from __future__ import annotations
@@ -18,22 +19,12 @@ if typing.TYPE_CHECKING:
     from ci.groups.manifest.interface import Manifest
 
 
-# Nightly per-product rows beyond Linux combined check: cross-OS, release checks, benchmarks, and API.
-NIGHTLY_LINUX_GROUPS = ("lint", "clippy", "check", "release-tests", "release-coverage", "memory", "nightly-32bit")
-NIGHTLY_EXTRA_ROWS: tuple[tuple[str, str, str], ...] = (
-    ("ubuntu-26.04-arm", "check,release-tests", "check-tests-arm"),
+# Strictly nightly-only per-product rows; every PR/cross-OS/coverage/release check runs upfront in `check.yml`.
+NIGHTLY_ROWS: tuple[tuple[str, str, str], ...] = (
+    ("ubuntu-26.04", "nightly-32bit", "nightly-32bit"),
     ("ubuntu-26.04-arm", "cpu-instructions", "cpu-instructions"),
-    ("macos-26", "check,release-tests", "check-tests-macos"),
-    ("windows-2025", "check,release-tests", "check-tests-windows"),
-    ("ubuntu-26.04", "release-clippy", "release-clippy"),
-    ("ubuntu-26.04", "release-msrv", "release-msrv"),
-    ("ubuntu-26.04", "release-dylint", "release-dylint"),
-    ("ubuntu-26.04", "release-hack", "release-hack"),
-    ("ubuntu-26.04", "release-resolution", "release-resolution"),
-    ("ubuntu-26.04", "python-release", "python-release"),
     ("ubuntu-26.04", "bench", "bench"),
     ("ubuntu-26.04", "nightly-mutants", "nightly-mutants"),
-    ("macos-26", "api", "api"),
 )
 
 
@@ -73,8 +64,8 @@ class UseCase:
         return kept
 
     def nightly_rows(self, product: str = "") -> tuple[dict[str, str], ...]:
-        """The full nightly matrix for `nightly.yml`: the root's full groups plus every slow/cross-OS/release check for all
-        products (or the single named `product` when supplied)."""
+        """The strictly nightly-only matrix for `nightly.yml`: root `repository-nightly` plus only the slow nightly suites
+        not already run in `check.yml`, for all products (or the single named `product` when supplied)."""
         if product == "all":
             product = ""
         if product and product not in PRODUCTS:
@@ -85,33 +76,17 @@ class UseCase:
                 "label": "root",
                 "product": "root",
                 "runner": "ubuntu-26.04",
-                "group": "repository,repository-check,repository-nightly",
+                "group": "repository-nightly",
                 "root": ".",
             }
         ]
-        extra_asked = tuple(dict.fromkeys(group for _, groups_csv, _ in NIGHTLY_EXTRA_ROWS for group in groups_csv.split(",")))
-        all_asked = tuple(dict.fromkeys((*NIGHTLY_LINUX_GROUPS, *extra_asked)))
+        all_asked = tuple(dict.fromkeys(group for _, groups_csv, _ in NIGHTLY_ROWS for group in groups_csv.split(",")))
         for each in targets:
-            # Validate every group referenced by NIGHTLY_LINUX_GROUPS and NIGHTLY_EXTRA_ROWS through `self.run()`,
-            # so a typo in either table raises `Refused` instead of silently dropping checks.
+            # Validate every group referenced by NIGHTLY_ROWS through `self.run()`,
+            # so a typo in the table raises `Refused` instead of silently dropping checks.
             kept = set(self.run(Request(each, all_asked)))
-            linux = tuple(group for group in NIGHTLY_LINUX_GROUPS if group in kept)
-            if not linux:
-                raise Refused(f"{each} declares none of {', '.join(NIGHTLY_LINUX_GROUPS)}")
-            result.append(
-                {
-                    "label": f"{each}-linux",
-                    "product": each,
-                    "runner": "ubuntu-26.04",
-                    "group": ",".join(linux),
-                    "root": f"projects/{each}",
-                }
-            )
-            has_api = self.manifest.has_api_package(each)
-            for runner, groups_csv, label in NIGHTLY_EXTRA_ROWS:
+            for runner, groups_csv, label in NIGHTLY_ROWS:
                 requested = tuple(groups_csv.split(","))
-                if requested == ("api",) and not has_api:
-                    continue
                 matched = tuple(group for group in requested if group in kept)
                 if matched == ("nightly-mutants",):
                     tools = self.manifest.tools(each, "nightly-mutants")

@@ -357,12 +357,12 @@ pub enum NonAsciiBareWord {
     Present,
 }
 
-/// Half-open index range into [`ScreenScratch::exact_masks`] for one certified binding.
+/// Half-open index range into `ScreenScratch::exact_masks` for one certified binding.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ExactMaskRange {
-    /// Inclusive start slot in [`ScreenScratch::exact_masks`].
+    /// Inclusive start slot in `ScreenScratch::exact_masks`.
     pub start: Count,
-    /// Exclusive end slot in [`ScreenScratch::exact_masks`].
+    /// Exclusive end slot in `ScreenScratch::exact_masks`.
     pub end: Count,
 }
 
