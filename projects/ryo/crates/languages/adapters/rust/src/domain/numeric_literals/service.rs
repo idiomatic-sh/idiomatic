@@ -73,14 +73,13 @@ impl<I: Instruments, V: FileViewServicePort, E: Columns, C: Cells, D: Decoded>
             .visited(tree.elements, VisitScope::WithExpansions)
             .filter_map(move |at| {
                 let _span = &scope;
-                if self.elements.kind_at(tree.elements, at) != literal
-                    || !self
-                        .elements
-                        .children(tree.elements, at)
-                        .any(|child| tokens.contains(&self.elements.kind_at(tree.elements, child)))
-                {
+                if self.elements.kind_at(tree.elements, at) != literal {
                     return None;
                 }
+                let token = self
+                    .elements
+                    .children(tree.elements, at)
+                    .find(|child| tokens.contains(&self.elements.kind_at(tree.elements, *child)))?;
                 let (PropertyText::Recorded(kind), PropertyText::Recorded(value)) = (
                     self.elements.property(tree.elements, at, NUMERIC_KIND),
                     self.elements.property(tree.elements, at, NUMERIC_VALUE),
@@ -91,11 +90,15 @@ impl<I: Instruments, V: FileViewServicePort, E: Columns, C: Cells, D: Decoded>
                     start: self.elements.start_at(tree.elements, at),
                     end: self.elements.end_at(tree.elements, at),
                 };
+                let token_span = ByteSpan {
+                    start: self.elements.start_at(tree.elements, token),
+                    end: self.elements.end_at(tree.elements, token),
+                };
                 Some(Ok(NumericLiteralRow {
                     id: self.cells.node_id(tree.file, at),
                     kind: self.view.word(words, kind),
                     value: self.view.word(words, value),
-                    exact_digits: self.exactness(&tree, span, kind, value),
+                    exact_digits: self.exactness(&tree, token_span, kind, value),
                     file: tree.file,
                     span,
                 }))

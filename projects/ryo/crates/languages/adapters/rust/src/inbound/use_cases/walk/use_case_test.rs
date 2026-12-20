@@ -1198,4 +1198,24 @@ fn literal_rows_keep_preorder_and_repaired_values_before_sorting() {
         values,
         [b"C".as_slice(), b"x", b"m\x01.rs", b"a\x01\x01\nb"]
     );
+    let attributed = FillProbe::new(
+        &worker,
+        QuietKit,
+        ryo_provider_fixtures::trees(QuietKit).empty(),
+    )
+    .fill(
+        SourcePath::from("attributed.rs"),
+        ByteSlice::from(
+            b"fn f() { foo(#[cfg(unix)] 1.5, #[cfg(unix)] 0.1234567890123456789); }".as_slice(),
+        ),
+        Relation::NumericLiteral,
+        fixtures::all_columns(Count::from(6_usize)),
+    )
+    .expect("numeric facts");
+    let exact = attributed
+        .values
+        .iter()
+        .map(|row| row[3])
+        .collect::<Vec<_>>();
+    assert_eq!(exact, [1, 0]);
 }
