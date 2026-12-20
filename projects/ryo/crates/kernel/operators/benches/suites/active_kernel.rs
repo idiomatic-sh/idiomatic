@@ -695,6 +695,21 @@ impl<S: Tables, T: NativeProbeServicePort<S>> NativeProbeServicePort<S> for Trac
             },
         )
     }
+    fn project_keys(
+        self,
+        target: PlanNodeId,
+        ordinal: SourceOrdinal,
+        column: ColumnNumber,
+        keys: S::DistinctKeys,
+    ) -> Result<
+        ryo_operators::run::concepts::native_keyed::schema::KeyProbeResult<
+            S::Table,
+            S::DistinctKeys,
+        >,
+        OperatorFault,
+    > {
+        self.0.project_keys(target, ordinal, column, keys)
+    }
 }
 impl<S: Tables, T: NativePartnerProbeServicePort<S>> NativePartnerProbeServicePort<S>
     for TracedProbe<'_, T>

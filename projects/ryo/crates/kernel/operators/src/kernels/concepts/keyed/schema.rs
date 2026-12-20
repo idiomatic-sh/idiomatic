@@ -148,6 +148,17 @@ where
         /// Restricted table for `keyed_source`, owned until unwind completes or aborts.
         filtered_source: S::Table,
     },
+    /// Single-source `Select` whose sole native input was restricted to `filtered_source`.
+    SelectUnary {
+        /// Plan node ID of this derived select.
+        id: PlanNodeId,
+        /// Bound node of this derived select.
+        node: &'a BoundNode,
+        /// Authored arguments of this derived select.
+        args: &'a SelectArguments,
+        /// Restricted table for source 0, owned until unwind completes or aborts.
+        filtered_source: S::Table,
+    },
     /// `Antijoin` whose left side was restricted to `filtered_left`.
     Anti {
         /// Plan node ID of this derived antijoin.

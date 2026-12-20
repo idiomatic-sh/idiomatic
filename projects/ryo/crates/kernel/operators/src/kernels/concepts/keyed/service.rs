@@ -22,12 +22,14 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{AntijoinArguments, OperatorCall};
 use crate::prepare::types::PreparedNode;
 use crate::prepare::types::{
-    BoundNode, Consumers, FaultRisk, PreparedProgram, ProbeReachability, Producer, StepScope,
+    BoundNode, BoundSource, Consumers, FaultRisk, PreparedProgram, ProbeReachability, Producer,
+    ScanSelectivity, StepScope,
 };
 use crate::run::types::{FileBuffers, NodeRows, RunPhase};
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use instrumentation::Instruments;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, RowCount};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -74,6 +76,27 @@ fn form<'a>(
 
 /// Minimum static subgraph weight required before attempting two-source `Select` keyed pushdown.
 const PAIR_PROBE_MIN_WEIGHT: u16 = 48;
+
+/// Whether `producer` is a single-source `Select` directly over a native tree or `Base(Tree)`.
+fn is_tree_unary_select(program: &PreparedProgram, producer: &BoundNode) -> bool {
+    if !matches!(producer.call, OperatorCall::Select(_)) || producer.producers.len() != 1 {
+        return false;
+    }
+    match (producer.sources.first(), producer.producers.first()) {
+        (Some(BoundSource::Tree { .. }), Some(Producer::Relation(_))) => true,
+        (Some(BoundSource::Node(base_id)), Some(Producer::Node(prod_id))) if base_id == prod_id => {
+            program
+                .as_ref()
+                .nodes
+                .get(NodeAddress::from(*base_id).0)
+                .is_some_and(|base| {
+                    matches!(base.call, OperatorCall::Base(_))
+                        && matches!(base.sources.as_slice(), [BoundSource::Tree { .. }])
+                })
+        }
+        _ => false,
+    }
+}
 
 /// The selected probe policy, optionally bound to one read-only scan.
 #[derive(Clone)]
@@ -142,9 +165,12 @@ impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedService<&I, &
         let Some(node) = program.as_ref().nodes.get(NodeAddress::from(target_id).0) else {
             return Err(OperatorFault::MissingInput);
         };
-        if node.profile.probe_reachable != ProbeReachability::HeavyPartition
-            || node.profile.subgraph_weight.0 < PAIR_PROBE_MIN_WEIGHT
-        {
+        let direct_native_candidate = (node.profile.unfiltered_scan == ScanSelectivity::Unfiltered
+            || is_tree_unary_select(program, node))
+            && driver_count <= DIRECT_PROBE_MAX_DRIVER_ROWS;
+        let heavy_partition = node.profile.probe_reachable == ProbeReachability::HeavyPartition
+            && node.profile.subgraph_weight.0 >= PAIR_PROBE_MIN_WEIGHT;
+        if !direct_native_candidate && !heavy_partition {
             return Ok(ProbeEligibility::Skip);
         }
         if driver_count <= DIRECT_PROBE_MAX_DRIVER_ROWS
@@ -190,7 +216,15 @@ impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedProbeServiceP
         let Some(producer) = program.as_ref().nodes.get(NodeAddress::from(*id).0) else {
             return Err(OperatorFault::MissingInput);
         };
-        if producer.consumers != Consumers::Single
+        let unfiltered_or_tree = producer.profile.unfiltered_scan == ScanSelectivity::Unfiltered
+            || is_tree_unary_select(program, producer);
+        let left_rows = usize::from(self.buffers.store.read(left).rows());
+        let consumer_ok = producer.consumers == Consumers::Single
+            || (producer.consumers == Consumers::Shared
+                && unfiltered_or_tree
+                && left_rows <= SHARED_PROBE_MAX_DRIVER_ROWS
+                && producer.profile.subgraph_may_fault == FaultRisk::Clean);
+        if !consumer_ok
             || producer.lifetime != StepScope::PerFile
             || producer.fault.is_some()
             || self.buffers.scratch.protected.contains(id)
@@ -278,11 +312,14 @@ impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedProbeServiceP
         let Some(producer) = program.as_ref().nodes.get(NodeAddress::from(target_id).0) else {
             return Err(OperatorFault::MissingInput);
         };
+        let unfiltered_or_tree = producer.profile.unfiltered_scan == ScanSelectivity::Unfiltered
+            || is_tree_unary_select(program, producer);
         let consumer_ok = producer.consumers == Consumers::Single
             || (producer.consumers == Consumers::Shared
-                && usize::from(producer.consumer_count) <= SHARED_PROBE_MAX_CONSUMERS
-                && producer.profile.subgraph_weight.0 >= SHARED_PROBE_MIN_WEIGHT
-                && usize::from(driver_rows) <= SHARED_PROBE_MAX_DRIVER_ROWS);
+                && usize::from(driver_rows) <= SHARED_PROBE_MAX_DRIVER_ROWS
+                && (unfiltered_or_tree
+                    || (usize::from(producer.consumer_count) <= SHARED_PROBE_MAX_CONSUMERS
+                        && producer.profile.subgraph_weight.0 >= SHARED_PROBE_MIN_WEIGHT)));
         if !consumer_ok
             || producer.lifetime != StepScope::PerFile
             || producer.fault.is_some()
@@ -297,7 +334,10 @@ impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedProbeServiceP
         };
         let supported = match form {
             Form::Anti(_) => true,
-            Form::Select(_) => producer.producers.len() == 2,
+            Form::Select(_) => {
+                producer.producers.len() == 2
+                    || (producer.producers.len() == 1 && is_tree_unary_select(program, producer))
+            }
             Form::Union(_) => false,
         };
         if !supported {

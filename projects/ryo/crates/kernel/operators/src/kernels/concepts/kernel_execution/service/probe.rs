@@ -74,6 +74,32 @@ use ryo_table::table::types::{KeyReach, RowCount};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
+/// Whether `partner` of `node` merits keyed partner descent before falling back to full pull.
+fn is_pair_probe_candidate(
+    program: &crate::prepare::types::PreparedProgram,
+    node: &BoundNode,
+    partner: SourceOrdinal,
+) -> bool {
+    matches!(
+        node.producers.get(usize::from(partner)),
+        Some(Producer::Node(partner_id))
+            if program
+                .as_ref()
+                .nodes
+                .get(NodeAddress::from(*partner_id).0)
+                .is_some_and(|target| {
+                    target.profile.probe_reachable
+                        == crate::prepare::types::ProbeReachability::HeavyPartition
+                        || target.profile.unfiltered_scan
+                            == crate::prepare::types::ScanSelectivity::Unfiltered
+                        || (matches!(
+                            target.call,
+                            crate::operator_catalog::types::OperatorCall::Select(_)
+                        ) && target.producers.len() == 1)
+                })
+    )
+}
+
 impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> PartnerProbeServicePort<'r, Store, I>
     for KernelExecutionService<
         ExecutionRun<'_, I, O, Eval, Resolver, Native, Order, Evaluation<'r, D, Store, P, R>>,
@@ -540,20 +566,8 @@ where
             }
             BucketedScan::Declined => {}
         }
-        let probe_candidate = probe_active
-            || matches!(
-                node.producers.get(usize::from(partner)),
-                Some(Producer::Node(partner_id))
-                    if self.0.run
-                        .program
-                        .as_ref()
-                        .nodes
-                        .get(NodeAddress::from(*partner_id).0)
-                        .is_some_and(|target| {
-                            target.profile.probe_reachable
-                                == crate::prepare::types::ProbeReachability::HeavyPartition
-                        })
-            );
+        let probe_candidate =
+            probe_active || is_pair_probe_candidate(self.0.run.program, node, partner);
         let outcome = if probe_candidate {
             self.try_select_pair_probe(node, select, partner, kept_ord, state)?
         } else {

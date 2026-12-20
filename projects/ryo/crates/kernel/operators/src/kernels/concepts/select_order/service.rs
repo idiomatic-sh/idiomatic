@@ -28,13 +28,15 @@ enum TreeProducer {
     Other,
 }
 
-/// Whether a join producer is an unfiltered, not-yet-filled provider relation.
+/// Whether a join producer is a plain non-tree provider relation and whether it is already filled.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum UnfilledRelation {
+enum RelationState {
     /// Producer reads an unfiltered non-tree relation not yet present in `fills`.
     Unfilled,
-    /// Producer is already filled, is a native tree, or is a filtered derived step.
-    Other,
+    /// Producer reads a non-tree relation that is already filled in `fills`.
+    Filled,
+    /// Producer is a native tree or a derived operator step.
+    NotPlainRelation,
 }
 
 /// Whether a join condition restricts a single source with an indexable bucket filter.
@@ -131,13 +133,14 @@ fn has_bucket_filter(condition: &Scalar, ordinal: SourceOrdinal) -> BucketFilter
     }
 }
 
-/// Whether producer `ordinal` of `node` is an unfiltered, not-yet-filled non-tree relation.
-fn unfilled_relation_producer(
+/// Classify whether producer `ordinal` of `node` is an unfiltered non-tree provider relation and
+/// whether it has already been filled in `fills`.
+fn relation_state_producer(
     program: &PreparedProgram,
     node: &BoundNode,
     fills: &FxHashSet<RelationInput>,
     ordinal: SourceOrdinal,
-) -> UnfilledRelation {
+) -> RelationState {
     let idx = usize::from(ordinal);
     let relation = match (node.sources.get(idx), node.producers.get(idx)) {
         (Some(BoundSource::Tree { .. }), _) => None,
@@ -160,10 +163,10 @@ fn unfilled_relation_producer(
         }
         _ => None,
     };
-    if relation.is_some_and(|id| !fills.contains(&id)) {
-        UnfilledRelation::Unfilled
-    } else {
-        UnfilledRelation::Other
+    match relation {
+        Some(id) if !fills.contains(&id) => RelationState::Unfilled,
+        Some(_) => RelationState::Filled,
+        None => RelationState::NotPlainRelation,
     }
 }
 
@@ -242,11 +245,13 @@ impl<I: Instruments> SelectOrderServicePort for SelectOrderService<I> {
         {
             return default_partner;
         }
-        let first_raw_tree = is_tree_producer(program, node, default_first)
+        let first_relation = relation_state_producer(program, node, fills, default_first);
+        let first_unfiltered = (is_tree_producer(program, node, default_first)
             == TreeProducer::RawTree
+            || (p_first.unfiltered_scan == ScanSelectivity::Unfiltered
+                && first_relation == RelationState::NotPlainRelation))
             && bucket_for(default_first) == BucketFilter::Absent;
-        let first_unfilled_rel = unfilled_relation_producer(program, node, fills, default_first)
-            == UnfilledRelation::Unfilled;
+        let first_unfilled_rel = first_relation == RelationState::Unfilled;
         let second_is_selective = p_second.heavy_traversal == TraversalCost::Light
             && (p_second.unfiltered_scan == ScanSelectivity::Selective
                 || (is_tree_producer(program, node, default_partner) == TreeProducer::RawTree
@@ -257,7 +262,7 @@ impl<I: Instruments> SelectOrderServicePort for SelectOrderService<I> {
             && p_second.subgraph_weight.0 <= 2
             && p_first.subgraph_weight.0 >= p_second.subgraph_weight.0.saturating_mul(3);
         if (p_first.heavy_traversal == TraversalCost::Heavy
-            || first_raw_tree
+            || first_unfiltered
             || first_unfilled_rel
             || first_much_heavier
             || first_complex_vs_light_selective)
@@ -286,8 +291,8 @@ impl<I: Instruments> SelectOrderServicePort for SelectOrderService<I> {
             {
                 0.into()
             } else {
-                let first_unfilled_rel = unfilled_relation_producer(program, node, fills, 0.into())
-                    == UnfilledRelation::Unfilled;
+                let first_unfilled_rel = relation_state_producer(program, node, fills, 0.into())
+                    == RelationState::Unfilled;
                 if (p0.heavy_traversal == TraversalCost::Heavy || first_unfilled_rel)
                     && p1.heavy_traversal == TraversalCost::Light
                     && p1.unfiltered_scan == ScanSelectivity::Selective

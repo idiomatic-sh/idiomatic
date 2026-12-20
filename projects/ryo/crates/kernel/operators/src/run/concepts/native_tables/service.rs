@@ -269,6 +269,71 @@ where
     Ok(())
 }
 
+/// Validate once per file extent that all non-absent `Places` spans lie within `source`.
+fn validate_places_spans_cached<S, P, R>(
+    buffers: &mut FileBuffers<S>,
+    inputs: &P,
+    resources: &R,
+    extent: NativeExtent,
+) -> Result<(), OperatorFault>
+where
+    S: Tables,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+{
+    let slot = match extent {
+        NativeExtent::Own => 0_usize,
+        NativeExtent::Whole => 1_usize,
+        NativeExtent::Filled => return Ok(()),
+    };
+    match buffers
+        .scratch
+        .places_spans_valid
+        .get(slot)
+        .copied()
+        .unwrap_or_default()
+    {
+        TreeSpanValidity::Valid => return Ok(()),
+        TreeSpanValidity::Invalid => return Err(OperatorFault::InvalidSpan),
+        TreeSpanValidity::Unchecked => {}
+    }
+    let tree = inputs.tree();
+    let limit = match extent {
+        NativeExtent::Own => usize::try_from(u32::from(FileSummary::from(tree).own_end))
+            .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+        NativeExtent::Whole => usize::from(FileSummary::from(tree).elements),
+        NativeExtent::Filled => return Ok(()),
+    };
+    let source_len = <&[u8]>::from(resources.source()).len();
+    let slices = ElementSlices::from(tree);
+    let end_limit = limit.min(slices.spans.len());
+    for &range in slices.spans.get(..end_limit).unwrap_or_default() {
+        if range == ByteSpan::NO_SPAN {
+            continue;
+        }
+        let start = usize::try_from(u32::from(range.start)).unwrap_or(usize::MAX);
+        let end = usize::try_from(u32::from(range.end)).unwrap_or(usize::MAX);
+        if start > source_len || end > source_len {
+            if let Some(entry) = buffers.scratch.places_spans_valid.get_mut(slot) {
+                *entry = TreeSpanValidity::Invalid;
+            }
+            return Err(OperatorFault::InvalidSpan);
+        }
+    }
+    if let Some(entry) = buffers.scratch.places_spans_valid.get_mut(slot) {
+        *entry = TreeSpanValidity::Valid;
+    }
+    Ok(())
+}
+
+/// Whether a `Places` projection exposes any line or column coordinate column (`3 | 4 | 7 | 8`).
+fn projects_places_coord(projection: NativeProjection<'_>) -> bool {
+    projection_projects(projection, 3.into())
+        || projection_projects(projection, 4.into())
+        || projection_projects(projection, 7.into())
+        || projection_projects(projection, 8.into())
+}
+
 /// Read and measure the worker’s native relation projections.
 #[derive(Clone)]
 pub(super) struct NativeTablesService<I, Y, Buffers = (), Inputs = (), Resources = ()> {
@@ -469,13 +534,19 @@ where
         positions: &[Position],
     ) -> Result<Self::Table, OperatorFault> {
         let limit = usize::from(self.visible_limit(extent)?);
-        if projection.form == TreeForm::Elements {
-            if projection_projects(projection, 1.into()) {
-                self.validate_tree_kinds()?;
+        match projection.form {
+            TreeForm::Elements => {
+                if projection_projects(projection, 1.into()) {
+                    self.validate_tree_kinds()?;
+                }
+                if projection_projects(projection, 2.into()) {
+                    self.validate_tree_spans(extent)?;
+                }
             }
-            if projection_projects(projection, 2.into()) {
-                self.validate_tree_spans(extent)?;
+            TreeForm::Places if projects_places_coord(projection) => {
+                self.validate_places_spans(extent)?;
             }
+            TreeForm::Places | TreeForm::Edges | TreeForm::TokenLinks => {}
         }
         for &at in positions {
             if !usize::try_from(u32::from(at)).is_ok_and(|idx| idx < limit) {
@@ -494,13 +565,19 @@ where
         extent: NativeExtent,
     ) -> Result<(), OperatorFault> {
         let _width = NativeWidth::try_from(projection)?;
-        if projection.form == TreeForm::Elements {
-            if projection_projects(projection, 1.into()) {
-                self.validate_tree_kinds()?;
+        match projection.form {
+            TreeForm::Elements => {
+                if projection_projects(projection, 1.into()) {
+                    self.validate_tree_kinds()?;
+                }
+                if projection_projects(projection, 2.into()) {
+                    self.validate_tree_spans(extent)?;
+                }
             }
-            if projection_projects(projection, 2.into()) {
-                self.validate_tree_spans(extent)?;
+            TreeForm::Places if projects_places_coord(projection) => {
+                self.validate_places_spans(extent)?;
             }
+            TreeForm::Places | TreeForm::Edges | TreeForm::TokenLinks => {}
         }
         Ok(())
     }
@@ -532,6 +609,11 @@ where
     /// Validate once per file extent that all `AsWritten` text-carrying token spans lie within `source`.
     fn validate_tree_spans(&mut self, extent: NativeExtent) -> Result<(), OperatorFault> {
         validate_tree_spans_cached(self.buffers.0, self.inputs, &*self.resources, extent)
+    }
+
+    /// Validate once per file extent that all non-absent `Places` spans lie within `source`.
+    fn validate_places_spans(&mut self, extent: NativeExtent) -> Result<(), OperatorFault> {
+        validate_places_spans_cached(self.buffers.0, self.inputs, &*self.resources, extent)
     }
 
     /// Collect matching slices directly from the original tree.

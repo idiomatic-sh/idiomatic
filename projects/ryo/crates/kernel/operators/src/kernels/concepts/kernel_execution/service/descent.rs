@@ -25,7 +25,7 @@ use crate::run_driver::interface::RunDriverServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::keyed::interface::{KeyedProbeServicePort as _, KeyedServicePort};
 use crate::kernels::concepts::keyed::schema::{
-    PairProbePhase, PendingPairFrame, ProbeEligibility, ProbePlan, SelectedKey,
+    PairProbePhase, PendingPairFrame, ProbeEligibility, SelectedKey,
 };
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
@@ -48,6 +48,8 @@ use crate::prepare::types::{BoundNode, Producer};
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
+use crate::run::concepts::native_keyed::schema::KeyProbeResult;
+use crate::run::concepts::native_probe::interface::NativeProbeServicePort as _;
 use crate::run::concepts::node_publication::interface::NodePublicationServicePort;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
 use crate::run::concepts::writers::interface::{
@@ -182,7 +184,7 @@ where
         Ok(None)
     }
 
-    /// Descend one two-source `Form::Select` node during `Select` keyed partner restriction.
+    /// Descend one `Form::Select` node (single- or two-source) during `Select` keyed partner restriction.
     fn descend_pair_select(
         &mut self,
         probe: &mut PairProbeState<'r, Store>,
@@ -197,32 +199,59 @@ where
             policy,
         } = descent;
         let keyed_ord = sel_key.term.source;
-        let other_ord = self.0.order.kept_ordinal(keyed_ord);
-        if let Some(missing) = self.missing_node(target_id, keyed_ord)? {
-            probe.phase = Some(PairProbePhase::Descend {
-                target_id,
-                target_col,
-                keys,
-                policy,
-            });
-            return Ok(Some(missing));
-        }
-        let keyed_slot = OnceCell::new();
-        let keyed_reader = self.pull_ready(target_id, keyed_ord, &keyed_slot)?;
-        let source_rows = usize::from(keyed_reader.rows());
-        if source_rows != 0 && (source_rows < 128 || keys.len().saturating_mul(4) >= source_rows) {
-            probe.phase = Some(PairProbePhase::Unwind { current: None });
-            return Ok(None);
-        }
-        let Some(keyed_shape) = target_node.source_shapes.get(usize::from(keyed_ord)) else {
-            return Err(OperatorFault::MissingInput);
+        let native_keyed = Native::Probe::from((self.0.native, &mut *self.0.run)).project_keys(
+            target_id,
+            keyed_ord,
+            sel_key.term.column,
+            keys,
+        )?;
+        let filtered_source = match native_keyed {
+            KeyProbeResult::Matched(table) => table,
+            KeyProbeResult::Empty => {
+                self.count_run(target_id);
+                let empty = <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.0.owner.policies().restricted(), self.0.owner, self.0.run.buffers, &[]))
+                    .empty_table_of(target_id, &target_node.shape)?;
+                probe.phase = Some(PairProbePhase::Unwind {
+                    current: Some(empty),
+                });
+                return Ok(None);
+            }
+            KeyProbeResult::Declined(fallback_keys) => {
+                if let Some(missing) = self.missing_node(target_id, keyed_ord)? {
+                    probe.phase = Some(PairProbePhase::Descend {
+                        target_id,
+                        target_col,
+                        keys: fallback_keys,
+                        policy,
+                    });
+                    return Ok(Some(missing));
+                }
+                let keyed_slot = OnceCell::new();
+                let keyed_reader = self.pull_ready(target_id, keyed_ord, &keyed_slot)?;
+                let source_rows = usize::from(keyed_reader.rows());
+                if source_rows != 0
+                    && (source_rows < 128 || fallback_keys.len().saturating_mul(4) >= source_rows)
+                {
+                    probe.phase = Some(PairProbePhase::Unwind { current: None });
+                    return Ok(None);
+                }
+                let Some(keyed_shape) = target_node.source_shapes.get(usize::from(keyed_ord))
+                else {
+                    return Err(OperatorFault::MissingInput);
+                };
+                <O::Writers as WritersServicePort>::Gather::from((
+                    self.0.owner.policies().writers(),
+                    FrameLoan(&mut *self.0.run.buffers),
+                    &keyed_reader,
+                ))
+                .gather_keys_ordered(
+                    keyed_shape,
+                    sel_key.term.column,
+                    fallback_keys,
+                    policy,
+                )?
+            }
         };
-        let filtered_source = <O::Writers as WritersServicePort>::Gather::from((
-            self.0.owner.policies().writers(),
-            FrameLoan(&mut *self.0.run.buffers),
-            &keyed_reader,
-        ))
-        .gather_keys_ordered(keyed_shape, sel_key.term.column, keys, policy)?;
         let filtered_rows = self.0.run.buffers.store.read(&filtered_source).rows();
         if usize::from(filtered_rows) == 0 {
             self.0.run.buffers.store.release(filtered_source);
@@ -234,43 +263,23 @@ where
             });
             return Ok(None);
         }
-        let next_phase = if let (Some(step), Some(Producer::Node(other_id))) = (
-            target_node.binding.as_ref(),
-            target_node.producers.get(usize::from(other_ord)),
-        ) && let BoundOperation::Select(inner_sel) = &step.as_ref().0.data
-            && let ProbePlan::Keyed(eq_cols) = <Keyed<O> as KeyedServicePort>::Probe::from((
-                self.0.owner.policies().scans().keyed(),
-                &*self.0.run.buffers,
-                self.0.owner.policies().scans().partitions(),
-            ))
-            .pair_equijoin_columns(
-                &inner_sel.candidates,
-                other_ord,
-                &target_node.source_shapes,
-            )
-            && <Keyed<O> as KeyedServicePort>::Probe::from((
-                self.0.owner.policies().scans().keyed(),
-                &*self.0.run.buffers,
-                self.0.owner.policies().scans().partitions(),
-            ))
-            .pair_probe_eligibility(
-                self.0.run.program,
-                &self.0.run.inputs.phase(),
-                *other_id,
-                eq_cols.partner,
-                filtered_rows,
-            )? == ProbeEligibility::Eligible
-        {
-            let store = &self.0.run.buffers.store;
-            PairProbePhase::Descend {
-                target_id: *other_id,
-                target_col: eq_cols.partner,
-                keys: store.each_key(&filtered_source, eq_cols.kept),
-                policy: NullKeyPolicy::SkipNull,
-            }
-        } else {
-            PairProbePhase::Unwind { current: None }
-        };
+        if target_node.producers.len() == 1 {
+            probe.stack.push(PendingPairFrame::SelectUnary {
+                id: target_id,
+                node: target_node,
+                args: sel_key.arguments,
+                filtered_source,
+            });
+            probe.phase = Some(PairProbePhase::Unwind { current: None });
+            return Ok(None);
+        }
+        let other_ord = self.0.order.kept_ordinal(keyed_ord);
+        let next_phase = self.next_select_descent_phase(
+            target_node,
+            other_ord,
+            &filtered_source,
+            filtered_rows,
+        )?;
         probe.stack.push(PendingPairFrame::Select {
             id: target_id,
             node: target_node,
@@ -461,39 +470,34 @@ where
                 });
                 Ok(None)
             }
-            Some(PendingPairFrame::Select {
-                id: frame_id,
-                other_source: frame_other,
-                ..
-            }) => {
-                let (missing_id, missing_ord) = (*frame_id, *frame_other);
-                if current.is_none()
-                    && let Some(missing) = self.missing_node(missing_id, missing_ord)?
-                {
-                    probe.phase = Some(PairProbePhase::Unwind { current });
-                    return Ok(Some(PairProbeOutcome::NeedNode(missing)));
-                }
-                let Some(PendingPairFrame::Select {
+            Some(PendingPairFrame::SelectUnary { .. }) => {
+                let Some(PendingPairFrame::SelectUnary {
                     id,
                     node,
                     args,
-                    other_source,
                     filtered_source,
                 }) = probe.stack.pop()
                 else {
                     return Err(OperatorFault::NotRun);
                 };
-                let frame = RestrictedSelectFrame {
-                    id,
-                    node,
-                    args,
-                    other_source,
-                };
-                let table = self.unwind_pair_select(frame, filtered_source, current)?;
+                if let Some(unused) = current {
+                    self.0.run.buffers.store.release(unused);
+                }
+                let table = self.unwind_pair_select_unary(id, node, args, filtered_source)?;
                 probe.phase = Some(PairProbePhase::Unwind {
                     current: Some(table),
                 });
                 Ok(None)
+            }
+            Some(PendingPairFrame::Select {
+                id: frame_id,
+                node: frame_node,
+                other_source: frame_other,
+                ..
+            }) => {
+                let (missing_id, missing_node, missing_ord) =
+                    (*frame_id, *frame_node, *frame_other);
+                self.unwind_select_pair_frame(probe, current, missing_id, missing_node, missing_ord)
             }
             None => Ok(Some(match current {
                 Some(owned) => PairProbeOutcome::Restricted(owned),

@@ -1,6 +1,8 @@
 //! Resolve native tree join keys against the driver's borrowed columns, then project matching tree rows in element order.
 use super::interface::{NativeKeyedServicePort, NativePartnerProbeServicePort};
-use super::schema::{BucketedReader, BucketedScan, NativePartner, ResolvedTreeSource, TreeSource};
+use super::schema::{
+    BucketedReader, BucketedScan, KeyProbeResult, NativePartner, ResolvedTreeSource, TreeSource,
+};
 use crate::compare::types::{Comparator, Scalar};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::frame_owner::types::FrameLoan;
@@ -26,7 +28,7 @@ use crate::run::concepts::native_tables::schema::{BucketMaterialize, BucketScan,
 use crate::run::types::{ColumnMask, FrameSlot};
 use crate::run::types::{NativeExtent, NodeTable, RunPhase, WorkerStorage, WriterSlot};
 use crate::steps::schema::NodeAddress;
-use crate::steps::types::SourceOrdinal;
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use instrumentation::Instruments;
 use rustc_hash::FxHashSet;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -125,7 +127,8 @@ impl From<ProbeQuery<'_>> for Option<Probe> {
                 continue;
             };
             match (form, u32::from(key.native), key.kind) {
-                (TreeForm::Elements, 0, CellKind::Node) | (TreeForm::Edges, 1, CellKind::Node)
+                (TreeForm::Elements | TreeForm::Places, 0, CellKind::Node)
+                | (TreeForm::Edges, 1, CellKind::Node)
                     if element.is_none() =>
                 {
                     element = Some(key.driver);
@@ -133,10 +136,14 @@ impl From<ProbeQuery<'_>> for Option<Probe> {
                 (TreeForm::Edges, 0, CellKind::Node) if parent.is_none() => {
                     parent = Some(key.driver);
                 }
-                (TreeForm::Elements, 4, CellKind::Span) if span.is_none() => {
+                (TreeForm::Elements, 4, CellKind::Span) | (TreeForm::Places, 2, CellKind::Span)
+                    if span.is_none() =>
+                {
                     span = Some(key.driver);
                 }
-                (TreeForm::Elements, 3, CellKind::File) if file.is_none() => {
+                (TreeForm::Elements, 3, CellKind::File) | (TreeForm::Places, 1, CellKind::File)
+                    if file.is_none() =>
+                {
                     file = Some(key.driver);
                 }
                 _ => {}
@@ -185,7 +192,8 @@ fn probe_from_equalities(
             col
         };
         match (form, u32::from(physical), eq.kind) {
-            (TreeForm::Elements, 0, CellKind::Node) | (TreeForm::Edges, 1, CellKind::Node)
+            (TreeForm::Elements | TreeForm::Places, 0, CellKind::Node)
+            | (TreeForm::Edges, 1, CellKind::Node)
                 if element.is_none() =>
             {
                 element = Some(driver_col);
@@ -193,10 +201,14 @@ fn probe_from_equalities(
             (TreeForm::Edges, 0, CellKind::Node) if parent.is_none() => {
                 parent = Some(driver_col);
             }
-            (TreeForm::Elements, 4, CellKind::Span) if span.is_none() => {
+            (TreeForm::Elements, 4, CellKind::Span) | (TreeForm::Places, 2, CellKind::Span)
+                if span.is_none() =>
+            {
                 span = Some(driver_col);
             }
-            (TreeForm::Elements, 3, CellKind::File) if file.is_none() => {
+            (TreeForm::Elements, 3, CellKind::File) | (TreeForm::Places, 1, CellKind::File)
+                if file.is_none() =>
+            {
                 file = Some(driver_col);
             }
             _ => {}
@@ -633,6 +645,87 @@ where
     }
 }
 
+/// Native tree key lookup strategy selected for one column of a `TreeSource`.
+#[derive(Clone, Copy)]
+enum KeyProbeMode {
+    /// Direct element ID (`Elements.id`, `Places.id`, or `Edges.child`).
+    Element,
+    /// All child rows of a parent ID (`Edges.parent`).
+    Parent,
+    /// Exact encoded byte span (`Elements.span` or `Places.span`).
+    Span,
+}
+
+/// Collect sorted unique visible tree positions matching `keys` under `mode`.
+fn collect_key_positions<S, P>(
+    inputs: &P,
+    mode: KeyProbeMode,
+    limit: Count,
+    keys: S::DistinctKeys,
+) -> Result<Vec<Position>, OperatorFault>
+where
+    S: Tables,
+    P: PlanInputsServicePort<S>,
+{
+    let tree = inputs.tree();
+    let limit_usize = usize::from(limit);
+    let visible = |position: Position| {
+        usize::try_from(u32::from(position))
+            .is_ok_and(|ord| ord < limit_usize)
+            .then_some(position)
+    };
+    let mut ordered = Vec::with_capacity(keys.len());
+    match mode {
+        KeyProbeMode::Element => {
+            for word in keys {
+                if let Ok(id) = u32::try_from(u64::from(word))
+                    && let Some(pos) = visible(id.into())
+                {
+                    ordered.push(pos);
+                }
+            }
+        }
+        KeyProbeMode::Parent => {
+            for word in keys {
+                if let Ok(id) = u32::try_from(u64::from(word))
+                    && visible(id.into()).is_some()
+                {
+                    ordered.extend(
+                        inputs
+                            .tree_reader()
+                            .child_rows(tree, id.into())
+                            .filter_map(visible),
+                    );
+                }
+            }
+        }
+        KeyProbeMode::Span => {
+            for word in keys {
+                let encoded = u64::from(word);
+                if encoded == u64::MAX {
+                    continue;
+                }
+                let start = u32::try_from(encoded >> 32_u32)
+                    .map_err(|_overflow| OperatorFault::InvalidSpan)?;
+                let end = u32::try_from(encoded & u64::from(u32::MAX))
+                    .map_err(|_overflow| OperatorFault::InvalidSpan)?;
+                ordered.extend(
+                    inputs
+                        .tree_reader()
+                        .starting_at(tree, start.into())
+                        .filter_map(|pos| {
+                            visible(pos)
+                                .filter(|_| u32::from(Element::from((tree, pos)).span.end) == end)
+                        }),
+                );
+            }
+        }
+    }
+    ordered.sort_unstable();
+    ordered.dedup();
+    Ok(ordered)
+}
+
 impl<I, T, D, S, P, R> NativeProbeServicePort<S>
     for NativeKeyedService<NativeReadPolicy<&I, &T>, &mut Evaluation<'_, D, S, P, R>>
 where
@@ -664,6 +757,97 @@ where
         kit.outcome(point, outcome.into());
         kit.leave(start, &[]);
         answer
+    }
+
+    fn project_keys(
+        self,
+        target: PlanNodeId,
+        ordinal: SourceOrdinal,
+        column: ColumnNumber,
+        keys: S::DistinctKeys,
+    ) -> Result<KeyProbeResult<S::Table, S::DistinctKeys>, OperatorFault> {
+        let run = self.run;
+        let Some(node) = run.program.as_ref().nodes.get(NodeAddress::from(target).0) else {
+            return Err(OperatorFault::NotRun);
+        };
+        let RunPhase::File(file) = run.inputs.phase() else {
+            return Ok(KeyProbeResult::Declined(keys));
+        };
+        let TreeSource::Resolved(resolved) =
+            TreeSource::from((run.program, &run.buffers.scratch, node, ordinal))
+        else {
+            return Ok(KeyProbeResult::Declined(keys));
+        };
+        if resolved.cached.is_some_and(|table| {
+            keys.len().saturating_mul(4) >= usize::from(run.buffers.store.read(table).rows())
+        }) {
+            return Ok(KeyProbeResult::Declined(keys));
+        }
+        let Some(shape) = node.source_shapes.get(usize::from(ordinal)) else {
+            return Err(OperatorFault::ShapeMismatch);
+        };
+        let Ok(col_idx) = usize::try_from(u32::from(column)) else {
+            return Ok(KeyProbeResult::Declined(keys));
+        };
+        let Some(field) = shape.as_ref().get(col_idx) else {
+            return Err(OperatorFault::ShapeMismatch);
+        };
+        let physical = if resolved.columns.is_empty() {
+            column
+        } else {
+            let Some(&mapped) = resolved.columns.get(col_idx) else {
+                return Ok(KeyProbeResult::Declined(keys));
+            };
+            mapped
+        };
+        let key_mode = match (resolved.form, u32::from(physical), field.kind) {
+            (TreeForm::Elements | TreeForm::Places, 0, CellKind::Node)
+            | (TreeForm::Edges, 1, CellKind::Node) => KeyProbeMode::Element,
+            (TreeForm::Edges, 0, CellKind::Node) => KeyProbeMode::Parent,
+            (TreeForm::Elements, 4, CellKind::Span) | (TreeForm::Places, 2, CellKind::Span) => {
+                KeyProbeMode::Span
+            }
+            _ => return Ok(KeyProbeResult::Declined(keys)),
+        };
+        let tree = run.inputs.tree();
+        let extent = run.inputs.native_extent(resolved.relation);
+        let limit = match extent {
+            NativeExtent::Own => usize::try_from(u32::from(FileSummary::from(tree).own_end))
+                .map(Count::from)
+                .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+            NativeExtent::Whole => FileSummary::from(tree).elements,
+            NativeExtent::Filled => return Ok(KeyProbeResult::Declined(keys)),
+        };
+        let ordered = collect_key_positions::<S, P>(&*run.inputs, key_mode, limit, keys)?;
+        let projection = NativeProjection {
+            writer: WriterSlot::Source,
+            shape,
+            form: resolved.form,
+            columns: resolved.columns,
+            used_columns: ColumnMask::ALL,
+        };
+        if ordered.is_empty() {
+            T::Rows::from((
+                self.policy.tables,
+                FrameLoan(&mut *run.buffers),
+                &*run.inputs,
+                &mut *run.resources,
+            ))
+            .validate_empty(projection, extent)?;
+            return Ok(KeyProbeResult::Empty);
+        }
+        let table = T::Rows::from((
+            self.policy.tables,
+            FrameLoan(&mut *run.buffers),
+            &*run.inputs,
+            &mut *run.resources,
+        ))
+        .project(projection, extent, file, &ordered)?;
+        if usize::from(run.buffers.store.read(&table).rows()) == 0 {
+            run.buffers.store.release(table);
+            return Ok(KeyProbeResult::Empty);
+        }
+        Ok(KeyProbeResult::Matched(table))
     }
 }
 

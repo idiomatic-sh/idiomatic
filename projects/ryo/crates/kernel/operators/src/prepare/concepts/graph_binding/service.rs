@@ -1,5 +1,6 @@
 //! Bind public graph inputs to their shapes, consumers, and admission faults.
 use super::interface::GraphBindingServicePort;
+use crate::compare::types::{Comparator, PlanExpression};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::operands::types::{CountMark, CountedRows, FileDomain, RowCondition};
 use crate::operator_catalog::errors::OperatorFault;
@@ -22,6 +23,7 @@ use ryo_relations::catalog::types::RowScope;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::Presence;
 use std::collections::hash_map::Entry;
 use std::hash::{Hash as _, Hasher as _};
 
@@ -83,6 +85,41 @@ fn source_shape<'a>(
         .ok_or(OperatorFault::MissingInput)
 }
 
+/// Whether `expr` consists solely of cross-source column equality conjuncts with no single-source filter.
+fn is_pure_equijoin_condition(expr: &PlanExpression) -> Presence {
+    match expr {
+        PlanExpression::And(pair) => {
+            if is_pure_equijoin_condition(&pair.left) == Presence::Present
+                && is_pure_equijoin_condition(&pair.right) == Presence::Present
+            {
+                Presence::Present
+            } else {
+                Presence::Absent
+            }
+        }
+        PlanExpression::Compare(cmp)
+            if cmp.comparator == Comparator::Equal
+                && matches!(
+                    (cmp.left.as_ref(), cmp.right.as_ref()),
+                    (PlanExpression::Column(lhs), PlanExpression::Column(rhs))
+                        if lhs.alias != rhs.alias
+                ) =>
+        {
+            Presence::Present
+        }
+        PlanExpression::Column(_)
+        | PlanExpression::Literal(_)
+        | PlanExpression::Number(_)
+        | PlanExpression::Compare(_)
+        | PlanExpression::Not(_)
+        | PlanExpression::Or(_)
+        | PlanExpression::In(_)
+        | PlanExpression::NotIn(_)
+        | PlanExpression::List(_)
+        | PlanExpression::Call(_) => Presence::Absent,
+    }
+}
+
 /// Whether `call` passes through an unfiltered base/tree scan without selective filtering.
 fn is_unfiltered_scan(
     call: &OperatorCall,
@@ -110,6 +147,17 @@ fn is_unfiltered_scan(
             if inputs.len() == 1 && matches!(args.condition, RowCondition::Every) =>
         {
             inputs.first().copied().is_some_and(input_is_unfiltered)
+        }
+        OperatorCall::Select(args)
+            if inputs.len() == 2
+                && match &args.condition {
+                    RowCondition::Every => true,
+                    RowCondition::Tested(expr) => {
+                        is_pure_equijoin_condition(expr.as_ref()) == Presence::Present
+                    }
+                } =>
+        {
+            inputs.iter().copied().all(input_is_unfiltered)
         }
         OperatorCall::Select(_)
         | OperatorCall::Antijoin(_)

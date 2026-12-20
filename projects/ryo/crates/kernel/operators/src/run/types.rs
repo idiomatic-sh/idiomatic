@@ -441,6 +441,8 @@ pub struct WorkerStorage<T, P> {
     pub(crate) tree_kinds_valid: TreeKindsValidity,
     /// Cached token-span bounds check per visible extent (`[Own, Whole]`) on the active file.
     pub(crate) tree_spans_valid: [TreeSpanValidity; 2],
+    /// Cached `Places` coordinate-span bounds check per visible extent (`[Own, Whole]`) on the active file.
+    pub(crate) places_spans_valid: [TreeSpanValidity; 2],
     /// Reusable physical source bytes for native text extraction.
     pub(crate) spelling: SourceSpelling,
     /// Project compares its column keys against the original rows.

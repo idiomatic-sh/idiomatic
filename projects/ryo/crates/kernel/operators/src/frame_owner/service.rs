@@ -134,6 +134,7 @@ impl<S: Tables, I: WritePolicyServicePort> FrameOwnerService<S, I> {
             },
             tree_kinds_valid: TreeKindsValidity::Unchecked,
             tree_spans_valid: [TreeSpanValidity::Unchecked; 2],
+            places_spans_valid: [TreeSpanValidity::Unchecked; 2],
             spelling: SourceSpelling::default(),
             projected: DistinctRows::default(),
             numbers: Vec::new(),
@@ -481,6 +482,7 @@ impl<
         }
         state.tree_kinds_valid = TreeKindsValidity::Unchecked;
         state.tree_spans_valid = [TreeSpanValidity::Unchecked; 2];
+        state.places_spans_valid = [TreeSpanValidity::Unchecked; 2];
         shrink_vec(&mut state.lines, Count::from(SOFT_CAP_LINES));
         state.spelling.0.clear();
         shrink_vec(&mut state.spelling.0, Count::from(SOFT_CAP_SPELLING_BYTES));
@@ -533,6 +535,7 @@ impl<
         }
         state.tree_kinds_valid = TreeKindsValidity::Unchecked;
         state.tree_spans_valid = [TreeSpanValidity::Unchecked; 2];
+        state.places_spans_valid = [TreeSpanValidity::Unchecked; 2];
         if let Some(prefix) = frame.scratch.prefix.as_mut() {
             prefix.clear_file();
         }

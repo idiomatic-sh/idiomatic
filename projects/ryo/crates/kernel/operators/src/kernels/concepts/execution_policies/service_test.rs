@@ -181,6 +181,18 @@ impl<S: Tables> NativeProbeServicePort<S> for &EmptyNative {
         assert_eq!(self.0.fetch_add(1, Ordering::Relaxed), 0);
         Ok(BucketedScan::Empty)
     }
+    fn project_keys(
+        self,
+        _target: PlanNodeId,
+        _ordinal: SourceOrdinal,
+        _column: ColumnNumber,
+        keys: S::DistinctKeys,
+    ) -> Result<
+        crate::run::concepts::native_keyed::schema::KeyProbeResult<S::Table, S::DistinctKeys>,
+        OperatorFault,
+    > {
+        Ok(crate::run::concepts::native_keyed::schema::KeyProbeResult::Declined(keys))
+    }
 }
 
 #[test]

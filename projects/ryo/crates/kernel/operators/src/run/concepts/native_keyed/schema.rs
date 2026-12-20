@@ -34,6 +34,17 @@ pub enum NativePartner<Reader> {
     Declined,
 }
 
+/// Outcome of projecting one native syntax tree input directly for a set of distinct keys.
+#[derive(Debug)]
+pub enum KeyProbeResult<Table, Keys> {
+    /// Non-empty matching rows materialized into an owned temporary table.
+    Matched(Table),
+    /// Native probe succeeded with zero matching rows (no table allocated).
+    Empty,
+    /// Native probe declined; caller retains `Keys` for the ordinary pull/gather path.
+    Declined(Keys),
+}
+
 /// Resolved native tree source backing either a direct `Tree` input or a single-hop `Base(Tree)`.
 #[derive(Clone, Copy)]
 pub(crate) struct ResolvedTreeSource<'p, 'b, T> {
