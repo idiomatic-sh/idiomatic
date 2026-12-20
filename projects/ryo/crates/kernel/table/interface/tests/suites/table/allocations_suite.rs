@@ -1,2 +1,2 @@
 //! Native module registration.
-mod allocations;
+pub(crate) mod allocations;

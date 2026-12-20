@@ -1,10 +1,14 @@
 //! Edge-boundary filesystem canonicalization and missing-contribution probe for `query run`.
 
-use super::constants::{CANNOT_READ_FILE_MESSAGE, PATH_ESCAPES_ROOT_MESSAGE};
+use super::constants::{CANNOT_READ_FILE_MESSAGE, EMPTY_ROOT_MESSAGE, PATH_ESCAPES_ROOT_MESSAGE};
 use crate::domain::cache::types as cache_types;
 use core::num::NonZeroUsize;
 use ryo_engine::missing::interface::MissingServicePort;
 use ryo_language::author::types::{FilePath, RootPath, ToolMessage};
+use ryo_query::inbound::use_cases::query::errors::QueryError;
+use ryo_query::inbound::use_cases::query::types::{
+    BatchQueryRequest, FailedPort, ProjectRepository, QueryCorpus, QueryDiagnostic,
+};
 use ryo_table::table::types::Count;
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -47,11 +51,11 @@ pub(crate) fn connect() -> QueryRunConnections {
 }
 
 impl QueryRunConnections {
-    /// Strictly canonicalizes an existing filesystem path against the captured working directory,
-    /// returning `None` when `path` is empty, non-UTF-8, or cannot be resolved on disk (never
-    /// lexically collapsing `..` across missing path components).
-    pub(crate) fn canonical_root_key(&self, path: &Path) -> Option<RootPath> {
-        let _utf8 = path.to_str()?;
+    /// A missing canonical key can fall back to the workflow. An invalid traversal cannot.
+    pub(crate) fn canonical_root_key(
+        &self,
+        path: &Path,
+    ) -> Result<Option<RootPath>, QueryDiagnostic> {
         let fallback;
         let base = match &self.cwd {
             WorkingDir::Known(dir) => Some(dir.as_path()),
@@ -64,18 +68,66 @@ impl QueryRunConnections {
                 }
             }
         };
-        let absolute = cache_types::resolve_absolute(base, path)?;
-        let Ok(canonical) = std::fs::canonicalize(&absolute) else {
-            return None;
+        if path.to_str().is_none() {
+            return Ok(None);
+        }
+        // Check the original prefixes before joining. A verbatim Windows base can
+        // normalize parent steps during the join itself.
+        for prefix in path.ancestors() {
+            if prefix.components().next_back() == Some(Component::ParentDir)
+                && let Some(parent) = prefix.parent()
+                && !parent.as_os_str().is_empty()
+                && !cache_types::resolve_absolute(base, parent).is_some_and(|dir| dir.is_dir())
+            {
+                return Err(QueryDiagnostic::from(
+                    IoError::from(ErrorKind::NotFound).to_string(),
+                ));
+            }
+        }
+        let Some(absolute) = cache_types::resolve_absolute(base, path) else {
+            return Ok(None);
         };
-        let utf8 = canonical.to_str()?;
-        Some(RootPath::from(utf8.to_owned()))
+        let Ok(canonical) = std::fs::canonicalize(absolute) else {
+            return Ok(None);
+        };
+        Ok(canonical
+            .to_str()
+            .map(|text| RootPath::from(text.to_owned())))
     }
 }
 
-/// Strictly canonicalizes an existing `path` into a UTF-8 [`RootPath`] without lexical `..` collapse.
-pub(crate) fn canonical_root_key(path: &Path) -> Option<RootPath> {
-    connect().canonical_root_key(path)
+/// Rewrite a resolved disk root, preserving unresolvable paths for workflow diagnostics.
+pub(crate) fn prepare_root(path: &mut PathBuf) -> Result<Option<RootPath>, QueryDiagnostic> {
+    if path.as_os_str().is_empty() {
+        return Err(QueryDiagnostic::from(EMPTY_ROOT_MESSAGE));
+    }
+    let key = connect().canonical_root_key(path)?;
+    if let Some(root) = &key {
+        *path = PathBuf::from(root.as_ref());
+    }
+    Ok(key)
+}
+
+/// Resolve both disk paths before selecting a cache exclusion or dispatching a request.
+pub(crate) fn prepare_request(
+    request: &mut BatchQueryRequest,
+) -> Result<Option<RootPath>, QueryDiagnostic> {
+    if matches!(request.corpus, QueryCorpus::Given(_)) || request.root.to_str().is_none() {
+        return Ok(None);
+    }
+    let key = prepare_root(&mut request.root)?;
+    if let ProjectRepository::Disk(root) = &mut request.project.authority.repository {
+        let _repository = prepare_root(root)?;
+    }
+    Ok(key)
+}
+
+/// Preserve the corpus port on single-request and tabular refusals.
+pub(crate) fn corpus_error(reason: QueryDiagnostic) -> QueryError {
+    QueryError::Io {
+        what: FailedPort::Corpus,
+        reason: reason.0,
+    }
 }
 
 /// Whether [`MissingContributionService`] may probe the physical filesystem.

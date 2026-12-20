@@ -1,12 +1,13 @@
 //! Adapter-local types for the `ignore` corpus adapter.
 
+use super::constants::{CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR, NON_UTF8_PATH_MESSAGE};
 use crate::outbound::corpus::types::{
-    CorpusFile, CorpusInput, EntryIndex, OwnedCorpusEntry, ReadFailure, SkippedDirectories,
+    CorpusFile, CorpusInput, EntryIndex, OwnedCorpusEntry, ReadFailure, SkippedDirectories, Stamp,
     StampedEntry,
 };
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::FilePath;
-use std::path::PathBuf;
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 /// Resolved parent directories and final file path for one ancestor dependency check.
 #[derive(Debug)]
@@ -65,6 +66,25 @@ pub(super) enum WalkItem {
     Unreadable(UnreadableWalkEntry),
 }
 
+impl From<(&Path, Stamp)> for WalkItem {
+    fn from((relative, stamp): (&Path, Stamp)) -> Self {
+        match relative.to_str() {
+            Some(raw) => {
+                let path = if MAIN_SEPARATOR == CANONICAL_SEPARATOR {
+                    FilePath::from(raw.to_owned())
+                } else {
+                    FilePath::from(raw.replace(MAIN_SEPARATOR, CANONICAL_SEPARATOR_STR))
+                };
+                Self::Available(StampedEntry { path, stamp })
+            }
+            None => Self::Unreadable(UnreadableWalkEntry {
+                path: FilePath::from(relative.display().to_string()),
+                reason: ReadFailure::from(NON_UTF8_PATH_MESSAGE.to_owned()),
+            }),
+        }
+    }
+}
+
 /// Result of walking a repository root: sorted readable entries plus sorted per-entry unreadables.
 #[derive(Debug)]
 pub(super) struct WalkedRoot {
@@ -72,6 +92,29 @@ pub(super) struct WalkedRoot {
     pub(super) available: Vec<StampedEntry>,
     /// Unreadable directories, entries, or ignore-file errors sorted by `(path, reason)`.
     pub(super) unreadable: Vec<UnreadableWalkEntry>,
+}
+
+impl FromIterator<WalkItem> for WalkedRoot {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = WalkItem>,
+    {
+        let mut available = Vec::new();
+        let mut unreadable = Vec::new();
+        for item in iter {
+            match item {
+                WalkItem::Available(entry) => available.push(entry),
+                WalkItem::Unreadable(entry) => unreadable.push(entry),
+            }
+        }
+        available.sort_by(|left, right| left.path.cmp(&right.path));
+        unreadable.sort();
+        unreadable.dedup();
+        Self {
+            available,
+            unreadable,
+        }
+    }
 }
 
 impl From<WalkedRoot> for Vec<CorpusInput> {

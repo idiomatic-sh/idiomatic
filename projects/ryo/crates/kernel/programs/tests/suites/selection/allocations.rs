@@ -30,6 +30,8 @@ fn recording_allocation_budget() {
         return;
     }
     let recorder = Recorder::default();
+    // Initialize the platform mutex while leaving the event vector cold.
+    assert_eq!(recorder.snapshot(), []);
     let parts = fixtures::loader_parts(recorder.clone());
     let _profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();

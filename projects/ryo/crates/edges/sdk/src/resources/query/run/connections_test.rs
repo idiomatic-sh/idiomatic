@@ -5,7 +5,6 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use ryo_engine::missing::interface::MissingServicePort as _;
 use ryo_language::author::types::{FilePath, RootPath};
-#[cfg(unix)]
 use std::io::{Error as IoError, ErrorKind};
 #[cfg(unix)]
 use std::path::Path;
@@ -39,13 +38,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("empty path returns no canonical root key"),
         word: Word::Succeeds,
         input: || RootCase::EmptyPath,
-        expect: Expect::Value(false),
+        expect: Expect::Value(true),
     },
     Case {
         name: CaseName("missing parent with dot-dot does not lexically collapse to existing dir"),
         word: Word::Succeeds,
         input: || RootCase::MissingParentDotDot,
-        expect: Expect::Value(false),
+        expect: Expect::Value(true),
     },
     Case {
         name: CaseName("GivenOnly never touches disk and Disk rejects escaping paths"),
@@ -116,13 +115,27 @@ fn subject(input: Input) -> Result<Value, Failure> {
     match input {
         RootCase::ExistingDir => {
             let dir = tempfile::tempdir().map_err(|_err| "tempdir failed")?;
-            Ok(conn.canonical_root_key(dir.path()).is_some())
+            Ok(matches!(conn.canonical_root_key(dir.path()), Ok(Some(_))))
         }
-        RootCase::EmptyPath => Ok(conn.canonical_root_key(&PathBuf::new()).is_some()),
+        RootCase::EmptyPath => Ok(matches!(conn.canonical_root_key(&PathBuf::new()), Ok(None))),
         RootCase::MissingParentDotDot => {
             let dir = tempfile::tempdir().map_err(|_err| "tempdir failed")?;
-            let bogus = dir.path().join("missing-dir").join("..");
-            Ok(conn.canonical_root_key(&bogus).is_some())
+            let existing = dir.path().join("existing");
+            std::fs::create_dir_all(&existing).map_err(|_err| "create existing directory")?;
+            let missing = IoError::from(ErrorKind::NotFound).to_string();
+            for suffix in [
+                "missing/../existing",
+                "missing/sub/..",
+                "missing/sub/../../existing",
+            ] {
+                if !matches!(conn.canonical_root_key(&dir.path().join(suffix)),
+                    Err(reason) if reason.0 == missing)
+                {
+                    return Ok(false);
+                }
+            }
+            let valid = conn.canonical_root_key(&existing.join(".."));
+            Ok(matches!(valid, Ok(Some(_))) && valid == conn.canonical_root_key(dir.path()))
         }
         RootCase::GivenOnlyAndContainment => {
             let dir = tempfile::tempdir().map_err(|_err| "tempdir failed")?;

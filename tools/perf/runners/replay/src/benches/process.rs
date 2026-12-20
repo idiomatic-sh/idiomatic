@@ -2,7 +2,7 @@
 use crate::report::checks::nanoseconds;
 use std::fmt::Write as _;
 use std::fs::{self, File};
-use std::io::{self, Read as _};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -69,7 +69,7 @@ pub(super) fn stock_table(program: &Path, directory: &Path, tag: &str) -> io::Re
 /// Returns a filesystem error if the random source or fresh directory is unavailable.
 pub(super) fn receipt_directory() -> io::Result<PathBuf> {
     let mut salt = [0_u8; 8];
-    File::open("/dev/urandom")?.read_exact(&mut salt)?;
+    getrandom::fill(&mut salt)?;
     let directory =
         std::env::temp_dir().join(format!("ryo-growth-{:016x}", u64::from_le_bytes(salt)));
     fs::DirBuilder::new().create(&directory)?;

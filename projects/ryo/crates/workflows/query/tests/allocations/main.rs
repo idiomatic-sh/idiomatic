@@ -159,6 +159,13 @@ where
     Ok(())
 }
 
+/// At 16 files the SDK used 1,029,447 bytes on Windows and 445,551 on macOS.
+/// Both Linux bases used under 1,200 blocks. Bound startup independently of growth.
+fn assert_base_budget(base: &BatchDelta) {
+    assert!(base.bytes <= 1_200_000, "base used {} bytes", base.bytes);
+    assert!(base.blocks <= 2_048, "base used {} blocks", base.blocks);
+}
+
 #[test]
 fn query_allocations_scale_linearly_n_vs_4n_and_session_cache_stays_bounded() -> Result<(), String>
 {
@@ -195,39 +202,53 @@ fn query_allocations_scale_linearly_n_vs_4n_and_session_cache_stays_bounded() ->
         4_usize,
     )?;
 
+    let base_files = measure_owned_request(
+        &use_case,
+        allocations::scaling_request("files_scale", 1, 16)?,
+        16,
+    )?;
     let req_64_files = allocations::scaling_request("files_scale", 1_usize, 64_usize)?;
     let req_256_files = allocations::scaling_request("files_scale", 1_usize, 256_usize)?;
     let small_files = measure_owned_request(&use_case, req_64_files, 64_usize)?;
     let quad_files = measure_owned_request(&use_case, req_256_files, 256_usize)?;
 
-    assert!(
-        small_files.bytes > 0_u64 && small_files.blocks > 0_u64,
-        "expected measurable allocations for 64 files"
-    );
-    assert!(
-        quad_files.bytes >= small_files.bytes * 2_u64,
-        "file-count bytes scaled sublinearly: 64={}, 256={}",
-        small_files.bytes,
-        quad_files.bytes
-    );
-    assert!(
-        quad_files.bytes * 2_u64 <= small_files.bytes * 9_u64,
-        "file-count bytes grew superlinearly: 64={}, 256={}",
-        small_files.bytes,
-        quad_files.bytes
-    );
-    assert!(
-        quad_files.blocks >= small_files.blocks * 2_u64,
-        "file-count blocks scaled sublinearly: 64={}, 256={}",
-        small_files.blocks,
-        quad_files.blocks
-    );
-    assert!(
-        quad_files.blocks * 2_u64 <= small_files.blocks * 9_u64,
-        "file-count blocks grew superlinearly: 64={}, 256={}",
-        small_files.blocks,
-        quad_files.blocks
-    );
+    assert_base_budget(&base_files);
+    // Successive increments (16 to 64, 64 to 256) add four times as many files.
+    // Subtracting adjacent readings cancels fixed per-request platform costs.
+    for (unit, base, small, quad) in [
+        (
+            "bytes",
+            base_files.bytes,
+            small_files.bytes,
+            quad_files.bytes,
+        ),
+        (
+            "blocks",
+            base_files.blocks,
+            small_files.blocks,
+            quad_files.blocks,
+        ),
+    ] {
+        assert!(
+            base > 0 && small > base && quad > small,
+            "expected increasing {unit}: {base}, {small}, {quad}"
+        );
+        let first = small - base;
+        let second = quad - small;
+        assert!(
+            (2 * first..=9 * first / 2).contains(&second),
+            "file-count {unit} increments scaled outside 2x..=4.5x: {base}, {small}, {quad}"
+        );
+        assert!(
+            quad * 2 <= small * 9,
+            "total {unit} grew superlinearly: {small}, {quad}"
+        );
+        #[cfg(target_os = "linux")]
+        assert!(
+            quad >= small * 2,
+            "Linux total {unit} scaled sublinearly: {small}, {quad}"
+        );
+    }
 
     let req_1_rule = allocations::scaling_request("rules_one", 1_usize, 16_usize)?;
     let req_4_rules = allocations::scaling_request("rules_four", 4_usize, 16_usize)?;

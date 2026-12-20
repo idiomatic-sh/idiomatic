@@ -1,10 +1,7 @@
 //! DHAT heap-allocation scaling (N vs 4N), zero retained heap leak, and warm-cache allocation
 //! proofs across the full composed `ryo::query::Linter` and `ryo::query::validate` SDK edge.
 
-#![expect(
-    clippy::expect_used,
-    reason = "integration allocation test fails fast when SDK setup or query execution fails"
-)]
+#![cfg(test)]
 use dhat::{Alloc, HeapStats, Profiler};
 use instrumentation::Off as InstrumentsOff;
 use ryo::query::{
@@ -525,6 +522,13 @@ fn measure_retained(
     }
 }
 
+/// At 16 files the SDK used 1,029,447 bytes on Windows and 445,551 on macOS.
+/// Both Linux bases used under 1,200 blocks. Bound startup independently of growth.
+fn assert_base_budget(base: &HeapDelta) {
+    assert!(base.bytes <= 1_200_000, "base used {} bytes", base.bytes);
+    assert!(base.blocks <= 2_048, "base used {} blocks", base.blocks);
+}
+
 #[test]
 fn sdk_linter_allocations_scale_linearly_and_retain_zero_leak() {
     let _profiler = Profiler::builder().testing().build();
@@ -552,40 +556,50 @@ fn sdk_linter_allocations_scale_linearly_and_retain_zero_leak() {
         4_usize,
     );
 
-    // 1. N vs 4N linear file-count scaling (16 vs 64 files, 1 rule).
+    // 1. N vs 4N linear file-count scaling (4, 16 and 64 files, 1 rule).
+    let base_files = measure_owned_lint(&linter, build_request("files_scale", 1, 4), 4);
     let req_16 = build_request("files_scale", 1_usize, 16_usize);
     let req_64 = build_request("files_scale", 1_usize, 64_usize);
     let small_files = measure_owned_lint(&linter, req_16, 16_usize);
     let quad_files = measure_owned_lint(&linter, req_64, 64_usize);
 
-    assert!(
-        small_files.bytes > 0_u64 && small_files.blocks > 0_u64,
-        "16-file SDK lint must perform measurable allocations"
-    );
-    assert!(
-        quad_files.bytes >= small_files.bytes * 2_u64,
-        "file-count bytes scaled sublinearly: 16={}, 64={}",
-        small_files.bytes,
-        quad_files.bytes
-    );
-    assert!(
-        quad_files.bytes * 2_u64 <= small_files.bytes * 9_u64,
-        "file-count bytes grew superlinearly: 16={}, 64={}",
-        small_files.bytes,
-        quad_files.bytes
-    );
-    assert!(
-        quad_files.blocks >= small_files.blocks * 2_u64,
-        "file-count blocks scaled sublinearly: 16={}, 64={}",
-        small_files.blocks,
-        quad_files.blocks
-    );
-    assert!(
-        quad_files.blocks * 2_u64 <= small_files.blocks * 9_u64,
-        "file-count blocks grew superlinearly: 16={}, 64={}",
-        small_files.blocks,
-        quad_files.blocks
-    );
+    assert_base_budget(&base_files);
+    // Successive increments (4 to 16, 16 to 64) add four times as many files.
+    // Subtracting adjacent readings cancels fixed per-request platform costs.
+    for (unit, base, small, quad) in [
+        (
+            "bytes",
+            base_files.bytes,
+            small_files.bytes,
+            quad_files.bytes,
+        ),
+        (
+            "blocks",
+            base_files.blocks,
+            small_files.blocks,
+            quad_files.blocks,
+        ),
+    ] {
+        assert!(
+            base > 0 && small > base && quad > small,
+            "expected increasing {unit}: {base}, {small}, {quad}"
+        );
+        let first = small - base;
+        let second = quad - small;
+        assert!(
+            (2 * first..=9 * first / 2).contains(&second),
+            "file-count {unit} increments scaled outside 2x..=4.5x: {base}, {small}, {quad}"
+        );
+        assert!(
+            quad * 2 <= small * 9,
+            "total {unit} grew superlinearly: {small}, {quad}"
+        );
+        #[cfg(target_os = "linux")]
+        assert!(
+            quad >= small * 2,
+            "Linux total {unit} scaled sublinearly: {small}, {quad}"
+        );
+    }
 
     // 2. N vs 4N linear rule-count scaling (1 vs 4 rules over 16 files).
     let req_1_rule = build_request("rules_one", 1_usize, 16_usize);

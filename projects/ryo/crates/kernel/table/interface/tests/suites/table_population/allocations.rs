@@ -1,5 +1,5 @@
 //! Exercises fill behavior through the table ports.
-use crate::support::tables::factory::*;
+use crate::support::tables::factory;
 use crate::support::tables::fake::{CountingStore, sum_rows};
 use dhat::{HeapStats, Profiler};
 use ryo_table::pack_tables::interface::PackTablesServicePort as _;
@@ -8,26 +8,19 @@ use ryo_table::table::errors::TableError;
 use ryo_table::table::types::CellKind;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
-#[test]
-fn a_population_reads_its_pieces_in_file_order() {
-    if !crate::isolated(concat!(
-        module_path!(),
-        "::",
-        stringify!(a_population_reads_its_pieces_in_file_order)
-    )) {
-        return;
-    }
+/// Read the population without copying any stored piece.
+fn check_a_population_reads_its_pieces_in_file_order() {
     let _profile = Profiler::builder().testing().build();
     let mut store = CountingStore::default();
-    let schema = shape(&[CellKind::Number]);
-    let first = piece(&mut store, &schema, 0, &[&[7], &[5]]);
-    let second = piece(&mut store, &schema, 1, &[&[11]]);
+    let schema = factory::shape(&[CellKind::Number]);
+    let first = factory::piece(&mut store, &schema, 0, &[&[7], &[5]]);
+    let second = factory::piece(&mut store, &schema, 1, &[&[11]]);
     let pop = store
         .population(&schema, &[&first, &second])
         .expect("consistent pieces");
-    assert_rows(&store.read(&pop), &[&[7], &[5], &[11]]);
-    let other = shape(&[CellKind::Flag]);
-    let wrong = piece(&mut store, &other, 1, &[]);
+    factory::assert_rows(&store.read(&pop), &[&[7], &[5], &[11]]);
+    let other = factory::shape(&[CellKind::Flag]);
+    let wrong = factory::piece(&mut store, &other, 1, &[]);
     assert_eq!(
         store
             .population(&schema, &[&wrong, &first])
@@ -64,7 +57,7 @@ fn a_population_reads_its_pieces_in_file_order() {
     );
     let mut baseline = None;
     for count in [1000, 100_000] {
-        let source = written(&mut store, &schema, count);
+        let source = factory::written(&mut store, &schema, count);
         let block = store
             .pack(
                 &source,
@@ -97,5 +90,11 @@ fn a_population_reads_its_pieces_in_file_order() {
             "releasing population must return retained heap bytes to baseline: before={} after_fill={} after_release={}",
             before.curr_bytes, after.curr_bytes, after_release.curr_bytes,
         );
+    }
+}
+
+ryo_replay::allocation_cases! {
+    fn a_population_reads_its_pieces_in_file_order() {
+        check_a_population_reads_its_pieces_in_file_order();
     }
 }

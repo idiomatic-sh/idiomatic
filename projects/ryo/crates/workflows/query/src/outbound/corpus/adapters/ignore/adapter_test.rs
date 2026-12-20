@@ -1,7 +1,9 @@
 //! Contract, gitignore, skipped-directory, stability, and live observation tests for `CorpusIgnoreAdapter`.
 use super::adapter;
-use super::adapter::{CorpusIgnoreAdapter, read_is_stable_for_test};
+use super::adapter::CorpusIgnoreAdapter;
 use super::types::ReadStability;
+#[cfg(unix)]
+use super::types::{WalkItem, WalkedRoot};
 use crate::outbound::corpus::constants::MAX_READ_FILE_BYTES;
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::fixtures::fake::NoopInstruments;
@@ -18,6 +20,7 @@ use std::ffi::OsString;
 use std::fs;
 #[cfg(unix)]
 use std::fs::Permissions;
+use std::io::{Error as IoError, ErrorKind};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStringExt as _;
 #[cfg(unix)]
@@ -128,6 +131,38 @@ fn beside_overrides_read_stat_executable_but_not_observe_entry() {
 }
 
 #[test]
+fn parent_steps_require_existing_directories_before_root_access() {
+    let dir = contract_dir();
+    let corpus = |suffix: &str| {
+        let root = dir.path().join(suffix);
+        super::factory::new(
+            RootPath::from(root.to_str().expect("UTF-8 tempdir").to_owned()),
+            Vec::new(),
+            SkippedDirectories::default(),
+            NoopInstruments,
+        )
+    };
+    let missing = IoError::from(ErrorKind::NotFound).to_string();
+    for suffix in [
+        "missing/../a",
+        "missing/sub/..",
+        "missing/sub/../../a",
+        "b/two.rs/../../a",
+    ] {
+        let invalid = corpus(suffix);
+        assert!(
+            matches!(invalid.root(), RootState::Unavailable(reason) if reason.as_ref() == missing)
+        );
+        assert!(matches!(invalid.inventory(CorpusListing::Walked),
+            Err(CorpusError::Unreadable { reason, .. }) if reason.as_ref().ends_with(&missing)));
+    }
+    let valid = corpus("b/..");
+    assert_eq!(valid.root(), RootState::Usable);
+    assert!(matches!(valid.inventory(CorpusListing::Walked),
+        Ok(CorpusInventory::Walked(inputs)) if inputs.len() == 2));
+}
+
+#[test]
 fn stability_check_directory_stat_root_states_and_recorder_points() {
     let dir = contract_dir();
     let recorder = Recorder::default();
@@ -158,7 +193,7 @@ fn stability_check_directory_stat_root_states_and_recorder_points() {
         stamp: stale_stamp,
     };
     assert_eq!(
-        read_is_stable_for_test(FileSize::from(11_u64), &stale_stamp, None),
+        adapter::read_is_stable_for_test(FileSize::from(11_u64), &stale_stamp, None),
         ReadStability::Changed
     );
     let unstable = adapter
@@ -395,7 +430,25 @@ fn check_unix_non_utf8_and_fifo() {
 
     // Non-UTF-8 filename emits CorpusInput::Unreadable without failing walk (M12).
     let non_utf8_name = OsString::from_vec(vec![b'b', b'a', b'd', 0xff_u8, b'.', b't', b'x', b't']);
-    fs::write(dir.path().join(non_utf8_name), b"bytes").expect("write non-utf8 file");
+    let stamp = Stamp {
+        origin: FileOrigin::Given,
+        size: FileSize::from(5_u64),
+        executable: FileExecutable::Unknown,
+    };
+    let item = WalkItem::from((Path::new(&non_utf8_name), stamp));
+    let converted = Vec::<CorpusInput>::from(WalkedRoot::from_iter([item]));
+    assert!(
+        matches!(
+            converted.as_slice(),
+            [CorpusInput::Unreadable { path, reason }]
+                if path.as_ref() == "bad\u{fffd}.txt" && reason.as_ref() == "path is not valid UTF-8"
+        ),
+        "unexpected inventory: {converted:?}"
+    );
+
+    // APFS rejects invalid UTF-8 before the walker can observe a directory entry.
+    #[cfg(not(target_os = "macos"))]
+    fs::write(dir.path().join(&non_utf8_name), b"bytes").expect("write non-utf8 file");
 
     // Named FIFO must be rejected immediately by `read` without blocking (M13).
     let fifo_path = dir.path().join("pipe.fifo");
@@ -411,9 +464,13 @@ fn check_unix_non_utf8_and_fifo() {
         SkippedDirectories::default(),
         NoopInstruments,
     );
+    assert_eq!(
+        adapter.observe_entry(Path::new(&non_utf8_name)),
+        ObservedEntryState::Unknown
+    );
     let walked = adapter
         .inventory(CorpusListing::Walked)
-        .expect("walk with unreadable dir and non-utf8 file succeeds");
+        .expect("walk with unreadable entries succeeds");
     let CorpusInventory::Walked(inputs) = walked else {
         panic!("expected Walked inventory");
     };
@@ -431,6 +488,7 @@ fn check_unix_non_utf8_and_fifo() {
         )),
         "unreadable subdirectory must surface as per-entry CorpusInput::Unreadable: {inputs:?}"
     );
+    #[cfg(not(target_os = "macos"))]
     assert!(
         inputs.iter().any(|input| matches!(
             input,

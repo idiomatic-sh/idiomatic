@@ -33,6 +33,7 @@ use std::ffi::OsStr;
 #[cfg(windows)]
 use std::ffi::OsString;
 use std::fs;
+use std::io::{Error as IoError, ErrorKind};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt as _;
 #[cfg(windows)]
@@ -1231,6 +1232,102 @@ fn refused_rule_in_linter_is_attributed_with_exact_validate_span() {
 }
 
 #[test]
+fn invalid_parent_steps_are_refused_per_disk_slot_only() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let existing = dir.path().join("existing");
+    fs::create_dir_all(existing.join("subdir")).expect("create subdir");
+    fs::write(existing.join("one.demo"), "fn_one").expect("write demo");
+    let invalid = dir.path().join("missing/../existing");
+    let nested = dir.path().join("missing/sub/../../existing");
+    let valid = existing.join("subdir/..");
+    let disk = |root: &Path| {
+        walked_request(
+            root,
+            rule_id("fns").expect("id"),
+            query_of(FUNCTION_QUERY).expect("query"),
+        )
+    };
+    let mut repository = disk(&existing);
+    repository.project_inputs.repository = RepositorySource::Disk(invalid.clone());
+    let given = given_request(
+        &invalid,
+        rule_id("fns").expect("id"),
+        query_of(FUNCTION_QUERY).expect("query"),
+        vec![CaseSource {
+            path: FilePath::from(String::from("memory.demo")),
+            text: SourceText::from(String::from("fn_memory")),
+            executable: ExecutablePermission::default(),
+        }],
+    );
+    let mut multi_rule_invalid = disk(&invalid);
+    let extra_rule = multi_rule_invalid
+        .rules
+        .values()
+        .next()
+        .cloned()
+        .expect("rule");
+    let _prev = multi_rule_invalid
+        .rules
+        .insert(rule_id("fns_two").expect("id"), extra_rule);
+    let session = ReportAdapter::check_session_line();
+    let linter = Linter::instrumented(
+        fixtures::demo_registrations(DemoWalk::default()).expect("demo"),
+        WorkerPool::current_thread(InstrumentsOff),
+        CacheAdapter::off(),
+        session.clone(),
+    );
+    let answers = linter.lint(vec![
+        multi_rule_invalid,
+        given,
+        disk(&nested),
+        disk(&valid),
+        repository,
+    ]);
+    let missing = IoError::from(ErrorKind::NotFound).to_string();
+    assert_eq!(answers.len(), 5);
+    for index in [0, 2, 4] {
+        assert!(
+            matches!(&answers[index], Err(QueryError::Io { what: Port::Corpus, reason })
+            if reason.as_ref() == missing),
+            "slot {index}: {answers:?}"
+        );
+    }
+    assert_eq!(
+        answers[1]
+            .as_ref()
+            .expect("given ignores disk root")
+            .rows
+            .len(),
+        1
+    );
+    assert_eq!(answers[3].as_ref().expect("existing parent").rows.len(), 1);
+    let mut rendered = SessionReportBytes::default();
+    session.write(&mut rendered).expect("write session lines");
+    let text = String::from_utf8(rendered.0).expect("utf8");
+    assert!(
+        text.contains("calls=5") && text.contains("requests=6") && text.contains("failed_calls=3"),
+        "expected exact per-slot and per-rule refusal counters in CHECK_SESSION, got:\n{text}"
+    );
+    assert!(
+        text.contains("UNANSWERED\t3\t"),
+        "expected 3 refusal reason occurrences in CHECK_SESSION, got:\n{text}"
+    );
+
+    let runner = Runner::new(
+        fixtures::demo_registrations(DemoWalk::default()).expect("demo"),
+        WorkerPool::current_thread(InstrumentsOff),
+        MemoryBudget::Unbounded,
+    );
+    let result = runner.run(RunRequest {
+        root: invalid,
+        queries: vec![query_of(FUNCTION_QUERY).expect("query")],
+        limit: RowLimit::default(),
+    });
+    assert!(matches!(result, Err(RowsError::Io { what, reason })
+        if Port::from(what) == Port::Corpus && reason.0 == missing));
+}
+
+#[test]
 fn invalid_roots_are_refused_with_typed_errors() {
     let dir = tempfile::tempdir().expect("tempdir");
     let file_path = dir.path().join("not_a_dir.demo");
@@ -1277,13 +1374,27 @@ fn invalid_roots_are_refused_with_typed_errors() {
     {
         #[cfg(unix)]
         let non_utf8 = PathBuf::from(OsStr::from_bytes(b"/tmp/ryo-\xff-invalid"));
+        #[cfg(unix)]
+        let non_utf8_dotdot =
+            PathBuf::from(OsStr::from_bytes(b"/tmp/ryo-\xff-invalid/../existing"));
         // An unpaired surrogate is valid in a Windows path but cannot be represented as UTF-8.
         #[cfg(windows)]
         let non_utf8 = PathBuf::from(OsString::from_wide(&[0xd800]));
-        let utf8_ans = linter.lint(vec![walked_request(&non_utf8, id, query)]);
+        #[cfg(windows)]
+        let non_utf8_dotdot = PathBuf::from(OsString::from_wide(&[0xd800])).join("..\\existing");
+        let utf8_ans = linter.lint(vec![
+            walked_request(&non_utf8, id.clone(), query.clone()),
+            walked_request(&non_utf8_dotdot, id, query),
+        ]);
         assert!(
-            matches!(utf8_ans.as_slice(), [Err(QueryError::PathNotText { .. })]),
-            "non-UTF-8 root must fail with PathNotText: {utf8_ans:?}"
+            matches!(
+                utf8_ans.as_slice(),
+                [
+                    Err(QueryError::PathNotText { .. }),
+                    Err(QueryError::PathNotText { .. })
+                ]
+            ),
+            "non-UTF-8 roots (including with missing parent '..') must fail with PathNotText: {utf8_ans:?}"
         );
     }
 }

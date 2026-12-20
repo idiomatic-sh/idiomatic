@@ -7,7 +7,7 @@ use super::cache::types::CacheBacking;
 use super::report::interface::ReportEntryServicePort;
 use super::report::types::{RoundTally, TallyDelivery};
 use super::run::connections;
-use super::run::constants::{EMPTY_ROOT_MESSAGE, MISSING_ANSWER_MESSAGE};
+use super::run::constants::MISSING_ANSWER_MESSAGE;
 use super::run::errors::RegistrationError;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use ryo_engine::rule_budget::types::BudgetCheck;
@@ -20,15 +20,14 @@ use ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes;
 use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
 use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
-    BatchQueryRequest, FailedPort, ProjectRepository, QueryBatchReport, QueryBuildIdentity,
-    QueryCacheKeepOutcome, QueryCacheSnapshot, QueryCorpus, QueryDiagnostic, QueryNumber,
-    QueryReport, QueryRoundTally, RunReport, RunRequest, SessionReportOutput,
+    BatchQueryRequest, FailedPort, QueryBatchReport, QueryBuildIdentity, QueryCacheKeepOutcome,
+    QueryCacheSnapshot, QueryCorpus, QueryDiagnostic, QueryNumber, QueryReport, QueryRoundTally,
+    RunReport, RunRequest, SessionReportOutput,
 };
 use ryo_relations::description::types::{LanguageName, RelationName};
 use ryo_ryoql::check::types::NamedRelationSchema;
 use ryo_table::table::types::{ColumnName, Count, ShapeColumn};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Extracts the column schema of a [`FileRelation`] for conflict comparison.
@@ -135,8 +134,8 @@ pub(crate) fn collect_declared_relations(
 enum DispatchLane {
     /// Zero-disk-I/O in-memory `Corpus::Given` workflow.
     Given,
-    /// Empty disk root rejected before reaching disk or listed-file resolution.
-    EmptyDiskRoot,
+    /// Invalid disk root rejected before reaching disk or listed-file resolution.
+    RefusedDisk(QueryDiagnostic),
     /// Shared `CorpusSelection::DynamicDisk` workflow (no cache-directory skip needed).
     DefaultDisk,
     /// Dynamic-disk workflow excluding the exact root-relative cache directory path.
@@ -292,18 +291,10 @@ where
         if matches!(request.corpus, QueryCorpus::Given(_)) {
             return DispatchLane::Given;
         }
-        if request.root.as_os_str().is_empty() {
-            return DispatchLane::EmptyDiskRoot;
-        }
-        let canonical_root = connections::canonical_root_key(&request.root);
-        if let Some(canon) = &canonical_root {
-            request.root = PathBuf::from(canon.as_ref());
-        }
-        if let ProjectRepository::Disk(repo_root) = &mut request.project.authority.repository
-            && let Some(canon_repo) = connections::canonical_root_key(repo_root)
-        {
-            *repo_root = PathBuf::from(canon_repo.as_ref());
-        }
+        let canonical_root = match connections::prepare_request(request) {
+            Ok(root) => root,
+            Err(reason) => return DispatchLane::RefusedDisk(reason),
+        };
         if self.cache.backing() == CacheBacking::FileBacked
             && let Some(root_path) = canonical_root
         {
@@ -323,24 +314,21 @@ where
     ) -> QueryBatchReport<QueryError> {
         match lane {
             DispatchLane::Given => self.given.query_batch_with_tally(BatchQueryRequests(batch)),
-            DispatchLane::EmptyDiskRoot => {
+            DispatchLane::RefusedDisk(reason) => {
                 let count = batch.len();
+                let input_rules = batch
+                    .iter()
+                    .fold(0_usize, |acc, req| acc.saturating_add(req.rules.len()));
                 let count_num = QueryNumber(i64::try_from(count).unwrap_or(i64::MAX));
+                let rules_num = QueryNumber(i64::try_from(input_rules).unwrap_or(i64::MAX));
                 let mut reasons = BTreeMap::new();
-                let _old = reasons.insert(QueryDiagnostic::from(EMPTY_ROOT_MESSAGE), count_num);
+                let _old = reasons.insert(reason.clone(), count_num);
                 QueryBatchReport {
-                    results: std::iter::repeat_with(|| {
-                        Err(QueryError::Io {
-                            what: FailedPort::Corpus,
-                            reason: String::from(EMPTY_ROOT_MESSAGE),
-                        })
-                    })
-                    .take(count)
-                    .collect(),
+                    results: vec![Err(connections::corpus_error(reason.clone())); count],
                     round_tally: QueryRoundTally {
-                        calls: QueryNumber(1_i64),
-                        requests: count_num,
-                        failed_calls: QueryNumber(1_i64),
+                        calls: count_num,
+                        requests: rules_num,
+                        failed_calls: count_num,
                         refused: count_num,
                         reasons,
                         ..QueryRoundTally::default()
@@ -442,7 +430,12 @@ where
             lanes.push(self.prepare_slot(request));
         }
 
-        let has_disk_slot = lanes.iter().any(|lane| *lane != DispatchLane::Given);
+        let has_disk_slot = lanes.iter().any(|lane| {
+            matches!(
+                lane,
+                DispatchLane::DefaultDisk | DispatchLane::SkippedDisk(_)
+            )
+        });
         let uniform_lane = lanes
             .first()
             .filter(|first| lanes.iter().all(|lane| lane == *first))
@@ -508,15 +501,8 @@ where
     }
 
     fn rows(&self, mut request: RunRequest) -> Result<RunReport, QueryError> {
-        if request.root.as_os_str().is_empty() {
-            return Err(QueryError::Io {
-                what: FailedPort::Corpus,
-                reason: String::from(EMPTY_ROOT_MESSAGE),
-            });
-        }
-        if let Some(canonical) = connections::canonical_root_key(&request.root) {
-            request.root = PathBuf::from(canonical.as_ref());
-        }
+        let _key =
+            connections::prepare_root(&mut request.root).map_err(connections::corpus_error)?;
         self.default_disk.rows(request)
     }
 

@@ -9,14 +9,8 @@ use ryo_table::table::types::RowNumber;
 use std::hint;
 use std::io::Write;
 
-#[test]
-fn a_warm_index_build_allocates_nothing() {
-    if !crate::isolated(concat!(
-        module_path!(),
-        "::a_warm_index_build_allocates_nothing"
-    )) {
-        return;
-    }
+/// Measure cold construction and warm reuse for dense and sparse keys.
+fn check_a_warm_index_build_allocates_nothing() {
     let _profile = Profiler::builder().testing().build();
     let before_construction = HeapStats::get();
 
@@ -113,7 +107,6 @@ fn measure_postings_build(
     probe_key: IndexKey,
     expected_hits: usize,
 ) -> PostingsDelta {
-    let _profile = Profiler::builder().testing().build();
     let before = HeapStats::get();
     let (mid_max, mid_bytes, mid_blocks) = {
         let mut indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
@@ -149,7 +142,6 @@ fn assert_warm_no_leak(keys: &[IndexKey], expect_zero_warm_blocks: bool) {
     let mut indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
     let finished = indexes.build(keys.iter().copied());
     let _retained_after_finished = indexes.give_back(finished);
-    let _profile = Profiler::builder().testing().build();
     let before = HeapStats::get();
     let rebuilt = indexes.build(hint::black_box(keys).iter().copied());
     let during = HeapStats::get();
@@ -229,14 +221,7 @@ type CaseEntry = (&'static str, fn(usize) -> PostingsCase, bool);
 /// Proves bounded O(N) peak/total heap allocation scaling, exact flat-CSR block count stability
 /// for dense keys, and zero scratch leak across dense-clustered, dense-skewed, and sparse-high-bit
 /// `row_lookup::postings` builds (`N = 5_000` vs `4N = 20_000`).
-#[test]
-fn dense_and_sparse_postings_scale_linearly_n_vs_4n() {
-    if !crate::isolated(concat!(
-        module_path!(),
-        "::dense_and_sparse_postings_scale_linearly_n_vs_4n"
-    )) {
-        return;
-    }
+fn check_dense_and_sparse_postings_scale_linearly_n_vs_4n() {
     let small_n = 5_000_usize;
     let quad_n = 20_000_usize;
     let cases: [CaseEntry; 3] = [
@@ -245,12 +230,27 @@ fn dense_and_sparse_postings_scale_linearly_n_vs_4n() {
         ("sparse_skewed_high_bits", build_sparse_skewed, false),
     ];
 
+    let warm_profile = Profiler::builder().testing().build();
+    for (_, generator, is_dense) in cases {
+        for count in [small_n, quad_n] {
+            let (keys, _, _) = generator(count);
+            assert_warm_no_leak(&keys, is_dense);
+        }
+    }
+    assert_eq!(HeapStats::get().curr_bytes, 0, "all warm indexes released");
+    drop(warm_profile);
+
+    // Give each cold build an independent peak, excluding the input keys.
     for (label, generator, is_dense) in cases {
         let (small_keys, small_probe, small_hits) = generator(small_n);
         let (quad_keys, quad_probe, quad_hits) = generator(quad_n);
 
+        let small_profile = Profiler::builder().testing().build();
         let small = measure_postings_build(&small_keys, small_probe, small_hits);
+        drop(small_profile);
+        let quad_profile = Profiler::builder().testing().build();
         let quad = measure_postings_build(&quad_keys, quad_probe, quad_hits);
+        drop(quad_profile);
 
         assert!(
             small.max_bytes > 0 && small.total_bytes > 0 && small.total_blocks > 0,
@@ -287,9 +287,6 @@ fn dense_and_sparse_postings_scale_linearly_n_vs_4n() {
             quad.total_blocks
         );
 
-        assert_warm_no_leak(&small_keys, is_dense);
-        assert_warm_no_leak(&quad_keys, is_dense);
-
         let max_pct = quad.max_bytes.saturating_mul(100) / small.max_bytes;
         let bytes_pct = quad.total_bytes.saturating_mul(100) / small.total_bytes;
         let blocks_pct = quad.total_blocks.saturating_mul(100) / small.total_blocks;
@@ -312,5 +309,15 @@ fn dense_and_sparse_postings_scale_linearly_n_vs_4n() {
             ),
         )
         .expect("write scaling report");
+    }
+}
+
+ryo_replay::allocation_cases! {
+    fn a_warm_index_build_allocates_nothing() {
+        check_a_warm_index_build_allocates_nothing();
+    }
+
+    fn dense_and_sparse_postings_scale_linearly_n_vs_4n() {
+        check_dense_and_sparse_postings_scale_linearly_n_vs_4n();
     }
 }

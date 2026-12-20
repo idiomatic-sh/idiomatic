@@ -1,6 +1,6 @@
 //! Verify store packing independently of source-to-destination numbering.
 use crate::support::stored_read::fake::StoredColumn;
-use crate::support::tables::factory::*;
+use crate::support::tables::factory;
 use crate::support::tables::fake::CountingStore;
 use dhat::Profiler;
 use ryo_table::pack_tables::interface::PackTablesServicePort as _;
@@ -8,23 +8,16 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::types::{CellKind, PackedColumn};
 
-#[test]
-fn a_packed_table_reads_as_its_table() {
+/// Verify encoding widths, ownership transfer and a constant packing cost.
+fn check_a_packed_table_reads_as_its_table() {
     fn send_sync_static<T>(_: &T)
     where
         T: Send + Sync + 'static,
     {
     }
-    if !crate::isolated(concat!(
-        module_path!(),
-        "::",
-        stringify!(a_packed_table_reads_as_its_table)
-    )) {
-        return;
-    }
     let _profile = Profiler::builder().testing().build();
     let mut store = CountingStore::default();
-    let schema = shape(&[CellKind::Number; 3]);
+    let schema = factory::shape(&[CellKind::Number; 3]);
     for (sample, bytes) in [
         ([12, 12, 12], 0_usize),
         ([12, 13, 14], 0),
@@ -32,16 +25,19 @@ fn a_packed_table_reads_as_its_table() {
         ([12, 268, 12], 2),
         ([12, 65_548, 12], 4),
     ] {
-        let table = written(&mut store, &shape(&[CellKind::Symbol]), 3);
+        let table = factory::written(&mut store, &factory::shape(&[CellKind::Symbol]), 3);
         let packed = store
             .pack(
                 &table,
                 1.into(),
-                vec![PackedColumn::Translated(numbers(&sample))],
+                vec![PackedColumn::Translated(factory::numbers(&sample))],
             )
             .expect("translated column");
         for (idx, expected) in sample.into_iter().enumerate() {
-            assert_eq!(packed.cell(ord(idx).into(), 0.into()), expected.into());
+            assert_eq!(
+                packed.cell(factory::ord(idx).into(), 0.into()),
+                expected.into()
+            );
         }
         let measured = match &packed.0.payload[0] {
             StoredColumn::Constant(_) if sample[0] == sample[1] => 0,
@@ -58,7 +54,7 @@ fn a_packed_table_reads_as_its_table() {
     }
     let mut baseline = None;
     for rows in [1000, 4000] {
-        let table = written(&mut store, &schema, rows);
+        let table = factory::written(&mut store, &schema, rows);
         let before_live = crate::live_bytes();
         let mut words = vec![17.into(); rows];
         words[0] = u64::MAX.into();
@@ -109,5 +105,13 @@ fn a_packed_table_reads_as_its_table() {
                 .expect_err("length mismatch"),
             TableError::UnequalColumnLengths
         );
+    }
+    drop((store, schema));
+    assert_eq!(crate::live_bytes(), 0, "all table storage released");
+}
+
+ryo_replay::allocation_cases! {
+    fn a_packed_table_reads_as_its_table() {
+        check_a_packed_table_reads_as_its_table();
     }
 }

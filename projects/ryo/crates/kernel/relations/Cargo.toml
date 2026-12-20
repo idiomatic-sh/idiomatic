@@ -16,8 +16,8 @@ name = "ryo_relations"
 
 [dependencies]
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
-ryo_table = { package = "idiomatic-sh-ryo-table", path = "../table/interface", version = "0.3.1" }
-ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../tree", version = "0.3.1" }
+ryo_table = { package = "idiomatic-sh-ryo-table", path = "../table/interface", version = "0.3.2" }
+ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../tree", version = "0.3.2" }
 strum.workspace = true
 
 [dev-dependencies]

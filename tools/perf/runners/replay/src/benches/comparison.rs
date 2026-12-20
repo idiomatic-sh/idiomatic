@@ -3,8 +3,8 @@ use super::process::{Window, content, number, observe, stock_table};
 use crate::report::reference::ScalingPolicy;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::fs::{self, File};
-use std::io::{self, Read as _};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 /// Create a private receipt directory for one qualification.
@@ -276,7 +276,7 @@ fn qualify_package(
         );
     }
     let mut offsets = [0_u8; 14];
-    File::open("/dev/urandom")?.read_exact(&mut offsets)?;
+    getrandom::fill(&mut offsets)?;
     calibrate(
         [&reference, &candidate],
         directory,

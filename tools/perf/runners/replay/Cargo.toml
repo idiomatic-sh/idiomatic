@@ -17,10 +17,11 @@ name = "ryo-replay"
 path = "src/bin/ryo_replay.rs"
 
 [features]
-paired-inputs = ["dep:divan"]
+paired-inputs = ["dep:divan", "dep:getrandom"]
 
 [dependencies]
 divan = { version = "=0.1.21", optional = true }
+getrandom = { version = "=0.4.3", features = ["std"], optional = true }
 instrumentation = { package = "idiomatic-instrumentation", path = "../../instrumentation/interface", features = ["recording"] }
 sha2.workspace = true
 serde.workspace = true

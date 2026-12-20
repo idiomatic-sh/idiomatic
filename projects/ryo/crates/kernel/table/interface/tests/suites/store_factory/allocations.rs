@@ -1,6 +1,6 @@
 //! table allocations checks.
 use crate::support::store_factory::fake::Factory;
-use crate::support::tables::factory::*;
+use crate::support::tables::factory;
 use dhat::Profiler;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::types::CellKind;
@@ -10,18 +10,10 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::rc::Rc;
 
 /// Cloning adds only a reference.
-#[test]
-fn a_cloned_table_shares_its_cells() {
-    if !crate::isolated(concat!(
-        module_path!(),
-        "::",
-        stringify!(a_cloned_table_shares_its_cells)
-    )) {
-        return;
-    }
+fn check_a_cloned_table_shares_its_cells() {
     let _profile = Profiler::builder().testing().build();
     let mut store = <Factory as TablesServicePort>::worker(&Factory, WorkerShare(1.into()));
-    let table = written(&mut store, &shape(&[CellKind::Number]), 100_000);
+    let table = factory::written(&mut store, &factory::shape(&[CellKind::Number]), 100_000);
     let before = crate::blocks();
     let before_live = crate::live_bytes();
     let clone = Rc::clone(&table);
@@ -33,4 +25,10 @@ fn a_cloned_table_shares_its_cells() {
         99999.into(),
         "surviving row"
     );
+}
+
+ryo_replay::allocation_cases! {
+    fn a_cloned_table_shares_its_cells() {
+        check_a_cloned_table_shares_its_cells();
+    }
 }

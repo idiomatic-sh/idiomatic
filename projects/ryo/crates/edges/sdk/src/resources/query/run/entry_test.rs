@@ -15,8 +15,8 @@ use super::super::types::{self as query_types, DeclaredLanguage};
 use super::super::validate::types::QueryTextSchema;
 use super::errors::{RegistrationError, RunError, SchedulerError};
 use super::types::{
-    BasisPoints, LanguageRegistrations, MemoryBudget, ProviderWiring, RowLimit, RunReport,
-    RunRequest, Runner, WorkerCount, WorkerPool, Workers,
+    BasisPoints, LanguageRegistrations, MemoryBudget, ProviderWiring, RepositoryRowsUseCaseImpl,
+    RowLimit, RunReport, RunRequest, Runner, WorkerCount, WorkerPool, Workers,
 };
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::query::types::{Cell, CellNumber, RyoQlQuery, Slot};
@@ -74,10 +74,12 @@ use ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes;
 use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
 use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
 use ryo_query::inbound::use_cases::query::types::{
-    BatchQueryRequest, FailedPort, MemorySelection, QueryBatchReport, QueryBuildIdentity,
-    QueryCacheKeepOutcome, QueryCacheSnapshot, QueryDiagnostic, QueryMemoryBytes,
-    QueryReport as CoreQueryReport, QueryRoundTally, RefusalAttribution,
-    RunReport as CoreRunReport, RunRequest as CoreRunRequest, SessionReportOutput,
+    BatchQueryRequest, DiskListing, FailedPort, MemorySelection, QueryBatchReport,
+    QueryBuildIdentity, QueryCacheKeepOutcome, QueryCacheSnapshot, QueryCorpus, QueryDiagnostic,
+    QueryLanguage, QueryMemoryBytes, QueryNumber, QueryProjectScope,
+    QueryReport as CoreQueryReport, QueryRoundTally, QueryRule, RefusalAttribution,
+    RuleApplicability, RulePathFilter, RunReport as CoreRunReport, RunRequest as CoreRunRequest,
+    SessionReportOutput,
 };
 use ryo_relations::catalog::types::{
     Expansions, NameRef, OptionalCapability, Provenance, Relation,
@@ -107,6 +109,7 @@ use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, ValidateRequest};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{Error as IoError, ErrorKind};
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -336,6 +339,8 @@ enum RunCase {
     RunPropagatesMemoryProbeFailure,
     /// `LanguageRegistrations` rejects invalid vocabularies, duplicate language names, and conflicting named relations.
     RejectsDuplicateAndConflictingRegistrations,
+    /// `RepositoryRowsUseCaseImpl::query_batch_with_tally` counts each refused slot and submitted rule.
+    RepositoryRowsBatchTallyCountsRefusedSlotsAndRules,
 }
 
 /// Structured observation returned by each succeeding scenario.
@@ -347,6 +352,8 @@ enum RunVerdict {
     Unavailable,
     /// Recorder coverage of the selected root and module grammars.
     Grammar,
+    /// `RepositoryRowsUseCaseImpl::query_batch_with_tally` refused-slot and rule counter check.
+    BatchRefusalTally,
     /// Pool sizing, clamping, and empty-batch measurement check.
     PoolAndEmpty {
         /// `default_with` worker count matches `host_parallelism()`.
@@ -716,6 +723,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             duplicate_rejected: true,
             conflict_rejected: true,
         }),
+    },
+    Case {
+        name: CaseName(
+            "RepositoryRowsUseCaseImpl batch tally counts each refused slot and all submitted rules",
+        ),
+        word: Word::Succeeds,
+        input: || RunCase::RepositoryRowsBatchTallyCountsRefusedSlotsAndRules,
+        expect: Expect::Value(RunVerdict::BatchRefusalTally),
     },
 ];
 
@@ -2102,6 +2117,9 @@ fn subject(case: RunCase) -> Result<RunVerdict, RunCaseError> {
         RunCase::RunEnforcesFixedBudget => check_memory_probe_case(false),
         RunCase::RunPropagatesMemoryProbeFailure => check_memory_probe_case(true),
         RunCase::RejectsDuplicateAndConflictingRegistrations => check_registration_rejections(),
+        RunCase::RepositoryRowsBatchTallyCountsRefusedSlotsAndRules => {
+            Ok(check_repository_rows_batch_tally())
+        }
     }
 }
 
@@ -2347,4 +2365,110 @@ fn run_two_tokens(sources: &[&str]) -> Result<RunReport, RunError> {
         queries,
         limit: RowLimit::default(),
     })
+}
+
+struct EchoValidBatch;
+
+impl QueryUseCase for EchoValidBatch {
+    fn query(&self, _: BatchQueryRequest) -> Result<CoreQueryReport, CoreQueryError> {
+        panic!("query unused by batch tally test")
+    }
+    fn query_batch(&self, _: BatchQueryRequests) -> BatchQueryOutcomes<CoreQueryError> {
+        panic!("query_batch unused by batch tally test")
+    }
+    fn query_batch_with_tally(
+        &self,
+        requests: BatchQueryRequests,
+    ) -> QueryBatchReport<CoreQueryError> {
+        let calls = i64::try_from(requests.len()).expect("calls");
+        let rules: usize = requests.iter().map(|req| req.rules.len()).sum();
+        let rules = i64::try_from(rules).expect("rules");
+        QueryBatchReport {
+            results: vec![Ok(CoreQueryReport::default()); requests.len()],
+            round_tally: QueryRoundTally {
+                calls: QueryNumber(calls),
+                requests: QueryNumber(rules),
+                ..QueryRoundTally::default()
+            },
+        }
+    }
+    fn rows(&self, _: CoreRunRequest) -> Result<CoreRunReport, CoreQueryError> {
+        panic!("rows unused by batch tally test")
+    }
+    fn check_budget(&self) -> Result<BudgetCheck, CoreQueryError> {
+        panic!("check_budget unused by batch tally test")
+    }
+    fn session_report(&self) -> SessionReportOutput {
+        SessionReportOutput::Absent
+    }
+    fn cache_read(&self) -> Result<QueryCacheSnapshot, CoreQueryError> {
+        panic!("cache_read unused by batch tally test")
+    }
+    fn cache_keep(&self, _: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
+        panic!("cache_keep unused by batch tally test")
+    }
+    fn cache_build_identity(&self) -> Result<QueryBuildIdentity, CoreQueryError> {
+        panic!("cache_build_identity unused by batch tally test")
+    }
+    fn verify_scheduler(&self) -> Result<(), CoreQueryError> {
+        panic!("verify_scheduler unused by batch tally test")
+    }
+}
+
+fn check_repository_rows_batch_tally() -> RunVerdict {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let existing = dir.path().join("existing");
+    fs::create_dir_all(&existing).expect("create existing");
+    let invalid = dir.path().join("missing/../existing");
+    let make_req = |root: PathBuf, rule_names: &[&str]| {
+        let mut rules = BTreeMap::new();
+        for name in rule_names {
+            let _old = rules.insert(
+                CoreRuleId::from(RuleId::try_from(*name).expect("id")),
+                QueryRule {
+                    observations: Vec::new(),
+                    query: CoreRyoQlQuery::from(
+                        RyoQlQuery::try_from("let f = source(); emit f subject file key(file);")
+                            .expect("query"),
+                    ),
+                    applicability: RuleApplicability::default(),
+                    parameters: BTreeMap::new(),
+                    path_filter: RulePathFilter::default(),
+                },
+            );
+        }
+        BatchQueryRequest {
+            root,
+            corpus: QueryCorpus::Disk(DiskListing::Walked),
+            overlay: Vec::new(),
+            rules,
+            file_globs: Vec::new(),
+            host_tables: Vec::new(),
+            language: QueryLanguage::Recognized,
+            project: QueryProjectScope::default(),
+        }
+    };
+
+    let wrapper = RepositoryRowsUseCaseImpl {
+        inner: Ok(EchoValidBatch),
+    };
+    let report = wrapper.query_batch_with_tally(BatchQueryRequests(vec![
+        make_req(invalid.clone(), &["r1", "r2"]),
+        make_req(existing, &["r3"]),
+        make_req(invalid, &["r4"]),
+    ]));
+    let missing = IoError::from(ErrorKind::NotFound).to_string();
+    assert!(matches!(report.results.as_slice(), [Err(_), Ok(_), Err(_)]));
+    assert_eq!(report.round_tally.calls, QueryNumber(3));
+    assert_eq!(report.round_tally.requests, QueryNumber(4));
+    assert_eq!(report.round_tally.failed_calls, QueryNumber(2));
+    assert_eq!(report.round_tally.refused, QueryNumber(2));
+    assert_eq!(
+        report
+            .round_tally
+            .reasons
+            .get(&QueryDiagnostic::from(missing)),
+        Some(&QueryNumber(2))
+    );
+    RunVerdict::BatchRefusalTally
 }

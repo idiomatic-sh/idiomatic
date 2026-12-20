@@ -19,8 +19,8 @@ pub(crate) struct Crossings {
     /// Cells appended through cursors.
     pub gathered_cells: AtomicUsize,
 }
-/// Read counters in fixture order.
 impl Crossings {
+    /// Read counters in fixture order.
     pub(crate) fn snapshot(&self) -> [usize; 6] {
         [
             &self.fact_cell,
